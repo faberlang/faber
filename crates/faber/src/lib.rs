@@ -41,13 +41,17 @@ mod reference_parse;
 pub mod cli_surface;
 /// Shared external emitter plugin protocol used by `faber` and external device-runtime plugins.
 #[doc(hidden)]
-pub mod emitter_protocol;
+pub use faber_emitter_protocol as emitter_protocol;
 /// Re-exported CLIF host runtime symbols for external device-runtime plugins.
 #[doc(hidden)]
 #[cfg(feature = "mir-clif")]
 pub use faber_rt_clif;
 /// Shared schema for the build-time embedded corpus index and archive.
 pub mod corpus_index;
+/// In-tree device, GPU, and cluster CLI execution runtime.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[doc(hidden)]
+pub mod device_cli;
 /// Diagnostic code/issue reference lookup in embedded or supplied locale packs.
 pub mod diagnostic_explain;
 /// Embedded opt-in corpus index, search, source lookup, and cache materialization.

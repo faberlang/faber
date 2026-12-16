@@ -1,27 +1,17 @@
-//! Dispatch-level integration tests for the external `faber-device-*` plugin seam.
+//! Dispatch-level integration tests for in-tree device, cluster, worker, and kernel-inspection
+//! commands.
 //!
-//! Verifies that public `faber` hands off device, cluster, worker, and kernel-inspection
-//! commands verbatim at the command boundary and fails closed with `UNAVAILABLE` (69)
-//! when no device plugin is installed.
+//! Verifies that `faber` serves `--device cpu`, `faber worker`, and `faber debug device-kernels`
+//! directly in-tree without requiring any external `faber-device-*` plugin on `HOME` or `PATH`.
 
-#![cfg(all(unix, feature = "run"))]
+#![cfg(all(unix, feature = "run", feature = "device-runtime"))]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn write_executable(dir: &Path, name: &str, script: &str) -> PathBuf {
-    fs::create_dir_all(dir).expect("create plugin dir");
-    let path = dir.join(name);
-    fs::write(&path, script).expect("write fake plugin");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-        .expect("mark fake plugin executable");
-    path
-}
-
-/// Copy `faber` into a fresh directory with no sibling `faber-device-*` executables so tests
-/// control plugin discovery exclusively via `HOME` and `PATH`.
+/// Copy `faber` into a fresh directory with no sibling plugin executables so tests prove
+/// commands execute strictly in-tree.
 fn isolated_faber_copy(root: &Path) -> PathBuf {
     let bin_dir = root.join("isolated-bin");
     fs::create_dir_all(&bin_dir).expect("create isolated bin dir");
@@ -31,137 +21,90 @@ fn isolated_faber_copy(root: &Path) -> PathBuf {
 }
 
 #[test]
-fn run_device_metal_forwards_exact_raw_args_and_streams_to_backend_plugin() {
+fn in_tree_cpu_device_and_worker_and_debug_work_without_external_device_plugins() {
     let root = tempfile::tempdir().expect("tempdir");
     let faber = isolated_faber_copy(root.path());
-    let home = root.path().join("home");
-    let devices = home.join(".faber/devices");
-    write_executable(
-        &devices,
-        "faber-device-metal",
-        concat!(
-            "#!/bin/sh\n",
-            "printf 'stdout-plugin:%s\\n' \"$*\"\n",
-            "printf 'stderr-plugin:metal\\n' >&2\n",
-            "for arg in \"$@\"; do printf 'ARG:%s\\n' \"$arg\"; done\n",
-            "exit 17\n",
-        ),
-    );
+    let empty_home = root.path().join("empty-home");
+    fs::create_dir_all(&empty_home).expect("create empty home");
+    // Standard system binaries only (so `sysctl`/host memory discovery works) with no faber plugins.
+    let system_path = "/usr/sbin:/usr/bin:/bin";
 
-    let output = Command::new(&faber)
-        .args(["run", "--device", "metal", "foo.fab", "--", "bar", "baz"])
-        .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
-        .env_remove("FABER_CLUSTER")
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn faber");
-
-    assert_eq!(output.status.code(), Some(17));
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stdout
-            .contains("ARG:run\nARG:--device\nARG:metal\nARG:foo.fab\nARG:--\nARG:bar\nARG:baz\n"),
-        "expected exact forwarded raw args, got stdout:\n{stdout}\nstderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("stderr-plugin:metal"),
-        "expected plugin stderr propagation, got:\n{stderr}"
-    );
-}
-
-#[test]
-fn worker_cluster_and_debug_device_kernels_forward_to_device_plugins() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let faber = isolated_faber_copy(root.path());
-    let home = root.path().join("home");
-    let devices = home.join(".faber/devices");
-    write_executable(
-        &devices,
-        "faber-device-cluster",
-        "#!/bin/sh\nprintf 'cluster-plugin:%s\\n' \"$*\"\nexit 23\n",
-    );
-    write_executable(
-        &devices,
-        "faber-device-runtime",
-        "#!/bin/sh\nprintf 'runtime-plugin:%s\\n' \"$*\"\nexit 29\n",
-    );
-
-    // 1. `faber worker ...` -> `faber-device-cluster`
+    // 1. `faber worker` runs in-tree and reports its worker error directly (not exit 69).
     let worker = Command::new(&faber)
-        .args(["worker", "--join", "127.0.0.1:9000"])
-        .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
+        .args(["worker", "--config"])
+        .arg(root.path().join("missing-worker.toml"))
+        .env("HOME", &empty_home)
+        .env("PATH", system_path)
         .env_remove("FABER_CLUSTER")
         .stdin(Stdio::null())
         .output()
         .expect("spawn faber worker");
-    assert_eq!(worker.status.code(), Some(23));
-    assert_eq!(
-        String::from_utf8_lossy(&worker.stdout).trim(),
-        "cluster-plugin:worker --join 127.0.0.1:9000"
+    assert_eq!(worker.status.code(), Some(1));
+    let worker_err = String::from_utf8_lossy(&worker.stderr);
+    assert!(
+        worker_err.contains("worker:"),
+        "expected in-tree worker error, got:\n{worker_err}"
     );
 
-    // 2. `faber run --cluster ...` -> `faber-device-cluster`
-    let cluster = Command::new(&faber)
-        .args(["run", "--cluster", "env", "main.fab"])
-        .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
+    // 2. `faber run --target clif-jit --device cpu` runs a real compute kernel in-tree.
+    let kernel_src = root.path().join("scale.fab");
+    fs::write(
+        &kernel_src,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel scale(tf32[4] src) → tf32[4] {
+    return src * 2.0
+}
+
+main {
+    let tf32[4] a ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    let tf32[4] b ← scale(a)
+    console.out ⇇ "§\n"(b[[3]])
+}
+"#,
+    )
+    .expect("write kernel source");
+
+    let run = Command::new(&faber)
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(&kernel_src)
+        .env("HOME", &empty_home)
+        .env("PATH", system_path)
         .env_remove("FABER_CLUSTER")
         .stdin(Stdio::null())
         .output()
-        .expect("spawn faber run --cluster");
-    assert_eq!(cluster.status.code(), Some(23));
+        .expect("spawn faber run --device cpu");
     assert_eq!(
-        String::from_utf8_lossy(&cluster.stdout).trim(),
-        "cluster-plugin:run --cluster env main.fab"
+        run.status.code(),
+        Some(0),
+        "expected exit 0, got {:?}\nstdout:\n{}\nstderr:\n{}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
     );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "8.0");
 
-    // 3. `faber debug device-kernels ...` -> `faber-device-runtime`
+    // 3. `faber debug device-kernels` runs in-tree without external device plugins.
     let debug = Command::new(&faber)
-        .args(["debug", "device-kernels", "kernel.fab"])
-        .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
+        .args(["debug", "device-kernels"])
+        .arg(&kernel_src)
+        .env("HOME", &empty_home)
+        .env("PATH", system_path)
         .env_remove("FABER_CLUSTER")
         .stdin(Stdio::null())
         .output()
         .expect("spawn faber debug device-kernels");
-    assert_eq!(debug.status.code(), Some(29));
     assert_eq!(
-        String::from_utf8_lossy(&debug.stdout).trim(),
-        "runtime-plugin:debug device-kernels kernel.fab"
-    );
-}
-
-#[test]
-fn missing_device_plugin_fails_closed_with_unavailable_and_install_guidance() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let faber = isolated_faber_copy(root.path());
-    let empty_home = root.path().join("empty-home");
-    let empty_path = root.path().join("empty-path");
-    fs::create_dir_all(&empty_home).expect("create empty home");
-    fs::create_dir_all(&empty_path).expect("create empty path");
-
-    let output = Command::new(&faber)
-        .args(["run", "--device", "metal", "foo.fab"])
-        .env("HOME", &empty_home)
-        .env("PATH", &empty_path)
-        .env_remove("FABER_CLUSTER")
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn faber without plugins");
-
-    assert_eq!(
-        output.status.code(),
-        Some(faber_cli::exit_status::UNAVAILABLE),
-        "expected EX_UNAVAILABLE (69), got {:?}\nstderr:\n{}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("faber library install @faberlang/faber-device-runtime"),
-        "missing actionable install guidance:\n{stderr}"
+        debug.status.code(),
+        Some(0),
+        "expected exit 0, got {:?}\nstdout:\n{}\nstderr:\n{}",
+        debug.status.code(),
+        String::from_utf8_lossy(&debug.stdout),
+        String::from_utf8_lossy(&debug.stderr)
     );
 }

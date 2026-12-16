@@ -65,12 +65,20 @@ pub(crate) fn init_environment_hints(
         );
     }
     let has_emitter = !device_plugin::discover_emitter_plugins_in(emitter_dirs).is_empty();
-    let has_device = !device_plugin::discover_device_plugins_in(device_dirs).is_empty();
-    if !has_emitter && !has_device {
-        hints.push(
-            "hint: no external emitter or device runtime plugins detected; run `faber doctor` to check available plugins and install commands."
-                .to_owned(),
-        );
+    let has_device = cfg!(feature = "device-runtime")
+        || !device_plugin::discover_device_plugins_in(device_dirs).is_empty();
+    if !has_emitter {
+        if has_device {
+            hints.push(
+                "hint: no external emitter plugins detected; run `faber doctor` to check available plugins and install commands."
+                    .to_owned(),
+            );
+        } else {
+            hints.push(
+                "hint: no external emitter or device runtime plugins detected; run `faber doctor` to check available plugins and install commands."
+                    .to_owned(),
+            );
+        }
     }
     hints
 }

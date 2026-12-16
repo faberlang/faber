@@ -1,4 +1,5 @@
 #![cfg(feature = "run")]
+#![cfg_attr(feature = "device-runtime", allow(dead_code))]
 
 //! Execution routing for source paths, command strings, the REPL, and the hidden FMIR image runner.
 //!
@@ -78,21 +79,10 @@ pub(super) fn cmd_run(args: &RunArgs) {
                 | crate::cli::RunTarget::Python
         )
     );
+    #[cfg(feature = "device-runtime")]
     if !external_emitter_run {
-        if args.cluster.is_some() {
-            super::device_plugin::forward_to_device_plugin(
-                Some("cluster"),
-                &super::device_plugin::raw_cli_args(),
-            );
-        }
-        if let Some(choice) = args.device
-            && choice != package::DeviceChoice::Interpreter
-        {
-            super::device_plugin::forward_to_device_plugin(
-                super::device_plugin::backend_name_for(choice),
-                &super::device_plugin::raw_cli_args(),
-            );
-        }
+        faber_cli::device_cli::run_cmd::cmd_run(args);
+        return;
     }
     crate::commands::validate_diagnostic_args(&args.diagnostics);
     let diagnostic_policy = args.diagnostics.diagnostic_policy();

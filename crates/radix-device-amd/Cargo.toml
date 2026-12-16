@@ -1,0 +1,16 @@
+[package]
+name = "radix-device-amd"
+version = "0.1.0"
+edition = "2024"
+description = "AMD HIP device runtime behind radix-device-core's DeviceRuntime"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The in-process AMD lane. The HIP runtime (`libamdhip64`) is dynamically loaded
+# at run time through `radix_device_core::dylib`, so the crate builds on every
+# platform and needs no ROCm install; a machine without one fails closed at discovery.
+[lints]
+workspace = true
+
+[dependencies]
+radix-device-core = { path = "../radix-device-core" }

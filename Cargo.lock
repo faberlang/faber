@@ -625,6 +625,8 @@ name = "faber"
 version = "1.38.0"
 dependencies = [
  "clap",
+ "faber-device-runtime",
+ "faber-emitter-protocol",
  "faber-host-clif",
  "faber-leaf",
  "flate2",
@@ -664,6 +666,86 @@ dependencies = [
  "toml",
  "unicode-ident",
  "zip",
+]
+
+[[package]]
+name = "faber-device-runtime"
+version = "1.38.0"
+dependencies = [
+ "faber-emitter-protocol",
+ "handroll",
+ "postcard",
+ "radix",
+ "radix-codegen-shared",
+ "radix-device-amd",
+ "radix-device-cluster",
+ "radix-device-core",
+ "radix-device-cpu",
+ "radix-device-cuda",
+ "radix-device-metal",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-kir",
+ "radix-kir-clif",
+ "radix-kir-lower",
+ "radix-kir-oracle",
+ "radix-lexer",
+ "radix-lir",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-fmir",
+ "radix-mir-lower",
+ "radix-mir-values",
+ "radix-parser",
+ "radix-runtime-contract",
+ "radix-semantic",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "zip",
+]
+
+[[package]]
+name = "faber-device-tests"
+version = "0.1.0"
+dependencies = [
+ "faber",
+ "faber-device-runtime",
+ "handroll",
+ "radix",
+ "radix-device-cluster",
+ "radix-device-core",
+ "radix-device-cuda",
+ "radix-device-metal",
+ "radix-kir",
+ "radix-kir-clif",
+ "radix-kir-lower",
+ "radix-kir-oracle",
+ "radix-mir",
+ "radix-mir-clif",
+ "radix-mir-values",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "faber-emitter-protocol"
+version = "1.38.0"
+dependencies = [
+ "radix",
+ "radix-codegen-shared",
+ "radix-hir-fhir",
+ "radix-kir",
+ "radix-lir",
+ "radix-mir",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1385,6 +1467,78 @@ dependencies = [
  "radix-runtime-contract",
  "radix-target",
  "radix-types",
+]
+
+[[package]]
+name = "radix-device-amd"
+version = "0.1.0"
+dependencies = [
+ "radix-device-core",
+]
+
+[[package]]
+name = "radix-device-cluster"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+ "libc",
+ "postcard",
+ "radix-device-core",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "radix-device-core"
+version = "0.84.0"
+dependencies = [
+ "libc",
+ "radix-hir",
+ "radix-kir",
+ "radix-kir-lower",
+ "radix-kir-oracle",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-lower",
+ "radix-mir-values",
+ "radix-parser",
+ "radix-runtime-contract",
+ "radix-semantic",
+ "radix-target",
+ "radix-types",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "radix-device-cpu"
+version = "0.84.0"
+dependencies = [
+ "libc",
+ "radix-device-core",
+]
+
+[[package]]
+name = "radix-device-cuda"
+version = "0.1.0"
+dependencies = [
+ "radix-device-core",
+ "radix-lexer",
+ "radix-mir",
+ "radix-mir-values",
+ "serde_json",
+]
+
+[[package]]
+name = "radix-device-metal"
+version = "0.1.0"
+dependencies = [
+ "metal",
+ "radix-device-core",
+ "radix-kir",
+ "radix-module",
 ]
 
 [[package]]

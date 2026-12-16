@@ -1,0 +1,37 @@
+# Minimal host copy-into between device regions. Reuse one kernel entry so
+# the second dispatch must see the host generation written after the first.
+
+@ public
+kernel copy(tensor<f32, [4]> source, mut tensor<f32, [4]> target) → void {
+    for from source at [i] thread lane let value {
+        target[[i]] ← value
+    }
+}
+
+main {
+    let tensor<f32, [4]> initial ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> resident ← tf32[4] {}
+    mut tensor<f32, [4]> output ← tf32[4] {}
+
+    do device {
+        copy(initial, mut resident)
+    }
+    catch err {
+        print err
+    }
+
+    let tensor<f32, [4]> replacement ← [10.0, 20.0, 30.0, 40.0] ↦ tensor<f32, [4]>
+    resident ⇇ replacement
+
+    do device {
+        copy(resident, mut output)
+    }
+    catch err {
+        print err
+    }
+
+    print output[[0]]
+    print output[[1]]
+    print output[[2]]
+    print output[[3]]
+}

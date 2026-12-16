@@ -104,7 +104,9 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
 | `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert`. Rust, TypeScript, Go, Swift, Python, and C emission are external plugins (`faber-emit-rust`, `faber-emit-ts`, `faber-emit-go`, `faber-emit-swift`, `faber-emit-python`, and `faber-emit-c`), discovered via `faber emit -t rust|ts|go|swift|python|c`, `faber build -t rust|ts|go|swift|python|c`, and `faber targets` |
-| `radix-mir-clif`, `radix-kir-clif`, `runtime/clif` (package `faber-host-clif`) | the Cranelift MIR host backend, the private Cranelift KIR CPU printer + lane-chunk ABI, and the runtime a CLIF-compiled program links |
+| `radix-mir-clif`, `radix-kir-clif`, `runtime/clif` (package `faber-host-clif`) | the Cranelift MIR host backend, the Cranelift KIR CPU printer + lane-chunk ABI, and the runtime a CLIF-compiled program links |
+| `radix-device-{core,cpu,cluster,metal,cuda,amd}`, `faber-device-runtime`, `faber-device-tests` | in-tree device runtime facade, CPU/Metal/CUDA/AMD drivers, authenticated worker/cluster protocol, session dispatch, and device integration tests |
+| `faber-emitter-protocol` | shared external emitter plugin (`faber-emit-*`) discovery, capability negotiation, schema check, and refusal parsing protocol |
 | `radix-target` | compilation-target identity, spelling, feature gating |
 | `radix-codegen-shared` | shared text-emit utilities |
 | `radix-runtime-contract`, `radix-abi` | the runtime contract and host ABI table |

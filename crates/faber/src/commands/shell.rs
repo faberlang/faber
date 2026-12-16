@@ -876,6 +876,18 @@ fn handle_shell_decline(
     diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,
 ) -> ! {
     match decline {
+        #[cfg(feature = "device-runtime")]
+        package::DefaultDecline::Announce(
+            faber_cli::engine_route::HostFallback::NoDeviceRuntime,
+        ) => {
+            let mut raw = super::device_plugin::raw_cli_args();
+            if raw.first().is_some_and(|arg| arg == "shell") {
+                raw.remove(0);
+            }
+            faber_cli::device_cli::commands::cmd_shell_raw(&raw);
+            std::process::exit(0);
+        }
+        #[cfg(not(feature = "device-runtime"))]
         package::DefaultDecline::Announce(
             faber_cli::engine_route::HostFallback::NoDeviceRuntime,
         ) => {

@@ -1,10 +1,12 @@
 //! Shared external emitter plugin protocol (`faber-emit-*`).
 //!
-//! Exposed through `faber_cli` so both `faber` and external device-runtime plugins
-//! (`faber-device-runtime`) share exact discovery, capability negotiation, schema
-//! validation, and structured refusal parsing without source-relative includes.
+//! Shared by `faber` and `faber-device-runtime` so external emitter discovery,
+//! capability negotiation, schema validation, and structured refusal parsing
+//! stay in lockstep across all compilation and execution routes.
 
 #![allow(clippy::missing_errors_doc)]
+
+mod exit_status;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

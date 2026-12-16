@@ -188,14 +188,19 @@ fn doctor_report_missing_libraries_and_plugins_emit_keys_and_warnings() {
             "not-found emitter omits path:\n{rendered}"
         );
     }
+    let expected_device_availability = if cfg!(feature = "device-runtime") {
+        "built-in"
+    } else {
+        "not-found"
+    };
     for backend in common_device_plugins() {
         assert_eq!(
             kv(&rendered, &format!("device.{backend}.availability")),
-            "not-found"
+            expected_device_availability
         );
         assert!(
             !rendered.contains(&format!("device.{backend}.path=")),
-            "not-found device omits path:\n{rendered}"
+            "built-in or not-found device omits path:\n{rendered}"
         );
     }
 
@@ -212,14 +217,21 @@ fn doctor_report_missing_libraries_and_plugins_emit_keys_and_warnings() {
         warnings.contains("faber library install @faberlang/faber-emit-<target>"),
         "{warnings}"
     );
-    assert!(
-        warnings.contains("warning: no device runtime plugin installed"),
-        "{warnings}"
-    );
-    assert!(
-        warnings.contains("faber library install @faberlang/faber-device-runtime"),
-        "{warnings}"
-    );
+    if cfg!(feature = "device-runtime") {
+        assert!(
+            !warnings.contains("warning: no device runtime plugin installed"),
+            "built-in device runtime should not warn about missing plugin:\n{warnings}"
+        );
+    } else {
+        assert!(
+            warnings.contains("warning: no device runtime plugin installed"),
+            "{warnings}"
+        );
+        assert!(
+            warnings.contains("faber library install @faberlang/faber-device-runtime"),
+            "{warnings}"
+        );
+    }
 }
 
 #[test]

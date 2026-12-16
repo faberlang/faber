@@ -1,0 +1,70 @@
+[package]
+name = "faber-device-tests"
+version = "0.1.0"
+edition = "2024"
+description = "Device-runtime, GPU, and cluster integration tests (test-only; publish = false)"
+license = "MIT OR Apache-2.0"
+publish = false
+# The integration tests build as one binary per target (each entrypoint declares
+# its modules), so the compiler and device runtimes are linked once.
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[[test]]
+name = "device_suite"
+path = "tests/device_suite.rs"
+
+[[test]]
+name = "cpu_stream_lanes_test"
+path = "tests/cpu_stream_lanes_test.rs"
+
+[features]
+default = [
+    "run",
+    "mir-clif",
+    "mir-metal",
+    "device",
+    "device-runtime",
+    "test-device",
+    "private-tests",
+]
+run = ["faber/run", "faber-device-runtime/run"]
+mir-clif = ["faber/mir-clif", "faber-device-runtime/mir-clif"]
+mir-metal = ["faber/mir-metal", "faber-device-runtime/mir-metal"]
+device = ["faber/device", "faber-device-runtime/device"]
+device-runtime = ["faber/device-runtime", "faber-device-runtime/device-runtime"]
+test-device = ["faber/test-device", "faber-device-runtime/test-device"]
+private-tests = ["faber/private-tests", "faber-device-runtime/private-tests"]
+kir-amdgcn = ["faber/kir-amdgcn", "faber-device-runtime/kir-amdgcn"]
+
+[dependencies]
+faber = { path = "../faber" }
+
+[dev-dependencies]
+faber-device-runtime = { path = "../faber-device-runtime" }
+handroll = { path = "../handroll" }
+radix = { path = "../radix", default-features = false }
+radix-device-cluster = { path = "../radix-device-cluster" }
+radix-device-core = { path = "../radix-device-core" }
+radix-device-cuda = { path = "../radix-device-cuda" }
+radix-kir = { path = "../radix-kir" }
+radix-kir-clif = { path = "../radix-kir-clif" }
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-clif = { path = "../radix-mir-clif" }
+radix-mir-values = { path = "../radix-mir-values" }
+radix-types = { path = "../radix-types" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = "1.1.2"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+radix-device-metal = { path = "../radix-device-metal" }
+
+[lints]
+workspace = true

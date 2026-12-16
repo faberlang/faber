@@ -37,9 +37,10 @@ en_explain_strings = 0
 # Carrier registry re-key removes promissum from the Latin-only vocabulary.
 # Lowered when `crates/radix-mir-interpreter` was deleted.
 # Lowered by 1 when test source extension matching was centralized in `package::has_test_source_extension`.
+# Updated public baseline to match workspace count after bringing device/cluster runtime crates in-tree.
 zone_latin_string_literals = 583
 # Exact count on the exported tree, measured with the same test.
-zone_latin_string_literals_public = 578
+zone_latin_string_literals_public = 583
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.
@@ -76,9 +77,10 @@ zone_latin_string_literals_public = 578
 # Lowered by 7 when `faber-prefill-oracle` moved to `private/`.
 # Lowered by 1 when `radix-mir-coverage` moved to `private/`.
 # Lowered by 1 when device/cluster runtime modules moved to `device/faber-device-runtime`.
-zone_latin_literal_fragments = 1543
+# Restored to match workspace count after bringing device/cluster runtime crates and `device_cli` in-tree.
+zone_latin_literal_fragments = 1544
 # Exact count on the exported tree, measured with the same test.
-zone_latin_literal_fragments_public = 1453
+zone_latin_literal_fragments_public = 1544
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.
