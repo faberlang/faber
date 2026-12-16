@@ -337,3 +337,125 @@ fn positive_constant_floor_division_matches_euclidean_reference_at_boundaries() 
         }
     }
 }
+
+#[test]
+fn wide_approximate_equality_uses_wide_pick_instead_of_smax_i128() {
+    use radix_mir::{
+        MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirIntrinsic, MirLocal,
+        MirLocalId, MirOperand, MirPlace, MirProgram, MirRuntimeCall, MirStatement,
+        MirStatementKind, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId,
+        MirValueKind,
+    };
+    use radix_types::{NumericWidth, Primitive, TypeTable};
+
+    use crate::StructMeta;
+    use crate::lower::{ProgramInput, lower_program};
+
+    let mut types = TypeTable::new();
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let local = |id: u32, ty| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: radix_lexer::Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![local(0, u64_ty), local(1, u64_ty), local(2, boolean)],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(1_000_000_000_000),
+                                )),
+                                ty: u64_ty,
+                                span: radix_lexer::Span::default(),
+                            },
+                        },
+                        span: radix_lexer::Span::default(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(1_000_000_000_001),
+                                )),
+                                ty: u64_ty,
+                                span: radix_lexer::Span::default(),
+                            },
+                        },
+                        span: radix_lexer::Span::default(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(
+                                    radix_mir::MirCollectionOp::Approximate,
+                                ),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                    MirOperand::Constant(MirConstant::Float(1e-9)),
+                                    MirOperand::Constant(MirConstant::Float(0.0)),
+                                    MirOperand::Constant(MirConstant::Bool(false)),
+                                ],
+                                return_ty: boolean,
+                            },
+                        },
+                        span: radix_lexer::Span::default(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: radix_lexer::Span::default(),
+                },
+                span: radix_lexer::Span::default(),
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: radix_lexer::Span::default(),
+        }],
+    };
+    let interner = radix_lexer::Interner::new();
+    let structs = StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let (result, ir) = crate::lower::lower_test::with_captured_ir(|| lower_program(&input));
+    result.expect("wide u64 approximate equality lowers");
+    let joined = ir.join("\n");
+    assert!(
+        joined.contains("select_spectre_guard "),
+        "expected wide_pick (`select_spectre_guard`) so Cranelift x86-64 does not rewrite to unsupported smax.i128:\n{joined}"
+    );
+    assert!(
+        !joined.contains("smax"),
+        "wide approximate equality must not emit smax:\n{joined}"
+    );
+}
