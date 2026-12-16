@@ -64,22 +64,26 @@ class Emitter {
         self.pre_stmts ← empty
     }
 
+    fn fault_lane_expr() → string {
+        if self.ctx.lane_window_expr ≢ "" {
+            return "(§ + (kir_gid.x * kir_gsz.x + kir_tid.x)) + 1u"(self.ctx.lane_window_expr)
+        }
+
+        return "kir_gid.x * kir_gsz.x + kir_tid.x + 1u"
+    }
+
     fn fault_guard(string cond) → void {
         self.need("fault_write")
         self.pre("if (§) {"(cond))
-        self.pre("    const uint kir_f_want = kir_gid.x * kir_gsz.x + kir_tid.x + 1u;")
-        self.pre("    kir_fault_write(kir_fault, kir_f_want, §, 0ul);"(FAULT_ARITH_CODE))
+        self.pre("    kir_fault_write(kir_fault, §{lane}, §{code}, 0ul);"(lane: self.fault_lane_expr(), code: FAULT_ARITH_CODE))
         self.pre("    return;")
         self.pre("}")
     }
 
     fn fault_now(string code_expr, string detail_expr) → void {
         self.need("fault_write")
-        self.line("{")
-        self.line("    const uint kir_f_want = kir_gid.x * kir_gsz.x + kir_tid.x + 1u;")
-        self.line("    kir_fault_write(kir_fault, kir_f_want, §{code}, §{detail});"(code: code_expr, detail: detail_expr))
-        self.line("    return;")
-        self.line("}")
+        self.line("kir_fault_write(kir_fault, §{lane}, §{code}, §{detail});"(lane: self.fault_lane_expr(), code: code_expr, detail: detail_expr))
+        self.line("return;")
     }
 
     fn node(int id) → body.Node {
@@ -96,6 +100,10 @@ class Emitter {
                 return msl_types.buffer_ident(place.text)
             }
             case "Private" {
+                if self.ctx.const_privates.has(place.text) {
+                    return "§{entry}_c_§{name}"(entry: self.ctx.entry_name, name: msl_types.sanitize_ident(place.text))
+                }
+
                 return msl_types.private_ident(place.text)
             }
             case "Shared" {

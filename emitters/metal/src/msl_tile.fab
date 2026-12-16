@@ -147,15 +147,13 @@ fn emit_epilogue_value(mut msl_writer.Emitter em, body.EpilogueMeta ep, string t
     }
 }
 
-fn emit_frag_store_narrow(mut msl_writer.Emitter em, string dst_sc, string val_expr) → string {
+fn emit_frag_store_narrow(string dst_sc, string val_expr) → string {
     if dst_sc ≡ "F16" {
-        em.need("float16")
-        return "as_type<half>(kir_f32_to_f16_rne(§))"(val_expr)
+        return "half(§)"(val_expr)
     }
 
     if dst_sc ≡ "Bf16" {
-        em.need("float16")
-        return "as_type<bfloat>(kir_f32_to_bf16_rne(§))"(val_expr)
+        return "bfloat(§)"(val_expr)
     }
 
     return val_expr
@@ -191,13 +189,13 @@ fn emit_frag_epilogue(mut msl_writer.Emitter em, body.FragMeta meta, body.Epilog
         em.flush_pre()
         let string elem_off ← "(§{i}) + static_cast<ulong>(§{t}_r) * §{t}_pitch + static_cast<ulong>(§{t}_c)"(i: ridx, t: tag)
         let string updated ← "(static_cast<float>(§{b}[§{o}]) + (§{s}) * §{t}_v)"(b: rbase, o: elem_off, s: sc_val, t: tag)
-        let string stored ← emit_frag_store_narrow(mut em, r_sc, updated)
+        let string stored ← emit_frag_store_narrow(r_sc, updated)
         em.line("§{b}[§{o}] = §{v};"(b: rbase, o: elem_off, v: stored))
     }
     else {
         let string gate_expr ← when paired then "kir_ep_gate[§{t}_off + §{t}_e]"(t: tag) else "0.0f"
         let string out_f ← emit_epilogue_value(mut em, ep, tag, "§_v"(tag), gate_expr, "§_c"(tag))
-        let string stored ← emit_frag_store_narrow(mut em, dst_sc, out_f)
+        let string stored ← emit_frag_store_narrow(dst_sc, out_f)
         em.line("§{b}[(§{i}) + static_cast<ulong>(§{t}_r) * §{t}_pitch + static_cast<ulong>(§{t}_c)] = §{v};"(b: to_base, i: to_idx, t: tag, v: stored))
     }
 
