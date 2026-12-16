@@ -175,6 +175,7 @@ fn sexp_envelope_rejects_malformed_payload_arities() {
     for payload in [
         node("tuple-label", []),
         node("embed", []),
+        node("route-text", []),
         node(
             "tuple-label",
             [Sexp::Uint(0), Sexp::Str("x".into()), Sexp::Uint(1)],
@@ -272,4 +273,22 @@ fn portable_policy_round_trips_sexp_codec() {
         round_trip(&artifact).portable_policy,
         artifact.portable_policy
     );
+}
+
+#[test]
+fn route_text_payload_round_trips_sexp_codec() {
+    let mut artifact = banded(stub_artifact());
+    let text = radix_lexer::Symbol(u32::try_from(artifact.interner.len()).expect("symbol index"));
+    artifact.interner.push("salutatio:saluta".to_owned());
+    artifact
+        .presentation
+        .exprs
+        .payloads
+        .push(radix_hir::HirExprPayload::RouteText(
+            radix_hir::HirRouteText {
+                expr: radix_hir::HirId(0),
+                text,
+            },
+        ));
+    assert_eq!(round_trip(&artifact), artifact);
 }

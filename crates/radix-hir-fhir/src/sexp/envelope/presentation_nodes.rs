@@ -356,7 +356,7 @@ pub(super) fn read_expr_payload(
 ) -> Result<HirExprPayload, HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
     let expected = match tag {
-        "tuple-label" | "embed" | "int-literal" => 2,
+        "tuple-label" | "embed" | "int-literal" | "route-text" => 2,
         "template" => 3,
         _ => return Err(invalid("unknown node variant")),
     };
