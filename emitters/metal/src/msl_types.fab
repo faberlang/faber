@@ -1,0 +1,141 @@
++++ toml
+locale = "en"
+
++++ faber
+# KIR type, identifier, and parameter-binding helpers for MSL emission.
+#
+# Public import: import from "./msl_types" let msl_types
+# Depends on: norma:sexp, norma:kir/program, norma:kir/record, ./protocol
+import from "norma:sexp" let sexp
+import from "norma:kir/program" let program
+import from "norma:kir/record" let record
+import from "./protocol" let protocol
+
+@ public
+class StageSignature {
+    let list<string> params
+    let list<record.Binding> bindings
+    let map<string, string> buffer_elems
+}
+
+fn is_ident_char(int b) → bool {
+    if b ≽ 48 and b ≼ 57 ∴ true
+
+    if b ≽ 65 and b ≼ 90 ∴ true
+
+    if b ≽ 97 and b ≼ 122 ∴ true
+
+    return b ≡ 95
+}
+
+@ public
+fn sanitize_ident(string raw) → string {
+    let list<b8> bytes ↤ raw
+
+    if bytes.length() ≡ 0 ∴ "unnamed"
+
+    mut list<string> out ← empty
+
+    for from bytes at [i] let byte {
+        let int b ↤ byte ↦ u8
+
+        if is_ident_char(b) { out.append(bytes[i ‥ i + 1] ↦ string ⊥ "_") }
+        else { out.append("_") }
+    }
+
+    return out.join("")
+}
+
+@ public
+fn buffer_ident(string name) → string ∴ "b_§"(sanitize_ident(name))
+
+@ public
+fn msl_scalar(string ty) → string ⇥ protocol.EmitError {
+    switch ty {
+        case "F32" ∴ "float"
+        case "F16" ∴ "half"
+        case "Bf16" ∴ "bfloat"
+        case "I8" ∴ "char"
+        case "I16" ∴ "short"
+        case "I32" ∴ "int"
+        case "I64" ∴ "long"
+        case "U8" ∴ "uchar"
+        case "U16" ∴ "ushort"
+        case "U32" ∴ "uint"
+        case "U64" ∴ "ulong"
+        case "Bool" ∴ "bool"
+        case "B8" ∴ "uchar"
+        case "B16" ∴ "ushort"
+        case "B32" ∴ "uint"
+        case "B64" ∴ "ulong"
+        case "F64" { throw variant Refusal { category ← "unsupported_type", issue ← "metal_unsupported_f64", shape ← "F64", message ← "metal does not support binary64 (F64)" } }
+        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← ty, message ← "metal printer: scalar type `§` is not implemented"(ty) } }
+    }
+}
+
+@ public
+fn msl_vector(string elem_msl, string width, bool packed) → string ⇥ protocol.EmitError {
+    let string prefix ← when packed then "packed_" else ""
+
+    switch width {
+        case "W1" ∴ elem_msl
+        case "W2" ∴ "§{prefix}§{elem}§{lanes}"(prefix: prefix, elem: elem_msl, lanes: 2)
+        case "W4" ∴ "§{prefix}§{elem}§{lanes}"(prefix: prefix, elem: elem_msl, lanes: 4)
+        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← width, message ← "metal printer: vector width `§` is not implemented"(width) } }
+    }
+}
+
+fn decode_buffer_scalar(sexp.Tree tree, int elem_node) → string ⇥ protocol.EmitError {
+    mut string kind ← ""
+    mut int type_node ← -1
+
+    do {
+        let program.ElementType elem ← program.decode_element(tree, elem_node)
+        kind ← elem.kind
+        type_node ← elem.type_node
+    }
+    catch err {
+        let _ ? ← err
+        throw variant Refusal { category ← "kir", issue ← "metal_invalid_elem", shape ← "ElemType", message ← "failed to decode buffer element type" }
+    }
+
+    require kind ≡ "Value" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← kind, message ← "metal printer: buffer element kind `§` is not implemented yet"(kind) }
+    mut string ty_kind ← ""
+    mut string scalar ← ""
+
+    do {
+        let program.TypeInfo info ← program.decode_type(tree, type_node)
+        ty_kind ← info.kind
+        scalar ← info.scalar
+    }
+    catch err {
+        let _ ? ← err
+        throw variant Refusal { category ← "kir", issue ← "metal_invalid_type", shape ← "Type", message ← "failed to decode buffer value type" }
+    }
+
+    require ty_kind ≡ "Scalar" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← ty_kind, message ← "metal printer: buffer value type `§` is not implemented yet"(ty_kind) }
+    return msl_scalar(scalar)
+}
+
+@ public
+fn build_stage_signature(sexp.Tree tree, program.Work work) → StageSignature ⇥ protocol.EmitError {
+    mut list<string> params ← empty
+    mut list<record.Binding> bindings ← empty
+    mut map<string, string> buffer_elems ← empty
+    mut int slot ← 0
+
+    for from work.params let p {
+        require p.kind ≡ "Buffer" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← p.kind, message ← "metal printer: parameter kind `§` is not implemented yet"(p.kind) }
+        let string elem_msl ← decode_buffer_scalar(tree, p.type_node)
+        let string qual ← when p.access ≡ "Read" then "device const " else "device "
+        params.append("§{qual}§{ty}* §{ident} [[buffer(§{slot})]]"(qual: qual, ty: elem_msl, ident: buffer_ident(p.name), slot: slot))
+        bindings.append(record.binding_buffer(slot, p))
+        buffer_elems.put(p.name, elem_msl)
+        slot ← slot + 1
+    }
+
+    params.append("uint3 kir_tid [[thread_position_in_threadgroup]]")
+    params.append("uint3 kir_gid [[threadgroup_position_in_grid]]")
+    params.append("uint3 kir_gsz [[threads_per_threadgroup]]")
+    return StageSignature { params ← params, bindings ← bindings, buffer_elems ← buffer_elems }
+}
