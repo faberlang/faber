@@ -13,10 +13,13 @@
 //! serves its own runtimes) and from the embedded runtime cache otherwise —
 //! the same preference the other native builders apply to their support sources.
 //! These are the recipes the corpus suites run on (the reference, product and
-//! simulation suites carry no recipe tables of their own). `clif` additionally needs
-//! `scripta/clif-link` and `runtime/clif`, which are not embedded: away from a
-//! checkout the `clif` default is refused with that reason, and a suite must
-//! pin its own table.
+//! simulation suites carry no recipe tables of their own). External emitter
+//! plugin targets (`go`, `swift`, `c`, `ts`, and `rust` when built without the
+//! `corpus-rust` workspace runner) default to `product = true` recipes that
+//! invoke `faber build -t <target>`. `clif` uses the checkout's `runtime/clif`
+//! and `scripta/clif-link` inside a build checkout, falls back to the embedded
+//! `prebuilt-clif-runtime` product build when installed away from a checkout,
+//! and refuses only when neither is present.
 //!
 //! Construction only builds recipes and resolves paths; it launches nothing,
 //! and the parent loader still checks configured runtimes exist before a case
@@ -52,6 +55,18 @@ pub(super) fn has_default(target: &str) -> bool {
     STANDARD_TARGETS.contains(&target)
 }
 
+/// Whether `target`'s default recipe requires an installed `faber-emit-<target>`
+/// external emitter plugin, so `cmd_corpus` can fail fast with `UNAVAILABLE`
+/// before staging any cases.
+pub(super) fn requires_external_emitter(target: &str) -> bool {
+    match target {
+        "go" | "swift" | "c" | "ts" | "python" | "wasm" => true,
+        #[cfg(not(feature = "corpus-rust"))]
+        "rust" => true,
+        _ => false,
+    }
+}
+
 /// Build profile selected for harness-level default recipes.
 ///
 /// `Correctness` keeps sanitizer instrumentation on C and debug profiles on
@@ -74,7 +89,14 @@ pub(super) fn default_recipe(
 ) -> Result<Option<SuiteTarget>, String> {
     let checkout = checkout_root();
     let embedded = faber_cli::package::embedded_runtime_root();
-    default_recipe_in_profile(target, checkout.as_deref(), embedded.as_deref(), profile)
+    let prebuilt_clif = faber_cli::package::has_embedded_clif_runtime();
+    default_recipe_in_profile_with_clif(
+        target,
+        checkout.as_deref(),
+        embedded.as_deref(),
+        profile,
+        prebuilt_clif,
+    )
 }
 
 /// The build checkout this binary was compiled from, when its runtime tree is
@@ -99,14 +121,27 @@ pub(super) fn default_recipe_in(
     default_recipe_in_profile(target, checkout, embedded, RecipeProfile::Correctness)
 }
 
-/// `default_recipe` against explicit roots and build profile, so tests can
-/// exercise both the embedded fallback and release-flag overrides without the
-/// real checkout.
+/// `default_recipe` against explicit roots and build profile, without an
+/// embedded `prebuilt-clif-runtime` archive, so tests can exercise checkout
+/// resolution, embedded-runtime fallback, and release-flag overrides cleanly.
+#[cfg(test)]
 pub(super) fn default_recipe_in_profile(
     target: &str,
     checkout: Option<&Path>,
     embedded: Option<&Path>,
     profile: RecipeProfile,
+) -> Result<Option<SuiteTarget>, String> {
+    default_recipe_in_profile_with_clif(target, checkout, embedded, profile, false)
+}
+
+/// `default_recipe` against explicit roots, build profile, and prebuilt CLIF
+/// archive availability.
+pub(super) fn default_recipe_in_profile_with_clif(
+    target: &str,
+    checkout: Option<&Path>,
+    embedded: Option<&Path>,
+    profile: RecipeProfile,
+    prebuilt_clif: bool,
 ) -> Result<Option<SuiteTarget>, String> {
     // The runtime base for a checkout-relative name: the checkout's own tree
     // when present, then the embedded cache when it carries the runtime. `None`
@@ -119,50 +154,43 @@ pub(super) fn default_recipe_in_profile(
     };
     let release = profile == RecipeProfile::Release;
     match target {
-        // The Rust lanes need only the runtime crate; the loader resolves and
-        // checks it (an embedded_only suite replaces it with the embedded one).
-        "rust" | "canonical" => Ok(base("runtime/rust").map(|runtime| {
+        #[cfg(feature = "corpus-rust")]
+        "rust" => Ok(base("runtime/rust").map(|runtime| {
             let mut recipe = shell(Some(runtime));
             recipe.release = release;
             recipe
         })),
-        "go" => {
+        #[cfg(not(feature = "corpus-rust"))]
+        "rust" => Ok(Some(plugin_product_recipe("rust", "rs", release))),
+        // The canonical lane is the legacy workspace Rust runner; it needs only
+        // the runtime crate path (resolved by the loader).
+        "canonical" => Ok(base("runtime/rust").map(|runtime| {
+            let mut recipe = shell(Some(runtime));
+            recipe.release = release;
+            recipe
+        })),
+        "go" => Ok(Some(plugin_product_recipe("go", "go", false))),
+        "ts" => {
             let mut recipe = shell(None).with_mode("external");
-            recipe.emit = Some("go".to_owned());
-            recipe.extension = Some("go".to_owned());
+            recipe.emit = Some("ts".to_owned());
+            recipe.extension = Some("ts".to_owned());
             recipe.product = true;
-            recipe.run = args(&["{artifact}"]);
+            recipe.emit_threads = true;
+            recipe.runtime_tool = Some("node".to_owned());
+            recipe.run = args(&["node", "{artifact}"]);
+            recipe.package_run = args(&["node", "{artifact}"]);
             Ok(Some(recipe))
         }
-        // Builtin hir-ts emit and runtime/typescript were removed with the
-        // radix-hir-ts retirement; corpus ts now needs external plugin
-        // faber-emit-ts or an explicit suite recipe.
-        "ts" => Err(
-            "standard target `ts` is served by the external `faber-emit-ts` plugin; install it or define `[targets.ts]` in the suite"
-                .to_owned(),
-        ),
-        // Builtin hir-swift emit and runtime/swift were removed with the
-        // radix-hir-swift retirement; corpus swift now needs external plugin
-        // faber-emit-swift or an explicit suite recipe.
-        "swift" => Err(
-            "standard target `swift` is served by the external `faber-emit-swift` plugin; install it or define `[targets.swift]` in the suite"
-                .to_owned(),
-        ),
-        // Builtin hir-c emit and runtime/c were removed with the radix-hir-c
-        // retirement; corpus c now needs external plugin faber-emit-c or an
-        // explicit suite recipe.
-        "c" => Err(
-            "standard target c has no in-tree default (C emission and runtime/c moved \
-             to external plugin faber-emit-c); pin [targets.c] in corpus.toml"
-                .to_owned(),
-        ),
+        "swift" => Ok(Some(plugin_product_recipe("swift", "swift", release))),
+        "c" => Ok(Some(plugin_product_recipe("c", "c", release))),
         "clif" => match checkout {
             Some(checkout) => Ok(Some(clif_recipe(
                 checkout.join("runtime/clif"),
                 &checkout.join("scripta/clif-link"),
             ))),
+            None if prebuilt_clif => Ok(Some(plugin_product_recipe("clif", "o", release))),
             None => Err(format!(
-                "standard target {target} needs the build checkout (scripta/clif-link and \
+                "standard target {target} needs an embedded clif runtime archive or the build checkout (scripta/clif-link and \
                  runtime/clif are not embedded); pin [targets.{target}] in corpus.toml"
             )),
         },
@@ -173,9 +201,15 @@ pub(super) fn default_recipe_in_profile(
             recipe.emit = Some("wasm".to_owned());
             recipe.extension = Some("wat".to_owned());
             recipe.runtime_tool = Some("node".to_owned());
-            recipe.run = args(&["node", "-e", "throw new Error('single-file wasm requires an external host')"]);
+            recipe.run = args(&[
+                "node",
+                "-e",
+                "throw new Error('single-file wasm requires an external host')",
+            ]);
             recipe.package_run = args(&[
-                "node", "--input-type=module", "-e",
+                "node",
+                "--input-type=module",
+                "-e",
                 "import {basename} from 'node:path'; import {pathToFileURL} from 'node:url'; import {readFile} from 'node:fs/promises'; if (basename(process.argv[1]) !== 'browser.mjs') throw new Error('non-browser wasm packages require an external host'); const m = await import(pathToFileURL(process.argv[1])); const x = m.instantiateFaber(await readFile(m.WASM_MODULE_URL), {seams: m.browserSeams(), onDiagnostic: text => process.stdout.write(text.endsWith('\\n') ? text : text + '\\n')}); x.exports.main();",
                 "{artifact}",
             ]);
@@ -261,6 +295,19 @@ impl SuiteTarget {
 /// Template words as a recipe command.
 fn args(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
+}
+
+/// Product-build recipe for a native target whose `faber build -t <target>`
+/// emits and links a runnable executable artifact directly (external emitter
+/// plugins and prebuilt-runtime `clif`).
+fn plugin_product_recipe(target: &str, extension: &str, release: bool) -> SuiteTarget {
+    let mut recipe = shell(None).with_mode("external");
+    recipe.emit = Some(target.to_owned());
+    recipe.extension = Some(extension.to_owned());
+    recipe.product = true;
+    recipe.release = release;
+    recipe.run = args(&["{artifact}"]);
+    recipe
 }
 
 /// clif: prepare builds the runtime archive once (release, its own target

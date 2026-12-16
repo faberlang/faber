@@ -2364,18 +2364,17 @@ fn a_pinned_c_refusal_passes_the_api_emit_route_an_unpinned_one_is_refused() {
 }
 
 #[test]
-fn narrow_integer_widening_suite_loads_without_retired_swift_recipe() {
+fn narrow_integer_widening_suite_loads_with_plugin_product_swift_recipe() {
     let suite =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/narrow-integer-widening");
     let loaded = load_suite(&suite, "clif")
         .unwrap_or_else(|error| panic!("narrow-integer-widening suite must load cleanly: {error}"));
     assert_eq!(loaded.cases.len(), 1);
-    let swift_err = load_suite(&suite, "swift")
-        .err()
-        .expect("swift must refuse through the external emitter gate rather than a dangling runtime/swift path")
-        .to_string();
-    assert!(
-        swift_err.contains("faber-emit-swift"),
-        "expected refusal naming faber-emit-swift: {swift_err}"
-    );
+    let swift = load_suite(&suite, "swift")
+        .unwrap_or_else(|error| panic!("swift must load as a plugin product recipe: {error}"));
+    let recipe = swift.recipe.expect("swift recipe");
+    assert!(recipe.product);
+    assert!(recipe.runtime.is_none());
+    assert_eq!(recipe.emit.as_deref(), Some("swift"));
+    assert_eq!(recipe.run, ["{artifact}"]);
 }

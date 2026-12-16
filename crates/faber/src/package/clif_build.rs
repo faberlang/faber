@@ -88,6 +88,14 @@ fn embedded_runtime_for_host<'a>(
     }
 }
 
+/// Whether this binary carries an embedded `runtime/clif` archive matching the
+/// current host triple.
+pub fn has_embedded_runtime() -> bool {
+    host_clif_target_triple()
+        .and_then(|host| embedded_runtime_for_host(PREBUILT_CLIF_RUNTIME, &host))
+        .is_ok()
+}
+
 /// Return the matching embedded `runtime/clif` archive staged in the shared cache.
 ///
 /// There is no checkout or Cargo fallback. `clif_runtime_archive_unavailable`
