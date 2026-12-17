@@ -67,6 +67,8 @@ class UnitInfo {
     let int resolver_node
     let int libraries_node
     let list<int> type_nodes
+    mut list<int> resolved_types
+    mut list<string> type_kinds
     let list<pkg.PackageEdge> local_edges
     mut list<int> console_defs
     mut list<UnitImportNs> ns_imports
@@ -87,13 +89,21 @@ class UnitGraph {
 
 fn make_unit_info(int unit_id, int tree_idx, string canonical_key, bool is_entry, bool is_local_module, sexp.Tree htree, int root_node, list<pkg.PackageEdge> local_edges) → UnitInfo {
     let int mod_node ← hir.find_child_by_tag(htree, root_node, "module")
-    let list<int> mod_kids ← hir.kids_or_empty(htree, mod_node)
-    let int items_node ← when mod_kids.length() ≽ 2 then mod_kids[1] else -1
-    let int entry_node ← when mod_kids.length() ≽ 3 then mod_kids[2] else -1
+    let int mod_n ← hir.kid_count(htree, mod_node)
+    let int items_node ← when mod_n ≽ 2 then hir.kid_at(htree, mod_node, 1) else -1
+    let int entry_node ← when mod_n ≽ 3 then hir.kid_at(htree, mod_node, 2) else -1
     let int resolver_node ← hir.find_child_by_tag(htree, root_node, "resolver")
     let int libraries_node ← hir.find_child_by_tag(htree, root_node, "libraries")
     let list<int> type_nodes ← hir.extract_type_nodes(htree, root_node)
-    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [], enum_aliases ← [] }
+    mut list<int> resolved_types ← []
+    mut list<string> type_kinds ← []
+
+    for exclusive type_nodes.length() {
+        resolved_types.append(-2)
+        type_kinds.append("")
+    }
+
+    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, resolved_types ← resolved_types, type_kinds ← type_kinds, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [], enum_aliases ← [] }
 }
 
 fn find_unit_by_key(list<UnitInfo> units, string key) → int {
@@ -139,21 +149,20 @@ fn has_alias_def(list<UnitStructAlias> xs, int def_id) → bool {
 }
 
 fn index_import_payload(sexp.Tree htree, mut UnitInfo u, int payload) → void {
-    let list<int> ks ← hir.kids_or_empty(htree, payload)
+    if hir.kid_count(htree, payload) ≺ 5 then return
 
-    if ks.length() ≺ 5 then return
+    let string path ← hir.string_atom_text(htree, hir.kid_at(htree, payload, 1))
+    let int iks_node ← hir.kid_at(htree, payload, 3)
+    let int iks_n ← hir.kid_count(htree, iks_node)
+    let bool is_selective ← hir.parse_bool_atom(htree, hir.kid_at(htree, payload, 4))
 
-    let string path ← hir.string_atom_text(htree, ks[1])
-    let list<int> iks ← hir.kids_or_empty(htree, ks[3])
-    let bool is_selective ← hir.parse_bool_atom(htree, ks[4])
+    for range 1 ‥ iks_n let i {
+        let int entry_node ← hir.kid_at(htree, iks_node, i)
 
-    for range 1 ‥ iks.length() let i {
-        let list<int> entry ← hir.kids_or_empty(htree, iks[i])
+        if hir.kid_count(htree, entry_node) ≺ 3 then continue
 
-        if entry.length() ≺ 3 then continue
-
-        let int def_id ← hir.decode_def_id(htree, entry[1])
-        let string name ← hir.string_atom_text(htree, entry[2])
+        let int def_id ← hir.decode_def_id(htree, hir.kid_at(htree, entry_node, 1))
+        let string name ← hir.string_atom_text(htree, hir.kid_at(htree, entry_node, 2))
 
         if path ≡ "norma:console" {
             if ¬ has_int(u.console_defs, def_id) {
@@ -171,16 +180,15 @@ fn index_import_payload(sexp.Tree htree, mut UnitInfo u, int payload) → void {
 
 fn index_unit_decl(sexp.Tree htree, mut UnitInfo u, int def_id, int def_node, int annots, int payload) → void {
     let string kind ← hir.head_sym(htree, payload)
-    let list<int> pks ← hir.kids_or_empty(htree, payload)
 
     if kind ≡ "import" {
         index_import_payload(htree, mut u, payload)
         return
     }
 
-    if pks.length() ≺ 2 then return
+    if hir.kid_count(htree, payload) ≺ 2 then return
 
-    let UnitItemRef item ← UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, pks[1]), annots_node ← annots, payload_node ← payload }
+    let UnitItemRef item ← UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, hir.kid_at(htree, payload, 1)), annots_node ← annots, payload_node ← payload }
 
     switch kind {
         case "function" { u.fn_items.append(item) }
@@ -200,28 +208,29 @@ fn index_unit_decl(sexp.Tree htree, mut UnitInfo u, int def_id, int def_node, in
 }
 
 fn index_unit_items(sexp.Tree htree, mut UnitInfo u) → void {
-    let list<int> iks ← hir.kids_or_empty(htree, u.items_node)
+    let int n ← hir.kid_count(htree, u.items_node)
 
-    for range 1 ‥ iks.length() let i {
-        let list<int> ks ← hir.kids_or_empty(htree, iks[i])
+    for range 1 ‥ n let i {
+        let int item_node ← hir.kid_at(htree, u.items_node, i)
 
-        if ks.length() ≺ 5 then continue
+        if hir.kid_count(htree, item_node) ≺ 5 then continue
 
-        let int def_id ← hir.decode_def_id(htree, ks[2])
-        index_unit_decl(htree, mut u, def_id, ks[2], ks[3], ks[4])
+        let int def_node ← hir.kid_at(htree, item_node, 2)
+        let int def_id ← hir.decode_def_id(htree, def_node)
+        index_unit_decl(htree, mut u, def_id, def_node, hir.kid_at(htree, item_node, 3), hir.kid_at(htree, item_node, 4))
     }
 }
 
 fn index_library_bindings(sexp.Tree htree, mut UnitInfo u, int bindings_node) → void {
-    let list<int> bks ← hir.kids_or_empty(htree, bindings_node)
+    let int n ← hir.kid_count(htree, bindings_node)
 
-    for range 1 ‥ bks.length() let i {
-        let list<int> row ← hir.kids_or_empty(htree, bks[i])
+    for range 1 ‥ n let i {
+        let int row_node ← hir.kid_at(htree, bindings_node, i)
 
-        if row.length() ≺ 4 then continue
+        if hir.kid_count(htree, row_node) ≺ 4 then continue
 
-        let int local_def ← hir.decode_def_id(htree, row[2])
-        let string pkey ← hir.library_identity_key(htree, row[3])
+        let int local_def ← hir.decode_def_id(htree, hir.kid_at(htree, row_node, 2))
+        let string pkey ← hir.library_identity_key(htree, hir.kid_at(htree, row_node, 3))
 
         if pkey ≡ "norma:console" {
             if ¬ has_int(u.console_defs, local_def) {
@@ -235,16 +244,16 @@ fn index_library_bindings(sexp.Tree htree, mut UnitInfo u, int bindings_node) �
 }
 
 fn index_library_items(sexp.Tree htree, mut UnitInfo u, int items_node) → void {
-    let list<int> iks ← hir.kids_or_empty(htree, items_node)
+    let int n ← hir.kid_count(htree, items_node)
 
-    for range 1 ‥ iks.length() let i {
-        let list<int> row ← hir.kids_or_empty(htree, iks[i])
+    for range 1 ‥ n let i {
+        let int row_node ← hir.kid_at(htree, items_node, i)
 
-        if row.length() ≺ 5 then continue
+        if hir.kid_count(htree, row_node) ≺ 5 then continue
 
-        let int item_def ← hir.decode_def_id(htree, row[2])
-        let string pkey ← hir.library_identity_key(htree, row[3])
-        let string ename ← hir.string_atom_text(htree, row[4])
+        let int item_def ← hir.decode_def_id(htree, hir.kid_at(htree, row_node, 2))
+        let string pkey ← hir.library_identity_key(htree, hir.kid_at(htree, row_node, 3))
+        let string ename ← hir.string_atom_text(htree, hir.kid_at(htree, row_node, 4))
 
         if pkey.length() ≻ 0 and pkey ≢ "norma:console" and ¬ has_sel_def(u.sel_imports, item_def) {
             u.sel_imports.append(UnitImportSel { local_def_id ← item_def, exported_name ← ename, raw_path ← pkey, target_unit ← -1 })
@@ -273,15 +282,15 @@ fn discover_unit_providers(sexp.Tree htree, UnitInfo parent, mut list<UnitInfo> 
 
     if provs_node ≺ 0 then return
 
-    let list<int> pks ← hir.kids_or_empty(htree, provs_node)
+    let int n ← hir.kid_count(htree, provs_node)
 
-    for range 1 ‥ pks.length() let i {
-        let list<int> row ← hir.kids_or_empty(htree, pks[i])
+    for range 1 ‥ n let i {
+        let int row_node ← hir.kid_at(htree, provs_node, i)
 
-        if row.length() ≺ 3 then continue
+        if hir.kid_count(htree, row_node) ≺ 3 then continue
 
-        let string raw_key ← hir.string_atom_text(htree, row[1])
-        let int carriage ← row[2]
+        let string raw_key ← hir.string_atom_text(htree, hir.kid_at(htree, row_node, 1))
+        let int carriage ← hir.kid_at(htree, row_node, 2)
 
         if raw_key ≡ "norma:console" or hir.head_sym(htree, carriage) ≢ "unit" then continue
 
@@ -324,15 +333,14 @@ fn resolve_unit_imports(list<UnitInfo> units, mut UnitInfo u) → void {
 }
 
 fn match_package_module_path(sexp.Tree htree, list<UnitInfo> units, int ident_node) → int {
-    let list<int> ks ← hir.kids_or_empty(htree, ident_node)
+    if hir.kid_count(htree, ident_node) ≺ 4 or hir.string_atom_text(htree, hir.kid_at(htree, ident_node, 1)) ≢ "package" then return -1
 
-    if ks.length() ≺ 4 or hir.string_atom_text(htree, ks[1]) ≢ "package" then return -1
-
-    let list<int> mks ← hir.kids_or_empty(htree, ks[3])
+    let int m_list ← hir.kid_at(htree, ident_node, 3)
+    let int m_n ← hir.kid_count(htree, m_list)
     mut list<string> segs ← []
 
-    for range 1 ‥ mks.length() let i {
-        segs.append(hir.string_atom_text(htree, mks[i]))
+    for range 1 ‥ m_n let i {
+        segs.append(hir.string_atom_text(htree, hir.kid_at(htree, m_list, i)))
     }
 
     if segs.length() ≡ 0 then return -1
@@ -384,11 +392,9 @@ fn has_enum_alias_def(list<UnitEnumAlias> xs, int def_id) → bool {
 }
 
 fn index_interface_enum(sexp.Tree htree, mut UnitInfo u, int target_unit, string ename, int payload) → void {
-    let list<int> eks ← hir.kids_or_empty(htree, payload)
+    if hir.kid_count(htree, payload) ≺ 3 then return
 
-    if eks.length() ≺ 3 then return
-
-    let int local_def ← hir.decode_def_id(htree, eks[1])
+    let int local_def ← hir.decode_def_id(htree, hir.kid_at(htree, payload, 1))
     let int variants_node ← hir.find_child_by_tag(htree, payload, "variants")
 
     if local_def ≽ 0 and ¬has_enum_alias_def(u.enum_aliases, local_def) {
@@ -397,30 +403,28 @@ fn index_interface_enum(sexp.Tree htree, mut UnitInfo u, int target_unit, string
 
     if variants_node ≺ 0 then return
 
-    let list<int> vks ← hir.kids_or_empty(htree, variants_node)
+    let int v_n ← hir.kid_count(htree, variants_node)
 
-    for range 1 ‥ vks.length() let vi {
-        let list<int> vk ← hir.kids_or_empty(htree, vks[vi])
+    for range 1 ‥ v_n let vi {
+        let int vnode ← hir.kid_at(htree, variants_node, vi)
 
-        if vk.length() ≺ 4 then continue
+        if hir.kid_count(htree, vnode) ≺ 4 then continue
 
-        let int vdef ← hir.decode_def_id(htree, vk[1])
-        let string vname ← hir.string_atom_text(htree, vk[2])
+        let int vdef ← hir.decode_def_id(htree, hir.kid_at(htree, vnode, 1))
+        let string vname ← hir.string_atom_text(htree, hir.kid_at(htree, vnode, 2))
         let string full_name ← «§::§»(ename, vname)
 
         if vdef ≽ 0 and ¬has_alias_def(u.struct_aliases, vdef) {
-            u.struct_aliases.append(UnitStructAlias { local_def_id ← vdef, target_unit ← target_unit, struct_name ← full_name, fields_node ← vk[3], canonical_sidx ← -1 })
+            u.struct_aliases.append(UnitStructAlias { local_def_id ← vdef, target_unit ← target_unit, struct_name ← full_name, fields_node ← hir.kid_at(htree, vnode, 3), canonical_sidx ← -1 })
         }
     }
 }
 
 fn index_interface_row(sexp.Tree htree, mut UnitInfo u, int target_unit, int row_node) → void {
-    let list<int> row ← hir.kids_or_empty(htree, row_node)
+    if hir.kid_count(htree, row_node) ≺ 3 then return
 
-    if row.length() ≺ 3 then return
-
-    let string sname ← hir.string_atom_text(htree, row[1])
-    let int payload ← row[2]
+    let string sname ← hir.string_atom_text(htree, hir.kid_at(htree, row_node, 1))
+    let int payload ← hir.kid_at(htree, row_node, 2)
     let string pkind ← hir.head_sym(htree, payload)
 
     if pkind ≡ "enum" {
@@ -430,11 +434,9 @@ fn index_interface_row(sexp.Tree htree, mut UnitInfo u, int target_unit, int row
 
     if pkind ≢ "struct" then return
 
-    let list<int> sks ← hir.kids_or_empty(htree, payload)
+    if hir.kid_count(htree, payload) ≺ 3 then return
 
-    if sks.length() ≺ 3 then return
-
-    let int local_def ← hir.decode_def_id(htree, sks[1])
+    let int local_def ← hir.decode_def_id(htree, hir.kid_at(htree, payload, 1))
     let int fields_node ← hir.find_child_by_tag(htree, payload, "fields")
 
     if local_def ≽ 0 and ¬has_alias_def(u.struct_aliases, local_def) {
@@ -448,10 +450,10 @@ fn index_interface_structs(sexp.Tree htree, list<UnitInfo> units, mut UnitInfo u
     if exports_node ≺ 0 then return
 
     let int target_unit ← resolve_interface_target(htree, units, u, iface_key, iface_node)
-    let list<int> eks ← hir.kids_or_empty(htree, exports_node)
+    let int e_n ← hir.kid_count(htree, exports_node)
 
-    for range 1 ‥ eks.length() let i {
-        index_interface_row(htree, mut u, target_unit, eks[i])
+    for range 1 ‥ e_n let i {
+        index_interface_row(htree, mut u, target_unit, hir.kid_at(htree, exports_node, i))
     }
 }
 
@@ -462,15 +464,15 @@ fn index_unit_struct_aliases(sexp.Tree htree, list<UnitInfo> units, mut UnitInfo
 
     if fis_node ≺ 0 then return
 
-    let list<int> rows ← hir.kids_or_empty(htree, fis_node)
+    let int r_n ← hir.kid_count(htree, fis_node)
 
-    for range 1 ‥ rows.length() let i {
-        let list<int> row ← hir.kids_or_empty(htree, rows[i])
+    for range 1 ‥ r_n let i {
+        let int row_node ← hir.kid_at(htree, fis_node, i)
 
-        if row.length() ≺ 3 then continue
+        if hir.kid_count(htree, row_node) ≺ 3 then continue
 
-        let string iface_key ← hir.string_atom_text(htree, row[1])
-        index_interface_structs(htree, units, mut u, iface_key, row[2])
+        let string iface_key ← hir.string_atom_text(htree, hir.kid_at(htree, row_node, 1))
+        index_interface_structs(htree, units, mut u, iface_key, hir.kid_at(htree, row_node, 2))
     }
 }
 

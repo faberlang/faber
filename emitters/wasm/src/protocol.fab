@@ -34,10 +34,10 @@ fn read_all_stdin() → string {
         if next ⊨ none then break
 
         let string line ↤ next
-        lines.append(line + "\n")
+        lines.append(line)
     }
 
-    return lines.join("")
+    return lines.join("\n")
 }
 
 @ public

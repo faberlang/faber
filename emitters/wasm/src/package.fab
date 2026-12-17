@@ -5,8 +5,6 @@ locale = "en"
 # Package transport (`package.json` + per-module HIR documents) and
 # single-document HIR loading for `faber-emit-wasm`.
 
-import from "norma:emitter"
-
 import from "norma:fs"
 
 import from "norma:json"
@@ -16,6 +14,8 @@ import from "norma:sexp"
 import from "norma:value"
 
 import from "./hir"
+
+import from "./hir_parse"
 
 @ public
 class PackageEdge {
@@ -47,34 +47,24 @@ fn is_safe_document_name(string doc) → bool {
 
 @ public
 fn parse_hir_document(string document) → sexp.Tree ⇥ string {
-    let string hir_section ← emitter.select_section(document, "hir")
-    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+    let sexp.Tree htree ← hir_parse.parse_hir_tree(document)
+    let int root_n ← sexp.kid_count(htree, htree.root)
 
-    do {
-        htree ← sexp.parse(hir_section)
-    }
-    catch err {
-        throw sexp.describe(err)
-    }
-
-    let list<int> kids ← sexp.kids_of(htree, htree.root)
-
-    if kids.length() ≡ 0 or hir.head_sym(htree, htree.root) ≢ "artifact" {
+    if root_n ≡ 0 or hir.head_sym(htree, htree.root) ≢ "artifact" {
         throw "expected top-level (artifact ...) form"
     }
 
-    if kids.length() ≺ 2 {
+    if root_n ≺ 2 {
         throw "missing HIR artifact header"
     }
 
-    let int header ← kids[1]
-    let list<int> hks ← hir.kids_or_empty(htree, header)
+    let int header ← sexp.kid_at(htree, htree.root, 1)
 
-    if hir.head_sym(htree, header) ≢ "header" or hks.length() ≺ 2 {
+    if hir.head_sym(htree, header) ≢ "header" or sexp.kid_count(htree, header) ≺ 2 {
         throw "missing HIR artifact header"
     }
 
-    let int schema ← hir.parse_int_atom(htree, hks[1])
+    let int schema ← hir.parse_int_atom(htree, sexp.kid_at(htree, header, 1))
 
     if schema ≢ 167 {
         throw "unsupported HIR schema version: §"(schema)

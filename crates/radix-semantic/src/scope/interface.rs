@@ -298,6 +298,15 @@ impl Resolver {
         // namespace that sorts later in `interfaces` (e.g. scene -> triga).
         // Keeping this phase global prevents BTreeMap order from hollowing
         // otherwise valid struct fields and callable signatures.
+        //
+        // Local identity-less aliases of the exact same resolved file (e.g.
+        // `import from "./schema" let schema` alongside `import from "./schema" let { Item }`)
+        // share one `source_alias_key` and unify their nominal shells here so
+        // sibling signatures do not fail with false `NominalTypeAmbiguous` skips.
+        let mut local_source_nominals: FxHashMap<
+            (&std::path::Path, InterfaceNominalKind, LexSymbol),
+            (TypeId, DefId),
+        > = FxHashMap::default();
         for &(namespace_name, interface) in &snapshots {
             let mut ctx = InterfaceInstallContext {
                 namespace_name,
@@ -306,8 +315,12 @@ impl Resolver {
                 types,
                 locale_pack: reader_for(namespace_name),
             };
-            let (namespace, imported) =
-                self.install_namespace_nominal_shells(&mut ctx, &mut skipped);
+            let (namespace, imported) = self.install_namespace_nominal_shells(
+                &mut ctx,
+                interface.source_alias_key.as_deref(),
+                &mut local_source_nominals,
+                &mut skipped,
+            );
             imported_interfaces.insert(namespace, imported);
         }
 
@@ -341,9 +354,14 @@ impl Resolver {
     }
 
     /// Phase 1 per namespace: record canonical export projections and install nominal shells.
-    fn install_namespace_nominal_shells(
+    fn install_namespace_nominal_shells<'p>(
         &mut self,
         ctx: &mut InterfaceInstallContext<'_>,
+        source_alias_key: Option<&'p std::path::Path>,
+        local_source_nominals: &mut FxHashMap<
+            (&'p std::path::Path, InterfaceNominalKind, LexSymbol),
+            (TypeId, DefId),
+        >,
         skipped: &mut Vec<FileInterfaceSkippedExport>,
     ) -> (LexSymbol, ImportedFileInterface) {
         let namespace = ctx.interner.intern(ctx.namespace_name);
@@ -378,6 +396,8 @@ impl Resolver {
             let Some(imported) = self.install_nominal_export_shell(
                 &export.kind,
                 projected.export_identity.as_ref(),
+                source_alias_key,
+                local_source_nominals,
                 ctx.types,
                 ctx.interner,
             ) else {
@@ -420,30 +440,114 @@ impl Resolver {
     }
 
     /// Install a phase-1 shell for nominal exports (`struct`, `enum`, `interface`).
-    fn install_nominal_export_shell(
+    fn install_nominal_export_shell<'a>(
         &mut self,
         kind: &FileExportKind,
         export_identity: Option<&InterfaceLibraryIdentity>,
+        source_alias_key: Option<&'a std::path::Path>,
+        local_source_nominals: &mut FxHashMap<
+            (&'a std::path::Path, InterfaceNominalKind, LexSymbol),
+            (TypeId, DefId),
+        >,
         types: &mut TypeTable,
         interner: &mut radix_lexer::Interner,
     ) -> Option<ImportedFileExport> {
+        let local_key = export_identity
+            .is_none()
+            .then_some(source_alias_key)
+            .flatten();
         match kind {
             FileExportKind::Struct(strukt) => {
-                Some(self.import_struct_file_export_shell(strukt, types, interner, export_identity))
+                let name = interner.intern(&strukt.name);
+                if let Some(path) = local_key
+                    && let Some(&(existing_ty, existing_def)) =
+                        local_source_nominals.get(&(path, InterfaceNominalKind::Struct, name))
+                {
+                    let type_params = strukt
+                        .params
+                        .iter()
+                        .map(|param| interner.intern(&param.name))
+                        .collect();
+                    return Some(ImportedFileExport::Struct(ImportedFileStruct {
+                        is_json: strukt.is_json,
+                        implements: Vec::new(),
+                        def_id: existing_def,
+                        ty: existing_ty,
+                        fields: Vec::new(),
+                        methods: Vec::new(),
+                        type_params,
+                    }));
+                }
+                let imported =
+                    self.import_struct_file_export_shell(strukt, types, interner, export_identity);
+                if let Some(path) = local_key
+                    && let ImportedFileExport::Struct(ref s) = imported
+                {
+                    local_source_nominals
+                        .insert((path, InterfaceNominalKind::Struct, name), (s.ty, s.def_id));
+                }
+                Some(imported)
             }
-            FileExportKind::Enum(nominal) => Some(self.import_enum_file_export(
-                interner.intern(&nominal.name),
-                types,
-                nominal,
-                interner,
-                export_identity,
-            )),
-            FileExportKind::Interface(nominal) => Some(self.install_interface_file_export_shell(
-                nominal,
-                types,
-                interner,
-                export_identity,
-            )),
+            FileExportKind::Enum(nominal) => {
+                let name = interner.intern(&nominal.name);
+                if let Some(path) = local_key
+                    && let Some(&(existing_ty, existing_def)) =
+                        local_source_nominals.get(&(path, InterfaceNominalKind::Enum, name))
+                {
+                    return Some(ImportedFileExport::Type(ImportedFileType {
+                        ty: existing_ty,
+                        def_id: Some(existing_def),
+                        methods: Vec::new(),
+                        decl_param_kinds: InterfaceGenericParam::kinds(&nominal.params),
+                    }));
+                }
+                let imported =
+                    self.import_enum_file_export(name, types, nominal, interner, export_identity);
+                if let Some(path) = local_key
+                    && let ImportedFileExport::Type(ImportedFileType {
+                        ty,
+                        def_id: Some(def_id),
+                        ..
+                    }) = &imported
+                {
+                    local_source_nominals
+                        .insert((path, InterfaceNominalKind::Enum, name), (*ty, *def_id));
+                }
+                Some(imported)
+            }
+            FileExportKind::Interface(nominal) => {
+                let name = interner.intern(&nominal.name);
+                if let Some(path) = local_key
+                    && let Some(&(existing_ty, existing_def)) =
+                        local_source_nominals.get(&(path, InterfaceNominalKind::Interface, name))
+                {
+                    return Some(ImportedFileExport::Type(ImportedFileType {
+                        ty: existing_ty,
+                        def_id: Some(existing_def),
+                        methods: Vec::new(),
+                        decl_param_kinds: InterfaceGenericParam::kinds(&nominal.params),
+                    }));
+                }
+                let imported = self.install_interface_file_export_shell(
+                    nominal,
+                    types,
+                    interner,
+                    export_identity,
+                );
+                if let Some(path) = local_key
+                    && let ImportedFileExport::Type(ImportedFileType {
+                        ty,
+                        def_id: Some(def_id),
+                        ..
+                    }) = &imported
+                {
+                    local_source_nominals.insert(
+                        (path, InterfaceNominalKind::Interface, name),
+                        (*ty, *def_id),
+                    );
+                }
+                Some(imported)
+            }
             FileExportKind::TypeAlias(_)
             | FileExportKind::Const(..)
             | FileExportKind::Function(_) => None,

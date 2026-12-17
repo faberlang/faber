@@ -343,6 +343,90 @@ fn identity_bearing_alias_unifies_while_distinct_identities_mark_legacy_short_na
 }
 
 #[test]
+fn local_source_alias_key_unifies_while_distinct_paths_remain_ambiguous() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let make_local_iface = |path: &str| {
+        let mut iface = FileInterface::new();
+        iface.source_alias_key = Some(std::path::PathBuf::from(path));
+        iface.insert(FileExport {
+            name: "Item".to_owned(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                is_json: false,
+                implements: Vec::new(),
+                name: "Item".to_owned(),
+                params: Vec::new(),
+                fields: Vec::new(),
+                methods: Vec::new(),
+                annotation_contract: None,
+            }),
+        });
+        iface.insert(FileExport {
+            name: "make_item".to_owned(),
+            kind: FileExportKind::Function(plain_callable(nominal_snapshot(
+                InterfaceNominalKind::Struct,
+                "Item",
+                None,
+            ))),
+        });
+        iface
+    };
+
+    // Same local sibling imported under both namespace ("schema") and path ("./schema")
+    // must unify to one DefId and not skip make_item with W0027.
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([
+                (
+                    "schema".to_owned(),
+                    make_local_iface("/tmp/proj/schema.fab"),
+                ),
+                (
+                    "./schema".to_owned(),
+                    make_local_iface("/tmp/proj/schema.fab"),
+                ),
+            ]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("interfaces install");
+    assert!(
+        skipped.is_empty(),
+        "local aliases of one sibling file must not trigger W0027: {skipped:?}"
+    );
+
+    let item_sym = interner.intern("Item");
+    let ns_def = resolver
+        .namespace_file_struct_def(interner.intern("schema"), item_sym)
+        .expect("schema.Item installed");
+    let path_def = resolver
+        .namespace_file_struct_def(interner.intern("./schema"), item_sym)
+        .expect("./schema.Item installed");
+    assert_eq!(ns_def, path_def);
+    assert!(!resolver.imported_nominal_type_is_ambiguous(InterfaceNominalKind::Struct, item_sym));
+
+    // Distinct local files exporting the same short name must stay ambiguous.
+    let mut resolver2 = Resolver::new();
+    let mut interner2 = Interner::new();
+    let mut types2 = TypeTable::new();
+    let skipped2 = resolver2
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([
+                ("a".to_owned(), make_local_iface("/tmp/proj/a.fab")),
+                ("b".to_owned(), make_local_iface("/tmp/proj/b.fab")),
+            ]),
+            &mut interner2,
+            &mut types2,
+        )
+        .expect("interfaces install");
+    let item_sym2 = interner2.intern("Item");
+    assert!(resolver2.imported_nominal_type_is_ambiguous(InterfaceNominalKind::Struct, item_sym2));
+    assert!(!skipped2.is_empty());
+}
+
+#[test]
 fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
     let mut resolver = Resolver::new();
     let mut interner = Interner::new();

@@ -120,9 +120,37 @@ fn refusal(string code, string detail) → Reply {
 @ public
 fn select_section(string input, string tier) → string ⇥ string {
     let list<b8> bytes ↤ input
-    let document.Selection section ← document.select(bytes, tier, bytes.length(), bytes.length())
-    let string selected ↤ bytes[section.start ‥ section.end] ⊥ ""
-    return selected.replace("\r\n", "\n")
+    let int total ← bytes.length()
+    let document.Selection section ← document.select(bytes, tier, total, total)
+    mut string selected ← input
+
+    if section.start ≻ 0 or section.end ≺ total {
+        mut int char_start ← 0
+
+        for exclusive section.start let i {
+            let int b ↤ bytes[i] ↦ u8
+
+            if b ≺ 128 or b ≽ 192 then char_start ↑
+        }
+
+        mut int char_end ← input.length()
+
+        if section.end ≺ total {
+            char_end ← char_start
+
+            for range section.start ‥ section.end let i {
+                let int b ↤ bytes[i] ↦ u8
+
+                if b ≺ 128 or b ≽ 192 then char_end ↑
+            }
+        }
+
+        selected ← input[char_start ‥ char_end]
+    }
+
+    if selected.contains("\r\n") then return selected.replace("\r\n", "\n")
+
+    return selected
 }
 
 fn symbol_is(sexp.Tree tree, int id, string name) → bool {

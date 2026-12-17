@@ -62,6 +62,12 @@ pub struct FileInterface {
     /// Deliberately excluded from portable interfaces: a Source row is not a body provider.
     #[serde(skip)]
     pub device_source_bodies: Option<DeviceSourceBodies>,
+    /// Canonical resolved file path for identity-less local imports, allowing
+    /// multiple import bindings of the same local file (e.g. `import from "./schema" let schema`
+    /// and `import from "./schema" let { Item }`) to unify their nominal shells instead of
+    /// triggering false `NominalTypeAmbiguous` skips. Never serialized into portable artifacts.
+    #[serde(skip)]
+    pub source_alias_key: Option<std::path::PathBuf>,
     /// Public declarations keyed by their export spelling, in lexical key order.
     pub exports: BTreeMap<String, FileExport>,
     /// Exported functions marked `@ nondum`, keyed by export name.
@@ -158,6 +164,7 @@ impl FileInterface {
     #[must_use]
     pub fn normalized_for_digest(&self) -> Self {
         let mut copy = self.clone();
+        copy.source_alias_key = None;
         for route in copy.routes.values_mut() {
             route.span = radix_lexer::Span::default();
         }
