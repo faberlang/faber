@@ -44,7 +44,8 @@ in `emitters/metal/` (`faber-emit-metal`); see Pipeline below.
 
 Keep local verification lean — this is a large Rust workspace, and full binary builds + corpus sweeps run post-merge (`build-faber-edge.yml` → `corpus.yml`) rather than on pull-request iterations.
 
-- **Default local verification:** Format touched Rust files (`rustfmt --edition 2024 <files>`), check only touched crates without linking debug test binaries, and run targeted tests by name:
+- **Verification hierarchy:** The **corpus (`corpus/reference`, `corpus/product`, `corpus/behavior`) is the authoritative shipping gate** (Tier 2 promotes `faber-danger-zone` → `faber-edge` on green CLIF-JIT corpus). Add new language, compiler, and runtime coverage as corpus cases rather than new Rust unit tests. Keep existing Rust tests in tree (do not mass-delete them), and **when a Rust test breaks, look at migrating what it checks into a corpus test and removing the broken Rust test** — fix a Rust test in place only when it covers a non-corpus surface (CLI flags/commands, LSP, MCP, installer/update, or low-level host/device plumbing).
+- **Default local verification:** Format touched Rust files (`rustfmt --edition 2024 <files>`), check only touched crates without linking debug test binaries, and run targeted tests or corpus cases by name:
   ```bash
   cargo check --locked -p <crate> --all-targets
   cargo test --locked -p <crate> <test_filter>
