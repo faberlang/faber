@@ -7,6 +7,7 @@ contract is refused before the stub is invoked.
 """
 
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -126,23 +127,36 @@ class ReadmeExampleChecker(unittest.TestCase):
         self.assertFalse(contract("fab fragment typo").valid)
         self.assertFalse(contract("fab reject=E0194").valid)
 
-    def test_packaged_readme_has_seven_runnable_programs(self):
+    def test_packaged_readme_has_eight_runnable_programs(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        lines = readme.splitlines()
         blocks = MODULE["extract_blocks"](readme)
-        self.assertEqual(len(blocks), 7)
+        self.assertEqual(len(blocks), 8)
         for index, block in enumerate(blocks, 1):
             contract = MODULE["contract_for"](block.info)
             self.assertTrue(contract.ok and not contract.skipped, block.info)
-            self.assertNotIn("·", block.source, f"retired middle dot at line {block.line}")
-            self.assertIn('import from "norma:console"', block.source)
+            code_without_strings = re.sub(r'"(?:\\.|[^"\\])*"', '""', block.source)
+            self.assertNotIn("·", code_without_strings, f"retired middle dot at line {block.line}")
             self.assertNotRegex(block.source, r"(?m)^\s*print\s+")
-            self.assert_corpus_source_matches(f"public-{index}", block.source)
-        after_example = "\n".join(readme.splitlines()[blocks[3].line:])
-        following = after_example.split("```\n", 1)[1].lstrip()
-        self.assertTrue(following.startswith("```text\n"))
-        output = following.removeprefix("```text\n").split("\n```", 1)[0]
-        case = (ROOT / "corpus/behavior/getting-started-readme/public-4/main.fab").read_text(encoding="utf-8")
-        self.assertEqual(case.split("+++ text stdout\n", 1)[1].rstrip("\n"), output)
+            source = block.source
+            if source.startswith("+++ toml"):
+                source = source.split("+++ faber\n", 1)[1]
+            if "+++ faber test" not in source:
+                self.assertRegex(source, r'import from "(?:faber|norma):console"')
+            self.assert_corpus_source_matches(f"public-{index}", source)
+
+            case = (ROOT / f"corpus/behavior/getting-started-readme/public-{index}/main.fab").read_text(
+                encoding="utf-8"
+            )
+            if "\n+++ text stdout\n" not in case:
+                continue
+            after_example = "\n".join(lines[block.line :])
+            following = after_example.split("```\n", 1)[1].lstrip()
+            if following.startswith("```sh\n"):
+                following = following.split("\n```\n", 1)[1].lstrip()
+            self.assertTrue(following.startswith("```text\n"), f"public-{index} missing text output")
+            output = following.removeprefix("```text\n").split("\n```", 1)[0]
+            self.assertEqual(case.split("+++ text stdout\n", 1)[1].rstrip("\n"), output)
 
     def assert_corpus_source_matches(self, name, source):
         path = ROOT / "corpus/behavior/getting-started-readme" / name / "main.fab"

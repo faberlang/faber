@@ -241,11 +241,11 @@ jobs:
             exit 0
           fi
           if gh api --paginate "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" --jq '.[].filename' \
-             | grep -Eq '^(scripta/|\.github/|grammar/sources/)'; then
+             | grep -Eq '^(scripta/|\.github/|grammar/sources/|README\.md$|docs/language-snapshot\.md$|skills/faber/|corpus/behavior/getting-started-readme/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No changes under scripta/, .github/, or grammar/sources/; skipping tooling script tests."
+            echo "No changes under scripta/, .github/, grammar/sources/, or tested README/skill docs; skipping tooling script tests."
           fi
       - name: Run CI & scripta fixture tests
         if: steps.filter.outputs.run == 'true'
