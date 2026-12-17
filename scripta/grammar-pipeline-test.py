@@ -238,11 +238,15 @@ class GrammarPipelineLiveTest(unittest.TestCase):
         )
         cls.locale_renders: dict[str, str] = {}
         locale_files: list[tuple[Path, str]] = []
+        en_glossary = cls.pipeline.load_glossary(
+            cls.source_path.with_name("glossary.en.toml"), spine=keys
+        )
         for locale in cls.pipeline.LOCALES:
             glossary_path = cls.source_path.with_name(f"glossary.{locale}.toml")
             if not glossary_path.is_file():
                 continue
-            glossary = cls.pipeline.load_glossary(glossary_path, spine=keys)
+            fallback = None if locale in cls.pipeline.CORE_EBNF_LOCALES else en_glossary
+            glossary = cls.pipeline.load_glossary(glossary_path, spine=keys, fallback=fallback)
             rendered = cls.pipeline.render_with_glossary(
                 cls.identity_text,
                 glossary,
@@ -1517,12 +1521,14 @@ class GrammarPipelineLocaleSubstitutionTest(unittest.TestCase):
         source = default_source_fg(pipeline)
         identity, _ = pipeline.generated_artifacts(source, source.with_name("sidecar.en.toml"))
         keys = pipeline.keyword_spine(source.read_text(encoding="utf-8"), source)
+        en_glossary = pipeline.load_glossary(source.with_name("glossary.en.toml"), spine=keys)
         for locale in pipeline.LOCALES:
             glossary_path = source.with_name(f"glossary.{locale}.toml")
             if not glossary_path.is_file():
                 continue
             with self.subTest(locale=locale):
-                glossary = pipeline.load_glossary(glossary_path, spine=keys)
+                fallback = None if locale in pipeline.CORE_EBNF_LOCALES else en_glossary
+                glossary = pipeline.load_glossary(glossary_path, spine=keys, fallback=fallback)
                 text = pipeline.render_with_glossary(identity, glossary, keys, locale=locale)
                 clause = next(line for line in text.splitlines() if line.startswith("filum_clause ::= "))
                 self.assertRegex(clause, r"^filum_clause ::= '[^']+' \('lane' \| 'group' \| 'ordered'\)$")
@@ -1596,7 +1602,8 @@ class GrammarPipelineLocaleSubstitutionTest(unittest.TestCase):
 
         glossary_path = source.with_name("glossary.zh-Hant.toml")
         self.assertTrue(glossary_path.is_file(), glossary_path)
-        glossary = pipeline.load_glossary(glossary_path, spine=keys)
+        en_glossary = pipeline.load_glossary(source.with_name("glossary.en.toml"), spine=keys)
+        glossary = pipeline.load_glossary(glossary_path, spine=keys, fallback=en_glossary)
         rendered = pipeline.render_with_glossary(
             identity, glossary, keys, path="EBNF.zh-Hant.md", locale="zh-Hant"
         )
@@ -1615,10 +1622,12 @@ class GrammarPipelineLocaleSubstitutionTest(unittest.TestCase):
         pipeline = self.pipeline
         source = default_source_fg(pipeline)
         keys = pipeline.keyword_spine(source.read_text(encoding="utf-8"), source)
+        en_glossary = pipeline.load_glossary(source.with_name("glossary.en.toml"), spine=keys)
         for locale in pipeline.LOCALES:
             path = source.with_name(f"glossary.{locale}.toml")
             self.assertTrue(path.is_file(), path)
-            mapping = pipeline.load_glossary(path, spine=keys)
+            fallback = None if locale in pipeline.CORE_EBNF_LOCALES else en_glossary
+            mapping = pipeline.load_glossary(path, spine=keys, fallback=fallback)
             poisoned = dict(mapping)
             poisoned["not_a_keyword"] = "x"
             with tempfile.TemporaryDirectory() as tmp:
@@ -1628,7 +1637,7 @@ class GrammarPipelineLocaleSubstitutionTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 with self.assertRaises(pipeline.SubstitutionError) as raised:
-                    pipeline.load_glossary(poison_path, spine=keys)
+                    pipeline.load_glossary(poison_path, spine=keys, fallback=fallback)
                 self.assertIn("not_a_keyword", str(raised.exception))
 
     def test_localized_inline_schema_and_constant(self) -> None:
@@ -1638,12 +1647,16 @@ class GrammarPipelineLocaleSubstitutionTest(unittest.TestCase):
         keys = pipeline.keyword_spine(source.read_text(encoding="utf-8"), source)
         self.assertIn("`schema S { columna numerus id }`", identity)
         self.assertIn("`fixum numerus LIMES = 4096`", identity)
+        en_glossary = pipeline.load_glossary(source.with_name("glossary.en.toml"), spine=keys)
         for locale, schema, constant in (
             ("en", "schema S { column int id }", "const int LIMES = 4096"),
             ("he", "סכמה S { עמודה שלם id }", "קבוע שלם LIMES = 4096"),
         ):
             with self.subTest(locale=locale):
-                glossary = pipeline.load_glossary(source.with_name(f"glossary.{locale}.toml"), spine=keys)
+                fallback = None if locale in pipeline.CORE_EBNF_LOCALES else en_glossary
+                glossary = pipeline.load_glossary(
+                    source.with_name(f"glossary.{locale}.toml"), spine=keys, fallback=fallback
+                )
                 rendered = pipeline.render_with_glossary(identity, glossary, keys, locale=locale)
                 self.assertIn(f"`{schema}`", rendered)
                 self.assertIn(f"`{constant}`", rendered)

@@ -1194,7 +1194,12 @@ def render_with_glossary(
     return rendered
 
 
-def load_glossary(path: Path, *, spine: set[str]) -> dict[str, str]:
+def load_glossary(
+    path: Path,
+    *,
+    spine: set[str],
+    fallback: dict[str, str] | None = None,
+) -> dict[str, str]:
     if not path.is_file():
         raise SubstitutionError(f"missing locale glossary: {display_path(path)}")
     with path.open("rb") as handle:
@@ -1204,6 +1209,10 @@ def load_glossary(path: Path, *, spine: set[str]) -> dict[str, str]:
         raise SubstitutionError(f"{display_path(path)}: keywords must be a table")
     mapping = {str(key): str(value) for key, value in keywords.items()}
     extra = sorted(set(mapping) - spine)
+    if fallback is not None:
+        for key in spine - set(mapping):
+            if key in fallback:
+                mapping[key] = fallback[key]
     missing = sorted(spine - set(mapping))
     problems: list[str] = []
     if extra:
