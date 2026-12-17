@@ -3,9 +3,10 @@
 
 `scripta/locked-release-build` owns the pinned build, path remaps, SOURCE_DATE_EPOCH,
 leakage check, dev-kit assembly and verification, archive, checksum, smoke test,
-and identity receipt. The release workflow and local release gate call it.
-The workflow must not restate any recipe steps, and its native-target matrix
-must retain both verified archive identities.
+and identity receipt. The shipping build workflow (`build-faber-edge.yml`) and local
+release gate call it (`release-faber.yml` promotes verified `faber-edge` archives
+without rebuilding). The workflow must not restate any recipe steps, and its
+native-target matrix must retain both verified archive identities.
 
 Stdlib-only python3; reads the committed files, runs nothing.
 """
@@ -21,7 +22,7 @@ SCAN = Path(__file__).resolve().parent / "scan-release-leakage"
 GATE = Path(__file__).resolve().parent / "release-gate"
 STUDIO_CI = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "studio-ci.yml"
 WORKFLOWS = (
-    Path(__file__).resolve().parent.parent / ".github" / "workflows" / "release-faber.yml",
+    Path(__file__).resolve().parent.parent / ".github" / "workflows" / "build-faber-edge.yml",
     Path(__file__).resolve().parent.parent / ".github" / "workflows" / "needs-release.yml",
 )
 

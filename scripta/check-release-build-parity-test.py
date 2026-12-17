@@ -15,7 +15,7 @@ SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
 PARITY = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(PARITY)
 
-RELEASE = Path(".github/workflows/release-faber.yml")
+RELEASE = Path(".github/workflows/build-faber-edge.yml")
 STUDIO_CI = Path(".github/workflows/studio-ci.yml")
 RECIPE = Path("scripta/locked-release-build")
 

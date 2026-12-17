@@ -1,26 +1,35 @@
-# Release Faber — manual `workflow_dispatch` runner (stable, dry-run, or nightly).
+# Release Faber — daily (`schedule`) and manual (`workflow_dispatch`) Tier 3
+# zero-rebuild promoter in the three-tier release pipeline:
 #
-#   plan     read crates/faber/Cargo.toml; check release state in faberlang/releases
-#   build    locked release build per target (macOS arm64 & Linux x86_64 glibc 2.28),
-#            leakage scan, dev-kit verify, package, smoke
-#   publish  upload as a draft, download it back and check it, make it public,
-#            tag faber/vX.Y.Z (unless nightly or dry_run)
-#   tap      Formula/faber.rb in faberlang/homebrew-tap including matching
-#            faber-device-runtime checksums when published (unless nightly or dry_run)
+#   plan             inspect `faber-edge` (`edge.json`) in `faberlang/releases` and the
+#                    latest published `faber-vX.Y.Z` release; require >= 24 hours since
+#                    the previous minor release (unless `force=true`), a newer `edge`
+#                    commit SHA, and an unpublished target version
+#   publish          download and SHA-256-verify both `faber-edge` archives and identity
+#                    receipts (no rebuild), smoke-check the Linux binary's clean release
+#                    version, publish `faber-vX.Y.Z` (Latest) to `faberlang/releases`,
+#                    and tag + publish GitHub Release `faber/vX.Y.Z` on `faberlang/faber`
+#                    with release notes and archive links
+#   tap              update `Formula/faber.rb` in `faberlang/homebrew-tap`
+#   bump-next-minor  open a PR bumping `crates/faber/Cargo.toml` + `Cargo.lock` to the
+#                    next minor version (`1.(Y+1).0`) so the next hourly danger-zone
+#                    build targets the next minor
 #
-# Uses org GitHub App (`FABER_APP_ID` / `FABER_APP_PRIVATE_KEY`, short-lived token scoped
-# to `faber`, `releases`, and `homebrew-tap`) with `secrets.FABER_PUBLISH_TOKEN` fallback.
+# Uses org GitHub App (`FABER_APP_ID` / `FABER_APP_PRIVATE_KEY`) with
+# `secrets.FABER_PUBLISH_TOKEN` fallback.
 name: Release Faber
 
 on:
+  schedule:
+    - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
-      nightly:
-        description: Publish a nightly prerelease of main (no version bump, notes or tap)
+      force:
+        description: Promote latest faber-edge now even if less than 24 hours since the previous minor release
         type: boolean
         default: false
       dry_run:
-        description: Build, verify, and upload workflow artifacts without publishing or tagging
+        description: Validate promotion plan and verify edge archives without publishing, tagging, or bumping
         type: boolean
         default: false
 
@@ -34,6 +43,8 @@ permissions:
 env:
   RELEASE_REPO: faberlang/releases
   TAP_REPO: faberlang/homebrew-tap
+  EDGE_TAG: faber-edge
+  COOLDOWN_SECONDS: "86400"
   GIT_AUTHOR_NAME: Ian Zepp
   GIT_AUTHOR_EMAIL: 757705+ianzepp@users.noreply.github.com
   GIT_COMMITTER_NAME: Ian Zepp
@@ -41,225 +52,270 @@ env:
 
 jobs:
   plan:
-    name: Plan
+    name: Plan Promotion
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
+      should_release: ${{ steps.plan.outputs.should_release }}
       version: ${{ steps.plan.outputs.version }}
-      release: ${{ steps.plan.outputs.release }}
-      published: ${{ steps.plan.outputs.published }}
-      tag: ${{ steps.plan.outputs.tag }}
-      nightly: ${{ steps.plan.outputs.nightly }}
+      next_version: ${{ steps.plan.outputs.next_version }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      source_tag: ${{ steps.plan.outputs.source_tag }}
+      edge_sha: ${{ steps.plan.outputs.edge_sha }}
+      edge_sha10: ${{ steps.plan.outputs.edge_sha10 }}
+      commit_epoch: ${{ steps.plan.outputs.commit_epoch }}
+      last_source_tag: ${{ steps.plan.outputs.last_source_tag }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Read version and release state
+      - name: Evaluate faber-edge promotion eligibility
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly && 'true' || 'false' }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && 'true' || 'false' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
         shell: bash
         run: |
           set -euo pipefail
-          version="$(
-            awk '
-              /^\[package\]/ { in_package=1; next }
-              /^\[/ && in_package { exit }
-              in_package && /^version[[:space:]]*=/ { gsub(/"/, "", $3); print $3; exit }
-            ' crates/faber/Cargo.toml
-          )"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::crates/faber/Cargo.toml version must look like 1.38.0; got '${version}'" >&2
-            exit 1
-          fi
-          tag="faber-v${version}"
-          if [[ "$NIGHTLY" == "true" ]]; then
-            tag="faber-v${version}-nightly.$(date -u +%Y%m%d)"
-          fi
-          if out="$(gh release view "$tag" --repo "$RELEASE_REPO" --json isDraft -q .isDraft 2>&1)"; then
-            if [[ "$out" == "false" ]]; then state=published; else state=draft; fi
-          elif [[ "$out" == *"release not found"* ]]; then
-            state=none
-          else
-            echo "::error::cannot read ${RELEASE_REPO} ${tag}: ${out}" >&2
-            exit 1
-          fi
-          published=false
-          [[ "$state" == "published" ]] && published=true
-          release=true
-          echo "faber ${version}: ${RELEASE_REPO} ${tag} is ${state}; release=${release}; dry_run=${DRY_RUN}"
+          python3 - <<'PY' > "$RUNNER_TEMP/plan.env"
+          import datetime
+          import json
+          import os
+          import re
+          import shlex
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          release_repo = os.environ["RELEASE_REPO"]
+          edge_tag = os.environ["EDGE_TAG"]
+          cooldown = int(os.environ["COOLDOWN_SECONDS"])
+          force = os.environ["FORCE"] == "true"
+          dry_run = os.environ["DRY_RUN"] == "true"
+
+          def gh(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(
+                  ["gh", *args],
+                  text=True,
+                  capture_output=True,
+                  check=check,
+              )
+
+          def emit(outputs: dict[str, str], summary: str) -> None:
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as f:
+                      f.write(summary + "\n")
+              print(summary, file=sys.stderr)
+              for k, v in outputs.items():
+                  print(f"{k}={shlex.quote(v)}")
+
+          def skip(reason: str) -> None:
+              emit(
+                  {
+                      "should_release": "false",
+                      "version": "",
+                      "next_version": "",
+                      "release_tag": "",
+                      "source_tag": "",
+                      "edge_sha": "",
+                      "edge_sha10": "",
+                      "commit_epoch": "0",
+                      "last_source_tag": "",
+                      "dry_run": "true" if dry_run else "false",
+                  },
+                  f"Skipping minor release promotion: {reason}",
+              )
+              sys.exit(0)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              dl = gh(
+                  "release", "download", edge_tag,
+                  "--repo", release_repo,
+                  "--pattern", "edge.json",
+                  "--dir", tmp,
+                  "--clobber",
+                  check=False,
+              )
+              if dl.returncode != 0:
+                  skip(f"{release_repo}@{edge_tag} has no edge.json yet")
+              edge = json.loads((Path(tmp) / "edge.json").read_text(encoding="utf-8"))
+
+          edge_sha = str(edge.get("sha") or "").strip().lower()
+          if not re.fullmatch(r"[0-9a-f]{40}", edge_sha):
+              raise SystemExit(f"::error::edge.json has invalid sha: {edge_sha!r}")
+          commit_epoch = int(edge.get("commit_epoch") or 0)
+          platforms = edge.get("platforms") or {}
+
+          versions: set[str] = set()
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+              entry = platforms.get(triple) or {}
+              archive = str(entry.get("archive") or "").strip()
+              m = re.fullmatch(rf"faber-v(\d+\.\d+\.\d+)-{re.escape(triple)}\.tar\.gz", archive)
+              if not m:
+                  raise SystemExit(f"::error::edge.json has unexpected {triple} archive: {archive!r}")
+              versions.add(m.group(1))
+          if len(versions) != 1:
+              raise SystemExit(f"::error::edge.json platform versions disagree: {sorted(versions)}")
+          version = next(iter(versions))
+          major, minor, _patch = (int(part) for part in version.split("."))
+          next_version = f"{major}.{minor + 1}.0"
+          release_tag = f"faber-v{version}"
+          source_tag = f"faber/v{version}"
+
+          # Verify edge_sha is on main in faberlang/faber.
+          cmp_res = gh("api", f"repos/{repo}/compare/{edge_sha}...main", "-q", ".status", check=False)
+          if cmp_res.returncode != 0:
+              raise SystemExit(f"::error::cannot compare {edge_sha} against main: {cmp_res.stderr.strip()}")
+          cmp_status = cmp_res.stdout.strip()
+          if cmp_status not in ("identical", "ahead"):
+              raise SystemExit(f"::error::edge commit {edge_sha} is not an ancestor of main (status={cmp_status})")
+
+          # Inspect published stable faber-vX.Y.Z releases in faberlang/releases.
+          rel_res = gh("api", "--paginate", f"repos/{release_repo}/releases")
+          releases = json.loads(rel_res.stdout)
+          stable_releases = []
+          target_published = False
+          for rel in releases:
+              tag_name = str(rel.get("tag_name") or "")
+              is_draft = bool(rel.get("draft"))
+              is_pre = bool(rel.get("prerelease"))
+              if tag_name == release_tag and not is_draft:
+                  target_published = True
+              if not is_draft and not is_pre and re.fullmatch(r"faber-v\d+\.\d+\.\d+", tag_name):
+                  published_at = str(rel.get("published_at") or rel.get("created_at") or "")
+                  if published_at:
+                      dt = datetime.datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                      stable_releases.append((dt, tag_name))
+
+          stable_releases.sort(key=lambda item: item[0], reverse=True)
+          last_source_tag = ""
+          last_release_tag = ""
+          last_release_sha = ""
+          now = datetime.datetime.now(datetime.timezone.utc)
+
+          if stable_releases:
+              last_dt, last_release_tag = stable_releases[0]
+              last_ver = last_release_tag.removeprefix("faber-v")
+              last_source_tag = f"faber/v{last_ver}"
+              ref_res = gh("api", f"repos/{repo}/git/ref/tags/{last_source_tag}", check=False)
+              if ref_res.returncode == 0:
+                  ref_doc = json.loads(ref_res.stdout)
+                  obj = ref_doc.get("object") or {}
+                  if obj.get("type") == "tag" and obj.get("sha"):
+                      tag_res = gh("api", f"repos/{repo}/git/tags/{obj['sha']}", check=False)
+                      if tag_res.returncode == 0:
+                          last_release_sha = str((json.loads(tag_res.stdout).get("object") or {}).get("sha") or "").lower()
+                  else:
+                      last_release_sha = str(obj.get("sha") or "").lower()
+
+              elapsed = (now - last_dt).total_seconds()
+              if not dry_run and not force and elapsed < cooldown:
+                  hours = elapsed / 3600.0
+                  skip(f"only {hours:.1f}h elapsed since {last_release_tag} (requires 24.0h cooldown)")
+
+          if target_published and not dry_run:
+              skip(
+                  f"{release_tag} is already published in {release_repo}; "
+                  f"waiting for Cargo.toml bump and new edge build"
+              )
+
+          if last_release_sha and last_release_sha == edge_sha and not dry_run:
+              skip(f"faber-edge commit {edge_sha[:10]} was already released as {last_release_tag}")
+
+          mode = "dry-run" if dry_run else ("forced" if force else "scheduled/ready")
+          emit(
+              {
+                  "should_release": "true",
+                  "version": version,
+                  "next_version": next_version,
+                  "release_tag": release_tag,
+                  "source_tag": source_tag,
+                  "edge_sha": edge_sha,
+                  "edge_sha10": edge_sha[:10],
+                  "commit_epoch": str(commit_epoch),
+                  "last_source_tag": last_source_tag,
+                  "dry_run": "true" if dry_run else "false",
+              },
+              f"Ready to promote faber-edge @ {edge_sha[:10]} -> {release_tag} / {source_tag} "
+              f"(next minor: {next_version}, mode={mode})",
+          )
+          PY
+
+          source "$RUNNER_TEMP/plan.env"
           {
+            echo "should_release=${should_release}"
             echo "version=${version}"
-            echo "published=${published}"
-            echo "release=${release}"
-            echo "tag=${tag}"
-            echo "nightly=${NIGHTLY}"
-            echo "dry_run=${DRY_RUN}"
+            echo "next_version=${next_version}"
+            echo "release_tag=${release_tag}"
+            echo "source_tag=${source_tag}"
+            echo "edge_sha=${edge_sha}"
+            echo "edge_sha10=${edge_sha10}"
+            echo "commit_epoch=${commit_epoch}"
+            echo "last_source_tag=${last_source_tag}"
+            echo "dry_run=${dry_run}"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Validate release intent
-        if: steps.plan.outputs.release == 'true' && steps.plan.outputs.published == 'false' && steps.plan.outputs.nightly != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripta/validate-release-manifest release-manifest.yaml \
-            --expected-version "${{ steps.plan.outputs.version }}" \
-            --source-identity "${{ github.sha }}"
-          notes="packaging/release/notes/v${{ steps.plan.outputs.version }}.md"
-          if [[ ! -f "$notes" ]]; then
-            echo "::error::missing release notes: ${notes}" >&2
-            exit 1
-          fi
-
-  build:
-    name: Build ${{ matrix.target }}
-    needs: plan
-    if: needs.plan.outputs.release == 'true' && (needs.plan.outputs.published == 'false' || needs.plan.outputs.dry_run == 'true')
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - runner: macos-15
-            target: aarch64-apple-darwin
-    env:
-      VERSION: ${{ needs.plan.outputs.version }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install pinned Rust toolchain and target
-        uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          targets: ${{ matrix.target }}
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install Zig (Linux glibc floor)
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        uses: goto-bus-stop/setup-zig@v2
-        with:
-          version: 0.14.0
-
-      - name: Install cargo-zigbuild (Linux glibc floor)
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        uses: taiki-e/install-action@cargo-zigbuild
-
-      - name: Build, verify, and package Faber
-        shell: bash
-        run: |
-          rm -rf dist "$RUNNER_TEMP/release-dist"
-          scripta/locked-release-build "${{ matrix.target }}"
-          mkdir -p "$RUNNER_TEMP/release-dist"
-          cp dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz \
-             dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz.sha256 \
-             dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.identity.json \
-             "$RUNNER_TEMP/release-dist/"
-
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: faber-${{ env.VERSION }}-${{ matrix.target }}
-          path: |
-            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz
-            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz.sha256
-            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.identity.json
-          if-no-files-found: error
-
   publish:
-    name: Publish
-    needs: [plan, build]
-    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.published == 'false' && needs.plan.outputs.dry_run != 'true'
+    name: Verify & Publish Release
+    needs: plan
+    if: needs.plan.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      TAG: ${{ needs.plan.outputs.tag }}
-      NIGHTLY: ${{ needs.plan.outputs.nightly }}
+      RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+      SOURCE_TAG: ${{ needs.plan.outputs.source_tag }}
+      EDGE_SHA: ${{ needs.plan.outputs.edge_sha }}
+      EDGE_SHA10: ${{ needs.plan.outputs.edge_sha10 }}
+      LAST_SOURCE_TAG: ${{ needs.plan.outputs.last_source_tag }}
+      DRY_RUN: ${{ needs.plan.outputs.dry_run }}
       HAS_FABER_APP: ${{ secrets.FABER_APP_ID != '' && secrets.FABER_APP_PRIVATE_KEY != '' }}
     steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Check out release notes and manifest
+      - name: Check out source at edge commit
         uses: actions/checkout@v4
         with:
           path: repo
+          ref: ${{ needs.plan.outputs.edge_sha }}
+          fetch-depth: 0
           persist-credentials: false
-          sparse-checkout: |
-            packaging/release
-            scripta
-            release-manifest.yaml
 
-      - name: Mint release publish token
-        id: publish_token
-        if: env.HAS_FABER_APP == 'true'
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
-        with:
-          app-id: ${{ secrets.FABER_APP_ID }}
-          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: faber,releases,homebrew-tap
-          permission-contents: write
-
-      - name: Publish release
+      - name: Download and verify faber-edge archives
         env:
-          GH_TOKEN: ${{ steps.publish_token.outputs.token || secrets.FABER_PUBLISH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${GH_TOKEN}" ]]; then
-            echo "::error::FABER_APP_ID/FABER_APP_PRIVATE_KEY or FABER_PUBLISH_TOKEN is required to publish" >&2
-            exit 1
-          fi
-          tag="$TAG"
-          notes="repo/packaging/release/notes/v${VERSION}.md"
-          title="Faber ${VERSION}"
-          if [[ "$NIGHTLY" == "true" ]]; then
-            notes="$(mktemp)"
-            title="Faber ${VERSION} nightly $(date -u +%Y-%m-%d)"
-            printf 'Nightly build of main at %s (%s UTC).\n\nBuilt and verified like a release (locked build, leakage scan, dev-kit verify, archive smoke test); no target-language test gates it. Not a release: prefer the latest non-prerelease Faber.\n' \
-              "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M')" > "$notes"
-          fi
-          state="$(gh release view "$tag" --repo "$RELEASE_REPO" --json isDraft -q .isDraft 2>/dev/null || echo none)"
-          if [[ "$state" == "false" ]]; then
-            echo "${tag} is already public"
-            exit 0
-          fi
-          if [[ "$state" == "true" ]]; then
-            echo "removing the draft a failed run left behind"
-            gh release delete "$tag" --repo "$RELEASE_REPO" --yes
-          fi
-          gh release create "$tag" dist/* \
+          dist="$RUNNER_TEMP/release-dist"
+          rm -rf "$dist" && mkdir -p "$dist"
+
+          gh release download "$EDGE_TAG" \
             --repo "$RELEASE_REPO" \
-            --title "$title" \
-            --notes-file "$notes" \
-            --draft
-          # Check what was uploaded, not what was built, before anyone can see it.
-          check="$(mktemp -d)"
-          gh release download "$tag" --repo "$RELEASE_REPO" --dir "$check"
-          (cd "$check" && sha256sum -c ./*.sha256)
-          python3 - "$check" "$VERSION" "$GITHUB_SHA" <<'PY'
+            --pattern "edge.json" \
+            --pattern "faber-v${VERSION}-aarch64-apple-darwin.tar.gz" \
+            --pattern "faber-v${VERSION}-aarch64-apple-darwin.tar.gz.sha256" \
+            --pattern "faber-v${VERSION}-aarch64-apple-darwin.identity.json" \
+            --pattern "faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            --pattern "faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256" \
+            --pattern "faber-v${VERSION}-x86_64-unknown-linux-gnu.identity.json" \
+            --dir "$dist" \
+            --clobber
+
+          (cd "$dist" && sha256sum -c ./*.sha256)
+          python3 - "$dist" "$VERSION" "$EDGE_SHA" <<'PY'
           import hashlib
           import json
           import sys
           from pathlib import Path
 
           root = Path(sys.argv[1])
-          version, commit = sys.argv[2:]
+          version, commit = sys.argv[2:4]
+          edge = json.loads((root / "edge.json").read_text(encoding="utf-8"))
+          edge_sha = str(edge.get("sha") or "").strip().lower()
+          if edge_sha != commit:
+              raise SystemExit(f"edge.json moved from {commit} to {edge_sha} during download; retry next run")
+
           expected_targets = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
           identities = sorted(root.glob("*.identity.json"))
           if len(identities) != len(expected_targets):
@@ -281,61 +337,189 @@ jobs:
                       identity["verification"] != "dev-kit verification and release archive smoke test passed" or
                       not identity["toolchain"]["rustc"].startswith("rustc 1.99.1 ")):
                   raise SystemExit(f"release identity verification failed: {identity_path.name}")
-              print(f"verified release identity: {archive.name} sha256:{digest}")
+              print(f"verified edge archive for release: {archive.name} sha256:{digest}")
           if seen != expected_targets:
               raise SystemExit(f"missing native target identities: {expected_targets - seen}")
           PY
-          if [[ "$NIGHTLY" != "true" ]] && ! grep -Fq "sha256:0000000000000000000000000000000000000000000000000000000000000000" repo/release-manifest.yaml; then
-            python3 repo/scripta/validate-release-manifest repo/release-manifest.yaml \
-              --launcher-archive "$check/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-              --launcher-archive "$check/faber-v${VERSION}-aarch64-apple-darwin.tar.gz"
-          fi
-          if [[ "$NIGHTLY" == "true" ]]; then
-            gh release edit "$tag" --repo "$RELEASE_REPO" --draft=false --prerelease --latest=false
-          else
-            gh release edit "$tag" --repo "$RELEASE_REPO" --draft=false --latest
+
+          # Verify the promoted Linux binary prints clean stable version (no rolling suffix).
+          unpack="$RUNNER_TEMP/smoke-unpack"
+          rm -rf "$unpack" && mkdir -p "$unpack"
+          tar -xzf "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -C "$unpack"
+          faber_bin="$(find "$unpack" -type f -name faber | head -n 1)"
+          [[ -x "$faber_bin" ]] || { echo "::error::faber binary missing from Linux archive" >&2; exit 1; }
+          got_ver="$("$faber_bin" --version)"
+          echo "Promoted Linux binary reports: ${got_ver}"
+          expected_prefix="faber ${VERSION} ("
+          if [[ "$got_ver" != "${expected_prefix}"* ]]; then
+            echo "::error::expected promoted binary version starting with '${expected_prefix}', got '${got_ver}'" >&2
+            exit 1
           fi
 
-      - name: Tag the release commit
-        if: needs.plan.outputs.nightly != 'true'
+      - name: Prepare release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/release-dist"
+          notes="$RUNNER_TEMP/release-notes.md"
+          authored="repo/packaging/release/notes/v${VERSION}.md"
+          if [[ -f "$authored" ]]; then
+            cp "$authored" "$notes"
+          else
+            {
+              echo "## Faber ${VERSION}"
+              echo ""
+              echo "Promoted from corpus-verified \`faber-edge\` commit \`${EDGE_SHA}\`."
+              echo ""
+              if [[ -n "$LAST_SOURCE_TAG" ]] && git -C repo rev-parse --verify --quiet "refs/tags/${LAST_SOURCE_TAG}" >/dev/null; then
+                echo "### Changes since \`${LAST_SOURCE_TAG}\`"
+                echo ""
+                git -C repo log --no-merges --pretty=format:'- %s (%h)' "${LAST_SOURCE_TAG}..HEAD" | head -n 50
+                echo ""
+              fi
+            } > "$notes"
+          fi
+
+          mac_sha="$(awk '{print $1}' "$dist/faber-v${VERSION}-aarch64-apple-darwin.tar.gz.sha256")"
+          lin_sha="$(awk '{print $1}' "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256")"
+          rel_url="https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG}"
+          {
+            echo ""
+            echo "### Downloads"
+            echo ""
+            echo "Release archives and verification receipts are hosted in [\`${RELEASE_REPO}@${RELEASE_TAG}\`](${rel_url}):"
+            echo ""
+            echo "| Platform | Archive | SHA-256 |"
+            echo "| --- | --- | --- |"
+            echo "| macOS (Apple Silicon) | [\`faber-v${VERSION}-aarch64-apple-darwin.tar.gz\`](https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/faber-v${VERSION}-aarch64-apple-darwin.tar.gz) | \`${mac_sha}\` |"
+            echo "| Linux (x86_64, glibc 2.28+) | [\`faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz\`](https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz) | \`${lin_sha}\` |"
+          } >> "$notes"
+
+      - name: Mint release publish token
+        id: publish_token
+        if: needs.plan.outputs.dry_run != 'true' && env.HAS_FABER_APP == 'true'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: faber,releases
+          permission-contents: write
+
+      - name: Publish binaries to faberlang/releases
+        if: needs.plan.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ steps.publish_token.outputs.token || secrets.FABER_PUBLISH_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          tag="faber/v${VERSION}"
-          if existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" -q .object.sha 2>/dev/null)"; then
-            if [[ "$existing" != "$GITHUB_SHA" ]]; then
-              echo "::error::${tag} already points at ${existing}, not ${GITHUB_SHA}" >&2
-              exit 1
-            fi
-            echo "${tag} already tags ${GITHUB_SHA}"
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::FABER_APP_ID/FABER_APP_PRIVATE_KEY or FABER_PUBLISH_TOKEN is required to publish" >&2
+            exit 1
+          fi
+          dist="$RUNNER_TEMP/release-dist"
+          notes="$RUNNER_TEMP/release-notes.md"
+          title="Faber ${VERSION}"
+
+          state="$(gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" --json isDraft -q .isDraft 2>/dev/null || echo none)"
+          if [[ "$state" == "false" ]]; then
+            echo "${RELEASE_TAG} is already public in ${RELEASE_REPO}"
             exit 0
           fi
-          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${tag}" -f sha="${GITHUB_SHA}" >/dev/null
-          echo "tagged ${GITHUB_SHA} ${tag}"
+          if [[ "$state" == "true" ]]; then
+            echo "removing the draft a failed run left behind"
+            gh release delete "$RELEASE_TAG" --repo "$RELEASE_REPO" --yes
+          fi
 
-      - name: Prune old nightlies
-        if: needs.plan.outputs.nightly == 'true'
+          assets=(
+            "$dist/faber-v${VERSION}-aarch64-apple-darwin.tar.gz"
+            "$dist/faber-v${VERSION}-aarch64-apple-darwin.tar.gz.sha256"
+            "$dist/faber-v${VERSION}-aarch64-apple-darwin.identity.json"
+            "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+            "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256"
+            "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.identity.json"
+          )
+
+          gh release create "$RELEASE_TAG" "${assets[@]}" \
+            --repo "$RELEASE_REPO" \
+            --title "$title" \
+            --notes-file "$notes" \
+            --draft
+
+          # Re-download and verify uploaded assets before making the release public.
+          check="$(mktemp -d)"
+          gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" --dir "$check"
+          (cd "$check" && sha256sum -c ./*.sha256)
+          python3 - "$check" "$VERSION" "$EDGE_SHA" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          version, commit = sys.argv[2:4]
+          expected_targets = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+          identities = sorted(root.glob("*.identity.json"))
+          if len(identities) != len(expected_targets):
+              raise SystemExit(f"expected two archive identity receipts, found {len(identities)}")
+          seen = set()
+          for identity_path in identities:
+              identity = json.loads(identity_path.read_text(encoding="utf-8"))
+              target = identity["target"]
+              archive = root / identity["archive"]
+              checksum = root / identity["checksumFile"]
+              seen.add(target)
+              digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+              recorded, basename = checksum.read_text(encoding="utf-8").split()
+              if (identity["version"] != version or identity["sourceCommit"] != commit or
+                      identity["archiveSha256"] != digest or recorded != digest or
+                      basename != archive.name or
+                      identity["verification"] != "dev-kit verification and release archive smoke test passed" or
+                      not identity["toolchain"]["rustc"].startswith("rustc 1.99.1 ")):
+                  raise SystemExit(f"uploaded release verification failed: {identity_path.name}")
+          if seen != expected_targets:
+              raise SystemExit(f"missing native target identities: {expected_targets - seen}")
+          PY
+
+          gh release edit "$RELEASE_TAG" --repo "$RELEASE_REPO" --draft=false --latest
+          echo "Published ${RELEASE_TAG} in ${RELEASE_REPO} (promoted from faber-edge @ ${EDGE_SHA10})" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Tag and publish release notes on faberlang/faber
+        if: needs.plan.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ steps.publish_token.outputs.token || secrets.FABER_PUBLISH_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          gh api --paginate "repos/${RELEASE_REPO}/releases" -q '.[] | select(.tag_name | test("^faber-v.*-nightly\\.[0-9]{8}$")) | .tag_name' \
-            | sort -t. -k4 -r | tail -n +15 | while read -r old; do
-              echo "pruning ${old}"
-              gh release delete "$old" --repo "$RELEASE_REPO" --yes --cleanup-tag
-            done
+          if existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${SOURCE_TAG}" -q .object.sha 2>/dev/null)"; then
+            if [[ "$existing" != "$EDGE_SHA" ]]; then
+              echo "::error::${SOURCE_TAG} already points at ${existing}, not ${EDGE_SHA}" >&2
+              exit 1
+            fi
+            echo "${SOURCE_TAG} already tags ${EDGE_SHA}"
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${SOURCE_TAG}" -f sha="${EDGE_SHA}" >/dev/null
+            echo "tagged ${EDGE_SHA} ${SOURCE_TAG}"
+          fi
+
+          if gh release view "$SOURCE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "${SOURCE_TAG} release already exists on ${GITHUB_REPOSITORY}"
+          else
+            gh release create "$SOURCE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Faber ${VERSION}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --latest
+            echo "Created ${SOURCE_TAG} release on ${GITHUB_REPOSITORY}" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   tap:
-    name: Update Homebrew tap
+    name: Update Homebrew Tap
     needs: [plan, publish]
     if: >-
-      always() && needs.plan.outputs.release == 'true' && needs.plan.outputs.nightly != 'true' &&
+      needs.plan.outputs.should_release == 'true' &&
       needs.plan.outputs.dry_run != 'true' &&
-      (needs.publish.result == 'success' || needs.plan.outputs.published == 'true')
+      needs.publish.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       HAS_FABER_APP: ${{ secrets.FABER_APP_ID != '' && secrets.FABER_APP_PRIVATE_KEY != '' }}
@@ -344,6 +528,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: repo
+          ref: ${{ needs.plan.outputs.edge_sha }}
           persist-credentials: false
           sparse-checkout: scripta
 
@@ -383,3 +568,115 @@ jobs:
           git add Formula/faber.rb
           git commit -q -m "faber ${VERSION}"
           git push -q origin HEAD:main
+
+  bump-next-minor:
+    name: Open Next-Minor Bump PR
+    needs: [plan, publish]
+    if: >-
+      needs.plan.outputs.should_release == 'true' &&
+      needs.plan.outputs.dry_run != 'true' &&
+      needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      NEXT_VERSION: ${{ needs.plan.outputs.next_version }}
+      HAS_FABER_APP: ${{ secrets.FABER_APP_ID != '' && secrets.FABER_APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Mint bump PR token
+        id: bump_token
+        if: env.HAS_FABER_APP == 'true'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: faber
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ steps.bump_token.outputs.token || secrets.FABER_PUBLISH_TOKEN }}
+          fetch-depth: 1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Bump crates/faber version and open PR
+        env:
+          GH_TOKEN: ${{ steps.bump_token.outputs.token || secrets.FABER_PUBLISH_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::FABER_APP_ID/FABER_APP_PRIVATE_KEY or FABER_PUBLISH_TOKEN is required to open bump PR" >&2
+            exit 1
+          fi
+
+          current="$(
+            awk '
+              /^\[package\]/ { in_package=1; next }
+              /^\[/ && in_package { exit }
+              in_package && /^version[[:space:]]*=/ { gsub(/"/, "", $3); print $3; exit }
+            ' crates/faber/Cargo.toml
+          )"
+          if [[ "$current" != "$VERSION" ]]; then
+            echo "main is already at ${current} (expected ${VERSION}); skipping bump PR" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          branch="release/bump-v${NEXT_VERSION}"
+          git checkout -B "$branch"
+
+          python3 - "$VERSION" "$NEXT_VERSION" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          old_ver, new_ver = sys.argv[1:3]
+
+          cargo_toml = Path("crates/faber/Cargo.toml")
+          toml_text = cargo_toml.read_text(encoding="utf-8")
+          updated_toml, n = re.subn(
+              rf'(?m)^(version\s*=\s*"){re.escape(old_ver)}"$',
+              rf'\g<1>{new_ver}"',
+              toml_text,
+              count=1,
+          )
+          if n != 1:
+              raise SystemExit(f"failed to update version in {cargo_toml}")
+          cargo_toml.write_text(updated_toml, encoding="utf-8")
+
+          cargo_lock = Path("Cargo.lock")
+          lock_text = cargo_lock.read_text(encoding="utf-8")
+          updated_lock, n_lock = re.subn(
+              rf'(?m)^(\[\[package\]\]\nname = "faber"\nversion = "){re.escape(old_ver)}"$',
+              rf'\g<1>{new_ver}"',
+              lock_text,
+              count=1,
+          )
+          if n_lock != 1:
+              raise SystemExit(f"failed to update faber version in {cargo_lock}")
+          cargo_lock.write_text(updated_lock, encoding="utf-8")
+          PY
+
+          ./scripta/check-lock-resolution
+
+          git add crates/faber/Cargo.toml Cargo.lock
+          git commit -m "release: bump faber version to ${NEXT_VERSION}"
+          git push --force-with-lease origin "HEAD:${branch}"
+
+          if existing_pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base main --state open --json url -q '.[0].url')" && [[ -n "$existing_pr" ]]; then
+            echo "Updated existing version-bump PR: ${existing_pr}" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            pr_url="$(gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head "$branch" \
+              --title "release: bump faber version to ${NEXT_VERSION}" \
+              --body "Automated post-release version bump after promoting \`faber-v${VERSION}\` / \`faber/v${VERSION}\` so the next hourly \`faber-danger-zone\` build targets \`${NEXT_VERSION}\`.")"
+            echo "Opened version-bump PR: ${pr_url}" | tee -a "$GITHUB_STEP_SUMMARY"
+            gh pr merge --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch "$branch" || true
+          fi
