@@ -2177,12 +2177,12 @@ incipit {
         result.diagnostics
     );
     assert!(
-        has_diagnostic(
+        !has_diagnostic(
             &result,
             "WARN021",
             DiagnosticId::WarnEmptyMarkerShadowing021
         ),
-        "marker-named binding should warn: {:?}",
+        "marker-named local must not warn W0037 unconditionally: {:?}",
         result.diagnostics
     );
 }
@@ -2252,9 +2252,7 @@ fn probe() → list<int> {
 }
 
 #[test]
-fn param_named_like_the_marker_still_shadows_and_warns() {
-    // em1 pin: only FUNCTIONS are exempt. A parameter named like the marker
-    // still wins the name and still gets WARN021.
+fn param_named_like_the_marker_resolves_without_unconditional_warning() {
     let result = compile_ok(
         r"
 functio f(lista<numerus> vacua) → lista<numerus> {
@@ -2263,19 +2261,18 @@ functio f(lista<numerus> vacua) → lista<numerus> {
 ",
     );
     assert!(
-        has_diagnostic(
+        !has_diagnostic(
             &result,
             "WARN021",
             DiagnosticId::WarnEmptyMarkerShadowing021
         ),
-        "marker-named param should warn: {:?}",
+        "marker-named param must not warn W0037 unconditionally: {:?}",
         result.diagnostics
     );
 }
 
 #[test]
-fn const_named_like_the_marker_still_shadows_and_warns() {
-    // em1 pin: a top-level constant named like the marker still shadows and warns.
+fn const_named_like_the_marker_resolves_without_unconditional_warning() {
     let result = compile_ok(
         r"
 fixum lista<numerus> vacua = [1]
@@ -2283,12 +2280,12 @@ functio g() → lista<numerus> { redde vacua }
 ",
     );
     assert!(
-        has_diagnostic(
+        !has_diagnostic(
             &result,
             "WARN021",
             DiagnosticId::WarnEmptyMarkerShadowing021
         ),
-        "marker-named const should warn: {:?}",
+        "marker-named const must not warn W0037 unconditionally: {:?}",
         result.diagnostics
     );
 }
