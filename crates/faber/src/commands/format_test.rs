@@ -3043,3 +3043,173 @@ fn ir_sections_format_and_convert_pipeline() {
     assert!(!converted.contains("+++ sexp"), "{converted}");
     assert!(converted.contains("+++ text stderr\nerr"));
 }
+
+#[test]
+fn format_session_loads_manifest_routes_and_check_budgets() {
+    let dir = std::env::temp_dir().join(format!(
+        "faber-format-manifest-routes-{}",
+        std::process::id()
+    ));
+    let src_dir = dir.join("src");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&src_dir).expect("create temp package");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"[package]
+name = "example"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+entry = "src/main.fab"
+
+[routes]
+apple = "@faberlang/apple"
+
+[check]
+complexity-budget = 60
+"#,
+    )
+    .expect("write faber.toml");
+
+    let file_path = src_dir.join("main.fab");
+    let source = r#"answer 'apple:os/env' (string name) external → list<string>
+
+@ public
+fn env(string name) → string ∪ none {
+    let list<string> box ← call 'apple:os/env' (name) ⊥ []
+    if name ≡ "a" { return box.get(0) }
+    elif name ≡ "b" { return box.get(0) }
+    elif name ≡ "c" { return box.get(0) }
+    elif name ≡ "d" { return box.get(0) }
+    elif name ≡ "e" { return box.get(0) }
+    elif name ≡ "f" { return box.get(0) }
+    elif name ≡ "g" { return box.get(0) }
+    elif name ≡ "h" { return box.get(0) }
+    elif name ≡ "i" { return box.get(0) }
+    elif name ≡ "j" { return box.get(0) }
+    elif name ≡ "k" { return box.get(0) }
+    elif name ≡ "l" { return box.get(0) }
+    elif name ≡ "m" { return box.get(0) }
+    else { return null }
+}
+"#;
+    fs::write(&file_path, source).expect("write main.fab");
+
+    let mut session = format_session(&file_path, None, source).expect("format session");
+    session.config.format_style = radix::module::driver::FormatStyle::Common;
+    let pack = session
+        .config
+        .locale_pack
+        .as_ref()
+        .expect("resolved pack")
+        .clone();
+    let result = reemit_faber(&session, &pack, &file_path.display().to_string(), source);
+
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        result.output.is_some(),
+        "expected formatted output, got diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(radix::module::diagnostics::Diagnostic::is_error),
+        "manifest [routes] must prevent route errors: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result.diagnostics.iter().any(|d| {
+            d.diagnostic_id
+                == Some(radix::module::diagnostics::DiagnosticId::ComplexityBudgetExceeded)
+        }),
+        "manifest [check] complexity-budget = 60 must suppress W0046: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn direct_return_route_call_with_fallback_formats_across_all_styles() {
+    let source = r#"+++ toml
+locale = "en"
+
+[routes]
+apple = "@faberlang/apple"
+
++++ faber
+answer 'apple:os/env' (string name) external → list<string>
+
+class EnvBox {
+    let list<string> items
+}
+
+@ public
+fn env(string name) → string ∪ none {
+    let list<string> box ← call 'apple:os/env' (name) ⊥ []
+    mut list<string> second ← []
+    second ← call 'apple:os/env' (name) ⊥ []
+    let EnvBox wrapped ← EnvBox { items ← call 'apple:os/env' (name) ⊥ [] }
+    let _ ? ← second
+    let _ ? ← wrapped
+    return box.get(0)
+}
+"#;
+    for style in [
+        radix::module::driver::FormatStyle::Preserve,
+        radix::module::driver::FormatStyle::Common,
+        radix::module::driver::FormatStyle::Canonical,
+        radix::module::driver::FormatStyle::Compact,
+    ] {
+        let mut session =
+            format_session(Path::new("<stdin>"), None, source).expect("format session");
+        session.config.format_style = style;
+        let pack = session
+            .config
+            .locale_pack
+            .as_ref()
+            .expect("resolved pack")
+            .clone();
+        let once = reemit_faber(&session, &pack, "<stdin>", source);
+        assert!(
+            once.success(),
+            "{} failed: {:?}",
+            style.as_str(),
+            once.diagnostics
+        );
+        let code = once.output.expect("formatted output").code;
+        assert!(
+            code.contains("let list<string> box ← call 'apple:os/env' (name) ⊥ []"),
+            "{} must not collapse direct-return route call into ↤:\n{code}",
+            style.as_str()
+        );
+        assert!(
+            code.contains("second ← call 'apple:os/env' (name) ⊥ []"),
+            "{} must not collapse direct-return route assignment into ↤:\n{code}",
+            style.as_str()
+        );
+        assert!(
+            code.contains("items ← call 'apple:os/env' (name) ⊥ []"),
+            "{} must not collapse direct-return route field init into ↤:\n{code}",
+            style.as_str()
+        );
+        let full_once = format!(
+            "+++ toml\nlocale = \"en\"\n\n[routes]\napple = \"@faberlang/apple\"\n\n+++ faber\n{code}"
+        );
+        let twice = reemit_faber(&session, &pack, "<stdin>", &full_once);
+        assert!(
+            twice.success(),
+            "{} second pass failed: {:?}",
+            style.as_str(),
+            twice.diagnostics
+        );
+        assert_eq!(
+            code,
+            twice.output.expect("second output").code,
+            "{} must be idempotent",
+            style.as_str()
+        );
+    }
+}

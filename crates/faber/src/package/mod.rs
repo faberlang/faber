@@ -195,8 +195,8 @@ pub use manifest::{
     manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, manifest_product_for_input,
     manifest_target_spelling, read_manifest, resolve_deterministic_kernels,
-    resolve_diagnostic_policy, resolve_format_style, resolve_format_width, resolve_providers,
-    resolve_safe_kernels,
+    resolve_diagnostic_policy, resolve_format_style, resolve_format_width,
+    resolve_manifest_route_aliases, resolve_providers, resolve_safe_kernels,
 };
 #[cfg(feature = "run")]
 /// Runner device/provider configuration resolution owned by `manifest`.

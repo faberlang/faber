@@ -1536,6 +1536,7 @@ impl super::FaberCodegen<'_> {
                     recovery,
                     route: _,
                 } = &init.kind
+                && !self.is_direct_return_route_conversion(init.id, source, params)
                 && local.ty.is_some_and(|lt| {
                     self.types
                         .equals(self.types.peel_access_marker(lt).1, *conv_ty)

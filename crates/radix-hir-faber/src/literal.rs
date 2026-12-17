@@ -178,6 +178,7 @@ impl super::FaberCodegen<'_> {
                 recovery,
                 ..
             } = &value.kind
+            && !self.is_direct_return_route_conversion(value.id, source, params)
         {
             writer.write(" ↤ ");
             self.write_conversion_assign_source(
