@@ -68,7 +68,7 @@ pub(crate) struct UpdateError {
     /// Process class chosen by the handler; this error does not itself exit or print.
     status: i32,
     /// User-facing cause, without an `error:` prefix.
-    message: String,
+    pub(crate) message: String,
 }
 
 impl UpdateError {
@@ -759,7 +759,7 @@ fn check_for_update() {
             std::process::exit(2);
         }
     };
-    println!("faber {}", env!("FABER_DISPLAY_VERSION"));
+    println!("faber {}", super::version::runtime_display_version());
     println!(
         "latest public release: {} ({})",
         release.version, release.tag
@@ -806,10 +806,13 @@ fn check_for_rolling_update(channel: RollingChannel) {
     match current_commit.as_deref() {
         Some(commit) => println!(
             "faber {} ({})",
-            env!("FABER_DISPLAY_VERSION"),
+            super::version::runtime_display_version(),
             short_commit(commit)
         ),
-        None => println!("faber {} (unknown commit)", env!("FABER_DISPLAY_VERSION")),
+        None => println!(
+            "faber {} (unknown commit)",
+            super::version::runtime_display_version()
+        ),
     }
     println!(
         "latest {} build ({triple}): {}",
@@ -987,10 +990,10 @@ pub(crate) fn run_update_edge_with(
     let current_label = match current_build_commit() {
         Some(commit) => format!(
             "{} ({})",
-            env!("FABER_DISPLAY_VERSION"),
+            super::version::runtime_display_version(),
             short_commit(&commit)
         ),
-        None => env!("FABER_DISPLAY_VERSION").to_owned(),
+        None => super::version::runtime_display_version(),
     };
     let remote_label = format!(
         "{} {} ({})",
@@ -2265,7 +2268,7 @@ fn current_version() -> Result<Version, String> {
 }
 
 /// Return the running binary's embedded git commit SHA (`FABER_BUILD_COMMIT`), when non-empty.
-fn current_build_commit() -> Option<String> {
+pub(crate) fn current_build_commit() -> Option<String> {
     option_env!("FABER_BUILD_COMMIT")
         .map(str::trim)
         .filter(|value| !value.is_empty())

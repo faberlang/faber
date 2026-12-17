@@ -244,9 +244,17 @@ Toolchain & Runtime:
     help_template = ROOT_HELP_TEMPLATE,
     after_long_help = FABER_AFTER_HELP,
     args_conflicts_with_subcommands = true,
-    version = env!("FABER_DISPLAY_VERSION")
+    disable_version_flag = true
 )]
 pub struct Cli {
+    /// Print version
+    #[arg(short = 'V', long = "version")]
+    pub version: bool,
+
+    /// Verify the running binary's commit against origin release tags and rolling channels
+    #[arg(long = "verify", requires = "version")]
+    pub verify: bool,
+
     /// Inline Faber source for interpreted evaluation; `None` selects subcommand dispatch.
     /// An empty supplied string is still a command-string request, not missing input.
     #[arg(short = 'c', long = "command")]

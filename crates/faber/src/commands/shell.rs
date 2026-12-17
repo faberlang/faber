@@ -115,7 +115,7 @@ Arguments after <SCRIPT>, `-c <VALUE>`, `-e <VALUE>`, or `-` pass verbatim to `n
 
 /// Render the version line using the active invocation name (`fsh` or `faber shell`).
 pub(crate) fn version_text(program: &str) -> String {
-    format!("{program} {}", env!("FABER_DISPLAY_VERSION"))
+    format!("{program} {}", super::version::runtime_display_version())
 }
 
 /// Parse pre-source options with Python-style positional termination.
