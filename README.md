@@ -612,87 +612,74 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
 
 ## Targets
 
-One front end and two intermediate representations (**Typed HIR** and **Checked
-MIR**) feed about two dozen code generators. A construct a target cannot express
-yet is rejected by name (`unsupported on target <t>: <construct>`), never
-approximated.
+One front end and **four purpose-built IRs** — **HIR** (typed canonical AST),
+**AIR** (shaped tensors and compile-time AD), **MIR** (checked host IR), and
+**KIR** (device kernel IR), plus **LIR** (`radix-lir`) — feed native execution,
+in-process GPU runtimes, and external emitter plugins. A construct a target
+cannot express is rejected by name, never approximated.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pipeline-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="assets/pipeline-light.svg" />
-  <img alt="Faber Compilation Architecture: Front End into Typed HIR and Checked MIR feeding host languages, native Cranelift, MIR oracle, and GPU kernels" src="assets/pipeline-light.svg" width="100%" />
+  <img alt="Faber Compilation Architecture: Front End into HIR, AIR, MIR, and KIR feeding host-language emitters, native Cranelift, WebAssembly, and GPU kernels" src="assets/pipeline-light.svg" width="100%" />
 </picture>
 
 > [!NOTE]
-> Plain `faber run` compiles in memory with Cranelift (`clif-jit`). Run inline
-> snippets with `fsh -c '<statements>'` / `fsh -e '<program>'` on the Cranelift
-> JIT.
+> Plain `faber run` compiles and executes in memory with Cranelift (`clif-jit`)
+> with full native stdlib I/O (`fs`, `stdio`, `process`, `clock`, `entropy`,
+> `tcp`, `http`, `websocket`, `machine`). `faber build` produces native host
+> executables via Cranelift (`--target clif`), `faber test` runs co-located
+> `+++ faber test` suites on the JIT, and `fsh -c '<statements>'` /
+> `fsh -e '<program>'` runs inline snippets.
 
-<!-- target-maturity:begin -->
-How mature each target is, measured on the corpus (906 programs the suite runs, each with expected output; 306 more are meant to be refused). "Suite" counts are cases that pass in the corpus suites (`faber corpus`) out of the cases the suite applies to; the rest are pinned expected failures. A library file with no entry function has nothing to run, so it counts on a compiled target when it emits and builds, and on the runner when it checks and lowers to valid MIR. C and Haskell are measured outside the suite: each single-file program the runner executes and passes was emitted, built with the real toolchain, and its output and exit status compared with the runner's.
+### Built into `faber`
 
-| Target | `-t` | Output | Evidence | Source |
-| --- | --- | --- | --- | --- |
-| **Reference** | | | | |
-| MIR runner | (`faber run --device interpreter`) | executes the program; the oracle | suite 901 / 906 (the rest are pinned expected failures); 53 of the passes are library files with no entry function, which count when they check and lower to valid MIR | source build only (`interpreter` feature); not in the official binary |
-| Faber | `faber` | canonical Faber in the source's locale (`format`, `convert`) | round-trip 872 / 876 | public |
-| FMIR / FHIR | `fmir`, `fhir` | serialized MIR and analyzed HIR artifacts | no corpus lane (exercised by the package build and run tests) | public |
-| **Application languages** | | | | |
-| Rust | `rust` | Rust source, or a full Cargo project | suite 864 / 898 | official binary |
-| Go | `go` | Go source | suite 741 / 905 | official binary |
-| TypeScript | `ts` | TypeScript source | suite 812 / 905 | official binary |
-| Swift | `swift` | Swift source | suite 469 / 905 | official binary |
-| Python | `python` | self-contained Python | suite 642 / 877 | official binary |
-| Haskell | `haskell` | Haskell source | 91 of 818 single-file programs emit; 33 of those match the runner | official binary |
-| **Systems and native** | | | | |
-| C | `c` | C11 with a header-only runtime | preview: 394 of 818 single-file programs emit; 359 of those match the runner | public |
-| LLVM | `llvm-text` | LLVM IR text (emit only; no native executable lane) | emit only | official binary |
-| WebAssembly | `wasm`, `wasm-text` | WebAssembly text | suite 611 / 905 assemble (no host runtime yet) | official binary |
-| Cranelift | `clif`, `clif-jit` | native objects with no external toolchain, or in-memory code for `faber run` | preview: suite 666 / 876 | public |
-| **GPU kernels** (kernel functions only) | | | | |
-| Metal | `metal-text` | Metal Shading Language | kernel programs only | official binary |
-| WGSL | `wgsl-text` | WebGPU compute shaders | kernel programs only | official binary |
-| CUDA | (`--device cuda`) | PTX built at run time from NVVM IR (needs `clang` with the NVPTX target) | kernel programs only: `faber run --device cuda` runs whole-tensor and lane-form kernels on NVIDIA GPUs | official binary |
-| **Validation** | | | | |
-| Racket | `sexp` | Racket s-expressions (a validation target) | suite 680 / 887 | official binary |
-| **Experimental** (not in the released `faber`) | | | | |
-| Fortran, COBOL, Pascal, Odin, BASIC | `fortran`, `cobol`, `pascal`, `odin`, `basic` | historical languages, a deliberate subset | default-off features; no corpus lane | private source |
-<!-- target-maturity:end -->
+| Target | Flag / Command | Output & Role |
+| --- | --- | --- |
+| **Cranelift** | `faber run`, `faber test`, `faber build` (`-t clif`) | Default native AOT executable (linked against `runtime/clif`) and in-memory JIT (`clif-jit`), with full native stdlib leaves |
+| **CPU Kernels** | `faber run --device cpu` | In-process multi-threaded CPU kernel dispatch via Cranelift KIR (`crates/radix-device-cpu`) |
+| **Apple Metal** | `faber run --device metal`, `-t metal-text` | In-process Apple Silicon GPU execution (`crates/radix-device-metal`) and Metal Shading Language emission (`emitters/metal/`) |
+| **NVIDIA CUDA** | `faber run --device cuda` | In-process NVIDIA GPU execution (`crates/radix-device-cuda`): prints PTX directly from KIR and loads `libcuda` at run time (no LLVM or CUDA toolkit required; multi-GPU via `--partitions N`) |
+| **AMD HIP** | `faber run --device amd` | In-process AMD GPU device runtime (`crates/radix-device-amd`, in progress) |
+| **Faber** | `faber format`, `faber convert` (`-t faber`) | Canonical Faber re-emission in any of the 14 bundled reader locales |
+| **Portable IRs** | `-t fhir`, `+++ sexp hir\|air\|mir\|kir\|lir` | Versioned S-expression and package IR envelopes consumed by tooling and external emitter plugins |
+
+### Pure-Faber emitter plugins in this repository (`emitters/`)
+
+| Target | `-t` | Output & Role |
+| --- | --- | --- |
+| **WebAssembly** | `wasm` | `emitters/wasm/` (`faber-emit-wasm`): direct `.wasm` 1.0 binary emission plus unified JS/browser host (`instantiateFaber` / `host.mjs`) |
+| **GPU shaders** | `metal-text`, `wgsl` | `emitters/metal/` (MSL from KIR) and `emitters/wgsl/` (WebGPU compute and graphics shaders from HIR) |
+| **Host & specialist** | `python`, `haskell`, `sexp`, `fortran`, `cobol`, `pascal`, `odin`, `basic`, `evm`, `isa`, `stablehlo` | Standalone pure-Faber plugins in `emitters/` (see [emitters/README.md](emitters/README.md) for per-target tier and status) |
+
+### External host-language emitter plugins
+
+**Rust** (`rust`), **C** (`c`), **Go** (`go`), **TypeScript** (`ts`),
+**Swift** (`swift`), and **Python** (`python`) are served by external
+`faber-emit-<target>` plugins speaking the versioned IR protocol
+(`crates/faber-emitter-protocol`). Install or update plugins alongside `faber`:
+
+```sh
+faber update --with-emitters rust,ts,go   # or `all`
+faber targets                             # live built-in targets, installed plugins, and capabilities
+```
 
 <details>
-<summary>Target notes &amp; measurement methodology</summary>
+<summary>Target notes &amp; plugin discovery</summary>
 
-- **"Match" vs "emit":** "Match" counts compare the emitted program's output
-  and exit status with the runner's for the single-file programs the runner
-  passes; "emit" alone means source was produced, not that it built.
-- **C and Cranelift previews:** both are in the default `faber` build and reject
-  unsupported constructs by name. `--target clif-jit` selects the in-memory
-  Cranelift route with no fallback (also the default for plain `faber run`);
-  tensors, matrices and other device values require a device run
-  (`--device cpu|metal|cuda|amd`).
-- **Historical targets:** Fortran, COBOL, Pascal, Odin, and BASIC cover a
-  deliberate subset (scalars, text, simple collections) and reject the rest by
-  name — partly as a test of the rule that targets implement Faber and never the
-  reverse. They are default-off features not shipped in released `faber`.
-- **Standard-library I/O:** wired in full on Rust and the MIR runner (Go has
-  standard I/O, clocks and randomness; WebAssembly has standard I/O; Cranelift
-  has clocks). Other targets reject I/O programs, which accounts for much of the
-  gap vs Rust. Run `faber targets` to inspect each target's I/O support.
-- **Public vs official binary:** "Public" means the generator's source lives in
-  this repository; "Official binary" means it ships in the released `faber`
-  binary. Missing targets are rejected with `PKG001 target_not_in_this_build`.
-- **External emitter plugins:** `rust` and `wasm` are not compiled into this
-  repository's build. Each is served by an external emitter plugin
-  (`faber-emit-rust`, `faber-emit-wasm`), discovered in `~/.faber/emitters` or
-  on `PATH` and installed with `faber library install @faberlang/faber-emit-<target>`.
-  Without a compatible plugin the target is refused by name with
-  `PKG001 target_not_in_this_build`; there is no fallback. `faber targets`
-  lists what the current build and installed plugins provide.
-- **Generated table:** the table above is measured from the corpus suite at
-  release time, not edited by hand. TypeScript's integer-carrier capability is
-  tracked separately (`i64`, `u64`, and default `int` use `number` in the
-  safe-integer interval and `bigint` outside it; narrower widths remain
-  `number`; see [faberlang.org](https://faberlang.org)).
+- **Live capabilities (`faber targets`):** Run `faber targets` to inspect every
+  built-in target and discovered external plugin in your environment, including
+  supported commands (`check`, `build`, `run`, `package`) and wired native I/O
+  leaves. Missing targets fail closed with `PKG001:target_not_in_this_build`;
+  there is no silent fallback.
+- **Host vs. device execution:** Ordinary host tensors and matrices execute
+  directly under plain `faber run` (Cranelift JIT); `kernel` dispatch uses
+  `--device cpu`, `--device metal`, `--device cuda`, or `--device amd`.
+- **Building in-tree pure-Faber plugins:** Any emitter under `emitters/` can be
+  built natively from a local checkout with
+  `faber build --target clif --out-dir target/plugins emitters/<target>` and
+  discovered via `~/.faber/emitters` or `PATH` (see
+  [emitters/README.md](emitters/README.md)).
 
 </details>
 
@@ -764,7 +751,7 @@ downloaded rolling build is cached at `<prefix>/bin/faber-<channel>-<hash>` with
 `<prefix>/bin/faber-edge` or `<prefix>/bin/faber-danger-zone` symlinked to the
 latest download for that channel (so you can flip a channel link back to an
 earlier local binary if needed). `faber update` moves the `faber` symlink
-(`faber update --version 1.17.0` switches back). If you installed with an
+(`faber update --version 1.37.0` switches back). If you installed with an
 earlier installer, run `install.sh` once to adopt the versioned layout.
 
 **Manual tarball install**
@@ -802,19 +789,21 @@ external emitter plugins are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## What is in this repository
 
-The compiler, Norma and the IR interfaces are open source. External plugins provide additional emitters and device runtimes.
+The compiler, Cranelift and GPU/CPU device runtimes, Norma standard library, IR
+interfaces, and pure-Faber emitters live in this repository. Additional
+host-language emitters install as external plugins.
 
 | Path | Component | Role |
 | --- | --- | --- |
-| `crates/radix-*` | Front end & middle | Lexer, parser, semantic analysis, typed HIR & MIR, and compiler checks |
-| `crates/radix-mir-clif`, `runtime/clif` | Cranelift codegen *(preview)* | Native objects (`--target clif`) and in-memory `clif-jit` for `faber run` |
-| `crates/radix-hir-fhir`, `crates/radix-mir-fmir` | Artifact formats | Serialized analyzed HIR and MIR images |
-| `crates/faber` | `faber` CLI | `init`, `check` (`--lower`), `run`, `shell` / `fsh`, `test`, `build`, `format`, `doc`, `convert`, `explain`, `corpus`, `doctor`, `targets` |
+| `crates/radix-*` | Front end, IRs & IDE | Lexer, parser, semantic analysis, HIR, AIR, MIR, KIR, LIR, built-in LSP (`radix-lsp`), and MCP (`radix-mcp`) |
+| `crates/radix-mir-clif`, `crates/radix-kir-clif`, `runtime/clif` | Cranelift backend | Native AOT executables (`--target clif`), in-memory `clif-jit` (`faber run` / `faber test`), and CPU kernel codegen |
+| `crates/radix-device-*`, `crates/faber-device-runtime` | Device runtimes | In-process CPU, Apple Metal, NVIDIA CUDA (PTX), AMD, and cluster session dispatch |
+| `crates/faber`, `crates/proba`, `crates/faber-leaf` | `faber` CLI & runtime leaves | `init`, `check`, `build`, `run`, `shell`/`fsh`, `test`, `format`, `convert`, `emit`, `doc`, `explain`, `skill`, `lsp`, `mcp`, `corpus`, `perf`, `targets`, `doctor`, `debug`, `update`, `versions` |
 | `emitters/` | Pure-Faber emitters | In-tree external emitter plugins (`wasm`, `metal`, `wgsl`, `python`, `haskell`, `sexp`, `fortran`, `cobol`, `pascal`, `odin`, `basic`, `evm`, `isa`, `stablehlo`) |
-| `lib/norma` | Standard library | `faber:*` / `norma:*` modules: console, files, processes, time, text, JSON, TOML, crypto, HTTP, and more |
-| `grammar/`, `locale/` | Grammar & locales | Canonical grammar and multi-language locale packs |
-| `corpus/` | Conformance corpus | ~1,200 small programs with expected output or refusal diagnostics |
-| [faberlang/proof](https://github.com/faberlang/proof) | Simulations and workloads | Public home for simulations, workloads, stencils and benchmarks |
+| `lib/norma` | Standard library | 68 `faber:*` / `norma:*` modules: console, files, processes, time, text, JSON, TOML, crypto, SQLite, HTTP, and more |
+| `grammar/`, `locale/` | Grammar & locales | Canonical EBNF grammar and 14 bundled reader-locale packs |
+| `corpus/` | Conformance corpus | 9,000+ programs across reference, behavior, product, device, and stdlib suites |
+| [faberlang/proof](https://github.com/faberlang/proof) | Papers & benchmarks | Technical papers, simulations, workloads, stencils, and reproducible benchmarks |
 
 ## Status
 
