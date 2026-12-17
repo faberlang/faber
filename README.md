@@ -19,6 +19,7 @@
 <p>
   <a href="https://faberlang.github.io/proof/papers/00-introducing-faber.pdf"><strong>Paper 00 (PDF)</strong></a> ·
   <a href="#what-it-looks-like"><strong>Tour</strong></a> ·
+  <a href="https://faberlang.org/examples/"><strong>Examples (14 locales)</strong></a> ·
   <a href="#design-tenets"><strong>Design Tenets</strong></a> ·
   <a href="#targets"><strong>Targets</strong></a> ·
   <a href="#install"><strong>Install</strong></a> ·
@@ -91,67 +92,39 @@ Targets implement Faber; Faber does not bend to its targets. A target that canno
 
 ## What it looks like
 
-Every program below runs with `faber run`, and the kernel example with
-`faber run --device cpu`; the output is shown after each.
+Every program below is self-contained and runs out of the box with `faber run`,
+`faber test`, or `faber run --device cpu`; the output is shown after each. For
+the full 10-program showcase rendered across all **14 bundled reader locales**
+(`en`, `de`, `es`, `fr`, `la`, `pt-BR`, `ru`, `ar`, `he`, `hi`, `th-TH`, `vi`,
+`zh-Hans`, `zh-Hant`) — plus multi-section IR/Lean proofs, Triga WGSL shaders,
+and Cloudflare/Pagina WebAssembly workers — see
+**[faberlang.org/examples/](https://faberlang.org/examples/)**.
 
-### Tensors and shapes in the type
+### Type-first declarations and error channels
 
-Outer product `⊗`, matrix product `⋅`, element-wise product `⊙` and transpose
-`⊺` are glyphs, and shapes are part of the type: a mismatch is a compile error
-(`SEM011 glyph_hadamard_shapes_mismatch`), not a run-time surprise.
-
-```fab
-import from "norma:console"
-
-main {
-    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vf32[3]
-    let vf32[2] p ← [1.0, 1.0] ↦ vf32[2]
-    let vf32[4] s ← [1.0, 2.0, 3.0, 4.0] ↦ vf32[4]
-
-    let matrix<f32, [3, 2]> left ← a ⊗ p
-    let matrix<f32, [2, 4]> right ← p ⊗ s
-    let matrix<f32, [3, 4]> product ← left ⋅ right
-    console.out ⇇ "§\n"(product)
-
-    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    let tf32[2, 3] m ← flat ↦ tf32[2, 3]
-    let tf32[3, 2] t ← m ⊺.materialize()
-    let tf32[2, 2] gram ← m ⋅ t
-    let tf32[2, 3] squares ← m ⊙ m
-    console.out ⇇ "§\n"(gram.flatten())
-    console.out ⇇ "§\n"(squares.sum())
-}
-```
-
-```text
-[[2.0, 4.0, 6.0, 8.0], [4.0, 8.0, 12.0, 16.0], [6.0, 12.0, 18.0, 24.0]]
-[14.0, 32.0, 32.0, 77.0]
-91.0
-```
-
-### Errors are a typed channel
-
-A function declares what it can fail with after `⇥`. A caller either supplies a
-recovery value with `⊥` or handles the error, matching its variants and their
-data.
+Types precede names everywhere, runtime assignment uses `←`, integer division
+floors mathematically (`-7 / 2 ≡ -4`), and failable functions declare a typed
+error channel after `⇥`. Callers recover inline with `⊥` or handle the union
+exhaustively with `do` / `catch` / `match`. Here `signed[32]` is identical to
+`i32` and generalizes to arbitrary bit widths up to 65,535 bits.
 
 ```fab
-import from "norma:console"
+import from "faber:console"
 
 union DivError {
-    ByZero { int numerator },
-    Negative { int divisor }
+    ByZero { i32 numerator },
+    Negative { i32 divisor }
 }
 
-fn divide(int a, int b) → int ⇥ DivError {
-    if b ≡ 0 then throw variant ByZero { numerator = a }
+fn divide(signed[32] dividend, signed[32] divisor) → signed[32] ⇥ DivError {
+    if divisor ≡ 0 then throw variant ByZero { numerator = dividend }
 
-    if b ≺ 0 then throw variant Negative { divisor = b }
+    if divisor ≺ 0 then throw variant Negative { divisor = divisor }
 
-    return a / b
+    return dividend / divisor
 }
 
-fn report(int a, int b) → string {
+fn report(i32 a, i32 b) → string {
     do {
         return "§ / § = §"(a, b, divide(a, b))
     }
@@ -164,8 +137,9 @@ fn report(int a, int b) → string {
 }
 
 main {
-    console.out ⇇ "§\n"(divide(84, 2) ⊥ -1)
-    console.out ⇇ "§\n"(divide(84, 0) ⊥ -1)
+    let signed[32] quotient ← divide(10, 2) ⊥ 0
+    let signed[32] fallback ← divide(10, 0) ⊥ -1
+    console.out ⇇ "quotient = § · fallback = § · floor = §\n"(quotient, fallback, -7 / 2)
     console.out ⇇ "§\n"(report(84, 2))
     console.out ⇇ "§\n"(report(7, 0))
     console.out ⇇ "§\n"(report(7, -3))
@@ -173,220 +147,396 @@ main {
 ```
 
 ```text
-42
--1
+quotient = 5 · fallback = -1 · floor = -4
 84 / 2 = 42
 cannot divide 7 by zero
 negative divisor -3
 ```
 
-<details>
-<summary><strong>The store rule</strong> — exact math in the ether; width policy at the store</summary>
+### Classes and co-located tests (`+++` sections)
 
-Arithmetic is exact in the expression; the cell's policy applies once, at the
-store. `(200 + 100) / 2` in a `wrapping<u8>` is `150`, not `44`. A plain `u8`
-cell traps, and only the store that does not fit traps.
+Beyond bare scripts, a `.fab` file organizes metadata, source, and unit tests
+into explicit `+++` sections. `+++ toml` declares the file locale, `+++ faber`
+holds the implementation, and `+++ faber test` runs co-located tests via
+Cranelift JIT with `faber test` (a single `.fab` file can also embed licenses,
+LaTeX docs, expected stdout, compiler IR snapshots, and Lean proofs — see
+[the `.fab` document format](https://faberlang.org/examples/#s03)).
 
 ```fab
-import from "norma:console"
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Bounds {
+    let i32 low
+    let i32 high
+    mut u32 clamped = 0
+
+    fn clamp(i32 value) → i32 {
+        if value ≺ self.low {
+            self.clamped ↑
+            return self.low
+        }
+
+        if value ≻ self.high {
+            self.clamped ↑
+            return self.high
+        }
+
+        return value
+    }
+}
+
++++ faber test
+describe "bounds and list methods" {
+    test "clamps values and tracks out-of-range hits" {
+        mut Bounds window ← Bounds { low ← 0, high ← 10 }
+        assert window.clamp(5) ≡ 5
+        assert window.clamp(-3) ≡ 0
+        assert window.clamp(42) ≡ 10
+        assert window.clamped ≡ 2
+        window.clamped ← 0
+        assert window.clamped ≡ 0
+    }
+
+    test "sorts and sums a mutable list" {
+        mut list<u32> scores ← [9, 3, 6]
+        scores.append(1)
+        assert scores.length() ≡ 4
+        assert scores.sorted().sum() ≡ 19
+    }
+}
+```
+
+```sh
+faber test bounds.fab
+```
+
+```text
+2 passed; 0 failed
+```
+
+### Mathematical notation and shaped tensors
+
+Mathematical notation is built into the compiler across every reader locale:
+exact `π`, complex numbers (`ⅈ`), prefix trig, radicals (`√`, `∛`), true
+division (`÷`), infix clamps (`⊔`, `⊓`), rounding brackets (`⌊x⌋`, `⌈x⌉`,
+`⌊x⌉`), reduction and quantifier glyphs (`∑`, `∏`, `∀`, `∃`), linear algebra
+(`⋅`, `⊺`, `⊙`), fused all-element comparisons (`⊑`), and range inclusion
+(`∈`, `⊂`). Tensor shapes are part of the type: a mismatch is a compile error
+(`E1154`), not a run-time surprise.
+
+```fab
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
 
 main {
+    # Exact π, Euler's identity with complex `ⅈ`, prefix trig, and fuzzy equality `≈`.
+    let cf64 euler ← (0.0 + π ⅈ).exp() + 1.0
+    let bool euler_ok ← euler.abs() ≺ 1e-12
+    let bool trig_ok ← cos π ≈ -1.0
+
+    # Radicals (`√`, `∛`), true division (`÷`), infix clamp (`⊔` max, `⊓` min),
+    # and rounding brackets (`⌊x⌋` floor, `⌈x⌉` ceil, `⌊x⌉` nearest half-even).
+    let f64 hyp ← √ (3.0 * 3.0 + 4.0 * 4.0)
+    let f64 cube ← ∛ 27.0
+    let f64 half ← 7 ÷ 2
+    let f64 clamped ← half ⊔ 0.0 ⊓ 3.0
+    let i32 lo ← ⌊half⌋
+    let i32 hi ← ⌈half⌉
+    let i32 near ← ⌊half⌉
+
+    # Mathematical reduction glyphs: summation (`∑`), product (`∏`),
+    # universal quantifier (`∀`), and existential quantifier (`∃`).
+    let u32 sum_sq ← ∑ from 1 … 5 let k ∴ k * k
+    let u32 fact5 ← ∏ from 1 … 5
+    let bool all_pos ← ∀ from 1 … 5 let k ∴ k * k ≻ 0
+    let bool has_sixteen ← ∃ from 1 … 5 let k ∴ k * k ≡ 16
+
+    # Linear algebra (`⋅` matmul, `⊺` transpose, `⊙` Hadamard), fused lattice
+    # comparison (`⊑`), range membership (`∈`), and range inclusion (`⊂`).
+    let tf32[2, 2] mat ↤ [[1.0, 2.0], [3.0, 4.0]]
+    let tf32[2, 2] gram ← mat ⋅ mat⊺
+    let tf32[2, 2] sq ← mat ⊙ mat
+    let bool lattice ← (0.0 ⊑ gram) and (sq ⊑ 20.0)
+    let i32 total ← lo + hi + near
+    let bool in_bounds ← (total ∈ 1 … 20) and ((1 … 4) ⊂ (0 … 5))
+
+    console.out ⇇ "euler=§ · trig=§ · hyp=§ · cube=§ · clamp=§ · ∑k²=§ · 5!=§ · ∀=§ · ∃=§ · lattice=§ · range=§\n"(euler_ok, trig_ok, hyp, cube, clamped, sum_sq, fact5, all_pos, has_sixteen, lattice, in_bounds)
+}
+```
+
+```text
+euler=true · trig=true · hyp=5.0 · cube=3.0 · clamp=3.0 · ∑k²=55 · 5!=120 · ∀=true · ∃=true · lattice=true · range=true
+```
+
+<details>
+<summary><strong>Numeric policies, ranges, and infinity</strong> — exact ether math; width and range policy at the store</summary>
+
+Host integer arithmetic computes the exact intermediate value and applies the
+destination cell's policy once at the store — never mid-expression (`(200 + 100) / 2`
+in a `wrapping<u8>` is `150`, not `44`). Declare `saturating`, `wrapping`, or
+`trapping` over inclusive (`…`), half-open (`‥`), or open-ended (`0.0 … ∞`)
+ranges, classify IEEE `∞` and `NaN`, or opt into arbitrary-precision integers
+with `inf`.
+
+```fab
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+main {
+    # Exact intermediate arithmetic: overflow policies apply once at the destination store.
     let wrapping<u8> a ← 200
     let wrapping<u8> b ← 100
     let wrapping<u8> mean ← (a + b) / 2
-    console.out ⇇ "§\n"(mean)
 
-    let saturating<u8> hi ← 250
-    let saturating<u8> chain ← hi + 200 - 100
-    console.out ⇇ "§\n"(chain)
+    let u8 lhs ← 90
+    let u8 rhs ← 40
+    let saturating<u8, 0 … 100> clamped ← lhs + rhs
+    let saturating<u8, 0 ‥ 100> half_open ← lhs + rhs
+    let wrapping<u8> wrapped ← lhs + rhs + 200
+    let trapping<u8, 0 … 100> checked ↤ lhs + rhs ⊥ 100
 
-    let int big ← 300
-    let wrapping<u8> wrapped ← big ↦ wrapping<u8>
-    let saturating<u8> clamped ← big ↦ saturating<u8>
-    console.out ⇇ "§\n"(wrapped)
-    console.out ⇇ "§\n"(clamped)
+    # Ranged floats clamp into [lo, hi] (including `0.0 … ∞`) and classify ∞ / NaN.
+    let saturating<f64, 0.0 … 1.0> prob ← 1.5
+    let saturating<f64, 0.0 … ∞> nonneg ← -2.5
+    let f64 unit ← prob
+    let f64 pos_inf ← 1.0 ÷ 0.0
+    let f64 not_num ← 0.0 ÷ 0.0
+    let bool ieee ← unit.finite() and pos_inf.infinite() and not_num.nan()
 
-    let u8 x ← 255
-    let int exact ← x + x
-    console.out ⇇ "§\n"(exact)
-    let u8 y ← x + 1
-    console.out ⇇ "§\n"(y)
+    # Opt-in unbounded integer `inf` (no silent overflow); narrow back with `↦` + `⊥`.
+    let inf huge ← 1000000000000000000000000 + 42
+    let u64 narrowed ← huge ↦ u64 ⊥ 0
+
+    console.out ⇇ "mean=§ · clamped=§ · half_open=§ · wrapped=§ · checked=§ · prob=§ · nonneg=§ · ieee=§ · huge=§ · narrowed=§\n"(mean, clamped, half_open, wrapped, checked, prob, nonneg, ieee, huge, narrowed)
 }
 ```
 
 ```text
-150
-255
-44
-255
-510
-error: 256 does not fit in `u8` (declaration of `y`)      (stderr, exit 70)
+mean=150 · clamped=100 · half_open=99 · wrapped=74 · checked=100 · prob=1.0 · nonneg=0.0 · ieee=true · huge=1000000000000000000000042 · narrowed=0
 ```
 
 </details>
 
 <details>
-<summary><strong>Loops and reductions</strong> — directional ranges, lockstep <code>with</code>, and <code>reduce via</code></summary>
+<summary><strong>GPU compute kernels and <code>pure static</code> helpers</strong> — one source on <code>--device cpu</code>, <code>--device metal</code>, and <code>--device cuda</code></summary>
 
-Ranges are ascending; use `for reverse` to walk a two-bound range downward. Nested `for range` clauses compose by comma:
-each comma opens the next loop inward, outermost first. `with` joins sources in
-a single lockstep `from` clause (`for from a with b let x with y`); commas never
-join sources. `at [...]` coordinates follow clause order, outer first. A
-reduction is an expression with an optional body.
+Shaped tensors (`tf32[4]`), parallel `kernel` declarations, allocation-free
+`pure static` functions and non-capturing closures, and structured reductions
+are built into the language. The same source runs on CPU threads with
+`--device cpu`, and on Apple Metal or NVIDIA CUDA with `--device metal` /
+`--device cuda`. Overlapping writable kernel arguments are rejected at compile
+time (`E1559`).
 
 ```fab
-import from "norma:console"
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+# `tf32[4]` is shorthand for `tensor<f32, [4]>` — a 4-element float32 tensor.
+# This kernel computes `max(scale * input[i] + bias[i], 0)` across parallel lanes,
+# targeting CPU threads, Apple Metal, or NVIDIA CUDA from the same source.
+@ public
+kernel affine_relu(tf32[4] input, tf32[4] bias, mut tf32[4] output, f32 scale) → void {
+    for from input at [idx] thread lane let elem {
+        let f32 linear ← scale * elem + bias[idx]
+        output[idx] ← when linear ≻ 0.0 then linear else 0.0
+    }
+}
+
+# `pure static` guarantees no side effects and zero heap allocation.
+# Closures are non-capturing by default; `∑` folds the tensor directly.
+@ public
+fn l2_energy(tf32[4] values) pure static → f32 {
+    let (f32) pure static → f32 square ← fn (f32 v) pure static → f32 ∴ v * v
+    return ∑ from values let v ∴ square(v)
+}
 
 main {
-    for reverse 0…10 step 4 let i {
-        console.out ⇇ "§\n"(i)
-    }
+    let tf32[4] input ↤ [-1.0, 0.5, 2.0, -0.25]
+    let tf32[4] bias ↤ [0.5, -0.5, 1.0, 0.25]
+    mut tf32[4] output ← empty
+    affine_relu(input, bias, mut output, 2.0)
 
-    for range 1…2, range 1…3 let row, col {
-        console.out ⇇ "§\n"(row * col)
-    }
-
-    let list<int> price ← [4, 9, 2]
-    let list<int> count ← [3, 1, 5]
-    mut int bill ← 0
-
-    for from price with count let p with n {
-        bill ← bill + p * n
-    }
-
-    console.out ⇇ "§\n"(bill)
-
-    let tf32[5] x ← [3.0, 1.0, 4.0, 1.0, 5.0] ↦ tf32[5]
-    console.out ⇇ "§\n"(reduce via max from x)
-    console.out ⇇ "§\n"(reduce via argmax from x at [i] let s { return s })
-    console.out ⇇ "§\n"(reduce via count from x at [i] let s { return s ≻ 2.0 })
+    let f32 energy ← l2_energy(output)
+    console.out ⇇ "activations = § · energy = §\n"(output.flatten(), energy)
 }
 ```
 
+```sh
+faber run --device cpu affine_relu.fab
+```
+
 ```text
-10
-6
-2
-1
-2
-3
-2
-4
-6
-31
-5.0
-4
-3
+activations = [0.0, 0.5, 5.0, 0.0] · energy = 25.25
 ```
 
 </details>
 
 <details>
-<summary><strong>Bits are not numbers</strong> — width-exact <code>b8</code>…<code>b64</code> and explicit float bit views</summary>
+<summary><strong>Systems, binary framing, and typed routes</strong> — endian decoding, <code>words[N]</code>, <code>pages[N]</code>, and <code>call</code> / <code>answer</code></summary>
 
-`b8` … `b64` are exactly N bits: a shift acts at the type's width, and a float's
-bit pattern is reached by an explicit conversion, never a cast. The same shift
-on an `int` is arithmetic.
+Faber pairs explicit endian binary decoding (`via be`, `via hex`), raw
+bit-words (`words[N]`), and 4 KiB page-aligned buffers (`pages[N]`) with typed
+`call` / `answer` routes and built-in standard libraries such as `faber:crypto`.
 
 ```fab
-import from "norma:console"
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+import from "faber:crypto"
+
+class FrameHeader {
+    let u16 magic
+    let words[1] flags
+    let saturating<u8> priority
+}
+
+# Parse a big-endian binary header: `via be` decodes network byte order,
+# `words[1]` holds 32 raw flag bits, and `saturating<u8>` clamps overflow at the store.
+fn parse_header(list<b8> frame) → FrameHeader ⇥ string {
+    if frame.length() ≺ 7 then throw "truncated frame"
+
+    let u16 magic ← frame.slice(0, 2) ↦ u16 via be
+    let words[1] flags ← (frame.slice(2, 6) ↦ u32 via be) ↦ b32
+    let saturating<u8> priority ↤ (frame[6] ↦ u8) + 200
+    return FrameHeader { magic ← magic, flags ← flags, priority ← priority }
+}
+
+# Typed route handler: callers send raw bytes and receive a formatted summary.
+answer '@demo/frame:inspect' (list<b8> raw) → string {
+    let FrameHeader hdr ← parse_header(raw) ⊥ FrameHeader { magic ← 0, flags ← 0, priority ← 0 }
+    return "magic=§ · flags=§ · prio=§"(hdr.magic, hdr.flags ↦ ascii[8] via hex, hdr.priority)
+}
+
+main {
+    # Allocate a 4 KiB page-aligned buffer (`pages[1]` = 32 blocks of `words[32]`).
+    mut list<words[32]> blocks ← []
+
+    for exclusive 32 {
+        blocks.append(0)
+    }
+
+    let pages[1] page ↤ blocks
+    let b32 first_word ← page[0][0]
+
+    # 7-byte big-endian frame: magic 0xFA01, flags 0x0000000F, priority 100 (+ 200 → 255).
+    let list<b8> wire ← [0xFA, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x64]
+    let string summary ← call '@demo/frame:inspect' (wire)
+
+    let list<b8> sha ← crypto.digest<via sha256>(wire) ⊥ []
+    console.out ⇇ "§ · page0=§ · sha256=§B\n"(summary, first_word ≡ 0x00000000, sha.length())
+}
+```
+
+```text
+magic=64001 · flags=0000000f · prio=255 · page0=true · sha256=32B
+```
+
+</details>
+
+<details>
+<summary><strong>Declarative, compiler-checked CLIs</strong> — typed flags, operands, and auto-generated <code>--help</code></summary>
+
+`@ cli`, `@ version`, `@ description`, `@ option`, and `@ operand` generate
+typed argument records, `--help`, and `--version` automatically, rejecting
+duplicate flags or mismatched bindings at compile time.
+
+```fab
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+
+@ cli { name = "salve" }
+@ version "0.1.0"
+@ description "Declarative, compiler-checked CLI tool in Faber"
+@ option { binding = shout, short = "s", long = "shout", type = bool, description = "Print in uppercase" }
+@ option { binding = greeting, short = "g", long = "greeting", type = string, description = "Greeting word", coalesce = "Hello" }
+@ operand { rest = true, type = list<string>, binding = names, description = "Names to greet" }
+main args cli {
+    let list<string> targets ← when cli.names.length() ≻ 0 then cli.names else ["world"]
+
+    for from targets let name {
+        let string line ← "§, §!"(cli.greeting, name)
+        console.out ⇇ "§\n"(when cli.shout then line.uppercase() else line)
+    }
+}
+```
+
+```sh
+faber run salve.fab -- -s -g Salve Ada
+```
+
+```text
+SALVE, ADA!
+```
+
+</details>
+
+<details>
+<summary><strong>Bits, rounding modes, and optionality</strong> — width-exact <code>b8</code>…<code>b64</code>, named rounding, and <code>T ∪ none</code></summary>
+
+Raw bits (`b8` … `b64`) are a separate domain from numbers: shifts act at the
+type's width, and a float's bit pattern is reached by explicit conversion. A
+float reaches an integer only through a named rounding mode (`E1367` otherwise),
+and absence is a union (`T ∪ none`), never a nullable sigil.
+
+```fab
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
 
 main {
     let b8 pattern ← 0xf3
     let b8 left ← pattern ⇐ 4
     let b8 cleared ← (pattern ⇐ 4) ⇒ 4
-    console.out ⇇ "§\n"(left)
-    console.out ⇇ "§\n"(cleared)
-    console.out ⇇ "§\n"(∼pattern)
-
     let int number ← 0xf3
-    console.out ⇇ "§\n"(number ⇐ 4)
-
     let f32 one ← 1.0
     let b32 bits ← one ↦ b32
-    console.out ⇇ "§\n"(bits)
-}
-```
+    console.out ⇇ "left=§ · cleared=§ · inv=§ · arith=§ · f32bits=§\n"(left, cleared, ∼pattern, number ⇐ 4, bits)
 
-```text
-0x30
-0x03
-0x0c
-3888
-0x3f800000
-```
-
-</details>
-
-<details>
-<summary><strong>Conversions, rounding, and optionality</strong> — named rounding modes and union absence</summary>
-
-A float reaches an integer only through a named rounding mode
-(`SEM016 float_to_integer_requires_rounding` otherwise). Absence is a type.
-
-```fab
-import from "norma:console"
-
-main {
     let float x ← 2.5
     let float y ← -2.5
-    console.out ⇇ "§\n"("§ § §"(x ↦ int via half_even, x ↦ int via floor, x ↦ int via ceil))
-    console.out ⇇ "§\n"("§ §"(y ↦ int via half_even, y ↦ int via trunc))
+    console.out ⇇ "2.5: § § § · -2.5: § §\n"(x ↦ int via half_even, x ↦ int via floor, x ↦ int via ceil, y ↦ int via half_even, y ↦ int via trunc)
 
     let int parsed ← "4x" ↦ int ⊥ -1
-    console.out ⇇ "§\n"(parsed)
-
     let list<int> xs ← [10, 20, 30]
     let int ∪ none tenth ← xs.get(9)
-    console.out ⇇ "§\n"(tenth)
-    console.out ⇇ "§\n"(tenth coalesce 0)
+    console.out ⇇ "parsed=§ · tenth=§ · coalesced=§\n"(parsed, tenth, tenth coalesce 0)
 }
 ```
 
 ```text
-2 2 3
--2 -2
--1
-none
-0
+left=0x30 · cleared=0x03 · inv=0x0c · arith=3888 · f32bits=0x3f800000
+2.5: 2 2 3 · -2.5: -2 -2
+parsed=-1 · tenth=none · coalesced=0
 ```
 
 </details>
 
-<details>
-<summary><strong>Kernels</strong> — one kernel running on <code>--device cpu</code>, <code>--device metal</code>, and <code>--device cuda</code></summary>
-
-A kernel has its own declaration head, with its tier after the parameter list,
-and `@ public` makes it callable from host code. The same source runs on the
-CPU with `--device cpu`, and on a GPU with `--device metal` or `--device cuda`
-in the released binary. Writable kernel arguments must not overlap
-(`SEM057 kernel_argument_overlap`).
-
-```fab
-import from "norma:console"
-
-@ public
-kernel halve(tf32[4] a) relaxed → tf32[4] {
-    return a / 2.0
-}
-
-main {
-    let tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
-    console.out ⇇ "§\n"(halve(x))
-}
-```
-
-Save it as `halve.fab` and run it on the CPU:
-
-```sh
-faber run --device cpu halve.fab
-```
-
-```text
-[0.5, 1.0, 1.5, 2.0]
-```
-
-</details>
+> **More examples:** Explore [faberlang.org/examples/](https://faberlang.org/examples/)
+> to switch every program across all 14 reader locales (`faber convert --to <locale>`
+> and `faber check --diagnostics-locale <locale>`), inspect the full
+> [multi-section `.fab` format](https://faberlang.org/examples/#s03) (LaTeX, IR
+> snapshots, Lean proofs), or see domain guides for
+> [Graphics & Shaders (Triga)](https://faberlang.org/domains/graphics/) and
+> [Web & Edge (Pagina · Cloudflare)](https://faberlang.org/domains/web/).
 
 ## Design tenets
 
@@ -403,13 +553,16 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
 
 | Glyph | Meaning |
 | --- | --- |
-| `←` | store a value at run time (assignment) |
+| `←` `↤` | store a value at run time (`↤` converts into the destination's type) |
 | `→` | return / result type |
-| `⇥` | the error channel: what a function can fail with |
+| `⇥` `⊥` | the error channel (what a function can fail with) and inline recovery |
 | `↦` | explicit conversion |
+| `⇇` | write into a sink or existing writable storage (`console.out ⇇ …`) |
 | `≡` `≢` | equality and its negation (whole values, every type) |
-| `∈` `∉` | membership |
+| `∈` `∉` | membership (`⊂` `⊆` `⊃` `⊇` for set and range inclusion) |
 | `⊙` `⋅` `⊗` `⊺` | element-wise product, matrix/dot product, outer product, transpose |
+| `∑` `∏` `∀` `∃` | summation, product, universal and existential quantifiers |
+| `⌊x⌋` `⌈x⌉` `⌊x⌉` | floor, ceiling, and round-to-nearest-even (`⊔` / `⊓` for max / min) |
 | `=` `:` | compile-time facts only: defaults, aliases, enum members, labels |
 
 <details>
@@ -424,7 +577,7 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
   four binding words say how a name is bound: `let` (fixed), `mut` (writable),
   `ref` (re-pointable, read-only) and `const` (a compile-time fact, set with
   `=`). Each writes its type slot (`let int count ← 0`, `mut list<string> names ← []`);
-  `_` in the slot asks for inference (`PARSE010 binding_type_slot_required`
+  `_` in the slot asks for inference (`E0288`
   otherwise). Nullability is a union (`string ∪ none`), not a sigil. Crossing
   number families requires `↦`, lossy conversions name their rounding
   (`x ↦ int via floor`), and fallible conversions take `⊥` or propagate on `⇥`.
@@ -449,10 +602,11 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
   code/kind and structured data, never prose — so programs behave identically in
   every locale.
 - **Keywords are a locale, not the language.** Keywords, type names, printed
-  words and diagnostics come from locale packs (English, Latin, Arabic, Hindi,
-  Thai, Vietnamese, Simplified and Traditional Chinese, and more). Every pack
-  compiles to the same program, `faber convert` translates between them, and
-  packs never mix within one file.
+  words and diagnostics come from 14 bundled locale packs (`en`, `de`, `es`,
+  `fr`, `la`, `pt-BR`, `ru`, `ar`, `he`, `hi`, `th-TH`, `vi`, `zh-Hans`,
+  `zh-Hant`; see [faberlang.org/examples/](https://faberlang.org/examples/)).
+  Every pack compiles to the same program, `faber convert --to <locale>`
+  translates between them, and packs never mix within one file.
 
 </details>
 
@@ -547,7 +701,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 Prebuilt `faber` binaries for **macOS (Apple silicon)** and **Linux (x86-64)**
 are published on the
 [releases page](https://github.com/faberlang/releases/releases); this release is
-[Faber 1.37.0](https://github.com/faberlang/releases/releases/tag/faber-v1.37.0).
+[Faber 1.38.0](https://github.com/faberlang/releases/releases/tag/faber-v1.38.0).
 All package-manager channels below expose the `faber` command on `PATH` (and the
 npm and PyPI `faberlang` packages ship the official prebuilt binaries with
 build provenance from `faberlang/releases`).
@@ -593,7 +747,7 @@ cargo install --git https://github.com/faberlang/faber faber
 **Pin an exact release or custom prefix**
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh \
-  | sh -s -- --version 1.37.0 --prefix "$HOME/.local"
+  | sh -s -- --version 1.38.0 --prefix "$HOME/.local"
 ```
 
 **Check, update, or switch installed versions**
@@ -620,8 +774,8 @@ The tarball holds a single file, `bin/faber`. Download the archive and its
 Linux the platform name is `x86_64-unknown-linux-gnu`):
 
 ```sh
-shasum -a 256 -c faber-v1.37.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
-tar -xzf faber-v1.37.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c faber-v1.38.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
+tar -xzf faber-v1.38.0-aarch64-apple-darwin.tar.gz
 sudo mv bin/faber /usr/local/bin/faber
 faber --version
 ```
@@ -656,7 +810,8 @@ The compiler, Norma and the IR interfaces are open source. External plugins prov
 | `crates/radix-mir-clif`, `runtime/clif` | Cranelift codegen *(preview)* | Native objects (`--target clif`) and in-memory `clif-jit` for `faber run` |
 | `crates/radix-hir-fhir`, `crates/radix-mir-fmir` | Artifact formats | Serialized analyzed HIR and MIR images |
 | `crates/faber` | `faber` CLI | `init`, `check` (`--lower`), `run`, `shell` / `fsh`, `test`, `build`, `format`, `doc`, `convert`, `explain`, `corpus`, `doctor`, `targets` |
-| `lib/norma` | Norma standard library | Files, processes, time, text, JSON, TOML, HTTP, and more |
+| `emitters/` | Pure-Faber emitters | In-tree external emitter plugins (`wasm`, `metal`, `wgsl`, `python`, `haskell`, `sexp`, `fortran`, `cobol`, `pascal`, `odin`, `basic`, `evm`, `isa`, `stablehlo`) |
+| `lib/norma` | Standard library | `faber:*` / `norma:*` modules: console, files, processes, time, text, JSON, TOML, crypto, HTTP, and more |
 | `grammar/`, `locale/` | Grammar & locales | Canonical grammar and multi-language locale packs |
 | `corpus/` | Conformance corpus | ~1,200 small programs with expected output or refusal diagnostics |
 | [faberlang/proof](https://github.com/faberlang/proof) | Simulations and workloads | Public home for simulations, workloads, stencils and benchmarks |
