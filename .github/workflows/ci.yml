@@ -89,6 +89,8 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Install ripgrep
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep
       - name: Check grammar triple, EBNF vocabulary, and Norma canonical forms
         run: ./scripta/check-ecosystem-gates
       - name: Check rendered grammar matrices
@@ -147,6 +149,8 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Install ripgrep
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep
       - name: Check line-start comments
         run: ./scripta/check-line-start-comments
       - name: Check canonical ad forms in exempla
@@ -247,6 +251,7 @@ jobs:
         if: steps.filter.outputs.run == 'true'
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep
           python3 scripta/check-public-emitters-test.py
           python3 .github/faber-build/test_check_emitters.py
           python3 scripta/check-radix-self-contained-test.py
