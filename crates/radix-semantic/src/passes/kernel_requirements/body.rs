@@ -697,6 +697,10 @@ impl BodyFacts<'_> {
         if matches!(iter.kind, HirExpressionKind::Range { .. }) {
             let range = self.range_binding(iter);
             self.check_value_intermediate(iter.span, range.clone(), None, iter.id);
+            for &(coordinate, _) in coordinates {
+                self.flow.ranges.insert(coordinate, range.clone());
+                self.coords.range_only_bindings.insert(coordinate);
+            }
             self.flow.ranges.insert(binding, range);
             self.coords.range_only_bindings.insert(binding);
             self.visit_block_stateful(body);

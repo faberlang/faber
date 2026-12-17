@@ -1581,6 +1581,11 @@ fn cmd_run_clif_jit_with_device(
         );
         exit_status::exit_for_run_diagnostic(&diagnostic);
     }
+    package::exit_with_cli_help_if_requested(
+        analysis.as_ref().map(|(config, _)| config),
+        &effective_input,
+        program_args,
+    );
     crate::device_cli::clif_device::run_if_kernel_package(
         analysis.clone(),
         &effective_input,
@@ -1654,6 +1659,11 @@ fn run_default_engine_with_device(
             dir,
         ))))
     });
+    package::exit_with_cli_help_if_requested(
+        kernels.map(|routing| routing.config),
+        &effective_input,
+        program_args,
+    );
     if let Some(kernel_routing) = kernels {
         let route_outcome = crate::device_cli::clif_device::run_default_kernel_package(
             kernel_routing.config,
