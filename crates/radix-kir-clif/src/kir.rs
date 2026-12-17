@@ -504,8 +504,28 @@ unsafe extern "C" fn native_gemm_entry(
         };
         // SAFETY: dimensions, byte lengths, and alignment are checked above;
         // the dispatcher gives live snapshots and disjoint output scratch.
+        #[cfg(target_os = "macos")]
         unsafe {
             crate::matmul::product(left, right, rows[2].scratch.cast(), m, k, n);
+        }
+        // Test-only reference multiply for non-macOS hosts where Accelerate BLAS is absent.
+        #[cfg(not(target_os = "macos"))]
+        unsafe {
+            let (m_u, k_u, n_u) = (
+                m.cast_unsigned() as usize,
+                k.cast_unsigned() as usize,
+                n.cast_unsigned() as usize,
+            );
+            let out: *mut f32 = rows[2].scratch.cast();
+            for row in 0..m_u {
+                for col in 0..n_u {
+                    let mut sum = 0.0f32;
+                    for inner in 0..k_u {
+                        sum += *left.add(row * k_u + inner) * *right.add(inner * n_u + col);
+                    }
+                    *out.add(row * n_u + col) = sum;
+                }
+            }
         }
     }
     write_status(STATUS_OK, LANE_NONE, 0);

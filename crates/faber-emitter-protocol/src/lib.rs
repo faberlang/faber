@@ -24,17 +24,17 @@ pub const AIR_SCHEMA: u32 = radix::services::air_validation::SCHEMA;
 pub const MIR_SCHEMA: u32 = radix_mir::sexp::SCHEMA_VERSION as u32;
 pub const PACKAGE_MIR_SCHEMA: u32 = radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION as u32;
 #[cfg(feature = "lir")]
-const LIR_SCHEMA: u32 = radix_lir::sexp::SCHEMA_VERSION as u32;
+pub const LIR_SCHEMA: u32 = radix_lir::sexp::SCHEMA_VERSION as u32;
 // Without the LIR lane the builtin preparation route refuses the request; this value only
 // permits descriptors to be listed, never an artifact to be emitted.
 #[cfg(not(feature = "lir"))]
-const LIR_SCHEMA: u32 = 1;
+pub const LIR_SCHEMA: u32 = 1;
 #[cfg(feature = "kir")]
-const KIR_SCHEMA: u32 = radix_kir::program_codec::SCHEMA_VERSION as u32;
+pub const KIR_SCHEMA: u32 = radix_kir::program_codec::SCHEMA_VERSION as u32;
 // Without KIR support the builtin preparation route refuses the request; this value only
 // permits descriptors to be listed, never an artifact to be emitted.
 #[cfg(not(feature = "kir"))]
-const KIR_SCHEMA: u32 = 1;
+pub const KIR_SCHEMA: u32 = 1;
 
 /// One IR tier a plugin accepts, with the schema version it expects.
 ///
