@@ -145,7 +145,9 @@ pub use clif_cases::{
 #[doc(hidden)]
 pub use clif_device::host_bridge;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
+pub(crate) use clif_jit::exit_with_cli_help_if_requested;
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 pub use clif_jit::{
     DefaultDecline, EngineBanner, FailureRendering, KernelRouting, StagedScratch, cmd_run_clif_jit,
     run_default_engine_or_decline, run_staged_engine_or_decline,

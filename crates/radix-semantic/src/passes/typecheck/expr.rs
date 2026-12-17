@@ -2225,6 +2225,22 @@ impl TypeChecker<'_> {
             materialized_range_coord = Some(coord_def);
         }
 
+        if matches!(mode, radix_hir::HirForMode::Range)
+            && !coordinate_bindings.is_empty()
+            && (self.body.posture.is_air_function() || self.body.posture.is_nucleum_entry())
+        {
+            // WHY: descending lane-range coordinates cannot materialize from the
+            // descending range binder (`i != r`), so they stay in `coordinate_bindings`
+            // and need the same concrete kernel width as the range binder instead of bare `int`.
+            let coordinate = if elem_ty == number {
+                self.width_type(radix_types::NumericWidth::I32)
+            } else {
+                elem_ty
+            };
+            self.types.array(coordinate);
+            coordinate_types.fill(coordinate);
+        }
+
         self.push_scope();
         for ((def_id, _name), ty) in coordinate_bindings.iter().zip(coordinate_types) {
             self.insert_binding(*def_id, ty);

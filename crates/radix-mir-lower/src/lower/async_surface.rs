@@ -65,6 +65,20 @@ pub(super) fn carrier_storage_type(types: &TypeTable, ty: TypeId) -> TypeId {
     }
 }
 
+/// Rewrite struct field validation/lowering types so failable-promise fields use the
+/// same deferred callable carrier as locals, parameters, and return slots.
+pub(super) fn normalize_struct_field_carriers(
+    struct_fields: &mut FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
+    types: &TypeTable,
+) {
+    for fields in struct_fields.values_mut() {
+        for field_ty in fields.values_mut() {
+            let carrier = carrier_storage_type(types, field_ty.semantic_id());
+            *field_ty = MirType::semantic(carrier);
+        }
+    }
+}
+
 impl FunctionBuilder<'_> {
     /// Construct a deferred direct-call closure, snapshotting its arguments now.
     pub(super) fn lower_failable_carrier(

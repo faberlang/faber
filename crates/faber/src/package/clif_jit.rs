@@ -137,7 +137,7 @@ fn compile_jit(
 /// that). `config` is the interpreter-shaped configuration the package routes prepare with;
 /// without one nothing is checked. Reads sources and libraries only when an argument spells a
 /// help or version option.
-fn exit_with_cli_help_if_requested(
+pub(crate) fn exit_with_cli_help_if_requested(
     config: Option<&radix::module::driver::Config>,
     input: &Path,
     program_args: &[String],

@@ -327,7 +327,9 @@ impl FunctionBuilder<'_> {
                 place
                     .projections
                     .push(self.lower_field_projection(object.ty, *name));
-                let ty = expr.ty.map_or(fallback_ty, MirType::semantic);
+                let ty = expr.ty.map_or(fallback_ty, |ty| {
+                    MirType::semantic(super::async_surface::carrier_storage_type(self.types, ty))
+                });
                 Some((place, ty))
             }
             HirExpressionKind::Index(object, index) => {
@@ -335,7 +337,9 @@ impl FunctionBuilder<'_> {
                 // projectable path rather than projecting the slice expression again.
                 if self.is_device_kernel_entry_lowering() && self.device_range_bracket_receiver(object).is_some() {
                     let place = self.lower_projectable_place(expr)?;
-                    let ty = expr.ty.map_or(fallback_ty, MirType::semantic);
+                    let ty = expr.ty.map_or(fallback_ty, |ty| {
+                        MirType::semantic(super::async_surface::carrier_storage_type(self.types, ty))
+                    });
                     return Some((place, ty));
                 }
                 if self.is_tensor_window(expr) {
@@ -361,7 +365,9 @@ impl FunctionBuilder<'_> {
                     }
                 }
                 place.projections.push(projection);
-                let ty = expr.ty.map_or(fallback_ty, MirType::semantic);
+                let ty = expr.ty.map_or(fallback_ty, |ty| {
+                    MirType::semantic(super::async_surface::carrier_storage_type(self.types, ty))
+                });
                 Some((place, ty))
             }
             _ => {

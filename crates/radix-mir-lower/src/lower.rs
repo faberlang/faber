@@ -1252,6 +1252,7 @@ fn build_lowering_validation<'a>(
     carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
 ) -> Result<LoweringValidation<'a>, Vec<MirError>> {
     let mut maps = LoweringContextMaps::collect(unit);
+    async_surface::normalize_struct_field_carriers(&mut maps.validation.struct_fields, &types);
     // Specialized applied parameters retain their arguments, while field declarations remain
     // generic. Materialize their field types before layouts and immutable MIR consumers see them.
     // A recursive generic genus field never closes the substitution closure: refuse by name.
@@ -2257,7 +2258,8 @@ impl<'a> MirLowerer<'a> {
     /// Collect maps before bodies so later declarations resolve; lower items, then optional entry,
     /// then resolve concrete callback placeholders once source function IDs exist.
     fn lower(&mut self) {
-        let context_maps = LoweringContextMaps::collect(self.unit);
+        let mut context_maps = LoweringContextMaps::collect(self.unit);
+        async_surface::normalize_struct_field_carriers(&mut context_maps.validation.struct_fields, self.types);
         let struct_fields = struct_field_map(self.unit);
         let struct_field_types = context_maps.validation.struct_fields.clone();
         self.struct_field_types = Some(Arc::new(struct_field_types.clone()));
