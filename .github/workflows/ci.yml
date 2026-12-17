@@ -252,48 +252,77 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ripgrep
-          python3 scripta/check-public-emitters-test.py
-          python3 .github/faber-build/test_check_emitters.py
-          python3 scripta/check-radix-self-contained-test.py
-          python3 scripta/check-workspace-lint-allows-test.py
-          python3 scripta/check-release-build-parity
-          python3 scripta/verify-dev-kit-test.py
-          python3 scripta/check-handoff-cache-keys-test.py
-          python3 scripta/check-handoff-cache-keys
-          python3 scripta/check-lock-resolution-test.py
-          python3 scripta/check-fab-section-order-test.py
-          python3 scripta/check-corpus-suite-test.py
-          python3 scripta/corpus-legs-compare-test.py
-          python3 scripta/vox-verify-test.py
-          python3 scripta/test-check-norma-suite.py
-          python3 scripta/test-check-release-skill.py
-          python3 scripta/check-readme-examples-test.py
-          python3 scripta/test-migrate-binding-words.py
-          python3 scripta/check-case-manifests-test.py
-          python3 scripta/check-corpus-expected-test.py
-          python3 scripta/fold-sidecars-test.py
-          python3 scripta/check-target-sweep-test.py
-          python3 scripta/extract-test-cases-test.py
-          python3 scripta/check-no-key-material-test.py
-          python3 scripta/check-tracked-file-size-test.py
-          python3 scripta/check-unwired-tests-test.py
-          python3 scripta/check-toolchain-test-list-test.py
-          python3 scripta/check-fault-registry-test.py
-          python3 scripta/check-diagnostic-registry-test.py
-          python3 scripta/check-diagnostic-prose-style-test.py
-          python3 scripta/check-locale-pack-parity-test.py
-          python3 scripta/locale-pack-tool-test.py
-          python3 scripta/render-matrices-test.py
-          python3 scripta/inventory-mir-unsupported-test.py
-          python3 scripta/render-corpus-matrix-test.py
-          python3 scripta/run-stablehlo-xla-test.py
-          python3 scripta/perf-ab-test.py
-          python3 scripta/hotspots-test.py
-          python3 scripta/build-reference-compendium-test.py
-          python3 scripta/grammar-pipeline-test.py
-          python3 scripta/check-norma-kir-import-closure-test.py
-          python3 scripta/check-fab-crates-test.py
-          python3 scripta/check-fab-crates-lower-test.py
-          python3 scripta/regen-fab-crates-test.py
-          python3 scripta/audit-explain-coverage-test.py
-          ./scripta/check-housekeeping --static
+          TMP_LOG_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_LOG_DIR"' EXIT
+          CMDS=(
+            "python3 scripta/check-public-emitters-test.py"
+            "python3 .github/faber-build/test_check_emitters.py"
+            "python3 scripta/check-radix-self-contained-test.py"
+            "python3 scripta/check-workspace-lint-allows-test.py"
+            "python3 scripta/check-release-build-parity"
+            "python3 scripta/verify-dev-kit-test.py"
+            "python3 scripta/check-handoff-cache-keys-test.py"
+            "python3 scripta/check-handoff-cache-keys"
+            "python3 scripta/check-lock-resolution-test.py"
+            "python3 scripta/check-fab-section-order-test.py"
+            "python3 scripta/check-corpus-suite-test.py"
+            "python3 scripta/corpus-legs-compare-test.py"
+            "python3 scripta/vox-verify-test.py"
+            "python3 scripta/test-check-norma-suite.py"
+            "python3 scripta/test-check-release-skill.py"
+            "python3 scripta/check-readme-examples-test.py"
+            "python3 scripta/test-migrate-binding-words.py"
+            "python3 scripta/check-case-manifests-test.py"
+            "python3 scripta/check-corpus-expected-test.py"
+            "python3 scripta/fold-sidecars-test.py"
+            "python3 scripta/check-target-sweep-test.py"
+            "python3 scripta/extract-test-cases-test.py"
+            "python3 scripta/check-no-key-material-test.py"
+            "python3 scripta/check-tracked-file-size-test.py"
+            "python3 scripta/check-unwired-tests-test.py"
+            "python3 scripta/check-toolchain-test-list-test.py"
+            "python3 scripta/check-fault-registry-test.py"
+            "python3 scripta/check-diagnostic-registry-test.py"
+            "python3 scripta/check-diagnostic-prose-style-test.py"
+            "python3 scripta/check-locale-pack-parity-test.py"
+            "python3 scripta/locale-pack-tool-test.py"
+            "python3 scripta/render-matrices-test.py"
+            "python3 scripta/inventory-mir-unsupported-test.py"
+            "python3 scripta/render-corpus-matrix-test.py"
+            "python3 scripta/run-stablehlo-xla-test.py"
+            "python3 scripta/perf-ab-test.py"
+            "python3 scripta/hotspots-test.py"
+            "python3 scripta/build-reference-compendium-test.py"
+            "python3 scripta/grammar-pipeline-test.py"
+            "python3 scripta/check-norma-kir-import-closure-test.py"
+            "python3 scripta/check-fab-crates-test.py"
+            "python3 scripta/check-fab-crates-lower-test.py"
+            "python3 scripta/regen-fab-crates-test.py"
+            "python3 scripta/audit-explain-coverage-test.py"
+            "./scripta/check-housekeeping --static"
+          )
+          PIDS=()
+          MAX_JOBS=4
+          for i in "${!CMDS[@]}"; do
+            while [ "$(jobs -rp | wc -l)" -ge "$MAX_JOBS" ]; do
+              sleep 0.1
+            done
+            (
+              bash -c "${CMDS[$i]}" >"$TMP_LOG_DIR/$i.log" 2>&1
+              echo "$?" >"$TMP_LOG_DIR/$i.rc"
+            ) &
+            PIDS+=("$!")
+          done
+          wait
+          FAILED=0
+          for i in "${!CMDS[@]}"; do
+            rc=$(cat "$TMP_LOG_DIR/$i.rc" 2>/dev/null || echo 1)
+            if [ "$rc" -eq 0 ]; then
+              echo "ok    ${CMDS[$i]}"
+            else
+              echo "FAIL  ${CMDS[$i]} (exit $rc)"
+              tail -n 40 "$TMP_LOG_DIR/$i.log" | sed 's/^/      /'
+              FAILED=$((FAILED + 1))
+            fi
+          done
+          [ "$FAILED" -eq 0 ]

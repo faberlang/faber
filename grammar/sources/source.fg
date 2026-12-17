@@ -860,6 +860,7 @@ tree_sitter_missing = []
 # | Async | `flumen` | asynchronous stream posture |
 # | Async | `exspecta` | await-discard / await-return particle |
 # | Endpoints | `ad` | capability call |
+# | Endpoints | `aperi` | streaming channel open (en `open`) |
 # | Endpoints | `responsum` | route handler declaration head and legacy `@` annotation (en `answer`) |
 # | Endpoints | `externa` | postfix modifier on `responsum` marking a host-answered bodiless route (en `external`) |
 # | Boolean | `aut` | or |
