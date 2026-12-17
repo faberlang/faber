@@ -1,0 +1,566 @@
++++ toml
+locale = "en"
+
++++ faber
+# Zero-copy CLIF byte-view HIR document framing and S-expression reader.
+#
+# Reading directly from `string.bytes()` (`ref list<b8>`) avoids materializing
+# full-document `list<b8>` copies (16 bytes per element under CLIF). Folding
+# unused `(span ...)` subtrees into a shared `(span)` node, matching frequent
+# HIR keywords statically without allocation, and reusing a single `list<b8>`
+# token buffer keeps peak RSS on medium multi-file packages well under 1 GB.
+
+import from "norma:emitter"
+
+import from "norma:sexp"
+
+class SectionSpan {
+    let int start
+    let int end
+    let bool fallback
+}
+
+class SectionScanState {
+    mut int count = 0
+    mut bool selected = false
+    mut bool active = false
+    mut int start = 0
+    mut int end = 0
+    mut bool prev_empty = true
+    mut int prev_start = 0
+    mut int section_start = 0
+    mut bool fallback = false
+}
+
+class ByteSexpParser {
+    mut int pos
+    let int end
+    mut list<sexp.SexpNode> nodes = []
+    mut list<int> kids = []
+    mut list<int> scratch = []
+    mut int scratch_len = 0
+    mut list<b8> tok_buf = []
+    mut int span_node_id = -1
+    let list<list<string>> common_syms
+}
+
+fn make_common_syms() → list<list<string>> {
+    return [
+        [],
+        ["1", "0", "2", "3"],
+        ["fn", "if", "id", "#t", "#f"],
+        ["def", "int", "arg", "add", "end", "use", "f64"],
+        ["#nil", "path", "args", "user", "expr", "call", "diag", "bool", "void", "none", "span"],
+        ["local", "owned", "block", "store", "types", "field"],
+        ["#false", "binary", "string", "fields", "assign", "return"],
+        ["outside", "literal"],
+        ["legality", "argument", "bindings"],
+        ["statement", "arguments", "parameter"],
+        ["expression", "parameters", "conversion", "statements", "discipline"],
+        ["method-call"],
+        [],
+        ["hir-synthetic"]
+    ]
+}
+
+fn is_delim(int c) → bool {
+    return c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
+}
+
+fn decode_sexp_escape(int e) → int ⇥ string {
+    switch e {
+        case 110 { return 10 }
+        case 114 { return 13 }
+        case 116 { return 9 }
+        case 34 { return 34 }
+        case 92 { return 92 }
+        default { throw "unknown string escape" }
+    }
+}
+
+fn clear_bytes(mut list<b8> buf) → void {
+    for ∞ while buf.length() ≻ 0 {
+        let _ ? ← buf.remove_last()
+    }
+}
+
+fn append_ref_range(mut list<b8> out, ref list<b8> bs, int start, int end) → void {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        out.append(bs[i])
+        i ↑
+    }
+}
+
+fn decode_ref_with_buf(mut list<b8> buf, ref list<b8> bs, int start, int end) → string {
+    if start ≽ end then return ""
+
+    clear_bytes(mut buf)
+    append_ref_range(mut buf, bs, start, end)
+    return buf ↦ string ⊥ ""
+}
+
+fn slice_ref_string(ref list<b8> bs, int start, int end) → string {
+    if start ≽ end then return ""
+
+    let list<b8> seg ← bs.slice(start, end) ⊥ []
+    return seg ↦ string ⊥ ""
+}
+
+fn ref_eq_str(ref list<b8> bs, int start, int n, string lit) → bool {
+    let ref list<b8> lb ← lit.bytes()
+
+    if n ≢ lb.length() then return false
+
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int idx ← start + i
+
+        if (bs[idx] ↦ u8) ↦ int ≢ (lb[i] ↦ u8) ↦ int then return false
+
+        i ↑
+    }
+
+    return true
+}
+
+fn match_common_symbol(list<list<string>> buckets, ref list<b8> bs, int start, int end) → string {
+    let int n ← end - start
+
+    if n ≼ 0 or n ≽ buckets.length() then return ""
+
+    let list<string> cands ← buckets[n]
+    let int c0 ← (bs[start] ↦ u8) ↦ int
+
+    for from cands let lit {
+        let ref list<b8> lb ← lit.bytes()
+
+        if (lb[0] ↦ u8) ↦ int ≡ c0 and ref_eq_str(bs, start, n, lit) then return lit
+    }
+
+    return ""
+}
+
+fn starts_with_plus3(ref list<b8> bs, int start, int end) → bool {
+    if end - start ≺ 3 then return false
+
+    let int i1 ← start + 1
+    let int i2 ← start + 2
+    return (bs[start] ↦ u8) ↦ int ≡ 43 and (bs[i1] ↦ u8) ↦ int ≡ 43 and (bs[i2] ↦ u8) ↦ int ≡ 43
+}
+
+fn skip_space(mut ByteSexpParser p, ref list<b8> bs) → void {
+    mut int pos ← p.pos
+    let int end ← p.end
+
+    for ∞ while pos ≺ end {
+        let int c ← (bs[pos] ↦ u8) ↦ int
+
+        if c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13 {
+            pos ↑
+        }
+        elif c ≡ 59 {
+            for ∞ while pos ≺ end {
+                let int b ← (bs[pos] ↦ u8) ↦ int
+
+                if b ≡ 10 or b ≡ 13 then break
+
+                pos ↑
+            }
+        }
+        else {
+            break
+        }
+    }
+
+    p.pos ← pos
+}
+
+fn starts_with_span_head(ref list<b8> bs, int pos, int end) → bool {
+    if pos + 4 ≻ end then return false
+
+    if (bs[pos] ↦ u8) ↦ int ≢ 115 then return false
+
+    let int i1 ← pos + 1
+    let int i2 ← pos + 2
+    let int i3 ← pos + 3
+
+    if (bs[i1] ↦ u8) ↦ int ≢ 112 or (bs[i2] ↦ u8) ↦ int ≢ 97 or (bs[i3] ↦ u8) ↦ int ≢ 110 then return false
+
+    if pos + 4 ≡ end then return true
+
+    let int i4 ← pos + 4
+    return is_delim((bs[i4] ↦ u8) ↦ int)
+}
+
+fn skip_quoted_bytes(ref list<b8> bs, int start, int end) → int {
+    mut int pos ← start
+
+    for ∞ while pos ≺ end {
+        let int sc ← (bs[pos] ↦ u8) ↦ int
+
+        if sc ≡ 92 {
+            pos ← pos + 2
+        }
+        elif sc ≡ 34 {
+            return pos + 1
+        }
+        else {
+            pos ↑
+        }
+    }
+
+    return pos
+}
+
+fn skip_balanced_rest(mut ByteSexpParser p, ref list<b8> bs) → void ⇥ string {
+    mut int pos ← p.pos
+    let int end ← p.end
+    mut int depth ← 1
+
+    for ∞ while pos ≺ end and depth ≻ 0 {
+        let int c ← (bs[pos] ↦ u8) ↦ int
+
+        if c ≡ 40 {
+            depth ↑
+            pos ↑
+        }
+        elif c ≡ 41 {
+            depth ↓
+            pos ↑
+        }
+        elif c ≡ 34 {
+            pos ← skip_quoted_bytes(bs, pos + 1, end)
+        }
+        elif c ≡ 59 {
+            for ∞ while pos ≺ end and (bs[pos] ↦ u8) ↦ int ≢ 10 {
+                pos ↑
+            }
+        }
+        else {
+            pos ↑
+        }
+    }
+
+    if depth ≢ 0 then throw "unterminated list: expected ')'"
+
+    p.pos ← pos
+}
+
+fn ensure_span_node(mut ByteSexpParser p) → int {
+    if p.span_node_id ≽ 0 then return p.span_node_id
+
+    let int sym_id ← p.nodes.length()
+    p.nodes.append(variant Symbol { text ← "span" })
+    let int first ← p.kids.length()
+    p.kids.append(sym_id)
+    let int list_id ← p.nodes.length()
+    p.nodes.append(variant List { first ← first, count ← 1 })
+    p.span_node_id ← list_id
+    return list_id
+}
+
+fn parse_string(mut ByteSexpParser p, ref list<b8> bs) → int ⇥ string {
+    mut int pos ← p.pos + 1
+    let int start ← pos
+    let int end ← p.end
+    mut bool has_escape ← false
+    mut int chunk_start ← start
+    mut string value ← ""
+
+    for ∞ while true {
+        if pos ≽ end then throw "unterminated string"
+
+        let int c ← (bs[pos] ↦ u8) ↦ int
+
+        if c ≡ 34 {
+            if has_escape {
+                append_ref_range(mut p.tok_buf, bs, chunk_start, pos)
+                value ↤ p.tok_buf ⊥ ""
+            }
+            else {
+                value ← decode_ref_with_buf(mut p.tok_buf, bs, start, pos)
+            }
+
+            pos ↑
+            break
+        }
+
+        if c ≡ 92 {
+            let int next_pos ← pos + 1
+
+            if next_pos ≽ end then throw "escape at end of input"
+
+            let int rep ← decode_sexp_escape((bs[next_pos] ↦ u8) ↦ int)
+
+            if ¬ has_escape {
+                clear_bytes(mut p.tok_buf)
+                has_escape ← true
+            }
+
+            append_ref_range(mut p.tok_buf, bs, chunk_start, pos)
+            p.tok_buf.append((rep ↦ u8 ⊥ 0) ↦ b8)
+            pos ← pos + 2
+            chunk_start ← pos
+        }
+        elif c ≡ 10 or c ≡ 13 {
+            throw "raw newline in string"
+        }
+        else {
+            pos ↑
+        }
+    }
+
+    p.pos ← pos
+    let int id ← p.nodes.length()
+    p.nodes.append(variant Str { text ← value })
+    return id
+}
+
+fn parse_symbol(mut ByteSexpParser p, ref list<b8> bs) → int ⇥ string {
+    let int start ← p.pos
+    mut int pos ← start
+    let int end ← p.end
+
+    for ∞ while pos ≺ end {
+        let int c ← (bs[pos] ↦ u8) ↦ int
+
+        if is_delim(c) then break
+
+        pos ↑
+    }
+
+    if pos ≡ start then throw "expected a form"
+
+    if pos - start ≽ 3 and starts_with_plus3(bs, start, pos) {
+        throw "symbol must not start with the '+++' section marker"
+    }
+
+    p.pos ← pos
+    mut string word ← match_common_symbol(p.common_syms, bs, start, pos)
+
+    if word.length() ≡ 0 {
+        word ← decode_ref_with_buf(mut p.tok_buf, bs, start, pos)
+    }
+
+    let int id ← p.nodes.length()
+    p.nodes.append(variant Symbol { text ← word })
+    return id
+}
+
+fn parse_list(mut ByteSexpParser p, ref list<b8> bs, int depth) → int ⇥ string {
+    p.pos ↑
+    skip_space(mut p, bs)
+
+    if depth ≻ 1 and starts_with_span_head(bs, p.pos, p.end) {
+        p.pos ← p.pos + 4
+        skip_balanced_rest(mut p, bs)
+        return ensure_span_node(mut p)
+    }
+
+    let int base ← p.scratch_len
+    let int child_depth ← depth + 1
+
+    for ∞ while true {
+        skip_space(mut p, bs)
+
+        if p.pos ≽ p.end then throw "unterminated list: expected ')'"
+
+        let int cur ← p.pos
+
+        if (bs[cur] ↦ u8) ↦ int ≡ 41 {
+            p.pos ↑
+            break
+        }
+
+        let int child ← parse_form(mut p, bs, child_depth)
+
+        if p.scratch_len ≺ p.scratch.length() {
+            p.scratch[p.scratch_len] ← child
+        }
+        else {
+            p.scratch.append(child)
+        }
+
+        p.scratch_len ↑
+    }
+
+    let int first ← p.kids.length()
+    let int count ← p.scratch_len - base
+    mut int idx ← base
+
+    for ∞ while idx ≺ p.scratch_len {
+        p.kids.append(p.scratch[idx])
+        idx ↑
+    }
+
+    p.scratch_len ← base
+    let int id ← p.nodes.length()
+    p.nodes.append(variant List { first ← first, count ← count })
+    return id
+}
+
+fn parse_form(mut ByteSexpParser p, ref list<b8> bs, int depth) → int ⇥ string {
+    skip_space(mut p, bs)
+
+    if p.pos ≽ p.end then throw "expected a form at end of input"
+
+    let int cur ← p.pos
+    let int c ← (bs[cur] ↦ u8) ↦ int
+
+    if c ≡ 40 {
+        if depth ≻ sexp.max_depth() then throw "nesting deeper than 1024"
+
+        return parse_list(mut p, bs, depth)
+    }
+
+    if c ≡ 41 then throw "unexpected ')'"
+
+    if c ≡ 34 then return parse_string(mut p, bs)
+
+    return parse_symbol(mut p, bs)
+}
+
+fn is_valid_ir_tier(string found) → bool {
+    return found ≡ "ast" or found ≡ "hir" or found ≡ "mir" or found ≡ "lir" or found ≡ "nir"
+}
+
+fn is_blank_range(ref list<b8> bs, int start, int end) → bool {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        let int b ← (bs[i] ↦ u8) ↦ int
+
+        if b ≢ 32 and b ≢ 9 and b ≢ 10 and b ≢ 13 and b ≢ 11 and b ≢ 12 then return false
+
+        i ↑
+    }
+
+    return true
+}
+
+fn check_no_bom(ref list<b8> bs) → void ⇥ string {
+    if bs.length() ≺ 3 then return
+
+    let int b0 ← (bs[0] ↦ u8) ↦ int
+    let int b1 ← (bs[1] ↦ u8) ↦ int
+    let int b2 ← (bs[2] ↦ u8) ↦ int
+
+    if b0 ≡ 239 and b1 ≡ 187 and b2 ≡ 191 then throw "byte order mark"
+}
+
+fn handle_marker_line(mut SectionScanState st, string line, int line_start, int next_pos) → void ⇥ string {
+    st.count ↑
+
+    mut int section_end ← line_start
+
+    if st.count ≻ 1 and st.prev_empty and st.prev_start ≽ st.section_start then section_end ← st.prev_start
+
+    if st.active {
+        st.end ← section_end
+        st.active ← false
+    }
+
+    st.section_start ← next_pos
+
+    if line ≡ "+++ toml" {
+        if st.count ≢ 1 then st.fallback ← true
+
+        return
+    }
+
+    if line.starts_with("+++ sexp ") {
+        let list<string> words ← line.split(" ")
+
+        if words.length() ≺ 3 or ¬ is_valid_ir_tier(words[2]) {
+            st.fallback ← true
+            return
+        }
+
+        if words[2] ≡ "hir" {
+            if st.selected then throw "duplicate IR section"
+
+            st.selected ← true
+            st.active ← true
+            st.start ← next_pos
+        }
+
+        return
+    }
+
+    st.fallback ← true
+}
+
+fn finish_section_scan(SectionScanState st, ref list<b8> bs, int n) → SectionSpan ⇥ string {
+    if st.count ≡ 0 then return SectionSpan { start ← 0, end ← n, fallback ← false }
+
+    if ¬ st.selected then throw "missing IR section"
+
+    let int final_end ← when st.active then n else st.end
+
+    if st.start ≽ final_end or is_blank_range(bs, st.start, final_end) then throw "empty IR section"
+
+    return SectionSpan { start ← st.start, end ← final_end, fallback ← false }
+}
+
+fn scan_hir_section(ref list<b8> bs) → SectionSpan ⇥ string {
+    check_no_bom(bs)
+    let int n ← bs.length()
+    mut SectionScanState st ← SectionScanState { end ← n }
+    mut int pos ← 0
+
+    for ∞ while pos ≺ n {
+        let int line_start ← pos
+
+        for ∞ while pos ≺ n and (bs[pos] ↦ u8) ↦ int ≢ 10 {
+            pos ↑
+        }
+
+        mut int line_end ← pos
+
+        if pos ≺ n then pos ↑
+
+        if line_end ≻ line_start {
+            let int last_i ← line_end - 1
+
+            if (bs[last_i] ↦ u8) ↦ int ≡ 13 then line_end ↓
+        }
+
+        if line_end - line_start ≽ 3 and (bs[line_start] ↦ u8) ↦ int ≡ 43 and starts_with_plus3(bs, line_start, line_end) {
+            let string line ← slice_ref_string(bs, line_start, line_end)
+            handle_marker_line(mut st, line, line_start, pos)
+
+            if st.fallback then return SectionSpan { start ← 0, end ← 0, fallback ← true }
+        }
+
+        st.prev_empty ← line_end ≡ line_start
+        st.prev_start ← line_start
+    }
+
+    return finish_section_scan(st, bs, n)
+}
+
+fn parse_sexp_range(ref list<b8> bs, int start, int end) → sexp.Tree ⇥ string {
+    mut ByteSexpParser p ← ByteSexpParser { pos ← start, end ← end, common_syms ← make_common_syms() }
+    let int root ← parse_form(mut p, bs, 1)
+    skip_space(mut p, bs)
+
+    if p.pos ≺ p.end then throw "trailing content after the top-level form"
+
+    return sexp.Tree { nodes ← p.nodes, kids ← p.kids, root ← root }
+}
+
+@ public
+fn parse_hir_tree(string document) → sexp.Tree ⇥ string {
+    let ref list<b8> bs ← document.bytes()
+    let SectionSpan span ← scan_hir_section(bs)
+
+    if ¬ span.fallback {
+        return parse_sexp_range(bs, span.start, span.end)
+    }
+
+    let string hir_section ← emitter.select_section(document, "hir")
+    return parse_sexp_range(hir_section.bytes(), 0, hir_section.bytes().length())
+}

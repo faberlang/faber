@@ -24,8 +24,87 @@ fn hex(int b) → bool {
 }
 
 fn blank(list<b8> bytes, int start, int end) → bool {
-    let string text ↤ bytes[start ‥ end] ⊥ ""
-    return text.trim() ≡ ""
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        let int b ↤ bytes[i] ↦ u8
+
+        if b ≡ 32 or b ≡ 9 or b ≡ 10 or b ≡ 13 or b ≡ 11 or b ≡ 12 {
+            i ↑
+        }
+        elif b ≺ 128 {
+            return false
+        }
+        else {
+            let string text ↤ bytes[i ‥ end] ⊥ ""
+            return text.trim() ≡ ""
+        }
+    }
+
+    return true
+}
+
+fn validate_utf8_bytes(list<b8> bytes, int n) → void ⇥ string {
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int first ↤ bytes[i] ↦ u8
+
+        if first ≺ 128 {
+            i ↑
+            continue
+        }
+
+        mut int width ← 0
+        mut int lower ← 128
+        mut int upper ← 191
+
+        if first ≽ 194 and first ≼ 223 {
+            width ← 2
+        }
+        elif first ≽ 224 and first ≼ 239 {
+            width ← 3
+
+            if first ≡ 224 then lower ← 160
+
+            if first ≡ 237 then upper ← 159
+        }
+        elif first ≽ 240 and first ≼ 244 {
+            width ← 4
+
+            if first ≡ 240 then lower ← 144
+
+            if first ≡ 244 then upper ← 143
+        }
+        else {
+            throw "invalid UTF-8"
+        }
+
+        if width ≻ n - i then throw "invalid UTF-8"
+
+        if width ≻ 1 {
+            let int second ↤ bytes[i + 1] ↦ u8
+
+            if second ≺ lower or second ≻ upper then throw "invalid UTF-8"
+
+            for range 2 ‥ width let j {
+                let int c ↤ bytes[i + j] ↦ u8
+
+                if c ≺ 128 or c ≻ 191 then throw "invalid UTF-8"
+            }
+        }
+
+        i ← i + width
+    }
+}
+
+fn line_starts_with_marker(list<b8> bytes, int start, int end) → bool {
+    if end - start ≺ 3 then return false
+
+    let int b0 ↤ bytes[start] ↦ u8
+    let int b1 ↤ bytes[start + 1] ↦ u8
+    let int b2 ↤ bytes[start + 2] ↦ u8
+    return b0 ≡ 43 and b1 ≡ 43 and b2 ≡ 43
 }
 
 fn valid_hash(string word) → bool {
@@ -149,14 +228,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
 
     if max_sections ≺ 0 then throw "section limit exceeded"
 
-    let string source ↤ bytes ⊥ ""
-    let list<b8> roundtrip ↤ source
-
-    if roundtrip.length() ≢ n then throw "invalid UTF-8"
-
-    for exclusive n let i {
-        if roundtrip[i] ≢ bytes[i] then throw "invalid UTF-8"
-    }
+    validate_utf8_bytes(bytes, n)
 
     mut int pos ← 0
     mut int count ← 0
@@ -181,7 +253,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
     mut int first_header ← 1
     mut int content_start ← 0
 
-    if source.starts_with("#!") {
+    if n ≽ 2 and (bytes[0] ↦ u8) ↦ int ≡ 35 and (bytes[1] ↦ u8) ↦ int ≡ 33 {
         first_header ← 2
 
         for ∞ while content_start ≺ n and (bytes[content_start] ↦ u8) ↦ int ≢ 10 {
@@ -196,7 +268,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
     mut bool faber ← true
     mut int literal ← 0
     mut int depth ← 0
-    mut string previous ← ""
+    mut bool previous_empty ← true
     mut int previous_start ← 0
 
     for ∞ while pos ≺ n {
@@ -213,16 +285,16 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
 
         if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ int ≡ 13 then line_end ↓
 
-        let string line ↤ bytes[line_start ‥ line_end] ⊥ ""
+        if line_end - line_start ≽ 3 and (bytes[line_start] ↦ u8) ↦ int ≡ 43 and line_starts_with_marker(bytes, line_start, line_end) and (¬ faber or literal ≡ 0) {
+            let string line ↤ bytes[line_start ‥ line_end] ⊥ ""
 
-        if line.starts_with("+++") and (¬ faber or literal ≡ 0) {
             if count ≽ max_sections then throw "section limit exceeded"
 
             count ↑
 
             mut int section_end ← line_start
 
-            if count ≻ 1 and previous ≡ "" and previous_start ≽ section_start then section_end ← previous_start
+            if count ≻ 1 and previous_empty and previous_start ≽ section_start then section_end ← previous_start
 
             if count ≡ 1 and line_start ≽ content_start and ¬ blank(bytes, content_start, line_start) then program ← true
 
@@ -398,7 +470,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
             }
         }
 
-        previous ← line
+        previous_empty ← line_end ≡ line_start
         previous_start ← line_start
     }
 

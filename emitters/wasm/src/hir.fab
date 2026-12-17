@@ -15,14 +15,22 @@ const int DEF_BASE_PROVIDER = 2147479552
 const int DEF_BASE_COMPANION = 2147483648
 
 @ public
+fn kid_count(sexp.Tree htree, int node_id) → int {
+    return sexp.kid_count(htree, node_id)
+}
+
+@ public
+fn kid_at(sexp.Tree htree, int node_id, int idx) → int {
+    return sexp.kid_at(htree, node_id, idx)
+}
+
+@ public
 fn head_sym(sexp.Tree htree, int node_id) → string {
-    if node_id ≺ 0 or ¬sexp.is_list(htree, node_id) then return ""
+    let int first ← sexp.kid_at(htree, node_id, 0)
 
-    let list<int> ks ← sexp.kids_of(htree, node_id)
+    if first ≺ 0 then return ""
 
-    if ks.length() ≡ 0 then return ""
-
-    return sexp.text(htree, ks[0])
+    return sexp.text(htree, first)
 }
 
 @ public
@@ -44,15 +52,10 @@ fn kids_or_empty(sexp.Tree htree, int node_id) → list<int> {
 
 @ public
 fn find_child_by_tag(sexp.Tree htree, int list_id, string tag) → int {
-    if list_id ≺ 0 or ¬sexp.is_list(htree, list_id) then return -1
+    let int n ← sexp.kid_count(htree, list_id)
 
-    mut bool first ← true
-
-    for from sexp.kids_of(htree, list_id) let kid {
-        if first {
-            first ← false
-            continue
-        }
+    for range 1 ‥ n let i {
+        let int kid ← sexp.kid_at(htree, list_id, i)
 
         if head_sym(htree, kid) ≡ tag then return kid
     }
@@ -96,9 +99,7 @@ fn decode_escape_byte(int b) → int {
     }
 }
 
-@ public
-fn unescape_hir_string(string raw) → string {
-    let list<b8> bs ← raw ↦ list<b8>
+fn unescape_hir_bytes(ref list<b8> bs, string fallback) → string {
     let int n ← bs.length()
     mut list<b8> out ← []
     mut int i ← 0
@@ -107,7 +108,8 @@ fn unescape_hir_string(string raw) → string {
         let int b ← (bs[i] ↦ u8) ↦ int
 
         if b ≡ 92 and i + 1 ≺ n {
-            let int next_b ← (bs[i + 1] ↦ u8) ↦ int
+            let int next_i ← i + 1
+            let int next_b ← (bs[next_i] ↦ u8) ↦ int
             let int dec ← decode_escape_byte(next_b)
 
             if dec ≽ 0 {
@@ -122,7 +124,14 @@ fn unescape_hir_string(string raw) → string {
         i ← i + 1
     }
 
-    return out ↦ string ⊥ raw
+    return out ↦ string ⊥ fallback
+}
+
+@ public
+fn unescape_hir_string(string raw) → string {
+    if ¬ raw.contains("\\") then return raw
+
+    return unescape_hir_bytes(raw.bytes(), raw)
 }
 
 @ public
@@ -145,17 +154,17 @@ fn def_band_base(string band) → int {
 
 @ public
 fn decode_def_id(sexp.Tree htree, int node_id) → int {
-    if node_id ≺ 0 or ¬sexp.is_list(htree, node_id) then return -1
+    if sexp.kid_count(htree, node_id) ≺ 3 then return -1
 
-    let list<int> ks ← sexp.kids_of(htree, node_id)
+    let int head ← sexp.kid_at(htree, node_id, 0)
 
-    if ks.length() ≺ 3 or head_sym(htree, node_id) ≢ "def" then return -1
+    if head ≺ 0 or sexp.is_list(htree, head) or sexp.text(htree, head) ≢ "def" then return -1
 
-    let int base ← def_band_base(sexp.text(htree, ks[1]))
+    let int base ← def_band_base(sexp.text(htree, sexp.kid_at(htree, node_id, 1)))
 
     if base ≺ 0 then return -1
 
-    let int idx ← parse_int_atom(htree, ks[2])
+    let int idx ← parse_int_atom(htree, sexp.kid_at(htree, node_id, 2))
 
     if idx ≺ 0 then return -1
 
@@ -178,11 +187,11 @@ fn extract_type_nodes(sexp.Tree htree, int root) → list<int> {
 
     if types_sec ≺ 0 then return []
 
-    let list<int> ks ← kids_or_empty(htree, types_sec)
+    let int n ← sexp.kid_count(htree, types_sec)
     mut list<int> out ← []
 
-    for range 1 ‥ ks.length() let idx {
-        out.append(ks[idx])
+    for range 1 ‥ n let idx {
+        out.append(sexp.kid_at(htree, types_sec, idx))
     }
 
     return out
@@ -201,10 +210,8 @@ fn resolve_alias_node(sexp.Tree htree, list<int> type_nodes, int ty_id) → int 
 
     if nid ≺ 0 then return -1
 
-    if head_sym(htree, nid) ≡ "alias" {
-        let list<int> ks ← kids_or_empty(htree, nid)
-
-        if ks.length() ≽ 3 then return resolve_alias_node(htree, type_nodes, parse_int_atom(htree, ks[2]))
+    if head_sym(htree, nid) ≡ "alias" and sexp.kid_count(htree, nid) ≽ 3 {
+        return resolve_alias_node(htree, type_nodes, parse_int_atom(htree, sexp.kid_at(htree, nid, 2)))
     }
 
     return nid
@@ -278,20 +285,19 @@ fn normalize_unit_key(string parent_key, string raw_path) → string {
 
 @ public
 fn library_identity_key(sexp.Tree htree, int ident_node) → string {
-    let list<int> ks ← kids_or_empty(htree, ident_node)
+    if sexp.kid_count(htree, ident_node) ≺ 3 or head_sym(htree, ident_node) ≢ "identity" then return ""
 
-    if ks.length() ≺ 3 or head_sym(htree, ident_node) ≢ "identity" then return ""
+    let int pkg_node ← sexp.kid_at(htree, ident_node, 1)
 
-    let list<int> pks ← kids_or_empty(htree, ks[1])
+    if sexp.kid_count(htree, pkg_node) ≺ 2 then return ""
 
-    if pks.length() ≺ 2 then return ""
-
-    let string pkg ← string_atom_text(htree, pks[1])
-    let list<int> seg_nodes ← kids_or_empty(htree, ks[2])
+    let string pkg ← string_atom_text(htree, sexp.kid_at(htree, pkg_node, 1))
+    let int seg_list ← sexp.kid_at(htree, ident_node, 2)
+    let int seg_count ← sexp.kid_count(htree, seg_list)
     mut list<string> segs ← []
 
-    for range 1 ‥ seg_nodes.length() let i {
-        segs.append(string_atom_text(htree, seg_nodes[i]))
+    for range 1 ‥ seg_count let i {
+        segs.append(string_atom_text(htree, sexp.kid_at(htree, seg_list, i)))
     }
 
     if segs.length() ≡ 0 then return pkg
@@ -301,19 +307,18 @@ fn library_identity_key(sexp.Tree htree, int ident_node) → string {
 
 @ public
 fn interface_identity_key(sexp.Tree htree, int ident_node) → string {
-    let list<int> ks ← kids_or_empty(htree, ident_node)
+    if sexp.kid_count(htree, ident_node) ≺ 4 or head_sym(htree, ident_node) ≢ "identity" then return ""
 
-    if ks.length() ≺ 4 or head_sym(htree, ident_node) ≢ "identity" then return ""
-
-    let string provider ← string_atom_text(htree, ks[1])
+    let string provider ← string_atom_text(htree, sexp.kid_at(htree, ident_node, 1))
 
     if provider.length() ≡ 0 or provider ≡ "package" then return ""
 
-    let list<int> mks ← kids_or_empty(htree, ks[3])
+    let int m_list ← sexp.kid_at(htree, ident_node, 3)
+    let int m_count ← sexp.kid_count(htree, m_list)
     mut list<string> segs ← []
 
-    for range 1 ‥ mks.length() let i {
-        segs.append(string_atom_text(htree, mks[i]))
+    for range 1 ‥ m_count let i {
+        segs.append(string_atom_text(htree, sexp.kid_at(htree, m_list, i)))
     }
 
     if segs.length() ≡ 0 then return provider

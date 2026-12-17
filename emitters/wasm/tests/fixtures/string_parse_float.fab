@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn parse_price(string raw) → f64 {
+    let f64 v ← raw ↦ f64 ⊥ -1.0
+    return v
+}
+
+fn parse_with_catch(string raw) → f64 {
+    do {
+        return raw ↦ f64
+    }
+    catch err {
+        let _ ? ← err
+        return -42.5
+    }
+}
+
+main {
+    console.write_line("p1=§"(parse_price("3.75")))
+    console.write_line("p2=§"(parse_price("-2.5")))
+    console.write_line("p3=§"(parse_price("1.5e2")))
+    console.write_line("p4=§"(parse_price("not-a-float")))
+    console.write_line("p5=§"(parse_price("")))
+    console.write_line("p6=§"(parse_price("  3.75  ")))
+    console.write_line("c1=§"(parse_with_catch("0.25")))
+    console.write_line("c2=§"(parse_with_catch("bad")))
+    assert parse_price("3.75") ≡ 3.75
+    assert parse_price("bad") ≡ -1.0
+}

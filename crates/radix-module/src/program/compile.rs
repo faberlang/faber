@@ -1492,13 +1492,20 @@ fn cached_import_target(
     let exports = program_export_surface(target_program, target_interner);
     let declarations = program_declaration_surface(target_program, target_interner);
     let module_identity = import_target_identity(import_path, None);
-    let interface = file_interface_for_program_with_access_markers(
+    let mut interface = file_interface_for_program_with_access_markers(
         target_program,
         target_interner,
         module_identity.as_ref(),
         session.config.preserve_imported_param_access_markers,
         target_pack.as_ref(),
     );
+    if interface.identity.is_none() {
+        interface.source_alias_key = Some(
+            canonical_key
+                .as_ref()
+                .map_or_else(|| raw_key.1.clone(), |(_, path)| path.clone()),
+        );
+    }
     let region_name = super::default_import::program_region_name(target_program, target_interner);
     let cached = CachedImportTarget {
         exports,

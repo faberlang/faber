@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Item {
+    mut string name
+    let int code
+}
+
+fn find_item(bool ok) → Item ∪ none {
+    if ok {
+        return Item { name ← "alpha", code ← 7 }
+    }
+
+    return null
+}
+
+fn find_code(bool ok) → int ∪ none {
+    if ok {
+        return 42
+    }
+
+    return null
+}
+
+fn read_name(Item it) → string {
+    return it.name
+}
+
+fn unwrap_via_early_return(bool ok) → string {
+    let Item ∪ none opt ← find_item(ok)
+
+    if opt ≡ null {
+        return "missing"
+    }
+
+    let Item it ← opt
+    let string via_rebind ← read_name(it)
+    let string via_arg ← read_name(opt)
+    let string via_field ← opt.name
+    assert via_rebind ≡ "alpha"
+    assert via_arg ≡ "alpha"
+    assert via_field ≡ "alpha"
+    return "§:§"(opt.name, opt.code)
+}
+
+fn unwrap_item_return(bool ok) → Item {
+    let Item ∪ none opt ← find_item(ok)
+
+    if opt ≢ null {
+        return opt
+    }
+
+    return Item { name ← "fallback", code ← 0 }
+}
+
+main {
+    console.write_line("hit=§"(unwrap_via_early_return(true)))
+    console.write_line("miss=§"(unwrap_via_early_return(false)))
+    let Item returned ← unwrap_item_return(true)
+    console.write_line("ret=§"(returned.name))
+
+    let int ∪ none n ← find_code(true)
+
+    if n ≢ null {
+        let int v ← n
+        console.write_line("num=§"(v))
+    }
+
+    mut Item ∪ none cur ← find_item(true)
+
+    if cur ≢ null {
+        cur.name ← "beta"
+        console.write_line("mutated=§"(cur.name))
+    }
+
+    cur ← null
+    console.write_line("cleared=§"(cur ≡ null))
+}

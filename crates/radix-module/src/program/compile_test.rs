@@ -5527,6 +5527,56 @@ main {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn local_sibling_namespace_and_selective_class_import_unifies_without_w0027() {
+    let (_td, dir) = temp_dir("sibling-class-export-149");
+    let schema = dir.join("schema.fab");
+    let worker = dir.join("worker.fab");
+    let main = dir.join("main.fab");
+    fs::write(
+        &schema,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nclass Item {\n    let string name\n}\n\n@ public\nfn make_item(string n) → Item {\n    return Item { name ← n }\n}\n",
+    )
+    .expect("write schema");
+    fs::write(
+        &worker,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./schema\" let schema\nimport from \"./schema\" let { Item }\n\n@ public\nfn run() → string {\n    let Item it ← schema.make_item(\"alpha\")\n    return it.name\n}\n",
+    )
+    .expect("write worker");
+    let main_src = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./worker\" let worker\n\nmain {\n    assert worker.run() ≡ \"alpha\"\n}\n";
+    fs::write(&main, main_src).expect("write main");
+
+    let result = crate::services::check_diagnostics_for_source(&main.display().to_string(), main_src, false);
+    assert!(
+        result.success,
+        "main importing worker with namespace+selective sibling class import must succeed: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|d| (d.diagnostic_id, d.args.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
+        "must not emit W0027: {:?}",
+        result.diagnostics
+    );
+
+    let hir = crate::services::emit_portable_hir_document(
+        &crate::driver::Config::default(),
+        &main.display().to_string(),
+        main_src,
+    );
+    assert!(
+        hir.is_ok(),
+        "emit_portable_hir_document must succeed for carried sibling class providers: {:?}",
+        hir.err()
+    );
+}
 #[path = "borrow_imported_fields_test.rs"]
 mod borrow_imported_fields_test;
 

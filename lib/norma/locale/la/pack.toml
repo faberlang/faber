@@ -2692,6 +2692,36 @@ surface = "liberi"
 provider = "norma"
 module_path = ["sexp"]
 kind = "function"
+canonical = "kid_count"
+surface = "numerus_liberorum"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "kid_count"
+surface = "numerus_liberorum"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "kid_at"
+surface = "liber_apud"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "kid_at"
+surface = "liber_apud"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
 canonical = "text"
 surface = "verbum"
 

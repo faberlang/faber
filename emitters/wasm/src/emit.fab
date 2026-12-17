@@ -144,6 +144,8 @@ class WasmEmitter {
     mut int cur_unit
     mut sexp.Tree htree
     mut list<int> type_nodes
+    mut list<int> resolved_types
+    mut list<string> type_kinds
     mut mb.WasmModule mod
     mut list<ConstDecl> const_decls
     mut list<FnDecl> fn_decls
@@ -165,6 +167,20 @@ class WasmEmitter {
         let ug.UnitInfo info ← self.units[uid]
         self.htree ← self.trees[info.tree_idx]
         self.type_nodes ← info.type_nodes
+        self.resolved_types ← info.resolved_types
+        self.type_kinds ← info.type_kinds
+    }
+
+    fn resolve_type_node(int ty_id) → int {
+        if ty_id ≺ 0 or ty_id ≽ self.resolved_types.length() then return -1
+
+        let int cached ← self.resolved_types[ty_id]
+
+        if cached ≢ -2 then return cached
+
+        let int res ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        self.resolved_types[ty_id] ← res
+        return res
     }
 
     fn push_work(int uid, int node, string name, string member) → void {
@@ -189,26 +205,26 @@ class WasmEmitter {
     }
 
     fn wide_width(int ty_id) → int {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
         if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "sized-numeric" then return 0
 
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+        if hir.kid_count(self.htree, nid) ≺ 3 then return 0
 
-        if ks.length() ≺ 3 or hir.head_sym(self.htree, ks[2]) ≢ "signed-bits" then return 0
+        let int spec ← hir.kid_at(self.htree, nid, 2)
 
-        let list<int> parts ← hir.kids_or_empty(self.htree, ks[2])
-        let int width ← hir.parse_int_atom(self.htree, parts[1])
+        if hir.head_sym(self.htree, spec) ≢ "signed-bits" then return 0
+
+        let int width ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, spec, 1))
         return when width ≻ 64 then width else 0
     }
 
     fn expr_type(int expr) → int {
-        let list<int> parts ← hir.kids_or_empty(self.htree, expr)
-        return when parts.length() ≽ 4 then hir.parse_int_atom(self.htree, parts[3]) else -1
+        return when hir.kid_count(self.htree, expr) ≽ 4 then hir.parse_int_atom(self.htree, hir.kid_at(self.htree, expr, 3)) else -1
     }
 
     fn type_head(int ty_id) → string {
-        return hir.head_sym(self.htree, hir.resolve_alias_node(self.htree, self.type_nodes, ty_id))
+        return hir.head_sym(self.htree, self.resolve_type_node(ty_id))
     }
 
     fn display_kind(int ty_id) → string {
@@ -220,20 +236,19 @@ class WasmEmitter {
     }
 
     fn word_width(int ty_id) → int {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
         if nid ≺ 0 then return 0
 
         let string head ← hir.head_sym(self.htree, nid)
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
 
         if head ≢ "bits" and head ≢ "modular-word" and head ≢ "sized-numeric" then return 0
 
         let int idx ← when head ≡ "sized-numeric" then 2 else 1
 
-        if ks.length() ≼ idx then return 0
+        if hir.kid_count(self.htree, nid) ≼ idx then return 0
 
-        switch hir.atom_text(self.htree, ks[idx]) {
+        switch hir.atom_text(self.htree, hir.kid_at(self.htree, nid, idx)) {
             case "b8", "u8" { return 8 }
             case "u16" { return 16 }
             case "u32" { return 32 }
@@ -249,31 +264,29 @@ class WasmEmitter {
         st.op(binary.OP_I64_AND)
     }
 
-    fn type_kind(int ty_id) → string {
-        if ty_id ≺ 0 then return "void"
-
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+    fn compute_type_kind(int ty_id) → string {
+        let int nid ← self.resolve_type_node(ty_id)
 
         if nid ≺ 0 then return "int"
 
         let string head ← hir.head_sym(self.htree, nid)
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+        let int kn ← hir.kid_count(self.htree, nid)
 
-        if head ≡ "primitive" and ks.length() ≽ 2 then return primitive_kind(hir.atom_text(self.htree, ks[1]))
+        if head ≡ "primitive" and kn ≽ 2 then return primitive_kind(hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)))
 
-        if head ≡ "sized-numeric" and ks.length() ≽ 2 {
+        if head ≡ "sized-numeric" and kn ≽ 2 {
             if self.wide_width(ty_id) ≻ 0 then return "wide"
 
-            if ks.length() ≽ 3 and hir.atom_text(self.htree, ks[2]) ≡ "inf" then return "inf"
+            if kn ≽ 3 and hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2)) ≡ "inf" then return "inf"
 
-            return when hir.atom_text(self.htree, ks[1]) ≡ "float" then "float" else "int"
+            return when hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)) ≡ "float" then "float" else "int"
         }
 
-        if head ≡ "bits" and ks.length() ≽ 2 and hir.atom_text(self.htree, ks[1]) ≡ "b8" then return "int"
+        if head ≡ "bits" and kn ≽ 2 and hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)) ≡ "b8" then return "int"
 
         if head ≡ "modular-word" and self.word_width(ty_id) ≻ 0 then return "int"
 
-        if head ≡ "ref" and ks.length() ≽ 3 and self.type_kind(hir.parse_int_atom(self.htree, ks[2])) ≡ "array" then return "array"
+        if head ≡ "ref" and kn ≽ 3 and self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2))) ≡ "array" then return "array"
 
         if head ≡ "bounded-ascii" then return "string"
 
@@ -294,18 +307,32 @@ class WasmEmitter {
         return "unsupported"
     }
 
-    fn union_has_none(int union_nid) → bool {
-        let list<int> ks ← hir.kids_or_empty(self.htree, union_nid)
+    fn type_kind(int ty_id) → string {
+        if ty_id ≺ 0 then return "void"
 
-        for range 1 ‥ ks.length() let i {
-            let int mid ← hir.resolve_alias_node(self.htree, self.type_nodes, hir.parse_int_atom(self.htree, ks[i]))
+        if ty_id ≺ self.type_kinds.length() {
+            let string cached ← self.type_kinds[ty_id]
+
+            if cached.length() ≻ 0 then return cached
+
+            let string res ← self.compute_type_kind(ty_id)
+            self.type_kinds[ty_id] ← res
+            return res
+        }
+
+        return self.compute_type_kind(ty_id)
+    }
+
+    fn union_has_none(int union_nid) → bool {
+        let int kn ← hir.kid_count(self.htree, union_nid)
+
+        for range 1 ‥ kn let i {
+            let int mid ← self.resolve_type_node(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, union_nid, i)))
 
             if mid ≺ 0 then continue
 
-            if hir.head_sym(self.htree, mid) ≡ "primitive" {
-                let list<int> pks ← hir.kids_or_empty(self.htree, mid)
-
-                if pks.length() ≽ 2 and hir.atom_text(self.htree, pks[1]) ≡ "none" then return true
+            if hir.head_sym(self.htree, mid) ≡ "primitive" and hir.kid_count(self.htree, mid) ≽ 2 {
+                if hir.atom_text(self.htree, hir.kid_at(self.htree, mid, 1)) ≡ "none" then return true
             }
         }
 
@@ -357,8 +384,7 @@ class WasmEmitter {
             return
         }
 
-        let list<int> eks ← hir.kids_or_empty(self.htree, expr_node)
-        let int src_ty ← when eks.length() ≽ 4 then hir.parse_int_atom(self.htree, eks[3]) else -1
+        let int src_ty ← self.expr_type(expr_node)
         let string sk ← self.type_kind(src_ty)
 
         if sk ≡ "option" {
@@ -388,20 +414,20 @@ class WasmEmitter {
     }
 
     fn option_elem_ty(int ty_id) → int {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
         if nid ≺ 0 then return -1
 
         let string head ← hir.head_sym(self.htree, nid)
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+        let int kn ← hir.kid_count(self.htree, nid)
 
-        if head ≡ "option" and ks.length() ≽ 2 {
-            return hir.parse_int_atom(self.htree, ks[1])
+        if head ≡ "option" and kn ≽ 2 {
+            return hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 1))
         }
 
         if head ≡ "union" {
-            for range 1 ‥ ks.length() let i {
-                let int mty ← hir.parse_int_atom(self.htree, ks[i])
+            for range 1 ‥ kn let i {
+                let int mty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, i))
 
                 if ¬self.is_none_type(mty) then return mty
             }
@@ -411,30 +437,29 @@ class WasmEmitter {
     }
 
     fn option_elem_kind(int ty_id) → string {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
         if nid ≺ 0 then return "int"
 
         let string head ← hir.head_sym(self.htree, nid)
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+        let int kn ← hir.kid_count(self.htree, nid)
 
-        if head ≡ "option" and ks.length() ≽ 2 {
-            return self.type_kind(hir.parse_int_atom(self.htree, ks[1]))
+        if head ≡ "option" and kn ≽ 2 {
+            return self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 1)))
         }
 
         if head ≡ "union" {
-            for range 1 ‥ ks.length() let i {
-                let int mid ← hir.resolve_alias_node(self.htree, self.type_nodes, hir.parse_int_atom(self.htree, ks[i]))
+            for range 1 ‥ kn let i {
+                let int mty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, i))
+                let int mid ← self.resolve_type_node(mty)
 
                 if mid ≺ 0 then continue
 
-                if hir.head_sym(self.htree, mid) ≡ "primitive" {
-                    let list<int> pks ← hir.kids_or_empty(self.htree, mid)
-
-                    if pks.length() ≽ 2 and hir.atom_text(self.htree, pks[1]) ≡ "none" then continue
+                if hir.head_sym(self.htree, mid) ≡ "primitive" and hir.kid_count(self.htree, mid) ≽ 2 {
+                    if hir.atom_text(self.htree, hir.kid_at(self.htree, mid, 1)) ≡ "none" then continue
                 }
 
-                return self.type_kind(hir.parse_int_atom(self.htree, ks[i]))
+                return self.type_kind(mty)
             }
         }
 
@@ -456,39 +481,27 @@ class WasmEmitter {
     }
 
     fn map_key_kind(int ty_id) → string {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
-        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "map" then return "int"
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "map" or hir.kid_count(self.htree, nid) ≺ 2 then return "int"
 
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
-
-        if ks.length() ≺ 2 then return "int"
-
-        return self.type_kind(hir.parse_int_atom(self.htree, ks[1]))
+        return self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 1)))
     }
 
     fn map_val_kind(int ty_id) → string {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
-        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "map" then return "int"
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "map" or hir.kid_count(self.htree, nid) ≺ 3 then return "int"
 
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
-
-        if ks.length() ≺ 3 then return "int"
-
-        return self.type_kind(hir.parse_int_atom(self.htree, ks[2]))
+        return self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
     }
 
     fn set_elem_kind(int ty_id) → string {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
-        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "set" then return "int"
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "set" or hir.kid_count(self.htree, nid) ≺ 2 then return "int"
 
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
-
-        if ks.length() ≺ 2 then return "int"
-
-        return self.type_kind(hir.parse_int_atom(self.htree, ks[1]))
+        return self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 1)))
     }
 
     fn host_kind_code(string k) → int {
@@ -519,15 +532,11 @@ class WasmEmitter {
     }
 
     fn struct_def_of_type(int ty_id) → int {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+        let int nid ← self.resolve_type_node(ty_id)
 
-        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "struct" then return -1
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "struct" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
 
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
-
-        if ks.length() ≺ 2 then return -1
-
-        return hir.decode_def_id(self.htree, ks[1])
+        return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
     }
 
     fn array_elem_kind(int ty_id) → string {
@@ -536,16 +545,16 @@ class WasmEmitter {
     }
 
     fn array_elem_type(int ty_id) → int {
-        let int nid ← hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+        let int nid ← self.resolve_type_node(ty_id)
+        let int kn ← hir.kid_count(self.htree, nid)
 
-        if ks.length() ≽ 3 and hir.head_sym(self.htree, nid) ≡ "ref" then return self.array_elem_type(hir.parse_int_atom(self.htree, ks[2]))
+        if kn ≽ 3 and hir.head_sym(self.htree, nid) ≡ "ref" then return self.array_elem_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
 
         let string head ← hir.head_sym(self.htree, nid)
 
-        if ks.length() ≺ 2 or (head ≢ "array" and head ≢ "bounded-array") then return -1
+        if kn ≺ 2 or (head ≢ "array" and head ≢ "bounded-array") then return -1
 
-        return hir.parse_int_atom(self.htree, ks[1])
+        return hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 1))
     }
 
     fn is_console_def(int def_id) → bool {
@@ -1008,43 +1017,44 @@ class WasmEmitter {
         }
     }
 
-    fn scan_children(list<int> ks) → void {
-        for range 1 ‥ ks.length() let i {
-            self.scan_reachable(ks[i])
+    fn scan_children_of(int nid) → void {
+        let int kn ← hir.kid_count(self.htree, nid)
+
+        for range 1 ‥ kn let i {
+            self.scan_reachable(hir.kid_at(self.htree, nid, i))
         }
     }
 
     # A policy parameter is erased from the Wasm signature. Key functions and
     # queued bodies by the concrete member, including forwarded arguments.
     fn policy_parameter(int payload) → string {
-        let list<int> fn_parts ← hir.kids_or_empty(self.htree, payload)
-        let list<int> params ← hir.kids_or_empty(self.htree, fn_parts[2])
+        let int params_node ← hir.kid_at(self.htree, payload, 2)
+        let int pn ← hir.kid_count(self.htree, params_node)
 
-        for range 1 ‥ params.length() let i {
-            let list<int> param ← hir.kids_or_empty(self.htree, params[i])
+        for range 1 ‥ pn let i {
+            let int param_node ← hir.kid_at(self.htree, params_node, i)
 
-            if param.length() ≺ 4 then continue
+            if hir.kid_count(self.htree, param_node) ≺ 4 then continue
 
-            let list<int> generic ← hir.kids_or_empty(self.htree, param[3])
+            let int gen_node ← hir.kid_at(self.htree, param_node, 3)
 
-            if generic.length() ≽ 3 and hir.atom_text(self.htree, generic[2]) ≡ "policy" then return hir.atom_text(self.htree, generic[1])
+            if hir.kid_count(self.htree, gen_node) ≽ 3 and hir.atom_text(self.htree, hir.kid_at(self.htree, gen_node, 2)) ≡ "policy" then return hir.atom_text(self.htree, hir.kid_at(self.htree, gen_node, 1))
         }
 
         return ""
     }
 
     fn call_policy(int types_node) → string {
-        let list<int> types ← hir.kids_or_empty(self.htree, types_node)
+        let int tn ← hir.kid_count(self.htree, types_node)
         mut string result ← ""
 
-        for range 1 ‥ types.length() let i {
-            let int tid ← hir.parse_int_atom(self.htree, types[i])
-            let int node ← hir.resolve_alias_node(self.htree, self.type_nodes, tid)
+        for range 1 ‥ tn let i {
+            let int tid ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, types_node, i))
+            let int node ← self.resolve_type_node(tid)
 
             if node ≺ 0 or hir.head_sym(self.htree, node) ≢ "param" then continue
 
-            let list<int> parts ← hir.kids_or_empty(self.htree, node)
-            let string arg ← hir.atom_text(self.htree, parts[1])
+            let string arg ← hir.atom_text(self.htree, hir.kid_at(self.htree, node, 1))
 
             if ¬arg.starts_with("via ") then continue
 
@@ -1058,15 +1068,15 @@ class WasmEmitter {
     }
 
     fn policy_arm(int node) → int {
-        let list<int> parts ← hir.kids_or_empty(self.htree, node)
-        let list<int> arms ← hir.kids_or_empty(self.htree, parts[3])
+        let int arms_node ← hir.kid_at(self.htree, node, 3)
+        let int an ← hir.kid_count(self.htree, arms_node)
 
-        if hir.atom_text(self.htree, parts[1]) ≡ self.policy_name {
-            for range 1 ‥ arms.length() let i {
-                let list<int> arm ← hir.kids_or_empty(self.htree, arms[i])
-                let list<int> pat ← hir.kids_or_empty(self.htree, arm[1])
+        if hir.atom_text(self.htree, hir.kid_at(self.htree, node, 1)) ≡ self.policy_name {
+            for range 1 ‥ an let i {
+                let int arm_node ← hir.kid_at(self.htree, arms_node, i)
+                let int pat_node ← hir.kid_at(self.htree, arm_node, 1)
 
-                if pat.length() ≽ 2 and hir.atom_text(self.htree, pat[1]) ≡ self.policy_value then return arm[3]
+                if hir.kid_count(self.htree, pat_node) ≽ 2 and hir.atom_text(self.htree, hir.kid_at(self.htree, pat_node, 1)) ≡ self.policy_value then return hir.kid_at(self.htree, arm_node, 3)
             }
         }
 
@@ -1081,13 +1091,13 @@ class WasmEmitter {
 
         if self.is_skipped_scan_tag(tag) then return
 
-        let list<int> ks ← hir.kids_or_empty(self.htree, nid)
+        let int kn ← hir.kid_count(self.htree, nid)
 
         switch tag {
             case "policy-dispatch" { self.scan_reachable(self.policy_arm(nid)) }
             case "expression", "local" {
-                if ks.length() ≽ 5 {
-                    let int ty ← hir.parse_int_atom(self.htree, ks[3])
+                if kn ≽ 5 {
+                    let int ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3))
                     self.ensure_type_structs(ty)
 
                     if self.mod.imp_text_bytes ≺ 0 {
@@ -1096,75 +1106,73 @@ class WasmEmitter {
                         }
                     }
 
-                    self.scan_reachable(ks[4])
+                    self.scan_reachable(hir.kid_at(self.htree, nid, 4))
                 }
             }
             case "ascribe" {
-                if ks.length() ≽ 4 {
-                    self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[2]))
-                    self.scan_reachable(ks[3])
+                if kn ≽ 4 {
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+                    self.scan_reachable(hir.kid_at(self.htree, nid, 3))
                 }
             }
             case "call" {
-                if ks.length() ≽ 4 {
+                if kn ≽ 4 {
                     let string saved ← self.policy_value
-                    self.policy_value ← self.call_policy(ks[2])
-                    self.scan_call_target(ks[1])
+                    self.policy_value ← self.call_policy(hir.kid_at(self.htree, nid, 2))
+                    self.scan_call_target(hir.kid_at(self.htree, nid, 1))
                     self.policy_value ← saved
-                    self.scan_reachable(ks[3])
+                    self.scan_reachable(hir.kid_at(self.htree, nid, 3))
                 }
             }
             case "method-call" {
-                if ks.length() ≽ 5 {
+                if kn ≽ 5 {
                     let string saved ← self.policy_value
-                    self.policy_value ← self.call_policy(ks[3])
-                    let string method ← hir.atom_text(self.htree, ks[2])
+                    self.policy_value ← self.call_policy(hir.kid_at(self.htree, nid, 3))
+                    let string method ← hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2))
 
                     if method ≡ "accipe" or method ≡ "get" or method ≡ "extende" or method ≡ "extend" then self.mod.register_word_imports()
 
-                    self.scan_ns_method_target(ks[1], method)
+                    let int recv ← hir.kid_at(self.htree, nid, 1)
+                    self.scan_ns_method_target(recv, method)
                     self.policy_value ← saved
-                    self.scan_reachable(ks[1])
-                    self.scan_reachable(ks[4])
+                    self.scan_reachable(recv)
+                    self.scan_reachable(hir.kid_at(self.htree, nid, 4))
                 }
             }
             case "field" {
-                if ks.length() ≽ 3 {
-                    self.scan_ns_field_target(ks[1], hir.atom_text(self.htree, ks[2]))
-                    self.scan_reachable(ks[1])
+                if kn ≽ 3 {
+                    let int recv ← hir.kid_at(self.htree, nid, 1)
+                    self.scan_ns_field_target(recv, hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2)))
+                    self.scan_reachable(recv)
                 }
             }
             case "path" {
-                if ks.length() ≽ 2 {
-                    self.ensure_const_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, ks[1]))
+                if kn ≽ 2 {
+                    self.ensure_const_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1)))
                 }
             }
-            default { self.scan_children(ks) }
+            default { self.scan_children_of(nid) }
         }
     }
 
     fn scan_call_target(int callee_expr) → void {
-        let list<int> cks ← hir.kids_or_empty(self.htree, callee_expr)
+        if hir.kid_count(self.htree, callee_expr) ≺ 5 then return
 
-        if cks.length() ≺ 5 or hir.head_sym(self.htree, cks[4]) ≢ "path" then return
+        let int body ← hir.kid_at(self.htree, callee_expr, 4)
 
-        let list<int> pks ← hir.kids_or_empty(self.htree, cks[4])
+        if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
 
-        if pks.length() ≺ 2 then return
-
-        self.ensure_fn_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, pks[1]))
+        self.ensure_fn_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1)))
     }
 
     fn scan_ns_method_target(int recv_expr, string mname) → void {
-        let list<int> rks ← hir.kids_or_empty(self.htree, recv_expr)
+        if hir.kid_count(self.htree, recv_expr) ≺ 5 then return
 
-        if rks.length() ≺ 5 or hir.head_sym(self.htree, rks[4]) ≢ "path" then return
+        let int body ← hir.kid_at(self.htree, recv_expr, 4)
 
-        let list<int> pks ← hir.kids_or_empty(self.htree, rks[4])
+        if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
 
-        if pks.length() ≺ 2 then return
-
-        let int rdef ← hir.decode_def_id(self.htree, pks[1])
+        let int rdef ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1))
         let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
         if target_uid ≽ 0 {
@@ -1173,15 +1181,13 @@ class WasmEmitter {
     }
 
     fn scan_ns_field_target(int recv_expr, string fname) → void {
-        let list<int> rks ← hir.kids_or_empty(self.htree, recv_expr)
+        if hir.kid_count(self.htree, recv_expr) ≺ 5 then return
 
-        if rks.length() ≺ 5 or hir.head_sym(self.htree, rks[4]) ≢ "path" then return
+        let int body ← hir.kid_at(self.htree, recv_expr, 4)
 
-        let list<int> pks ← hir.kids_or_empty(self.htree, rks[4])
+        if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
 
-        if pks.length() ≺ 2 then return
-
-        let int rdef ← hir.decode_def_id(self.htree, pks[1])
+        let int rdef ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1))
         let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
         if target_uid ≽ 0 {
@@ -1439,6 +1445,10 @@ class WasmEmitter {
                 elif fd.param_types[0] ≡ binary.VAL_I64 {
                     st.local_get(1)
                     st.call(self.mod.imp_text_parse_integer)
+                }
+                elif fd.param_types[0] ≡ binary.VAL_F64 {
+                    st.local_get(1)
+                    st.call(self.mod.imp_text_parse_float)
                 }
                 else {
                     st.i32_const(0)
@@ -1713,40 +1723,46 @@ class WasmEmitter {
     fn emit_block(mut FnState st, int block_node) → void {
         if hir.is_nil(self.htree, block_node) then return
 
-        let list<int> bks ← hir.kids_or_empty(self.htree, block_node)
+        let int bn ← hir.kid_count(self.htree, block_node)
 
-        if bks.length() ≺ 2 then return
+        if bn ≺ 2 then return
 
-        let list<int> sks ← hir.kids_or_empty(self.htree, bks[1])
+        let int stmts_node ← hir.kid_at(self.htree, block_node, 1)
+        let int sn ← hir.kid_count(self.htree, stmts_node)
 
-        for range 1 ‥ sks.length() let i {
-            self.emit_stmt(mut st, sks[i])
+        for range 1 ‥ sn let i {
+            self.emit_stmt(mut st, hir.kid_at(self.htree, stmts_node, i))
 
             if self.has_err() then return
         }
 
-        if bks.length() ≽ 3 and ¬hir.is_nil(self.htree, bks[2]) {
-            self.emit_expr_stmt(mut st, bks[2])
+        if bn ≽ 3 {
+            let int tail ← hir.kid_at(self.htree, block_node, 2)
+
+            if ¬hir.is_nil(self.htree, tail) then self.emit_expr_stmt(mut st, tail)
         }
     }
 
     fn emit_block_value(mut FnState st, int block_node) → void {
         if hir.is_nil(self.htree, block_node) then return
 
-        let list<int> bks ← hir.kids_or_empty(self.htree, block_node)
+        let int bn ← hir.kid_count(self.htree, block_node)
 
-        if bks.length() ≺ 2 then return
+        if bn ≺ 2 then return
 
-        let list<int> sks ← hir.kids_or_empty(self.htree, bks[1])
+        let int stmts_node ← hir.kid_at(self.htree, block_node, 1)
+        let int sn ← hir.kid_count(self.htree, stmts_node)
 
-        for range 1 ‥ sks.length() let i {
-            self.emit_stmt(mut st, sks[i])
+        for range 1 ‥ sn let i {
+            self.emit_stmt(mut st, hir.kid_at(self.htree, stmts_node, i))
 
             if self.has_err() then return
         }
 
-        if bks.length() ≽ 3 and ¬hir.is_nil(self.htree, bks[2]) {
-            self.emit_expr(mut st, bks[2])
+        if bn ≽ 3 {
+            let int tail ← hir.kid_at(self.htree, block_node, 2)
+
+            if ¬hir.is_nil(self.htree, tail) then self.emit_expr(mut st, tail)
         }
     }
 
@@ -1759,23 +1775,25 @@ class WasmEmitter {
     }
 
     fn emit_stmt(mut FnState st, int stmt_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, stmt_node)
+        if hir.kid_count(self.htree, stmt_node) ≺ 4 then return
 
-        if ks.length() ≺ 4 then return
-
-        let int payload ← ks[3]
+        let int payload ← hir.kid_at(self.htree, stmt_node, 3)
         let string kind ← hir.head_sym(self.htree, payload)
-        let list<int> pks ← hir.kids_or_empty(self.htree, payload)
+        let int pn ← hir.kid_count(self.htree, payload)
 
-        if kind ≡ "local-statement" and pks.length() ≽ 2 {
-            self.emit_local_decl(mut st, pks[1])
+        if kind ≡ "local-statement" and pn ≽ 2 {
+            self.emit_local_decl(mut st, hir.kid_at(self.htree, payload, 1))
             return
         }
 
         if kind ≡ "return" {
-            if pks.length() ≽ 2 and ¬hir.is_nil(self.htree, pks[1]) {
-                let int ropt ← st.ret_opt_code
-                self.emit_expr_opt(mut st, pks[1], ropt)
+            if pn ≽ 2 {
+                let int val ← hir.kid_at(self.htree, payload, 1)
+
+                if ¬hir.is_nil(self.htree, val) {
+                    let int ropt ← st.ret_opt_code
+                    self.emit_expr_opt(mut st, val, ropt)
+                }
             }
 
             self.emit_leave_catches_above(mut st, -1)
@@ -1793,8 +1811,13 @@ class WasmEmitter {
             return
         }
 
-        if kind ≡ "expr" and pks.length() ≽ 2 {
-            self.emit_expr_stmt(mut st, pks[1])
+        if kind ≡ "inc-dec" and pn ≽ 3 {
+            self.emit_inc_dec(mut st, hir.kid_at(self.htree, payload, 1), hir.atom_text(self.htree, hir.kid_at(self.htree, payload, 2)))
+            return
+        }
+
+        if kind ≡ "expr" and pn ≽ 2 {
+            self.emit_expr_stmt(mut st, hir.kid_at(self.htree, payload, 1))
             return
         }
 
@@ -1802,13 +1825,11 @@ class WasmEmitter {
     }
 
     fn emit_local_decl(mut FnState st, int local_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, local_node)
+        if hir.kid_count(self.htree, local_node) ≺ 5 then return
 
-        if ks.length() ≺ 5 then return
-
-        let int def_id ← hir.decode_def_id(self.htree, ks[1])
-        let int ty_id ← hir.parse_int_atom(self.htree, ks[3])
-        let int init_node ← ks[4]
+        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, local_node, 1))
+        let int ty_id ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, local_node, 3))
+        let int init_node ← hir.kid_at(self.htree, local_node, 4)
 
         if self.refuse_unsupported_kind(self.type_kind(ty_id), «local ty §»(ty_id)) then return
 
@@ -1826,9 +1847,9 @@ class WasmEmitter {
             # A copy binding owns its list. Mutable reference parameters still
             # receive the original handle for element writeback.
             if self.type_head(ty_id) ≡ "ref" {
-                let list<int> ref_parts ← hir.kids_or_empty(self.htree, hir.resolve_alias_node(self.htree, self.type_nodes, ty_id))
+                let int rnid ← self.resolve_type_node(ty_id)
 
-                if hir.atom_text(self.htree, ref_parts[1]) ≡ "copy" {
+                if hir.atom_text(self.htree, hir.kid_at(self.htree, rnid, 1)) ≡ "copy" {
                     st.local_get(lidx)
                     st.i64_const(0)
                     st.local_get(lidx)
@@ -1841,12 +1862,10 @@ class WasmEmitter {
     }
 
     fn emit_expr_stmt(mut FnState st, int expr_node) → void {
-        let list<int> eks ← hir.kids_or_empty(self.htree, expr_node)
+        if hir.kid_count(self.htree, expr_node) ≺ 5 then return
 
-        if eks.length() ≺ 5 then return
-
-        let int ty_id ← hir.parse_int_atom(self.htree, eks[3])
-        let int body ← eks[4]
+        let int ty_id ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, expr_node, 3))
+        let int body ← hir.kid_at(self.htree, expr_node, 4)
         let string kind ← hir.head_sym(self.htree, body)
 
         switch kind {
@@ -1882,23 +1901,23 @@ class WasmEmitter {
     }
 
     fn emit_if(mut FnState st, int if_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, if_node)
+        let int kn ← hir.kid_count(self.htree, if_node)
 
-        if ks.length() ≺ 3 then return
+        if kn ≺ 3 then return
 
-        self.emit_expr(mut st, ks[1])
+        self.emit_expr(mut st, hir.kid_at(self.htree, if_node, 1))
         st.op(binary.OP_IF)
         st.op(binary.BLOCK_VOID)
         st.ctrl_depth ← st.ctrl_depth + 1
-        self.emit_block(mut st, ks[2])
+        self.emit_block(mut st, hir.kid_at(self.htree, if_node, 2))
 
         mut int else_node ← -1
 
-        if ks.length() ≽ 5 {
-            else_node ← ks[4]
+        if kn ≽ 5 {
+            else_node ← hir.kid_at(self.htree, if_node, 4)
         }
-        elif ks.length() ≽ 4 {
-            else_node ← ks[3]
+        elif kn ≽ 4 {
+            else_node ← hir.kid_at(self.htree, if_node, 3)
         }
 
         if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
@@ -1917,9 +1936,7 @@ class WasmEmitter {
     }
 
     fn emit_while(mut FnState st, int while_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, while_node)
-
-        if ks.length() ≺ 3 then return
+        if hir.kid_count(self.htree, while_node) ≺ 3 then return
 
         st.op(binary.OP_BLOCK)
         st.op(binary.BLOCK_VOID)
@@ -1931,11 +1948,11 @@ class WasmEmitter {
         let int cont_d ← st.ctrl_depth
         st.break_depths.append(break_d)
         st.cont_depths.append(cont_d)
-        self.emit_expr(mut st, ks[1])
+        self.emit_expr(mut st, hir.kid_at(self.htree, while_node, 1))
         st.op(binary.OP_I32_EQZ)
         st.op(binary.OP_BR_IF)
         binary.write_u32(mut st.code, 1)
-        self.emit_block(mut st, ks[2])
+        self.emit_block(mut st, hir.kid_at(self.htree, while_node, 2))
         st.op(binary.OP_BR)
         binary.write_u32(mut st.code, 0)
         st.break_depths ← pop_last(st.break_depths)
@@ -2378,20 +2395,18 @@ class WasmEmitter {
     }
 
     fn emit_assign(mut FnState st, int assign_node, bool keep_val) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, assign_node)
+        if hir.kid_count(self.htree, assign_node) ≺ 3 then return
 
-        if ks.length() ≺ 3 then return
+        let int lhs_expr ← hir.kid_at(self.htree, assign_node, 1)
+        let int rhs_expr ← hir.kid_at(self.htree, assign_node, 2)
 
-        let list<int> lks ← hir.kids_or_empty(self.htree, ks[1])
+        if hir.kid_count(self.htree, lhs_expr) ≺ 5 then return
 
-        if lks.length() ≺ 5 then return
-
-        let int lhs_body ← lks[4]
+        let int lhs_body ← hir.kid_at(self.htree, lhs_expr, 4)
         let string lkind ← hir.head_sym(self.htree, lhs_body)
 
         if lkind ≡ "path" {
-            let list<int> pks ← hir.kids_or_empty(self.htree, lhs_body)
-            let int def_id ← hir.decode_def_id(self.htree, pks[1])
+            let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, lhs_body, 1))
             let int lidx ← st.find_local(def_id)
 
             if lidx ≺ 0 {
@@ -2399,7 +2414,8 @@ class WasmEmitter {
                 return
             }
 
-            self.emit_expr(mut st, ks[2])
+            let int lty ← st.find_local_ty_id(def_id)
+            self.emit_expr_opt(mut st, rhs_expr, self.option_target_code(self.cur_unit, lty))
 
             if keep_val {
                 st.op(binary.OP_LOCAL_TEE)
@@ -2413,16 +2429,43 @@ class WasmEmitter {
         }
 
         if lkind ≡ "field" {
-            self.emit_field_assign(mut st, lhs_body, ks[2])
+            self.emit_field_assign(mut st, lhs_body, rhs_expr)
             return
         }
 
         if lkind ≡ "index" {
-            self.emit_index_assign(mut st, lhs_body, ks[2])
+            self.emit_index_assign(mut st, lhs_body, rhs_expr)
             return
         }
 
         self.set_err("wasm_unsupported_assign", lkind, «unsupported assignment target: §»(lkind))
+    }
+
+    fn emit_inc_dec(mut FnState st, int target_expr, string op) → void {
+        if hir.kid_count(self.htree, target_expr) ≺ 5 then return
+
+        let int ty_id ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, target_expr, 3))
+        let int lhs_body ← hir.kid_at(self.htree, target_expr, 4)
+        let string lkind ← hir.head_sym(self.htree, lhs_body)
+
+        if lkind ≢ "path" {
+            self.set_err("wasm_unsupported_stmt", "inc-dec", «unsupported inc-dec target: §»(lkind))
+            return
+        }
+
+        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, lhs_body, 1))
+        let int lidx ← st.find_local(def_id)
+
+        if lidx ≺ 0 {
+            self.set_err("wasm_unknown_local", "inc-dec", "inc-dec on unknown local variable")
+            return
+        }
+
+        st.local_get(lidx)
+        st.i64_const(1)
+        st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+        self.mask_word(mut st, self.word_width(ty_id))
+        st.local_set(lidx)
     }
 
     fn emit_index_assign(mut FnState st, int idx_body, int rhs_expr) → void {
@@ -2491,7 +2534,7 @@ class WasmEmitter {
 
         self.emit_expr(mut st, fks[1])
         st.i32_const(slot)
-        self.emit_expr(mut st, rhs_expr)
+        self.emit_expr_opt(mut st, rhs_expr, sm.field_opt_codes[slot])
         let int fty ← sm.field_types[slot]
 
         if fty ≡ binary.VAL_I64 {
@@ -2506,15 +2549,13 @@ class WasmEmitter {
     }
 
     fn emit_expr(mut FnState st, int expr_node) → void {
-        let list<int> eks ← hir.kids_or_empty(self.htree, expr_node)
+        if hir.kid_count(self.htree, expr_node) ≺ 5 then return
 
-        if eks.length() ≺ 5 then return
-
-        let int ty_id ← hir.parse_int_atom(self.htree, eks[3])
+        let int ty_id ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, expr_node, 3))
 
         if self.refuse_unsupported_kind(self.type_kind(ty_id), «expr ty §»(ty_id)) then return
 
-        let int body ← eks[4]
+        let int body ← hir.kid_at(self.htree, expr_node, 4)
         let string kind ← hir.head_sym(self.htree, body)
 
         switch kind {
@@ -3101,13 +3142,11 @@ class WasmEmitter {
     }
 
     fn emit_literal_typed(mut FnState st, int lit_node, int ty_id) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, lit_node)
+        if hir.kid_count(self.htree, lit_node) ≺ 2 then return
 
-        if ks.length() ≺ 2 then return
-
-        let int inner ← ks[1]
+        let int inner ← hir.kid_at(self.htree, lit_node, 1)
         let string lkind ← hir.head_sym(self.htree, inner)
-        let list<int> iks ← hir.kids_or_empty(self.htree, inner)
+        let int ikn ← hir.kid_count(self.htree, inner)
 
         if lkind ≡ "json" and self.type_kind(ty_id) ≡ "map" {
             self.emit_json_map(mut st, inner, ty_id)
@@ -3120,7 +3159,7 @@ class WasmEmitter {
         }
 
         if self.type_kind(ty_id) ≡ "option" {
-            self.emit_option_some_literal(mut st, ty_id, lkind, iks)
+            self.emit_option_some_literal(mut st, ty_id, lkind, hir.kids_or_empty(self.htree, inner))
             return
         }
 
@@ -3128,7 +3167,7 @@ class WasmEmitter {
             st.i32_const(1)
             st.call(self.mod.imp_array_new)
 
-            for from hir.string_atom_text(self.htree, iks[1]).split(" ") let pair {
+            for from hir.string_atom_text(self.htree, hir.kid_at(self.htree, inner, 1)).split(" ") let pair {
                 if pair.length() ≡ 0 then continue
 
                 let int octet ← pair ↦ int via hex ⊥ (-1)
@@ -3146,7 +3185,7 @@ class WasmEmitter {
         }
 
         if (lkind ≡ "big-int" or lkind ≡ "int") and self.type_kind(ty_id) ≡ "wide" {
-            self.emit_text_const(mut st, hir.atom_text(self.htree, iks[1]))
+            self.emit_text_const(mut st, hir.atom_text(self.htree, hir.kid_at(self.htree, inner, 1)))
             st.i32_const(self.wide_width(ty_id))
             st.call(self.mod.imp_wide_parse)
             return
@@ -3157,8 +3196,9 @@ class WasmEmitter {
             return
         }
 
-        if lkind ≡ "int" and iks.length() ≽ 2 {
-            let string raw ← hir.atom_text(self.htree, iks[1])
+        if lkind ≡ "int" and ikn ≽ 2 {
+            let int val_node ← hir.kid_at(self.htree, inner, 1)
+            let string raw ← hir.atom_text(self.htree, val_node)
 
             if self.word_width(ty_id) ≡ 64 and raw.length() ≽ 19 {
                 let u64 word ← raw ↦ u64 ⊥ 0
@@ -3166,7 +3206,7 @@ class WasmEmitter {
                 st.i64_const(when (word ⇒ 63) ≡ 0 then low else (low ∨ (-9223372036854775807 - 1)))
             }
             else {
-                st.i64_const(hir.parse_int_atom(self.htree, iks[1]))
+                st.i64_const(hir.parse_int_atom(self.htree, val_node))
             }
 
             if self.type_kind(ty_id) ≡ "inf" {
@@ -3176,24 +3216,24 @@ class WasmEmitter {
             return
         }
 
-        if lkind ≡ "bool" and iks.length() ≽ 2 {
-            st.i32_const(when hir.parse_bool_atom(self.htree, iks[1]) then 1 else 0)
+        if lkind ≡ "bool" and ikn ≽ 2 {
+            st.i32_const(when hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, inner, 1)) then 1 else 0)
             return
         }
 
-        if lkind ≡ "float-text" and iks.length() ≽ 2 {
-            let list<int> bks ← hir.kids_or_empty(self.htree, iks[1])
+        if lkind ≡ "float-text" and ikn ≽ 2 {
+            let int fnode ← hir.kid_at(self.htree, inner, 1)
 
-            if bks.length() ≽ 2 {
-                let int bits ← hir.parse_int_atom(self.htree, bks[1])
+            if hir.kid_count(self.htree, fnode) ≽ 2 {
+                let int bits ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, fnode, 1))
                 st.op(binary.OP_F64_CONST)
                 binary.write_f64_bits(mut st.code, bits)
                 return
             }
         }
 
-        if (lkind ≡ "string" or lkind ≡ "ascii" or lkind ≡ "char") and iks.length() ≽ 2 {
-            self.emit_text_const(mut st, hir.string_atom_text(self.htree, iks[1]))
+        if (lkind ≡ "string" or lkind ≡ "ascii" or lkind ≡ "char") and ikn ≽ 2 {
+            self.emit_text_const(mut st, hir.string_atom_text(self.htree, hir.kid_at(self.htree, inner, 1)))
             return
         }
 
@@ -3259,11 +3299,9 @@ class WasmEmitter {
     }
 
     fn emit_path(mut FnState st, int path_node, int ty_id) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, path_node)
+        if hir.kid_count(self.htree, path_node) ≺ 2 then return
 
-        if ks.length() ≺ 2 then return
-
-        let int def_id ← hir.decode_def_id(self.htree, ks[1])
+        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, path_node, 1))
         let int lidx ← st.find_local(def_id)
 
         if lidx ≽ 0 {
@@ -3271,7 +3309,21 @@ class WasmEmitter {
             let int lty ← st.find_local_ty_id(def_id)
 
             if lty ≽ 0 {
-                self.emit_wrap_if_option(mut st, ty_id, self.type_kind(lty))
+                let string lk ← self.type_kind(lty)
+                let string ek ← when ty_id ≽ 0 then self.type_kind(ty_id) else ""
+
+                if lk ≡ "option" and ty_id ≽ 0 and ek ≢ "option" and ek ≢ "void" and ek ≢ "none" and ek ≢ "unsupported" {
+                    if self.option_elem_supported(ek) {
+                        st.call(self.mod.imp_option_get)
+
+                        if is_i32_handle_kind(ek) {
+                            st.op(binary.OP_I32_WRAP_I64)
+                        }
+                    }
+                }
+                else {
+                    self.emit_wrap_if_option(mut st, ty_id, lk)
+                }
             }
 
             return
@@ -3466,39 +3518,38 @@ class WasmEmitter {
     }
 
     fn emit_binary(mut FnState st, int bin_node, int res_ty_id) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, bin_node)
+        if hir.kid_count(self.htree, bin_node) ≺ 4 then return
 
-        if ks.length() ≺ 4 then return
-
-        let string op ← hir.atom_text(self.htree, ks[1])
-        let list<int> lks ← hir.kids_or_empty(self.htree, ks[2])
-        let int lty ← when lks.length() ≽ 4 then hir.parse_int_atom(self.htree, lks[3]) else res_ty_id
+        let string op ← hir.atom_text(self.htree, hir.kid_at(self.htree, bin_node, 1))
+        let int lhs_node ← hir.kid_at(self.htree, bin_node, 2)
+        let int rhs_node ← hir.kid_at(self.htree, bin_node, 3)
+        let int lty ← when hir.kid_count(self.htree, lhs_node) ≽ 4 then hir.parse_int_atom(self.htree, hir.kid_at(self.htree, lhs_node, 3)) else res_ty_id
         let string tk ← self.type_kind(lty)
 
         if op ≡ "coalesce" and tk ≡ "option" {
-            self.emit_option_coalesce(mut st, ks[2], ks[3], lty, res_ty_id)
+            self.emit_option_coalesce(mut st, lhs_node, rhs_node, lty, res_ty_id)
             return
         }
 
         if tk ≡ "bool" and (op ≡ "and" or op ≡ "or") {
-            self.emit_short_circuit_bool(mut st, op, ks[2], ks[3])
+            self.emit_short_circuit_bool(mut st, op, lhs_node, rhs_node)
             return
         }
 
         if tk ≡ "inf" {
-            self.emit_inf_binop(mut st, op, ks[2], ks[3])
+            self.emit_inf_binop(mut st, op, lhs_node, rhs_node)
             return
         }
 
         let int wide ← self.wide_width(res_ty_id)
 
-        if wide ≻ 0 or tk ≡ "wide" or (is_comparison_op(op) and self.type_kind(self.expr_type(ks[3])) ≡ "wide") {
-            self.emit_wide_binary(mut st, op, ks[2], ks[3], wide)
+        if wide ≻ 0 or tk ≡ "wide" or (is_comparison_op(op) and self.type_kind(self.expr_type(rhs_node)) ≡ "wide") {
+            self.emit_wide_binary(mut st, op, lhs_node, rhs_node, wide)
             return
         }
 
-        self.emit_expr(mut st, ks[2])
-        self.emit_int_operand(mut st, ks[3])
+        self.emit_expr(mut st, lhs_node)
+        self.emit_int_operand(mut st, rhs_node)
 
         switch tk {
             case "string" { self.emit_string_binop(mut st, op) }
@@ -3736,25 +3787,34 @@ class WasmEmitter {
     }
 
     fn emit_conversion(mut FnState st, int conv_node, int target_ty) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, conv_node)
+        let int kn ← hir.kid_count(self.htree, conv_node)
 
-        if ks.length() ≺ 2 then return
+        if kn ≺ 2 then return
 
-        let list<int> sks ← hir.kids_or_empty(self.htree, ks[1])
+        let int src_expr ← hir.kid_at(self.htree, conv_node, 1)
+        let int skn ← hir.kid_count(self.htree, src_expr)
 
-        if sks.length() ≽ 5 and hir.head_sym(self.htree, sks[4]) ≡ "route" {
-            self.emit_route_conversion(mut st, sks[4], target_ty)
-            return
+        if skn ≽ 5 {
+            let int sbody ← hir.kid_at(self.htree, src_expr, 4)
+
+            if hir.head_sym(self.htree, sbody) ≡ "route" {
+                self.emit_route_conversion(mut st, sbody, target_ty)
+                return
+            }
         }
 
-        let int src_ty ← when sks.length() ≽ 4 then hir.parse_int_atom(self.htree, sks[3]) else -1
+        let int src_ty ← when skn ≽ 4 then hir.parse_int_atom(self.htree, hir.kid_at(self.htree, src_expr, 3)) else -1
 
-        if ks.length() ≽ 5 and ¬hir.is_nil(self.htree, ks[4]) {
-            self.emit_conversion_with_default(mut st, ks[1], target_ty, ks[4])
-            return
+        if kn ≽ 5 {
+            let int fb ← hir.kid_at(self.htree, conv_node, 4)
+
+            if ¬hir.is_nil(self.htree, fb) {
+                self.emit_conversion_with_default(mut st, src_expr, target_ty, fb)
+                return
+            }
         }
 
-        self.emit_expr(mut st, ks[1])
+        self.emit_expr(mut st, src_expr)
         self.emit_conversion_cast(mut st, src_ty, target_ty)
     }
 
@@ -4064,6 +4124,12 @@ class WasmEmitter {
             return true
         }
 
+        if sk ≡ "string" and tk ≡ "float" {
+            st.call(self.mod.imp_text_parse_float)
+            self.emit_post_failable_check(mut st, binary.VAL_F64)
+            return true
+        }
+
         if tk ≡ "string" {
             switch sk {
                 case "int" {
@@ -4181,25 +4247,35 @@ class WasmEmitter {
             if is_i32_handle_kind(tk) {
                 st.op(binary.OP_I32_WRAP_I64)
             }
+
+            return
+        }
+
+        if sk ≢ tk {
+            self.set_err("wasm_unsupported_conversion", «§→§»(sk, tk), «conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
         }
     }
 
     fn emit_call(mut FnState st, int call_node, int res_ty_id) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, call_node)
+        if hir.kid_count(self.htree, call_node) ≺ 4 then return
 
-        if ks.length() ≺ 4 then return
+        let int callee_expr ← hir.kid_at(self.htree, call_node, 1)
 
-        let list<int> cks ← hir.kids_or_empty(self.htree, ks[1])
-
-        if cks.length() ≺ 5 or hir.head_sym(self.htree, cks[4]) ≢ "path" {
+        if hir.kid_count(self.htree, callee_expr) ≺ 5 {
             self.set_err("wasm_unsupported_call", "call", "indirect calls are not supported by faber-emit-wasm")
             return
         }
 
-        let list<int> pks ← hir.kids_or_empty(self.htree, cks[4])
-        let int def_id ← hir.decode_def_id(self.htree, pks[1])
+        let int callee_body ← hir.kid_at(self.htree, callee_expr, 4)
+
+        if hir.head_sym(self.htree, callee_body) ≢ "path" {
+            self.set_err("wasm_unsupported_call", "call", "indirect calls are not supported by faber-emit-wasm")
+            return
+        }
+
+        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, callee_body, 1))
         let string saved ← self.policy_value
-        self.policy_value ← self.call_policy(ks[2])
+        self.policy_value ← self.call_policy(hir.kid_at(self.htree, call_node, 2))
         mut int fi ← self.find_fn(self.cur_unit, def_id)
 
         if fi ≺ 0 {
@@ -4212,13 +4288,13 @@ class WasmEmitter {
         }
 
         self.policy_value ← saved
-        let list<int> aks ← hir.kids_or_empty(self.htree, ks[3])
+        let int args_node ← hir.kid_at(self.htree, call_node, 3)
 
         if fi ≺ 0 {
             let int vsidx ← self.resolve_struct_idx(self.cur_unit, def_id)
 
             if vsidx ≽ 0 {
-                self.emit_variant_call(mut st, vsidx, aks)
+                self.emit_variant_call(mut st, vsidx, hir.kids_or_empty(self.htree, args_node))
                 self.emit_wrap_if_option(mut st, res_ty_id, "enum")
                 return
             }
@@ -4228,13 +4304,14 @@ class WasmEmitter {
         }
 
         let FnDecl callee ← self.fn_decls[fi]
+        let int akn ← hir.kid_count(self.htree, args_node)
 
-        for range 1 ‥ aks.length() let i {
-            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+        for range 1 ‥ akn let i {
+            let int arg_node ← hir.kid_at(self.htree, args_node, i)
 
-            if arg.length() ≽ 5 {
+            if hir.kid_count(self.htree, arg_node) ≽ 5 {
                 let int p_opt ← when i - 1 ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[i - 1]) else 0
-                self.emit_expr_opt(mut st, arg[4], p_opt)
+                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
             }
         }
 
@@ -4289,35 +4366,37 @@ class WasmEmitter {
     }
 
     fn emit_method_call(mut FnState st, int mc_node, int res_ty) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, mc_node)
+        if hir.kid_count(self.htree, mc_node) ≺ 5 then return
 
-        if ks.length() ≺ 5 then return
-
-        let int recv ← ks[1]
-        let string mname ← hir.atom_text(self.htree, ks[2])
-        let list<int> aks ← hir.kids_or_empty(self.htree, ks[4])
-        let list<int> rks ← hir.kids_or_empty(self.htree, recv)
+        let int recv ← hir.kid_at(self.htree, mc_node, 1)
+        let string mname ← hir.atom_text(self.htree, hir.kid_at(self.htree, mc_node, 2))
+        let int args_node ← hir.kid_at(self.htree, mc_node, 4)
+        let int rkn ← hir.kid_count(self.htree, recv)
 
         # Check for console.* and namespace module.* calls
-        if rks.length() ≽ 5 and hir.head_sym(self.htree, rks[4]) ≡ "path" {
-            let list<int> pks ← hir.kids_or_empty(self.htree, rks[4])
-            let int rdef ← hir.decode_def_id(self.htree, pks[1])
+        if rkn ≽ 5 {
+            let int rbody ← hir.kid_at(self.htree, recv, 4)
 
-            if self.is_console_def(rdef) {
-                self.emit_console_call(mut st, mname, aks)
-                return
-            }
+            if hir.head_sym(self.htree, rbody) ≡ "path" {
+                let int rdef ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, rbody, 1))
 
-            let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
+                if self.is_console_def(rdef) {
+                    self.emit_console_call_node(mut st, mname, args_node)
+                    return
+                }
 
-            if target_uid ≽ 0 {
-                self.emit_ns_call(mut st, target_uid, mname, aks, res_ty, self.call_policy(ks[3]))
-                return
+                let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
+
+                if target_uid ≽ 0 {
+                    self.emit_ns_call_node(mut st, target_uid, mname, args_node, res_ty, self.call_policy(hir.kid_at(self.htree, mc_node, 3)))
+                    return
+                }
             }
         }
 
-        let int recv_ty ← when rks.length() ≽ 4 then hir.parse_int_atom(self.htree, rks[3]) else -1
+        let int recv_ty ← when rkn ≽ 4 then hir.parse_int_atom(self.htree, hir.kid_at(self.htree, recv, 3)) else -1
         let string rkind ← self.type_kind(recv_ty)
+        let list<int> aks ← hir.kids_or_empty(self.htree, args_node)
 
         if rkind ≡ "string" {
             self.emit_string_method(mut st, recv, mname, aks)
@@ -4342,7 +4421,7 @@ class WasmEmitter {
         self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on §»(mname, rkind))
     }
 
-    fn emit_ns_call(mut FnState st, int target_uid, string mname, list<int> aks, int res_ty_id, string member) → void {
+    fn emit_ns_call_node(mut FnState st, int target_uid, string mname, int args_node, int res_ty_id, string member) → void {
         let string saved ← self.policy_value
         self.policy_value ← member
         let int fi ← self.find_fn_by_name(target_uid, mname)
@@ -4354,13 +4433,14 @@ class WasmEmitter {
         }
 
         let FnDecl callee ← self.fn_decls[fi]
+        let int akn ← hir.kid_count(self.htree, args_node)
 
-        for range 1 ‥ aks.length() let i {
-            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+        for range 1 ‥ akn let i {
+            let int arg_node ← hir.kid_at(self.htree, args_node, i)
 
-            if arg.length() ≽ 5 {
+            if hir.kid_count(self.htree, arg_node) ≽ 5 {
                 let int p_opt ← when i - 1 ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[i - 1]) else 0
-                self.emit_expr_opt(mut st, arg[4], p_opt)
+                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
             }
         }
 
@@ -4374,19 +4454,19 @@ class WasmEmitter {
         self.emit_wrap_if_option(mut st, res_ty_id, fd.ret_kind)
     }
 
-    fn emit_console_call(mut FnState st, string mname, list<int> aks) → void {
+    fn emit_console_call_node(mut FnState st, string mname, int args_node) → void {
         if mname ≢ "write_line" and mname ≢ "print" and mname ≢ "warn_line" and mname ≢ "debug_line" {
             self.set_err("wasm_unsupported_console", mname, «unsupported console method: §»(mname))
             return
         }
 
-        if aks.length() ≺ 2 then return
+        if hir.kid_count(self.htree, args_node) ≺ 2 then return
 
-        let list<int> arg ← hir.kids_or_empty(self.htree, aks[1])
+        let int arg_node ← hir.kid_at(self.htree, args_node, 1)
 
-        if arg.length() ≺ 5 then return
+        if hir.kid_count(self.htree, arg_node) ≺ 5 then return
 
-        self.emit_console_value(mut st, arg[4])
+        self.emit_console_value(mut st, hir.kid_at(self.htree, arg_node, 4))
     }
 
     fn emit_sink_into(mut FnState st, int sink_node) → void {
@@ -4529,6 +4609,10 @@ class WasmEmitter {
             case "parse_integer", "ad_integerum" {
                 st.call(self.mod.imp_text_parse_integer)
                 self.emit_post_failable_check(mut st, binary.VAL_I64)
+            }
+            case "parse_float", "ad_fractum" {
+                st.call(self.mod.imp_text_parse_float)
+                self.emit_post_failable_check(mut st, binary.VAL_F64)
             }
             default { self.set_err("wasm_unsupported_string_method", mname, «unsupported string method: §»(mname)) }
         }
@@ -4726,16 +4810,15 @@ class WasmEmitter {
     }
 
     fn emit_ascribe(mut FnState st, int asc_node, int res_ty_id) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, asc_node)
+        if hir.kid_count(self.htree, asc_node) ≺ 4 then return
 
-        if ks.length() ≺ 4 then return
-
-        let int ty_id ← hir.parse_int_atom(self.htree, ks[2])
+        let int ty_id ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, asc_node, 2))
         let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(ty_id))
+        let int fields_node ← hir.kid_at(self.htree, asc_node, 3)
 
-        if hir.is_nil(self.htree, ks[3]) {
+        if hir.is_nil(self.htree, fields_node) {
             if self.type_kind(ty_id) ≢ "unsupported" {
-                self.emit_expr(mut st, ks[1])
+                self.emit_expr(mut st, hir.kid_at(self.htree, asc_node, 1))
                 return
             }
 
@@ -4749,24 +4832,24 @@ class WasmEmitter {
         }
 
         let mb.StructMeta sm ← self.mod.structs[sidx]
-        let list<int> eks ← hir.kids_or_empty(self.htree, ks[3])
+        let int ekn ← hir.kid_count(self.htree, fields_node)
         mut list<int> ordered_exprs ← []
 
         for range 0 ‥ sm.field_names.length() let ? {
             ordered_exprs.append(-1)
         }
 
-        for range 1 ‥ eks.length() let i {
-            let list<int> ofk ← hir.kids_or_empty(self.htree, eks[i])
+        for range 1 ‥ ekn let i {
+            let int of_node ← hir.kid_at(self.htree, fields_node, i)
 
-            if ofk.length() ≺ 3 then continue
+            if hir.kid_count(self.htree, of_node) ≺ 3 then continue
 
-            let list<int> idk ← hir.kids_or_empty(self.htree, ofk[1])
-            let string fname ← when idk.length() ≽ 2 then hir.atom_text(self.htree, idk[1]) else ""
+            let int id_node ← hir.kid_at(self.htree, of_node, 1)
+            let string fname ← when hir.kid_count(self.htree, id_node) ≽ 2 then hir.atom_text(self.htree, hir.kid_at(self.htree, id_node, 1)) else ""
             let int slot ← find_string_idx(sm.field_names, fname)
 
             if slot ≽ 0 {
-                ordered_exprs[slot] ← ofk[2]
+                ordered_exprs[slot] ← hir.kid_at(self.htree, of_node, 2)
             }
         }
 
@@ -4786,32 +4869,34 @@ class WasmEmitter {
     }
 
     fn emit_field(mut FnState st, int field_node, int res_ty_id) → void {
-        let list<int> ks ← hir.kids_or_empty(self.htree, field_node)
+        if hir.kid_count(self.htree, field_node) ≺ 3 then return
 
-        if ks.length() ≺ 3 then return
+        let int obj_node ← hir.kid_at(self.htree, field_node, 1)
+        let string fname ← hir.atom_text(self.htree, hir.kid_at(self.htree, field_node, 2))
+        let int obj_kn ← hir.kid_count(self.htree, obj_node)
 
-        let list<int> oks ← hir.kids_or_empty(self.htree, ks[1])
-        let string fname ← hir.atom_text(self.htree, ks[2])
+        if obj_kn ≽ 5 {
+            let int obj_body ← hir.kid_at(self.htree, obj_node, 4)
 
-        if oks.length() ≽ 5 and hir.head_sym(self.htree, oks[4]) ≡ "path" {
-            let list<int> pks ← hir.kids_or_empty(self.htree, oks[4])
-            let int rdef ← hir.decode_def_id(self.htree, pks[1])
-            let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
+            if hir.head_sym(self.htree, obj_body) ≡ "path" {
+                let int rdef ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, obj_body, 1))
+                let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
-            if target_uid ≽ 0 {
-                let int cidx ← self.find_const_by_name(target_uid, fname)
+                if target_uid ≽ 0 {
+                    let int cidx ← self.find_const_by_name(target_uid, fname)
 
-                if cidx ≽ 0 {
-                    self.emit_const_decl(mut st, cidx)
+                    if cidx ≽ 0 {
+                        self.emit_const_decl(mut st, cidx)
+                        return
+                    }
+
+                    self.set_err("wasm_unknown_path", fname, «unresolved imported constant: §»(fname))
                     return
                 }
-
-                self.set_err("wasm_unknown_path", fname, «unresolved imported constant: §»(fname))
-                return
             }
         }
 
-        let int obj_ty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
+        let int obj_ty ← when obj_kn ≽ 4 then hir.parse_int_atom(self.htree, hir.kid_at(self.htree, obj_node, 3)) else -1
         let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(obj_ty))
 
         if sidx ≺ 0 {
@@ -4827,7 +4912,7 @@ class WasmEmitter {
             return
         }
 
-        self.emit_expr(mut st, ks[1])
+        self.emit_expr(mut st, obj_node)
         st.i32_const(slot)
         self.emit_field_load(mut st, sm.field_types[slot], sm.field_opt_codes[slot], res_ty_id)
     }
@@ -4849,6 +4934,17 @@ class WasmEmitter {
 
         if field_opt_code ≡ 0 {
             self.emit_wrap_if_option(mut st, res_ty_id, pkind)
+        }
+        elif res_ty_id ≽ 0 {
+            let string rk ← self.type_kind(res_ty_id)
+
+            if rk ≢ "option" and rk ≢ "void" and rk ≢ "none" and rk ≢ "unsupported" and self.option_elem_supported(rk) {
+                st.call(self.mod.imp_option_get)
+
+                if is_i32_handle_kind(rk) {
+                    st.op(binary.OP_I32_WRAP_I64)
+                }
+            }
         }
     }
 
@@ -5265,6 +5361,8 @@ fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
         cur_unit ← 0,
         htree ← graph.trees[u0.tree_idx],
         type_nodes ← u0.type_nodes,
+        resolved_types ← u0.resolved_types,
+        type_kinds ← u0.type_kinds,
         mod ← mb.new_module(),
         const_decls ← [],
         fn_decls ← [],

@@ -122,6 +122,36 @@ fn kids_of(Tree tree, int id) → list<int> {
     }
 }
 
+# Zero-allocation child count of a List node; 0 for an atom or out-of-range id.
+@ public
+fn kid_count(Tree tree, int id) → int {
+    if id ≺ 0 or id ≽ tree.nodes.length() then return 0
+
+    let SexpNode current ← tree.nodes[id]
+
+    match current {
+        case List let ?, n then return n
+        case _ then return 0
+    }
+}
+
+# Zero-allocation indexed child id of a List node; -1 for an atom or out-of-range index.
+@ public
+fn kid_at(Tree tree, int id, int idx) → int {
+    if id ≺ 0 or id ≽ tree.nodes.length() or idx ≺ 0 then return -1
+
+    let SexpNode current ← tree.nodes[id]
+
+    match current {
+        case List let first, n {
+            if idx ≺ n then return tree.kids[first + idx]
+
+            return -1
+        }
+        case _ then return -1
+    }
+}
+
 # Decoded text of a Symbol or Str node; refuses a List.
 @ public
 fn text(Tree tree, int id) → string {
@@ -485,6 +515,8 @@ class Parser {
     mut int byte_line_start = 0
     mut list<SexpNode> nodes = []
     mut list<int> kids = []
+    mut list<int> scratch = []
+    mut int scratch_len = 0
     mut list<int> form_ids = []
     mut map<int, bool> quoted_symbols = empty
     let int profile = 0
@@ -492,6 +524,17 @@ class Parser {
     let Limits limits = Limits { bytes = 0, nodes = 0, children = 0, atom_bytes = 0, depth = 0 }
     mut int pending_children = 0
     mut int pending_nodes = 0
+
+    fn push_scratch(int v) → void {
+        if self.scratch_len ≺ self.scratch.length() {
+            self.scratch[self.scratch_len] ← v
+        }
+        else {
+            self.scratch.append(v)
+        }
+
+        self.scratch_len ↑
+    }
 
     # Where the character under the cursor sits, as a structured error.
     fn fail(string why) → SexpError {
@@ -588,7 +631,7 @@ class Parser {
     fn parse_list(int depth) → int ⇥ SexpError {
         self.pos ↑
         self.char_pos ↑
-        mut list<int> children ← []
+        let int base ← self.scratch_len
         let int size ← self.bytes.length()
         let int child_depth ← depth + 1
 
@@ -608,16 +651,17 @@ class Parser {
             if self.bounded then self.pending_children ↑
 
             let int child ← self.parse_form(child_depth)
-            children.append(child)
+            self.push_scratch(child)
         }
 
         let int at ← self.kids.length()
+        let int n ← self.scratch_len - base
 
-        for from children let child {
-            self.kids.append(child)
+        for range base ‥ self.scratch_len let i {
+            self.kids.append(self.scratch[i])
         }
 
-        let int n ← children.length()
+        self.scratch_len ← base
         let int id ← self.nodes.length()
         self.nodes.append(variant List { first = at, count = n })
         return id
@@ -1194,6 +1238,14 @@ describe "sexp parsing" {
         assert again.length() ≡ 6
         assert codec.text(tree, again[0]) ≡ "a"
         assert codec.text(tree, again[5]) ≡ "z"
+        assert codec.kid_count(tree, tree.root) ≡ 6
+        assert codec.kid_count(tree, -1) ≡ 0
+        assert codec.kid_count(tree, again[0]) ≡ 0
+        assert codec.kid_at(tree, tree.root, 0) ≡ again[0]
+        assert codec.kid_at(tree, tree.root, 5) ≡ again[5]
+        assert codec.kid_at(tree, tree.root, -1) ≡ -1
+        assert codec.kid_at(tree, tree.root, 6) ≡ -1
+        assert codec.kid_at(tree, again[0], 0) ≡ -1
     }
 
     test "parse_all collects several forms under a synthetic root" {

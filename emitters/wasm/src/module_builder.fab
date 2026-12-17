@@ -98,6 +98,7 @@ class WasmModule {
     mut int imp_text_split
     mut int imp_text_is_empty
     mut int imp_text_parse_integer
+    mut int imp_text_parse_float
     mut int imp_assert
     mut int imp_assert_message
     mut int imp_trap
@@ -226,6 +227,7 @@ class WasmModule {
         self.imp_text_split ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_split", [i32, i32], [i32])
         self.imp_text_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_is_empty", [i32], [i32])
         self.imp_text_parse_integer ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_integer", [i32], [i64])
+        self.imp_text_parse_float ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_float", [i32], [f64])
         self.imp_assert ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert", [i32], [])
         self.imp_assert_message ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert_message", [i32, i32], [])
         self.imp_trap ← self.add_import("faber_rt_v1", "__faber_rt_v1_trap", [i32, i32], [])
@@ -557,6 +559,7 @@ fn new_module() → WasmModule {
         imp_text_split ← -1,
         imp_text_is_empty ← -1,
         imp_text_parse_integer ← -1,
+        imp_text_parse_float ← -1,
         imp_assert ← -1,
         imp_assert_message ← -1,
         imp_trap ← -1,

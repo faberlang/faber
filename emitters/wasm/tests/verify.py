@@ -73,6 +73,8 @@ def test_fixtures_parity():
             "ed25519",
             "wide",
             "words",
+            "string_parse_float",
+            "narrowed_option",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -356,6 +358,141 @@ def test_package_and_library_linking():
         )
 
 
+def test_multifile_sibling_class_export():
+    """Verify multi-file sibling @ public class exports imported both by namespace and selectively (#149)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        (root / "schema.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            "@ public\nclass Item {\n    let string name\n}\n\n"
+            "@ public\nfn make_item(string n) → Item {\n"
+            "    return Item { name ← n }\n}\n"
+        )
+        (root / "worker.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            'import from "./schema" let schema\n'
+            'import from "./schema" let { Item }\n\n'
+            "@ public\nfn run() → string {\n"
+            '    let Item it ← schema.make_item("alpha")\n'
+            "    return it.name\n}\n"
+        )
+        (root / "main.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            'import from "norma:console"\n'
+            'import from "./worker" let worker\n\n'
+            "main {\n"
+            '    let string got ← worker.run()\n'
+            '    assert got ≡ "alpha"\n'
+            '    console.write_line("got=§"(got))\n}\n'
+        )
+        main_fab = root / "main.fab"
+        ref = subprocess.run([FABER, "run", str(main_fab)], capture_output=True, text=True, check=True)
+        hir = subprocess.run([FABER, "emit", "--target", "hir", str(main_fab)], capture_output=True)
+        if hir.returncode != 0:
+            raise RuntimeError(f"multifile HIR emit failed: rc={hir.returncode}\n{hir.stderr.decode()}")
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+        if em.returncode != 0:
+            raise RuntimeError(f"multifile wasm emit failed: rc={em.returncode}\n{em.stderr.decode()}")
+        assert em.stdout[:8] == b"\x00asm\x01\x00\x00\x00", "bad wasm header for multifile sibling class"
+        wasm_path = root / "multifile.wasm"
+        wasm_path.write_bytes(em.stdout)
+        for host_name in ["host.mjs", "browser.mjs"]:
+            out = run_node_wasm(RUNTIME_DIR / host_name, wasm_path)
+            assert out == ref.stdout, f"multifile {host_name} mismatch:\nGOT:\n{out!r}\nEXP:\n{ref.stdout!r}"
+        print(f"[PASS] multifile sibling class export (#149): {len(em.stdout)}B .wasm (host.mjs & browser.mjs)")
+
+
+def _measure_command_rss_mb(cmd: list[str]) -> tuple[subprocess.CompletedProcess, float | None]:
+    """Run cmd and return (CompletedProcess, peak RSS in MiB) on macOS/Linux."""
+    import re
+
+    time_bin = pathlib.Path("/usr/bin/time")
+    if time_bin.exists() and sys.platform == "darwin":
+        r = subprocess.run([str(time_bin), "-l", *cmd], capture_output=True)
+        m = re.search(r"(\d+)\s+maximum resident set size", r.stderr.decode("utf-8", "replace"))
+        return r, (int(m.group(1)) / (1024 * 1024) if m else None)
+    if time_bin.exists() and sys.platform.startswith("linux"):
+        r = subprocess.run([str(time_bin), "-v", *cmd], capture_output=True)
+        m = re.search(r"Maximum resident set size \(kbytes\):\s*(\d+)", r.stderr.decode("utf-8", "replace"))
+        return r, (int(m.group(1)) / 1024.0 if m else None)
+    return subprocess.run(cmd, capture_output=True), None
+
+
+def test_rss_budget_multifile():
+    """Verify multi-file HIR emission stays within a bounded peak RSS budget (#150)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        (root / "common.fab").write_text(
+            '+++ toml\nlocale = "en"\n\n+++ faber\n'
+            "@ public\nclass Item {\n    let int id\n    mut string label\n    let f64 score\n}\n"
+            "@ public\nfn make_item(int id, string label, f64 score) → Item {\n"
+            "    return Item { id ← id, label ← label, score ← score }\n}\n"
+        )
+        num_mods = 6
+        fns_per_mod = 30
+        for m in range(num_mods):
+            lines = [
+                "+++ toml",
+                'locale = "en"',
+                "",
+                "+++ faber",
+                'import from "./common" let common',
+                'import from "./common" let { Item }',
+            ]
+            for f in range(fns_per_mod):
+                lines.append(f"@ public\nfn compute_{m}_{f}(int x, string tag) → int {{")
+                lines.append(
+                    f'    let Item r ← common.make_item(x + {f}, tag + ":{m}:{f}", (x ↦ f64) * 1.5)'
+                )
+                lines.append("    mut int acc ← r.id")
+                lines.append("    for range 0 ‥ 4 let i {")
+                lines.append(
+                    "        if (acc + i) % 2 ≡ 0 { acc ← acc + i * 3 + r.label.length() } else { acc ← acc + i + 1 }"
+                )
+                lines.append("    }")
+                lines.append("    return acc\n}")
+            (root / f"mod{m}.fab").write_text("\n".join(lines) + "\n")
+        main_lines = ["+++ toml", 'locale = "en"', "", "+++ faber", 'import from "norma:console"']
+        for m in range(num_mods):
+            main_lines.append(f'import from "./mod{m}" let m{m}')
+        main_lines.append("main {\n    mut int total ← 0")
+        for m in range(num_mods):
+            for f in range(fns_per_mod):
+                main_lines.append(f'    total ← total + m{m}.compute_{m}_{f}({m + f}, "k{m}")')
+        main_lines.append('    console.write_line("total=§"(total))\n}')
+        main_fab = root / "main.fab"
+        main_fab.write_text("\n".join(main_lines) + "\n")
+
+        hir_path = root / "main.hir"
+        hir = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(main_fab), "-o", str(hir_path)],
+            capture_output=True,
+            text=True,
+        )
+        if hir.returncode != 0:
+            raise RuntimeError(f"RSS fixture HIR emit failed: rc={hir.returncode}\n{hir.stderr}")
+
+        em, rss_mb = _measure_command_rss_mb([PLUGIN, "emit", str(hir_path)])
+        if em.returncode != 0:
+            raise RuntimeError(
+                f"RSS fixture wasm emit failed: rc={em.returncode}\n{em.stderr.decode('utf-8', 'replace')}"
+            )
+        assert em.stdout[:8] == b"\x00asm\x01\x00\x00\x00", "bad wasm header for RSS multifile fixture"
+        hir_mb = hir_path.stat().st_size / (1024 * 1024)
+        budget_mb = 512.0
+        if rss_mb is not None:
+            assert rss_mb < budget_mb, (
+                f"faber-emit-wasm peak RSS {rss_mb:.1f} MiB exceeded {budget_mb:.0f} MiB budget "
+                f"on {hir_mb:.1f} MiB HIR"
+            )
+            print(
+                f"[PASS] multifile RSS budget (#150): {hir_mb:.1f} MiB HIR -> "
+                f"{len(em.stdout)}B .wasm in {rss_mb:.1f} MiB peak RSS (budget < {budget_mb:.0f} MiB)"
+            )
+        else:
+            print(f"[PASS] multifile RSS fixture (#150): {hir_mb:.1f} MiB HIR -> {len(em.stdout)}B .wasm")
+
+
 # Host rows intentionally never admitted by emit (device/memory specialized).
 HOST_ONLY_ALLOWLIST = {
     "__faber_rt_v1_f64_slice_write",
@@ -392,4 +529,6 @@ if __name__ == "__main__":
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
     test_package_and_library_linking()
+    test_multifile_sibling_class_export()
+    test_rss_budget_multifile()
     print("ALL WASM VERIFICATION TESTS PASSED!")

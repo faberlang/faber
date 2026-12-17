@@ -77,7 +77,10 @@ function createHandleTable() {
 }
 
 function formatFloat(v) {
-  if (Number.isFinite(v) && Number.isInteger(v)) return v.toFixed(1);
+  if (Number.isNaN(v)) return "NaN";
+  if (v === Infinity) return "inf";
+  if (v === -Infinity) return "-inf";
+  if (Number.isInteger(v)) return v.toFixed(1);
   return String(v);
 }
 
@@ -400,6 +403,18 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
         throw new Error(`invalid integer: ${s}`);
       }
       return BigInt(s);
+    },
+    __faber_rt_v1_text_parse_float(h) {
+      const s = texts.read(h);
+      if (/^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?|nan)$/i.test(s)) {
+        const lower = s.toLowerCase();
+        if (lower === "inf" || lower === "+inf" || lower === "infinity" || lower === "+infinity") return Infinity;
+        if (lower === "-inf" || lower === "-infinity") return -Infinity;
+        if (lower === "nan" || lower === "+nan" || lower === "-nan") return NaN;
+        return Number(s);
+      }
+      if (raiseHostError(`invalid float: ${s}`)) return 0.0;
+      throw new Error(`invalid float: ${s}`);
     },
 
     // --- Formatting ---
