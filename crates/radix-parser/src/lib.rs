@@ -34,6 +34,7 @@ mod deprecation;
 mod error;
 mod expr;
 mod expr_blocks;
+mod expr_json;
 mod pattern;
 mod stmt;
 mod types;
