@@ -6,26 +6,50 @@ edition = "hyginus"
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
+import from "faber:crypto"
+
+class FrameHeader {
+    let u16 magic
+    let words[1] flags
+    let saturating<u8> priority
+}
+
+# Parse a big-endian binary header: `via be` decodes network byte order,
+# `words[1]` holds 32 raw flag bits, and `saturating<u8>` clamps overflow at the store.
+fn parse_header(list<b8> frame) → FrameHeader ⇥ string {
+    if frame.length() ≺ 7 then throw "truncated frame"
+
+    let u16 magic ← frame.slice(0, 2) ↦ u16 via be
+    let words[1] flags ← (frame.slice(2, 6) ↦ u32 via be) ↦ b32
+    let saturating<u8> priority ↤ (frame[6] ↦ u8) + 200
+    return FrameHeader { magic ← magic, flags ← flags, priority ← priority }
+}
+
+# Typed route handler: callers send raw bytes and receive a formatted summary.
+answer '@demo/frame:inspect' (list<b8> raw) → string {
+    let FrameHeader hdr ← parse_header(raw) ⊥ FrameHeader { magic ← 0, flags ← 0, priority ← 0 }
+    return "magic=§ · flags=§ · prio=§"(hdr.magic, hdr.flags ↦ ascii[8] via hex, hdr.priority)
+}
 
 main {
-    let float x ← 2.5
-    let float y ← -2.5
-    console.out ⇇ "§\n"("§ § §"(x ↦ int via half_even, x ↦ int via floor, x ↦ int via ceil))
-    console.out ⇇ "§\n"("§ §"(y ↦ int via half_even, y ↦ int via trunc))
+    # Allocate a 4 KiB page-aligned buffer (`pages[1]` = 32 blocks of `words[32]`).
+    mut list<words[32]> blocks ← []
 
-    let int parsed ← "4x" ↦ int ⊥ -1
-    console.out ⇇ "§\n"(parsed)
+    for exclusive 32 {
+        blocks.append(0)
+    }
 
-    let list<int> xs ← [10, 20, 30]
-    let int ∪ none tenth ← xs.get(9)
-    console.out ⇇ "§\n"(tenth)
-    console.out ⇇ "§\n"(tenth coalesce 0)
+    let pages[1] page ↤ blocks
+    let b32 first_word ← page[0][0]
+
+    # 7-byte big-endian frame: magic 0xFA01, flags 0x0000000F, priority 100 (+ 200 → 255).
+    let list<b8> wire ← [0xFA, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x64]
+    let string summary ← call '@demo/frame:inspect' (wire)
+
+    let list<b8> sha ← crypto.digest<via sha256>(wire) ⊥ []
+    console.out ⇇ "§ · page0=§ · sha256=§B\n"(summary, first_word ≡ 0x00000000, sha.length())
 }
 
 +++ text stdout
-2 2 3
--2 -2
--1
-none
-0
+magic=64001 · flags=0000000f · prio=255 · page0=true · sha256=32B

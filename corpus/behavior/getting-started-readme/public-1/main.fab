@@ -6,28 +6,44 @@ edition = "hyginus"
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
+
+union DivError {
+    ByZero { i32 numerator },
+    Negative { i32 divisor }
+}
+
+fn divide(signed[32] dividend, signed[32] divisor) → signed[32] ⇥ DivError {
+    if divisor ≡ 0 then throw variant ByZero { numerator = dividend }
+
+    if divisor ≺ 0 then throw variant Negative { divisor = divisor }
+
+    return dividend / divisor
+}
+
+fn report(i32 a, i32 b) → string {
+    do {
+        return "§ / § = §"(a, b, divide(a, b))
+    }
+    catch err {
+        match err {
+            case ByZero let n { return "cannot divide § by zero"(n) }
+            case Negative let d { return "negative divisor §"(d) }
+        }
+    }
+}
 
 main {
-    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vf32[3]
-    let vf32[2] p ← [1.0, 1.0] ↦ vf32[2]
-    let vf32[4] s ← [1.0, 2.0, 3.0, 4.0] ↦ vf32[4]
-
-    let matrix<f32, [3, 2]> left ← a ⊗ p
-    let matrix<f32, [2, 4]> right ← p ⊗ s
-    let matrix<f32, [3, 4]> product ← left ⋅ right
-    console.out ⇇ "§\n"(product)
-
-    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    let tf32[2, 3] m ← flat ↦ tf32[2, 3]
-    let tf32[3, 2] t ← m ⊺.materialize()
-    let tf32[2, 2] gram ← m ⋅ t
-    let tf32[2, 3] squares ← m ⊙ m
-    console.out ⇇ "§\n"(gram.flatten())
-    console.out ⇇ "§\n"(squares.sum())
+    let signed[32] quotient ← divide(10, 2) ⊥ 0
+    let signed[32] fallback ← divide(10, 0) ⊥ -1
+    console.out ⇇ "quotient = § · fallback = § · floor = §\n"(quotient, fallback, -7 / 2)
+    console.out ⇇ "§\n"(report(84, 2))
+    console.out ⇇ "§\n"(report(7, 0))
+    console.out ⇇ "§\n"(report(7, -3))
 }
 
 +++ text stdout
-[[2.0, 4.0, 6.0, 8.0], [4.0, 8.0, 12.0, 16.0], [6.0, 12.0, 18.0, 24.0]]
-[14.0, 32.0, 32.0, 77.0]
-91.0
+quotient = 5 · fallback = -1 · floor = -4
+84 / 2 = 42
+cannot divide 7 by zero
+negative divisor -3

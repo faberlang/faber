@@ -6,27 +6,36 @@ edition = "hyginus"
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
+
+# `tf32[4]` is shorthand for `tensor<f32, [4]>` — a 4-element float32 tensor.
+# This kernel computes `max(scale * input[i] + bias[i], 0)` across parallel lanes,
+# targeting CPU threads, Apple Metal, or NVIDIA CUDA from the same source.
+@ public
+kernel affine_relu(tf32[4] input, tf32[4] bias, mut tf32[4] output, f32 scale) → void {
+    for from input at [idx] thread lane let elem {
+        let f32 linear ← scale * elem + bias[idx]
+        output[idx] ← when linear ≻ 0.0 then linear else 0.0
+    }
+}
+
+# `pure static` guarantees no side effects and zero heap allocation.
+# Closures are non-capturing by default; `∑` folds the tensor directly.
+@ public
+fn l2_energy(tf32[4] values) pure static → f32 {
+    let (f32) pure static → f32 square ← fn (f32 v) pure static → f32 ∴ v * v
+    return ∑ from values let v ∴ square(v)
+}
 
 main {
-    let b8 pattern ← 0xf3
-    let b8 left ← pattern ⇐ 4
-    let b8 cleared ← (pattern ⇐ 4) ⇒ 4
-    console.out ⇇ "§\n"(left)
-    console.out ⇇ "§\n"(cleared)
-    console.out ⇇ "§\n"(∼pattern)
+    let tf32[4] input ↤ [-1.0, 0.5, 2.0, -0.25]
+    let tf32[4] bias ↤ [0.5, -0.5, 1.0, 0.25]
+    mut tf32[4] output ← empty
+    affine_relu(input, bias, mut output, 2.0)
 
-    let int number ← 0xf3
-    console.out ⇇ "§\n"(number ⇐ 4)
-
-    let f32 one ← 1.0
-    let b32 bits ← one ↦ b32
-    console.out ⇇ "§\n"(bits)
+    let f32 energy ← l2_energy(output)
+    console.out ⇇ "activations = § · energy = §\n"(output.flatten(), energy)
 }
 
 +++ text stdout
-0x30
-0x03
-0x0c
-3888
-0x3f800000
+activations = [0.0, 0.5, 5.0, 0.0] · energy = 25.25

@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+main {
+    let b8 pattern ← 0xf3
+    let b8 left ← pattern ⇐ 4
+    let b8 cleared ← (pattern ⇐ 4) ⇒ 4
+    let int number ← 0xf3
+    let f32 one ← 1.0
+    let b32 bits ← one ↦ b32
+    console.out ⇇ "left=§ · cleared=§ · inv=§ · arith=§ · f32bits=§\n"(left, cleared, ∼pattern, number ⇐ 4, bits)
+
+    let float x ← 2.5
+    let float y ← -2.5
+    console.out ⇇ "2.5: § § § · -2.5: § §\n"(x ↦ int via half_even, x ↦ int via floor, x ↦ int via ceil, y ↦ int via half_even, y ↦ int via trunc)
+
+    let int parsed ← "4x" ↦ int ⊥ -1
+    let list<int> xs ← [10, 20, 30]
+    let int ∪ none tenth ← xs.get(9)
+    console.out ⇇ "parsed=§ · tenth=§ · coalesced=§\n"(parsed, tenth, tenth coalesce 0)
+}
+
++++ text stdout
+left=0x30 · cleared=0x03 · inv=0x0c · arith=3888 · f32bits=0x3f800000
+2.5: 2 2 3 · -2.5: -2 -2
+parsed=-1 · tenth=none · coalesced=0

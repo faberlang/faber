@@ -2,21 +2,29 @@
 locale = "en"
 edition = "hyginus"
 
+[case]
+args = ["-s", "-g", "Salve", "Ada"]
+
 [case.targets.c]
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+import from "faber:console"
 
-@ public
-kernel halve(tf32[4] a) relaxed → tf32[4] {
-    return a / 2.0
-}
+@ cli { name = "salve" }
+@ version "0.1.0"
+@ description "Declarative, compiler-checked CLI tool in Faber"
+@ option { binding = shout, short = "s", long = "shout", type = bool, description = "Print in uppercase" }
+@ option { binding = greeting, short = "g", long = "greeting", type = string, description = "Greeting word", coalesce = "Hello" }
+@ operand { rest = true, type = list<string>, binding = names, description = "Names to greet" }
+main args cli {
+    let list<string> targets ← when cli.names.length() ≻ 0 then cli.names else ["world"]
 
-main {
-    let tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
-    console.out ⇇ "§\n"(halve(x))
+    for from targets let name {
+        let string line ← "§, §!"(cli.greeting, name)
+        console.out ⇇ "§\n"(when cli.shout then line.uppercase() else line)
+    }
 }
 
 +++ text stdout
-[0.5, 1.0, 1.5, 2.0]
+SALVE, ADA!
