@@ -42,20 +42,27 @@ in `emitters/metal/` (`faber-emit-metal`); see Pipeline below.
 
 ## Build and run
 
-Build and test in this checkout. Do not trust an installed `faber`: installed
-binaries go stale and lag the grammar, which shows up as false failures.
+Keep local verification lean — this is a large Rust workspace, and full binary builds + corpus sweeps run post-merge (`build-faber-edge.yml` → `corpus.yml`) rather than on pull-request iterations.
+
+- **Default local verification:** Format touched Rust files (`rustfmt --edition 2024 <files>`), check only touched crates without linking debug test binaries, and run targeted tests by name:
+  ```bash
+  cargo check --locked -p <crate> --all-targets
+  cargo test --locked -p <crate> <test_filter>
+  ```
+- **Avoid in normal PR work:** Workspace-wide `cargo build`, `cargo check --all-targets` (without `-p`), `cargo test --workspace`, workspace-wide `cargo clippy`, `cargo doc`, or `--features full-targets`.
+- **Running `faber` locally:** Use an up-to-date installed `faber` (`faber update --edge` or `--danger-zone`) when probing unchanged compiler behavior. Rebuild `target/debug/faber` (`cargo build --locked -p faber`) only when your change specifically modifies the compiler/CLI binary and needs a live CLI probe:
 
 ```bash
-cargo build -p faber                      # product CLI -> target/debug/faber
-cargo run -p faber -- check <path>        # run it without installing
+cargo build --locked -p faber             # only when testing a modified CLI/compiler locally
+cargo run --locked -p faber -- check <path>
 target/debug/faber doctor                 # resolved library home and library availability
 target/debug/faber targets                # live per-target capabilities of this build
 target/debug/faber skill list             # list skills embedded in the binary
 target/debug/faber skill read faber       # print a skill (optional file path follows)
 target/debug/faber skill install all --dest .agents/skills  # install without overwriting
-cargo test -p <crate>                     # the owning crate first
-cargo test --workspace                    # broad; at closeout
 ```
+
+Pull-request CI (`.github/workflows/ci.yml`) runs fast (10–30s), zero-compile discrete checks on GitHub-hosted runners (`Rust Formatting`, `Grammar & Generated Artifacts`, `Locale Pack Parity & Validity`, `Diagnostic & Fault Registries`, `Explain Coverage`, `Faber Source Layout`, `Corpus Manifests & Oracles`, `Cargo Lockfiles & Crate Boundaries`, `Unwired & Ignored Tests`, etc.). Do not expect PR CI to compile the Rust workspace or run corpus suites.
 
 Bare `cargo build` builds `workspace.default-members` (the Cranelift path closure,
 including `crates/faber`, `radix-ide`, `radix-lsp`, `radix-mcp`, `faber-leaf`,
@@ -212,9 +219,9 @@ Check live support with `faber targets` (and an installed
   they are stale). The measurement JSON for the columns whose backends ship here
   (`faber`) regenerates with `python3 scripta/emit-compat-json.py` and is
   checked byte for byte by `./scripta/check-compat-json-freshness` (it runs
-  `crates/radix/examples/compat_measure.rs`). The other columns need backends built
-  only in the private development repository; their JSON is committed here from
-  that measurement and the checker skips them. `corpus/reference/measurement/README.md` has
+  `crates/radix/examples/compat_measure.rs`). The other columns use external
+  emitter plugins (`faber-emit-*`); their JSON is committed here from those
+  measurements and the checker skips them. `corpus/reference/measurement/README.md` has
   the table.
 - Locale packs live under `locale/<id>/pack.toml` (with optional
   `locale/<id>/diagnostics/*.toml` shards) and are registered in

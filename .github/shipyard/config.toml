@@ -6,7 +6,21 @@ branch_prefix = "agent"
 trusted_bots = ["github-actions[bot]", "shipyard-agents[bot]", "faber-agents[bot]", "faber-romanus-agents[bot]", "airmada-agents[bot]"]
 gate_label = "language"
 gate_ruled_label = "language:ruled"
-required_checks = ["build", "fmt", "hygiene", "commit-messages", "static-gates", "pr-review", "faber-idiom-review", "radix-idiom-review"]
+required_checks = [
+  "contribution-policy",
+  "Commit Message Format",
+  "Rust Formatting",
+  "No Secrets or Oversized Files",
+  "Grammar & Generated Artifacts",
+  "Locale Pack Parity & Validity",
+  "Diagnostic & Fault Registries",
+  "Explain Coverage",
+  "Faber Source Layout",
+  "Corpus Manifests & Oracles",
+  "Cargo Lockfiles & Crate Boundaries",
+  "Unwired & Ignored Tests",
+  "Tooling Script Tests",
+]
 skip_labels = [
   "language",
   "epic",
