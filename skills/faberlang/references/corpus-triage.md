@@ -1,13 +1,12 @@
 # Corpus Triage (Iterative Root-Cause Analysis)
 
-Use this workflow when debugging corpus failures locally, for example on `hub` using a cached build. Classify failures, locate root causes in `crates/`, deduplicate against open issues, and file actionable `status:triage` issues rather than making ad-hoc fixes during triage. Follow the applicable session rules: suite sweeps and running `faber` are prohibited in agent PR sessions.
+Use this workflow when debugging corpus failures locally or from `corpus.yml` artifacts. Classify failures, locate root causes in `crates/`, deduplicate against open issues, and file actionable `status:triage` issues rather than making ad-hoc fixes during triage.
 
 ## 1. Locate the Binary and Run Core Suites
 
-1. Check the latest cached build and its commit/version:
-   - Binary: `$CACHE_ROOT/faber-builds/lean/current/faber` (or `$CACHE_ROOT/faber-builds/full/current/faber`)
-   - Metadata: `$CACHE_ROOT/faber-builds/lean/current/meta.json` (or the corresponding `full` metadata)
-2. Outside restricted sessions, run the core CPU suites from the `radix` root, saving JSONL output for parsing. Use the selected cached binary as `faber`:
+1. Check the rolling build version and commit (for example via `faber --version --verify`, `faber update --edge`, or the pinned `corpus.yml` run artifact):
+   - Binary: an installed `faber` (`~/.faber/bin/faber-edge` or `faber-danger-zone`) or a local `target/debug/faber`
+2. Run the core CPU suites from the repository root, saving JSONL output for parsing:
    ```bash
    faber corpus corpus/reference --target clif-jit --device cpu > reference.jsonl
    faber corpus corpus/product   --target clif-jit --device cpu > product.jsonl
