@@ -372,6 +372,37 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Emit an already-decoded text literal using the same delimiter policy as
+    /// [`Self::write_text_literal`] so synthesized template literals are idempotent
+    /// under re-emission.
+    pub(super) fn write_decoded_text_literal(&self, decoded: &str, writer: &mut CodeWriter) {
+        let encoded = encode_textus_literal(decoded);
+        if text_needs_guillemets(&encoded) {
+            if guillemet_raw_safe(decoded) {
+                writer.write("«");
+                writer.write_raw(&decoded.replace('\n', NEWLINE_GLYPH_STR));
+                writer.write("»");
+            } else {
+                writer.write("\"");
+                writer.write_raw(&encoded);
+                writer.write("\"");
+            }
+        } else if !self.format_style.is_preserve()
+            && encoded.contains("\\\"")
+            && decoded.contains('"')
+            && !decoded.chars().any(char::is_control)
+            && guillemet_raw_safe(decoded)
+        {
+            writer.write("«");
+            writer.write_raw(decoded);
+            writer.write("»");
+        } else {
+            writer.write("\"");
+            writer.write_raw(&encoded);
+            writer.write("\"");
+        }
+    }
+
     /// Append an authored build-time embed (`insere "path"`), without opening the path.
     ///
     /// `path` is source text in this generator's interner; text-literal delimiter selection

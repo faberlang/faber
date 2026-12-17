@@ -99,6 +99,14 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     PassStatementCanonicalizer.visit_program_mut(&mut hir);
     ConversionAssignCanonicalizer { types: &analysis.types }.visit_program_mut(&mut hir);
     IncDecCanonicalizer { types: &analysis.types }.visit_program_mut(&mut hir);
+    let mut string_concat = StringConcatTemplateCanonicalizer {
+        types: &analysis.types,
+        interner: &analysis.interner,
+        base_symbol_index: analysis.interner.strings().len(),
+        extra_strings: Vec::new(),
+    };
+    string_concat.visit_program_mut(&mut hir);
+    let extra_strings = string_concat.extra_strings;
     FieldWalkAuthoredBodyCanonicalizer.visit_program_mut(&mut hir);
     MapAuthoredBodyOnly.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
@@ -128,7 +136,7 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     // that can fire on one locale's library method name (e.g. `en` `Socket.send`
     // matching `meus` = `"send"`) and not on the target locale's projected name
     // (`la` `Nexus.mitte`), and `FaberCodegen` never emits them.
-    let mut canon = Canonicalizer::new(analysis);
+    let mut canon = Canonicalizer::new(analysis, &extra_strings);
     let mut segments = Vec::with_capacity(hir.items.len() + 2);
     for (index, item) in hir
         .items
@@ -456,6 +464,130 @@ fn is_int_literal_one(expr: &HirExpression) -> bool {
     )
 }
 
+/// Normalize eligible string `+` concatenation chains (3+ operands with at least one
+/// foldable string literal and at least one remaining argument) to `FormatCall` so
+/// `Canonical` and `Compact` template rewrites compare semantically equal to authored
+/// `+` chains.
+struct StringConcatTemplateCanonicalizer<'a> {
+    types: &'a TypeTable,
+    interner: &'a radix_lexer::Interner,
+    base_symbol_index: usize,
+    extra_strings: Vec<String>,
+}
+
+impl StringConcatTemplateCanonicalizer<'_> {
+    fn is_string_add(&self, expr: &HirExpression) -> bool {
+        matches!(expr.kind, HirExpressionKind::Binary(radix_hir::HirBinOp::Add, _, _))
+            && expr.ty.is_some_and(|ty| {
+                let mut current = self.types.peel_access_marker(ty).1;
+                for _ in 0..16 {
+                    match self.types.get(current) {
+                        Type::Alias(_, inner) => current = *inner,
+                        Type::Primitive(Primitive::String) => return true,
+                        _ => return false,
+                    }
+                }
+                false
+            })
+    }
+
+    fn take_string_add_operands(&self, expr: HirExpression, out: &mut Vec<HirExpression>) {
+        if self.is_string_add(&expr)
+            && let HirExpressionKind::Binary(radix_hir::HirBinOp::Add, lhs, rhs) = expr.kind
+        {
+            self.take_string_add_operands(*lhs, out);
+            self.take_string_add_operands(*rhs, out);
+        } else {
+            out.push(expr);
+        }
+    }
+
+    fn string_add_operand_count(&self, expr: &HirExpression) -> usize {
+        if self.is_string_add(expr)
+            && let HirExpressionKind::Binary(radix_hir::HirBinOp::Add, lhs, rhs) = &expr.kind
+        {
+            self.string_add_operand_count(lhs) + self.string_add_operand_count(rhs)
+        } else {
+            1
+        }
+    }
+
+    fn can_fold_chain(&self, expr: &HirExpression) -> bool {
+        if self.string_add_operand_count(expr) < 3 {
+            return false;
+        }
+        let mut body = String::new();
+        let mut folded_literals = 0usize;
+        let mut arg_count = 0usize;
+        self.inspect_chain(expr, &mut body, &mut folded_literals, &mut arg_count);
+        folded_literals > 0 && arg_count > 0
+    }
+
+    fn inspect_chain(
+        &self,
+        expr: &HirExpression,
+        body: &mut String,
+        folded_literals: &mut usize,
+        arg_count: &mut usize,
+    ) {
+        if self.is_string_add(expr)
+            && let HirExpressionKind::Binary(radix_hir::HirBinOp::Add, lhs, rhs) = &expr.kind
+        {
+            self.inspect_chain(lhs, body, folded_literals, arg_count);
+            self.inspect_chain(rhs, body, folded_literals, arg_count);
+            return;
+        }
+        if let HirExpressionKind::Literal(HirLiteral::String(sym)) = &expr.kind {
+            let decoded = radix_lexer::string_literal::decode_textus_literal(self.interner.resolve(*sym));
+            let safe_after_hole =
+                !body.ends_with('§') || !decoded.starts_with(|c: char| c == '{' || c.is_ascii_digit());
+            if !decoded.contains('§') && safe_after_hole {
+                body.push_str(&decoded);
+                *folded_literals += 1;
+                return;
+            }
+        }
+        body.push('§');
+        *arg_count += 1;
+    }
+}
+
+impl HirVisitorMut for StringConcatTemplateCanonicalizer<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        if self.is_string_add(expr) && self.can_fold_chain(expr) {
+            let placeholder =
+                HirExpression { id: expr.id, kind: HirExpressionKind::Error, ty: expr.ty, span: expr.span };
+            let owned = std::mem::replace(expr, placeholder);
+            let mut operands = Vec::new();
+            self.take_string_add_operands(owned, &mut operands);
+            let mut body = String::new();
+            let mut args = Vec::new();
+            for mut operand in operands {
+                if let HirExpressionKind::Literal(HirLiteral::String(sym)) = &operand.kind {
+                    let decoded = radix_lexer::string_literal::decode_textus_literal(self.interner.resolve(*sym));
+                    let safe_after_hole =
+                        !body.ends_with('§') || !decoded.starts_with(|c: char| c == '{' || c.is_ascii_digit());
+                    if !decoded.contains('§') && safe_after_hole {
+                        body.push_str(&decoded);
+                        continue;
+                    }
+                }
+                self.visit_expr_mut(&mut operand);
+                body.push('§');
+                args.push(operand);
+            }
+            let encoded = radix_lexer::string_literal::encode_textus_literal(&body);
+            let sym_index = self.base_symbol_index + self.extra_strings.len();
+            self.extra_strings.push(encoded);
+            if let Ok(raw) = u32::try_from(sym_index) {
+                expr.kind = HirExpressionKind::FormatCall(Symbol(raw), args);
+            }
+            return;
+        }
+        walk_expr_mut(self, expr);
+    }
+}
+
 /// Remove a handled body's statement-free wrapper around a tail block.
 ///
 /// Standalone handled blocks and attached handlers can lower the same body with
@@ -681,6 +813,9 @@ fn excerpt(text: &str, at: usize) -> String {
 struct Canonicalizer<'a> {
     /// Coherent owner of all symbol, type, and index handles being rendered.
     analysis: &'a AnalyzedModule,
+    /// Synthetic interned strings appended by fingerprint canonicalizers beyond
+    /// `analysis.interner.strings().len()`.
+    extra_strings: &'a [String],
     /// Original identity to first-occurrence number, separately for each family.
     renumbered: FxHashMap<(&'static str, u64), usize>,
     /// Next available number in each identity family.
@@ -693,9 +828,10 @@ struct Canonicalizer<'a> {
 
 impl<'a> Canonicalizer<'a> {
     /// Start fresh numbering and expansion caches for one complete module.
-    fn new(analysis: &'a AnalyzedModule) -> Self {
+    fn new(analysis: &'a AnalyzedModule, extra_strings: &'a [String]) -> Self {
         Self {
             analysis,
+            extra_strings,
             renumbered: FxHashMap::default(),
             counters: FxHashMap::default(),
             arena_text: FxHashMap::default(),
@@ -756,6 +892,17 @@ impl<'a> Canonicalizer<'a> {
     /// Unknown forms remain literal text rather than being silently erased.
     /// Span rewriting recognizes the Debug prefix and consumes through the next
     /// closing brace; it does not parse or validate the span's numeric fields.
+    fn lookup_symbol_text(&self, value: u64) -> Option<&str> {
+        let index = usize::try_from(value).ok()?;
+        let base = self.analysis.interner.strings();
+        if let Some(text) = base.get(index) {
+            return Some(text.as_str());
+        }
+        self.extra_strings
+            .get(index - base.len())
+            .map(String::as_str)
+    }
+
     fn try_rewrite(&mut self, debug: &str, index: usize, out: &mut String) -> Option<usize> {
         let rest = &debug[index..];
         let starts_word = index == 0 || {
@@ -774,9 +921,8 @@ impl<'a> Canonicalizer<'a> {
                 let digits_len = after.bytes().take_while(u8::is_ascii_digit).count();
                 if digits_len > 0 && after[digits_len..].starts_with(suffix) {
                     let value: u64 = after[..digits_len].parse().ok()?;
-                    let strings = self.analysis.interner.strings();
                     out.push_str(prefix);
-                    match usize::try_from(value).ok().and_then(|i| strings.get(i)) {
+                    match self.lookup_symbol_text(value) {
                         Some(text) => {
                             let decoded = radix_lexer::string_literal::decode_textus_literal(text);
                             write!(out, "{decoded:?}").ok();

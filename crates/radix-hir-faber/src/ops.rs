@@ -138,7 +138,13 @@ impl super::FaberCodegen<'_> {
                     13
                 }
             }
-            HirExpressionKind::Binary(op, _, _) => self.binop_precedence(*op),
+            HirExpressionKind::Binary(op, _, _) => {
+                if self.string_concat_template(expr).is_some() {
+                    14
+                } else {
+                    self.binop_precedence(*op)
+                }
+            }
             // TypeCheck (`expr est <type>`) behaves like Is (precedence 4):
             // both are relational-style checks spelled with `est`.
             HirExpressionKind::TypeCheck { .. } | HirExpressionKind::PolicyTest { .. } => 4,
