@@ -204,7 +204,7 @@ def norma_surface(root: Path) -> tuple[dict[str, bool], dict[str, set[str]]]:
 
     def resolve(module: str, imports: dict[str, str], text: str, owner: str | None) -> set[str]:
         reached: set[str] = set()
-        text = re.sub(r'"(?:\\.|[^"\\])*"|#[^\n]*', "", text)
+        text = re.sub(r'«(?:\\.|[^»\\])*»|"(?:\\.|[^"\\])*"|#[^\n]*', "", text)
         for alias, name in _QUALIFIED_CALL_RE.findall(text):
             target = imports.get(alias)
             if target is not None and f"{target}.{name}" in public:
@@ -235,7 +235,7 @@ def norma_case_calls(root: Path, surface: dict[str, bool]) -> dict[str, set[str]
         for source in sorted(package.rglob("*.fab")):
             text = source.read_text(encoding="utf-8")
             imports = _norma_imports(text)
-            text = re.sub(r'"(?:\\.|[^"\\])*"|#[^\n]*', "", text)
+            text = re.sub(r'«(?:\\.|[^»\\])*»|"(?:\\.|[^"\\])*"|#[^\n]*', "", text)
             for alias, name in _QUALIFIED_CALL_RE.findall(text):
                 target = imports.get(alias)
                 if target is not None and f"{target}.{name}" in surface:
