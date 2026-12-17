@@ -99,19 +99,16 @@ fn rust_warning_reference_cases_reach_plugin_input() {
     for (case, expected) in [
         (
             "concept/bits-param/bits-param-body.fab",
-            DiagnosticId::WarnUnusedVariable001,
+            Some(DiagnosticId::WarnUnusedVariable001),
         ),
         (
             "concept/range-head-sugar-en/optional-first-f32.fab",
-            DiagnosticId::WarnUnusedVariable001,
+            Some(DiagnosticId::WarnUnusedVariable001),
         ),
-        (
-            "concept/range-head-sugar-en/optional-f32-record.fab",
-            DiagnosticId::WarnEmptyMarkerShadowing021,
-        ),
+        ("concept/range-head-sugar-en/optional-f32-record.fab", None),
         (
             "concept/range-head-sugar-en/optional-reduction-cells.fab",
-            DiagnosticId::WarnEmptyMarkerShadowing021,
+            None,
         ),
     ] {
         let (path, _) = corpus_case(case);
@@ -121,13 +118,23 @@ fn rust_warning_reference_cases_reach_plugin_input() {
             .unwrap_or_else(|diagnostic| panic!("{case}: Rust preflight: {diagnostic:?}"));
         let output = emit(case)
             .unwrap_or_else(|diagnostics| panic!("{case}: HIR emission: {diagnostics:?}"));
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.diagnostic_id == Some(expected) && !diagnostic.is_error()
-            }),
-            "{case}: expected warning {expected:?}, got {:?}",
-            output.diagnostics
-        );
+        if let Some(expected) = expected {
+            assert!(
+                output.diagnostics.iter().any(|diagnostic| {
+                    diagnostic.diagnostic_id == Some(expected) && !diagnostic.is_error()
+                }),
+                "{case}: expected warning {expected:?}, got {:?}",
+                output.diagnostics
+            );
+        } else {
+            assert!(
+                output.diagnostics.iter().all(|diagnostic| {
+                    diagnostic.diagnostic_id != Some(DiagnosticId::WarnEmptyMarkerShadowing021)
+                }),
+                "{case}: must not emit W0037 unconditionally, got {:?}",
+                output.diagnostics
+            );
+        }
         assert!(
             !output.diagnostics.iter().any(Diagnostic::is_error),
             "{case}: retained errors: {:?}",

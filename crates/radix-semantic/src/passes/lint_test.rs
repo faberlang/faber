@@ -1641,33 +1641,18 @@ incipit {
     );
 }
 
-fn assert_builtin_word_warning(result: &crate::test_support::AnalyzedFixture, word: &str) {
-    let warning = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| {
-            crate::semantic_spec(diagnostic.kind).code == "WARN021"
-                && diagnostic.diagnostic_id
-                    == Some(radix_diagnostics::DiagnosticId::BuiltinWordShadowed)
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "builtin_word_shadowed warning missing for {word:?}; diagnostics={:?}",
-                result.diagnostics
-            )
-        });
+fn assert_no_builtin_word_warning(result: &crate::test_support::AnalyzedFixture) {
     assert!(
-        warning
-            .args
-            .iter()
-            .any(|arg| arg.name == "word" && arg.value == word),
-        "word argument {word:?} missing: {:?}",
-        warning.args
+        result.diagnostics.iter().all(|diagnostic| {
+            diagnostic.diagnostic_id != Some(radix_diagnostics::DiagnosticId::BuiltinWordShadowed)
+        }),
+        "contextual built-in word declarations must not warn W0036 unconditionally; diagnostics={:?}",
+        result.diagnostics
     );
 }
 
 #[test]
-fn math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
+fn math_builtin_word_bindings_do_not_warn_unconditionally() {
     for source in [
         "incipit { sit fractus cos ← 1.0 nota cos }",
         "functio f(fractus cos) → fractus { redde cos }",
@@ -1676,12 +1661,12 @@ fn math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
         "importa ex \"norma:math\" fixum dic ut cos\nincipit { nota cos }",
     ] {
         let result = crate::test_support::analyze_source_la(source);
-        assert_builtin_word_warning(&result, "cos");
+        assert_no_builtin_word_warning(&result);
     }
 }
 
 #[test]
-fn en_math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
+fn en_math_builtin_word_bindings_do_not_warn_unconditionally() {
     for source in [
         "main { let f64 cos ← 1.0 print cos }",
         "fn f(f64 cos) → f64 { return cos }",
@@ -1690,17 +1675,17 @@ fn en_math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
         "import from \"norma:math\" let { cos }\nmain { print cos }",
     ] {
         let result = crate::test_support::analyze_source_with_config(source, en_config());
-        assert_builtin_word_warning(&result, "cos");
+        assert_no_builtin_word_warning(&result);
     }
 }
 
 #[test]
-fn math_builtin_word_warning_names_the_reader_spelling() {
+fn math_builtin_word_operand_use_resolves_without_warning_or_error() {
     let en = crate::test_support::analyze_source_with_config(
         "main { let int exp ← 0 print exp - 127 }",
         en_config(),
     );
-    assert_builtin_word_warning(&en, "exp");
+    assert_no_builtin_word_warning(&en);
     assert!(
         en.diagnostics.iter().all(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code != "SEM001"
@@ -1713,7 +1698,7 @@ fn math_builtin_word_warning_names_the_reader_spelling() {
 
     let la =
         crate::test_support::analyze_source_la("incipit { sit numerus sin ← 0 nota sin - 127 }");
-    assert_builtin_word_warning(&la, "sin");
+    assert_no_builtin_word_warning(&la);
     assert!(
         la.diagnostics.iter().all(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code != "SEM001"
@@ -1726,36 +1711,23 @@ fn math_builtin_word_warning_names_the_reader_spelling() {
 }
 
 #[test]
-fn output_builtin_word_shadowing_warns() {
+fn output_builtin_word_bindings_do_not_warn_unconditionally() {
     for source in [
         "fn print(string value) → string { return value }",
         "fn f(f64 print) → f64 { return print }",
+        "fn warn(string value) → void { return } main {}",
     ] {
         let result = crate::test_support::analyze_source_with_config(source, en_config());
         assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
-        assert_builtin_word_warning(&result, "print");
-        let warning = result
-            .diagnostics
-            .iter()
-            .find(|diagnostic| {
-                diagnostic.diagnostic_id
-                    == Some(radix_diagnostics::DiagnosticId::BuiltinWordShadowed)
-            })
-            .unwrap();
-        assert!(
-            warning
-                .args
-                .iter()
-                .any(|arg| arg.name == "console" && arg.value == "print")
-        );
+        assert_no_builtin_word_warning(&result);
     }
     let la =
         crate::test_support::analyze_source_la("functio f(fractus nota) → fractus { redde nota }");
-    assert_builtin_word_warning(&la, "nota");
+    assert_no_builtin_word_warning(&la);
 }
 
 #[test]
-fn output_word_call_fixture_warns() {
+fn output_word_call_fixture_checks_cleanly() {
     let fixture =
         include_str!("../../../../corpus/reference/concept/keyword-as-ident/print-warning.fab");
     let source = fixture
@@ -1767,23 +1739,7 @@ fn output_word_call_fixture_warns() {
         .0;
     let result = crate::test_support::analyze_source_with_config(source, en_config());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
-    assert_builtin_word_warning(&result, "print");
-}
-
-#[test]
-fn stderr_output_shadow_warning_recommends_rename() {
-    let result = crate::test_support::analyze_source_with_config(
-        "fn warn(string value) → void { return } main {}",
-        en_config(),
-    );
-    assert_builtin_word_warning(&result, "warn");
-    let warning = result
-        .diagnostics
-        .iter()
-        .find(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BuiltinWordShadowed))
-        .unwrap();
-    assert!(warning.args.iter().any(|a| a.name == "rename"));
-    assert!(!warning.args.iter().any(|a| a.name == "console"));
+    assert_no_builtin_word_warning(&result);
 }
 
 // =============================================================================

@@ -1050,12 +1050,6 @@ const BUILTIN_DEF_ID_BASE: u32 = 0x0000_0001;
 /// Source-facing import queries take admitted surface spellings; `_canonical` queries are for
 /// names already normalized in HIR. Neither family alone proves target availability. Declaration
 /// visibility, source spelling, export membership, and availability are separate checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuiltinWord {
-    Math(&'static str),
-    Output(&'static str),
-}
-
 /// Authored callable qualifiers on a closure expression.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CallableQualifiers {
@@ -1416,11 +1410,10 @@ impl Resolver {
     pub fn load_scribe_family_surfaces(
         &mut self,
         pack: Option<&LocalePack>,
-        interner: &mut Interner,
+        _interner: &mut Interner,
     ) {
         self.locale_words.scribe_family_surfaces.clear();
         self.locale_words.retired_prefix_not_surfaces.clear();
-        self.locale_words.output_word_by_symbol.clear();
         let non_key = radix_lexer::KeywordId::Non.canonical_key();
         if let Some(pack) = pack {
             if let Some(binding) = pack.keywords.get(non_key) {
@@ -1443,25 +1436,16 @@ impl Resolver {
                 self.locale_words
                     .scribe_family_surfaces
                     .insert(key.to_owned());
-                self.locale_words
-                    .output_word_by_symbol
-                    .insert(interner.intern(key), key);
                 continue;
             };
             if let Some(binding) = pack.keywords.get(key) {
                 self.locale_words
                     .scribe_family_surfaces
                     .insert(binding.canonical.clone());
-                self.locale_words
-                    .output_word_by_symbol
-                    .insert(interner.intern(&binding.canonical), key);
                 for alias in &binding.aliases {
                     self.locale_words
                         .scribe_family_surfaces
                         .insert(alias.clone());
-                    self.locale_words
-                        .output_word_by_symbol
-                        .insert(interner.intern(alias), key);
                 }
             }
         }
@@ -1514,32 +1498,13 @@ impl Resolver {
         interner: &mut radix_lexer::Interner,
     ) {
         self.locale_words.math_word_by_key.clear();
-        self.locale_words.math_word_by_symbol.clear();
         for key in radix_lexer::MATH_PREFIX_KEYS {
             let spelling = pack
                 .and_then(|p| radix_lexer::KeywordPack::intrinsic_spelling(p, key))
                 .unwrap_or(key);
             let symbol = interner.intern(spelling);
             self.locale_words.math_word_by_key.insert(key, symbol);
-            self.locale_words.math_word_by_symbol.insert(symbol, key);
         }
-    }
-
-    /// The closed built-in word family claimed by an interned reader spelling.
-    #[must_use]
-    pub(crate) fn builtin_word(&self, sym: LexSymbol) -> Option<BuiltinWord> {
-        self.locale_words
-            .math_word_by_symbol
-            .get(&sym)
-            .copied()
-            .map(BuiltinWord::Math)
-            .or_else(|| {
-                self.locale_words
-                    .output_word_by_symbol
-                    .get(&sym)
-                    .copied()
-                    .map(BuiltinWord::Output)
-            })
     }
 
     /// The interned reader spelling of a canonical math word key.

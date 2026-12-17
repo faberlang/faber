@@ -868,9 +868,7 @@ pub(super) struct LocaleWordTables {
     pub(super) width_markers: FxHashMap<DefId, radix_types::numeric_width::NumericWidth>,
     pub(super) scribe_family_surfaces: FxHashSet<String>,
     pub(super) retired_prefix_not_surfaces: FxHashSet<String>,
-    pub(super) output_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
     pub(super) math_word_by_key: FxHashMap<&'static str, LexSymbol>,
-    pub(super) math_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
     pub(super) siste_word_symbols: FxHashSet<LexSymbol>,
 }
 

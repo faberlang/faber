@@ -27,7 +27,7 @@ use super::method_receiver_mutation::{self, MutatingMethods};
 use super::normal_exit::{ExitAnalysis, Exits};
 use crate::{
     Primitive, Resolver, SemanticError, SemanticErrorKind, SemanticParamMode, Type, TypeTable,
-    error::WarningKind, locale::LocalePack, scope::BuiltinWord,
+    error::WarningKind, locale::LocalePack,
 };
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
@@ -43,7 +43,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use radix_diagnostics::DiagnosticId;
 
-const ISSUE_EMPTY_MARKER_SHADOWING: DiagnosticId = DiagnosticId::WarnEmptyMarkerShadowing021;
 const ISSUE_EXPLICIT_IGNOTUM_ANNOTATION: DiagnosticId =
     DiagnosticId::WarnExplicitUnknownAnnotation010;
 const ISSUE_PREFER_GUILLEMET_FOR_QUOTE: DiagnosticId = DiagnosticId::PreferGuillemetForQuote;
@@ -57,7 +56,6 @@ const ISSUE_UNUSED_FUNCTION: DiagnosticId = DiagnosticId::WarnUnusedFunction003;
 const ISSUE_UNUSED_IMPORT: DiagnosticId = DiagnosticId::WarnUnusedImport002;
 const ISSUE_UNUSED_VARIABLE: DiagnosticId = DiagnosticId::WarnUnusedVariable001;
 const ISSUE_VALUE_LITERAL_SHADOWING: DiagnosticId = DiagnosticId::ValueLiteralShadowing;
-const ISSUE_BUILTIN_WORD_SHADOWED: DiagnosticId = DiagnosticId::BuiltinWordShadowed;
 
 /// Latin registry keys of the value-literal keywords a binding may shadow.
 /// `nihil` is the transitional alias of the `nulla` null literal.
@@ -282,8 +280,6 @@ struct LintContext<'a> {
     /// Declaration names by `DefId`, so suggestions can render path operands
     /// back to their source spellings.
     def_names: handroll::FxHashMap<radix_hir::DefId, radix_lexer::Symbol>,
-    /// Active reader-locale spellings that claim the empty-collection marker.
-    marker_spellings: FxHashSet<String>,
     /// Active reader-locale spellings that claim a value-literal keyword.
     value_literal_spellings: FxHashSet<String>,
     /// Active reader-locale spellings that claim the method receiver (`ego`).
@@ -326,13 +322,6 @@ impl<'a> LintContext<'a> {
         interner: &'a Interner,
         locale_pack: Option<&LocalePack>,
     ) -> Self {
-        let mut marker_spellings = FxHashSet::default();
-        if let Some(pack) = locale_pack {
-            marker_spellings.insert(pack.contextual_keyword_surface("vacua").to_owned());
-            marker_spellings.extend(pack.contextual_keyword_aliases("vacua").iter().cloned());
-        } else {
-            marker_spellings.insert("vacua".to_owned());
-        }
         let value_literal_spellings = value_literal_spellings(locale_pack);
         let receiver_spellings = receiver_spellings(locale_pack);
         Self {
@@ -353,7 +342,6 @@ impl<'a> LintContext<'a> {
             functions: Vec::new(),
             scope: Vec::new(),
             def_names: handroll::FxHashMap::default(),
-            marker_spellings,
             value_literal_spellings,
             receiver_spellings,
             receiver_context: ReceiverContext::OutsideMethod,
@@ -570,7 +558,6 @@ impl<'a> LintContext<'a> {
     fn check_item(&mut self, item: &HirItem) {
         match &item.kind {
             HirItemKind::Function(func) => {
-                self.warn_on_shadowed_builtin_word(func.name, item.span);
                 self.check_function(func);
             }
             HirItemKind::Struct(strukt) => {
@@ -792,21 +779,16 @@ impl<'a> LintContext<'a> {
         self.in_loop = previous;
     }
 
-    /// Warn at active reader-keyword bindings without changing lexical resolution.
-    /// An unavailable symbol spelling is skipped here; other lint paths still
-    /// require a coherent interner. Value-literal findings add the keyword argument.
+    /// Warn at bindings that shadow always-in-scope value literals (`true`, `false`,
+    /// `null`, `none`, `NaN`) or the implicit method receiver (`self`/`ego`) without
+    /// changing lexical resolution. Contextual built-in words and the empty-collection
+    /// marker do not warn merely on declaration; conflicting prefix invocations are
+    /// rejected directly during resolution (`E0504`).
     fn warn_on_shadowed_keyword(&mut self, name: radix_lexer::Symbol, span: Span) {
         let Some(spelling) = self.interner.strings().get(name.0 as usize) else {
             return;
         };
-        if self.marker_spellings.contains(spelling) {
-            self.warnings.push((
-                WarningKind::EmptyMarkerShadowing,
-                ISSUE_EMPTY_MARKER_SHADOWING,
-                span,
-                None,
-            ));
-        } else if self.value_literal_spellings.contains(spelling)
+        if self.value_literal_spellings.contains(spelling)
             || (self.receiver_context == ReceiverContext::InsideMethod
                 && self.receiver_spellings.contains(spelling))
         {
@@ -817,34 +799,6 @@ impl<'a> LintContext<'a> {
                     span,
                 )
                 .with_arg("keyword", spelling.clone()),
-            );
-        } else {
-            self.warn_on_shadowed_builtin_word(name, span);
-        }
-    }
-
-    /// Warn for a built-in word binding. Function declarations use this directly so
-    /// marker and value-literal declaration checks remain limited to their prior sites.
-    fn warn_on_shadowed_builtin_word(&mut self, name: radix_lexer::Symbol, span: Span) {
-        let Some(spelling) = self.interner.strings().get(name.0 as usize) else {
-            return;
-        };
-        if let Some(builtin) = self.resolver.builtin_word(name) {
-            let (form, target) = match builtin {
-                BuiltinWord::Math(_) => ("method", spelling.as_str()),
-                BuiltinWord::Output(key) if key == radix_lexer::KeywordId::Nota.canonical_key() => {
-                    ("console", "print")
-                }
-                BuiltinWord::Output(_) => ("rename", ""),
-            };
-            self.errors.push(
-                SemanticError::from_id(
-                    ISSUE_BUILTIN_WORD_SHADOWED,
-                    SemanticErrorKind::Warning(WarningKind::EmptyMarkerShadowing),
-                    span,
-                )
-                .with_arg("word", spelling.clone())
-                .with_arg(form, target),
             );
         }
     }
