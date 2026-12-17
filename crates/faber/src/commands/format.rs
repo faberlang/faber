@@ -1308,11 +1308,18 @@ pub(super) fn format_session(
         )
     })?;
 
-    Ok(Session::new(
-        faber_cli::package::product_locale_base()
-            .with_target(Target::HirFaber)
-            .with_resolved_locale_pack(pack),
-    ))
+    let mut config = faber_cli::package::product_locale_base()
+        .with_target(Target::HirFaber)
+        .with_resolved_locale_pack(pack);
+    if path.is_file() {
+        let route_aliases = faber_cli::package::resolve_manifest_route_aliases(path)?;
+        if !route_aliases.is_empty() {
+            config = config.with_route_aliases(route_aliases);
+        }
+        config = faber_cli::package::apply_manifest_check_budgets(config, path, None, None);
+    }
+
+    Ok(Session::new(config))
 }
 
 /// Diagnostic-only reader label; the sentinel exposes a missing session pack rather than guessing.

@@ -84,6 +84,7 @@ impl crate::FaberCodegen<'_> {
             HirExpressionKind::Call(..)
             | HirExpressionKind::MethodCall(..)
             | HirExpressionKind::FormatCall(..)
+            | HirExpressionKind::Route { .. }
             | HirExpressionKind::Conversion {
                 recovery: None,
                 implicit: None,
@@ -390,6 +391,23 @@ impl crate::FaberCodegen<'_> {
         writer.write(")");
     }
 
+    /// Whether a `Conversion` expression is a direct-return `call '<route>'`
+    /// expression (whose HIR wraps `Route` in a `Conversion` carrying
+    /// `ExprWitnessFlags::GLYPH`) rather than an explicit `↦` conversion.
+    pub(crate) fn is_direct_return_route_conversion(
+        &self,
+        owner: HirId,
+        source: &HirExpression,
+        params: &[Symbol],
+    ) -> bool {
+        params.is_empty()
+            && matches!(source.kind, HirExpressionKind::Route { .. })
+            && self
+                .presentation
+                .expr_surface
+                .has_flag(owner, crate::state::ExprWitnessFlags::GLYPH)
+    }
+
     /// Emit an explicit conversion `source ↦ Target [via HINT] [⊥ recovery]`.
     pub(super) fn write_conversio_expr<S: KeywordSurface>(
         &self,
@@ -403,13 +421,7 @@ impl crate::FaberCodegen<'_> {
         let _arm_frame =
             radix_codegen_shared::conversio_arm::conversio_arm_begin(spec.source.ty, Some(ty));
 
-        if spec.params.is_empty()
-            && matches!(spec.source.kind, HirExpressionKind::Route { .. })
-            && self
-                .presentation
-                .expr_surface
-                .has_flag(spec.owner, crate::state::ExprWitnessFlags::GLYPH)
-        {
+        if self.is_direct_return_route_conversion(spec.owner, spec.source, spec.params) {
             self.write_expr_prec_env(spec.source, 10, env, writer);
             if let Some(recovery) = spec.recovery {
                 writer.write(" ⊥ ");

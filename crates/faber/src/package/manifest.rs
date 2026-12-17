@@ -570,6 +570,36 @@ pub fn apply_manifest_check_budgets(
     }
 }
 
+/// Resolve and validate package-level route prefix aliases for `input` from its
+/// nearest `faber.toml`, combining scoped `[dependencies]` targets with explicit
+/// `[routes]` overrides (`[routes]` wins on key collision).
+///
+/// Returns an empty map when `input` does not belong to a manifest-backed package.
+///
+/// # Errors
+///
+/// Propagates manifest read/parse errors and invalid `[routes]` validation errors.
+pub fn resolve_manifest_route_aliases(
+    input: &Path,
+) -> Result<BTreeMap<String, String>, Box<Diagnostic>> {
+    let Some((manifest, path)) = input_manifest(input)? else {
+        return Ok(BTreeMap::new());
+    };
+    validate_routes_table(&manifest.routes, &path)?;
+    let mut aliases = BTreeMap::new();
+    for (dep_key, dep_val) in &manifest.dependencies {
+        if radix::module::semantic::passes::routes::route_alias_key_is_valid(dep_key)
+            && radix::module::semantic::passes::routes::route_alias_target_is_valid(dep_val)
+        {
+            aliases.insert(dep_key.clone(), dep_val.clone());
+        }
+    }
+    for (alias, target) in &manifest.routes {
+        aliases.insert(alias.clone(), target.clone());
+    }
+    Ok(aliases)
+}
+
 /// The `[locale] locale` a package manifest declares for an input path.
 ///
 /// `None` when layout discovery fails, no manifest passes the existence probe, the product
