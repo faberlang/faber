@@ -153,6 +153,10 @@ mod update_progress_test;
 #[cfg(test)]
 #[path = "update_test.rs"]
 mod update_test;
+pub(crate) mod version;
+#[cfg(test)]
+#[path = "version_test.rs"]
+mod version_test;
 
 use crate::cli::Command;
 use faber_cli::exit_status;
@@ -367,6 +371,10 @@ pub fn run() {
         return;
     }
     let cli = exit_status::parse_cli::<crate::cli::Cli>();
+    if cli.version {
+        version::cmd_version(cli.verify);
+        return;
+    }
     if cli.eval_source.is_some() {
         exit_interpreter_feature_unavailable("-c/--command");
     }
