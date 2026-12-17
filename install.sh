@@ -138,7 +138,7 @@ if [ "$INSTALL_DEVICE" = "1" ]; then
             ln -s "faber-device-runtime-${VERSION}" "${PREFIX}/devices/.faber-device-runtime.link.tmp"
             mv -f "${PREFIX}/devices/.faber-device-runtime.link.tmp" "${PREFIX}/devices/faber-device-runtime"
             rm -f "${PREFIX}/bin/.faber-device-runtime.link.tmp"
-            ln -s "../devices/faber-device-runtime" "${PREFIX}/bin/.faber-device-runtime.link.tmp"
+            ln -s "../devices/faber-device-runtime" "${PREFIX}/bin/.faber-device-runtime.link.tmp" # radix-self-contained: allow(relative symlink inside installed PREFIX)
             mv -f "${PREFIX}/bin/.faber-device-runtime.link.tmp" "${PREFIX}/bin/faber-device-runtime"
             echo "device:    ${PREFIX}/devices/faber-device-runtime -> faber-device-runtime-${VERSION}"
         else

@@ -62,9 +62,11 @@ fn run_state(mut State st) → void {
 
 fn handle(mut Msg msg) → int {
     let Cfg ∪ none c ← msg.st.config
+
     if c ≡ null {
         return 0
     }
+
     let HotkeySpec spec ← c.hk
     tracker_handle(mut msg.st.tracker, spec)
     return msg.st.tracker.count

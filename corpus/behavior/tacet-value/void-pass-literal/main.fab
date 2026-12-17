@@ -8,6 +8,7 @@ fn maybe_fail(bool fail, string label) → void ⇥ string {
     if fail {
         throw "fault: §0"(label)
     }
+
     console.out ⇇ "ok: §0\n"(label)
 }
 

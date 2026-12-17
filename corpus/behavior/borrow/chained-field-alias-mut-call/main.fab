@@ -28,9 +28,11 @@ fn bump(mut State st) → void {
 
 fn handle(mut Msg msg) → int {
     let Cfg ∪ none c ← msg.st.config
+
     if c ≡ null {
         return 0
     }
+
     let HotkeySpec spec ← c.hk
     bump(mut msg.st)
     return spec.name.length() + msg.st.ticks
