@@ -289,7 +289,12 @@ impl super::FaberCodegen<'_> {
                 self.write_axis_sugar_call(source, &sugar, env, writer);
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
-                self.write_binary_expr(expr.id, *op, lhs, rhs, env, writer);
+                if let Some((template_decoded, args)) = self.string_concat_template(expr) {
+                    self.write_decoded_text_literal(&template_decoded, writer);
+                    self.write_template_actuals(&args, None, env, writer);
+                } else {
+                    self.write_binary_expr(expr.id, *op, lhs, rhs, env, writer);
+                }
             }
             HirExpressionKind::Unary(op, operand) => {
                 writer.write(&self.unop_to_faber(*op, env.surface));

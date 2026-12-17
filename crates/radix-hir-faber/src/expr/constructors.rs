@@ -159,8 +159,10 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let needs_parens =
-            has_recovery && params.is_empty() && Self::expr_absorbs_trailing_uptack(source);
+        let needs_parens = has_recovery
+            && params.is_empty()
+            && (Self::expr_absorbs_trailing_uptack(source)
+                || self.string_concat_template(source).is_some());
         if needs_parens {
             writer.write("(");
             self.write_expr_prec_env(source, 1, env, writer);
@@ -180,8 +182,10 @@ impl crate::FaberCodegen<'_> {
         surface: &S,
         writer: &mut CodeWriter,
     ) {
-        let needs_parens =
-            has_recovery && params.is_empty() && Self::expr_absorbs_trailing_uptack(source);
+        let needs_parens = has_recovery
+            && params.is_empty()
+            && (Self::expr_absorbs_trailing_uptack(source)
+                || self.string_concat_template(source).is_some());
         if needs_parens {
             writer.write("(");
             self.write_expr_prec(source, 1, names, surface, writer);
@@ -359,6 +363,85 @@ impl crate::FaberCodegen<'_> {
             writer.write(&rendered);
         }
         writer.write("> ");
+    }
+
+    /// Rewrite an eligible `string` `+` concatenation chain (3+ operands with at
+    /// least one foldable string literal and at least one remaining argument) into
+    /// a `"…§…"(args)` template under `Canonical` and `Compact` styles only.
+    ///
+    /// `Preserve` and `Common` always return `None` so authored `+` chains stay
+    /// untouched there.
+    pub(crate) fn string_concat_template<'a>(
+        &self,
+        expr: &'a HirExpression,
+    ) -> Option<(String, Vec<&'a HirExpression>)> {
+        if !(self.format_style.is_canonical() || self.format_style.is_compact()) {
+            return None;
+        }
+        if !self.is_string_add_expr(expr) {
+            return None;
+        }
+        let mut operands = Vec::new();
+        self.collect_string_add_operands(expr, &mut operands);
+        if operands.len() < 3 {
+            return None;
+        }
+        let mut body = String::new();
+        let mut args = Vec::new();
+        let mut folded_literals = 0usize;
+        for operand in operands {
+            if let HirExpressionKind::Literal(HirLiteral::String(sym)) = &operand.kind {
+                let decoded =
+                    radix_lexer::string_literal::decode_textus_literal(self.interner.resolve(*sym));
+                let safe_after_hole = !body.ends_with('§')
+                    || !decoded.starts_with(|c: char| c == '{' || c.is_ascii_digit());
+                if !decoded.contains('§') && safe_after_hole {
+                    body.push_str(&decoded);
+                    folded_literals += 1;
+                    continue;
+                }
+            }
+            body.push('§');
+            args.push(operand);
+        }
+        if folded_literals == 0 || args.is_empty() {
+            return None;
+        }
+        Some((body, args))
+    }
+
+    fn is_string_add_expr(&self, expr: &HirExpression) -> bool {
+        matches!(
+            expr.kind,
+            HirExpressionKind::Binary(radix_hir::HirBinOp::Add, _, _)
+        ) && expr.ty.is_some_and(|ty| {
+            let mut current = self.types.peel_access_marker(ty).1;
+            for _ in 0..16 {
+                match self.types.get(current) {
+                    radix_types::Type::Alias(_, inner) => current = *inner,
+                    radix_types::Type::Primitive(radix_types::Primitive::String) => {
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+            false
+        })
+    }
+
+    fn collect_string_add_operands<'a>(
+        &self,
+        expr: &'a HirExpression,
+        out: &mut Vec<&'a HirExpression>,
+    ) {
+        if self.is_string_add_expr(expr)
+            && let HirExpressionKind::Binary(radix_hir::HirBinOp::Add, lhs, rhs) = &expr.kind
+        {
+            self.collect_string_add_operands(lhs, out);
+            self.collect_string_add_operands(rhs, out);
+        } else {
+            out.push(expr);
+        }
     }
 
     /// Emit a `Scriptum` template application in postfix sugar or canonical keyword form.
@@ -740,7 +823,7 @@ impl crate::FaberCodegen<'_> {
     }
 
     /// Emit template actuals positionally or in the sidecar's authored label order.
-    fn write_template_actuals<S: KeywordSurface>(
+    pub(super) fn write_template_actuals<S: KeywordSurface>(
         &self,
         args: &[&HirExpression],
         authored: Option<&HirTemplateHoles>,

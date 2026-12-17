@@ -3213,3 +3213,116 @@ fn env(string name) → string ∪ none {
         );
     }
 }
+
+#[test]
+fn string_concat_chain_template_rewrite_by_style() {
+    let source = r#"@ public
+fn demo(string name, string role, string extra) → list<string> {
+    let string a ← "Hello, " + name + " (" + role + ")"
+    let string b ← "v" + name + "0"
+    let string c ← "k" + name + "{v}"
+    let string d ← "say \"" + name + "\""
+    let string e ← "a" + (name + "b")
+    let int n ← ("[" + name + "]").length()
+    let string short ← "prefix_" + name
+    let string vars ← name + role + extra
+    let string lits ← "a" + "b" + "c"
+    let _ ? ← n
+    return [a, b, c, d, e, short, vars, lits]
+}
+"#;
+    let format_once = |src: &str, style: radix::module::driver::FormatStyle| -> String {
+        let mut session = format_session(Path::new("<stdin>"), None, src).expect("format session");
+        session.config.format_style = style;
+        let pack = session
+            .config
+            .locale_pack
+            .as_ref()
+            .expect("resolved pack")
+            .clone();
+        let res = reemit_faber(&session, &pack, "<stdin>", src);
+        assert!(
+            res.success(),
+            "{} failed: {:?}",
+            style.as_str(),
+            res.diagnostics
+        );
+        res.output.expect("formatted output").code
+    };
+
+    // Preserve and Common must NOT rewrite string `+` chains into templates.
+    for style in [
+        radix::module::driver::FormatStyle::Preserve,
+        radix::module::driver::FormatStyle::Common,
+    ] {
+        let once = format_once(source, style);
+        assert!(
+            once.contains("\"Hello, \" + name + \" (\" + role + \")\""),
+            "{} must keep authored string concat chains:\n{once}",
+            style.as_str()
+        );
+        assert_eq!(
+            once,
+            format_once(&once, style),
+            "{} must be idempotent",
+            style.as_str()
+        );
+    }
+
+    // Canonical and Compact MUST rewrite eligible 3+ string `+` chains into templates,
+    // keep short/no-literal/all-literal chains as `+`, guard `{` and digit suffixes after `§`,
+    // and be strictly idempotent.
+    for style in [
+        radix::module::driver::FormatStyle::Canonical,
+        radix::module::driver::FormatStyle::Compact,
+    ] {
+        let once = format_once(source, style);
+        assert!(
+            once.contains("\"Hello, § (§)\"(name, role)"),
+            "{} must rewrite concat chain to template:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("\"v§§\"(name, \"0\")"),
+            "{} must not create numbered hole §0:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("\"k§§\"(name, \"{v}\")"),
+            "{} must not create named hole §{{v}}:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("«say \"§\"»(name)"),
+            "{} must emit guillemet template when quotes are present:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("\"a§b\"(name)"),
+            "{} must flatten right-associated concat chains:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("\"[§]\"(name).length()"),
+            "{} must drop redundant parens around template receiver:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("\"prefix_\" + name"),
+            "{} must keep 2-operand concat unchanged:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("name + role + extra"),
+            "{} must keep literal-free concat unchanged:\n{once}",
+            style.as_str()
+        );
+        assert!(
+            once.contains("\"a\" + \"b\" + \"c\""),
+            "{} must keep all-literal concat unchanged:\n{once}",
+            style.as_str()
+        );
+        let twice = format_once(&once, style);
+        assert_eq!(once, twice, "{} must be idempotent", style.as_str());
+    }
+}
