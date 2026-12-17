@@ -180,10 +180,16 @@ faber	--test integration	racket_external_test::modular_word_widths_reach_the_ext
 faber	--test integration	racket_external_test::policy_float_store_entry_traps_and_finite_success
 faber	--test integration	racket_external_test::tagged_genus_value_uses_recovery_and_same_genus_round_trips
 faber	--test integration	ts_list_search_parity_test::ts_list_search_matches_runner_and_full_suite_stdout
-faber-device-cli	--lib	run_stats::tests::cpu_kir_only_refusal_writes_no_stats_artifact
-faber-device-cli	--lib	run_stats::tests::kernel_free_device_selection_with_stats_is_refused_before_launch_with_no_artifact
-faber-device-cli	--lib	run_stats::tests::stats_file_reports_invalid_mir_for_cpu_package
-faber-device-cli	--lib	run_stats::tests::stats_file_reports_the_preparation_failure_instead_of_the_stats_refusal
+faber	--lib --features private-tests	device_cli::run_stats::tests::cpu_kir_only_refusal_writes_no_stats_artifact
+faber	--lib --features private-tests	device_cli::run_stats::tests::kernel_free_device_selection_with_stats_is_refused_before_launch_with_no_artifact
+faber	--lib --features private-tests	device_cli::run_stats::tests::stats_file_reports_invalid_mir_for_cpu_package
+faber	--lib --features private-tests	device_cli::run_stats::tests::stats_file_reports_the_preparation_failure_instead_of_the_stats_refusal
+faber-device-tests	--test device_suite	package::device::image::amd_image_test::a_lane_kernel_launches_from_its_kir_program_on_the_fake_driver
+faber-device-tests	--test device_suite	package::device::image::amd_image_test::a_lane_kernels_amd_image_is_the_kir_printers_code_object
+faber-device-tests	--test device_suite	package::device::image::amd_image_test::the_amd_route_loads_the_real_code_object_and_launches_on_the_fake_driver
+faber-device-tests	--test device_suite --features kir-amdgcn	package::device::session_dispatch::amd_kir_only_test::a_kernel_kir_takes_admits_on_amd_with_no_old_body
+faber-device-tests	--test device_suite --features kir-amdgcn	package::device::session_dispatch::amd_kir_only_test::a_program_whose_kernels_are_all_kir_admits_and_launches_on_amd
+faber-device-tests	--test device_suite --features kir-amdgcn	package::device::session_dispatch::amd_kir_only_test::lane_math_admits_on_amd_with_no_device_library
 faber-device-tests	--test integration	clif_jit_device_test::cpu_product_stats_name_the_selected_provider_class	macos
 faber-device-tests	--test integration	clif_jit_device_test::run_kernel_stats_include_engine_and_cpu_worker_partition_counts
 faber-device-tests	--test integration	clif_jit_device_test::strict_jit_stats_report_metal_runtime_counters_without_per_launch_timing	macos

@@ -2430,7 +2430,7 @@ fn external_plugin_capability_refusals_classify_by_category_and_keep_build_error
         "warning[W0014]: jobs.fab:13\n",
         "  | fn run() args args -> void {\n",
         "error: : [not_yet] Swift CLI surface is not supported yet: swift_cli_mounted_command_unsupported [swift_cli_mounted_command_unsupported_not_yet]\n",
-        "error: `/Users/runner/.faber/emitters/faber-emit-swift build` failed with exit status: 2 (plugin refusal)\n",
+        "error: `<emitters>/faber-emit-swift build` failed with exit status: 2 (plugin refusal)\n",
     );
     assert_eq!(
         named_capability_refusal(swift_not_yet),

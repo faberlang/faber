@@ -263,17 +263,22 @@ def toolchain_test_names(text: str) -> list[tuple[str, str, tuple[str, ...]]]:
 @lru_cache(maxsize=None)
 def path_mounts(source: Path) -> dict:
     mounts = {}
-    pattern = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:#\[[^]]*\]\s*)*mod\s+(\w+)\s*;')
+    pattern = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:#\[[^]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
     for parent in source.rglob('*.rs'):
         for match in pattern.finditer(parent.read_text(encoding='utf-8')):
             declaration = re.search(r'\bmod\s+' + re.escape(match.group(2)) + r'\s*;', match.group())
             inline, cfgs = declaration_context(parent, match.group(2), match.start() + declaration.start())
             directory = parent.parent if parent.stem in ('mod', 'lib', 'main') else parent.parent / parent.stem
             # A path on an external module is relative to its source file; inside
-            # inline modules it is relative to the enclosing module directory.
+            # inline modules it is relative to the enclosing module directory
+            # (or parent.parent when an enclosing module or file uses #[path]).
             if not inline:
                 directory = parent.parent
             child = directory.joinpath(*inline, match.group(1)).resolve()
+            if not child.exists():
+                sibling = (parent.parent / match.group(1)).resolve()
+                if sibling.exists():
+                    child = sibling
             mounts.setdefault(child, []).append((parent, match.group(2), inline, cfgs))
     return mounts
 
@@ -338,14 +343,31 @@ def identities(root: Path, rel: str, name: str, inline: str, local_cfgs: tuple[s
     if parts[0] == 'tests':
         targets = []
         explicit_names = set()
+        tests_root = root / package_dir / 'tests'
+        test_mounts = path_mounts(tests_root)
+
+        def mounted_under(file: Path, target_entry: Path) -> set[tuple[tuple[str, ...], tuple[str, ...]]]:
+            if file.resolve() == target_entry.resolve():
+                return {((), ())}
+            out = set()
+            for parent, mod_name, inline_mods, mount_cfgs in test_mounts.get(file.resolve(), []):
+                parent_cfg = file_cfg(parent.read_text(encoding='utf-8'))
+                for prefix, p_cfgs in mounted_under(parent, target_entry):
+                    out.add((prefix + inline_mods + (mod_name,), p_cfgs + mount_cfgs + parent_cfg))
+            return out
+
         for target in manifest.get('test', []):
             explicit_names.add(target['name'])
             required = tuple('feature = "' + f + '"' for f in target.get('required-features', []))
             entry = root / package_dir / target.get('path', 'tests/' + target['name'] + '.rs')
             if entry == root / path:
                 targets.append(('--test ' + target['name'], {((), required)}))
-            elif entry.exists() and re.search(r'\bmod\s+' + re.escape(Path(parts[1]).stem) + r'\s*;', strip_comments(entry.read_text())):
-                targets.append(('--test ' + target['name'], {((Path(parts[1]).stem,), declaration_cfg(entry, Path(parts[1]).stem) + file_cfg(entry.read_text()) + required)}))
+            elif entry.exists():
+                wired = mounted_under(root / path, entry)
+                if wired:
+                    targets.append(('--test ' + target['name'], {(p, cfgs + required) for p, cfgs in wired}))
+                elif re.search(r'\bmod\s+' + re.escape(Path(parts[1]).stem) + r'\s*;', strip_comments(entry.read_text())):
+                    targets.append(('--test ' + target['name'], {((Path(parts[1]).stem,), declaration_cfg(entry, Path(parts[1]).stem) + file_cfg(entry.read_text()) + required)}))
         if manifest.get('package', {}).get('autotests', True) and Path(parts[1]).stem not in explicit_names:
             targets.append(('--test ' + Path(parts[1]).stem, {(tuple(Path(p).stem for p in parts[2:]), ())}))
     elif parts[0] == 'src':

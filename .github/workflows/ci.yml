@@ -1,19 +1,30 @@
-# Public Faber CI
+# Public Faber CI — fast, discrete, zero-compile checks (10–30s each).
+#
+# Full Rust compilation and corpus execution run post-merge via
+# `build-faber-edge.yml` and `corpus.yml`, not on pull-request iterations.
+# LLM-backed PR and idiom reviews run via Airmada.
 name: ci
 
 on:
-  workflow_dispatch:
-  schedule:
-    - cron: '37 5 * * *'
   pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # Job ID kept as `contribution-policy` so existing ruleset `29591103` stays satisfied
+  # until required checks are updated to the full fast-gate set.
   contribution-policy:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require a same-repository pull request
         env:
@@ -21,60 +32,263 @@ jobs:
           BASE_REPO: ${{ github.repository }}
         run: test "$HEAD_REPO" = "$BASE_REPO"
 
-  build-and-test:
-    if: github.event_name != 'pull_request'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  commit-messages:
+    name: Commit Message Format
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check PR commit messages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits" \
+            --jq '.[] | {sha: .sha, message: .commit.message, parents: (.parents | length)}' \
+            | python3 scripta/check-commit-messages --json
+
+  rust-formatting:
+    name: Rust Formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Check public test targets
+        with:
+          components: rustfmt
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+  secrets-and-file-sizes:
+    name: No Secrets or Oversized Files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check no tracked private key material
+        run: ./scripta/check-no-key-material
+      - name: Check tracked file size ceilings
+        run: ./scripta/check-tracked-file-size
+
+  grammar-and-artifacts:
+    name: Grammar & Generated Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check grammar triple, EBNF vocabulary, and Norma canonical forms
+        run: ./scripta/check-ecosystem-gates
+      - name: Check rendered grammar matrices
+        run: python3 scripta/render-matrices.py --check
+      - name: Check MIR unsupported inventory
+        run: python3 scripta/inventory-mir-unsupported.py --check
+
+  locale-packs:
+    name: Locale Pack Parity & Validity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check locale pack parity
+        run: ./scripta/check-locale-pack-parity
+      - name: Validate locale packs
+        run: python3 scripta/locale-pack-tool.py validate --all
+
+  diagnostic-and-fault-registries:
+    name: Diagnostic & Fault Registries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check diagnostic code registry
+        run: python3 scripta/check-diagnostic-registry.py
+      - name: Check diagnostic prose style across locale packs
+        run: python3 scripta/check-diagnostic-prose-style.py --all
+      - name: Check fault code registry
+        run: python3 scripta/check-fault-registry.py --faults lib/norma/src/fault.fab --faults runtime/faults.fab
+
+  explain-coverage:
+    name: Explain Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Audit keyword and glyph explain coverage
+        run: python3 scripta/audit-explain-coverage.py --strict
+
+  faber-source-layout:
+    name: Faber Source Layout
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check line-start comments
+        run: ./scripta/check-line-start-comments
+      - name: Check canonical ad forms in exempla
+        run: ./scripta/check-exempla-ad-canonical
+      - name: Check canonical .fab section order
+        run: python3 scripta/check-fab-section-order.py
+      - name: Check canonical .fab blank lines
+        run: python3 scripta/check-fab-blank-lines.py
+
+  corpus-manifests-and-oracles:
+    name: Corpus Manifests & Oracles
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check Norma corpus suite invariants
+        run: ./scripta/check-corpus-suite
+      - name: Check corpus case manifests
+        run: ./scripta/check-case-manifests
+      - name: Check corpus expected oracles
+        run: ./scripta/check-corpus-expected
+      - name: Check no stray legacy sidecar files
+        run: python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates
+      - name: Check corpus variant-cell ledger
+        run: ./scripta/check-corpus-variant-cells
+      - name: Check exempla frontmatter
+        run: ./scripta/check-exempla-frontmatter
+
+  cargo-lockfiles-and-boundaries:
+    name: Cargo Lockfiles & Crate Boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check Cargo.lock resolution (no build)
+        run: ./scripta/check-lock-resolution
+      - name: Check repository self-containment
+        run: ./scripta/check-radix-self-contained
+      - name: Check Faber-authored crate invariants
+        run: python3 scripta/check-fab-crates
+      - name: Check workspace Clippy allow rulings
+        run: python3 scripta/check-workspace-lint-allows
+      - name: Check public emitter manifests
+        run: python3 scripta/check-public-emitters
+      - name: Check public CI library test ledger
         run: python3 scripta/check-public-ci-targets
-      - name: Build faber
-        run: cargo build --release --locked -p faber
-      - name: Check README examples
-        run: python3 scripta/check-readme-examples --faber target/release/faber README.md
-      - name: Workspace tests
-        run: cargo test --locked --workspace
-      - name: Corpus suites on the runner
-        run: |
-          set +e
-          code=0
-          : > corpus-clif-jit.jsonl
-          for suite in corpus/reference corpus/product; do
-            target/release/faber corpus "$suite" --target clif-jit > corpus-clif-jit-part.jsonl || code=1
-            jq -c 'select(.type=="summary" or (.type=="case" and .status!="pass")) | if .type=="summary" then . else {case,status,reason} end' corpus-clif-jit-part.jsonl
-            jq -e -s '([.[] | select(.type == "summary" and .target == "clif-jit" and .status == "pass" and .failed == 0)] | length) == 1 and all(.[]; .type != "case" or .status != "fail")' corpus-clif-jit-part.jsonl > /dev/null || code=1
-            cat corpus-clif-jit-part.jsonl >> corpus-clif-jit.jsonl
-          done
-          exit $code
-      - name: Upload runner corpus results
-        if: always()
-        uses: actions/upload-artifact@v4
+
+  unwired-and-ignored-tests:
+    name: Unwired & Ignored Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: corpus-clif-jit-${{ matrix.os }}
-          path: corpus-clif-jit.jsonl
-          if-no-files-found: warn
-      - name: Faber round trip
-        if: always()
-        run: |
-          set +e
-          target/release/faber corpus corpus/reference --target roundtrip > corpus-roundtrip.jsonl
-          code=$?
-          jq -c 'select(.type=="summary" or (.type=="case" and .status!="pass")) | if .type=="summary" then . else {case,status,reason} end' corpus-roundtrip.jsonl
-          jq -e -s '([.[] | select(.type == "summary" and .target == "roundtrip" and .status == "pass" and .failed == 0)] | length) == 1 and all(.[]; .type != "case" or .status != "fail")' corpus-roundtrip.jsonl > /dev/null || code=1
-          exit $code
-      - name: Upload round trip corpus results
-        if: always()
-        uses: actions/upload-artifact@v4
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check no unwired *_test.rs files
+        run: ./scripta/check-unwired-tests
+      - name: Check ignored toolchain test registry
+        run: ./scripta/check-toolchain-test-list
+
+  tooling-script-tests:
+    name: Tooling Script Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: corpus-roundtrip-${{ matrix.os }}
-          path: corpus-roundtrip.jsonl
-          if-no-files-found: warn
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check whether tooling or workflows changed on PR
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if gh api --paginate "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" --jq '.[].filename' \
+             | grep -Eq '^(scripta/|\.github/|grammar/sources/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No changes under scripta/, .github/, or grammar/sources/; skipping tooling script tests."
+          fi
+      - name: Run CI & scripta fixture tests
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          python3 scripta/check-public-emitters-test.py
+          python3 .github/faber-build/test_check_emitters.py
+          python3 scripta/check-radix-self-contained-test.py
+          python3 scripta/check-workspace-lint-allows-test.py
+          python3 scripta/check-release-build-parity
+          python3 scripta/verify-dev-kit-test.py
+          python3 scripta/check-handoff-cache-keys-test.py
+          python3 scripta/check-handoff-cache-keys
+          python3 scripta/check-lock-resolution-test.py
+          python3 scripta/check-fab-section-order-test.py
+          python3 scripta/check-corpus-suite-test.py
+          python3 scripta/corpus-legs-compare-test.py
+          python3 scripta/vox-verify-test.py
+          python3 scripta/test-check-norma-suite.py
+          python3 scripta/test-check-release-skill.py
+          python3 scripta/check-readme-examples-test.py
+          python3 scripta/test-migrate-binding-words.py
+          python3 scripta/check-case-manifests-test.py
+          python3 scripta/check-corpus-expected-test.py
+          python3 scripta/fold-sidecars-test.py
+          python3 scripta/check-target-sweep-test.py
+          python3 scripta/extract-test-cases-test.py
+          python3 scripta/check-no-key-material-test.py
+          python3 scripta/check-tracked-file-size-test.py
+          python3 scripta/check-unwired-tests-test.py
+          python3 scripta/check-toolchain-test-list-test.py
+          python3 scripta/check-fault-registry-test.py
+          python3 scripta/check-diagnostic-registry-test.py
+          python3 scripta/check-diagnostic-prose-style-test.py
+          python3 scripta/check-locale-pack-parity-test.py
+          python3 scripta/locale-pack-tool-test.py
+          python3 scripta/render-matrices-test.py
+          python3 scripta/inventory-mir-unsupported-test.py
+          python3 scripta/render-corpus-matrix-test.py
+          python3 scripta/run-stablehlo-xla-test.py
+          python3 scripta/perf-ab-test.py
+          python3 scripta/hotspots-test.py
+          python3 scripta/build-reference-compendium-test.py
+          python3 scripta/grammar-pipeline-test.py
+          python3 scripta/check-norma-kir-import-closure-test.py
+          python3 scripta/check-fab-crates-test.py
+          python3 scripta/check-fab-crates-lower-test.py
+          python3 scripta/regen-fab-crates-test.py
+          python3 scripta/audit-explain-coverage-test.py
+          ./scripta/check-housekeeping --static

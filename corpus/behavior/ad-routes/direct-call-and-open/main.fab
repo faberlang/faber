@@ -28,9 +28,11 @@ answer '@demo/fs:read_text' (string key) → string ∪ none ⇥ string {
     if key ≡ "boom" {
         throw "io fault"
     }
+
     if key ≡ "missing" {
         return null
     }
+
     return "text:§0"(key)
 }
 
@@ -38,6 +40,7 @@ answer '@demo/hud:show' (string msg) → void ⇥ string {
     if msg ≡ "fail" {
         throw "hud fault"
     }
+
     console.out ⇇ "hud:§0\n"(msg)
 }
 

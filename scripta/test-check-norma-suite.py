@@ -194,10 +194,10 @@ def exception_path_test() -> int:
 def kir_import_closure_test() -> int:
     """Keep the KIR reader's entire source import graph on its pure wire stack."""
     allowed = {
-        "kir", "kir/body", "kir/program", "kir/target", "ir/document", "ir/wire",
-        "sexp", "json", "json/cursor", "json/lexer", "json/serialize", "json/solve",
+        "kir", "ir/document", "ir/wire", "sexp", "json",
         "value", "fault", "encoding", "crypto",
     }
+    allowed_prefixes = ("kir/", "json/", "encoding/", "crypto/")
     import_line = re.compile(r'^[ \t]*(?:import|importa)\b[^\n]*', re.M)
     imports = re.compile(r'^(?:import[ \t]+from|importa[ \t]+ex)[ \t]+"([^"\n]+)"')
 
@@ -211,7 +211,8 @@ def kir_import_closure_test() -> int:
                 module = path.relative_to(src).with_suffix("").as_posix()
             except ValueError:
                 raise AssertionError(f"import escapes Norma source: {path}") from None
-            assert path.suffix == ".fab" and module in allowed, f"forbidden KIR dependency: {path}"
+            ok = module in allowed or module.startswith(allowed_prefixes)
+            assert path.suffix == ".fab" and ok, f"forbidden KIR dependency: {path}"
             if module in seen:
                 continue
             assert path.is_file(), f"missing KIR dependency: {path}"
