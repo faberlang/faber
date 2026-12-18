@@ -1,3 +1,5 @@
+#![cfg_attr(not(unix), allow(dead_code))]
+
 //! Managed package snapshots: source libraries, and executable emitters and lifters.
 //!
 //! Executable roles are screened (every Norma leaf their source references must be approved),
@@ -1453,7 +1455,20 @@ pub fn install_github_with_force(
 }
 
 #[cfg(not(unix))]
+pub fn install_github_using_with(
+    _home: &Path,
+    _spec: &super::github_install::GithubSpec,
+    _options: Options,
+    _request: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    Err("GitHub library installation is only supported on Unix".into())
+}
+#[cfg(not(unix))]
 pub fn install(_home: &Path, _source: &Path) -> Result<(), String> {
+    Err("local library installation is only supported on Unix".into())
+}
+#[cfg(not(unix))]
+pub fn install_with(_home: &Path, _source: &Path, _options: Options) -> Result<(), String> {
     Err("local library installation is only supported on Unix".into())
 }
 #[cfg(not(unix))]
@@ -1461,7 +1476,20 @@ pub fn install_workspace(_home: &Path, _root: &Path, _member: &str) -> Result<()
     Err("local library installation is only supported on Unix".into())
 }
 #[cfg(not(unix))]
+pub fn install_workspace_with(
+    _home: &Path,
+    _root: &Path,
+    _member: &str,
+    _options: Options,
+) -> Result<(), String> {
+    Err("local library installation is only supported on Unix".into())
+}
+#[cfg(not(unix))]
 pub fn update(_home: &Path, _key: &str) -> Result<(), String> {
+    Err("local library installation is only supported on Unix".into())
+}
+#[cfg(not(unix))]
+pub fn update_with(_home: &Path, _key: &str, _options: Options) -> Result<(), String> {
     Err("local library installation is only supported on Unix".into())
 }
 #[cfg(not(unix))]
