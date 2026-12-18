@@ -118,11 +118,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          d=$(mktemp -d)
+          PYTHON="$(command -v python3 || command -v python)"
+          d="${RUNNER_TEMP}/faber-cli"
+          rm -rf "$d" && mkdir -p "$d"
           gh release download "${FABER_TAG}" --repo faberlang/releases --dir "$d" \
             --pattern "faber-v*-${TARGET}.tar.gz" --pattern "faber-v*-${TARGET}.tar.gz.sha256"
           (cd "$d" && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c ./*.tar.gz.sha256; else shasum -a 256 -c ./*.tar.gz.sha256; fi)
-          tar xzf "$d"/*.tar.gz -C "$d"
+          "$PYTHON" - "$d" <<'PY'
+          import sys, tarfile
+          from pathlib import Path
+          dest = Path(sys.argv[1])
+          archives = sorted(dest.glob("faber-v*.tar.gz"))
+          if len(archives) != 1:
+              raise SystemExit(f"expected 1 faber archive in {dest}, found {archives}")
+          with tarfile.open(archives[0], "r:gz") as tf:
+              tf.extractall(dest, filter="data")
+          PY
           if [[ "$TARGET" == *-windows-* ]]; then
             echo "FABER_BIN=$d/bin/faber.exe" >> "$GITHUB_ENV"
           else
@@ -161,7 +172,14 @@ jobs:
           IDENTITY_PATH="${DIST_DIR}/${COMPONENT}-v${VERSION}-${TARGET}.identity.json"
 
           cp -R emitters/wasm/runtime "$STAGE_DIR/runtime"
-          tar czf "$ARCHIVE_PATH" -C "$STAGE_DIR" bin runtime
+          "$PYTHON" - "$STAGE_DIR" "$ARCHIVE_PATH" <<'PY'
+          import sys, tarfile
+          from pathlib import Path
+          stage, archive_path = Path(sys.argv[1]), Path(sys.argv[2])
+          with tarfile.open(archive_path, "w:gz") as tf:
+              for root_name in ("bin", "runtime"):
+                  tf.add(stage / root_name, arcname=root_name)
+          PY
           CAPS_JSON="$CAPS_JSON" \
           BINARY_PATH="$BINARY" \
           ARCHIVE_PATH="$ARCHIVE_PATH" \

@@ -41,6 +41,9 @@ def read_checksums(version, directory, component="faber"):
         if not match:
             continue
         triple = match.group(1)
+        if "-windows-" in triple:
+            # Homebrew formulas target macOS and Linux only; Windows archives use install.ps1.
+            continue
         if triple not in known:
             raise ValueError(f"no Homebrew platform for published triple {triple}")
         with open(os.path.join(directory, name)) as fh:

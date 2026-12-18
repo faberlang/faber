@@ -179,9 +179,11 @@ def fhir_interface_leg(binary: Path, work: Path, env: dict[str, str]) -> tuple[b
     res = run([str(binary), "build", "--target", "fhir", str(root)], env, work)
     expected = root / "target" / "faber-hir"
     label = "faber build --target fhir prints the target/faber-hir bundle directory"
+    printed = res.stdout.strip()
     ok = (
         res.returncode == 0
-        and Path(res.stdout.strip()) == expected
+        and bool(printed)
+        and Path(printed).resolve() == expected.resolve()
         and expected.is_dir()
         and (expected / "faber-hir.toml").is_file()
     )

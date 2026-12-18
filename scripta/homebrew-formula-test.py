@@ -61,6 +61,22 @@ class HomebrewFormulaTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no Homebrew platform"):
                 hf.read_checksums("1.20.0", tmp)
 
+    def test_windows_triples_are_skipped_by_homebrew_formula(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_checksums(tmp, "1.39.0", {
+                "aarch64-apple-darwin": MAC,
+                "x86_64-unknown-linux-gnu": LINUX,
+                "x86_64-pc-windows-msvc": "e" * 64,
+            })
+            found = hf.read_checksums("1.39.0", tmp)
+        self.assertEqual(
+            found,
+            {
+                "aarch64-apple-darwin": MAC,
+                "x86_64-unknown-linux-gnu": LINUX,
+            },
+        )
+
     def test_missing_checksums_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(ValueError, "no faber-v1.20.0"):

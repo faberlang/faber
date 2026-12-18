@@ -301,7 +301,10 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         // the ambient RUSTFLAGS are removed so nothing else crosses it.
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .envs(build_env::nested_runtime_env(&ambient_env()))
+        .envs(build_env::nested_runtime_env_for_target(
+            &ambient_env(),
+            &target,
+        ))
         .status()
         .unwrap_or_else(|err| panic!("run cargo for the clif runtime archive: {err}"));
     assert!(
@@ -319,11 +322,25 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         "the clif runtime archive is missing at {}",
         archive.display()
     );
+    let embedded_archive = if target.contains("-windows-msvc") {
+        // MSVC `lib.exe` writes full absolute `.o` paths into COFF `//` longnames
+        // and `cl.exe` can record source paths in `.file` symbols. Strip directory
+        // prefixes in-place so the embedded archive passes `scan-release-leakage`.
+        let mut bytes =
+            fs::read(&archive).unwrap_or_else(|err| panic!("read {}: {err}", archive.display()));
+        build_env::sanitize_coff_archive_paths(&mut bytes);
+        let sanitized = out_dir.join("faber_rt_clif.sanitized.lib");
+        fs::write(&sanitized, &bytes)
+            .unwrap_or_else(|err| panic!("write {}: {err}", sanitized.display()));
+        sanitized
+    } else {
+        archive
+    };
     fs::write(
         &generated,
         format!(
             "pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = Some(({target:?}, include_bytes!({:?})));\n",
-            archive.to_str().expect("utf-8 archive path")
+            embedded_archive.to_str().expect("utf-8 archive path")
         ),
     )
     .unwrap_or_else(|err| panic!("write {}: {err}", generated.display()));

@@ -81,20 +81,47 @@ pub(crate) fn outer_remap_pairs(ambient: &AmbientEnv) -> Vec<(String, String)> {
 ///
 /// With no remaps this returns an empty vector, not a request to clear C flags: the command keeps
 /// its inherited C environment. This function does not validate compiler support for these flags.
+#[allow(dead_code)] // Exercised directly by Unix unit tests; build.rs uses `nested_runtime_env_for_target`.
 pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> {
+    nested_runtime_env_for_target(ambient, "")
+}
+
+/// Target-aware variant of [`nested_runtime_env`].
+///
+/// On `*-windows-msvc` targets, MSVC `cl.exe` does not understand GCC/Clang's `-fdebug-prefix-map`
+/// / `-ffile-prefix-map` flags and instead trims source paths with `/d1trimfile:<prefix>`.
+pub(crate) fn nested_runtime_env_for_target(
+    ambient: &AmbientEnv,
+    target: &str,
+) -> Vec<(String, String)> {
     let remaps = outer_remap_pairs(ambient);
     if remaps.is_empty() {
         return Vec::new();
     }
+    let is_msvc = target.contains("-windows-msvc");
     let mut encoded_flags = Vec::new();
     let mut maps = String::new();
     for (old, new) in &remaps {
         encoded_flags.push(format!("--remap-path-prefix={old}={new}"));
-        if !maps.is_empty() {
-            maps.push(' ');
+        if is_msvc {
+            // Only forward Windows-native prefixes (not MSYS `/d/...` or `\\?\...` forms) to `cl.exe`.
+            if !old.starts_with(r"\\?\") && (old.contains(':') || old.contains('\\')) {
+                if !maps.is_empty() {
+                    maps.push(' ');
+                }
+                if old.contains(' ') {
+                    write!(&mut maps, "\"/d1trimfile:{old}\"").ok();
+                } else {
+                    write!(&mut maps, "/d1trimfile:{old}").ok();
+                }
+            }
+        } else {
+            if !maps.is_empty() {
+                maps.push(' ');
+            }
+            write!(&mut maps, "-fdebug-prefix-map={old}={new}").ok();
+            write!(&mut maps, " -ffile-prefix-map={old}={new}").ok();
         }
-        write!(&mut maps, "-fdebug-prefix-map={old}={new}").ok();
-        write!(&mut maps, " -ffile-prefix-map={old}={new}").ok();
     }
     let with_inherited = |inherited: Option<&String>| {
         let mut flags = inherited
@@ -122,6 +149,161 @@ pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> 
             with_inherited(ambient.target_cflags.as_ref()),
         ),
     ]
+}
+
+/// Strip host directory prefixes in-place from a Windows COFF static library (`.lib`).
+///
+/// MSVC `lib.exe` (invoked by `cc` for native C dependencies like `libsqlite3-sys` and `ring`)
+/// records full absolute `.o` paths in the COFF archive `//` longnames table, and `cl.exe` can
+/// emit full source paths in COFF `IMAGE_SYM_CLASS_FILE` (`.file`) auxiliary symbol records.
+/// Because `faber_rt_clif.lib` is embedded raw inside `faber.exe`, those paths would otherwise
+/// trip `scan-release-leakage`.
+///
+/// Every replacement happens strictly in-place with NUL padding, preserving the exact archive
+/// size, member offsets, `/<offset>` longname indices, COFF linker symbol tables, and object
+/// symbol indices. Returns the number of paths sanitized.
+#[allow(dead_code)] // Used by `build.rs` on Windows MSVC targets and tested on all hosts.
+pub(crate) fn sanitize_coff_archive_paths(bytes: &mut [u8]) -> usize {
+    const MAGIC: &[u8; 8] = b"!<arch>\n";
+    if bytes.len() < MAGIC.len() || &bytes[..MAGIC.len()] != MAGIC {
+        return 0;
+    }
+    let mut sanitized = 0;
+    let mut offset = MAGIC.len();
+    while offset + 60 <= bytes.len() {
+        let header = &bytes[offset..offset + 60];
+        if &header[58..60] != b"`\n" {
+            break;
+        }
+        let name = &header[0..16];
+        let Ok(size_str) = std::str::from_utf8(&header[48..58]) else {
+            break;
+        };
+        let Ok(size) = size_str.trim().parse::<usize>() else {
+            break;
+        };
+        let body_start = offset + 60;
+        let Some(body_end) = body_start.checked_add(size) else {
+            break;
+        };
+        if body_end > bytes.len() {
+            break;
+        }
+        let is_longnames = name == b"//              ";
+        let is_linker_member = name == b"/               "
+            || name == b"/SYM64/         "
+            || name.starts_with(b"__.SYMDEF");
+        if is_longnames {
+            sanitized += sanitize_coff_longnames(&mut bytes[body_start..body_end]);
+        } else if !is_linker_member {
+            sanitized += sanitize_coff_object_file_symbols(&mut bytes[body_start..body_end]);
+        }
+        // `ar` members are 2-byte aligned; odd-sized members are followed by a `\n` pad byte.
+        offset = body_end + (size & 1);
+    }
+    sanitized
+}
+
+/// Sanitize NUL-terminated path strings inside a COFF `//` longnames table in-place.
+fn sanitize_coff_longnames(table: &mut [u8]) -> usize {
+    // Windows COFF `//` entries are NUL-terminated. Leave GNU `/\n` tables untouched.
+    if !table.contains(&0) {
+        return 0;
+    }
+    let mut count = 0;
+    let mut start = 0;
+    while start < table.len() {
+        let end = table[start..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(table.len(), |rel| start + rel);
+        if end > start && strip_dir_prefix_in_place(&mut table[start..end]) {
+            count += 1;
+        }
+        start = end + 1;
+    }
+    count
+}
+
+/// Sanitize `IMAGE_SYM_CLASS_FILE` (`.file`, class `103`) auxiliary symbol records inside a COFF
+/// `.obj` (both standard COFF and BigObj formats) in-place.
+fn sanitize_coff_object_file_symbols(obj: &mut [u8]) -> usize {
+    const IMAGE_SYM_CLASS_FILE: u8 = 103;
+    const BIGOBJ_MAGIC: [u8; 16] = [
+        0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc,
+        0xb8,
+    ];
+    if obj.len() < 20 {
+        return 0;
+    }
+    let sig1 = u16::from_le_bytes([obj[0], obj[1]]);
+    let sig2 = u16::from_le_bytes([obj[2], obj[3]]);
+    let (sym_offset, num_syms, sym_size, class_offset, aux_offset) = if sig1 == 0 && sig2 == 0xFFFF
+    {
+        // AnonObjectHeaderBigobj (56-byte header, 20-byte symbols).
+        if obj.len() < 56 {
+            return 0;
+        }
+        let version = u16::from_le_bytes([obj[4], obj[5]]);
+        if version < 2 || obj[12..28] != BIGOBJ_MAGIC {
+            return 0;
+        }
+        let ptr = u32::from_le_bytes([obj[44], obj[45], obj[46], obj[47]]) as usize;
+        let count = u32::from_le_bytes([obj[48], obj[49], obj[50], obj[51]]) as usize;
+        (ptr, count, 20usize, 18usize, 19usize)
+    } else {
+        // Standard COFF FileHeader (20-byte header, 18-byte symbols).
+        let ptr = u32::from_le_bytes([obj[8], obj[9], obj[10], obj[11]]) as usize;
+        let count = u32::from_le_bytes([obj[12], obj[13], obj[14], obj[15]]) as usize;
+        (ptr, count, 18usize, 16usize, 17usize)
+    };
+    if sym_offset == 0 || num_syms == 0 {
+        return 0;
+    }
+    let Some(table_bytes) = num_syms.checked_mul(sym_size) else {
+        return 0;
+    };
+    let Some(table_end) = sym_offset.checked_add(table_bytes) else {
+        return 0;
+    };
+    if table_end > obj.len() {
+        return 0;
+    }
+
+    let mut sanitized = 0;
+    let mut index = 0;
+    while index < num_syms {
+        let entry_start = sym_offset + index * sym_size;
+        let storage_class = obj[entry_start + class_offset];
+        let num_aux = obj[entry_start + aux_offset] as usize;
+        if storage_class == IMAGE_SYM_CLASS_FILE && num_aux > 0 && index + 1 + num_aux <= num_syms {
+            let aux_start = entry_start + sym_size;
+            let aux_end = aux_start + num_aux * sym_size;
+            let aux = &mut obj[aux_start..aux_end];
+            let str_end = aux.iter().position(|&b| b == 0).unwrap_or(aux.len());
+            if strip_dir_prefix_in_place(&mut aux[..str_end]) {
+                sanitized += 1;
+            }
+        }
+        index += 1 + num_aux;
+    }
+    sanitized
+}
+
+/// Replace `path` bytes in-place with just its basename, NUL-padding the remainder.
+/// Returns `true` if a directory separator was present and stripped.
+fn strip_dir_prefix_in_place(slot: &mut [u8]) -> bool {
+    let Some(last_sep) = slot.iter().rposition(|&b| b == b'\\' || b == b'/') else {
+        return false;
+    };
+    let base_start = last_sep + 1;
+    let base_len = slot.len() - base_start;
+    if base_len == 0 {
+        return false;
+    }
+    slot.copy_within(base_start.., 0);
+    slot[base_len..].fill(0);
+    true
 }
 
 /// Provisional placeholder digest committed on a release branch before the launcher binary is
