@@ -42,9 +42,8 @@ pub(crate) struct RemoveArgs {
 }
 
 fn home() -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or("HOME is not set")?;
+    let home =
+        faber_cli::library::user_home_dir().ok_or("HOME (or USERPROFILE on Windows) is not set")?;
     if !home.is_absolute() {
         return Err("HOME must be an absolute path".into());
     }

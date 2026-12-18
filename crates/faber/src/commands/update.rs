@@ -2805,7 +2805,7 @@ fn resolve_package_home(prefix: Option<&Path>, bin_dir: &Path) -> Result<PathBuf
     if let Some(prefix) = prefix {
         return Ok(faber_cli::package::absolutize_path(prefix));
     }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+    if let Some(home) = faber_cli::library::user_home_dir()
         && home.is_absolute()
     {
         return Ok(home.join(".faber"));

@@ -58,8 +58,8 @@ fn is_executable(path: &Path) -> bool {
 
 fn discover(name: &str) -> Result<PathBuf, String> {
     let mut dirs = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".faber/lifters"));
+    if let Some(home) = crate::library::user_home_dir() {
+        dirs.push(home.join(".faber").join("lifters"));
     }
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
