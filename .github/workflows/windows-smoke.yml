@@ -1,0 +1,110 @@
+# Manual Windows (`x86_64-pc-windows-msvc`) smoke build & verification workflow.
+#
+# Validates compiling `faber.exe` (with embedded `faber_rt_clif.lib`), running
+# Windows host unit tests, natively linking `faber-emit-wasm.exe` via MSVC,
+# running the Wasm emitter verification suite, and syntax-checking `install.ps1`.
+name: Windows Smoke Build
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Build & Verify (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Configure MSVC developer environment (link.exe + Windows SDK LIBs)
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Set up Node.js (for Wasm verification)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python (for Wasm verification)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate install.ps1 PowerShell syntax
+        shell: pwsh
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "install.ps1").Path,
+            [ref]$null,
+            [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          Write-Host "install.ps1 parsed cleanly."
+
+      - name: Build faber.exe (release, prebuilt-clif-runtime)
+        shell: pwsh
+        run: cargo build --locked --release -p faber --bin faber
+
+      - name: Run Windows host unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p handroll
+          cargo test --locked -p faber-leaf
+          cargo test --locked -p faber --lib commands::update::tests
+          cargo test --locked -p faber --lib package::clif_build::tests -- --skip clif_package_runs_library_home_option_chain_method_with_installed_manifest
+
+      - name: Smoke-test faber.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $faber = Join-Path (Get-Location) "target/release/faber.exe"
+          & $faber --version
+          & $faber doctor
+          & $faber check --deny-warnings --library-home lib emitters/wasm
+
+      - name: Build and verify faber-emit-wasm.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $faber = Join-Path (Get-Location) "target/release/faber.exe"
+          $outDir = Join-Path $env:RUNNER_TEMP "wasm-bin"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          & $faber build -t clif --library-home lib -o $outDir emitters/wasm
+          $plugin = Join-Path $outDir "faber-emit-wasm.exe"
+          if (-not (Test-Path $plugin)) {
+            Write-Error "Expected native binary at $plugin"
+            exit 1
+          }
+          $caps = & $plugin capabilities
+          Write-Host "Capabilities: $caps"
+          $env:FABER = $faber
+          $env:FABER_EMIT_WASM_BIN = $plugin
+          python emitters/wasm/tests/verify.py
