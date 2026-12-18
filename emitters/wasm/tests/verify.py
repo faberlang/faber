@@ -8,6 +8,11 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
+
 HERE = pathlib.Path(__file__).resolve().parent
 WASM_DIR = HERE.parent
 RUNTIME_DIR = WASM_DIR / "runtime"
@@ -24,21 +29,32 @@ NODE = os.environ.get("NODE", "node")
 def run_node_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path) -> str:
     script = f"""
 import fs from "node:fs";
-import {{ instantiateFaber }} from {json.dumps(str(host_mjs))};
+import {{ instantiateFaber }} from {json.dumps(host_mjs.as_uri())};
 const bytes = fs.readFileSync({json.dumps(str(wasm_path))});
 const lines = [];
 const {{ exports }} = instantiateFaber(bytes, {{ onDiagnostic: (l) => lines.push(l) }});
 (exports.incipit ?? exports.main)();
 process.stdout.write(lines.join("\\n") + (lines.length ? "\\n" : ""));
 """
-    r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True)
+    r = subprocess.run(
+        [NODE, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     if r.returncode != 0:
         raise RuntimeError(f"node failed ({host_mjs.name} on {wasm_path.name}):\n{r.stderr}")
     return r.stdout
 
 
 def test_capabilities():
-    r = subprocess.run([PLUGIN, "capabilities"], capture_output=True, text=True, check=True)
+    r = subprocess.run(
+        [PLUGIN, "capabilities"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
     cap = json.loads(r.stdout)
     assert cap["target"] == "wasm", cap
     assert cap["output_extension"] == "wasm", cap
@@ -79,7 +95,13 @@ def test_fixtures_parity():
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
-            ref = subprocess.run([FABER, "run", str(fab)], capture_output=True, text=True, check=True)
+            ref = subprocess.run(
+                [FABER, "run", str(fab)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
             expected = ref.stdout
 
             # 2. Emit HIR and compile to .wasm via faber-emit-wasm
@@ -125,7 +147,13 @@ def test_refusal():
 def test_browser_seams_and_fail_closed():
     """GAP-HOST-2: closed seam install, content shapes, missing-provider, faber_external."""
     script = WASM_DIR / "tests" / "seams_host.mjs"
-    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR))
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+    )
     if r.returncode != 0:
         raise RuntimeError(f"seam test failed:\n{r.stderr}\n{r.stdout}")
     print(r.stdout.strip())
@@ -137,7 +165,14 @@ def test_call_answer_routes():
     env = os.environ.copy()
     env["FABER"] = FABER
     env["FABER_EMIT_WASM_BIN"] = PLUGIN
-    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR), env=env)
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
     if r.returncode != 0:
         raise RuntimeError(f"call/answer test failed:\n{r.stderr}\n{r.stdout}")
     print(r.stdout.strip())
@@ -152,7 +187,7 @@ def run_node_linked_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path, answer
     init_line = "const exportedInit = typeof inst.exports.init === 'function' ? String(inst.exports.init()) : null;"
     script = f"""
 import fs from "node:fs";
-import {{ instantiateFaber }} from {json.dumps(str(host_mjs))};
+import {{ instantiateFaber }} from {json.dumps(host_mjs.as_uri())};
 const bytes = fs.readFileSync({json.dumps(str(wasm_path))});
 const lines = [];
 const called = [];
@@ -170,7 +205,12 @@ const inst = instantiateFaber(bytes, {{
 {init_line}
 console.log(JSON.stringify({{ lines, called, ans, exportedInit }}));
 """
-    r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True)
+    r = subprocess.run(
+        [NODE, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     if r.returncode != 0:
         raise RuntimeError(f"node linked wasm failed ({host_mjs.name}):\n{r.stderr}\n{r.stdout}")
     return json.loads(r.stdout)
@@ -188,7 +228,8 @@ def test_package_and_library_linking():
             '[package]\nname = "mylib"\nversion = "0.1.0"\n\n'
             '[library]\nprovider = "mylib"\n\n'
             '[paths]\nsource = "src"\n\n'
-            '[build]\nkind = "lib"\ntargets = ["clif"]\n'
+            '[build]\nkind = "lib"\ntargets = ["clif"]\n',
+            encoding="utf-8",
         )
         (lib_dir / "src" / "dom.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
@@ -202,7 +243,8 @@ def test_package_and_library_linking():
             "@ public\nfn describe(NodeRef r) → string {\n    return format_pair(r.id, r.text)\n}\n\n"
             "@ public\nfn set_text(string id, string text) → void {\n"
             "    let string ? ← call 'runtime:dom_set_text' ([id, text]) ↦ string\n}\n\n"
-            "@ public\nfn unused_async() async → int {\n    return 99\n}\n"
+            "@ public\nfn unused_async() async → int {\n    return 99\n}\n",
+            encoding="utf-8",
         )
 
         # 2. Multi-file consumer package importing sibling modules + external library
@@ -211,13 +253,15 @@ def test_package_and_library_linking():
         (app / "faber.toml").write_text(
             '[package]\nname = "app"\nversion = "0.1.0"\n\n'
             '[routes]\nui = "@demo/ui"\n\n'
-            '[paths]\nsource = "src"\nentry = "main.fab"\n'
+            '[paths]\nsource = "src"\nentry = "main.fab"\n',
+            encoding="utf-8",
         )
         (app / "src" / "shared.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             "@ public\nconst int BASE = 10\n\n"
             "@ public\nclass Box {\n    mut int val\n}\n\n"
-            "@ public\nfn wrap(int x) → Box {\n    return Box { val ← x + BASE }\n}\n"
+            "@ public\nfn wrap(int x) → Box {\n    return Box { val ← x + BASE }\n}\n",
+            encoding="utf-8",
         )
         (app / "src" / "helper.fab").write_text(
             '+++ toml\nlocale = "en"\n\n[routes]\nui = "@demo/ui"\n\n+++ faber\n'
@@ -232,7 +276,8 @@ def test_package_and_library_linking():
             "@ public\nfn make_greeting(string name) → dom.NodeRef {\n"
             '    return dom.make_ref("#greet", "hi " + name)\n}\n\n'
             "@ answer 'ui:double'\n"
-            "fn handle_double(int x) → int {\n    return x * 2 + shared.BASE\n}\n"
+            "fn handle_double(int x) → int {\n    return x * 2 + shared.BASE\n}\n",
+            encoding="utf-8",
         )
         (app / "src" / "main.fab").write_text(
             '+++ toml\nlocale = "en"\n\n[routes]\nui = "@demo/ui"\n\n+++ faber\n'
@@ -255,7 +300,8 @@ def test_package_and_library_linking():
             "    let int doubled ← call 'ui:double' (7) ↦ int\n"
             "    let int total ← init() + p.a + p.b + VERSION + doubled\n"
             '    console.write_line("total=§ desc=§ st=§ eq=§"(total, describe(nr), status_txt, st ≡ idle))\n'
-            '    set_text("#out", "§"(total))\n}\n'
+            '    set_text("#out", "§"(total))\n}\n',
+            encoding="utf-8",
         )
 
         # Build a version 1 package transport directory directly using `faber emit --target hir`
@@ -292,12 +338,13 @@ def test_package_and_library_linking():
             json.dumps(
                 {
                     "version": 1,
-                    "manifest": (app / "faber.toml").read_text(),
+                    "manifest": (app / "faber.toml").read_text(encoding="utf-8"),
                     "entry": "src/main.fab",
                     "modules": mod_records,
                     "device": None,
                 }
-            )
+            ),
+            encoding="utf-8",
         )
 
         # Invoke plugin directly on the package transport directory
@@ -346,7 +393,8 @@ def test_package_and_library_linking():
                     ],
                     "device": None,
                 }
-            )
+            ),
+            encoding="utf-8",
         )
         bad_em = subprocess.run([PLUGIN, "emit", str(bad_transport)], capture_output=True)
         assert bad_em.returncode == 65, f"expected exit 65 for traversal package.json, got {bad_em.returncode}"
@@ -367,7 +415,8 @@ def test_multifile_sibling_class_export():
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             "@ public\nclass Item {\n    let string name\n}\n\n"
             "@ public\nfn make_item(string n) → Item {\n"
-            "    return Item { name ← n }\n}\n"
+            "    return Item { name ← n }\n}\n",
+            encoding="utf-8",
         )
         (root / "worker.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
@@ -375,7 +424,8 @@ def test_multifile_sibling_class_export():
             'import from "./schema" let { Item }\n\n'
             "@ public\nfn run() → string {\n"
             '    let Item it ← schema.make_item("alpha")\n'
-            "    return it.name\n}\n"
+            "    return it.name\n}\n",
+            encoding="utf-8",
         )
         (root / "main.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
@@ -384,10 +434,17 @@ def test_multifile_sibling_class_export():
             "main {\n"
             '    let string got ← worker.run()\n'
             '    assert got ≡ "alpha"\n'
-            '    console.write_line("got=§"(got))\n}\n'
+            '    console.write_line("got=§"(got))\n}\n',
+            encoding="utf-8",
         )
         main_fab = root / "main.fab"
-        ref = subprocess.run([FABER, "run", str(main_fab)], capture_output=True, text=True, check=True)
+        ref = subprocess.run(
+            [FABER, "run", str(main_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(main_fab)], capture_output=True)
         if hir.returncode != 0:
             raise RuntimeError(f"multifile HIR emit failed: rc={hir.returncode}\n{hir.stderr.decode()}")
@@ -427,7 +484,8 @@ def test_rss_budget_multifile():
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             "@ public\nclass Item {\n    let int id\n    mut string label\n    let f64 score\n}\n"
             "@ public\nfn make_item(int id, string label, f64 score) → Item {\n"
-            "    return Item { id ← id, label ← label, score ← score }\n}\n"
+            "    return Item { id ← id, label ← label, score ← score }\n}\n",
+            encoding="utf-8",
         )
         num_mods = 6
         fns_per_mod = 30
@@ -452,7 +510,7 @@ def test_rss_budget_multifile():
                 )
                 lines.append("    }")
                 lines.append("    return acc\n}")
-            (root / f"mod{m}.fab").write_text("\n".join(lines) + "\n")
+            (root / f"mod{m}.fab").write_text("\n".join(lines) + "\n", encoding="utf-8")
         main_lines = ["+++ toml", 'locale = "en"', "", "+++ faber", 'import from "norma:console"']
         for m in range(num_mods):
             main_lines.append(f'import from "./mod{m}" let m{m}')
@@ -462,13 +520,14 @@ def test_rss_budget_multifile():
                 main_lines.append(f'    total ← total + m{m}.compute_{m}_{f}({m + f}, "k{m}")')
         main_lines.append('    console.write_line("total=§"(total))\n}')
         main_fab = root / "main.fab"
-        main_fab.write_text("\n".join(main_lines) + "\n")
+        main_fab.write_text("\n".join(main_lines) + "\n", encoding="utf-8")
 
         hir_path = root / "main.hir"
         hir = subprocess.run(
             [FABER, "emit", "--target", "hir", str(main_fab), "-o", str(hir_path)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         if hir.returncode != 0:
             raise RuntimeError(f"RSS fixture HIR emit failed: rc={hir.returncode}\n{hir.stderr}")
@@ -502,8 +561,8 @@ HOST_ONLY_ALLOWLIST = {
 
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
-    builder = (WASM_DIR / "src" / "module_builder.fab").read_text()
-    host = (RUNTIME_DIR / "core.mjs").read_text()
+    builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
+    host = (RUNTIME_DIR / "core.mjs").read_text(encoding="utf-8")
     import re
 
     admitted = sorted(set(re.findall(r'"(__faber_rt_v1_[A-Za-z0-9_]+)"', builder)))

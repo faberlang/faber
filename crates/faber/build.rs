@@ -38,6 +38,25 @@ mod corpus_index;
 mod corpus_policy;
 
 fn main() {
+    // Windows defaults to a 1 MiB main-thread stack (vs 8 MiB on macOS/Linux),
+    // which overflows while precompiling Norma in debug-mode build scripts.
+    const BUILD_STACK_BYTES: usize = 16 * 1024 * 1024;
+    let handle = std::thread::Builder::new()
+        .name("faber-build".to_owned())
+        .stack_size(BUILD_STACK_BYTES)
+        .spawn(run_build)
+        .expect("spawn faber build thread");
+    if let Err(payload) = handle.join() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn run_build() {
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // Match Unix's generous main-thread stack on Windows MSVC so deep
+        // recursive compiler passes in `faber.exe` do not hit the 1 MiB default.
+        println!("cargo:rustc-link-arg-bin=faber=/STACK:16777216");
+    }
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let locale_root = manifest_dir.join("../../locale");

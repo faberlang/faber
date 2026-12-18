@@ -2,7 +2,9 @@
 //! `LoadLibraryW`/`GetProcAddress`/`FreeLibrary` on Windows) for runtime driver discovery
 //! (`libcuda`, `libamdhip64`) without compile-time SDK or third-party loader dependencies.
 
-use std::ffi::{CStr, CString, c_void};
+#[cfg(unix)]
+use std::ffi::CString;
+use std::ffi::{CStr, c_void};
 use std::mem::{align_of, size_of};
 #[cfg(unix)]
 use std::sync::Mutex;
@@ -164,7 +166,7 @@ impl Drop for DynamicLibrary {
         #[cfg(windows)]
         // SAFETY: `self.handle` was returned by `LoadLibraryW` and is freed exactly once on drop.
         unsafe {
-            let _rc = windows_sys::Win32::System::LibraryLoader::FreeLibrary(self.handle);
+            let _rc = windows_sys::Win32::Foundation::FreeLibrary(self.handle);
         }
     }
 }

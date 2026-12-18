@@ -13,7 +13,7 @@ autotests = false
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 # `[dev-dependencies]` below exist solely for compiler-to-device integration tests.
 [dev-dependencies]

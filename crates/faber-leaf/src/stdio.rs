@@ -384,6 +384,8 @@ fn tty_raw(args: &[Arg]) -> Result<Reply, LeafError> {
     if io::stdin().is_terminal() {
         set_tty_raw(on).map_err(|err| LeafError::from_io(ROUTE, "", &err))?;
     }
+    #[cfg(not(unix))]
+    let _unused = on;
     Ok(Reply::Unit)
 }
 

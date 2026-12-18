@@ -21,6 +21,7 @@
 use std::time::Duration;
 
 /// How an isolated evaluation ended.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(super) enum Outcome {
     /// The closure's bytes, written by a child that exited cleanly.
     Bytes(Vec<u8>),

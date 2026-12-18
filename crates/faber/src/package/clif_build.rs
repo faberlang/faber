@@ -133,6 +133,7 @@ fn link_args_for_triple(
             OsString::from("/NOLOGO"),
             OsString::from("/OPT:REF"),
             OsString::from("/SUBSYSTEM:CONSOLE"),
+            OsString::from("/STACK:16777216"),
             out_flag,
             object_path.as_os_str().to_owned(),
             archive_path.as_os_str().to_owned(),

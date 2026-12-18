@@ -875,7 +875,7 @@ fn enable_tcp_keepalive(socket: &TcpStream) -> io::Result<()> {
     let mut bytes_returned: u32 = 0;
     // SAFETY: `raw` is a valid open WinSock handle, `&vals` has `in_len` readable bytes, and
     // `&mut bytes_returned` is a valid writable out-pointer.
-    drop(unsafe {
+    let _rc = unsafe {
         WSAIoctl(
             raw,
             SIO_KEEPALIVE_VALS,
@@ -887,7 +887,7 @@ fn enable_tcp_keepalive(socket: &TcpStream) -> io::Result<()> {
             std::ptr::null_mut(),
             None,
         )
-    });
+    };
     Ok(())
 }
 

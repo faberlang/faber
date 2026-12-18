@@ -289,6 +289,7 @@ fn windows_msvc_filenames_and_link_args_use_coff_conventions() {
     assert!(rendered.contains(&"/NOLOGO".to_owned()));
     assert!(rendered.contains(&"/OPT:REF".to_owned()));
     assert!(rendered.contains(&"/SUBSYSTEM:CONSOLE".to_owned()));
+    assert!(rendered.contains(&"/STACK:16777216".to_owned()));
     assert!(rendered.contains(&"/OUT:out/game.exe".to_owned()));
     assert!(rendered.contains(&"out/game.obj".to_owned()));
     assert!(rendered.contains(&"cache/faber_rt_clif.lib".to_owned()));

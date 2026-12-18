@@ -45,7 +45,17 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn fmodf(x: f32, y: f32) -> f32;
         fn atan2f(y: f32, x: f32) -> f32;
         fn erff(x: f32) -> f32;
+        #[cfg(not(target_env = "msvc"))]
         fn ldexpf(x: f32, exp: std::ffi::c_int) -> f32;
+    }
+    #[cfg(target_env = "msvc")]
+    unsafe extern "C" fn ldexpf(x: f32, exp: std::ffi::c_int) -> f32 {
+        // MSVC UCRT defines `ldexpf` as an inline `<math.h>` wrapper over `ldexp`
+        // rather than exporting a symbol; provide the same bridge for the JIT.
+        // SAFETY: `ldexp` is a pure C math function taking `(f64, c_int)` and returning `f64`.
+        #[allow(clippy::cast_possible_truncation)]
+        let result = unsafe { ldexp(f64::from(x), exp) as f32 };
+        result
     }
     vec![
         ("exp", exp as *const u8),
