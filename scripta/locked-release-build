@@ -45,6 +45,37 @@ to_native_path() {
   fi
 }
 
+to_mixed_path() {
+  local p="$1"
+  if [[ "$IS_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$p"
+  else
+    printf '%s' "$p"
+  fi
+}
+
+append_windows_remaps() {
+  local raw="$1"
+  local dest="$2"
+  local win mixed
+  win="$(to_native_path "$raw")"
+  mixed="$(to_mixed_path "$raw")"
+  if [[ -n "$win" && "$win" != "$raw" ]]; then
+    RELEASE_RUSTFLAGS+=" --remap-path-prefix=${win}=${dest}"
+  fi
+  if [[ -n "$mixed" && "$mixed" != "$raw" && "$mixed" != "$win" ]]; then
+    RELEASE_RUSTFLAGS+=" --remap-path-prefix=${mixed}=${dest}"
+  fi
+  if [[ -n "$win" ]]; then
+    RELEASE_RUSTFLAGS+=" --remap-path-prefix=\\\\?\\${win}=${dest}"
+    if [[ "$win" == *" "* ]]; then
+      WINDOWS_CFLAGS+=" \"/d1trimfile:${win}\""
+    else
+      WINDOWS_CFLAGS+=" /d1trimfile:${win}"
+    fi
+  fi
+}
+
 readonly RUST_TOOLCHAIN_VERSION="1.99.1"
 RUST_VERSION="$(rustc --version)"
 CARGO_VERSION="$(cargo --version)"
@@ -87,13 +118,11 @@ RELEASE_RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${ROOT}=/faberlang"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_REGISTRY_ROOT}=/cargo/registry"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_GIT_ROOT}=/cargo/git"
+WINDOWS_CFLAGS="${CFLAGS:-}"
 if [[ "$IS_WINDOWS" == true ]]; then
-  WIN_ROOT="$(to_native_path "$ROOT")"
-  WIN_REGISTRY_ROOT="$(to_native_path "$CARGO_REGISTRY_ROOT")"
-  WIN_GIT_ROOT="$(to_native_path "$CARGO_GIT_ROOT")"
-  [[ "$WIN_ROOT" != "$ROOT" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_ROOT}=/faberlang"
-  [[ "$WIN_REGISTRY_ROOT" != "$CARGO_REGISTRY_ROOT" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_REGISTRY_ROOT}=/cargo/registry"
-  [[ "$WIN_GIT_ROOT" != "$CARGO_GIT_ROOT" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_GIT_ROOT}=/cargo/git"
+  append_windows_remaps "$ROOT" "/faberlang"
+  append_windows_remaps "$CARGO_REGISTRY_ROOT" "/cargo/registry"
+  append_windows_remaps "$CARGO_GIT_ROOT" "/cargo/git"
 fi
 # A self-hosted runner keeps its target dir outside the checkout: build-script OUT_DIR paths (the
 # include!/include_bytes! files, the nested clif-runtime build) live there, so it is remapped too,
@@ -107,11 +136,13 @@ if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
     *)
       RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_TARGET_DIR}=/target"
       if [[ "$IS_WINDOWS" == true ]]; then
-        WIN_TARGET_DIR="$(to_native_path "$CARGO_TARGET_DIR")"
-        [[ "$WIN_TARGET_DIR" != "$CARGO_TARGET_DIR" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_TARGET_DIR}=/target"
+        append_windows_remaps "$CARGO_TARGET_DIR" "/target"
       fi
       ;;
   esac
+fi
+if [[ "$IS_WINDOWS" == true && -n "${WINDOWS_CFLAGS// /}" ]]; then
+  export CFLAGS="${WINDOWS_CFLAGS# }"
 fi
 # Cargo prefers CARGO_ENCODED_RUSTFLAGS over RUSTFLAGS, so a caller that exports it would
 # silently drop both -D warnings and the remaps. Remove it, as the nested clif-runtime build

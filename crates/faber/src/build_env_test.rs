@@ -1,5 +1,6 @@
 use crate::build_env::{
-    AmbientEnv, nested_runtime_env, release_manifest_is_pinned_for_version, resolve_display_version,
+    AmbientEnv, nested_runtime_env, nested_runtime_env_for_target,
+    release_manifest_is_pinned_for_version, resolve_display_version, sanitize_coff_archive_paths,
 };
 
 fn ambient(
@@ -212,4 +213,133 @@ pinnedInputs:
         "1.37.0"
     ));
     assert!(!release_manifest_is_pinned_for_version("", "1.37.0"));
+}
+
+#[test]
+fn msvc_nested_runtime_env_uses_d1trimfile_and_skips_posix_and_unc_paths() {
+    let nested = nested_runtime_env_for_target(
+        &ambient(
+            Some(
+                "--remap-path-prefix=/d/a/faber/faber=/faberlang\u{1f}--remap-path-prefix=D:\\a\\faber\\faber=/faberlang\u{1f}--remap-path-prefix=\\\\?\\D:\\a\\faber\\faber=/faberlang\u{1f}--remap-path-prefix=C:\\Users\\runner\\.cargo\\registry=/cargo/registry",
+            ),
+            None,
+            Some("/O2"),
+            None,
+        ),
+        "x86_64-pc-windows-msvc",
+    );
+    let cflags = &nested
+        .iter()
+        .find(|(key, _)| key == "CFLAGS")
+        .expect("CFLAGS")
+        .1;
+    assert!(
+        cflags.starts_with("/O2 "),
+        "inherited CFLAGS kept: {cflags}"
+    );
+    assert!(
+        cflags.contains("/d1trimfile:D:\\a\\faber\\faber"),
+        "native root trimmed: {cflags}"
+    );
+    assert!(
+        cflags.contains("/d1trimfile:C:\\Users\\runner\\.cargo\\registry"),
+        "registry root trimmed: {cflags}"
+    );
+    assert!(
+        !cflags.contains("-fdebug-prefix-map")
+            && !cflags.contains("/d/a/faber")
+            && !cflags.contains("\\\\?\\"),
+        "non-MSVC flags omitted: {cflags}"
+    );
+}
+
+fn push_ar_member(archive: &mut Vec<u8>, name: &str, body: &[u8]) {
+    let mut header = [b' '; 60];
+    header[..name.len()].copy_from_slice(name.as_bytes());
+    let size_text = format!("{}", body.len());
+    header[48..48 + size_text.len()].copy_from_slice(size_text.as_bytes());
+    header[58] = b'`';
+    header[59] = b'\n';
+    archive.extend_from_slice(&header);
+    archive.extend_from_slice(body);
+    if body.len() % 2 == 1 {
+        archive.push(b'\n');
+    }
+}
+
+fn synthetic_coff_obj(file_symbol_path: &str) -> Vec<u8> {
+    let mut obj = vec![0u8; 20];
+    // Machine = AMD64 (0x8664)
+    obj[0..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    let path_bytes = file_symbol_path.as_bytes();
+    let aux_slots = path_bytes.len().div_ceil(18).max(1);
+    let num_syms = 1 + aux_slots;
+    // PointerToSymbolTable = 20, NumberOfSymbols = num_syms
+    obj[8..12].copy_from_slice(&20u32.to_le_bytes());
+    obj[12..16].copy_from_slice(&(num_syms as u32).to_le_bytes());
+
+    let mut file_sym = [0u8; 18];
+    file_sym[..5].copy_from_slice(b".file");
+    file_sym[16] = 103; // IMAGE_SYM_CLASS_FILE
+    file_sym[17] = aux_slots as u8;
+    obj.extend_from_slice(&file_sym);
+
+    let mut aux = vec![0u8; aux_slots * 18];
+    aux[..path_bytes.len()].copy_from_slice(path_bytes);
+    obj.extend_from_slice(&aux);
+    obj
+}
+
+#[test]
+fn sanitize_coff_archive_strips_longname_and_file_symbol_directories_in_place() {
+    let mut archive = b"!<arch>\n".to_vec();
+    // First linker member `/` must remain untouched.
+    let linker_body = b"\x00\x00\x00\x01\x00\x00\x01\x00sym\0";
+    push_ar_member(&mut archive, "/", linker_body);
+
+    // COFF `//` longnames table with Windows backslash, forward-slash, and bare entries.
+    let entry1 = b"D:\\a\\faber\\faber\\target\\x86_64-pc-windows-msvc\\release\\sqlite3.o\0";
+    let entry2 = b"C:/cargo/registry/src/ring/curve25519.o\0";
+    let entry3 = b"already_bare.o\0";
+    let mut longnames = Vec::new();
+    let offset1 = longnames.len();
+    longnames.extend_from_slice(entry1);
+    let offset2 = longnames.len();
+    longnames.extend_from_slice(entry2);
+    let offset3 = longnames.len();
+    longnames.extend_from_slice(entry3);
+    push_ar_member(&mut archive, "//", &longnames);
+
+    // COFF `.obj` member carrying a `.file` symbol with a full registry path.
+    let obj = synthetic_coff_obj("C:\\cargo\\registry\\src\\ring-0.17.14\\crypto\\curve25519.c");
+    push_ar_member(&mut archive, &format!("/{offset1}"), &obj);
+
+    let original_len = archive.len();
+    let sanitized = sanitize_coff_archive_paths(&mut archive);
+    assert_eq!(sanitized, 3, "expected 2 longnames + 1 COFF .file symbol");
+    assert_eq!(archive.len(), original_len, "archive size must not change");
+
+    let text = String::from_utf8_lossy(&archive);
+    assert!(!text.contains("D:\\a\\faber"), "repo path leaked");
+    assert!(!text.contains("registry"), "registry path leaked");
+    assert!(text.contains("sqlite3.o\0"), "sqlite3 basename preserved");
+    assert!(
+        text.contains("curve25519.o\0"),
+        "curve25519.o basename preserved"
+    );
+    assert!(
+        text.contains("curve25519.c\0"),
+        "curve25519.c .file symbol preserved"
+    );
+
+    // Verify `/<offset>` boundaries inside `//` still start at the exact original offsets.
+    let longnames_header_pos = archive
+        .windows(16)
+        .position(|w| w == b"//              ")
+        .expect("longnames header");
+    let longnames_body =
+        &archive[longnames_header_pos + 60..longnames_header_pos + 60 + longnames.len()];
+    assert!(longnames_body[offset1..].starts_with(b"sqlite3.o\0"));
+    assert!(longnames_body[offset2..].starts_with(b"curve25519.o\0"));
+    assert!(longnames_body[offset3..].starts_with(b"already_bare.o\0"));
 }
