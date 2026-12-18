@@ -39,6 +39,38 @@ use serde::{Deserialize, Serialize};
 use super::github_install::GithubSpec;
 use super::local_install::BUILTIN_TARGETS;
 
+/// Executable suffix on the current platform (`".exe"` on Windows, `""` on Unix).
+const EXE_SUFFIX: &str = std::env::consts::EXE_SUFFIX;
+
+fn strip_exe_suffix(name: &str) -> &str {
+    if !EXE_SUFFIX.is_empty() && name.len() >= EXE_SUFFIX.len() {
+        let split = name.len() - EXE_SUFFIX.len();
+        if let Some(tail) = name.get(split..)
+            && tail.eq_ignore_ascii_case(EXE_SUFFIX)
+            && let Some(stem) = name.get(..split)
+        {
+            return stem;
+        }
+    }
+    name
+}
+
+fn emitter_active_name(target: &str) -> String {
+    format!("faber-emit-{target}{EXE_SUFFIX}")
+}
+
+fn emitter_versioned_name(target: &str, version: &str) -> String {
+    format!("faber-emit-{target}-{version}{EXE_SUFFIX}")
+}
+
+fn device_active_name(target: &str) -> String {
+    format!("faber-device-{target}{EXE_SUFFIX}")
+}
+
+fn device_versioned_name(target: &str, version: &str) -> String {
+    format!("faber-device-{target}-{version}{EXE_SUFFIX}")
+}
+
 /// Supported catalog and identity schema version.
 pub const SCHEMA_VERSION: u32 = 1;
 /// Supported external emitter plugin protocol version.
@@ -579,11 +611,11 @@ impl ReleaseReceipt {
             PackageRole::Emitter => self
                 .target
                 .as_deref()
-                .map(|target| home.join("emitters").join(format!("faber-emit-{target}"))),
+                .map(|target| home.join("emitters").join(emitter_active_name(target))),
             PackageRole::Device => self
                 .target
                 .as_deref()
-                .map(|target| home.join("devices").join(format!("faber-device-{target}"))),
+                .map(|target| home.join("devices").join(device_active_name(target))),
             PackageRole::Library => Some(
                 home.join("libraries")
                     .join(format!("@{}", self.owner))
@@ -598,11 +630,11 @@ impl ReleaseReceipt {
         match self.role {
             PackageRole::Emitter => self.target.as_deref().map(|target| {
                 home.join("emitters")
-                    .join(format!("faber-emit-{target}-{version}"))
+                    .join(emitter_versioned_name(target, version))
             }),
             PackageRole::Device => self.target.as_deref().map(|target| {
                 home.join("devices")
-                    .join(format!("faber-device-{target}-{version}"))
+                    .join(device_versioned_name(target, version))
             }),
             PackageRole::Library => Some(
                 home.join("libraries")
@@ -619,11 +651,11 @@ impl ReleaseReceipt {
             PackageRole::Emitter => self
                 .target
                 .as_deref()
-                .map(|target| format!("faber-emit-{target}-{version}")),
+                .map(|target| emitter_versioned_name(target, version)),
             PackageRole::Device => self
                 .target
                 .as_deref()
-                .map(|target| format!("faber-device-{target}-{version}")),
+                .map(|target| device_versioned_name(target, version)),
             PackageRole::Library => Some(format!("{}-{version}", self.name)),
         }
     }
@@ -1767,6 +1799,10 @@ pub fn extract_archive_binary(
         PathBuf::from("bin").join(format!("{component}{}", std::env::consts::EXE_SUFFIX));
     let expected_unsuffixed = PathBuf::from("bin").join(component);
 
+    if archive.starts_with(b"PK\x03\x04") {
+        return extract_zip_binary(archive, component, &expected, &expected_unsuffixed, dest);
+    }
+
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut tar = tar::Archive::new(decoder);
     let entries = tar
@@ -1826,9 +1862,78 @@ pub fn extract_archive_binary(
     found_digest.ok_or_else(|| format!("release archive does not contain `bin/{component}`"))
 }
 
-/// Safely unpack a verified library `.tar.gz` archive into `dest`, rejecting path traversal,
+/// Extract `bin/<component>` (or `bin/<component>.exe`) from a ZIP release archive,
+/// streaming bytes into `dest` and returning the lowercase SHA-256 hex digest.
+fn extract_zip_binary(
+    archive: &[u8],
+    component: &str,
+    expected: &Path,
+    expected_unsuffixed: &Path,
+    dest: &Path,
+) -> Result<String, String> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))
+        .map_err(|err| format!("cannot read zip release archive: {err}"))?;
+    let mut found_digest: Option<String> = None;
+
+    for idx in 0..zip.len() {
+        let mut entry = zip
+            .by_index(idx)
+            .map_err(|err| format!("cannot read zip release archive: {err}"))?;
+        let normalized = entry.name().replace('\\', "/");
+        let trimmed = normalized.strip_prefix("./").unwrap_or(&normalized);
+        let path = Path::new(trimmed);
+        if path != expected && path != expected_unsuffixed {
+            continue;
+        }
+        if found_digest.is_some() {
+            return Err(format!(
+                "release archive contains duplicate `bin/{component}` entries"
+            ));
+        }
+        if !entry.is_file() {
+            return Err(format!(
+                "release archive `bin/{component}` is not a regular file"
+            ));
+        }
+        let mut file = fs::File::create(dest)
+            .map_err(|err| format!("cannot create {}: {err}", dest.display()))?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0_u8; 64 * 1024];
+        let mut written = 0_u64;
+        loop {
+            let count = entry
+                .read(&mut buf)
+                .map_err(|err| format!("cannot extract bin/{component}: {err}"))?;
+            if count == 0 {
+                break;
+            }
+            written = written
+                .checked_add(u64::try_from(count).unwrap_or(u64::MAX))
+                .ok_or("extracted binary size overflow")?;
+            if written > MAX_EXTRACTED_BYTES {
+                return Err("extracted binary exceeds size limit".to_owned());
+            }
+            hasher.update(&buf[..count]);
+            file.write_all(&buf[..count])
+                .map_err(|err| format!("cannot write {}: {err}", dest.display()))?;
+        }
+        file.flush()
+            .map_err(|err| format!("cannot flush {}: {err}", dest.display()))?;
+        drop(file);
+        set_executable(dest)?;
+        found_digest = Some(hasher.finalize_hex());
+    }
+
+    found_digest.ok_or_else(|| format!("release archive does not contain `bin/{component}`"))
+}
+
+/// Safely unpack a verified library `.tar.gz` or `.zip` archive into `dest`, rejecting path traversal,
 /// symlinks, hardlinks, special files, and excessive entry counts or sizes.
 fn extract_library_archive(archive: &[u8], dest: &Path) -> Result<PathBuf, String> {
+    if archive.starts_with(b"PK\x03\x04") {
+        extract_library_zip(archive, dest)?;
+        return locate_library_root(dest);
+    }
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut decoded = Vec::new();
     decoder
@@ -1903,6 +2008,70 @@ fn extract_library_archive(archive: &[u8], dest: &Path) -> Result<PathBuf, Strin
         }
     }
 
+    locate_library_root(dest)
+}
+
+/// Unpack a `.zip` library archive into `dest` with the same confinement and budget checks as tar.
+fn extract_library_zip(archive: &[u8], dest: &Path) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))
+        .map_err(|err| format!("invalid zip archive: {err}"))?;
+    if zip.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("library archive has too many entries".to_owned());
+    }
+    let mut total_bytes = 0_u64;
+    for idx in 0..zip.len() {
+        let mut entry = zip
+            .by_index(idx)
+            .map_err(|err| format!("invalid zip archive: {err}"))?;
+        let normalized = entry.name().replace('\\', "/");
+        let raw_path = Path::new(&normalized);
+        let mut relative = PathBuf::new();
+        for component in raw_path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::Normal(name) => relative.push(name),
+                _ => return Err("unsafe path in library archive".to_owned()),
+            }
+        }
+        if relative.components().count() > MAX_ARCHIVE_DEPTH {
+            return Err("library archive nesting exceeds limit".to_owned());
+        }
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let target = dest.join(&relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|err| err.to_string())?;
+        } else if entry.is_file() {
+            let size = entry.size();
+            total_bytes = total_bytes
+                .checked_add(size)
+                .ok_or("library archive size overflow")?;
+            if total_bytes > MAX_EXTRACTED_BYTES {
+                return Err("library archive exceeds size limit".to_owned());
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+            }
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|err| err.to_string())?;
+            let written = std::io::copy(&mut entry.by_ref().take(size + 1), &mut file)
+                .map_err(|err| format!("cannot extract archive file: {err}"))?;
+            if written != size {
+                return Err("truncated file in library archive".to_owned());
+            }
+        } else {
+            return Err("library archive contains a link or special file".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// Locate the extracted library root (`dest` or its single top-level directory containing `faber.toml`).
+fn locate_library_root(dest: &Path) -> Result<PathBuf, String> {
     // Accept either a root-level `faber.toml` or a single top-level directory containing `faber.toml`.
     if dest.join("faber.toml").is_file() {
         return Ok(dest.to_path_buf());
@@ -1940,8 +2109,12 @@ fn set_executable(_path: &Path) -> Result<(), String> {
 
 /// Atomically point `<dir>/<link_name>` at relative target `<target_name>`.
 ///
+/// On Unix this creates and renames a relative symlink. On Windows (where standard accounts
+/// cannot create symlinks without Developer Mode) this stages a copy of the versioned artifact
+/// into `<dir>/<link_name>` and records `<target_name>` in `<dir>/.<link_name>.active`.
+///
 /// # Errors
-/// Returns an error on symlink creation or rename failure, or on non-Unix platforms.
+/// Returns an error on symlink, copy, or rename failure.
 #[cfg(unix)]
 pub fn point_relative_symlink(
     dir: &Path,
@@ -1961,12 +2134,141 @@ pub fn point_relative_symlink(
 }
 
 #[cfg(not(unix))]
+fn active_marker_path(dir: &Path, link_name: &str) -> PathBuf {
+    dir.join(format!(".{link_name}.active"))
+}
+
+#[cfg(not(unix))]
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst)
+        .map_err(|err| format!("cannot create directory {}: {err}", dst.display()))?;
+    for entry in fs::read_dir(src).map_err(|err| format!("cannot read {}: {err}", src.display()))? {
+        let entry = entry.map_err(|err| format!("cannot read {}: {err}", src.display()))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|err| format!("cannot inspect {}: {err}", entry.path().display()))?;
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &target)
+                .map_err(|err| format!("cannot copy {}: {err}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
 pub fn point_relative_symlink(
-    _dir: &Path,
-    _link_name: &str,
-    _target_name: &str,
+    dir: &Path,
+    link_name: &str,
+    target_name: &str,
 ) -> Result<(), String> {
-    Err("versioned package symlinks require a Unix filesystem".to_owned())
+    let source = dir.join(target_name);
+    let active = dir.join(link_name);
+    let temp_dir = tempfile::Builder::new()
+        .prefix(".link-")
+        .tempdir_in(dir)
+        .map_err(|err| format!("cannot stage activation in {}: {err}", dir.display()))?;
+    let staged = temp_dir.path().join("active");
+    let meta = fs::metadata(&source)
+        .map_err(|err| format!("cannot inspect {}: {err}", source.display()))?;
+    if meta.is_dir() {
+        copy_dir_recursive(&source, &staged)?;
+        if active.exists() {
+            if active.is_dir() {
+                fs::remove_dir_all(&active)
+                    .map_err(|err| format!("cannot replace {}: {err}", active.display()))?;
+            } else {
+                fs::remove_file(&active)
+                    .map_err(|err| format!("cannot replace {}: {err}", active.display()))?;
+            }
+        }
+        fs::rename(&staged, &active).map_err(|err| {
+            format!(
+                "cannot activate {} -> {target_name}: {err}",
+                active.display()
+            )
+        })?;
+    } else {
+        fs::copy(&source, &staged)
+            .map_err(|err| format!("cannot stage {}: {err}", source.display()))?;
+        if active.exists() {
+            fs::remove_file(&active)
+                .map_err(|err| format!("cannot replace {}: {err}", active.display()))?;
+        }
+        fs::rename(&staged, &active).map_err(|err| {
+            format!(
+                "cannot activate {} -> {target_name}: {err}",
+                active.display()
+            )
+        })?;
+    }
+    fs::write(
+        active_marker_path(dir, link_name),
+        format!("{target_name}\n"),
+    )
+    .map_err(|err| format!("cannot record active marker for `{link_name}`: {err}"))
+}
+
+/// Read the active versioned target recorded for `active_path`.
+fn read_active_target(active_path: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        fs::read_link(active_path).ok()
+    }
+    #[cfg(not(unix))]
+    {
+        if !active_path.exists() {
+            return None;
+        }
+        let dir = active_path.parent()?;
+        let name = active_path.file_name()?.to_str()?;
+        let marker = fs::read_to_string(active_marker_path(dir, name)).ok()?;
+        let trimmed = marker.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        }
+    }
+}
+
+/// Remove an active slot (symlink on Unix, or activated copy + marker on Windows).
+fn remove_active_slot(active_path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        fs::remove_file(active_path)
+            .map_err(|err| format!("cannot remove {}: {err}", active_path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        match fs::symlink_metadata(active_path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("cannot inspect {}: {err}", active_path.display())),
+            Ok(meta) => {
+                if meta.file_type().is_dir() {
+                    fs::remove_dir_all(active_path)
+                        .map_err(|err| format!("cannot remove {}: {err}", active_path.display()))?;
+                } else {
+                    fs::remove_file(active_path)
+                        .map_err(|err| format!("cannot remove {}: {err}", active_path.display()))?;
+                }
+            }
+        }
+        if let Some(dir) = active_path.parent()
+            && let Some(name) = active_path.file_name().and_then(|s| s.to_str())
+        {
+            match fs::remove_file(active_marker_path(dir, name)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(format!("cannot remove active marker for `{name}`: {err}"));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Stream a file's bytes into a lowercase SHA-256 hex digest.
@@ -2226,7 +2528,7 @@ fn check_activation_destination(
             (
                 PackageRole::Emitter,
                 home.join("emitters"),
-                format!("faber-emit-{target}"),
+                emitter_active_name(target),
                 target.to_owned(),
             )
         }
@@ -2242,7 +2544,7 @@ fn check_activation_destination(
             (
                 PackageRole::Device,
                 home.join("devices"),
-                format!("faber-device-{target}"),
+                device_active_name(target),
                 target.to_owned(),
             )
         }
@@ -2290,14 +2592,28 @@ fn check_activation_destination(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(format!("cannot inspect {}: {err}", active.display())),
         Ok(meta) => {
-            if !meta.file_type().is_symlink() {
-                return Err(format!(
-                    "destination already exists and is not a managed symlink: {}",
-                    active.display()
-                ));
-            }
-            let target = fs::read_link(&active)
-                .map_err(|err| format!("cannot read symlink {}: {err}", active.display()))?;
+            #[cfg(unix)]
+            let target = {
+                if !meta.file_type().is_symlink() {
+                    return Err(format!(
+                        "destination already exists and is not a managed symlink: {}",
+                        active.display()
+                    ));
+                }
+                fs::read_link(&active)
+                    .map_err(|err| format!("cannot read symlink {}: {err}", active.display()))?
+            };
+            #[cfg(not(unix))]
+            let target = {
+                let _meta = meta;
+                let Some(recorded) = read_active_target(&active) else {
+                    return Err(format!(
+                        "destination already exists and is not a managed package installation: {}",
+                        active.display()
+                    ));
+                };
+                recorded
+            };
             let dev_links = home.join("development-links");
             if target.starts_with(&dev_links) {
                 return Err(format!(
@@ -2313,11 +2629,12 @@ fn check_activation_destination(
                     active.display()
                 ));
             }
-            // Managed release symlinks are relative `<link_name>-<semver>`.
-            let expected_prefix = format!("{link_name}-");
+            // Managed release links are relative `<link_stem>-<semver>[.exe]`.
+            let expected_prefix = format!("{}-", strip_exe_suffix(&link_name));
             let is_managed_release_link = target.components().count() == 1
                 && target
                     .to_str()
+                    .map(strip_exe_suffix)
                     .and_then(|s| s.strip_prefix(&expected_prefix))
                     .is_some_and(|ver| Version::parse(ver).is_ok());
             if !is_managed_release_link {
@@ -2369,7 +2686,6 @@ fn validate_library_snapshot(
 }
 
 /// Stage, verify, and atomically activate an emitter binary into `<home>/emitters/`.
-#[cfg(unix)]
 fn stage_and_activate_emitter(
     home: &Path,
     resolved: &ResolvedRelease,
@@ -2388,7 +2704,9 @@ fn stage_and_activate_emitter(
         .prefix(".stage-")
         .tempdir_in(&emitters_dir)
         .map_err(|err| format!("cannot create staging directory: {err}"))?;
-    let staged_bin = staged_dir.path().join(&resolved.component);
+    let staged_bin = staged_dir
+        .path()
+        .join(format!("{}{EXE_SUFFIX}", resolved.component));
     let actual_binary_sha =
         extract_archive_binary(archive_bytes, &resolved.component, &staged_bin)?;
     if actual_binary_sha != expected_binary_sha {
@@ -2399,11 +2717,15 @@ fn stage_and_activate_emitter(
     }
     verify_emitter(&staged_bin, target)
         .map_err(|err| format!("emitter capabilities verification failed: {err}"))?;
-    let versioned_name = format!("faber-emit-{target}-{}", resolved.release.version);
+    let versioned_name = emitter_versioned_name(target, &resolved.release.version);
     let versioned_path = emitters_dir.join(&versioned_name);
+    if versioned_path.exists() {
+        fs::remove_file(&versioned_path)
+            .map_err(|err| format!("cannot replace {}: {err}", versioned_path.display()))?;
+    }
     fs::rename(&staged_bin, &versioned_path)
         .map_err(|err| format!("cannot install {}: {err}", versioned_path.display()))?;
-    let link_name = format!("faber-emit-{target}");
+    let link_name = emitter_active_name(target);
     point_relative_symlink(&emitters_dir, &link_name, &versioned_name)?;
     Ok((
         None,
@@ -2414,7 +2736,6 @@ fn stage_and_activate_emitter(
 }
 
 /// Stage, verify, and atomically activate a device runtime binary into `<home>/devices/`.
-#[cfg(unix)]
 fn stage_and_activate_device(
     home: &Path,
     resolved: &ResolvedRelease,
@@ -2432,7 +2753,9 @@ fn stage_and_activate_device(
         .prefix(".stage-")
         .tempdir_in(&devices_dir)
         .map_err(|err| format!("cannot create staging directory: {err}"))?;
-    let staged_bin = staged_dir.path().join(&resolved.component);
+    let staged_bin = staged_dir
+        .path()
+        .join(format!("{}{EXE_SUFFIX}", resolved.component));
     let actual_binary_sha =
         extract_archive_binary(archive_bytes, &resolved.component, &staged_bin)?;
     if actual_binary_sha != expected_binary_sha {
@@ -2441,11 +2764,15 @@ fn stage_and_activate_device(
             resolved.spec.canonical_name()
         ));
     }
-    let versioned_name = format!("faber-device-{target}-{}", resolved.release.version);
+    let versioned_name = device_versioned_name(target, &resolved.release.version);
     let versioned_path = devices_dir.join(&versioned_name);
+    if versioned_path.exists() {
+        fs::remove_file(&versioned_path)
+            .map_err(|err| format!("cannot replace {}: {err}", versioned_path.display()))?;
+    }
     fs::rename(&staged_bin, &versioned_path)
         .map_err(|err| format!("cannot install {}: {err}", versioned_path.display()))?;
-    let link_name = format!("faber-device-{target}");
+    let link_name = device_active_name(target);
     point_relative_symlink(&devices_dir, &link_name, &versioned_name)?;
     Ok((
         None,
@@ -2456,9 +2783,8 @@ fn stage_and_activate_device(
 }
 
 /// Stage, validate, and atomically activate a library archive into
-/// `<home>/libraries/@<owner>/<package>-<version>/` with active symlink
+/// `<home>/libraries/@<owner>/<package>-<version>/` with active link
 /// `<home>/libraries/@<owner>/<package> -> <package>-<version>`.
-#[cfg(unix)]
 fn stage_and_activate_library(
     home: &Path,
     resolved: &ResolvedRelease,
@@ -2503,7 +2829,6 @@ fn stage_and_activate_library(
 }
 
 /// Download, verify, stage, and activate a resolved release (emitter or library).
-#[cfg(unix)]
 fn install_resolved_locked(
     home: &Path,
     resolved: &ResolvedRelease,
@@ -2638,7 +2963,6 @@ fn install_resolved_locked(
 }
 
 /// Reuse an already-installed versioned artifact on disk when its integrity and capabilities pass.
-#[cfg(unix)]
 fn try_reuse_local_version(
     home: &Path,
     existing: Option<&ReleaseReceipt>,
@@ -2690,7 +3014,7 @@ fn try_reuse_local_version(
                 &receipt.package,
                 force,
             )?;
-            let link_name = format!("faber-emit-{target}");
+            let link_name = emitter_active_name(target);
             point_relative_symlink(&home.join("emitters"), &link_name, &relative_target)?;
         }
         PackageRole::Device => {
@@ -2712,7 +3036,7 @@ fn try_reuse_local_version(
                 &receipt.package,
                 force,
             )?;
-            let link_name = format!("faber-device-{target}");
+            let link_name = device_active_name(target);
             point_relative_symlink(&home.join("devices"), &link_name, &relative_target)?;
         }
         PackageRole::Library => {
@@ -2801,7 +3125,6 @@ fn build_updated_receipt(
 /// # Errors
 /// Returns an error when resolution, compatibility filtering, checksum/identity verification,
 /// capabilities validation, or activation fails.
-#[cfg(unix)]
 pub fn install_scoped(
     home: &Path,
     spec: &ScopedSpec,
@@ -2833,24 +3156,11 @@ pub fn install_scoped(
     }
 }
 
-#[cfg(not(unix))]
-pub fn install_scoped(
-    _home: &Path,
-    _spec: &ScopedSpec,
-    _compat: &FaberCompatibility,
-    _options: &InstallOptions<'_>,
-    _transport: &mut dyn RegistryTransport,
-    _verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> Result<ScopedInstallOutcome, String> {
-    Err("scoped package installation requires a Unix filesystem".to_owned())
-}
-
 /// Update one installed scoped package to the highest release compatible with `compat`.
 ///
 /// # Errors
 /// Returns an error if the package is not installed, no compatible release is found, or
-/// verification/activation fails (preserving the prior active symlink).
-#[cfg(unix)]
+/// verification/activation fails (preserving the prior active link).
 pub fn update_scoped(
     home: &Path,
     package: &str,
@@ -2887,26 +3197,13 @@ pub fn update_scoped(
     }
 }
 
-#[cfg(not(unix))]
-pub fn update_scoped(
-    _home: &Path,
-    _package: &str,
-    _compat: &FaberCompatibility,
-    _options: &InstallOptions<'_>,
-    _transport: &mut dyn RegistryTransport,
-    _verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> Result<InstallSummary, String> {
-    Err("scoped package updates require a Unix filesystem".to_owned())
-}
-
-/// Remove a scoped release package, its managed active symlink (if still owned by this package),
+/// Remove a scoped release package, its managed active link (if still owned by this package),
 /// all its installed versioned binaries/directories, and its receipt.
 ///
 /// Never removes `~/.faber/development-links/` or an unmanaged file at the active path.
 ///
 /// # Errors
 /// Returns an error if the receipt is missing or a filesystem removal fails.
-#[cfg(unix)]
 pub fn remove_scoped(home: &Path, package: &str) -> Result<(), String> {
     if !home.is_absolute() {
         return Err("library home must be absolute".to_owned());
@@ -2920,9 +3217,9 @@ pub fn remove_scoped(home: &Path, package: &str) -> Result<(), String> {
         )
     })?;
 
-    // Unlink active symlink only when it still points to one of this package's versioned targets.
+    // Unlink active slot only when it still points to one of this package's versioned targets.
     if let Some(active) = receipt.active_path(home)
-        && let Ok(link_target) = fs::read_link(&active)
+        && let Some(link_target) = read_active_target(&active)
     {
         let owned_by_receipt = receipt.installed_versions.iter().any(|item| {
             receipt
@@ -2932,8 +3229,7 @@ pub fn remove_scoped(home: &Path, package: &str) -> Result<(), String> {
             .relative_target_name(&receipt.active_version)
             .is_some_and(|expected| link_target == Path::new(&expected));
         if owned_by_receipt {
-            fs::remove_file(&active)
-                .map_err(|err| format!("cannot remove {}: {err}", active.display()))?;
+            remove_active_slot(&active)?;
         }
     }
 
@@ -2982,11 +3278,6 @@ pub fn remove_scoped(home: &Path, package: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-pub fn remove_scoped(_home: &Path, _package: &str) -> Result<(), String> {
-    Err("scoped package removal requires a Unix filesystem".to_owned())
-}
-
 /// Synchronize all installed scoped packages to a version compatible with `compat`.
 ///
 /// Designed for Phase 3 (`faber update` / version switching):
@@ -2994,15 +3285,14 @@ pub fn remove_scoped(_home: &Path, _package: &str) -> Result<(), String> {
 /// - If the currently active version is already compatible and intact on disk, leaves it untouched
 ///   with zero network calls.
 /// - Otherwise checks locally cached versions in `receipt.installed_versions` on disk first; if a
-///   cached version matches `compat`, atomically flips the relative symlink offline with zero
+///   cached version matches `compat`, atomically flips the relative link offline with zero
 ///   downloads (enabling instant offline downgrades!).
 /// - Otherwise resolves and downloads the highest compatible release from the catalog or repository
-///   releases, verifying digests and capabilities before flipping the symlink.
+///   releases, verifying digests and capabilities before flipping the link.
 /// - Records per-package failures without aborting remaining packages.
 ///
 /// # Errors
 /// Returns an error only if `home` is invalid, the lock cannot be acquired, or receipts cannot be read.
-#[cfg(unix)]
 pub fn sync_installed_packages_for_faber(
     home: &Path,
     compat: &FaberCompatibility,
@@ -3094,19 +3384,7 @@ pub fn sync_installed_packages_for_faber(
     Ok(reports)
 }
 
-#[cfg(not(unix))]
-pub fn sync_installed_packages_for_faber(
-    _home: &Path,
-    _compat: &FaberCompatibility,
-    _options: &InstallOptions<'_>,
-    _transport: &mut dyn RegistryTransport,
-    _verify_emitter: &dyn Fn(&Path, &str) -> Result<(), String>,
-) -> Result<Vec<PackageSyncReport>, String> {
-    Err("scoped package sync requires a Unix filesystem".to_owned())
-}
-
 /// Classify a successful sync activation into `UpToDate`, `SwitchedLocal`, or `Updated`.
-#[cfg(unix)]
 fn classify_sync_summary(previous: &str, summary: &InstallSummary) -> PackageSyncStatus {
     if summary.reused_local {
         if previous == summary.version {
@@ -3128,8 +3406,7 @@ fn classify_sync_summary(previous: &str, summary: &InstallSummary) -> PackageSyn
 }
 
 /// Check whether `receipt.active_version` is already compatible with `compat`, intact on disk,
-/// and pointed to by its managed relative active symlink.
-#[cfg(unix)]
+/// and pointed to by its managed relative active link.
 fn is_active_version_compatible(
     home: &Path,
     receipt: &ReleaseReceipt,
@@ -3167,7 +3444,7 @@ fn is_active_version_compatible(
     let Some(expected_target) = receipt.relative_target_name(&record.version) else {
         return false;
     };
-    if fs::read_link(&active_path).ok().as_deref() != Some(Path::new(&expected_target)) {
+    if read_active_target(&active_path).as_deref() != Some(Path::new(&expected_target)) {
         return false;
     }
     match receipt.role {
@@ -3196,7 +3473,6 @@ fn is_active_version_compatible(
 }
 
 /// Offline fallback during sync: switch to the highest compatible already-installed local version.
-#[cfg(unix)]
 fn try_offline_local_switch(
     home: &Path,
     receipt: &ReleaseReceipt,
@@ -3281,7 +3557,7 @@ fn try_offline_local_switch(
             )?;
             point_relative_symlink(
                 &home.join("emitters"),
-                &format!("faber-emit-{target}"),
+                &emitter_active_name(target),
                 &relative_target,
             )?;
         }
@@ -3295,7 +3571,7 @@ fn try_offline_local_switch(
             )?;
             point_relative_symlink(
                 &home.join("devices"),
-                &format!("faber-device-{target}"),
+                &device_active_name(target),
                 &relative_target,
             )?;
         }
