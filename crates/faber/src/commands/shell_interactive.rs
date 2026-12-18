@@ -7,6 +7,8 @@
 //! execution on the Cranelift JIT, and plain-ASCII meta-commands (`:rerun`, `:save`, `:test`,
 //! `:locale`, `:paste`, `:help`, `:quit`).
 
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use faber_cli::package;
 #[cfg(all(feature = "run", feature = "mir-clif"))]
 use faber_cli::package::DeviceChoice;
