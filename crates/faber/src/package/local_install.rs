@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(unix)]
 use super::leaf_screen;
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;

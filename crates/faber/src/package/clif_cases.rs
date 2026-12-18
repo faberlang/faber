@@ -18,10 +18,16 @@
 //! The parent remains single-threaded at every `fork` call: even when running up to `--jobs`
 //! children concurrently, forking and `waitpid` reaping happen on the single parent thread.
 
+#[cfg(unix)]
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
+#[cfg(unix)]
+use std::io::{Read, Seek, SeekFrom};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use proba::{Attempt, AttemptVerdict, CaseExecutor, TestCase};
 use radix_mir::MirFunctionId;
@@ -148,6 +154,7 @@ fn refuse(reason: &str) -> ! {
 
 /// Stack for the thread a case runs on: far above the 2 MiB spawn default, so a deeply recursive
 /// body meets the runtime's own recursion limit before it meets the end of its stack.
+#[cfg(unix)]
 const CASE_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 /// Run `child` on a thread created after the fork and wait for it, never returning.
@@ -157,6 +164,7 @@ const CASE_STACK_BYTES: usize = 64 * 1024 * 1024;
 /// process (the CPU device session waits on its workers, which parks). A thread started after the
 /// fork has a parker of its own. The main thread only joins it, and a join is a plain
 /// `pthread_join` that parks nothing.
+#[cfg(unix)]
 fn run_on_fresh_thread(child: &ChildRun<'_>, function: MirFunctionId) -> ! {
     /// The child closure and function, moved to the new thread.
     struct Handoff<'a>(&'a ChildRun<'a>, MirFunctionId);
@@ -186,6 +194,7 @@ fn run_on_fresh_thread(child: &ChildRun<'_>, function: MirFunctionId) -> ! {
 }
 
 /// Hand the child process to `child`, which never returns.
+#[cfg(unix)]
 #[allow(unreachable_code)] // `Infallible` makes the empty match the whole body
 fn enter_child(child: &ChildRun<'_>, function: MirFunctionId) -> ! {
     match child(function) {}
@@ -195,8 +204,13 @@ fn enter_child(child: &ChildRun<'_>, function: MirFunctionId) -> ! {
 fn exit_child(status: i32) -> ! {
     drop(std::io::stdout().flush());
     drop(std::io::stderr().flush());
+    #[cfg(unix)]
     // SAFETY: `_exit` ends this process immediately; nothing runs afterward.
-    unsafe { libc::_exit(status) }
+    unsafe {
+        libc::_exit(status)
+    }
+    #[cfg(not(unix))]
+    std::process::exit(status)
 }
 
 /// The text of a caught panic payload, when it is a string.
@@ -213,6 +227,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// How a child ended.
+#[cfg(unix)]
 enum Ended {
     /// It exited with this status.
     Exited(i32),
@@ -232,6 +247,7 @@ pub struct ForkAttemptSpec {
 }
 
 /// Active forked child tracked by the single-threaded parent poll loop.
+#[cfg(unix)]
 struct InFlightChild {
     /// Caller's index into the input `specs` slice.
     index: usize,
@@ -248,6 +264,7 @@ struct InFlightChild {
 }
 
 /// Fork one child for `function`, returning the tracked handle on the parent side.
+#[cfg(unix)]
 fn fork_case_child(
     child: &ChildRun<'_>,
     index: usize,
@@ -294,6 +311,7 @@ fn fork_case_child(
 }
 
 /// Convert a child's terminal status and captured output files into a [`proba::Attempt`].
+#[cfg(unix)]
 fn attempt_from_ended(ended: Ended, out: &mut File, err: &mut File) -> Attempt {
     let stdout = read_lines(out);
     let mut stderr = read_lines(err);
@@ -339,6 +357,7 @@ fn attempt_from_ended(ended: Ended, out: &mut File, err: &mut File) -> Attempt {
 }
 
 /// Convert a POSIX `waitpid` status integer into [`Ended`].
+#[cfg(unix)]
 fn ended_from_status(status: i32) -> Ended {
     if libc::WIFSIGNALED(status) {
         Ended::Signaled(libc::WTERMSIG(status))
@@ -348,6 +367,7 @@ fn ended_from_status(status: i32) -> Ended {
 }
 
 /// Kill and reap every remaining in-flight child so no orphan process survives early termination.
+#[cfg(unix)]
 fn kill_and_reap_all(in_flight: &mut Vec<InFlightChild>) {
     for active in in_flight.drain(..) {
         let mut status = 0;
@@ -365,6 +385,7 @@ fn kill_and_reap_all(in_flight: &mut Vec<InFlightChild>) {
 /// without forking. `on_complete(index, result, elapsed_ms)` is invoked on the parent thread as
 /// each attempt finishes; returning `true` stops spawning new children and kills/reaps all
 /// remaining in-flight children (for `--fail-fast`).
+#[cfg(unix)]
 pub fn run_attempts_parallel(
     child: &ChildRun<'_>,
     specs: &[Option<ForkAttemptSpec>],
@@ -466,11 +487,33 @@ pub fn run_attempts_parallel(
     }
 }
 
+/// Non-Unix hosts lack `fork`-based process isolation for JIT test attempts.
+#[cfg(not(unix))]
+pub fn run_attempts_parallel(
+    _child: &ChildRun<'_>,
+    specs: &[Option<ForkAttemptSpec>],
+    _jobs: usize,
+    mut on_complete: impl FnMut(usize, Result<Attempt, String>, u128) -> bool,
+) {
+    for (idx, spec) in specs.iter().enumerate() {
+        let reason = if spec.is_some() {
+            "isolated JIT test execution requires a Unix host (fork is unavailable on this platform)"
+                .to_owned()
+        } else {
+            "proba case has no lowered MIR function".to_owned()
+        };
+        if on_complete(idx, Err(reason), 0) {
+            return;
+        }
+    }
+}
+
 /// Fork a child that runs `function`'s case, wait for it under `timeout`, and read its streams.
 ///
 /// # Errors
 ///
 /// Returns the reason the attempt could not be set up (temporary files or the fork failed).
+#[cfg(unix)]
 fn run_in_child(
     child: &ChildRun<'_>,
     function: MirFunctionId,
@@ -481,7 +524,21 @@ fn run_in_child(
     Ok(attempt_from_ended(ended, &mut active.out, &mut active.err))
 }
 
+/// Non-Unix hosts lack `fork`-based process isolation for JIT test attempts.
+#[cfg(not(unix))]
+fn run_in_child(
+    _child: &ChildRun<'_>,
+    _function: MirFunctionId,
+    _timeout: Option<Duration>,
+) -> Result<Attempt, String> {
+    Err(
+        "isolated JIT test execution requires a Unix host (fork is unavailable on this platform)"
+            .to_owned(),
+    )
+}
+
 /// Wait for `pid`, killing it when `timeout` elapses first.
+#[cfg(unix)]
 fn wait_for(pid: libc::pid_t, timeout: Option<Duration>) -> Ended {
     let deadline = timeout.and_then(|limit| Instant::now().checked_add(limit));
     let mut status = 0;
@@ -514,6 +571,7 @@ fn wait_for(pid: libc::pid_t, timeout: Option<Duration>) -> Ended {
 }
 
 /// Read a captured stream from its start, split into lines; lossy for non-UTF-8 bytes.
+#[cfg(unix)]
 fn read_lines(file: &mut File) -> Vec<String> {
     let mut bytes = Vec::new();
     if file.seek(SeekFrom::Start(0)).is_err() || file.read_to_end(&mut bytes).is_err() {
