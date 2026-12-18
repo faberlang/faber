@@ -24,6 +24,18 @@ if [[ "$TRIPLE" == *-windows-* ]]; then
   IS_WINDOWS=true
 fi
 
+# Git Bash prepends /usr/bin (GNU coreutils link.exe) ahead of MSVC's link.exe on PATH.
+# Re-prepend the MSVC Hostx64 tool directory so rustc and CLIF linking invoke MSVC link.exe.
+if [[ "$IS_WINDOWS" == true && -n "${VCToolsInstallDir:-}" ]]; then
+  MSVC_BIN="${VCToolsInstallDir}bin/Hostx64/x64"
+  if command -v cygpath >/dev/null 2>&1; then
+    MSVC_BIN="$(cygpath -u "$MSVC_BIN")"
+  fi
+  if [[ -d "$MSVC_BIN" ]]; then
+    export PATH="${MSVC_BIN}:${PATH}"
+  fi
+fi
+
 to_native_path() {
   local p="$1"
   if [[ "$IS_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then
