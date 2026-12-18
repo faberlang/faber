@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let float a ← -9.0
+    let float b ← 3.25
+    console.write_line(«abs=§»(a.abs()))
+    console.write_line(«sqrt=§»(9.0.sqrt()))
+    console.write_line(«floor=§»(b.floor()))
+    console.write_line(«ceil=§»(b.ceiling()))
+    console.write_line(«trunc=§»((-3.75).truncate()))
+    console.write_line(«lerp=§»(10.0.lerp(20.0, 0.25)))
+    console.write_line(«hypot=§»(3.0.hypot(4.0)))
+    console.write_line(«power=§»(2.0.power(3.0)))
+    console.write_line(«sin0=§»(0.0.sin()))
+    console.write_line(«cos0=§»(0.0.cos()))
+    console.write_line(«atan2=§»(0.0.atan2(1.0)))
+}

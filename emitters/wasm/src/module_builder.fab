@@ -158,7 +158,10 @@ class WasmModule {
     mut int imp_route_call_bool
     mut int imp_route_call_text
     mut int imp_route_call_list_i64
+    mut int imp_route_call_list_f64
     mut int imp_route_call_list_text
+    mut int imp_f64_math_u1
+    mut int imp_f64_math_b2
     mut int imp_err_enter
     mut int imp_err_leave
     mut int imp_err_throw
@@ -287,7 +290,10 @@ class WasmModule {
         self.imp_route_call_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_bool", [i32, i32, i64], [i32])
         self.imp_route_call_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_text", [i32, i32, i64], [i32])
         self.imp_route_call_list_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_i64", [i32, i32, i64], [i32])
+        self.imp_route_call_list_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_f64", [i32, i32, i64], [i32])
         self.imp_route_call_list_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_text", [i32, i32, i64], [i32])
+        self.imp_f64_math_u1 ← self.add_import("faber_rt_v1", "__faber_rt_v1_f64_math_u1", [f64, i32], [f64])
+        self.imp_f64_math_b2 ← self.add_import("faber_rt_v1", "__faber_rt_v1_f64_math_b2", [f64, f64, i32], [f64])
         self.imp_err_enter ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_enter", [], [])
         self.imp_err_leave ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_leave", [], [])
         self.imp_err_throw ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw", [i64], [])
@@ -619,7 +625,10 @@ fn new_module() → WasmModule {
         imp_route_call_bool ← -1,
         imp_route_call_text ← -1,
         imp_route_call_list_i64 ← -1,
+        imp_route_call_list_f64 ← -1,
         imp_route_call_list_text ← -1,
+        imp_f64_math_u1 ← -1,
+        imp_f64_math_b2 ← -1,
         imp_err_enter ← -1,
         imp_err_leave ← -1,
         imp_err_throw ← -1,
