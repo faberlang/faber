@@ -8,6 +8,11 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
+
 HERE = pathlib.Path(__file__).resolve().parent
 WASM_DIR = HERE.parent
 RUNTIME_DIR = WASM_DIR / "runtime"
@@ -43,7 +48,13 @@ process.stdout.write(lines.join("\\n") + (lines.length ? "\\n" : ""));
 
 
 def test_capabilities():
-    r = subprocess.run([PLUGIN, "capabilities"], capture_output=True, text=True, check=True)
+    r = subprocess.run(
+        [PLUGIN, "capabilities"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
     cap = json.loads(r.stdout)
     assert cap["target"] == "wasm", cap
     assert cap["output_extension"] == "wasm", cap
@@ -217,7 +228,8 @@ def test_package_and_library_linking():
             '[package]\nname = "mylib"\nversion = "0.1.0"\n\n'
             '[library]\nprovider = "mylib"\n\n'
             '[paths]\nsource = "src"\n\n'
-            '[build]\nkind = "lib"\ntargets = ["clif"]\n'
+            '[build]\nkind = "lib"\ntargets = ["clif"]\n',
+            encoding="utf-8",
         )
         (lib_dir / "src" / "dom.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
@@ -231,7 +243,8 @@ def test_package_and_library_linking():
             "@ public\nfn describe(NodeRef r) → string {\n    return format_pair(r.id, r.text)\n}\n\n"
             "@ public\nfn set_text(string id, string text) → void {\n"
             "    let string ? ← call 'runtime:dom_set_text' ([id, text]) ↦ string\n}\n\n"
-            "@ public\nfn unused_async() async → int {\n    return 99\n}\n"
+            "@ public\nfn unused_async() async → int {\n    return 99\n}\n",
+            encoding="utf-8",
         )
 
         # 2. Multi-file consumer package importing sibling modules + external library
@@ -240,13 +253,15 @@ def test_package_and_library_linking():
         (app / "faber.toml").write_text(
             '[package]\nname = "app"\nversion = "0.1.0"\n\n'
             '[routes]\nui = "@demo/ui"\n\n'
-            '[paths]\nsource = "src"\nentry = "main.fab"\n'
+            '[paths]\nsource = "src"\nentry = "main.fab"\n',
+            encoding="utf-8",
         )
         (app / "src" / "shared.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             "@ public\nconst int BASE = 10\n\n"
             "@ public\nclass Box {\n    mut int val\n}\n\n"
-            "@ public\nfn wrap(int x) → Box {\n    return Box { val ← x + BASE }\n}\n"
+            "@ public\nfn wrap(int x) → Box {\n    return Box { val ← x + BASE }\n}\n",
+            encoding="utf-8",
         )
         (app / "src" / "helper.fab").write_text(
             '+++ toml\nlocale = "en"\n\n[routes]\nui = "@demo/ui"\n\n+++ faber\n'
@@ -261,7 +276,8 @@ def test_package_and_library_linking():
             "@ public\nfn make_greeting(string name) → dom.NodeRef {\n"
             '    return dom.make_ref("#greet", "hi " + name)\n}\n\n'
             "@ answer 'ui:double'\n"
-            "fn handle_double(int x) → int {\n    return x * 2 + shared.BASE\n}\n"
+            "fn handle_double(int x) → int {\n    return x * 2 + shared.BASE\n}\n",
+            encoding="utf-8",
         )
         (app / "src" / "main.fab").write_text(
             '+++ toml\nlocale = "en"\n\n[routes]\nui = "@demo/ui"\n\n+++ faber\n'
@@ -284,7 +300,8 @@ def test_package_and_library_linking():
             "    let int doubled ← call 'ui:double' (7) ↦ int\n"
             "    let int total ← init() + p.a + p.b + VERSION + doubled\n"
             '    console.write_line("total=§ desc=§ st=§ eq=§"(total, describe(nr), status_txt, st ≡ idle))\n'
-            '    set_text("#out", "§"(total))\n}\n'
+            '    set_text("#out", "§"(total))\n}\n',
+            encoding="utf-8",
         )
 
         # Build a version 1 package transport directory directly using `faber emit --target hir`
@@ -321,12 +338,13 @@ def test_package_and_library_linking():
             json.dumps(
                 {
                     "version": 1,
-                    "manifest": (app / "faber.toml").read_text(),
+                    "manifest": (app / "faber.toml").read_text(encoding="utf-8"),
                     "entry": "src/main.fab",
                     "modules": mod_records,
                     "device": None,
                 }
-            )
+            ),
+            encoding="utf-8",
         )
 
         # Invoke plugin directly on the package transport directory
@@ -375,7 +393,8 @@ def test_package_and_library_linking():
                     ],
                     "device": None,
                 }
-            )
+            ),
+            encoding="utf-8",
         )
         bad_em = subprocess.run([PLUGIN, "emit", str(bad_transport)], capture_output=True)
         assert bad_em.returncode == 65, f"expected exit 65 for traversal package.json, got {bad_em.returncode}"
@@ -396,7 +415,8 @@ def test_multifile_sibling_class_export():
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             "@ public\nclass Item {\n    let string name\n}\n\n"
             "@ public\nfn make_item(string n) → Item {\n"
-            "    return Item { name ← n }\n}\n"
+            "    return Item { name ← n }\n}\n",
+            encoding="utf-8",
         )
         (root / "worker.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
@@ -404,7 +424,8 @@ def test_multifile_sibling_class_export():
             'import from "./schema" let { Item }\n\n'
             "@ public\nfn run() → string {\n"
             '    let Item it ← schema.make_item("alpha")\n'
-            "    return it.name\n}\n"
+            "    return it.name\n}\n",
+            encoding="utf-8",
         )
         (root / "main.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
@@ -413,10 +434,17 @@ def test_multifile_sibling_class_export():
             "main {\n"
             '    let string got ← worker.run()\n'
             '    assert got ≡ "alpha"\n'
-            '    console.write_line("got=§"(got))\n}\n'
+            '    console.write_line("got=§"(got))\n}\n',
+            encoding="utf-8",
         )
         main_fab = root / "main.fab"
-        ref = subprocess.run([FABER, "run", str(main_fab)], capture_output=True, text=True, check=True)
+        ref = subprocess.run(
+            [FABER, "run", str(main_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(main_fab)], capture_output=True)
         if hir.returncode != 0:
             raise RuntimeError(f"multifile HIR emit failed: rc={hir.returncode}\n{hir.stderr.decode()}")
@@ -456,7 +484,8 @@ def test_rss_budget_multifile():
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
             "@ public\nclass Item {\n    let int id\n    mut string label\n    let f64 score\n}\n"
             "@ public\nfn make_item(int id, string label, f64 score) → Item {\n"
-            "    return Item { id ← id, label ← label, score ← score }\n}\n"
+            "    return Item { id ← id, label ← label, score ← score }\n}\n",
+            encoding="utf-8",
         )
         num_mods = 6
         fns_per_mod = 30
@@ -481,7 +510,7 @@ def test_rss_budget_multifile():
                 )
                 lines.append("    }")
                 lines.append("    return acc\n}")
-            (root / f"mod{m}.fab").write_text("\n".join(lines) + "\n")
+            (root / f"mod{m}.fab").write_text("\n".join(lines) + "\n", encoding="utf-8")
         main_lines = ["+++ toml", 'locale = "en"', "", "+++ faber", 'import from "norma:console"']
         for m in range(num_mods):
             main_lines.append(f'import from "./mod{m}" let m{m}')
@@ -491,13 +520,14 @@ def test_rss_budget_multifile():
                 main_lines.append(f'    total ← total + m{m}.compute_{m}_{f}({m + f}, "k{m}")')
         main_lines.append('    console.write_line("total=§"(total))\n}')
         main_fab = root / "main.fab"
-        main_fab.write_text("\n".join(main_lines) + "\n")
+        main_fab.write_text("\n".join(main_lines) + "\n", encoding="utf-8")
 
         hir_path = root / "main.hir"
         hir = subprocess.run(
             [FABER, "emit", "--target", "hir", str(main_fab), "-o", str(hir_path)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         if hir.returncode != 0:
             raise RuntimeError(f"RSS fixture HIR emit failed: rc={hir.returncode}\n{hir.stderr}")
@@ -531,8 +561,8 @@ HOST_ONLY_ALLOWLIST = {
 
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
-    builder = (WASM_DIR / "src" / "module_builder.fab").read_text()
-    host = (RUNTIME_DIR / "core.mjs").read_text()
+    builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
+    host = (RUNTIME_DIR / "core.mjs").read_text(encoding="utf-8")
     import re
 
     admitted = sorted(set(re.findall(r'"(__faber_rt_v1_[A-Za-z0-9_]+)"', builder)))

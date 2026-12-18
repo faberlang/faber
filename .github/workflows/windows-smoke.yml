@@ -97,6 +97,7 @@ jobs:
           Write-Host "Capabilities: $caps"
           $env:FABER = $faber
           $env:FABER_EMIT_WASM_BIN = $plugin
+          $env:PYTHONUTF8 = "1"
           python emitters/wasm/tests/verify.py
 
       - name: Run Windows host unit tests (release)
@@ -106,7 +107,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --locked --release -p handroll
           cargo test --locked --release -p faber-leaf --lib
-          cargo test --locked --release -p faber --bin faber commands::update::tests::active_version_reads_windows_marker_file
-          cargo test --locked --release -p faber --bin faber commands::update::tests::windows_binary_and_archive_naming
+          cargo test --locked --release -p faber --bin faber commands::update::tests::extract_bin_accepts_windows_exe_in_tar_gz_and_zip
+          cargo test --locked --release -p faber --bin faber commands::update::tests::active_marker_supports_windows_managed_installs_without_symlinks
           cargo test --locked --release -p faber --lib package::release_registry::tests
           cargo test --locked --release -p faber --lib package::clif_build::tests -- --skip clif_package_runs_library_home_option_chain_method_with_installed_manifest
