@@ -2504,14 +2504,36 @@ fn active_marker_supports_windows_managed_installs_without_symlinks() {
     let bin = dir.path().join("bin");
     fs::create_dir_all(&bin).expect("create bin");
     fs::write(bin.join("faber.exe"), b"exe").expect("write faber.exe");
-    fs::write(bin.join(".faber-active"), "faber-1.39.0\n").expect("write active marker");
-    fs::write(bin.join(".faber-edge-active"), "faber-edge-abcdef123456\n")
-        .expect("write edge marker");
+    fs::write(bin.join("faber-1.39.0.exe"), b"exe").expect("write versioned release exe");
+    fs::write(bin.join("faber-edge-abcdef123456.exe"), b"exe")
+        .expect("write versioned rolling exe");
+    fs::write(bin.join(".faber-active"), "faber-1.39.0.exe\n").expect("write active marker");
+    fs::write(
+        bin.join(".faber-edge-active"),
+        "faber-edge-abcdef123456.exe\n",
+    )
+    .expect("write edge marker");
 
-    assert_eq!(active_version(&bin), Some("faber-1.39.0".to_owned()));
+    assert_eq!(active_version(&bin), Some("faber-1.39.0.exe".to_owned()));
     assert_eq!(
         active_rolling_target(&bin, RollingChannel::Edge),
-        Some("faber-edge-abcdef123456".to_owned())
+        Some("faber-edge-abcdef123456.exe".to_owned())
+    );
+    assert_eq!(installed_versions(&bin), vec![Version::new(1, 39, 0)]);
+    assert_eq!(
+        installed_rolling_builds(&bin, RollingChannel::Edge),
+        vec!["abcdef123456".to_owned()]
+    );
+    assert_eq!(
+        InstalledTarget::from_file_name("faber-1.39.0.exe"),
+        Some(InstalledTarget::Release(Version::new(1, 39, 0)))
+    );
+    assert_eq!(
+        InstalledTarget::from_file_name("faber-edge-abcdef123456.exe"),
+        Some(InstalledTarget::RollingBuild(
+            RollingChannel::Edge,
+            "abcdef123456".to_owned()
+        ))
     );
     assert_eq!(
         resolve_bin_dir(None, Some(&bin.join("faber.exe"))).expect("resolve managed windows dir"),

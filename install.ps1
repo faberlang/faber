@@ -21,14 +21,38 @@ $ErrorActionPreference = "Stop"
 $BaseUrl = $BaseUrl.TrimEnd("/")
 
 if (-not $Version) {
-    $latestUrl = ($BaseUrl -replace "/download$", "") + "/latest"
-    $response = Invoke-WebRequest -Uri $latestUrl -MaximumRedirection 5 -UseBasicParsing
-    $finalUri = $response.BaseResponse.ResponseUri.AbsoluteUri
-    if ($finalUri -match "/faber-v([0-9]+\.[0-9]+\.[0-9]+[^/]*)$") {
-        $Version = $Matches[1]
+    # Query the GitHub Releases API and pick the newest stable `faber-vX.Y.Z` release
+    # (mirrors `update.rs::latest_release` and avoids PowerShell 5 vs 7 redirect differences
+    # as well as non-compiler `/releases/latest` tags like `faber-emit-*`).
+    if ($BaseUrl -match "^https?://github\.com/([^/]+/[^/]+)/releases/download$") {
+        $RepoSlug = $Matches[1]
     } else {
-        throw "Cannot determine latest faber version from $latestUrl; pass -Version X.Y.Z"
+        $RepoSlug = "faberlang/releases"
     }
+    $ApiUrl = "https://api.github.com/repos/$RepoSlug/releases?per_page=100"
+    $Headers = @{
+        "Accept"     = "application/vnd.github+json"
+        "User-Agent" = "faber-installer"
+    }
+    if ($env:GITHUB_TOKEN) {
+        $Headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)"
+    } elseif ($env:GH_TOKEN) {
+        $Headers["Authorization"] = "Bearer $($env:GH_TOKEN)"
+    }
+    $Releases = Invoke-RestMethod -Uri $ApiUrl -Headers $Headers
+    $StableVersions = foreach ($Rel in $Releases) {
+        if (-not $Rel.draft -and -not $Rel.prerelease -and $Rel.tag_name -match "^faber-v([0-9]+\.[0-9]+\.[0-9]+)$") {
+            [PSCustomObject]@{
+                Parsed = [version]$Matches[1]
+                Raw    = $Matches[1]
+            }
+        }
+    }
+    $Best = $StableVersions | Sort-Object -Property Parsed -Descending | Select-Object -First 1
+    if (-not $Best) {
+        throw "Cannot find a stable faber-v* release at $ApiUrl; pass -Version X.Y.Z"
+    }
+    $Version = $Best.Raw
 }
 
 $Version = $Version.TrimStart("v")
@@ -96,7 +120,7 @@ try {
         if (Test-Path $OldPath) { Remove-Item -Path $OldPath -Force -ErrorAction SilentlyContinue }
     }
 
-    Set-Content -Path (Join-Path $BinDir ".faber-active") -Value "faber-$Version" -NoNewline
+    Set-Content -Path (Join-Path $BinDir ".faber-active") -Value $VersionedName -NoNewline
 
     $FaberExe = Join-Path $BinDir "faber.exe"
     if (-not $NoDevice) {
