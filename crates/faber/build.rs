@@ -323,9 +323,10 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         archive.display()
     );
     let embedded_archive = if target.contains("-windows-msvc") {
-        // MSVC `lib.exe` writes full absolute `.o` paths into COFF `//` longnames
-        // and `cl.exe` can record source paths in `.file` symbols. Strip directory
-        // prefixes in-place so the embedded archive passes `scan-release-leakage`.
+        // MSVC `lib.exe` writes full absolute `.o` paths into COFF `//` longnames,
+        // and `cl.exe` records `.obj` / source paths in `.debug$S` (`S_OBJNAME`,
+        // `S_ENVBLOCK`, string table) and `.file` symbols even without `/Zi`.
+        // Strip directory prefixes in-place so the embedded archive passes `scan-release-leakage`.
         let mut bytes =
             fs::read(&archive).unwrap_or_else(|err| panic!("read {}: {err}", archive.display()));
         build_env::sanitize_coff_archive_paths(&mut bytes);
