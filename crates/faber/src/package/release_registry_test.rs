@@ -1644,3 +1644,186 @@ fn device_runtime_install_sync_offline_switch_and_remove() {
     assert!(!home.join("devices/faber-device-runtime-1.38.0").exists());
     assert!(!home.join("devices/faber-device-runtime-1.39.0").exists());
 }
+
+fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (path, bytes) in entries {
+            writer.start_file(*path, opts).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn zip_emitter_and_library_extraction_match_tar_safety_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let payload = b"fake-wasm-emitter-binary";
+    let bin_name = format!("bin/faber-emit-wasm{EXE_SUFFIX}");
+    let emitter_zip = build_zip(&[(&bin_name, payload)]);
+    let dest = dir.path().join(format!("faber-emit-wasm{EXE_SUFFIX}"));
+    let sha = extract_archive_binary(&emitter_zip, "faber-emit-wasm", &dest).unwrap();
+    assert_eq!(sha, sha256_hex(payload));
+    assert_eq!(fs::read(&dest).unwrap(), payload);
+
+    let lib_zip = build_zip(&[
+        (
+            "windows-0.1.0/faber.toml",
+            b"[package]\nname = \"windows\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"windows\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n",
+        ),
+        ("windows-0.1.0/src/os.fab", b"+++ toml\nlocale = \"en\"\n+++ faber\n"),
+    ]);
+    let lib_stage = dir.path().join("lib-stage");
+    fs::create_dir_all(&lib_stage).unwrap();
+    let root = extract_library_archive(&lib_zip, &lib_stage).unwrap();
+    assert!(root.join("faber.toml").is_file());
+    assert!(root.join("src/os.fab").is_file());
+
+    let bad_zip = build_zip(&[("../escape.txt", b"nope")]);
+    let bad_stage = dir.path().join("bad-stage");
+    fs::create_dir_all(&bad_stage).unwrap();
+    let err = extract_library_archive(&bad_zip, &bad_stage).unwrap_err();
+    assert!(err.contains("unsafe path"), "unexpected err: {err}");
+}
+
+#[test]
+fn scoped_emitter_install_update_and_remove_work_cross_platform() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("faber-home");
+    let compat = test_compat("1.39.0", 167);
+    let triple = "x86_64-pc-windows-msvc";
+    let options = InstallOptions {
+        force: false,
+        host_triple: Some(triple),
+        base_url: None,
+    };
+    let verify = |_: &Path, _: &str| Ok(());
+    let mut transport = MemoryTransport::new();
+
+    for (ver, body) in [
+        ("1.39.0", b"wasm-v1" as &[u8]),
+        ("1.39.1", b"wasm-v2" as &[u8]),
+    ] {
+        let bin_entry = format!("bin/faber-emit-wasm{EXE_SUFFIX}");
+        let archive = build_zip(&[(&bin_entry, body)]);
+        let archive_sha = sha256_hex(&archive);
+        let binary_sha = sha256_hex(body);
+        let archive_name = format!("faber-emit-wasm-v{ver}-{triple}.zip");
+        let sha_name = format!("{archive_name}.sha256");
+        let id_name = format!("faber-emit-wasm-v{ver}-{triple}.identity.json");
+        let base = "https://github.com/faberlang/releases/releases/download";
+        let tag = format!("faber-emit-wasm-v{ver}");
+        transport.insert_bytes(format!("{base}/{tag}/{archive_name}"), archive);
+        transport.insert_bytes(
+            format!("{base}/{tag}/{sha_name}"),
+            format!("{archive_sha}  {archive_name}\n").into_bytes(),
+        );
+        transport.insert_json(
+            format!("{base}/{tag}/{id_name}"),
+            &serde_json::json!({
+                "schemaVersion": 1,
+                "package": "@faberlang/faber-emit-wasm",
+                "component": "faber-emit-wasm",
+                "version": ver,
+                "role": "emitter",
+                "target": "wasm",
+                "faber": ">=1.38.0, <2.0.0",
+                "protocol_version": 1,
+                "schema_versions": { "hir": 167 },
+                "commit": "deadbeef",
+                "target_triple": triple,
+                "archive": archive_name,
+                "archiveSha256": archive_sha,
+                "binarySha256": binary_sha,
+            }),
+        );
+    }
+
+    let base = "https://github.com/faberlang/releases/releases/download";
+    transport.insert_json(
+        format!("{base}/catalog/faber-emit-wasm.json"),
+        &serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@faberlang/faber-emit-wasm",
+            "component": "faber-emit-wasm",
+            "role": "emitter",
+            "target": "wasm",
+            "releases": [
+                {
+                    "version": "1.39.0",
+                    "tag": "faber-emit-wasm-v1.39.0",
+                    "faber": ">=1.38.0, <2.0.0",
+                    "protocol_version": 1,
+                    "schema_versions": { "hir": 167 },
+                    "assets": {
+                        "x86_64-pc-windows-msvc": {
+                            "archive": "faber-emit-wasm-v1.39.0-x86_64-pc-windows-msvc.zip",
+                            "sha256": "faber-emit-wasm-v1.39.0-x86_64-pc-windows-msvc.zip.sha256",
+                            "identity": "faber-emit-wasm-v1.39.0-x86_64-pc-windows-msvc.identity.json",
+                        }
+                    }
+                },
+                {
+                    "version": "1.39.1",
+                    "tag": "faber-emit-wasm-v1.39.1",
+                    "faber": ">=1.38.0, <2.0.0",
+                    "protocol_version": 1,
+                    "schema_versions": { "hir": 167 },
+                    "assets": {
+                        "x86_64-pc-windows-msvc": {
+                            "archive": "faber-emit-wasm-v1.39.1-x86_64-pc-windows-msvc.zip",
+                            "sha256": "faber-emit-wasm-v1.39.1-x86_64-pc-windows-msvc.zip.sha256",
+                            "identity": "faber-emit-wasm-v1.39.1-x86_64-pc-windows-msvc.identity.json",
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+
+    let pinned = ScopedSpec::parse("@faberlang/faber-emit-wasm@1.39.0").unwrap();
+    let outcome =
+        install_scoped(&home, &pinned, &compat, &options, &mut transport, &verify).unwrap();
+    assert!(matches!(outcome, ScopedInstallOutcome::Installed(ref s) if s.version == "1.39.0"));
+    let active = home.join("emitters").join(emitter_active_name("wasm"));
+    assert_eq!(fs::read(&active).unwrap(), b"wasm-v1");
+    assert_eq!(
+        read_active_target(&active),
+        Some(PathBuf::from(emitter_versioned_name("wasm", "1.39.0")))
+    );
+
+    let updated = update_scoped(
+        &home,
+        "@faberlang/faber-emit-wasm",
+        &compat,
+        &options,
+        &mut transport,
+        &verify,
+    )
+    .unwrap();
+    assert_eq!(updated.version, "1.39.1");
+    assert_eq!(fs::read(&active).unwrap(), b"wasm-v2");
+    assert_eq!(
+        read_active_target(&active),
+        Some(PathBuf::from(emitter_versioned_name("wasm", "1.39.1")))
+    );
+
+    remove_scoped(&home, "@faberlang/faber-emit-wasm").unwrap();
+    assert!(!active.exists());
+    assert!(
+        !home
+            .join("emitters")
+            .join(emitter_versioned_name("wasm", "1.39.0"))
+            .exists()
+    );
+    assert!(
+        !home
+            .join("emitters")
+            .join(emitter_versioned_name("wasm", "1.39.1"))
+            .exists()
+    );
+}

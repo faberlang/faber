@@ -851,6 +851,23 @@ pub(super) fn mutation_lock(home: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+#[cfg(not(unix))]
+pub(super) fn mutation_lock(home: &Path) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.join(".library-lock"))
+        .map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("library lock must be a regular file".into());
+    }
+    file.lock().map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
 /// Links a package activates: the library provider and every executable file, each with
 /// its target relative to the stored snapshot.
 fn links(home: &Path, receipt: &Receipt) -> Vec<(PathBuf, String)> {
