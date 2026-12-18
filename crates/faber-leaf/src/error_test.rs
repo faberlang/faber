@@ -109,12 +109,14 @@ fn fs_routes_keep_the_path_they_were_given() {
         ("solum:funde", vec![text(&path), Arg::Bytes(vec![1])]),
         ("solum:appone", vec![text(&path), text("x")]),
         ("solum:mensura", vec![text(&path)]),
+        #[cfg(unix)]
         ("solum:modus", vec![text(&path)]),
         ("solum:status", vec![text(&path)]),
         ("solum:sequere", vec![text(&path)]),
         ("solum:dele", vec![text(&path)]),
         ("solum:enumera", vec![text(&path)]),
         ("solum:amputa", vec![text(&path)]),
+        #[cfg(unix)]
         ("solum:modum", vec![text(&path), Arg::Int(0o644)]),
         ("solum:tange", vec![text(&path)]),
         ("solum:copy", vec![text(&path), text(&other)]),

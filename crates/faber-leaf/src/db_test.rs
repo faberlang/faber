@@ -66,8 +66,20 @@ fn cell_kind(reply: &Reply) -> &str {
 
 fn cleanup(path: &PathBuf) {
     reset_handles();
-    if let Err(error) = fs::remove_file(path) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    // A cancelled session detaches its owner thread rather than joining it; on Windows,
+    // wait briefly for that detached thread to drop its SQLite file handle before unlinking.
+    for attempt in 0..100 {
+        match fs::remove_file(path) {
+            Ok(()) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) if cfg!(windows) && attempt < 99 => thread::sleep(Duration::from_millis(5)),
+            Err(error) => panic!("cleanup {} failed: {error}", path.display()),
+        }
+    }
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let _ = fs::remove_file(sidecar);
     }
 }
 

@@ -757,13 +757,31 @@ fn rename_path(args: &[Arg]) -> Result<Reply, FsError> {
         .map_err(|err| FsError::from_io(ROUTE, source, &err))
 }
 
+/// Open an existing path with the minimal handle access required by `File::set_modified`.
+/// On Windows, `SetFileInformationByHandle(FileBasicInfo)` requires `FILE_WRITE_ATTRIBUTES`
+/// (which `File::open` omits, and which succeeds even on read-only files unlike `GENERIC_WRITE`).
+fn open_for_touch(path: &str) -> std::io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0000_0100;
+        OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .open(path)
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(path)
+    }
+}
+
 /// Update modification time without truncating an existing path, or create an empty missing file.
 /// The existence probe and later open/create are separate host operations, not an atomic decision.
 fn touch(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:tange";
     let path = expect_str(ROUTE, args, 0, "path")?;
     if Path::new(path).exists() {
-        File::open(path)
+        open_for_touch(path)
             .and_then(|file| file.set_modified(std::time::SystemTime::now()))
             .map(|()| Reply::Unit)
             .map_err(|err| FsError::from_io(ROUTE, path, &err))

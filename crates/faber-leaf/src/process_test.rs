@@ -85,16 +85,21 @@ fn capture_accepts_flattened_argv() {
 
 #[test]
 fn spawn_accepts_flattened_argv() {
-    let reply = serve(
-        "processus:genera",
-        &[
-            Arg::Str("sh".to_owned()),
-            Arg::Str("-c".to_owned()),
-            Arg::Str("exit 0".to_owned()),
-        ],
-    )
-    .expect("route")
-    .expect("spawn");
+    #[cfg(windows)]
+    let argv = [
+        Arg::Str("cmd".to_owned()),
+        Arg::Str("/C".to_owned()),
+        Arg::Str("exit 0".to_owned()),
+    ];
+    #[cfg(not(windows))]
+    let argv = [
+        Arg::Str("sh".to_owned()),
+        Arg::Str("-c".to_owned()),
+        Arg::Str("exit 0".to_owned()),
+    ];
+    let reply = serve("processus:genera", &argv)
+        .expect("route")
+        .expect("spawn");
     match reply {
         Reply::Int(pid) => assert!(pid > 0),
         other => panic!("unexpected {other:?}"),
@@ -200,7 +205,11 @@ fn read_env_empty_is_a_present_empty_record() {
 
 #[test]
 fn spawn_returns_a_positive_pid() {
-    let reply = serve("processus:genera", &[Arg::Strs(vec!["true".to_owned()])])
+    #[cfg(windows)]
+    let argv = vec!["cmd".to_owned(), "/C".to_owned(), "exit 0".to_owned()];
+    #[cfg(not(windows))]
+    let argv = vec!["true".to_owned()];
+    let reply = serve("processus:genera", &[Arg::Strs(argv)])
         .expect("route")
         .expect("spawn");
     match reply {
@@ -249,12 +258,19 @@ fn exspecta_returns_exit_code() {
 
 #[test]
 fn neca_kills_and_exspecta_returns_promptly() {
-    let Reply::Int(pid) = serve(
-        "processus:genera",
-        &[Arg::Strs(vec!["sleep".to_owned(), "30".to_owned()])],
-    )
-    .expect("route")
-    .expect("spawn") else {
+    #[cfg(windows)]
+    let argv = vec![
+        "ping".to_owned(),
+        "-n".to_owned(),
+        "30".to_owned(),
+        "127.0.0.1".to_owned(),
+    ];
+    #[cfg(not(windows))]
+    let argv = vec!["sleep".to_owned(), "30".to_owned()];
+    let Reply::Int(pid) = serve("processus:genera", &[Arg::Strs(argv)])
+        .expect("route")
+        .expect("spawn")
+    else {
         panic!("expected pid");
     };
     assert_eq!(
@@ -268,6 +284,9 @@ fn neca_kills_and_exspecta_returns_promptly() {
         .expect("route")
         .expect("wait")
     {
+        #[cfg(windows)]
+        Reply::Int(code) => assert_ne!(code, 0, "terminated child must report non-zero status"),
+        #[cfg(not(windows))]
         Reply::Int(code) => assert_eq!(code, -1, "signal-killed child has no exit code"),
         other => panic!("unexpected {other:?}"),
     }

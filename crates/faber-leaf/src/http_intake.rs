@@ -126,6 +126,13 @@ pub(super) fn next(id: i64) -> Result<(ServerStream, ParsedMessage, Arc<AtomicUs
         Some(_) => Err(LeafError::invalid_argument(ROUTE, "id is not a listener")),
         None => Err(LeafError::closed(ROUTE, "listener closed")),
     })?;
+    // WHY: On Windows, `TcpListener::try_clone` duplicates the socket via
+    // `WSADuplicateSocketW`/`WSASocketW`, which does not preserve `FIONBIO`
+    // non-blocking mode on the new handle. Re-applying it ensures
+    // `listener.accept()` never blocks while polling idle/active connections.
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| LeafError::from_io(ROUTE, "", &e))?;
     // One accept call drives a listener at a time; no global registry lock spans I/O.
     let mut state = scheduler.lock().unwrap_or_else(|e| e.into_inner());
     loop {
