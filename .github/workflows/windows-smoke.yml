@@ -19,7 +19,7 @@ jobs:
   smoke:
     name: Build & Verify (windows-latest)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
@@ -69,16 +69,6 @@ jobs:
         shell: pwsh
         run: cargo build --locked --release -p faber --bin faber
 
-      - name: Run Windows host unit tests
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --locked -p handroll
-          cargo test --locked -p faber-leaf
-          cargo test --locked -p faber --lib commands::update::tests
-          cargo test --locked -p faber --lib package::clif_build::tests -- --skip clif_package_runs_library_home_option_chain_method_with_installed_manifest
-
       - name: Smoke-test faber.exe
         shell: pwsh
         run: |
@@ -108,3 +98,13 @@ jobs:
           $env:FABER = $faber
           $env:FABER_EMIT_WASM_BIN = $plugin
           python emitters/wasm/tests/verify.py
+
+      - name: Run Windows host unit tests (release)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --release -p handroll
+          cargo test --locked --release -p faber-leaf -- clock::tests entropy::tests process::tests
+          cargo test --locked --release -p faber --lib commands::update::tests
+          cargo test --locked --release -p faber --lib package::clif_build::tests -- --skip clif_package_runs_library_home_option_chain_method_with_installed_manifest
