@@ -286,7 +286,11 @@ class WasmEmitter {
 
         if head ≡ "modular-word" and self.word_width(ty_id) ≻ 0 then return "int"
 
-        if head ≡ "ref" and kn ≽ 3 and self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2))) ≡ "array" then return "array"
+        if head ≡ "ref" and kn ≽ 3 {
+            let string ik ← self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+
+            if ik ≡ "array" or ik ≡ "struct" or ik ≡ "map" or ik ≡ "set" then return ik
+        }
 
         if head ≡ "bounded-ascii" then return "string"
 
@@ -533,8 +537,11 @@ class WasmEmitter {
 
     fn struct_def_of_type(int ty_id) → int {
         let int nid ← self.resolve_type_node(ty_id)
+        let int kn ← hir.kid_count(self.htree, nid)
 
-        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "struct" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+        if kn ≽ 3 and hir.head_sym(self.htree, nid) ≡ "ref" then return self.struct_def_of_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "struct" or kn ≺ 2 then return -1
 
         return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
     }
@@ -870,6 +877,9 @@ class WasmEmitter {
             }
             case "array", "set", "option" {
                 if ks.length() ≽ 2 then self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[1]))
+            }
+            case "ref" {
+                if ks.length() ≽ 3 then self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[2]))
             }
             case "map" {
                 if ks.length() ≽ 3 {
@@ -1331,6 +1341,12 @@ class WasmEmitter {
     }
 
     fn collect_function_item(int def_id, int annots, int payload, bool is_exported) → void {
+        let list<int> fks ← hir.kids_or_empty(self.htree, payload)
+
+        # Skip bodiless external host route contracts (`answer '...' (...) external → ...`):
+        # calls to those routes lower to host `__faber_rt_v1_route_call_*` imports.
+        if fks.length() ≽ 8 and hir.is_nil(self.htree, fks[7]) then return
+
         let int fn_idx ← self.fn_decls.length()
         self.collect_function(def_id, payload, is_exported)
         let string answer_route ← self.extract_ad_route(annots)
@@ -3874,6 +3890,8 @@ class WasmEmitter {
 
             if ek ≡ "int" then return 6
 
+            if ek ≡ "float" then return 9
+
             return 7
         }
 
@@ -4107,6 +4125,9 @@ class WasmEmitter {
 
             if ek ≡ "string" {
                 st.call(self.mod.imp_route_call_list_text)
+            }
+            elif ek ≡ "float" {
+                st.call(self.mod.imp_route_call_list_f64)
             }
             else {
                 st.call(self.mod.imp_route_call_list_i64)
@@ -4418,7 +4439,101 @@ class WasmEmitter {
             return
         }
 
+        if rkind ≡ "float" {
+            self.emit_float_method(mut st, recv, mname, aks, res_ty)
+            return
+        }
+
         self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on §»(mname, rkind))
+    }
+
+    fn emit_float_method(mut FnState st, int recv, string mname, list<int> aks, int res_ty) → void {
+        if self.try_emit_float_unary_hw(mut st, recv, mname, res_ty) then return
+
+        if self.try_emit_float_poly_hw(mut st, recv, mname, aks) then return
+
+        let int u1_op ← float_math_u1_opcode(mname)
+
+        if u1_op ≽ 0 {
+            self.emit_expr(mut st, recv)
+            st.i32_const(u1_op)
+            st.call(self.mod.imp_f64_math_u1)
+            return
+        }
+
+        let int b2_op ← float_math_b2_opcode(mname)
+
+        if b2_op ≽ 0 and aks.length() ≽ 2 {
+            self.emit_expr(mut st, recv)
+            self.emit_arg_value(mut st, aks[1])
+            st.i32_const(b2_op)
+            st.call(self.mod.imp_f64_math_b2)
+            return
+        }
+
+        self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on float»(mname))
+    }
+
+    fn try_emit_float_unary_hw(mut FnState st, int recv, string mname, int res_ty) → bool {
+        if mname ≡ "rsqrt" {
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, 4607182418800017408)
+            self.emit_expr(mut st, recv)
+            st.op(binary.OP_F64_SQRT)
+            st.op(binary.OP_F64_DIV)
+            return true
+        }
+
+        let int hw_op ← float_unary_hw_opcode(mname)
+
+        if hw_op ≺ 0 then return false
+
+        self.emit_expr(mut st, recv)
+        st.op(hw_op)
+
+        if is_float_rounding_op(hw_op) and self.type_kind(res_ty) ≡ "int" {
+            st.op(binary.OP_I64_TRUNC_F64_S)
+        }
+
+        return true
+    }
+
+    fn try_emit_float_poly_hw(mut FnState st, int recv, string mname, list<int> aks) → bool {
+        if (mname ≡ "min" or mname ≡ "minimus") and aks.length() ≽ 2 {
+            self.emit_expr(mut st, recv)
+            self.emit_arg_value(mut st, aks[1])
+            st.op(binary.OP_F64_MIN)
+            return true
+        }
+
+        if (mname ≡ "max" or mname ≡ "maximus") and aks.length() ≽ 2 {
+            self.emit_expr(mut st, recv)
+            self.emit_arg_value(mut st, aks[1])
+            st.op(binary.OP_F64_MAX)
+            return true
+        }
+
+        if mname ≡ "lerp" and aks.length() ≽ 3 {
+            let int a_loc ← st.alloc_local(-1, binary.VAL_F64)
+            self.emit_expr(mut st, recv)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            self.emit_arg_value(mut st, aks[1])
+            st.local_get(a_loc)
+            st.op(binary.OP_F64_SUB)
+            self.emit_arg_value(mut st, aks[2])
+            st.op(binary.OP_F64_MUL)
+            st.op(binary.OP_F64_ADD)
+            return true
+        }
+
+        return false
+    }
+
+    fn emit_arg_value(mut FnState st, int arg_node) → void {
+        if hir.kid_count(self.htree, arg_node) ≽ 5 {
+            self.emit_expr(mut st, hir.kid_at(self.htree, arg_node, 4))
+        }
     }
 
     fn emit_ns_call_node(mut FnState st, int target_uid, string mname, int args_node, int res_ty_id, string member) → void {
@@ -5406,6 +5521,57 @@ fn is_comparison_op(string op) → bool {
 
 fn is_i32_handle_kind(string k) → bool {
     return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf"
+}
+
+fn float_unary_hw_opcode(string name) → int {
+    switch name {
+        case "abs" { return binary.OP_F64_ABS }
+        case "sqrt" { return binary.OP_F64_SQRT }
+        case "floor", "__faber_glyph_round:floor" { return binary.OP_F64_FLOOR }
+        case "ceiling", "ceil", "__faber_glyph_round:ceiling" { return binary.OP_F64_CEIL }
+        case "truncate", "trunc", "__faber_glyph_round:truncate" { return binary.OP_F64_TRUNC }
+        case "round", "__faber_glyph_round:round" { return binary.OP_F64_NEAREST }
+        default { return -1 }
+    }
+}
+
+fn is_float_rounding_op(int op) → bool {
+    return op ≡ binary.OP_F64_FLOOR or op ≡ binary.OP_F64_CEIL or op ≡ binary.OP_F64_TRUNC or op ≡ binary.OP_F64_NEAREST
+}
+
+fn float_math_u1_opcode(string name) → int {
+    switch name {
+        case "sin" { return 0 }
+        case "cos" { return 1 }
+        case "tan" { return 2 }
+        case "asin" { return 3 }
+        case "acos" { return 4 }
+        case "atan" { return 5 }
+        case "exp" { return 6 }
+        case "exp2" { return 7 }
+        case "ln" { return 8 }
+        case "log2" { return 9 }
+        case "log10" { return 10 }
+        case "cbrt" { return 11 }
+        case "sinh" { return 12 }
+        case "cosh" { return 13 }
+        case "tanh" { return 14 }
+        case "asinh" { return 15 }
+        case "acosh" { return 16 }
+        case "atanh" { return 17 }
+        case "expm1" { return 18 }
+        case "log1p" { return 19 }
+        default { return -1 }
+    }
+}
+
+fn float_math_b2_opcode(string name) → int {
+    switch name {
+        case "atan2" { return 0 }
+        case "pow", "power" { return 1 }
+        case "hypot" { return 2 }
+        default { return -1 }
+    }
 }
 
 fn pop_last(list<int> xs) → list<int> {

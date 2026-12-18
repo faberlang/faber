@@ -241,4 +241,53 @@ assert.notEqual(sessA.handles, sessB.handles);
 assert.equal(diagA.length, 0);
 assert.equal(diagB.length, 0);
 
-console.log("[PASS] call/answer routes: in-module direct, host typed openers/results, async callback, fail-closed, instantiateFaberAsync, createSession");
+// 4. Bodiless `answer ... external` host contracts + `list<float>` route openers/results
+const externalContractSource = `+++ toml
+locale = "en"
+
+[routes]
+windows = "@faberlang/windows"
+
++++ faber
+answer 'windows:os/env' (string key) external → string
+answer 'windows:game/submit_frame' (list<float> cmds) external → void
+answer 'windows:game/read_input' () external → list<float>
+
+@ public
+fn step_game(float x, float y) → string {
+    let string tag ← call 'windows:os/env' ("GAME_TAG") ⊥ "none"
+    let list<float> inp ← call 'windows:game/read_input' ⊥ []
+    let float nx ← x + inp[0]
+    let float ny ← y + inp[1]
+    let float dist ← nx.hypot(ny)
+    call 'windows:game/submit_frame' ([nx, ny, dist]) ⊥ pass
+    return «§:§»(tag, dist)
+}
+`;
+
+const extWasm = compileFaberToWasm(externalContractSource);
+let submittedFrame = null;
+let inputPayload = new Float32Array([3, 4]);
+const extInst = instantiateFaber(extWasm, {
+  routes: {
+    "@faberlang/windows:os/env": (key) => (key === "GAME_TAG" ? "arena" : ""),
+    "@faberlang/windows:game/read_input": () => inputPayload,
+    "@faberlang/windows:game/submit_frame": (cmds) => {
+      submittedFrame = cmds;
+    },
+  },
+});
+const extRes = extInst.texts.read(extInst.exports.step_game(0.0, 0.0));
+assert.equal(extRes, "arena:5.0");
+assert.deepEqual(submittedFrame, [3, 4, 5]);
+
+// Also verify Float64Array and plain JS Array payloads for list<float> routes
+inputPayload = new Float64Array([6, 8]);
+assert.equal(extInst.texts.read(extInst.exports.step_game(0.0, 0.0)), "arena:10.0");
+assert.deepEqual(submittedFrame, [6, 8, 10]);
+
+inputPayload = [5.0, 12.0];
+assert.equal(extInst.texts.read(extInst.exports.step_game(0.0, 0.0)), "arena:13.0");
+assert.deepEqual(submittedFrame, [5, 12, 13]);
+
+console.log("[PASS] call/answer routes: in-module direct, host typed openers/results, external contracts, list<float> routes, async callback, fail-closed, instantiateFaberAsync, createSession");

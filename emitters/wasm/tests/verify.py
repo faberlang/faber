@@ -62,6 +62,7 @@ def test_fixtures_parity():
             "strings_and_lists",
             "short_circuit_and_strings",
             "float_lists",
+            "float_math",
             "list_text_slice",
             "maps_sets_text",
             "option_format_assert",
