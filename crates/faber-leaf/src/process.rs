@@ -728,9 +728,7 @@ fn exec(args: &[Arg]) -> Result<Reply, LeafError> {
     if command.is_empty() {
         return Err(LeafError::invalid_argument(ROUTE, "empty command"));
     }
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(command)
+    let output = shell_command(command)
         .output()
         .map_err(|err| LeafError::from_io(ROUTE, command, &err))?;
     if !output.status.success() {
@@ -747,6 +745,23 @@ fn exec(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Str(
         String::from_utf8_lossy(&output.stdout).into_owned(),
     ))
+}
+
+/// Build the platform shell invocation for `processus:exsequi`: `cmd /C` on Windows, `sh -c`
+/// elsewhere.
+fn shell_command(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(command);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(command);
+        cmd
+    }
 }
 
 /// Preserve absent versus present-empty environment values in `{present, value}`.

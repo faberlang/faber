@@ -168,10 +168,63 @@ fn process_cpu_nanos() -> i64 {
     {
         unix_process_cpu_nanos().unwrap_or(0)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows_process_cpu_nanos().unwrap_or(0)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         0
     }
+}
+
+/// Read the Windows process CPU clock (`kernel + user` 100-ns FILETIME ticks); `None` means the
+/// system call failed or overflowed `i64`.
+#[cfg(windows)]
+fn windows_process_cpu_nanos() -> Option<i64> {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct FileTime {
+        low_date_time: u32,
+        high_date_time: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(
+            h_process: *mut std::ffi::c_void,
+            lp_creation_time: *mut FileTime,
+            lp_exit_time: *mut FileTime,
+            lp_kernel_time: *mut FileTime,
+            lp_user_time: *mut FileTime,
+        ) -> i32;
+    }
+    let zero = FileTime {
+        low_date_time: 0,
+        high_date_time: 0,
+    };
+    let mut creation = zero;
+    let mut exit = zero;
+    let mut kernel = zero;
+    let mut user = zero;
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for the current process, and all
+    // four output pointers point to valid local `FileTime` storage.
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &raw mut creation,
+            &raw mut exit,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let to_u64 = |ft: FileTime| (u64::from(ft.high_date_time) << 32) | u64::from(ft.low_date_time);
+    let total_ticks_100ns = to_u64(kernel).saturating_add(to_u64(user));
+    let total_nanos = total_ticks_100ns.saturating_mul(100);
+    Some(i64::try_from(total_nanos).unwrap_or(i64::MAX))
 }
 
 /// Read the Unix process CPU clock; `None` means the system call failed.

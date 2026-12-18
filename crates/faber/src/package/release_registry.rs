@@ -884,6 +884,8 @@ pub fn host_triple() -> Option<&'static str> {
         ("x86_64", "macos") => Some("x86_64-apple-darwin"),
         ("aarch64", "linux") => Some("aarch64-unknown-linux-gnu"),
         ("x86_64", "linux") => Some("x86_64-unknown-linux-gnu"),
+        ("x86_64", "windows") => Some("x86_64-pc-windows-msvc"),
+        ("aarch64", "windows") => Some("aarch64-pc-windows-msvc"),
         _ => None,
     }
 }

@@ -19,14 +19,36 @@
 //! archive files or a child linker.
 
 use radix::module::diagnostics::Diagnostic;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// System C driver used only for linking the object and Rust runtime archive.
+/// System C driver used on Unix hosts for linking the object and Rust runtime archive.
 /// Resolved by process `PATH` at launch; there is no compiler fallback or probe.
-const LINKER: &str = "cc";
+const UNIX_LINKER: &str = "cc";
+
+/// System libraries linked alongside the MSVC runtime archive (`faber_rt_clif.lib`).
+/// Covers Rust std, `faber-leaf` (`rusqlite`, `rustls`, `rustls-native-certs`, TCP/TLS),
+/// and Windows `BCryptGenRandom` / process clocks.
+const WINDOWS_MSVC_LINK_LIBS: &[&str] = &[
+    "msvcrt.lib",
+    "vcruntime.lib",
+    "ucrt.lib",
+    "legacy_stdio_definitions.lib",
+    "kernel32.lib",
+    "advapi32.lib",
+    "bcrypt.lib",
+    "crypt32.lib",
+    "ncrypt.lib",
+    "ntdll.lib",
+    "ole32.lib",
+    "secur32.lib",
+    "shell32.lib",
+    "userenv.lib",
+    "ws2_32.lib",
+];
 
 // The embedded prebuilt archive: `Some((triple, bytes))` only in a build
 // with the `prebuilt-clif-runtime` feature, else `None`. Profile alone does
@@ -38,23 +60,112 @@ fn issue(message: impl Into<String>, issue: &str) -> Diagnostic {
     crate::package_diagnostic_error(message).with_arg("issue", issue)
 }
 
-/// Platform arguments after the object and archive: dead-strip plus the
-/// system libraries used by this native route. macOS links the frameworks
-/// needed by native certificate loading; other hosts use GNU-style section
-/// collection plus math, dl, and pthread.
-/// These flags do not establish support beyond the host-triple allowlist.
-fn platform_link_args() -> &'static [&'static str] {
-    if cfg!(target_os = "macos") {
-        &[
-            "-Wl,-dead_strip",
-            "-framework",
-            "Security",
-            "-framework",
-            "CoreFoundation",
-        ]
+/// Whether `triple` targets Windows MSVC COFF linking (`link.exe` / `lld-link`).
+fn is_windows_msvc(triple: &str) -> bool {
+    triple.contains("-windows-msvc")
+}
+
+/// Choose the cached runtime archive filename for `triple` and content `digest`.
+fn archive_file_name(triple: &str, digest: &str) -> String {
+    if is_windows_msvc(triple) {
+        format!("faber_rt_clif-{triple}-{digest}.lib")
     } else {
-        &["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+        format!("libfaber_rt_clif-{triple}-{digest}.a")
     }
+}
+
+/// Choose the emitted relocatable object filename for `triple` and `stem`.
+fn object_file_name(triple: &str, stem: &str) -> String {
+    if is_windows_msvc(triple) {
+        format!("{stem}.obj")
+    } else {
+        format!("{stem}.o")
+    }
+}
+
+/// Choose the linked executable filename for `triple` and `stem`.
+fn executable_file_name(triple: &str, stem: &str) -> String {
+    if is_windows_msvc(triple)
+        && !stem
+            .get(stem.len().saturating_sub(4)..)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe"))
+    {
+        format!("{stem}.exe")
+    } else {
+        stem.to_owned()
+    }
+}
+
+/// Select the linker executable for `triple`. Honors a nonempty `FABER_CLIF_LINKER`
+/// override; on Windows MSVC prefers `link.exe`, falling back to `lld-link.exe` when
+/// found on `PATH`.
+fn select_linker(triple: &str) -> OsString {
+    if let Some(explicit) = std::env::var_os("FABER_CLIF_LINKER")
+        && !explicit.is_empty()
+    {
+        return explicit;
+    }
+    if is_windows_msvc(triple) {
+        let path_env = std::env::var_os("PATH");
+        for candidate in ["link.exe", "lld-link.exe", "lld-link"] {
+            if let Some(found) =
+                crate::package::build_recipe::find_tool(candidate, path_env.as_deref())
+            {
+                return found.into_os_string();
+            }
+        }
+        return OsString::from("link.exe");
+    }
+    OsString::from(UNIX_LINKER)
+}
+
+/// Build the platform linker argument list for `triple`.
+fn link_args_for_triple(
+    triple: &str,
+    object_path: &Path,
+    archive_path: &Path,
+    executable_path: &Path,
+) -> Vec<OsString> {
+    if is_windows_msvc(triple) {
+        let mut out_flag = OsString::from("/OUT:");
+        out_flag.push(executable_path.as_os_str());
+        let mut args = vec![
+            OsString::from("/NOLOGO"),
+            OsString::from("/OPT:REF"),
+            OsString::from("/SUBSYSTEM:CONSOLE"),
+            out_flag,
+            object_path.as_os_str().to_owned(),
+            archive_path.as_os_str().to_owned(),
+        ];
+        args.extend(WINDOWS_MSVC_LINK_LIBS.iter().map(OsString::from));
+        return args;
+    }
+    let mut args = vec![
+        object_path.as_os_str().to_owned(),
+        archive_path.as_os_str().to_owned(),
+    ];
+    if triple.contains("-apple-darwin") {
+        args.extend(
+            [
+                "-Wl,-dead_strip",
+                "-framework",
+                "Security",
+                "-framework",
+                "CoreFoundation",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        );
+    } else {
+        args.extend(
+            ["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+                .into_iter()
+                .map(OsString::from),
+        );
+    }
+    args.push(OsString::from("-o"));
+    args.push(executable_path.as_os_str().to_owned());
+    args
 }
 
 /// The canonical host triple for the native `clif` route, or a structured
@@ -66,7 +177,7 @@ fn host_clif_target_triple() -> Result<String, Diagnostic> {
     super::host_target_triple(arch, os).ok_or_else(|| {
         issue(
             format!(
-                "clif does not support host {arch}-{os}; supported: aarch64/x86_64 macOS + aarch64/x86_64 Linux (native host builds only, no cross compile)"
+                "clif does not support host {arch}-{os}; supported: aarch64/x86_64 macOS, Linux, and Windows MSVC (native host builds only, no cross compile)"
             ),
             "clif_runtime_archive_unavailable",
         )
@@ -137,7 +248,14 @@ pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<Path
             crate::exit_status::CLASS_CANT_CREATE,
         )
     })?;
-    let executable = out_dir.join(stem);
+    let host_triple = host_clif_target_triple().unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "x86_64-pc-windows-msvc".to_owned()
+        } else {
+            String::new()
+        }
+    });
+    let executable = out_dir.join(executable_file_name(&host_triple, stem));
     if executable.is_dir() {
         return Err(issue(
             format!(
@@ -152,7 +270,7 @@ pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<Path
             crate::exit_status::CLASS_CANT_CREATE,
         ));
     }
-    let object_path = out_dir.join(format!("{stem}.o"));
+    let object_path = out_dir.join(object_file_name(&host_triple, stem));
     fs::write(&object_path, object).map_err(|error| {
         issue(
             format!("failed to write '{}': {error}", object_path.display()),
@@ -164,23 +282,22 @@ pub fn link_executable(object: &[u8], out_dir: &Path, stem: &str) -> Result<Path
         )
     })?;
     let archive = ensure_runtime_archive()?;
-    let output = Command::new(LINKER)
-        .arg(&object_path)
-        .arg(&archive)
-        .args(platform_link_args())
-        .arg("-o")
-        .arg(&executable)
+    let linker = select_linker(&host_triple);
+    let linker_display = linker.to_string_lossy().into_owned();
+    let link_args = link_args_for_triple(&host_triple, &object_path, &archive, &executable);
+    let output = Command::new(&linker)
+        .args(&link_args)
         .output()
         .map_err(|error| {
             issue(
-                format!("cannot run the linker '{LINKER}': {error}"),
+                format!("cannot run the linker '{linker_display}': {error}"),
                 "clif_link_failed",
             )
         })?;
     if !output.status.success() {
         return Err(issue(
             format!(
-                "linking with '{LINKER}' failed: {}",
+                "linking with '{linker_display}' failed: {}",
                 String::from_utf8_lossy(&output.stderr)
             ),
             "clif_link_failed",
@@ -203,7 +320,7 @@ fn stage_runtime_archive(cache: &Path, triple: &str, bytes: &[u8]) -> Result<Pat
     static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
     let digest = handroll::sha256_hex(bytes);
     let dir = cache.join("clif");
-    let archive = dir.join(format!("libfaber_rt_clif-{triple}-{digest}.a"));
+    let archive = dir.join(archive_file_name(triple, &digest));
     if archive.is_file() && fs::read(&archive).is_ok_and(|stored| stored == bytes) {
         return Ok(archive);
     }

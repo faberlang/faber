@@ -1,0 +1,127 @@
+﻿# Faber installer for Windows (PowerShell 5.1+ / PowerShell 7+).
+#
+# Installs one released binary as <prefix>\bin\faber-<version>.exe, copies/links
+# <prefix>\bin\faber.exe and <prefix>\bin\fsh.exe, and records the active build
+# in <prefix>\bin\.faber-active so `faber update` and `faber versions` manage
+# upgrades without requiring Developer Mode or Administrator privileges.
+#
+# Usage:
+#   irm https://raw.githubusercontent.com/faberlang/faber/main/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/faberlang/faber/main/install.ps1))) -Version 1.38.0
+
+param(
+    [string]$Version = $env:FABER_VERSION,
+    [string]$Prefix = $(if ($env:FABER_PREFIX) { $env:FABER_PREFIX } else { Join-Path $HOME ".faber" }),
+    [string]$BaseUrl = $(if ($env:FABER_BASE_URL) { $env:FABER_BASE_URL } else { "https://github.com/faberlang/releases/releases/download" }),
+    [switch]$NoDevice
+)
+
+$ErrorActionPreference = "Stop"
+
+$BaseUrl = $BaseUrl.TrimEnd("/")
+
+if (-not $Version) {
+    $latestUrl = ($BaseUrl -replace "/download$", "") + "/latest"
+    $response = Invoke-WebRequest -Uri $latestUrl -MaximumRedirection 5 -UseBasicParsing
+    $finalUri = $response.BaseResponse.ResponseUri.AbsoluteUri
+    if ($finalUri -match "/faber-v([0-9]+\.[0-9]+\.[0-9]+[^/]*)$") {
+        $Version = $Matches[1]
+    } else {
+        throw "Cannot determine latest faber version from $latestUrl; pass -Version X.Y.Z"
+    }
+}
+
+$Version = $Version.TrimStart("v")
+if ($Version -notmatch "^[0-9]+\.[0-9]+\.[0-9]+") {
+    throw "-Version must look like 1.38.0 (got $Version)"
+}
+
+$arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+switch ($arch) {
+    "x64"   { $Triple = "x86_64-pc-windows-msvc" }
+    "arm64" { $Triple = "aarch64-pc-windows-msvc" }
+    default { throw "No published faber binary for Windows $arch; supported: x64, arm64" }
+}
+
+$Archive = "faber-v$Version-$Triple.tar.gz"
+$Url = "$BaseUrl/faber-v$Version/$Archive"
+$ChecksumUrl = "$Url.sha256"
+
+$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("faber-install-" + [System.Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
+
+try {
+    Write-Host "faber install — $Version ($Triple)"
+    Write-Host "  prefix:   $(Join-Path $Prefix 'bin')"
+    Write-Host "  download: $Url"
+
+    $ArchivePath = Join-Path $TmpDir $Archive
+    $ChecksumPath = Join-Path $TmpDir "$Archive.sha256"
+
+    Invoke-WebRequest -Uri $Url -OutFile $ArchivePath -UseBasicParsing
+    Invoke-WebRequest -Uri $ChecksumUrl -OutFile $ChecksumPath -UseBasicParsing
+
+    $ExpectedHash = ((Get-Content -Path $ChecksumPath -Raw).Trim() -split "\s+")[0].ToLowerInvariant()
+    $ActualHash = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ExpectedHash -ne $ActualHash) {
+        throw "SHA-256 mismatch for $Archive (expected $ExpectedHash, got $ActualHash)"
+    }
+
+    & tar.exe -xzf $ArchivePath -C $TmpDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "tar.exe failed extracting $Archive"
+    }
+
+    $ExtractedExe = Join-Path $TmpDir "bin\faber.exe"
+    if (-not (Test-Path $ExtractedExe)) {
+        $ExtractedExe = Join-Path $TmpDir "bin\faber"
+    }
+    if (-not (Test-Path $ExtractedExe)) {
+        throw "Release archive does not contain bin/faber.exe"
+    }
+
+    $BinDir = Join-Path $Prefix "bin"
+    New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
+
+    $VersionedName = "faber-$Version.exe"
+    $VersionedPath = Join-Path $BinDir $VersionedName
+    Copy-Item -Path $ExtractedExe -Destination $VersionedPath -Force
+
+    foreach ($Slot in @("faber.exe", "fsh.exe")) {
+        $SlotPath = Join-Path $BinDir $Slot
+        $OldPath = Join-Path $BinDir "$Slot.old"
+        if (Test-Path $OldPath) { Remove-Item -Path $OldPath -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $SlotPath) { Move-Item -Path $SlotPath -Destination $OldPath -Force -ErrorAction SilentlyContinue }
+        Copy-Item -Path $VersionedPath -Destination $SlotPath -Force
+        if (Test-Path $OldPath) { Remove-Item -Path $OldPath -Force -ErrorAction SilentlyContinue }
+    }
+
+    Set-Content -Path (Join-Path $BinDir ".faber-active") -Value "faber-$Version" -NoNewline
+
+    $FaberExe = Join-Path $BinDir "faber.exe"
+    if (-not $NoDevice) {
+        try {
+            & $FaberExe library install @faberlang/faber-device-runtime
+        } catch {
+            Write-Warning "No compatible @faberlang/faber-device-runtime published for faber $Version; skipping device runtime plugin."
+        }
+    }
+
+    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not $UserPath) { $UserPath = "" }
+    $PathEntries = $UserPath -split ";" | Where-Object { $_ }
+    if ($PathEntries -notcontains $BinDir) {
+        $NewUserPath = if ($UserPath) { "$BinDir;$UserPath" } else { $BinDir }
+        [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
+        $env:Path = "$BinDir;$env:Path"
+        Write-Host "added to user PATH: $BinDir"
+    }
+
+    Write-Host "installed $VersionedPath"
+    Write-Host "active:    $FaberExe (faber-$Version)"
+    & $FaberExe --version
+} finally {
+    if (Test-Path $TmpDir) {
+        Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

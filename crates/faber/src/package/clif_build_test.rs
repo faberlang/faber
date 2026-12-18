@@ -264,3 +264,43 @@ fn refuses_an_executable_path_that_is_a_directory() {
         "the refusal must happen before the object is written"
     );
 }
+
+#[test]
+fn windows_msvc_filenames_and_link_args_use_coff_conventions() {
+    let triple = "x86_64-pc-windows-msvc";
+    assert_eq!(
+        archive_file_name(triple, "deadbeef"),
+        "faber_rt_clif-x86_64-pc-windows-msvc-deadbeef.lib"
+    );
+    assert_eq!(object_file_name(triple, "game"), "game.obj");
+    assert_eq!(executable_file_name(triple, "game"), "game.exe");
+    assert_eq!(executable_file_name(triple, "game.EXE"), "game.EXE");
+
+    let args = link_args_for_triple(
+        triple,
+        Path::new("out/game.obj"),
+        Path::new("cache/faber_rt_clif.lib"),
+        Path::new("out/game.exe"),
+    );
+    let rendered: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(rendered.contains(&"/NOLOGO".to_owned()));
+    assert!(rendered.contains(&"/OPT:REF".to_owned()));
+    assert!(rendered.contains(&"/SUBSYSTEM:CONSOLE".to_owned()));
+    assert!(rendered.contains(&"/OUT:out/game.exe".to_owned()));
+    assert!(rendered.contains(&"out/game.obj".to_owned()));
+    assert!(rendered.contains(&"cache/faber_rt_clif.lib".to_owned()));
+    assert!(rendered.contains(&"bcrypt.lib".to_owned()));
+    assert!(rendered.contains(&"ws2_32.lib".to_owned()));
+}
+
+#[test]
+fn stages_windows_msvc_runtime_archive_with_lib_extension() {
+    let cache = tempfile::tempdir().unwrap();
+    let archive =
+        stage_runtime_archive(cache.path(), "x86_64-pc-windows-msvc", b"coff-lib").unwrap();
+    assert_eq!(archive.extension().and_then(|e| e.to_str()), Some("lib"));
+    assert_eq!(fs::read(&archive).unwrap(), b"coff-lib");
+}

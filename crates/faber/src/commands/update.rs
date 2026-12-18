@@ -1902,8 +1902,12 @@ pub(crate) fn extract_bin(archive: &[u8], dest: &Path) -> Result<(), UpdateError
     extract_bin_with_digest(archive, dest).map(|_| ())
 }
 
-/// Extract `bin/faber` to `dest`, returning the extracted file's lowercase SHA-256 digest.
+/// Extract `bin/faber` (or `bin/faber.exe`) to `dest` from either a `.tar.gz` or `.zip` release
+/// archive, returning the extracted file's lowercase SHA-256 digest.
 fn extract_bin_with_digest(archive: &[u8], dest: &Path) -> Result<String, UpdateError> {
+    if archive.starts_with(b"PK\x03\x04") {
+        return extract_zip_bin_with_digest(archive, dest);
+    }
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut tar = tar::Archive::new(decoder);
     let entries = tar
@@ -1918,10 +1922,52 @@ fn extract_bin_with_digest(archive: &[u8], dest: &Path) -> Result<String, Update
         let path = path.strip_prefix("./").unwrap_or(&path);
         // Never join an archive path onto the destination directory. Only this exact regular
         // member contributes bytes, so unrelated names and links cannot choose install paths.
-        if path != Path::new("bin/faber") {
+        if path != Path::new("bin/faber") && path != Path::new("bin/faber.exe") {
             continue;
         }
         if !entry.header().entry_type().is_file() {
+            return Err("the release archive's bin/faber is not a regular file"
+                .to_owned()
+                .into());
+        }
+        let mut file = fs::File::create(dest).map_err(|err| {
+            UpdateError::cant_create(format!("cannot create {}: {err}", dest.display()))
+        })?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0_u8; 64 * 1024];
+        loop {
+            let count = entry.read(&mut buf).map_err(|err| {
+                UpdateError::cant_create(format!("cannot extract bin/faber: {err}"))
+            })?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buf[..count]);
+            file.write_all(&buf[..count]).map_err(|err| {
+                UpdateError::cant_create(format!("cannot extract bin/faber: {err}"))
+            })?;
+        }
+        set_executable(dest)?;
+        return Ok(hasher.finalize_hex());
+    }
+    Err("the release archive does not contain bin/faber"
+        .to_owned()
+        .into())
+}
+
+/// Extract `bin/faber.exe` (or `bin/faber`) from a `.zip` release archive, returning its SHA-256.
+fn extract_zip_bin_with_digest(archive: &[u8], dest: &Path) -> Result<String, UpdateError> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))
+        .map_err(|err| format!("cannot read the release zip archive: {err}"))?;
+    for index in 0..zip.len() {
+        let mut entry = zip
+            .by_index(index)
+            .map_err(|err| format!("cannot read the release zip archive: {err}"))?;
+        let normalized = entry.name().strip_prefix("./").unwrap_or(entry.name());
+        if normalized != "bin/faber.exe" && normalized != "bin/faber" {
+            continue;
+        }
+        if !entry.is_file() {
             return Err("the release archive's bin/faber is not a regular file"
                 .to_owned()
                 .into());
@@ -2039,30 +2085,83 @@ pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn replace_windows_exe(source: &Path, dest: &Path) -> Result<(), UpdateError> {
+    let staged = dest.with_extension("exe.tmp");
+    let backup = dest.with_extension("exe.old");
+    drop(fs::remove_file(&staged));
+    drop(fs::remove_file(&backup));
+    if fs::hard_link(source, &staged).is_err() {
+        fs::copy(source, &staged).map_err(|err| {
+            UpdateError::cant_create(format!(
+                "cannot stage {} from {}: {err}",
+                dest.display(),
+                source.display()
+            ))
+        })?;
+    }
+    if dest.exists() {
+        // Windows permits renaming a running `.exe`, even when deletion/overwrite is locked.
+        drop(fs::rename(dest, &backup));
+    }
+    if let Err(err) = fs::rename(&staged, dest) {
+        drop(fs::remove_file(&staged));
+        return Err(UpdateError::cant_create(format!(
+            "cannot activate {}: {err}",
+            dest.display()
+        )));
+    }
+    drop(fs::remove_file(&backup));
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
+    let faber = bin_dir.join("faber.exe");
+    if !faber.is_file() {
+        return Ok(());
+    }
+    replace_windows_exe(&faber, &bin_dir.join("fsh.exe"))
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn ensure_fsh_symlink(_bin_dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Refuse activation on non-Unix platforms rather than installing a different link layout.
-/// Does not modify the filesystem.
-///
-/// # Errors
-///
-/// Always returns a generic update failure explaining the Unix symlink requirement.
-#[cfg(not(unix))]
+/// Activate `faber-<version>` on Windows by placing `faber.exe` / `fsh.exe` and recording the
+/// active target in `.faber-active` (no Developer Mode symlink privilege required).
+#[cfg(windows)]
 pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
     point_symlink_name(bin_dir, &format!("faber-{version}"))
 }
 
-/// Refuse activation on non-Unix platforms rather than installing a different link layout.
-///
-/// # Errors
-///
-/// Always returns a generic update failure explaining the Unix symlink requirement.
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(crate) fn point_symlink_name(bin_dir: &Path, target_name: &str) -> Result<(), UpdateError> {
+    let source = bin_dir.join(target_name);
+    let source = if source.is_file() {
+        source
+    } else {
+        bin_dir.join(format!("{target_name}.exe"))
+    };
+    replace_windows_exe(&source, &bin_dir.join("faber.exe"))?;
+    fs::write(bin_dir.join(".faber-active"), format!("{target_name}\n")).map_err(|err| {
+        UpdateError::cant_create(format!("cannot record active faber version: {err}"))
+    })?;
+    ensure_fsh_symlink(bin_dir)?;
+    Ok(())
+}
+
+/// Refuse activation on non-Unix, non-Windows platforms rather than installing a different layout.
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
+    point_symlink_name(bin_dir, &format!("faber-{version}"))
+}
+
+/// Refuse activation on non-Unix, non-Windows platforms rather than installing a different layout.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn point_symlink_name(_bin_dir: &Path, _target_name: &str) -> Result<(), UpdateError> {
-    Err("faber updates require a Unix filesystem (symlinks)"
+    Err("faber updates require a Unix or Windows filesystem"
         .to_owned()
         .into())
 }
@@ -2096,19 +2195,38 @@ pub(crate) fn point_rolling_symlink(
     Ok(())
 }
 
-/// Refuse rolling channel symlink updates on non-Unix platforms rather than installing a
-/// different layout.
-///
-/// # Errors
-///
-/// Always returns a generic update failure explaining the Unix symlink requirement.
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(crate) fn point_rolling_symlink(
+    bin_dir: &Path,
+    channel: RollingChannel,
+    target_name: &str,
+) -> Result<(), UpdateError> {
+    let slot_name = channel.binary_name();
+    let source = bin_dir.join(target_name);
+    let source = if source.is_file() {
+        source
+    } else {
+        bin_dir.join(format!("{target_name}.exe"))
+    };
+    replace_windows_exe(&source, &bin_dir.join(format!("{slot_name}.exe")))?;
+    fs::write(
+        bin_dir.join(format!(".{slot_name}-active")),
+        format!("{target_name}\n"),
+    )
+    .map_err(|err| {
+        UpdateError::cant_create(format!("cannot record active {slot_name} target: {err}"))
+    })?;
+    Ok(())
+}
+
+/// Refuse rolling channel symlink updates on unsupported platforms.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn point_rolling_symlink(
     _bin_dir: &Path,
     _channel: RollingChannel,
     _target_name: &str,
 ) -> Result<(), UpdateError> {
-    Err("faber updates require a Unix filesystem (symlinks)"
+    Err("faber updates require a Unix or Windows filesystem"
         .to_owned()
         .into())
 }
@@ -2123,18 +2241,33 @@ pub(crate) fn point_edge_symlink(bin_dir: &Path, target_name: &str) -> Result<()
 /// `None` covers non-symlinks, read errors, missing basenames, and non-UTF-8 names. Absolute or
 /// out-of-directory targets are accepted; only the basename is returned to inventory/removal code.
 pub(crate) fn active_version(bin_dir: &Path) -> Option<String> {
-    fs::read_link(bin_dir.join("faber"))
+    if let Some(target) = fs::read_link(bin_dir.join("faber"))
         .ok()
         .and_then(|target| target.file_name()?.to_str().map(str::to_owned))
+    {
+        return Some(target);
+    }
+    read_active_marker(&bin_dir.join(".faber-active"))
 }
 
-/// Return the target basename of `<bin_dir>/faber-<channel>` when it is a symlink.
-/// `None` covers missing files, legacy regular channel binaries, read errors, and non-UTF-8
-/// targets.
+/// Return the target basename of `<bin_dir>/faber-<channel>` when it is a symlink or has a
+/// Windows active-target marker.
 pub(crate) fn active_rolling_target(bin_dir: &Path, channel: RollingChannel) -> Option<String> {
-    fs::read_link(bin_dir.join(channel.binary_name()))
+    let slot = channel.binary_name();
+    if let Some(target) = fs::read_link(bin_dir.join(slot))
         .ok()
         .and_then(|target| target.file_name()?.to_str().map(str::to_owned))
+    {
+        return Some(target);
+    }
+    read_active_marker(&bin_dir.join(format!(".{slot}-active")))
+}
+
+/// Read a single-line active-target marker file written on Windows installs.
+fn read_active_marker(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// Return the target basename of `<bin_dir>/faber-edge` when it is a symlink.
@@ -2246,7 +2379,9 @@ pub(crate) fn resolve_bin_dir(
         .parent()
         .ok_or_else(|| format!("cannot derive an install directory from {}", exe.display()))?;
     let link = parent.join("faber");
-    if fs::symlink_metadata(&link).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+    if fs::symlink_metadata(&link).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        || parent.join(".faber-active").is_file()
+    {
         return Ok(parent.to_path_buf());
     }
     Err(format!(
@@ -2289,15 +2424,18 @@ fn parse_version(raw: &str) -> Result<Version, String> {
     Version::parse(raw).map_err(|err| format!("{raw} is not a semver version: {err}"))
 }
 
-/// Map the running OS/architecture to one of the two published prebuilt archive triples. Other
+/// Map the running OS/architecture to one of the published prebuilt archive triples. Other
 /// hosts return an error before installation; this does not probe ABI or libc compatibility.
 fn current_triple() -> Result<&'static str, String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
         (os, arch) => Err(format!(
             "no published faber binary for {arch}-{os}; releases support \
-             aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+             aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, \
+             and aarch64-pc-windows-msvc"
         )),
     }
 }
