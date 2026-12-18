@@ -33,7 +33,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use handroll::Sha256;
-#[cfg(unix)]
 use handroll::sha256_hex;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};

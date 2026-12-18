@@ -1498,6 +1498,7 @@ fn air_managed_install_and_offline_sync_refuse_stale_reader() {
     ));
 }
 
+#[cfg(unix)]
 #[test]
 fn device_runtime_install_sync_offline_switch_and_remove() {
     let dir = tempfile::tempdir().unwrap();
