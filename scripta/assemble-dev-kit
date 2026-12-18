@@ -127,7 +127,11 @@ def read_version(repo_relative_manifest: Path) -> str:
         fail(f"no [package] version in {repo_relative_manifest}")
 
 
-def build_pack_rows(version: str, digests: dict[str, str]) -> list[dict]:
+def launcher_relpath(triple: str) -> str:
+    return "bin/faber.exe" if "windows" in triple else "bin/faber"
+
+
+def build_pack_rows(version: str, digests: dict[str, str], *, triple: str = "") -> list[dict]:
     """The dev-kit payload packs (release-manifest-schema.md §6 rows).
 
     Single source of truth for the pack rows: the manifest and the
@@ -143,7 +147,7 @@ def build_pack_rows(version: str, digests: dict[str, str]) -> list[dict]:
             "digest": f"sha256:{digests['launcher']}",
             "compatibility": "faber 1.x",
             "license": "MIT",
-            "destination": "bin/faber",
+            "destination": launcher_relpath(triple),
         },
     ]
 
@@ -154,6 +158,7 @@ def write_manifest(
     version: str,
     commit: str,
     digests: dict[str, str],
+    triple: str = "",
 ) -> None:
     today = date.today().isoformat()
     source_rows = []
@@ -185,7 +190,7 @@ def write_manifest(
         f"      compatibility: {quote(row['compatibility'])}\n"
         f"      license: {row['license']}\n"
         f"      destination: {quote(row['destination'])}\n"
-        for row in build_pack_rows(version, digests)
+        for row in build_pack_rows(version, digests, triple=triple)
     )
 
     radix_version = read_version(RADIX / "crates" / "radix" / "Cargo.toml")
@@ -264,9 +269,9 @@ def write_receipt(
         "launcher": {
             "file": binary.name,
             "sha256": sha256_file(binary),
-            "payloadPath": "bin/faber",
+            "payloadPath": launcher_relpath(triple),
         },
-        "packs": build_pack_rows(version, digests),
+        "packs": build_pack_rows(version, digests, triple=triple),
         "payload": {
             "perFileSha256": per_file,
             "packSourceCommits": source_commits,
@@ -327,14 +332,15 @@ def main() -> int:
     bin_dir = staging / "bin"
     bin_dir.mkdir(parents=True)
 
-    shutil.copy2(binary, bin_dir / "faber")
-    (bin_dir / "faber").chmod(0o755)
+    launcher_path = staging / launcher_relpath(args.triple)
+    shutil.copy2(binary, launcher_path)
+    launcher_path.chmod(0o755)
 
     # Resolve this repository's source commit ONCE; both source rows pin it.
     commit = git_commit(RADIX)
 
     digests = {
-        "launcher": sha256_file(bin_dir / "faber"),
+        "launcher": sha256_file(launcher_path),
     }
 
     manifest_dir = args.manifest.resolve()
@@ -343,6 +349,7 @@ def main() -> int:
         version=args.version,
         commit=commit,
         digests=digests,
+        triple=args.triple,
     )
     write_receipt(
         args.out.resolve(),

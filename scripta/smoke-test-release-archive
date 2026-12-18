@@ -40,6 +40,7 @@ Exactly one of --archive / --download-into is required.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -78,11 +79,25 @@ def run(args: list[str], env: dict[str, str], cwd: Path) -> subprocess.Completed
         cwd=str(cwd),
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
 def clean_env(work: Path) -> dict[str, str]:
     """Fresh consumer environment: fresh HOME, minimal PATH, no overrides."""
+    if sys.platform == "win32":
+        system_root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+        return {
+            "HOME": str(work / "home"),
+            "USERPROFILE": str(work / "home"),
+            "PATH": f"{system_root}\\System32",
+            "TEMP": str(work / "tmp"),
+            "TMP": str(work / "tmp"),
+            "TMPDIR": str(work / "tmp"),
+            "SYSTEMROOT": system_root,
+            "WINDIR": system_root,
+            "COMSPEC": os.environ.get("COMSPEC") or f"{system_root}\\System32\\cmd.exe",
+        }
     return {
         "HOME": str(work / "home"),
         "PATH": MINIMAL_PATH,
@@ -175,12 +190,14 @@ def fhir_interface_leg(binary: Path, work: Path, env: dict[str, str]) -> tuple[b
 
 
 def locate_binary(prefix: Path) -> Path | None:
-    direct = prefix / "bin" / "faber"
-    if direct.is_file():
-        return direct
-    for candidate in sorted(prefix.rglob("faber")):
-        if candidate.is_file():
-            return candidate
+    for name in ("faber.exe", "faber"):
+        direct = prefix / "bin" / name
+        if direct.is_file():
+            return direct
+    for name in ("faber.exe", "faber"):
+        for candidate in sorted(prefix.rglob(name)):
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -196,7 +213,7 @@ def stderr_detail(res: subprocess.CompletedProcess[str]) -> str:
 
 def isolate_bare_binary(binary: Path, work: Path) -> Path:
     """Copy only the faber binary into a prefix with no share/ tree."""
-    dest = work / "bare" / "bin" / "faber"
+    dest = work / "bare" / "bin" / binary.name
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(binary, dest)
     dest.chmod(0o755)
@@ -241,15 +258,16 @@ def bare_binary_assertions(binary: Path, work: Path) -> list[tuple[str, list[str
 
 
 def layout_check(
-    archive: Path, env: dict[str, str], work: Path
+    archive: Path, env: dict[str, str], work: Path, triple: str = ""
 ) -> tuple[bool, str, str]:
+    expected_entry = "bin/faber.exe" if "windows" in triple else "bin/faber"
     res = run(["tar", "-tzf", str(archive)], env, work)
     if res.returncode != 0:
         return False, "tar -tzf archive listing", stderr_detail(res)
-    entries = set(res.stdout.splitlines())
-    if "bin/faber" not in entries:
-        return False, "archive layout: bin/faber", ""
-    return True, "archive layout: bin/faber", ""
+    entries = {line.strip().lstrip("./") for line in res.stdout.splitlines()}
+    if expected_entry not in entries:
+        return False, f"archive layout: {expected_entry}", ""
+    return True, f"archive layout: {expected_entry}", ""
 
 
 def download_release_archive(
@@ -384,7 +402,7 @@ def smoke_archive(
     if not ok:
         return False, VERSION_CLASS, label, stderr_detail(res)
 
-    ok, label, detail = layout_check(archive, env, work)
+    ok, label, detail = layout_check(archive, env, work, triple=triple)
     print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
     if not ok:
         return False, LAYOUT_CLASS, label, detail

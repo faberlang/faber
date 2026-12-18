@@ -31,9 +31,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -66,6 +68,13 @@ def check(label: str, ok: bool, detail: str = "") -> None:
         FAILURES.append(label)
 
 
+def launcher_binary(prefix: Path) -> Path:
+    exe = prefix / "bin" / "faber.exe"
+    if exe.is_file():
+        return exe
+    return prefix / "bin" / "faber"
+
+
 def run(
     args: list[str],
     *,
@@ -78,16 +87,32 @@ def run(
         cwd=str(cwd) if cwd else None,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
 def clean_env(work: Path, *, extra_path: str = "", extra: dict[str, str] | None = None) -> dict[str, str]:
-    env: dict[str, str] = {
-        "HOME": str(work / "home"),
-        "PATH": MINIMAL_PATH + (":" + extra_path if extra_path else ""),
-        "TMPDIR": str(work / "tmp"),
-        "LC_ALL": "C",
-    }
+    if sys.platform == "win32":
+        system_root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+        base_path = f"{system_root}\\System32"
+        env: dict[str, str] = {
+            "HOME": str(work / "home"),
+            "USERPROFILE": str(work / "home"),
+            "PATH": base_path + (os.pathsep + extra_path if extra_path else ""),
+            "TEMP": str(work / "tmp"),
+            "TMP": str(work / "tmp"),
+            "TMPDIR": str(work / "tmp"),
+            "SYSTEMROOT": system_root,
+            "WINDIR": system_root,
+            "COMSPEC": os.environ.get("COMSPEC") or f"{system_root}\\System32\\cmd.exe",
+        }
+    else:
+        env = {
+            "HOME": str(work / "home"),
+            "PATH": MINIMAL_PATH + (":" + extra_path if extra_path else ""),
+            "TMPDIR": str(work / "tmp"),
+            "LC_ALL": "C",
+        }
     if extra:
         env.update(extra)
     return env
@@ -140,7 +165,7 @@ def write_minimal_package(root: Path, *, name: str, reader_locale: str | None, t
 
 
 def positive_checks(prefix: Path, work: Path, version: str, manifest_text: str) -> None:
-    binary = prefix / "bin" / "faber"
+    binary = launcher_binary(prefix)
     env = clean_env(work)
 
     print("positive checks:")
@@ -203,7 +228,7 @@ def negative_checks(prefix: Path, work: Path) -> None:
     # A tampered launcher is detected by the manifest digest comparison.
     tampered = work / "tampered"
     shutil.copytree(prefix, tampered)
-    tampered_launcher = tampered / "bin" / "faber"
+    tampered_launcher = launcher_binary(tampered)
     with tampered_launcher.open("ab") as handle:
         handle.write(b"# tampered\n")
     manifest_text = read_manifest(work / "manifest.yaml")
@@ -217,7 +242,7 @@ def negative_checks(prefix: Path, work: Path) -> None:
 
     # A locale outside the embedded set fails closed with one next action.
     result = run(
-        [str(prefix / "bin" / "faber"), "explain", "E0503", "--diagnostics-locale", "zz"],
+        [str(launcher_binary(prefix)), "explain", "E0503", "--diagnostics-locale", "zz"],
         env=env,
         cwd=work,
     )
@@ -250,7 +275,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     payload = args.payload.resolve()
-    if not (payload / "bin" / "faber").is_file():
+    if not launcher_binary(payload).is_file():
         raise SystemExit(f"error: {payload} is not a dev-kit payload (missing bin/faber)")
 
     manifest_text = read_manifest(args.manifest)

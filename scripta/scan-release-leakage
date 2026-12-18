@@ -62,7 +62,20 @@ fi
 # Occurrence counts per class; grep exit 1 means zero matches, not failure.
 count_occurrences() {
   local pattern="$1"
-  LC_ALL=C grep -a -o -F -- "$pattern" "$BIN" 2>/dev/null | wc -l | tr -d ' ' || true
+  local total=0
+  local hits
+  hits="$(LC_ALL=C grep -a -o -F -- "$pattern" "$BIN" 2>/dev/null | wc -l | tr -d ' ' || true)"
+  total=$((total + ${hits:-0}))
+  # On Windows (MSYS/Git Bash), also scan for the native backslash Windows path form.
+  if command -v cygpath >/dev/null 2>&1; then
+    local win_pattern
+    win_pattern="$(cygpath -w "$pattern" 2>/dev/null || true)"
+    if [[ -n "$win_pattern" && "$win_pattern" != "$pattern" ]]; then
+      hits="$(LC_ALL=C grep -a -o -F -- "$win_pattern" "$BIN" 2>/dev/null | wc -l | tr -d ' ' || true)"
+      total=$((total + ${hits:-0}))
+    fi
+  fi
+  printf '%s' "$total"
 }
 
 REPO_HITS="$(count_occurrences "$ROOT")"
