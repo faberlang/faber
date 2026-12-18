@@ -80,9 +80,10 @@ pub(crate) fn device_plugin_dirs_from(
     dirs
 }
 
-/// Resolve ambient device-plugin search directories from `HOME`, `current_exe`, and `PATH`.
+/// Resolve ambient device-plugin search directories from home (`HOME` / Windows `USERPROFILE`),
+/// `current_exe`, and `PATH`.
 pub(crate) fn device_plugin_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = faber_cli::library::user_home_dir();
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
@@ -107,9 +108,10 @@ pub(crate) fn emitter_plugin_dirs_from(
     dirs
 }
 
-/// Resolve ambient emitter-plugin search directories from `HOME` and `PATH`.
+/// Resolve ambient emitter-plugin search directories from home (`HOME` / Windows `USERPROFILE`)
+/// and `PATH`.
 pub(crate) fn emitter_plugin_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = faber_cli::library::user_home_dir();
     let path_env = std::env::var_os("PATH");
     emitter_plugin_dirs_from(home.as_deref(), path_env.as_deref())
 }

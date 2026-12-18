@@ -925,13 +925,19 @@ fn fallback_absolute(path: &Path) -> PathBuf {
     std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
 }
 
-/// Read `HOME` without validating its path; an unset or non-Unicode value falls back to `/`.
+/// Read `HOME` (or `USERPROFILE` on Windows when `HOME` is unset or empty) without validating its
+/// path; an unset or non-Unicode value falls back to `/`.
 fn home(args: &[Arg]) -> Result<Reply, FsError> {
     const ROUTE: &str = "solum:domus";
     empty_ok(ROUTE, args)?;
-    Ok(Reply::Str(
-        std::env::var("HOME").unwrap_or_else(|_| "/".to_owned()),
-    ))
+    let home = std::env::var("HOME").ok().filter(|value| !value.is_empty());
+    #[cfg(windows)]
+    let home = home.or_else(|| {
+        std::env::var("USERPROFILE")
+            .ok()
+            .filter(|value| !value.is_empty())
+    });
+    Ok(Reply::Str(home.unwrap_or_else(|| "/".to_owned())))
 }
 
 /// Return the host temporary directory, canonicalized when possible and without a trailing

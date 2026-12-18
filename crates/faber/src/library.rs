@@ -327,13 +327,36 @@ fn configured_or_managed_library_home_with_source() -> Option<ResolvedLibraryHom
     })
 }
 
+/// Resolve the user's home directory from `HOME` (and `USERPROFILE` on Windows when `HOME` is unset or empty).
+pub fn user_home_dir() -> Option<PathBuf> {
+    user_home_dir_from(
+        std::env::var_os("HOME").as_deref(),
+        #[cfg(windows)]
+        std::env::var_os("USERPROFILE").as_deref(),
+        #[cfg(not(windows))]
+        None,
+    )
+}
+
+fn user_home_dir_from(
+    home: Option<&std::ffi::OsStr>,
+    userprofile: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(value) = home.filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(value));
+    }
+    userprofile
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Managed library home, when already present.
 fn managed_library_home() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let home = user_home_dir()?;
     if !home.is_absolute() {
         return None;
     }
-    let libraries = home.join(".faber/libraries");
+    let libraries = home.join(".faber").join("libraries");
     libraries.is_dir().then_some(libraries)
 }
 

@@ -109,9 +109,10 @@ fn embedded_runtime_root_in(parent: &Path) -> Option<PathBuf> {
 
 /// Select the shared Faber cache parent without creating it or testing writability.
 ///
-/// Uses nonempty `XDG_CACHE_HOME/faber`, then `HOME/.cache/faber`, then the platform temporary
-/// directory's `faber` child. Environment values are used as paths without canonicalization;
-/// an unwritable selected directory does not trigger a fallback to the next candidate.
+/// Uses nonempty `XDG_CACHE_HOME/faber`, then `HOME/.cache/faber` (or `LOCALAPPDATA/faber` /
+/// `USERPROFILE/.cache/faber` on Windows), then the platform temporary directory's `faber` child.
+/// Environment values are used as paths without canonicalization; an unwritable selected
+/// directory does not trigger a fallback to the next candidate.
 pub(crate) fn cache_dir() -> PathBuf {
     let nonempty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(dir) = nonempty("XDG_CACHE_HOME") {
@@ -119,6 +120,14 @@ pub(crate) fn cache_dir() -> PathBuf {
     }
     if let Some(home) = nonempty("HOME") {
         return PathBuf::from(home).join(".cache").join("faber");
+    }
+    #[cfg(windows)]
+    if let Some(local) = nonempty("LOCALAPPDATA") {
+        return PathBuf::from(local).join("faber");
+    }
+    #[cfg(windows)]
+    if let Some(profile) = nonempty("USERPROFILE") {
+        return PathBuf::from(profile).join(".cache").join("faber");
     }
     std::env::temp_dir().join("faber")
 }

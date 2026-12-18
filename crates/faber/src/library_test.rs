@@ -420,3 +420,26 @@ fn availability_uses_file_presence_and_does_not_need_cista_parse() {
     );
     assert_eq!(LibraryRootRule::SrcFallback.as_key(), "src-fallback");
 }
+
+#[test]
+fn user_home_dir_prefers_nonempty_home_and_falls_back_to_userprofile() {
+    use std::ffi::OsStr;
+
+    assert_eq!(
+        user_home_dir_from(
+            Some(OsStr::new("/home/alice")),
+            Some(OsStr::new(r"C:\Users\alice"))
+        ),
+        Some(PathBuf::from("/home/alice"))
+    );
+    assert_eq!(
+        user_home_dir_from(Some(OsStr::new("")), Some(OsStr::new(r"C:\Users\alice"))),
+        Some(PathBuf::from(r"C:\Users\alice"))
+    );
+    assert_eq!(
+        user_home_dir_from(None, Some(OsStr::new(r"C:\Users\alice"))),
+        Some(PathBuf::from(r"C:\Users\alice"))
+    );
+    assert_eq!(user_home_dir_from(None, Some(OsStr::new(""))), None);
+    assert_eq!(user_home_dir_from(None, None), None);
+}
