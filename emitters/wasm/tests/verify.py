@@ -24,14 +24,19 @@ NODE = os.environ.get("NODE", "node")
 def run_node_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path) -> str:
     script = f"""
 import fs from "node:fs";
-import {{ instantiateFaber }} from {json.dumps(str(host_mjs))};
+import {{ instantiateFaber }} from {json.dumps(host_mjs.as_uri())};
 const bytes = fs.readFileSync({json.dumps(str(wasm_path))});
 const lines = [];
 const {{ exports }} = instantiateFaber(bytes, {{ onDiagnostic: (l) => lines.push(l) }});
 (exports.incipit ?? exports.main)();
 process.stdout.write(lines.join("\\n") + (lines.length ? "\\n" : ""));
 """
-    r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True)
+    r = subprocess.run(
+        [NODE, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     if r.returncode != 0:
         raise RuntimeError(f"node failed ({host_mjs.name} on {wasm_path.name}):\n{r.stderr}")
     return r.stdout
@@ -79,7 +84,13 @@ def test_fixtures_parity():
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
-            ref = subprocess.run([FABER, "run", str(fab)], capture_output=True, text=True, check=True)
+            ref = subprocess.run(
+                [FABER, "run", str(fab)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
             expected = ref.stdout
 
             # 2. Emit HIR and compile to .wasm via faber-emit-wasm
@@ -125,7 +136,13 @@ def test_refusal():
 def test_browser_seams_and_fail_closed():
     """GAP-HOST-2: closed seam install, content shapes, missing-provider, faber_external."""
     script = WASM_DIR / "tests" / "seams_host.mjs"
-    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR))
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+    )
     if r.returncode != 0:
         raise RuntimeError(f"seam test failed:\n{r.stderr}\n{r.stdout}")
     print(r.stdout.strip())
@@ -137,7 +154,14 @@ def test_call_answer_routes():
     env = os.environ.copy()
     env["FABER"] = FABER
     env["FABER_EMIT_WASM_BIN"] = PLUGIN
-    r = subprocess.run([NODE, str(script)], capture_output=True, text=True, cwd=str(WASM_DIR), env=env)
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
     if r.returncode != 0:
         raise RuntimeError(f"call/answer test failed:\n{r.stderr}\n{r.stdout}")
     print(r.stdout.strip())
@@ -152,7 +176,7 @@ def run_node_linked_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path, answer
     init_line = "const exportedInit = typeof inst.exports.init === 'function' ? String(inst.exports.init()) : null;"
     script = f"""
 import fs from "node:fs";
-import {{ instantiateFaber }} from {json.dumps(str(host_mjs))};
+import {{ instantiateFaber }} from {json.dumps(host_mjs.as_uri())};
 const bytes = fs.readFileSync({json.dumps(str(wasm_path))});
 const lines = [];
 const called = [];
@@ -170,7 +194,12 @@ const inst = instantiateFaber(bytes, {{
 {init_line}
 console.log(JSON.stringify({{ lines, called, ans, exportedInit }}));
 """
-    r = subprocess.run([NODE, "--input-type=module", "-e", script], capture_output=True, text=True)
+    r = subprocess.run(
+        [NODE, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     if r.returncode != 0:
         raise RuntimeError(f"node linked wasm failed ({host_mjs.name}):\n{r.stderr}\n{r.stdout}")
     return json.loads(r.stdout)
