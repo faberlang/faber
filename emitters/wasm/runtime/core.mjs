@@ -715,12 +715,15 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_route_call_list_i64(routeH, openerKind, openerBits) {
       const res = dispatchHostRoute(routeH, openerKind, openerBits);
-      const items = Array.isArray(res) ? res.map((x) => BigInt(Math.trunc(Number(x)))) : [];
+      const items =
+        Array.isArray(res) || ArrayBuffer.isView(res)
+          ? Array.from(res, (x) => BigInt(Math.trunc(Number(x))))
+          : [];
       return handles.alloc({ kind: "array", elemKind: 1, items });
     },
     __faber_rt_v1_route_call_list_f64(routeH, openerKind, openerBits) {
       const res = dispatchHostRoute(routeH, openerKind, openerBits);
-      const items = Array.isArray(res) ? res.map((x) => Number(x)) : [];
+      const items = Array.isArray(res) || ArrayBuffer.isView(res) ? Array.from(res, Number) : [];
       return handles.alloc({ kind: "array", elemKind: 2, items });
     },
     __faber_rt_v1_route_call_list_text(routeH, openerKind, openerBits) {

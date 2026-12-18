@@ -267,10 +267,11 @@ fn step_game(float x, float y) → string {
 
 const extWasm = compileFaberToWasm(externalContractSource);
 let submittedFrame = null;
+let inputPayload = new Float32Array([3, 4]);
 const extInst = instantiateFaber(extWasm, {
   routes: {
     "@faberlang/windows:os/env": (key) => (key === "GAME_TAG" ? "arena" : ""),
-    "@faberlang/windows:game/read_input": () => [3.0, 4.0],
+    "@faberlang/windows:game/read_input": () => inputPayload,
     "@faberlang/windows:game/submit_frame": (cmds) => {
       submittedFrame = cmds;
     },
@@ -279,5 +280,14 @@ const extInst = instantiateFaber(extWasm, {
 const extRes = extInst.texts.read(extInst.exports.step_game(0.0, 0.0));
 assert.equal(extRes, "arena:5.0");
 assert.deepEqual(submittedFrame, [3, 4, 5]);
+
+// Also verify Float64Array and plain JS Array payloads for list<float> routes
+inputPayload = new Float64Array([6, 8]);
+assert.equal(extInst.texts.read(extInst.exports.step_game(0.0, 0.0)), "arena:10.0");
+assert.deepEqual(submittedFrame, [6, 8, 10]);
+
+inputPayload = [5.0, 12.0];
+assert.equal(extInst.texts.read(extInst.exports.step_game(0.0, 0.0)), "arena:13.0");
+assert.deepEqual(submittedFrame, [5, 12, 13]);
 
 console.log("[PASS] call/answer routes: in-module direct, host typed openers/results, external contracts, list<float> routes, async callback, fail-closed, instantiateFaberAsync, createSession");

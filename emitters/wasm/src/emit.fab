@@ -4513,15 +4513,6 @@ class WasmEmitter {
             return true
         }
 
-        if mname ≡ "clamp" and aks.length() ≽ 3 {
-            self.emit_expr(mut st, recv)
-            self.emit_arg_value(mut st, aks[1])
-            st.op(binary.OP_F64_MAX)
-            self.emit_arg_value(mut st, aks[2])
-            st.op(binary.OP_F64_MIN)
-            return true
-        }
-
         if mname ≡ "lerp" and aks.length() ≽ 3 {
             let int a_loc ← st.alloc_local(-1, binary.VAL_F64)
             self.emit_expr(mut st, recv)
