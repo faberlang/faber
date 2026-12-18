@@ -137,6 +137,10 @@ jobs:
           EXE_SUFFIX=""
           if [[ "$TARGET" == *-windows-* ]]; then
             EXE_SUFFIX=".exe"
+            if [[ -n "${VCToolsInstallDir:-}" ]]; then
+              MSVC_BIN="$(cygpath -u "${VCToolsInstallDir}bin/Hostx64/x64")"
+              [[ -d "$MSVC_BIN" ]] && export PATH="${MSVC_BIN}:${PATH}"
+            fi
           fi
           "$FABER_BIN" build -t clif -o "$RUNNER_TEMP/wasm-bin" emitters/wasm
           BINARY="$RUNNER_TEMP/wasm-bin/${COMPONENT}${EXE_SUFFIX}"
