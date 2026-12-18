@@ -286,7 +286,11 @@ class WasmEmitter {
 
         if head ≡ "modular-word" and self.word_width(ty_id) ≻ 0 then return "int"
 
-        if head ≡ "ref" and kn ≽ 3 and self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2))) ≡ "array" then return "array"
+        if head ≡ "ref" and kn ≽ 3 {
+            let string ik ← self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+
+            if ik ≡ "array" or ik ≡ "struct" or ik ≡ "map" or ik ≡ "set" then return ik
+        }
 
         if head ≡ "bounded-ascii" then return "string"
 
@@ -533,8 +537,11 @@ class WasmEmitter {
 
     fn struct_def_of_type(int ty_id) → int {
         let int nid ← self.resolve_type_node(ty_id)
+        let int kn ← hir.kid_count(self.htree, nid)
 
-        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "struct" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+        if kn ≽ 3 and hir.head_sym(self.htree, nid) ≡ "ref" then return self.struct_def_of_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "struct" or kn ≺ 2 then return -1
 
         return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
     }
@@ -870,6 +877,9 @@ class WasmEmitter {
             }
             case "array", "set", "option" {
                 if ks.length() ≽ 2 then self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[1]))
+            }
+            case "ref" {
+                if ks.length() ≽ 3 then self.ensure_type_structs(hir.parse_int_atom(self.htree, ks[2]))
             }
             case "map" {
                 if ks.length() ≽ 3 {
