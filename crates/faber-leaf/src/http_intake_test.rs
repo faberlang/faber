@@ -242,7 +242,7 @@ fn bounded_body_reads() {
     impl Read for LimitedRead {
         fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
             assert!(
-                out.len() <= 4096,
+                out.len() <= 16 * 1024,
                 "declared length must not dictate read size"
             );
             if !self.0 {

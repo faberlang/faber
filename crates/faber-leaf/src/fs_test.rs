@@ -421,6 +421,9 @@ fn touch_updates_mtime_and_does_not_truncate() {
         "touch must advance mtime"
     );
     assert_eq!(fs::read_to_string(&path).expect("read"), "content");
+    let mut perms = fs::metadata(&path).expect("metadata").permissions();
+    perms.set_readonly(false);
+    let _ = fs::set_permissions(&path, perms);
     let _ = fs::remove_file(path);
 }
 
@@ -464,6 +467,9 @@ fn resolve_missing_path_falls_back_to_cwd() {
     assert_eq!(PathBuf::from(&resolved), cwd.join(relative));
     assert!(Path::new(&resolved).is_absolute());
 
+    #[cfg(windows)]
+    let absolute = r"C:\no\such\faber-leaf\resolve";
+    #[cfg(not(windows))]
     let absolute = "/no/such/faber-leaf/resolve";
     assert_eq!(
         serve_ok("solum:absolve", &[Arg::Str(absolute.to_owned())]),
