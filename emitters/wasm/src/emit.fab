@@ -1999,6 +1999,8 @@ class WasmEmitter {
         }
 
         let int var_def ← hir.decode_def_id(self.htree, ks[4])
+        let int var_ty ← hir.parse_int_atom(self.htree, ks[6])
+        let bool wide_var ← self.type_kind(var_ty) ≡ "wide"
         let int range_expr ← ks[7]
         let int body_block ← ks[11]
         let list<int> reks ← hir.kids_or_empty(self.htree, range_expr)
@@ -2013,7 +2015,8 @@ class WasmEmitter {
         # the inclusive/exclusive kind at slot 6.
         let bool descending ← rks.length() ≽ 6 and hir.parse_bool_atom(self.htree, rks[5])
         let bool inclusive ← rks.length() ≽ 7 and hir.atom_text(self.htree, rks[6]) ≡ "inclusive"
-        let int idx_loc ← st.alloc_local(var_def, binary.VAL_I64)
+        let int idx_loc ← st.alloc_local(when wide_var then -1 else var_def, binary.VAL_I64)
+        let int var_loc ← when wide_var then st.alloc_local(var_def, binary.VAL_I64) else idx_loc
         let int lower_loc ← st.alloc_local(-1, binary.VAL_I64)
         let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
         let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
@@ -2026,11 +2029,11 @@ class WasmEmitter {
             return
         }
 
-        self.emit_expr(mut st, rks[1])
+        self.emit_int_operand(mut st, rks[1])
         st.local_set(lower_loc)
 
         if ¬is_inf_end {
-            self.emit_expr(mut st, rks[2])
+            self.emit_int_operand(mut st, rks[2])
             st.local_set(end_loc)
         }
 
@@ -2061,6 +2064,12 @@ class WasmEmitter {
 
         if ¬is_inf_end {
             self.emit_range_exit_check(mut st, inclusive, idx_loc, lower_loc, end_loc, asc_loc)
+        }
+
+        if wide_var {
+            st.local_get(idx_loc)
+            st.call(self.mod.imp_wide_int)
+            st.local_set(var_loc)
         }
 
         self.emit_for_guard(mut st, ks[9])
@@ -2464,6 +2473,11 @@ class WasmEmitter {
         let int lhs_body ← hir.kid_at(self.htree, target_expr, 4)
         let string lkind ← hir.head_sym(self.htree, lhs_body)
 
+        if lkind ≡ "field" {
+            self.emit_field_inc_dec(mut st, lhs_body, ty_id, op)
+            return
+        }
+
         if lkind ≢ "path" {
             self.set_err("wasm_unsupported_stmt", "inc-dec", «unsupported inc-dec target: §»(lkind))
             return
@@ -2482,6 +2496,45 @@ class WasmEmitter {
         st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
         self.mask_word(mut st, self.word_width(ty_id))
         st.local_set(lidx)
+    }
+
+    fn emit_field_inc_dec(mut FnState st, int field_body, int ty_id, string op) → void {
+        let list<int> fks ← hir.kids_or_empty(self.htree, field_body)
+        let list<int> oks ← hir.kids_or_empty(self.htree, fks[1])
+        let int obj_ty ← hir.parse_int_atom(self.htree, oks[3])
+        let string fname ← hir.atom_text(self.htree, fks[2])
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(obj_ty))
+
+        if sidx ≺ 0 {
+            self.set_err("wasm_unknown_struct", "inc-dec", "field inc-dec on unknown struct")
+            return
+        }
+
+        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let int slot ← find_string_idx(sm.field_names, fname)
+
+        if slot ≺ 0 {
+            self.set_err("wasm_unknown_field", fname, «unknown struct field: §»(fname))
+            return
+        }
+
+        if sm.field_types[slot] ≢ binary.VAL_I64 {
+            self.set_err("wasm_unsupported_stmt", "inc-dec", «unsupported non-integer field inc-dec: §»(fname))
+            return
+        }
+
+        let int obj_tmp ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_expr(mut st, fks[1])
+        st.local_set(obj_tmp)
+        st.local_get(obj_tmp)
+        st.i32_const(slot)
+        st.local_get(obj_tmp)
+        st.i32_const(slot)
+        st.call(self.mod.imp_field_get_i64)
+        st.i64_const(1)
+        st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+        self.mask_word(mut st, self.word_width(ty_id))
+        st.call(self.mod.imp_field_set_i64)
     }
 
     fn emit_index_assign(mut FnState st, int idx_body, int rhs_expr) → void {

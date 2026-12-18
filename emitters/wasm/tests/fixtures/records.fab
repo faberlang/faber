@@ -16,5 +16,7 @@ fn manhattan(Point p) → int {
 main {
     mut Point p ← Point { x ← 3, y ← 4 }
     p.x ← p.x + 7
-    console.write_line(«dist=§»(manhattan(p)))
+    p.x ↑
+    p.y ↓
+    console.write_line(«dist=§ x=§ y=§»(manhattan(p), p.x, p.y))
 }
