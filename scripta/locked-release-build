@@ -12,12 +12,26 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
+PYTHON="$(command -v python3 || command -v python)"
 
 TRIPLE="${1:?usage: locked-release-build <target-triple>}"
 if [[ -z "$TRIPLE" ]]; then
   echo "locked-release-build: empty target triple" >&2
   exit 2
 fi
+IS_WINDOWS=false
+if [[ "$TRIPLE" == *-windows-* ]]; then
+  IS_WINDOWS=true
+fi
+
+to_native_path() {
+  local p="$1"
+  if [[ "$IS_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$p"
+  else
+    printf '%s' "$p"
+  fi
+}
 
 readonly RUST_TOOLCHAIN_VERSION="1.99.1"
 RUST_VERSION="$(rustc --version)"
@@ -61,6 +75,14 @@ RELEASE_RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${ROOT}=/faberlang"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_REGISTRY_ROOT}=/cargo/registry"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_GIT_ROOT}=/cargo/git"
+if [[ "$IS_WINDOWS" == true ]]; then
+  WIN_ROOT="$(to_native_path "$ROOT")"
+  WIN_REGISTRY_ROOT="$(to_native_path "$CARGO_REGISTRY_ROOT")"
+  WIN_GIT_ROOT="$(to_native_path "$CARGO_GIT_ROOT")"
+  [[ "$WIN_ROOT" != "$ROOT" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_ROOT}=/faberlang"
+  [[ "$WIN_REGISTRY_ROOT" != "$CARGO_REGISTRY_ROOT" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_REGISTRY_ROOT}=/cargo/registry"
+  [[ "$WIN_GIT_ROOT" != "$CARGO_GIT_ROOT" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_GIT_ROOT}=/cargo/git"
+fi
 # A self-hosted runner keeps its target dir outside the checkout: build-script OUT_DIR paths (the
 # include!/include_bytes! files, the nested clif-runtime build) live there, so it is remapped too,
 # and scan-release-leakage checks it as a fourth class.
@@ -70,7 +92,13 @@ if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
   export CARGO_TARGET_DIR
   case "$CARGO_TARGET_DIR/" in
     "$ROOT"/*) ;;
-    *) RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_TARGET_DIR}=/target" ;;
+    *)
+      RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_TARGET_DIR}=/target"
+      if [[ "$IS_WINDOWS" == true ]]; then
+        WIN_TARGET_DIR="$(to_native_path "$CARGO_TARGET_DIR")"
+        [[ "$WIN_TARGET_DIR" != "$CARGO_TARGET_DIR" ]] && RELEASE_RUSTFLAGS+=" --remap-path-prefix=${WIN_TARGET_DIR}=/target"
+      fi
+      ;;
   esac
 fi
 # Cargo prefers CARGO_ENCODED_RUSTFLAGS over RUSTFLAGS, so a caller that exports it would
@@ -83,20 +111,42 @@ export CARGO_INCREMENTAL=0
 # so warm build lanes reuse compiled dependencies across runs instead of recompiling from scratch.
 WRAPPER_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 mkdir -p "$WRAPPER_DIR"
-RELEASE_RUSTC_WRAPPER="$WRAPPER_DIR/faber-release-rustc-wrapper"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/faber-release-package.XXXXXX")"
 cleanup() {
   rm -rf "$SCRATCH"
 }
 trap cleanup EXIT
-cat >"$SCRATCH/faber-release-rustc-wrapper" <<'EOF'
+if [[ "$IS_WINDOWS" == true ]]; then
+  # On Windows, Cargo invokes RUSTC_WRAPPER via CreateProcessW (cannot run #!/bin/sh scripts,
+  # and .cmd wrappers hit cmd.exe's 8191-char limit). Compile a tiny native wrapper executable.
+  RELEASE_RUSTC_WRAPPER="$WRAPPER_DIR/faber-release-rustc-wrapper.exe"
+  if [[ ! -x "$RELEASE_RUSTC_WRAPPER" ]]; then
+    cat >"$SCRATCH/wrapper.rs" <<'RS'
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let prog = args.next().expect("rustc wrapper requires rustc path");
+    let status = std::process::Command::new(prog)
+        .args(args)
+        .env("CARGO_MANIFEST_DIR", "/faberlang")
+        .status()
+        .expect("failed to invoke rustc");
+    std::process::exit(status.code().unwrap_or(1));
+}
+RS
+    rustc -O "$SCRATCH/wrapper.rs" -o "$SCRATCH/faber-release-rustc-wrapper.exe"
+    mv -f "$SCRATCH/faber-release-rustc-wrapper.exe" "$RELEASE_RUSTC_WRAPPER"
+  fi
+else
+  RELEASE_RUSTC_WRAPPER="$WRAPPER_DIR/faber-release-rustc-wrapper"
+  cat >"$SCRATCH/faber-release-rustc-wrapper" <<'EOF'
 #!/bin/sh
 export CARGO_MANIFEST_DIR=/faberlang
 exec "$@"
 EOF
-chmod +x "$SCRATCH/faber-release-rustc-wrapper"
-if [[ ! -x "$RELEASE_RUSTC_WRAPPER" ]] || ! cmp -s "$SCRATCH/faber-release-rustc-wrapper" "$RELEASE_RUSTC_WRAPPER"; then
-  mv -f "$SCRATCH/faber-release-rustc-wrapper" "$RELEASE_RUSTC_WRAPPER"
+  chmod +x "$SCRATCH/faber-release-rustc-wrapper"
+  if [[ ! -x "$RELEASE_RUSTC_WRAPPER" ]] || ! cmp -s "$SCRATCH/faber-release-rustc-wrapper" "$RELEASE_RUSTC_WRAPPER"; then
+    mv -f "$SCRATCH/faber-release-rustc-wrapper" "$RELEASE_RUSTC_WRAPPER"
+  fi
 fi
 
 # Linux builds link against an old glibc so one binary runs on every current distribution (operator
@@ -125,7 +175,11 @@ else
       --target "$TRIPLE"
 fi
 
-BINARY="${CARGO_TARGET_DIR:-target}/$TRIPLE/release/faber"  # a self-hosted runner keeps its warm target dir outside the checkout
+EXE_SUFFIX=""
+if [[ "$IS_WINDOWS" == true ]]; then
+  EXE_SUFFIX=".exe"
+fi
+BINARY="${CARGO_TARGET_DIR:-target}/$TRIPLE/release/faber${EXE_SUFFIX}"  # a self-hosted runner keeps its warm target dir outside the checkout
 case "$TRIPLE" in
   *-linux-gnu)
     # The floor is checked, not assumed: the newest GLIBC_ symbol version the binary needs.
@@ -141,18 +195,18 @@ esac
 "$BINARY" --version
 "$ROOT/scripta/scan-release-leakage" "$BINARY"
 
-python3 scripta/assemble-dev-kit \
+"$PYTHON" scripta/assemble-dev-kit \
   --version "$VERSION" \
   --triple "$TRIPLE" \
   --binary "$BINARY" \
   --out dist \
   --manifest "$SCRATCH"
 STAGING="dist/dev-kit-${VERSION}-${TRIPLE}"
-python3 scripta/verify-dev-kit \
+"$PYTHON" scripta/verify-dev-kit \
   --payload "$STAGING" \
   --version "$VERSION" \
   --manifest "$SCRATCH/release-manifest.yaml"
-python3 scripta/package-archive \
+"$PYTHON" scripta/package-archive \
   --staging "$STAGING" \
   --component faber \
   --version "$VERSION" \
@@ -162,7 +216,7 @@ python3 scripta/package-archive \
 EXPECTED_BINARY_VERSION="$(
   FABER_BUILD_CHANNEL="${FABER_BUILD_CHANNEL:-}" \
   VERSION="$VERSION" \
-  python3 - "$ROOT" <<'PY'
+  "$PYTHON" - "$ROOT" <<'PY'
 import os
 import re
 import subprocess
@@ -240,12 +294,12 @@ PY
 
 ARCHIVE="dist/faber-v${VERSION}-${TRIPLE}.tar.gz"
 CHECKSUM="${ARCHIVE}.sha256"
-python3 scripta/smoke-test-release-archive \
+"$PYTHON" scripta/smoke-test-release-archive \
   --archive "$ARCHIVE" \
   --version "$VERSION" \
   --binary-version "$EXPECTED_BINARY_VERSION" \
   --triple "$TRIPLE"
-python3 - "$ARCHIVE" "$CHECKSUM" <<'PY'
+"$PYTHON" - "$ARCHIVE" "$CHECKSUM" <<'PY'
 import hashlib
 import sys
 from pathlib import Path
@@ -271,7 +325,7 @@ RELEASE_CARGO_VERSION="$CARGO_VERSION" \
 RELEASE_ZIG_VERSION="$ZIG_VERSION" \
 RELEASE_ZIGBUILD_VERSION="$ZIGBUILD_VERSION" \
 RELEASE_GLIBC_FLOOR="$([[ "$TRIPLE" == *-linux-gnu ]] && echo "$GLIBC_FLOOR")" \
-python3 - <<'PY'
+"$PYTHON" - <<'PY'
 import hashlib
 import json
 import os

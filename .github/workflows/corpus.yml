@@ -585,7 +585,7 @@ jobs:
           if got != want:
               raise SystemExit(f"danger-zone.json moved to {got} while verifying {want}; aborting promotion")
           platforms = doc.get("platforms") or {}
-          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
               entry = platforms.get(triple) or {}
               for key in ("archive", "checksum", "identity"):
                   name = str(entry.get(key) or "").strip()
@@ -634,7 +634,7 @@ jobs:
           now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
           platforms = {}
-          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
               dz_entry = dz_platforms[triple]
               archive = dist / dz_entry["archive"]
               checksum = dist / dz_entry["checksum"]
@@ -706,6 +706,7 @@ jobs:
           meta_files=(
             "$promote_dir/edge-aarch64-apple-darwin.json"
             "$promote_dir/edge-x86_64-unknown-linux-gnu.json"
+            "$promote_dir/edge-x86_64-pc-windows-msvc.json"
             "$promote_dir/edge.json"
             "$promote_dir/edge-green.json"
           )
@@ -713,7 +714,7 @@ jobs:
           # 2. Prune stale versioned archive assets from previous versions on faber-edge.
           keep="$(for f in "${archive_files[@]}" "${meta_files[@]}"; do basename "$f"; done)"
           gh api "repos/${RELEASE_REPO}/releases/tags/${EDGE_TAG}" \
-            -q '.assets[] | select(.name | test("^faber-v.*-(aarch64-apple-darwin|x86_64-unknown-linux-gnu)\\.(tar\\.gz|tar\\.gz\\.sha256|identity\\.json)$")) | "\(.id) \(.name)"' \
+            -q '.assets[] | select(.name | test("^faber-v.*-(aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc)\\.(tar\\.gz|tar\\.gz\\.sha256|identity\\.json)$")) | "\(.id) \(.name)"' \
             | while read -r id name; do
                 [[ -n "$id" ]] || continue
                 grep -qxF "$name" <<<"$keep" || gh api -X DELETE "repos/${RELEASE_REPO}/releases/assets/${id}"

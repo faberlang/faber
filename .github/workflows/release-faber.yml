@@ -149,7 +149,7 @@ jobs:
           platforms = edge.get("platforms") or {}
 
           versions: set[str] = set()
-          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
               entry = platforms.get(triple) or {}
               archive = str(entry.get("archive") or "").strip()
               m = re.fullmatch(rf"faber-v(\d+\.\d+\.\d+)-{re.escape(triple)}\.tar\.gz", archive)
@@ -299,6 +299,9 @@ jobs:
             --pattern "faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
             --pattern "faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256" \
             --pattern "faber-v${VERSION}-x86_64-unknown-linux-gnu.identity.json" \
+            --pattern "faber-v${VERSION}-x86_64-pc-windows-msvc.tar.gz" \
+            --pattern "faber-v${VERSION}-x86_64-pc-windows-msvc.tar.gz.sha256" \
+            --pattern "faber-v${VERSION}-x86_64-pc-windows-msvc.identity.json" \
             --dir "$dist" \
             --clobber
 
@@ -316,10 +319,14 @@ jobs:
           if edge_sha != commit:
               raise SystemExit(f"edge.json moved from {commit} to {edge_sha} during download; retry next run")
 
-          expected_targets = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+          expected_targets = {
+              "x86_64-unknown-linux-gnu",
+              "aarch64-apple-darwin",
+              "x86_64-pc-windows-msvc",
+          }
           identities = sorted(root.glob("*.identity.json"))
           if len(identities) != len(expected_targets):
-              raise SystemExit(f"expected two archive identity receipts, found {len(identities)}")
+              raise SystemExit(f"expected {len(expected_targets)} archive identity receipts, found {len(identities)}")
           seen = set()
           for identity_path in identities:
               identity = json.loads(identity_path.read_text(encoding="utf-8"))
@@ -382,6 +389,7 @@ jobs:
 
           mac_sha="$(awk '{print $1}' "$dist/faber-v${VERSION}-aarch64-apple-darwin.tar.gz.sha256")"
           lin_sha="$(awk '{print $1}' "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256")"
+          win_sha="$(awk '{print $1}' "$dist/faber-v${VERSION}-x86_64-pc-windows-msvc.tar.gz.sha256")"
           rel_url="https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG}"
           {
             echo ""
@@ -393,6 +401,7 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| macOS (Apple Silicon) | [\`faber-v${VERSION}-aarch64-apple-darwin.tar.gz\`](https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/faber-v${VERSION}-aarch64-apple-darwin.tar.gz) | \`${mac_sha}\` |"
             echo "| Linux (x86_64, glibc 2.28+) | [\`faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz\`](https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz) | \`${lin_sha}\` |"
+            echo "| Windows (x86_64, MSVC) | [\`faber-v${VERSION}-x86_64-pc-windows-msvc.tar.gz\`](https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/faber-v${VERSION}-x86_64-pc-windows-msvc.tar.gz) | \`${win_sha}\` |"
           } >> "$notes"
 
       - name: Mint release publish token
@@ -438,6 +447,9 @@ jobs:
             "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
             "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256"
             "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.identity.json"
+            "$dist/faber-v${VERSION}-x86_64-pc-windows-msvc.tar.gz"
+            "$dist/faber-v${VERSION}-x86_64-pc-windows-msvc.tar.gz.sha256"
+            "$dist/faber-v${VERSION}-x86_64-pc-windows-msvc.identity.json"
           )
 
           gh release create "$RELEASE_TAG" "${assets[@]}" \
@@ -456,10 +468,14 @@ jobs:
 
           root = Path(sys.argv[1])
           version, commit = sys.argv[2:4]
-          expected_targets = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+          expected_targets = {
+              "x86_64-unknown-linux-gnu",
+              "aarch64-apple-darwin",
+              "x86_64-pc-windows-msvc",
+          }
           identities = sorted(root.glob("*.identity.json"))
           if len(identities) != len(expected_targets):
-              raise SystemExit(f"expected two archive identity receipts, found {len(identities)}")
+              raise SystemExit(f"expected {len(expected_targets)} archive identity receipts, found {len(identities)}")
           seen = set()
           for identity_path in identities:
               identity = json.loads(identity_path.read_text(encoding="utf-8"))

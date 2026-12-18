@@ -83,17 +83,37 @@ jobs:
             target: aarch64-apple-darwin
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       FABER_TAG: ${{ needs.plan.outputs.faber_tag }}
       TARGET: ${{ matrix.target }}
+      PYTHONUTF8: "1"
     steps:
       - name: Check out source
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      - name: Configure MSVC developer environment (Windows)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Set up Node.js (Windows)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python (Windows)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Download faber (${{ env.FABER_TAG }})
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -103,24 +123,33 @@ jobs:
             --pattern "faber-v*-${TARGET}.tar.gz" --pattern "faber-v*-${TARGET}.tar.gz.sha256"
           (cd "$d" && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c ./*.tar.gz.sha256; else shasum -a 256 -c ./*.tar.gz.sha256; fi)
           tar xzf "$d"/*.tar.gz -C "$d"
-          echo "FABER_BIN=$d/bin/faber" >> "$GITHUB_ENV"
+          if [[ "$TARGET" == *-windows-* ]]; then
+            echo "FABER_BIN=$d/bin/faber.exe" >> "$GITHUB_ENV"
+          else
+            echo "FABER_BIN=$d/bin/faber" >> "$GITHUB_ENV"
+          fi
 
       - name: Build and verify faber-emit-wasm
         shell: bash
         run: |
           set -euo pipefail
+          PYTHON="$(command -v python3 || command -v python)"
+          EXE_SUFFIX=""
+          if [[ "$TARGET" == *-windows-* ]]; then
+            EXE_SUFFIX=".exe"
+          fi
           "$FABER_BIN" build -t clif -o "$RUNNER_TEMP/wasm-bin" emitters/wasm
-          BINARY="$RUNNER_TEMP/wasm-bin/$COMPONENT"
-          test -x "$BINARY"
-          FABER="$FABER_BIN" FABER_EMIT_WASM_BIN="$BINARY" python3 emitters/wasm/tests/verify.py
+          BINARY="$RUNNER_TEMP/wasm-bin/${COMPONENT}${EXE_SUFFIX}"
+          test -f "$BINARY"
+          FABER="$FABER_BIN" FABER_EMIT_WASM_BIN="$BINARY" "$PYTHON" emitters/wasm/tests/verify.py
           CAPS_JSON="$("$BINARY" capabilities)"
           echo "Capabilities: ${CAPS_JSON}"
 
           DIST_DIR="${RUNNER_TEMP}/release-dist"
           STAGE_DIR="${RUNNER_TEMP}/stage"
           mkdir -p "$DIST_DIR" "${STAGE_DIR}/bin"
-          cp "$BINARY" "${STAGE_DIR}/bin/${COMPONENT}"
-          chmod 0755 "${STAGE_DIR}/bin/${COMPONENT}"
+          cp "$BINARY" "${STAGE_DIR}/bin/${COMPONENT}${EXE_SUFFIX}"
+          chmod 0755 "${STAGE_DIR}/bin/${COMPONENT}${EXE_SUFFIX}"
 
           ARCHIVE_NAME="${COMPONENT}-v${VERSION}-${TARGET}.tar.gz"
           ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
@@ -135,7 +164,7 @@ jobs:
           CHECKSUM_PATH="$CHECKSUM_PATH" \
           IDENTITY_PATH="$IDENTITY_PATH" \
           COMMIT_SHA="${GITHUB_SHA}" \
-          python3 - <<'PY'
+          "$PYTHON" - <<'PY'
           import hashlib, json, os
           from pathlib import Path
 
@@ -204,7 +233,7 @@ jobs:
 
           root = Path(sys.argv[1])
           version, commit = sys.argv[2:]
-          expected = {"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"}
+          expected = {"aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"}
           seen = set()
           for path in sorted(root.glob("*.identity.json")):
               data = json.loads(path.read_text(encoding="utf-8"))
