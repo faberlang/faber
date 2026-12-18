@@ -299,7 +299,7 @@ fn sanitize_coff_archive_strips_longname_and_file_symbol_directories_in_place() 
 
     // COFF `//` longnames table with Windows backslash, forward-slash, and bare entries.
     let entry1 = b"D:\\a\\faber\\faber\\target\\x86_64-pc-windows-msvc\\release\\sqlite3.o\0";
-    let entry2 = b"C:/Users/runneradmin/.cargo/registry/src/ring/curve25519.o\0";
+    let entry2 = b"C:/cargo/registry/src/ring/curve25519.o\0";
     let entry3 = b"already_bare.o\0";
     let mut longnames = Vec::new();
     let offset1 = longnames.len();
@@ -311,9 +311,7 @@ fn sanitize_coff_archive_strips_longname_and_file_symbol_directories_in_place() 
     push_ar_member(&mut archive, "//", &longnames);
 
     // COFF `.obj` member carrying a `.file` symbol with a full registry path.
-    let obj = synthetic_coff_obj(
-        "C:\\Users\\runneradmin\\.cargo\\registry\\src\\ring-0.17.14\\crypto\\curve25519.c",
-    );
+    let obj = synthetic_coff_obj("C:\\cargo\\registry\\src\\ring-0.17.14\\crypto\\curve25519.c");
     push_ar_member(&mut archive, &format!("/{offset1}"), &obj);
 
     let original_len = archive.len();
@@ -323,7 +321,7 @@ fn sanitize_coff_archive_strips_longname_and_file_symbol_directories_in_place() 
 
     let text = String::from_utf8_lossy(&archive);
     assert!(!text.contains("D:\\a\\faber"), "repo path leaked");
-    assert!(!text.contains("runneradmin"), "registry path leaked");
+    assert!(!text.contains("registry"), "registry path leaked");
     assert!(text.contains("sqlite3.o\0"), "sqlite3 basename preserved");
     assert!(
         text.contains("curve25519.o\0"),
