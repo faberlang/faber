@@ -196,7 +196,7 @@ pub(crate) fn sanitize_coff_archive_paths(bytes: &mut [u8]) -> usize {
         if is_longnames {
             sanitized += sanitize_coff_longnames(&mut bytes[body_start..body_end]);
         } else if !is_linker_member {
-            sanitized += sanitize_coff_object_file_symbols(&mut bytes[body_start..body_end]);
+            sanitized += sanitize_coff_object(&mut bytes[body_start..body_end]);
         }
         // `ar` members are 2-byte aligned; odd-sized members are followed by a `\n` pad byte.
         offset = body_end + (size & 1);
@@ -210,25 +210,16 @@ fn sanitize_coff_longnames(table: &mut [u8]) -> usize {
     if !table.contains(&0) {
         return 0;
     }
-    let mut count = 0;
-    let mut start = 0;
-    while start < table.len() {
-        let end = table[start..]
-            .iter()
-            .position(|&b| b == 0)
-            .map_or(table.len(), |rel| start + rel);
-        if end > start && strip_dir_prefix_in_place(&mut table[start..end]) {
-            count += 1;
-        }
-        start = end + 1;
-    }
-    count
+    sanitize_nul_terminated_strings(table)
 }
 
-/// Sanitize `IMAGE_SYM_CLASS_FILE` (`.file`, class `103`) auxiliary symbol records inside a COFF
-/// `.obj` (both standard COFF and BigObj formats) in-place.
-fn sanitize_coff_object_file_symbols(obj: &mut [u8]) -> usize {
+/// Sanitize host paths inside one COFF `.obj` (standard COFF or BigObj) in-place:
+/// - `.debug$S` CodeView C13 subsections (`S_OBJNAME`, `S_ENVBLOCK`, `DEBUG_S_STRINGTABLE`),
+///   which MSVC `cl.exe` emits even without `/Zi` or `/Z7`
+/// - `IMAGE_SYM_CLASS_FILE` (`.file`, class `103`) auxiliary symbol records
+fn sanitize_coff_object(obj: &mut [u8]) -> usize {
     const IMAGE_SYM_CLASS_FILE: u8 = 103;
+    const SECTION_HEADER_SIZE: usize = 40;
     const BIGOBJ_MAGIC: [u8; 16] = [
         0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc,
         0xb8,
@@ -238,56 +229,191 @@ fn sanitize_coff_object_file_symbols(obj: &mut [u8]) -> usize {
     }
     let sig1 = u16::from_le_bytes([obj[0], obj[1]]);
     let sig2 = u16::from_le_bytes([obj[2], obj[3]]);
-    let (sym_offset, num_syms, sym_size, class_offset, aux_offset) = if sig1 == 0 && sig2 == 0xFFFF
-    {
-        // AnonObjectHeaderBigobj (56-byte header, 20-byte symbols).
-        if obj.len() < 56 {
-            return 0;
-        }
-        let version = u16::from_le_bytes([obj[4], obj[5]]);
-        if version < 2 || obj[12..28] != BIGOBJ_MAGIC {
-            return 0;
-        }
-        let ptr = u32::from_le_bytes([obj[44], obj[45], obj[46], obj[47]]) as usize;
-        let count = u32::from_le_bytes([obj[48], obj[49], obj[50], obj[51]]) as usize;
-        (ptr, count, 20usize, 18usize, 19usize)
-    } else {
-        // Standard COFF FileHeader (20-byte header, 18-byte symbols).
-        let ptr = u32::from_le_bytes([obj[8], obj[9], obj[10], obj[11]]) as usize;
-        let count = u32::from_le_bytes([obj[12], obj[13], obj[14], obj[15]]) as usize;
-        (ptr, count, 18usize, 16usize, 17usize)
-    };
-    if sym_offset == 0 || num_syms == 0 {
-        return 0;
-    }
-    let Some(table_bytes) = num_syms.checked_mul(sym_size) else {
-        return 0;
-    };
-    let Some(table_end) = sym_offset.checked_add(table_bytes) else {
-        return 0;
-    };
-    if table_end > obj.len() {
-        return 0;
-    }
+    let (sec_table_start, num_sections, sym_offset, num_syms, sym_size, class_offset, aux_offset) =
+        if sig1 == 0 && sig2 == 0xFFFF {
+            // AnonObjectHeaderBigobj (56-byte header, 20-byte symbols).
+            if obj.len() < 56 {
+                return 0;
+            }
+            let version = u16::from_le_bytes([obj[4], obj[5]]);
+            if version < 2 || obj[12..28] != BIGOBJ_MAGIC {
+                return 0;
+            }
+            let secs = u32::from_le_bytes([obj[44], obj[45], obj[46], obj[47]]) as usize;
+            let ptr = u32::from_le_bytes([obj[48], obj[49], obj[50], obj[51]]) as usize;
+            let count = u32::from_le_bytes([obj[52], obj[53], obj[54], obj[55]]) as usize;
+            (56usize, secs, ptr, count, 20usize, 18usize, 19usize)
+        } else {
+            // Standard COFF FileHeader (20-byte header, 18-byte symbols).
+            let secs = u16::from_le_bytes([obj[2], obj[3]]) as usize;
+            let ptr = u32::from_le_bytes([obj[8], obj[9], obj[10], obj[11]]) as usize;
+            let count = u32::from_le_bytes([obj[12], obj[13], obj[14], obj[15]]) as usize;
+            let opt_size = u16::from_le_bytes([obj[16], obj[17]]) as usize;
+            (
+                20usize + opt_size,
+                secs,
+                ptr,
+                count,
+                18usize,
+                16usize,
+                17usize,
+            )
+        };
 
     let mut sanitized = 0;
-    let mut index = 0;
-    while index < num_syms {
-        let entry_start = sym_offset + index * sym_size;
-        let storage_class = obj[entry_start + class_offset];
-        let num_aux = obj[entry_start + aux_offset] as usize;
-        if storage_class == IMAGE_SYM_CLASS_FILE && num_aux > 0 && index + 1 + num_aux <= num_syms {
-            let aux_start = entry_start + sym_size;
-            let aux_end = aux_start + num_aux * sym_size;
-            let aux = &mut obj[aux_start..aux_end];
-            let str_end = aux.iter().position(|&b| b == 0).unwrap_or(aux.len());
-            if strip_dir_prefix_in_place(&mut aux[..str_end]) {
-                sanitized += 1;
+
+    // 1. Sanitize `.debug$S` CodeView C13 sections (`S_OBJNAME`, `S_ENVBLOCK`, string table).
+    if let Some(sec_table_bytes) = num_sections.checked_mul(SECTION_HEADER_SIZE)
+        && let Some(sec_table_end) = sec_table_start.checked_add(sec_table_bytes)
+        && sec_table_end <= obj.len()
+    {
+        for sec_idx in 0..num_sections {
+            let hdr_start = sec_table_start + sec_idx * SECTION_HEADER_SIZE;
+            if &obj[hdr_start..hdr_start + 8] != b".debug$S" {
+                continue;
+            }
+            let raw_size = u32::from_le_bytes([
+                obj[hdr_start + 16],
+                obj[hdr_start + 17],
+                obj[hdr_start + 18],
+                obj[hdr_start + 19],
+            ]) as usize;
+            let raw_ptr = u32::from_le_bytes([
+                obj[hdr_start + 20],
+                obj[hdr_start + 21],
+                obj[hdr_start + 22],
+                obj[hdr_start + 23],
+            ]) as usize;
+            if let Some(raw_end) = raw_ptr.checked_add(raw_size)
+                && raw_end <= obj.len()
+            {
+                sanitized += sanitize_codeview_debug_s(&mut obj[raw_ptr..raw_end]);
             }
         }
-        index += 1 + num_aux;
+    }
+
+    // 2. Sanitize COFF symbol-table `.file` auxiliary records.
+    if sym_offset != 0
+        && num_syms != 0
+        && let Some(table_bytes) = num_syms.checked_mul(sym_size)
+        && let Some(table_end) = sym_offset.checked_add(table_bytes)
+        && table_end <= obj.len()
+    {
+        let mut index = 0;
+        while index < num_syms {
+            let entry_start = sym_offset + index * sym_size;
+            let storage_class = obj[entry_start + class_offset];
+            let num_aux = obj[entry_start + aux_offset] as usize;
+            if storage_class == IMAGE_SYM_CLASS_FILE
+                && num_aux > 0
+                && index + 1 + num_aux <= num_syms
+            {
+                let aux_start = entry_start + sym_size;
+                let aux_end = aux_start + num_aux * sym_size;
+                let aux = &mut obj[aux_start..aux_end];
+                let str_end = aux.iter().position(|&b| b == 0).unwrap_or(aux.len());
+                if strip_dir_prefix_in_place(&mut aux[..str_end]) {
+                    sanitized += 1;
+                }
+            }
+            index += 1 + num_aux;
+        }
     }
     sanitized
+}
+
+/// Sanitize path strings inside a CodeView C13 `.debug$S` section in-place.
+fn sanitize_codeview_debug_s(section: &mut [u8]) -> usize {
+    const CV_SIGNATURE_C13: u32 = 4;
+    const DEBUG_S_SYMBOLS: u32 = 0x0000_00F1;
+    const DEBUG_S_STRINGTABLE: u32 = 0x0000_00F3;
+    const DEBUG_S_IGNORE: u32 = 0x8000_0000;
+    const S_OBJNAME: u16 = 0x1101;
+    const S_ENVBLOCK: u16 = 0x113D;
+
+    if section.len() < 4
+        || u32::from_le_bytes([section[0], section[1], section[2], section[3]]) != CV_SIGNATURE_C13
+    {
+        return 0;
+    }
+    let mut sanitized = 0;
+    let mut pos = 4;
+    while pos + 8 <= section.len() {
+        let kind = u32::from_le_bytes([
+            section[pos],
+            section[pos + 1],
+            section[pos + 2],
+            section[pos + 3],
+        ]);
+        let len = u32::from_le_bytes([
+            section[pos + 4],
+            section[pos + 5],
+            section[pos + 6],
+            section[pos + 7],
+        ]) as usize;
+        let data_start = pos + 8;
+        let Some(data_end) = data_start.checked_add(len) else {
+            break;
+        };
+        if data_end > section.len() {
+            break;
+        }
+        if (kind & DEBUG_S_IGNORE) == 0 {
+            let sub = &mut section[data_start..data_end];
+            if kind == DEBUG_S_SYMBOLS {
+                let mut rec_pos = 0;
+                while rec_pos + 4 <= sub.len() {
+                    let rec_len = u16::from_le_bytes([sub[rec_pos], sub[rec_pos + 1]]) as usize;
+                    if rec_len < 2 {
+                        break;
+                    }
+                    let Some(rec_end) = (rec_pos + 2).checked_add(rec_len) else {
+                        break;
+                    };
+                    if rec_end > sub.len() {
+                        break;
+                    }
+                    let rec_kind = u16::from_le_bytes([sub[rec_pos + 2], sub[rec_pos + 3]]);
+                    let payload = &mut sub[rec_pos + 4..rec_end];
+                    if rec_kind == S_OBJNAME && payload.len() > 4 {
+                        let name_bytes = &mut payload[4..];
+                        let str_end = name_bytes
+                            .iter()
+                            .position(|&b| b == 0)
+                            .unwrap_or(name_bytes.len());
+                        if strip_dir_prefix_in_place(&mut name_bytes[..str_end]) {
+                            sanitized += 1;
+                        }
+                    } else if rec_kind == S_ENVBLOCK && payload.len() > 1 {
+                        sanitized += sanitize_nul_terminated_strings(&mut payload[1..]);
+                    }
+                    rec_pos = rec_end;
+                }
+            } else if kind == DEBUG_S_STRINGTABLE {
+                sanitized += sanitize_nul_terminated_strings(sub);
+            }
+        }
+        // CodeView C13 subsections are 4-byte aligned.
+        pos = (data_end + 3) & !3;
+    }
+    sanitized
+}
+
+/// Strip directory prefixes in-place across a buffer of NUL-terminated strings.
+fn sanitize_nul_terminated_strings(buf: &mut [u8]) -> usize {
+    let mut count = 0;
+    let mut start = 0;
+    while start < buf.len() {
+        let end = buf[start..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(buf.len(), |rel| start + rel);
+        if end > start && strip_dir_prefix_in_place(&mut buf[start..end]) {
+            count += 1;
+        }
+        start = end + 1;
+    }
+    count
 }
 
 /// Replace `path` bytes in-place with just its basename, NUL-padding the remainder.

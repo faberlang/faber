@@ -267,16 +267,57 @@ fn push_ar_member(archive: &mut Vec<u8>, name: &str, body: &[u8]) {
     }
 }
 
-fn synthetic_coff_obj(file_symbol_path: &str) -> Vec<u8> {
-    let mut obj = vec![0u8; 20];
-    // Machine = AMD64 (0x8664)
-    obj[0..2].copy_from_slice(&0x8664u16.to_le_bytes());
+fn synthetic_coff_obj(file_symbol_path: &str, objname_path: &str) -> Vec<u8> {
+    // Build a `.debug$S` CodeView C13 section containing `DEBUG_S_SYMBOLS` -> `S_OBJNAME` (`0x1101`)
+    // and `DEBUG_S_STRINGTABLE` (`0xF3`), mirroring what MSVC `cl.exe` emits even without `/Zi`.
+    let mut debug_s = Vec::new();
+    debug_s.extend_from_slice(&4u32.to_le_bytes()); // CV_SIGNATURE_C13
+
+    let mut objname_rec = Vec::new();
+    objname_rec.extend_from_slice(&0x1101u16.to_le_bytes()); // S_OBJNAME
+    objname_rec.extend_from_slice(&0u32.to_le_bytes()); // signature
+    objname_rec.extend_from_slice(objname_path.as_bytes());
+    objname_rec.push(0);
+    while (objname_rec.len() + 2) % 4 != 0 {
+        objname_rec.push(0);
+    }
+    let mut sym_sub = Vec::new();
+    sym_sub.extend_from_slice(&(objname_rec.len() as u16).to_le_bytes());
+    sym_sub.extend_from_slice(&objname_rec);
+
+    debug_s.extend_from_slice(&0x0000_00F1u32.to_le_bytes()); // DEBUG_S_SYMBOLS
+    debug_s.extend_from_slice(&(sym_sub.len() as u32).to_le_bytes());
+    debug_s.extend_from_slice(&sym_sub);
+    while debug_s.len() % 4 != 0 {
+        debug_s.push(0);
+    }
+
+    let mut str_sub = vec![0u8];
+    str_sub.extend_from_slice(b"D:\\a\\faber\\faber\\runtime\\clif\\helper.c\0");
+    debug_s.extend_from_slice(&0x0000_00F3u32.to_le_bytes()); // DEBUG_S_STRINGTABLE
+    debug_s.extend_from_slice(&(str_sub.len() as u32).to_le_bytes());
+    debug_s.extend_from_slice(&str_sub);
+
+    // 20-byte COFF header + 1 section header (40 bytes) = 60 bytes before raw section data.
+    let raw_ptr: usize = 20 + 40;
+    let sym_ptr: usize = raw_ptr + debug_s.len();
     let path_bytes = file_symbol_path.as_bytes();
     let aux_slots = path_bytes.len().div_ceil(18).max(1);
     let num_syms = 1 + aux_slots;
-    // PointerToSymbolTable = 20, NumberOfSymbols = num_syms
-    obj[8..12].copy_from_slice(&20u32.to_le_bytes());
+
+    let mut obj = vec![0u8; 20];
+    // Machine = AMD64 (0x8664), NumberOfSections = 1
+    obj[0..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    obj[2..4].copy_from_slice(&1u16.to_le_bytes());
+    obj[8..12].copy_from_slice(&(sym_ptr as u32).to_le_bytes());
     obj[12..16].copy_from_slice(&(num_syms as u32).to_le_bytes());
+
+    let mut sec_hdr = [0u8; 40];
+    sec_hdr[0..8].copy_from_slice(b".debug$S");
+    sec_hdr[16..20].copy_from_slice(&(debug_s.len() as u32).to_le_bytes());
+    sec_hdr[20..24].copy_from_slice(&(raw_ptr as u32).to_le_bytes());
+    obj.extend_from_slice(&sec_hdr);
+    obj.extend_from_slice(&debug_s);
 
     let mut file_sym = [0u8; 18];
     file_sym[..5].copy_from_slice(b".file");
@@ -291,7 +332,7 @@ fn synthetic_coff_obj(file_symbol_path: &str) -> Vec<u8> {
 }
 
 #[test]
-fn sanitize_coff_archive_strips_longname_and_file_symbol_directories_in_place() {
+fn sanitize_coff_archive_strips_longname_debug_s_and_file_symbol_directories_in_place() {
     let mut archive = b"!<arch>\n".to_vec();
     // First linker member `/` must remain untouched.
     let linker_body = b"\x00\x00\x00\x01\x00\x00\x01\x00sym\0";
@@ -310,13 +351,19 @@ fn sanitize_coff_archive_strips_longname_and_file_symbol_directories_in_place() 
     longnames.extend_from_slice(entry3);
     push_ar_member(&mut archive, "//", &longnames);
 
-    // COFF `.obj` member carrying a `.file` symbol with a full registry path.
-    let obj = synthetic_coff_obj("C:\\cargo\\registry\\src\\ring-0.17.14\\crypto\\curve25519.c");
+    // COFF `.obj` member carrying a `.file` symbol + `.debug$S` `S_OBJNAME` and string table.
+    let obj = synthetic_coff_obj(
+        "C:\\cargo\\registry\\src\\ring-0.17.14\\crypto\\curve25519.c",
+        "D:\\a\\faber\\faber\\target\\x86_64-pc-windows-msvc\\release\\build\\ring\\out\\curve25519.o",
+    );
     push_ar_member(&mut archive, &format!("/{offset1}"), &obj);
 
     let original_len = archive.len();
     let sanitized = sanitize_coff_archive_paths(&mut archive);
-    assert_eq!(sanitized, 3, "expected 2 longnames + 1 COFF .file symbol");
+    assert_eq!(
+        sanitized, 5,
+        "expected 2 longnames + 1 S_OBJNAME + 1 DEBUG_S_STRINGTABLE + 1 COFF .file symbol"
+    );
     assert_eq!(archive.len(), original_len, "archive size must not change");
 
     let text = String::from_utf8_lossy(&archive);
@@ -330,6 +377,10 @@ fn sanitize_coff_archive_strips_longname_and_file_symbol_directories_in_place() 
     assert!(
         text.contains("curve25519.c\0"),
         "curve25519.c .file symbol preserved"
+    );
+    assert!(
+        text.contains("helper.c\0"),
+        "helper.c string table basename preserved"
     );
 
     // Verify `/<offset>` boundaries inside `//` still start at the exact original offsets.
