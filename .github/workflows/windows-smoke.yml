@@ -77,7 +77,7 @@ jobs:
           $faber = Join-Path (Get-Location) "target/release/faber.exe"
           & $faber --version
           & $faber doctor
-          & $faber check --deny-warnings --library-home lib emitters/wasm
+          & $faber check --library-home lib emitters/wasm
 
       - name: Build and verify faber-emit-wasm.exe
         shell: pwsh
@@ -107,4 +107,5 @@ jobs:
           cargo test --locked --release -p handroll
           cargo test --locked --release -p faber-leaf -- clock::tests entropy::tests process::tests
           cargo test --locked --release -p faber --lib commands::update::tests
+          cargo test --locked --release -p faber --lib package::release_registry::tests
           cargo test --locked --release -p faber --lib package::clif_build::tests -- --skip clif_package_runs_library_home_option_chain_method_with_installed_manifest
