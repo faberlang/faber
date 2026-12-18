@@ -27,4 +27,15 @@ main {
     }
 
     console.write_line(«while_acc=§»(acc))
+
+    let list<int> vals ← [10, 20, 30, 40, 50]
+    let int pos ← 1
+    let int width ← 3
+    mut int slice_sum ← 0
+
+    for range pos ‥ (pos + width) let i {
+        slice_sum ← slice_sum + vals[i]
+    }
+
+    console.write_line(«slice_sum=§»(slice_sum))
 }
