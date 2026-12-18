@@ -355,11 +355,11 @@ jobs:
           tar -xzf "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -C "$unpack"
           faber_bin="$(find "$unpack" -type f -name faber | head -n 1)"
           [[ -x "$faber_bin" ]] || { echo "::error::faber binary missing from Linux archive" >&2; exit 1; }
-          got_ver="$("$faber_bin" --version)"
+          got_ver="$("$faber_bin" --version | head -n 1 | tr -d '\r')"
           echo "Promoted Linux binary reports: ${got_ver}"
-          expected_prefix="faber ${VERSION} ("
-          if [[ "$got_ver" != "${expected_prefix}"* ]]; then
-            echo "::error::expected promoted binary version starting with '${expected_prefix}', got '${got_ver}'" >&2
+          expected_ver="faber ${VERSION}"
+          if [[ "$got_ver" != "$expected_ver" && "$got_ver" != "${expected_ver} ("* ]]; then
+            echo "::error::expected promoted binary version '${expected_ver}', got '${got_ver}'" >&2
             exit 1
           fi
 
