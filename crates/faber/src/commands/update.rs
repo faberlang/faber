@@ -178,6 +178,11 @@ impl RollingChannel {
         }
     }
 
+    /// Managed slot basename inside `<prefix>/bin`, including `.exe` on Windows.
+    pub(crate) fn slot_file_name(self) -> String {
+        format!("{}{EXE_SUFFIX}", self.binary_name())
+    }
+
     /// Managed symlink basename inside `<prefix>/bin`.
     pub(crate) const fn binary_name(self) -> &'static str {
         match self {
@@ -379,13 +384,35 @@ pub(crate) enum InstalledTarget {
     Release(Version),
 }
 
+/// Executable filename suffix for the running platform (`".exe"` on Windows, `""` on Unix).
+const EXE_SUFFIX: &str = std::env::consts::EXE_SUFFIX;
+
+/// Strip a trailing `.exe` suffix (ASCII case-insensitive) so inventory and target parsing accept
+/// both Unix (`faber-1.38.0`) and Windows (`faber-1.38.0.exe`) managed filenames uniformly.
+fn strip_exe_suffix(name: &str) -> &str {
+    name.get(..name.len().saturating_sub(4))
+        .filter(|_| {
+            name.get(name.len().saturating_sub(4)..)
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe"))
+        })
+        .unwrap_or(name)
+}
+
+/// Canonical managed filename for one release binary (`faber-<semver>` on Unix,
+/// `faber-<semver>.exe` on Windows).
+pub(crate) fn release_binary_file_name(version: &Version) -> String {
+    format!("faber-{version}{EXE_SUFFIX}")
+}
+
 impl InstalledTarget {
     /// Basename inside `<prefix>/bin`.
     pub(crate) fn file_name(&self) -> String {
         match self {
-            Self::Rolling(channel) => channel.binary_name().to_owned(),
-            Self::RollingBuild(channel, hash) => format!("{}{hash}", channel.hash_prefix()),
-            Self::Release(version) => format!("faber-{version}"),
+            Self::Rolling(channel) => channel.slot_file_name(),
+            Self::RollingBuild(channel, hash) => {
+                format!("{}{hash}{EXE_SUFFIX}", channel.hash_prefix())
+            }
+            Self::Release(version) => release_binary_file_name(version),
         }
     }
 
@@ -398,31 +425,33 @@ impl InstalledTarget {
         }
     }
 
-    /// Parse a managed symlink basename (`faber-edge`, `faber-danger-zone`, their cached builds,
-    /// or `faber-<semver>`).
+    /// Parse a managed symlink/marker basename (`faber-edge`, `faber-danger-zone`, their cached
+    /// builds, or `faber-<semver>`, with or without a `.exe` suffix).
     pub(crate) fn from_file_name(name: &str) -> Option<Self> {
+        let stem = strip_exe_suffix(name);
         for channel in RollingChannel::ALL {
-            if name == channel.binary_name() {
+            if stem == channel.binary_name() {
                 return Some(Self::Rolling(channel));
             }
             if let Some(hash) = parse_rolling_cached_hash(channel, name) {
                 return Some(Self::RollingBuild(channel, hash.to_owned()));
             }
         }
-        name.strip_prefix("faber-")
+        stem.strip_prefix("faber-")
             .and_then(|raw| Version::parse(raw).ok())
             .map(Self::Release)
     }
 }
 
-/// Format the cached filename `faber-<channel>-<sha256-12>` for a verified binary SHA-256 digest.
+/// Format the cached filename `faber-<channel>-<sha256-12>` (plus `.exe` on Windows) for a
+/// verified binary SHA-256 digest.
 pub(crate) fn rolling_binary_file_name(channel: RollingChannel, binary_sha256: &str) -> String {
     let end = binary_sha256
         .char_indices()
         .nth(EDGE_HASH_LEN)
         .map_or(binary_sha256.len(), |(index, _)| index);
     format!(
-        "{}{}",
+        "{}{}{EXE_SUFFIX}",
         channel.hash_prefix(),
         binary_sha256[..end].to_ascii_lowercase()
     )
@@ -434,9 +463,11 @@ pub(crate) fn edge_binary_file_name(binary_sha256: &str) -> String {
     rolling_binary_file_name(RollingChannel::Edge, binary_sha256)
 }
 
-/// Extract the 12-character lowercase hex hash from a cached `faber-<channel>-<sha256-12>` filename.
+/// Extract the 12-character lowercase hex hash from a cached `faber-<channel>-<sha256-12>`
+/// filename (accepting an optional `.exe` suffix).
 pub(crate) fn parse_rolling_cached_hash(channel: RollingChannel, file_name: &str) -> Option<&str> {
-    let hash = file_name.strip_prefix(channel.hash_prefix())?;
+    let stem = strip_exe_suffix(file_name);
+    let hash = stem.strip_prefix(channel.hash_prefix())?;
     if hash.len() != EDGE_HASH_LEN {
         return None;
     }
@@ -897,7 +928,7 @@ pub(crate) fn run_update_with(
         .as_deref()
         .unwrap_or(DOWNLOAD_BASE)
         .trim_end_matches('/');
-    let target_name = format!("faber-{target}");
+    let target_name = release_binary_file_name(&target);
     let target_path = bin_dir.join(&target_name);
     let active = active_version(&bin_dir);
 
@@ -969,7 +1000,7 @@ pub(crate) fn run_update_edge_with(
     transport: &mut dyn RegistryTransport,
 ) -> Result<Option<PostUpdateSyncOutcome>, UpdateError> {
     let channel = edge.channel;
-    let slot_name = channel.binary_name();
+    let slot_name = channel.slot_file_name();
     let with_emitters = parse_optional_with_emitters(args.with_emitters.as_deref())?;
     let current = current_version()?;
     let bin_dir = managed_bin_dir(args.prefix.as_deref())?;
@@ -984,7 +1015,7 @@ pub(crate) fn run_update_edge_with(
         .trim_end_matches('/');
     let cached_name = rolling_binary_file_name(channel, &edge.binary_sha256);
     let cached_path = bin_dir.join(&cached_name);
-    let slot_link_path = bin_dir.join(slot_name);
+    let slot_link_path = bin_dir.join(&slot_name);
     let active = active_version(&bin_dir);
 
     let current_label = match current_build_commit() {
@@ -1033,17 +1064,17 @@ pub(crate) fn run_update_edge_with(
         }
     };
 
-    if active.as_deref() == Some(slot_name) {
+    if active.as_deref() == Some(slot_name.as_str()) {
         ensure_fsh_symlink(&bin_dir)?;
         println!(
             "{}",
-            format_active_rolling_line(slot_name, &cached_name, !changed)
+            format_active_rolling_line(&slot_name, &cached_name, !changed)
         );
     } else {
-        point_symlink_name(&bin_dir, slot_name)?;
+        point_symlink_name(&bin_dir, &slot_name)?;
         println!(
             "{}",
-            format_active_rolling_line(slot_name, &cached_name, false)
+            format_active_rolling_line(&slot_name, &cached_name, false)
         );
     }
 
@@ -1078,11 +1109,11 @@ fn collect_rolling_uninstall_targets(
     channel: RollingChannel,
     active: Option<&str>,
 ) -> Vec<InstalledTarget> {
-    let slot_name = channel.binary_name();
+    let slot_name = channel.slot_file_name();
     let builds = installed_rolling_builds(bin_dir, channel);
-    let slot_exists = fs::symlink_metadata(bin_dir.join(slot_name)).is_ok();
+    let slot_exists = fs::symlink_metadata(bin_dir.join(&slot_name)).is_ok();
     let mut targets = Vec::with_capacity(builds.len() + 1);
-    if slot_exists || builds.is_empty() || active == Some(slot_name) {
+    if slot_exists || builds.is_empty() || active == Some(slot_name.as_str()) {
         targets.push(InstalledTarget::Rolling(channel));
     }
     targets.extend(
@@ -1161,7 +1192,16 @@ pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
             }
             Err(err) => return Err(format!("cannot remove {}: {err}", path.display()).into()),
         }
+        if let InstalledTarget::Rolling(channel) = target {
+            drop(fs::remove_file(
+                bin_dir.join(format!(".{}-active", channel.binary_name())),
+            ));
+        }
         if !args.all && active.as_deref() == Some(name.as_str()) && !removed_link {
+            let marker = bin_dir.join(".faber-active");
+            if marker.is_file() {
+                drop(fs::remove_file(&marker));
+            }
             match fs::remove_file(&link) {
                 Ok(()) => {
                     println!("removed {}", link.display());
@@ -1174,6 +1214,10 @@ pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     }
 
     if args.all && !removed_link {
+        let marker = bin_dir.join(".faber-active");
+        if marker.is_file() {
+            drop(fs::remove_file(&marker));
+        }
         match fs::symlink_metadata(&link) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 fs::remove_file(&link)
@@ -1698,7 +1742,7 @@ pub(crate) fn install_release(
     let staged = bin_dir.join(format!(".faber-{version}.tmp"));
     fs::remove_file(&staged).ok();
     extract_bin(&archive, &staged)?;
-    let target = bin_dir.join(format!("faber-{version}"));
+    let target = bin_dir.join(release_binary_file_name(version));
     if let Err(err) = fs::rename(&staged, &target) {
         fs::remove_file(&staged).ok();
         return Err(UpdateError::cant_create(format!(
@@ -1737,7 +1781,7 @@ pub(crate) fn install_edge_release(
     let channel = edge.channel;
     let cached_name = rolling_binary_file_name(channel, &edge.binary_sha256);
     let cached_path = bin_dir.join(&cached_name);
-    let slot_link = bin_dir.join(channel.binary_name());
+    let slot_link = bin_dir.join(channel.slot_file_name());
 
     if active_rolling_target(bin_dir, channel).as_deref() == Some(cached_name.as_str())
         && edge_binary_matches(&cached_path, &edge.binary_sha256)
@@ -1902,8 +1946,12 @@ pub(crate) fn extract_bin(archive: &[u8], dest: &Path) -> Result<(), UpdateError
     extract_bin_with_digest(archive, dest).map(|_| ())
 }
 
-/// Extract `bin/faber` to `dest`, returning the extracted file's lowercase SHA-256 digest.
+/// Extract `bin/faber` (or `bin/faber.exe`) to `dest` from either a `.tar.gz` or `.zip` release
+/// archive, returning the extracted file's lowercase SHA-256 digest.
 fn extract_bin_with_digest(archive: &[u8], dest: &Path) -> Result<String, UpdateError> {
+    if archive.starts_with(b"PK\x03\x04") {
+        return extract_zip_bin_with_digest(archive, dest);
+    }
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut tar = tar::Archive::new(decoder);
     let entries = tar
@@ -1918,10 +1966,52 @@ fn extract_bin_with_digest(archive: &[u8], dest: &Path) -> Result<String, Update
         let path = path.strip_prefix("./").unwrap_or(&path);
         // Never join an archive path onto the destination directory. Only this exact regular
         // member contributes bytes, so unrelated names and links cannot choose install paths.
-        if path != Path::new("bin/faber") {
+        if path != Path::new("bin/faber") && path != Path::new("bin/faber.exe") {
             continue;
         }
         if !entry.header().entry_type().is_file() {
+            return Err("the release archive's bin/faber is not a regular file"
+                .to_owned()
+                .into());
+        }
+        let mut file = fs::File::create(dest).map_err(|err| {
+            UpdateError::cant_create(format!("cannot create {}: {err}", dest.display()))
+        })?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0_u8; 64 * 1024];
+        loop {
+            let count = entry.read(&mut buf).map_err(|err| {
+                UpdateError::cant_create(format!("cannot extract bin/faber: {err}"))
+            })?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buf[..count]);
+            file.write_all(&buf[..count]).map_err(|err| {
+                UpdateError::cant_create(format!("cannot extract bin/faber: {err}"))
+            })?;
+        }
+        set_executable(dest)?;
+        return Ok(hasher.finalize_hex());
+    }
+    Err("the release archive does not contain bin/faber"
+        .to_owned()
+        .into())
+}
+
+/// Extract `bin/faber.exe` (or `bin/faber`) from a `.zip` release archive, returning its SHA-256.
+fn extract_zip_bin_with_digest(archive: &[u8], dest: &Path) -> Result<String, UpdateError> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))
+        .map_err(|err| format!("cannot read the release zip archive: {err}"))?;
+    for index in 0..zip.len() {
+        let mut entry = zip
+            .by_index(index)
+            .map_err(|err| format!("cannot read the release zip archive: {err}"))?;
+        let normalized = entry.name().strip_prefix("./").unwrap_or(entry.name());
+        if normalized != "bin/faber.exe" && normalized != "bin/faber" {
+            continue;
+        }
+        if !entry.is_file() {
             return Err("the release archive's bin/faber is not a regular file"
                 .to_owned()
                 .into());
@@ -1981,7 +2071,7 @@ fn set_executable(_path: &Path) -> Result<(), UpdateError> {
 /// Creation/rename errors carry `CANT_CREATE`; rename failure removes the staged link best-effort.
 #[cfg(unix)]
 pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
-    point_symlink_name(bin_dir, &format!("faber-{version}"))
+    point_symlink_name(bin_dir, &release_binary_file_name(version))
 }
 
 /// Point `<bin_dir>/faber` at a sibling filename (`faber-<version>` or `faber-edge`) with an
@@ -2039,30 +2129,78 @@ pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn replace_windows_exe(source: &Path, dest: &Path) -> Result<(), UpdateError> {
+    let staged = dest.with_extension("exe.tmp");
+    let backup = dest.with_extension("exe.old");
+    drop(fs::remove_file(&staged));
+    drop(fs::remove_file(&backup));
+    if fs::hard_link(source, &staged).is_err() {
+        fs::copy(source, &staged).map_err(|err| {
+            UpdateError::cant_create(format!(
+                "cannot stage {} from {}: {err}",
+                dest.display(),
+                source.display()
+            ))
+        })?;
+    }
+    if dest.exists() {
+        // Windows permits renaming a running `.exe`, even when deletion/overwrite is locked.
+        drop(fs::rename(dest, &backup));
+    }
+    if let Err(err) = fs::rename(&staged, dest) {
+        drop(fs::remove_file(&staged));
+        return Err(UpdateError::cant_create(format!(
+            "cannot activate {}: {err}",
+            dest.display()
+        )));
+    }
+    drop(fs::remove_file(&backup));
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn ensure_fsh_symlink(bin_dir: &Path) -> Result<(), UpdateError> {
+    let faber = bin_dir.join("faber.exe");
+    if !faber.is_file() {
+        return Ok(());
+    }
+    replace_windows_exe(&faber, &bin_dir.join("fsh.exe"))
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn ensure_fsh_symlink(_bin_dir: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Refuse activation on non-Unix platforms rather than installing a different link layout.
-/// Does not modify the filesystem.
-///
-/// # Errors
-///
-/// Always returns a generic update failure explaining the Unix symlink requirement.
-#[cfg(not(unix))]
+/// Activate `faber-<version>` on Windows by placing `faber.exe` / `fsh.exe` and recording the
+/// active target in `.faber-active` (no Developer Mode symlink privilege required).
+#[cfg(windows)]
 pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
-    point_symlink_name(bin_dir, &format!("faber-{version}"))
+    point_symlink_name(bin_dir, &release_binary_file_name(version))
 }
 
-/// Refuse activation on non-Unix platforms rather than installing a different link layout.
-///
-/// # Errors
-///
-/// Always returns a generic update failure explaining the Unix symlink requirement.
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(crate) fn point_symlink_name(bin_dir: &Path, target_name: &str) -> Result<(), UpdateError> {
+    let source = bin_dir.join(target_name);
+    replace_windows_exe(&source, &bin_dir.join("faber.exe"))?;
+    fs::write(bin_dir.join(".faber-active"), format!("{target_name}\n")).map_err(|err| {
+        UpdateError::cant_create(format!("cannot record active faber version: {err}"))
+    })?;
+    ensure_fsh_symlink(bin_dir)?;
+    Ok(())
+}
+
+/// Refuse activation on non-Unix, non-Windows platforms rather than installing a different layout.
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn point_symlink(bin_dir: &Path, version: &Version) -> Result<(), UpdateError> {
+    point_symlink_name(bin_dir, &release_binary_file_name(version))
+}
+
+/// Refuse activation on non-Unix, non-Windows platforms rather than installing a different layout.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn point_symlink_name(_bin_dir: &Path, _target_name: &str) -> Result<(), UpdateError> {
-    Err("faber updates require a Unix filesystem (symlinks)"
+    Err("faber updates require a Unix or Windows filesystem"
         .to_owned()
         .into())
 }
@@ -2096,19 +2234,33 @@ pub(crate) fn point_rolling_symlink(
     Ok(())
 }
 
-/// Refuse rolling channel symlink updates on non-Unix platforms rather than installing a
-/// different layout.
-///
-/// # Errors
-///
-/// Always returns a generic update failure explaining the Unix symlink requirement.
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(crate) fn point_rolling_symlink(
+    bin_dir: &Path,
+    channel: RollingChannel,
+    target_name: &str,
+) -> Result<(), UpdateError> {
+    let slot_name = channel.binary_name();
+    let source = bin_dir.join(target_name);
+    replace_windows_exe(&source, &bin_dir.join(channel.slot_file_name()))?;
+    fs::write(
+        bin_dir.join(format!(".{slot_name}-active")),
+        format!("{target_name}\n"),
+    )
+    .map_err(|err| {
+        UpdateError::cant_create(format!("cannot record active {slot_name} target: {err}"))
+    })?;
+    Ok(())
+}
+
+/// Refuse rolling channel symlink updates on unsupported platforms.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn point_rolling_symlink(
     _bin_dir: &Path,
     _channel: RollingChannel,
     _target_name: &str,
 ) -> Result<(), UpdateError> {
-    Err("faber updates require a Unix filesystem (symlinks)"
+    Err("faber updates require a Unix or Windows filesystem"
         .to_owned()
         .into())
 }
@@ -2123,18 +2275,33 @@ pub(crate) fn point_edge_symlink(bin_dir: &Path, target_name: &str) -> Result<()
 /// `None` covers non-symlinks, read errors, missing basenames, and non-UTF-8 names. Absolute or
 /// out-of-directory targets are accepted; only the basename is returned to inventory/removal code.
 pub(crate) fn active_version(bin_dir: &Path) -> Option<String> {
-    fs::read_link(bin_dir.join("faber"))
+    if let Some(target) = fs::read_link(bin_dir.join("faber"))
         .ok()
         .and_then(|target| target.file_name()?.to_str().map(str::to_owned))
+    {
+        return Some(target);
+    }
+    read_active_marker(&bin_dir.join(".faber-active"))
 }
 
-/// Return the target basename of `<bin_dir>/faber-<channel>` when it is a symlink.
-/// `None` covers missing files, legacy regular channel binaries, read errors, and non-UTF-8
-/// targets.
+/// Return the target basename of `<bin_dir>/faber-<channel>` when it is a symlink or has a
+/// Windows active-target marker.
 pub(crate) fn active_rolling_target(bin_dir: &Path, channel: RollingChannel) -> Option<String> {
-    fs::read_link(bin_dir.join(channel.binary_name()))
+    let slot = channel.binary_name();
+    if let Some(target) = fs::read_link(bin_dir.join(slot))
         .ok()
         .and_then(|target| target.file_name()?.to_str().map(str::to_owned))
+    {
+        return Some(target);
+    }
+    read_active_marker(&bin_dir.join(format!(".{slot}-active")))
+}
+
+/// Read a single-line active-target marker file written on Windows installs.
+fn read_active_marker(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// Return the target basename of `<bin_dir>/faber-edge` when it is a symlink.
@@ -2183,7 +2350,7 @@ pub(crate) fn installed_versions(bin_dir: &Path) -> Vec<Version> {
         let Some(name) = name.to_str() else {
             continue;
         };
-        let Some(raw) = name.strip_prefix("faber-") else {
+        let Some(raw) = strip_exe_suffix(name).strip_prefix("faber-") else {
             continue;
         };
         let Ok(version) = Version::parse(raw) else {
@@ -2204,7 +2371,9 @@ pub(crate) fn installed_versions(bin_dir: &Path) -> Vec<Version> {
 pub(crate) fn installed_targets(bin_dir: &Path) -> Vec<InstalledTarget> {
     let mut targets = Vec::new();
     for channel in RollingChannel::ALL {
-        if bin_dir.join(channel.binary_name()).is_file() {
+        if bin_dir.join(channel.slot_file_name()).is_file()
+            || bin_dir.join(channel.binary_name()).is_file()
+        {
             targets.push(InstalledTarget::Rolling(channel));
         }
         targets.extend(
@@ -2246,7 +2415,9 @@ pub(crate) fn resolve_bin_dir(
         .parent()
         .ok_or_else(|| format!("cannot derive an install directory from {}", exe.display()))?;
     let link = parent.join("faber");
-    if fs::symlink_metadata(&link).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+    if fs::symlink_metadata(&link).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        || parent.join(".faber-active").is_file()
+    {
         return Ok(parent.to_path_buf());
     }
     Err(format!(
@@ -2289,15 +2460,18 @@ fn parse_version(raw: &str) -> Result<Version, String> {
     Version::parse(raw).map_err(|err| format!("{raw} is not a semver version: {err}"))
 }
 
-/// Map the running OS/architecture to one of the two published prebuilt archive triples. Other
+/// Map the running OS/architecture to one of the published prebuilt archive triples. Other
 /// hosts return an error before installation; this does not probe ABI or libc compatibility.
 fn current_triple() -> Result<&'static str, String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
         ("linux", "x86_64") => Ok("x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64") => Ok("aarch64-pc-windows-msvc"),
         (os, arch) => Err(format!(
             "no published faber binary for {arch}-{os}; releases support \
-             aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+             aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, \
+             and aarch64-pc-windows-msvc"
         )),
     }
 }

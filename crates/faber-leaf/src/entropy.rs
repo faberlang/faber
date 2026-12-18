@@ -321,8 +321,48 @@ fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     std::fs::File::open("/dev/urandom")?.read_exact(buf)
 }
 
-/// Non-Unix platforms without an OS entropy provider fail closed.
-#[cfg(not(unix))]
+/// Read cryptographically strong random bytes from Windows `BCryptGenRandom`.
+#[cfg(windows)]
+fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut std::ffi::c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    for chunk in buf.chunks_mut(u32::MAX as usize) {
+        let Ok(len) = u32::try_from(chunk.len()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "entropy buffer chunk exceeds u32::MAX",
+            ));
+        };
+        // SAFETY: `chunk` is a valid writable buffer of `len` bytes, and
+        // `h_algorithm` must be NULL when `BCRYPT_USE_SYSTEM_PREFERRED_RNG` is set.
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                chunk.as_mut_ptr(),
+                len,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status < 0 {
+            return Err(io::Error::other(format!(
+                "BCryptGenRandom failed with NTSTATUS 0x{:08x}",
+                status.cast_unsigned()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Non-Unix, non-Windows platforms without an OS entropy provider fail closed.
+#[cfg(not(any(unix, windows)))]
 fn os_entropy(_buf: &mut [u8]) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

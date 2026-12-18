@@ -116,15 +116,17 @@ mod test_route;
 /// Map a native architecture/OS pair to the embedded runtime's archive triple.
 ///
 /// Accepts Rust's architecture and OS spellings. `None` means the pair is not
-/// in the `macOS`/`Linux` `aarch64`/`x86_64` table, not that a toolchain was probed and
-/// failed. Linux entries select `GNU` triples; this is not cross-compilation or
-/// host-environment detection.
+/// in the `macOS`/`Linux`/`Windows` `aarch64`/`x86_64` table, not that a toolchain was probed and
+/// failed. Linux entries select `GNU` triples and Windows entries select `MSVC` triples; this is
+/// not cross-compilation or host-environment detection.
 pub(crate) fn host_target_triple(arch: &str, os: &str) -> Option<String> {
     match (arch, os) {
         ("aarch64", "macos") => Some("aarch64-apple-darwin".to_owned()),
         ("x86_64", "macos") => Some("x86_64-apple-darwin".to_owned()),
         ("aarch64", "linux") => Some("aarch64-unknown-linux-gnu".to_owned()),
         ("x86_64", "linux") => Some("x86_64-unknown-linux-gnu".to_owned()),
+        ("x86_64", "windows") => Some("x86_64-pc-windows-msvc".to_owned()),
+        ("aarch64", "windows") => Some("aarch64-pc-windows-msvc".to_owned()),
         _ => None,
     }
 }

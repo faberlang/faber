@@ -2453,3 +2453,90 @@ fn active_status_lines_match_two_space_column_twelve_alignment() {
         );
     }
 }
+
+#[test]
+fn extract_bin_accepts_windows_exe_in_tar_gz_and_zip() {
+    use std::io::Write;
+
+    let payload = b"MZ-fake-windows-faber-binary";
+
+    // .tar.gz containing bin/faber.exe
+    let mut gz_bytes = Vec::new();
+    {
+        let encoder = flate2::write::GzEncoder::new(&mut gz_bytes, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "bin/faber.exe", &payload[..])
+            .expect("append bin/faber.exe");
+        builder
+            .into_inner()
+            .expect("finish tar")
+            .finish()
+            .expect("finish gz");
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tar_dest = dir.path().join("from-tar.exe");
+    extract_bin(&gz_bytes, &tar_dest).expect("extract tar.gz bin/faber.exe");
+    assert_eq!(fs::read(&tar_dest).expect("read extracted tar"), payload);
+
+    // .zip containing bin/faber.exe
+    let mut zip_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut zip_buf);
+        writer
+            .start_file("bin/faber.exe", zip::write::SimpleFileOptions::default())
+            .expect("start zip entry");
+        writer.write_all(payload).expect("write zip entry");
+        writer.finish().expect("finish zip");
+    }
+    let zip_dest = dir.path().join("from-zip.exe");
+    extract_bin(zip_buf.get_ref(), &zip_dest).expect("extract zip bin/faber.exe");
+    assert_eq!(fs::read(&zip_dest).expect("read extracted zip"), payload);
+}
+
+#[test]
+fn active_marker_supports_windows_managed_installs_without_symlinks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).expect("create bin");
+    fs::write(bin.join("faber.exe"), b"exe").expect("write faber.exe");
+    fs::write(bin.join("faber-1.39.0.exe"), b"exe").expect("write versioned release exe");
+    fs::write(bin.join("faber-edge-abcdef123456.exe"), b"exe")
+        .expect("write versioned rolling exe");
+    fs::write(bin.join(".faber-active"), "faber-1.39.0.exe\n").expect("write active marker");
+    fs::write(
+        bin.join(".faber-edge-active"),
+        "faber-edge-abcdef123456.exe\n",
+    )
+    .expect("write edge marker");
+
+    assert_eq!(active_version(&bin), Some("faber-1.39.0.exe".to_owned()));
+    assert_eq!(
+        active_rolling_target(&bin, RollingChannel::Edge),
+        Some("faber-edge-abcdef123456.exe".to_owned())
+    );
+    assert_eq!(installed_versions(&bin), vec![Version::new(1, 39, 0)]);
+    assert_eq!(
+        installed_rolling_builds(&bin, RollingChannel::Edge),
+        vec!["abcdef123456".to_owned()]
+    );
+    assert_eq!(
+        InstalledTarget::from_file_name("faber-1.39.0.exe"),
+        Some(InstalledTarget::Release(Version::new(1, 39, 0)))
+    );
+    assert_eq!(
+        InstalledTarget::from_file_name("faber-edge-abcdef123456.exe"),
+        Some(InstalledTarget::RollingBuild(
+            RollingChannel::Edge,
+            "abcdef123456".to_owned()
+        ))
+    );
+    assert_eq!(
+        resolve_bin_dir(None, Some(&bin.join("faber.exe"))).expect("resolve managed windows dir"),
+        bin
+    );
+}

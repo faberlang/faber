@@ -289,10 +289,12 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         status.success(),
         "building the clif runtime archive for {target} failed"
     );
-    let archive = target_dir
-        .join(&target)
-        .join("release")
-        .join("libfaber_rt_clif.a");
+    let archive_name = if target.contains("-windows-msvc") {
+        "faber_rt_clif.lib"
+    } else {
+        "libfaber_rt_clif.a"
+    };
+    let archive = target_dir.join(&target).join("release").join(archive_name);
     assert!(
         archive.is_file(),
         "the clif runtime archive is missing at {}",

@@ -182,7 +182,50 @@ pub fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     std::fs::File::open("/dev/urandom")?.read_exact(buf)
 }
 
-/// Fill `buf` on non-Unix systems using a degraded seed expanded by SplitMix64.
+/// Fill `buf` on Windows using `BCryptGenRandom` with the system-preferred CSPRNG.
+///
+/// # Errors
+/// Returns an `io::Error` if `BCryptGenRandom` returns a negative `NTSTATUS`.
+#[cfg(windows)]
+pub fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut std::ffi::c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    for chunk in buf.chunks_mut(u32::MAX as usize) {
+        let Ok(len) = u32::try_from(chunk.len()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "entropy buffer chunk exceeds u32::MAX",
+            ));
+        };
+        // SAFETY: `chunk` is a valid writable buffer of `len` bytes, and
+        // `h_algorithm` must be NULL when `BCRYPT_USE_SYSTEM_PREFERRED_RNG` is set.
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                chunk.as_mut_ptr(),
+                len,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status < 0 {
+            return Err(io::Error::other(format!(
+                "BCryptGenRandom failed with NTSTATUS 0x{:08x}",
+                status.cast_unsigned()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Fill `buf` on non-Unix, non-Windows systems using a degraded seed expanded by SplitMix64.
 ///
 /// This reads the wall clock, process ID, and a stack address, not a kernel entropy API. Words
 /// are emitted little-endian; an empty buffer emits no bytes but still obtains a seed. This is
@@ -191,7 +234,7 @@ pub fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
 /// # Errors
 /// Always returns `Ok(())`; the result type matches the Unix implementation, whose file access
 /// can fail. No OS-source availability check is performed on this path.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn os_entropy(buf: &mut [u8]) -> io::Result<()> {
     let seed = degraded_seed();
     let mut sm = seed;
