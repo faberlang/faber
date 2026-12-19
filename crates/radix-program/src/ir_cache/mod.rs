@@ -23,6 +23,7 @@ mod maintenance;
 mod manifest;
 mod package_record;
 mod policy_fingerprint;
+mod relocation;
 
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
@@ -109,6 +110,14 @@ pub use policy_fingerprint::{
     PolicyDisableReason, PolicyFingerprintError, ProducerIdentity, ReaderPackFingerprint,
     ReuseEligibility, SourcePolicyInputs, TargetPolicyInputs, TierLoweringPolicy,
     reader_pack_rows_digest,
+};
+pub use relocation::{
+    CanonicalExportKey, CanonicalTargetDescriptor, ConsumerRefId, ImportedReferenceRecord,
+    ImportedReferenceTable, LocalIdSpace, ProviderExportEntry, ProviderExportMap,
+    ProviderModuleExports, RELOCATION_SCHEMA_VERSION, ReferenceBindingMode, RelocationDeclKind,
+    RelocationEligibility, RelocationError, RelocationIneligibilityReason, RelocationMissReason,
+    RelocationResolution, ResolvedBindingKind, ResolvedReference, SyntheticTargetKind,
+    compute_contract_digest, resolve_relocations,
 };
 
 /// Schema version of the local v1 IR cache store contract.
