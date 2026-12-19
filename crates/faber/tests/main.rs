@@ -10,6 +10,8 @@ mod check_annotation_stage_lints_test;
 #[cfg(feature = "mir-clif")]
 mod clif_alloc_probe_test;
 #[cfg(feature = "mir-clif")]
+mod clif_byte_list_probe_test;
+#[cfg(feature = "mir-clif")]
 mod clif_carrier_chain_pipeline_test;
 mod clif_jit_parity_regression_test;
 mod clif_jit_test;
