@@ -111,9 +111,12 @@ class WasmModule {
     mut int imp_trap
     mut int imp_option_none
     mut int imp_option_some
+    mut int imp_option_some_f64
     mut int imp_option_is_present
     mut int imp_option_get
+    mut int imp_option_get_f64
     mut int imp_option_get_or
+    mut int imp_option_get_or_f64
     mut int imp_format_i64
     mut int imp_format_i64_i64
     mut int imp_format_f64
@@ -126,7 +129,9 @@ class WasmModule {
     mut int imp_map_new
     mut int imp_map_set
     mut int imp_map_put
+    mut int imp_map_put_f64
     mut int imp_map_get
+    mut int imp_map_get_f64
     mut int imp_inf_int
     mut int imp_inf_u64
     mut int imp_inf_from_wide
@@ -172,6 +177,28 @@ class WasmModule {
     mut int imp_array_reverse
     mut int imp_array_sort
     mut int imp_array_sum_i64
+    mut int imp_array_sum_f64
+    mut int imp_array_join
+    mut int imp_array_added
+    mut int imp_array_added_f64
+    mut int imp_array_at
+    mut int imp_array_at_f64
+    mut int imp_array_insert
+    mut int imp_array_insert_f64
+    mut int imp_array_swap
+    mut int imp_array_remove_first
+    mut int imp_array_remove_last
+    mut int imp_array_drop
+    mut int imp_array_take
+    mut int imp_array_take_last
+    mut int imp_array_arg_extremum
+    mut int imp_array_bisect
+    mut int imp_array_bisect_f64
+    mut int imp_array_argsort
+    mut int imp_array_maximum_i64
+    mut int imp_array_minimum_i64
+    mut int imp_array_maximum_f64
+    mut int imp_array_minimum_f64
     mut int imp_array_first
     mut int imp_array_first_f64
     mut int imp_array_last
@@ -286,9 +313,12 @@ class WasmModule {
         self.imp_trap ← self.add_import("faber_rt_v1", "__faber_rt_v1_trap", [i32, i32], [])
         self.imp_option_none ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_none", [i32], [i32])
         self.imp_option_some ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_some", [i64, i32], [i32])
+        self.imp_option_some_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_some_f64", [f64, i32], [i32])
         self.imp_option_is_present ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_is_present", [i32], [i32])
         self.imp_option_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get", [i32], [i64])
+        self.imp_option_get_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get_f64", [i32], [f64])
         self.imp_option_get_or ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get_or", [i32, i64], [i64])
+        self.imp_option_get_or_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get_or_f64", [i32, f64], [f64])
         self.imp_format_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_i64", [i32, i64], [i32])
         self.imp_format_i64_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_i64_i64", [i32, i64, i64], [i32])
         self.imp_format_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_f64", [i32, f64], [i32])
@@ -301,7 +331,9 @@ class WasmModule {
         self.imp_map_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_new", [i32, i32], [i32])
         self.imp_map_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_set", [i32, i64, i64], [i32])
         self.imp_map_put ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_put", [i32, i64, i64], [i32])
+        self.imp_map_put_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_put_f64", [i32, i64, f64], [i32])
         self.imp_map_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_get", [i32, i64], [i64])
+        self.imp_map_get_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_get_f64", [i32, i64], [f64])
         self.imp_inf_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_int", [i64], [i32])
         self.imp_inf_u64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_u64", [i64], [i32])
         self.imp_inf_from_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_from_wide", [i64], [i32])
@@ -347,6 +379,28 @@ class WasmModule {
         self.imp_array_reverse ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_reverse", [i32], [i32])
         self.imp_array_sort ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort", [i32], [i32])
         self.imp_array_sum_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_i64", [i32], [i64])
+        self.imp_array_sum_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_f64", [i32], [f64])
+        self.imp_array_join ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_join", [i32, i32], [i32])
+        self.imp_array_added ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_added", [i32, i64], [i32])
+        self.imp_array_added_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_added_f64", [i32, f64], [i32])
+        self.imp_array_at ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_at", [i32, i64], [i64])
+        self.imp_array_at_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_at_f64", [i32, i64], [f64])
+        self.imp_array_insert ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_insert", [i32, i64, i64], [])
+        self.imp_array_insert_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_insert_f64", [i32, i64, f64], [])
+        self.imp_array_swap ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_swap", [i32, i64, i64], [])
+        self.imp_array_remove_first ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_remove_first", [i32], [i32])
+        self.imp_array_remove_last ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_remove_last", [i32], [i32])
+        self.imp_array_drop ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_drop", [i32, i64], [i32])
+        self.imp_array_take ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_take", [i32, i64], [i32])
+        self.imp_array_take_last ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_take_last", [i32, i64], [i32])
+        self.imp_array_arg_extremum ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_arg_extremum", [i32, i32], [i32])
+        self.imp_array_bisect ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_bisect", [i32, i64, i32], [i64])
+        self.imp_array_bisect_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_bisect_f64", [i32, f64, i32], [i64])
+        self.imp_array_argsort ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_argsort", [i32, i32], [i32])
+        self.imp_array_maximum_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_maximum_i64", [i32, i64], [i32])
+        self.imp_array_minimum_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_minimum_i64", [i32, i64], [i32])
+        self.imp_array_maximum_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_maximum_f64", [i32, f64], [i32])
+        self.imp_array_minimum_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_minimum_f64", [i32, f64], [i32])
         self.imp_array_first ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_first", [i32], [i64])
         self.imp_array_first_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_first_f64", [i32], [f64])
         self.imp_array_last ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last", [i32], [i64])
@@ -724,9 +778,12 @@ fn new_module() → WasmModule {
         imp_trap ← -1,
         imp_option_none ← -1,
         imp_option_some ← -1,
+        imp_option_some_f64 ← -1,
         imp_option_is_present ← -1,
         imp_option_get ← -1,
+        imp_option_get_f64 ← -1,
         imp_option_get_or ← -1,
+        imp_option_get_or_f64 ← -1,
         imp_format_i64 ← -1,
         imp_format_i64_i64 ← -1,
         imp_format_f64 ← -1,
@@ -739,7 +796,9 @@ fn new_module() → WasmModule {
         imp_map_new ← -1,
         imp_map_set ← -1,
         imp_map_put ← -1,
+        imp_map_put_f64 ← -1,
         imp_map_get ← -1,
+        imp_map_get_f64 ← -1,
         imp_inf_int ← -1,
         imp_inf_u64 ← -1,
         imp_inf_from_wide ← -1,
@@ -785,6 +844,28 @@ fn new_module() → WasmModule {
         imp_array_reverse ← -1,
         imp_array_sort ← -1,
         imp_array_sum_i64 ← -1,
+        imp_array_sum_f64 ← -1,
+        imp_array_join ← -1,
+        imp_array_added ← -1,
+        imp_array_added_f64 ← -1,
+        imp_array_at ← -1,
+        imp_array_at_f64 ← -1,
+        imp_array_insert ← -1,
+        imp_array_insert_f64 ← -1,
+        imp_array_swap ← -1,
+        imp_array_remove_first ← -1,
+        imp_array_remove_last ← -1,
+        imp_array_drop ← -1,
+        imp_array_take ← -1,
+        imp_array_take_last ← -1,
+        imp_array_arg_extremum ← -1,
+        imp_array_bisect ← -1,
+        imp_array_bisect_f64 ← -1,
+        imp_array_argsort ← -1,
+        imp_array_maximum_i64 ← -1,
+        imp_array_minimum_i64 ← -1,
+        imp_array_maximum_f64 ← -1,
+        imp_array_minimum_f64 ← -1,
         imp_array_first ← -1,
         imp_array_first_f64 ← -1,
         imp_array_last ← -1,

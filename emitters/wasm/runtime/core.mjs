@@ -629,6 +629,7 @@ function formatDisplayElem(kind, bits, texts, handles, displayTokens, quoteStrin
   switch (kind) {
     case 0: return BigInt(bits).toString();
     case 1: {
+      if (typeof bits === "number") return formatFloat(bits);
       const buf = new ArrayBuffer(8);
       new DataView(buf).setBigInt64(0, BigInt(bits), true);
       return formatFloat(new DataView(buf).getFloat64(0, true));
@@ -720,6 +721,22 @@ function formatFloat(v) {
   if (v === -Infinity) return "-inf";
   if (Number.isInteger(v)) return v.toFixed(1);
   return String(v);
+}
+
+function cmpFloatTotal(a, b) {
+  const aNaN = Number.isNaN(a);
+  const bNaN = Number.isNaN(b);
+  if (aNaN && bNaN) return 0;
+  if (aNaN) return 1;
+  if (bNaN) return -1;
+  if (a < b) return -1;
+  if (a > b) return 1;
+  if (a === 0 && b === 0) {
+    const az = Object.is(a, -0) ? -1 : 1;
+    const bz = Object.is(b, -0) ? -1 : 1;
+    return az - bz;
+  }
+  return 0;
 }
 
 function formatTemplate(template, args) {
@@ -1126,6 +1143,9 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_option_some(val, elemKind) {
       return handles.alloc({ kind: "option", elemKind, present: true, value: val });
     },
+    __faber_rt_v1_option_some_f64(val, elemKind) {
+      return handles.alloc({ kind: "option", elemKind, present: true, value: val });
+    },
     __faber_rt_v1_option_is_present(h) {
       return h !== 0 && handles.get(h).present ? 1 : 0;
     },
@@ -1134,9 +1154,18 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       if (!opt.present) throw new Error("faber unwrap of none option");
       return opt.value;
     },
+    __faber_rt_v1_option_get_f64(h) {
+      const opt = handles.get(h);
+      if (!opt.present) throw new Error("faber unwrap of none option");
+      return Number(opt.value);
+    },
     __faber_rt_v1_option_get_or(h, fallback) {
       const opt = handles.get(h);
       return opt.present ? opt.value : fallback;
+    },
+    __faber_rt_v1_option_get_or_f64(h, fallback) {
+      const opt = handles.get(h);
+      return opt.present ? Number(opt.value) : fallback;
     },
 
     // --- Lists / Arrays (GAP-HOST-1 complete suite) ---
@@ -1202,6 +1231,234 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_array_sum_i64(h) {
       return handles.get(h).items.reduce((a, b) => a + b, 0n);
     },
+    __faber_rt_v1_array_sum_f64(h) {
+      let s = 0.0;
+      for (const x of handles.get(h).items) s += Number(x);
+      return s;
+    },
+    __faber_rt_v1_array_join(h, sepH) {
+      const arr = handles.get(h);
+      const sep = texts.read(sepH);
+      return texts.intern(arr.items.map((x) => texts.read(Number(x))).join(sep));
+    },
+    __faber_rt_v1_array_added(h, val) {
+      const arr = handles.get(h);
+      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [...arr.items, val] });
+    },
+    __faber_rt_v1_array_added_f64(h, val) {
+      const arr = handles.get(h);
+      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [...arr.items, val] });
+    },
+    __faber_rt_v1_array_at(h, idx) {
+      const arr = handles.get(h);
+      if (idx < 0n || idx >= BigInt(arr.items.length)) {
+        if (raiseHostError("array index out of bounds")) return 0n;
+        throw new Error(`array index out of bounds: ${idx}`);
+      }
+      return arr.items[Number(idx)];
+    },
+    __faber_rt_v1_array_at_f64(h, idx) {
+      const arr = handles.get(h);
+      if (idx < 0n || idx >= BigInt(arr.items.length)) {
+        if (raiseHostError("array index out of bounds")) return 0.0;
+        throw new Error(`array index out of bounds: ${idx}`);
+      }
+      return Number(arr.items[Number(idx)]);
+    },
+    __faber_rt_v1_array_insert(h, idx, val) {
+      const arr = handles.get(h);
+      if (idx < 0n || idx > BigInt(arr.items.length)) {
+        if (raiseHostError("array index out of bounds")) return;
+        throw new Error(`array insert out of bounds: ${idx}`);
+      }
+      arr.items.splice(Number(idx), 0, val);
+    },
+    __faber_rt_v1_array_insert_f64(h, idx, val) {
+      const arr = handles.get(h);
+      if (idx < 0n || idx > BigInt(arr.items.length)) {
+        if (raiseHostError("array index out of bounds")) return;
+        throw new Error(`array insert out of bounds: ${idx}`);
+      }
+      arr.items.splice(Number(idx), 0, val);
+    },
+    __faber_rt_v1_array_swap(h, i, j) {
+      const arr = handles.get(h);
+      const len = BigInt(arr.items.length);
+      if (i < 0n || i >= len || j < 0n || j >= len) {
+        if (raiseHostError("array index out of bounds")) return;
+        throw new Error(`array swap out of bounds: ${i}, ${j}`);
+      }
+      const ni = Number(i);
+      const nj = Number(j);
+      const tmp = arr.items[ni];
+      arr.items[ni] = arr.items[nj];
+      arr.items[nj] = tmp;
+    },
+    __faber_rt_v1_array_remove_first(h) {
+      const arr = handles.get(h);
+      if (arr.items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: arr.elemKind, present: false, value: 0n });
+      }
+      return handles.alloc({ kind: "option", elemKind: arr.elemKind, present: true, value: arr.items.shift() });
+    },
+    __faber_rt_v1_array_remove_last(h) {
+      const arr = handles.get(h);
+      if (arr.items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: arr.elemKind, present: false, value: 0n });
+      }
+      return handles.alloc({ kind: "option", elemKind: arr.elemKind, present: true, value: arr.items.pop() });
+    },
+    __faber_rt_v1_array_drop(h, n) {
+      const arr = handles.get(h);
+      if (n < 0n || n > BigInt(arr.items.length)) {
+        if (raiseHostError("list drop out of bounds")) {
+          return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
+        }
+        throw new Error(`list drop out of bounds: ${n} (len ${arr.items.length})`);
+      }
+      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: arr.items.slice(Number(n)) });
+    },
+    __faber_rt_v1_array_take(h, n) {
+      const arr = handles.get(h);
+      if (n < 0n || n > BigInt(arr.items.length)) {
+        if (raiseHostError("list take out of bounds")) {
+          return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
+        }
+        throw new Error(`list take out of bounds: ${n} (len ${arr.items.length})`);
+      }
+      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: arr.items.slice(0, Number(n)) });
+    },
+    __faber_rt_v1_array_take_last(h, n) {
+      const arr = handles.get(h);
+      if (n < 0n || n > BigInt(arr.items.length)) {
+        if (raiseHostError("list take_last out of bounds")) {
+          return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: [] });
+        }
+        throw new Error(`list take_last out of bounds: ${n} (len ${arr.items.length})`);
+      }
+      return handles.alloc({
+        kind: "array",
+        elemKind: arr.elemKind,
+        items: arr.items.slice(arr.items.length - Number(n)),
+      });
+    },
+    __faber_rt_v1_array_arg_extremum(h, isMax) {
+      const arr = handles.get(h);
+      if (arr.items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: 1, present: false, value: 0n });
+      }
+      let bestIdx = 0;
+      let bestVal = arr.items[0];
+      for (let i = 1; i < arr.items.length; i += 1) {
+        if (arr.elemKind === 2) {
+          const v = Number(arr.items[i]);
+          const bv = Number(bestVal);
+          if (Number.isNaN(v)) continue;
+          if (Number.isNaN(bv) || (isMax ? v > bv : v < bv)) {
+            bestIdx = i;
+            bestVal = v;
+          }
+        } else if (arr.elemKind === 3) {
+          const v = texts.read(Number(arr.items[i]));
+          const bv = texts.read(Number(bestVal));
+          if (isMax ? v > bv : v < bv) {
+            bestIdx = i;
+            bestVal = arr.items[i];
+          }
+        } else {
+          const v = arr.items[i];
+          if (isMax ? v > bestVal : v < bestVal) {
+            bestIdx = i;
+            bestVal = v;
+          }
+        }
+      }
+      return handles.alloc({ kind: "option", elemKind: 1, present: true, value: BigInt(bestIdx) });
+    },
+    __faber_rt_v1_array_bisect(h, target, upper) {
+      const arr = handles.get(h);
+      let lo = 0;
+      let hi = arr.items.length;
+      const t = arr.elemKind === 3 ? texts.read(Number(target)) : target;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const m = arr.elemKind === 3 ? texts.read(Number(arr.items[mid])) : arr.items[mid];
+        const c = m < t ? -1 : m > t ? 1 : 0;
+        if (upper ? c <= 0 : c < 0) lo = mid + 1;
+        else hi = mid;
+      }
+      return BigInt(lo);
+    },
+    __faber_rt_v1_array_bisect_f64(h, target, upper) {
+      const arr = handles.get(h);
+      let lo = 0;
+      let hi = arr.items.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const c = cmpFloatTotal(Number(arr.items[mid]), target);
+        if (upper ? c <= 0 : c < 0) lo = mid + 1;
+        else hi = mid;
+      }
+      return BigInt(lo);
+    },
+    __faber_rt_v1_array_argsort(h, desc) {
+      const arr = handles.get(h);
+      const indices = Array.from({ length: arr.items.length }, (_, i) => i);
+      indices.sort((ia, ib) => {
+        let c = 0;
+        if (arr.elemKind === 2) {
+          c = cmpFloatTotal(Number(arr.items[ia]), Number(arr.items[ib]));
+        } else if (arr.elemKind === 3) {
+          const sa = texts.read(Number(arr.items[ia]));
+          const sb = texts.read(Number(arr.items[ib]));
+          c = sa < sb ? -1 : sa > sb ? 1 : 0;
+        } else {
+          const a = arr.items[ia];
+          const b = arr.items[ib];
+          c = a < b ? -1 : a > b ? 1 : 0;
+        }
+        return desc ? -c : c;
+      });
+      return handles.alloc({ kind: "array", elemKind: 1, items: indices.map(BigInt) });
+    },
+    __faber_rt_v1_array_maximum_i64(h, val) {
+      const arr = handles.get(h);
+      return handles.alloc({
+        kind: "array",
+        elemKind: arr.elemKind,
+        items: arr.items.map((x) => (x >= val ? x : val)),
+      });
+    },
+    __faber_rt_v1_array_minimum_i64(h, val) {
+      const arr = handles.get(h);
+      return handles.alloc({
+        kind: "array",
+        elemKind: arr.elemKind,
+        items: arr.items.map((x) => (x <= val ? x : val)),
+      });
+    },
+    __faber_rt_v1_array_maximum_f64(h, val) {
+      const arr = handles.get(h);
+      return handles.alloc({
+        kind: "array",
+        elemKind: arr.elemKind,
+        items: arr.items.map((raw) => {
+          const x = Number(raw);
+          return Number.isNaN(x) || Number.isNaN(val) ? NaN : x >= val ? x : val;
+        }),
+      });
+    },
+    __faber_rt_v1_array_minimum_f64(h, val) {
+      const arr = handles.get(h);
+      return handles.alloc({
+        kind: "array",
+        elemKind: arr.elemKind,
+        items: arr.items.map((raw) => {
+          const x = Number(raw);
+          return Number.isNaN(x) || Number.isNaN(val) ? NaN : x <= val ? x : val;
+        }),
+      });
+    },
     __faber_rt_v1_array_first(h) {
       const arr = handles.get(h);
       if (arr.items.length === 0) throw new Error("array_first on empty list");
@@ -1246,6 +1503,10 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       handles.get(h).entries.set(k, v);
       return h;
     },
+    __faber_rt_v1_map_put_f64(h, k, v) {
+      handles.get(h).entries.set(k, v);
+      return h;
+    },
     __faber_rt_v1_map_get(h, k) {
       const m = handles.get(h).entries;
       if (!m.has(k)) {
@@ -1253,6 +1514,14 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
         throw new Error("map key not found");
       }
       return m.get(k);
+    },
+    __faber_rt_v1_map_get_f64(h, k) {
+      const m = handles.get(h).entries;
+      if (!m.has(k)) {
+        if (raiseHostError("map key not found")) return 0.0;
+        throw new Error("map key not found");
+      }
+      return Number(m.get(k));
     },
     __faber_rt_v1_map_keys(h) {
       const m = handles.get(h);
