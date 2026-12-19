@@ -1,7 +1,7 @@
 # Racket validation emitter
 
 `faber-emit-sexp` produces a single `#lang racket` module. This plugin
-advertises protocol 1, HIR 167 and self-contained MIR 4. Saved bundles from
+advertises protocol 1, HIR 168 and self-contained MIR 4. Saved bundles from
 HIR 159 through 161 are also accepted for testing. MIR 2 lacks the metadata
 needed for method calls and is rejected.
 

@@ -9,7 +9,7 @@ import from "norma:console"
 
 @ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "python",↵  "description": "Pure-Faber Python source emitter consuming +++ sexp hir",↵  "output_extension": "py",↵  "supports_package": true,↵  "supports_build": true,↵  "package_files_v1": true,↵  "supports_run": false,↵  "distinct_build_verb": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {"hir": 167}↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "python",↵  "description": "Pure-Faber Python source emitter consuming +++ sexp hir",↵  "output_extension": "py",↵  "supports_package": true,↵  "supports_build": true,↵  "package_files_v1": true,↵  "supports_run": false,↵  "distinct_build_verb": true,↵  "input_tiers": ["hir"],↵  "schema_versions": {"hir": 168}↵}»
 }
 
 @ public

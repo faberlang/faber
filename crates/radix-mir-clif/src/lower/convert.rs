@@ -358,13 +358,22 @@ pub(crate) fn numeric_conversion(
             IntPolicy::Trap | IntPolicy::Saturate | IntPolicy::Wrap => true,
         },
         (
-            Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec(_) | Num::Inf,
+            Num::Int(_)
+            | Num::Bool
+            | Num::Float(_)
+            | Num::Text
+            | Num::ScalarText { .. }
+            | Num::Dec(_)
+            | Num::Inf,
             Num::Float(_),
         )
-        | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
-        | (Num::Text | Num::Int(_), Num::ScalarText { .. })
-        | (Num::Text, Num::Regex)
-        | (Num::Text | Num::Float(_) | Num::Dec(_) | Num::Inf, Num::Inf | Num::Dec(_))
+        | (Num::Text | Num::ScalarText { .. } | Num::Float(_) | Num::Int(_), Num::Bool)
+        | (Num::Text | Num::ScalarText { .. } | Num::Int(_), Num::ScalarText { .. })
+        | (Num::Text | Num::ScalarText { .. }, Num::Regex)
+        | (
+            Num::Text | Num::ScalarText { .. } | Num::Float(_) | Num::Dec(_) | Num::Inf,
+            Num::Inf | Num::Dec(_),
+        )
         | (Num::Inf, Num::Text)
         | (
             Num::Float(_)
@@ -377,7 +386,7 @@ pub(crate) fn numeric_conversion(
             Num::Dyn,
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
-        | (Num::Text | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
+        | (Num::Text | Num::ScalarText { .. } | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
         (Num::Text, Num::Int(to))
             if to.policy == IntPolicy::Trap && to.width == NumericWidth::U64 =>
         {
@@ -448,9 +457,10 @@ pub(crate) fn numeric_conversion(
             Num::WideInt(..),
             Num::WideInt(..) | Num::Int(_) | Num::Inf | Num::Float(_) | Num::Text | Num::Bool,
         )
-        | (Num::Int(_) | Num::Inf | Num::Float(_) | Num::Text | Num::Bool, Num::WideInt(..)) => {
-            true
-        }
+        | (
+            Num::Int(_) | Num::Inf | Num::Float(_) | Num::Text | Num::ScalarText { .. } | Num::Bool,
+            Num::WideInt(..),
+        ) => true,
         (Num::WideInt(_, width), Num::Bits(bits)) | (Num::Bits(bits), Num::WideInt(_, width))
             if width.int_bit_width() == Some(bits.bits_u16()) =>
         {
@@ -1286,9 +1296,10 @@ pub(crate) fn sequence_conversion(
         ) => Some(Seq::BoundText {
             capacity: literal(capacity)?,
         }),
-        (Type::Primitive(Primitive::String), Type::Primitive(Primitive::Ascii)) => {
-            Some(Seq::NarrowAscii)
-        }
+        (
+            Type::Primitive(Primitive::String) | Type::BoundedString { .. },
+            Type::Primitive(Primitive::Ascii),
+        ) => Some(Seq::NarrowAscii),
         (source_ty, Type::BoundedAscii { capacity })
             if super::trapping_int_width(source_ty).is_some_and(|w| w != NumericWidth::U64) =>
         {
@@ -1305,12 +1316,15 @@ pub(crate) fn sequence_conversion(
         {
             Some(Seq::ToSet)
         }
-        (Type::Primitive(Primitive::String | Primitive::Ascii), Type::Array(to)) => {
-            match resolve(table, *to) {
-                Type::Bits(width) => Some(Seq::Encode(width.bits())),
-                _ => None,
-            }
-        }
+        (
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. },
+            Type::Array(to),
+        ) => match resolve(table, *to) {
+            Type::Bits(width) => Some(Seq::Encode(width.bits())),
+            _ => None,
+        },
         (Type::Array(from), Type::Primitive(Primitive::String)) => match resolve(table, *from) {
             Type::Bits(width) => Some(Seq::Decode(width.bits())),
             _ => None,
@@ -4336,7 +4350,9 @@ impl FunctionLower<'_, '_> {
                     unboxed
                 }
             }
-            (Num::Text, Num::Ins(code)) => self.convert_text_ins(value, code)?,
+            (Num::Text | Num::ScalarText { .. }, Num::Ins(code)) => {
+                self.convert_text_ins(value, code)?
+            }
             (Num::Int(_), Num::Ins(code)) => self.convert_int_ins(value, code)?,
             (Num::Ins(_), Num::Ins(code)) => self.convert_ins_ins(value, code)?,
             (Num::Ins(_), Num::Int(to)) => self.convert_ins_int(value, to, wide)?,
@@ -4358,7 +4374,9 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("inf float result"))?;
                 (float, None)
             }
-            (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
+            (Num::Text | Num::ScalarText { .. }, Num::Inf) => {
+                self.text_to_inf(conversion, value)?
+            }
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to, wide)?,
             (Num::Inf, Num::Text) => (
                 self.call_runtime(&abi::INF_TEXT, &[value])?
@@ -4374,7 +4392,7 @@ impl FunctionLower<'_, '_> {
             (Num::Float(_), Num::Dec(width)) => {
                 self.decimal_in_width(&abi::DEC_FROM_FLOAT, &abi::DEC_FROM_FLOAT_WS, value, width)?
             }
-            (Num::Text, Num::Dec(width)) => {
+            (Num::Text | Num::ScalarText { .. }, Num::Dec(width)) => {
                 self.decimal_in_width(&abi::DEC_FROM_TEXT, &abi::DEC_FROM_TEXT_WS, value, width)?
             }
             (Num::Dec(_), Num::Dec(width)) => self.convert_dec_dec(value, width)?,
@@ -4388,15 +4406,17 @@ impl FunctionLower<'_, '_> {
                 self.convert_dec_float(value, width)?
             }
             (Num::Dec(_), Num::Int(to)) => self.convert_dec_int(conversion, value, to)?,
-            (Num::Text, Num::Regex) => self.convert_text_regex(value)?,
-            (Num::Text, Num::ScalarText { ascii }) => self.convert_text_char(value, ascii)?,
+            (Num::Text | Num::ScalarText { .. }, Num::Regex) => self.convert_text_regex(value)?,
+            (Num::Text | Num::ScalarText { .. }, Num::ScalarText { ascii }) => {
+                self.convert_text_char(value, ascii)?
+            }
             (Num::Int(_), Num::ScalarText { ascii }) => {
                 self.convert_int_char(conversion, value, ascii)?
             }
             (Num::ScalarText { .. }, Num::Int(to)) => {
                 self.convert_char_int(conversion, to, value)?
             }
-            (Num::Text, Num::Float(width)) => {
+            (Num::Text | Num::ScalarText { .. }, Num::Float(width)) => {
                 let (parsed, failure) = self.convert_text_float(value)?;
                 // Parsing produces f64 first; any narrowing is a separate round trip through
                 // f32 here, rather than a parse directly into the target's format.
@@ -4413,7 +4433,7 @@ impl FunctionLower<'_, '_> {
                 (self.builder.ins().icmp(IntCC::NotEqual, value, zero), None)
             }
             (Num::Float(_), Num::Bool) => self.convert_float_bool(value),
-            (Num::Text, Num::Bool) => self.convert_text_bool(value)?,
+            (Num::Text | Num::ScalarText { .. }, Num::Bool) => self.convert_text_bool(value)?,
             (Num::Int(_), Num::Bits(width)) => (self.mask_pattern(value, width), None),
             (Num::Bits(from), Num::Bits(to)) if from == to => (value, None),
             (Num::Bits(width), Num::Int(to)) => {

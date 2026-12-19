@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise HIR 167, package dispatch, build, and explicit refusals."""
+"""Exercise HIR 168, package dispatch, build, and explicit refusals."""
 import hashlib
 import json
 import os
@@ -28,7 +28,7 @@ def refuse(doc):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
-    assert caps["schema_versions"] == {"hir": 167}
+    assert caps["schema_versions"] == {"hir": 168}
     assert caps["package_files_v1"]
     assert caps["supports_package"] and caps["supports_build"]
     assert caps["distinct_build_verb"] and not caps["supports_run"]
@@ -51,7 +51,7 @@ main { console.out ⇇ "§\\n"(greeting()) }
     scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
     check = "import runpy,sys; m=runpy.run_path(sys.argv[1]); assert m['fab_4096'](21)==42"
     run("python3", "-c", check, scalar_script)
-    refuse(hir.replace("(header 167 ", "(header 999 ", 1))
+    refuse(hir.replace("(header 168 ", "(header 999 ", 1))
     refuse(hir + hir)
     refuse(hir.replace("+++ sexp hir sha256:", "+++ sexp hir sha256:bad", 1))
     refuse("+++ sexp hir\n(artifact)")
@@ -82,8 +82,8 @@ main { console.out ⇇ "§\\n"(greeting()) }
         refuse(f"{prefix}+++ sexp hir sha256:{digest}\n{body}")
 
     refuse(scalar_hir.replace("(int 21)", "(int 22)", 1))
-    mutate(scalar_hir, "(header 167 ", "(header 999 ")
-    mutate(scalar_hir, "(header 167 6882482212974391966)", "(header 167 0)")
+    mutate(scalar_hir, "(header 168 ", "(header 999 ")
+    mutate(scalar_hir, "(header 168 12781715962893059267)", "(header 168 0)")
     for bad in ("(def user 995904)", "(def hir-synthetic 99)", "(def builtin 0)"):
         mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})")
 
@@ -352,4 +352,4 @@ main {
             generated = run("python3", program)
             assert generated.stdout == reference.stdout and not generated.stderr, (name, generated, reference)
         print("Two corpus cases matched the host output")
-    print("HIR 167 single-file and package emit/build execution and refusals passed")
+    print("HIR 168 single-file and package emit/build execution and refusals passed")

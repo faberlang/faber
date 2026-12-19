@@ -1026,7 +1026,9 @@ pub struct FunctionProvenanceTableWire {
 /// Version 165 removes the legacy output expression.
 /// Version 166 adds `RouteText` presentation payload for authored route aliases.
 /// Version 167 records contextual countdown direction on ranges.
-pub const SCHEMA_VERSION: u32 = 167;
+/// Version 168 adds `proven_slices`, `proven_ats`, and `suffix_slices` to `ShapeObligationTableWire`
+/// and retires `Primitive::Char`.
+pub const SCHEMA_VERSION: u32 = 168;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

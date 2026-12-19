@@ -934,13 +934,20 @@ fn bounded_text_bytes_and_regrouped_lists_plan_by_type() {
         plan(&f, int, bounded_ascii),
         Some(Seq::Pack { capacity: 8 })
     );
-    // Text narrows to ascii through the runtime's byte check; a bounded ascii
-    // target is a bound check instead, so this plan does not take it.
+    // Text and bounded Unicode text narrow to ascii through the runtime's byte check;
+    // a multi-char bounded ascii target is rejected upstream, so this plan does not take it.
     assert_eq!(plan(&f, text, ascii), Some(Seq::NarrowAscii));
+    assert_eq!(plan(&f, bounded_text, ascii), Some(Seq::NarrowAscii));
+    let one = f.types.intern_index(radix_types::IndexExpr::Literal(1));
+    let text_one = f.types.bounded_textus(one);
+    let ascii_one = f.types.bounded_ascii(one);
+    assert_eq!(plan(&f, text_one, ascii), Some(Seq::NarrowAscii));
     assert_eq!(plan(&f, text, bounded_ascii), None);
     let b8 = f.bits(BitsWidth::B8);
     let u16_ = f.sized(Primitive::Int, NumericWidth::U16);
     let bytes = f.types.array(b8);
+    assert_eq!(plan(&f, text_one, bytes), Some(Seq::Encode(8)));
+    assert_eq!(plan(&f, ascii_one, bytes), Some(Seq::Encode(8)));
     let words = f.types.array(u16_);
     assert_eq!(
         plan(&f, bytes, words),
@@ -1280,6 +1287,13 @@ fn scalar_text_one_converts_to_and_from_numbers_and_texts() {
     let text = f.primitive(Primitive::String);
     let int = f.primitive(Primitive::Int);
     let u32_ = f.sized(Primitive::Int, NumericWidth::U32);
+    let f64_ = f.sized(Primitive::Float, NumericWidth::F64);
+    let bool_ = f.primitive(Primitive::Bool);
+    let regex = f.primitive(Primitive::Regex);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
+    let d64 = f.sized(Primitive::Int, NumericWidth::D64);
+    let instant = f.primitive(Primitive::Instant);
+    let i128_ = f.sized(Primitive::Int, NumericWidth::SignedBits(128));
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     assert!(f.supported(text, letter));
     assert!(f.supported(int, letter));
@@ -1288,6 +1302,18 @@ fn scalar_text_one_converts_to_and_from_numbers_and_texts() {
     assert!(f.supported(letter, u32_));
     assert!(f.supported(ascii_one, int));
     assert!(f.supported(ascii_one, u32_));
+    // Single-scalar text preserves ordinary text conversions alongside char-specific rows.
+    for scalar in [letter, ascii_one] {
+        assert!(f.supported(scalar, f64_));
+        assert!(f.supported(scalar, bool_));
+        assert!(f.supported(scalar, regex));
+        assert!(f.supported(scalar, inf));
+        assert!(f.supported(scalar, d64));
+        assert!(f.supported(scalar, instant));
+        assert!(f.supported(scalar, i128_));
+    }
+    assert!(f.supported(letter, ascii_one));
+    assert!(f.supported(ascii_one, letter));
     // A string[1] widens to text through assignment / Seq::Release, not numeric conversion.
     assert!(!f.supported(letter, text));
     // A policy word target stays declined.

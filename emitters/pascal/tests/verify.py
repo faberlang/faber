@@ -464,7 +464,7 @@ def main() -> int:
         assert caps["target"] == "pascal"
         assert caps["output_extension"] == "pas"
         assert caps["input_tiers"] == ["hir"]
-        assert caps["schema_versions"] == {"hir": 167}
+        assert caps["schema_versions"] == {"hir": 168}
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

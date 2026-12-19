@@ -8,7 +8,7 @@ Installing the preview does not change the compiler's built-in Python route.
 
 Use a compiler that supplies `norma:ir/document`, `norma:ir/package`,
 `norma:ir/package_fs`, and
-HIR 167 with shape hash `6882482212974391966`. Inspect the `header` of a
+HIR 168 with shape hash `12781715962893059267`. Inspect the `header` of a
 compiler-generated HIR document to check both values. A schema match alone
 is insufficient. The reader verifies a SHA-256 annotation when present.
 An incompatible header, malformed package graph or unsupported operation

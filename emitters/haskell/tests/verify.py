@@ -38,7 +38,7 @@ def main() -> int:
     assert meta["target"] == "haskell"
     assert meta["output_extension"] == "hs"
     assert meta["input_tiers"] == ["hir"]
-    assert meta["schema_versions"]["hir"] == 167
+    assert meta["schema_versions"]["hir"] == 168
     print("PASS capabilities handshake")
 
     # 2. Run fixtures

@@ -1,6 +1,6 @@
 # faber-emit-cobol
 
-External `faber` emitter plugin that compiles analyzed Faber HIR (`+++ sexp hir`, schema 167) into GnuCOBOL free-format source (`.cob`).
+External `faber` emitter plugin that compiles analyzed Faber HIR (`+++ sexp hir`, schema 168) into GnuCOBOL free-format source (`.cob`).
 
 The plugin consumes the current console sink form (`sink-into`) and refuses
 other HIR schemas before lowering. Range walks honor the HIR countdown flag,
