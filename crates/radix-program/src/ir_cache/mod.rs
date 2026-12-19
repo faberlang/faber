@@ -12,6 +12,7 @@
 use std::fmt;
 
 mod blob_store;
+mod declaration_summary;
 mod digest;
 mod exact_hit;
 mod generation_store;
@@ -29,6 +30,25 @@ pub use generation_store::{
     GenerationMissReason, GenerationOpenOutcome, GenerationStore, GenerationStoreError,
     HEAD_FILE_NAME, HeadPointer, MergeConflictPolicy, PIN_EXTENSION, PINS_DIR_NAME,
     PinnedGeneration, ReaderPin,
+};
+
+pub use declaration_summary::{
+    DECLARATION_SUMMARY_SCHEMA_VERSION, DeclarationId, DeclarationInventory, DeclarationSummary,
+    DeclarationSummaryError, LiveProviderRequirement, MemberId, MetadataPresence,
+    SummaryAliasExport, SummaryAnnotationContract, SummaryAnnotationContractField,
+    SummaryAppliedArg, SummaryAssocSizeSupply, SummaryAssocSizeSupplyRow, SummaryBodyChannel,
+    SummaryBodyChannelState, SummaryBuiltinNominal, SummaryCallable, SummaryCallableParam,
+    SummaryConstValue, SummaryDeclarationKind, SummaryDeprecation, SummaryDeviceContract,
+    SummaryDeviceRole, SummaryDeviceVisibility, SummaryEligibility, SummaryEligibilityContract,
+    SummaryEligibilityProof, SummaryEnumVariant, SummaryExport, SummaryExportKind,
+    SummaryFieldDefault, SummaryFieldWalkTemplateState, SummaryGenericParam,
+    SummaryGenericParamDefault, SummaryIndex, SummaryMemberDeprecation, SummaryMemberKind,
+    SummaryMethodExport, SummaryNominalExport, SummaryNominalKind, SummaryNominalType,
+    SummaryOrphanMetadata, SummaryParam, SummaryPolicyArg, SummaryQualifiedIdentity,
+    SummaryRouteExport, SummaryRouteHandlerKind, SummaryStructExport, SummaryStructField,
+    SummaryTensorEdgePolicyRequirement, SummaryType, SummaryTypeParamConstraint,
+    SummaryUnavailable, SummaryUnboundSizeParam, SummaryVisibility, SummaryWordPolicyParam,
+    canonical_interface_identity_for_module, project_summaries_into_arenas,
 };
 
 pub use digest::{
