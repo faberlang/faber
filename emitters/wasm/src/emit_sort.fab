@@ -1,0 +1,231 @@
++++ toml
+locale = "en"
+
++++ faber
+# Lowering helpers for `sort via` expressions and keyed/directional list `sort`/`sorted`.
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_state" let es
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+@ public
+fn is_sort_method(string mname) → bool {
+    return mname ≡ "ordina" or mname ≡ "sort" or mname ≡ "ordinata" or mname ≡ "sorted"
+}
+
+@ public
+fn is_sort_copy_method(string mname) → bool {
+    return mname ≡ "ordinata" or mname ≡ "sorted"
+}
+
+@ public
+fn sort_dir_is_desc(string via_dir) → int {
+    if via_dir.length() ≡ 0 then return 0
+
+    let ref list<b8> bs ← via_dir.bytes()
+    mut string norm ← via_dir
+
+    if bs.length() ≻ 0 and (bs[0] ↦ u8) ↦ int ≡ 0 {
+        mut list<b8> rest ← []
+
+        for range 1 ‥ bs.length() let i {
+            rest.append(bs[i])
+        }
+
+        norm ← rest ↦ string ⊥ ""
+    }
+
+    if norm ≡ "asc" or norm ≡ "ascendens" then return 0
+
+    if norm ≡ "desc" or norm ≡ "descendens" then return 1
+
+    return -1
+}
+
+@ public
+fn sort_key_kind_code(string kind) → int {
+    switch kind {
+        case "int", "bool" { return 0 }
+        case "float" { return 1 }
+        case "string" { return 2 }
+        case "wide" { return 3 }
+        default { return -1 }
+    }
+}
+
+fn find_key_ty_in_subtree(sexp.Tree htree, int nid) → int {
+    if nid ≺ 0 or ¬sexp.is_list(htree, nid) then return -1
+
+    let string tag ← hir.head_sym(htree, nid)
+
+    if tag ≡ "span" or tag ≡ "literal" or tag ≡ "types" or tag ≡ "store" or tag ≡ "discipline" or tag ≡ "sort" or tag ≡ "closure" or tag ≡ "fn" then return -1
+
+    let int kn ← hir.kid_count(htree, nid)
+
+    if tag ≡ "return" {
+        if kn ≽ 2 {
+            let int val ← hir.kid_at(htree, nid, 1)
+
+            if ¬hir.is_nil(htree, val) and hir.kid_count(htree, val) ≽ 4 {
+                return hir.parse_int_atom(htree, hir.kid_at(htree, val, 3))
+            }
+        }
+
+        return -1
+    }
+
+    if tag ≡ "block" and kn ≽ 3 {
+        let int tail ← hir.kid_at(htree, nid, 2)
+
+        if ¬hir.is_nil(htree, tail) and hir.kid_count(htree, tail) ≽ 4 {
+            return hir.parse_int_atom(htree, hir.kid_at(htree, tail, 3))
+        }
+    }
+
+    for range 1 ‥ kn let i {
+        let int found ← find_key_ty_in_subtree(htree, hir.kid_at(htree, nid, i))
+
+        if found ≽ 0 then return found
+    }
+
+    return -1
+}
+
+@ public
+fn find_sort_key_ty_id(sexp.Tree htree, int body_node) → int {
+    return find_key_ty_in_subtree(htree, body_node)
+}
+
+@ public
+fn emit_load_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int idx_loc, string elem_kind, int elem_wty) → void {
+    st.local_get(arr_loc)
+    st.local_get(idx_loc)
+
+    if elem_kind ≡ "float" {
+        st.call(mod.imp_array_get_f64)
+        return
+    }
+
+    st.call(mod.imp_array_get)
+
+    if elem_wty ≡ binary.VAL_I32 {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+}
+
+@ public
+fn emit_push_key_value(mut es.FnState st, mb.WasmModule mod, string key_kind, int key_wty) → void {
+    if key_kind ≡ "float" {
+        st.call(mod.imp_array_push_f64)
+        st.op(binary.OP_DROP)
+        return
+    }
+
+    if key_wty ≡ binary.VAL_I32 {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+
+    st.call(mod.imp_array_push)
+    st.op(binary.OP_DROP)
+}
+
+@ public
+fn emit_sort_call_final(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int keys_loc,
+    int desc,
+    int key_kind_code,
+    int in_place,
+    bool drop_result
+) → void {
+    st.local_get(arr_loc)
+    st.local_get(keys_loc)
+    st.i32_const(desc)
+    st.i32_const(key_kind_code)
+    st.i32_const(in_place)
+    st.call(mod.imp_array_sort_by_keys)
+
+    if drop_result {
+        st.op(binary.OP_DROP)
+    }
+}
+
+@ public
+fn emit_keyed_call_sort(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int fn_loc,
+    int keys_loc,
+    int len_loc,
+    int i_loc,
+    int call_type_idx,
+    string elem_kind,
+    int elem_wty,
+    string key_kind,
+    int key_wty,
+    bool is_failable,
+    int desc,
+    int key_kind_code,
+    int in_place,
+    bool drop_result
+) → void {
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    st.i32_const(es.host_kind_code(key_kind))
+    st.call(mod.imp_array_new)
+    st.local_set(keys_loc)
+    st.i64_const(0)
+    st.local_set(i_loc)
+
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+
+    st.local_get(i_loc)
+    st.local_get(len_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+
+    st.local_get(keys_loc)
+    st.local_get(fn_loc)
+    st.call(mod.imp_closure_env)
+    emit_load_elem(mut st, mod, arr_loc, i_loc, elem_kind, elem_wty)
+    st.local_get(fn_loc)
+    st.call(mod.imp_closure_fn)
+    st.op(binary.OP_CALL_INDIRECT)
+    binary.write_u32(mut st.code, call_type_idx)
+    binary.write_u32(mut st.code, 0)
+
+    if is_failable {
+        es.emit_post_failable_check(mut st, mod, key_wty)
+    }
+
+    emit_push_key_value(mut st, mod, key_kind, key_wty)
+
+    st.local_get(i_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(i_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+
+    emit_sort_call_final(mut st, mod, arr_loc, keys_loc, desc, key_kind_code, in_place, drop_result)
+}

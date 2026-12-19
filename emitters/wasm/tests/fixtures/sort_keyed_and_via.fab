@@ -1,0 +1,157 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Item {
+    mut string label
+    mut int rank
+    mut float weight
+}
+
+fn by_rank(Item it) → int {
+    return it.rank
+}
+
+fn labels(list<Item> xs) → string {
+    mut string out ← ""
+
+    for from xs let it {
+        if out ≡ "" {
+            out ← it.label
+        }
+        else {
+            out ← «§ §»(out, it.label)
+        }
+    }
+
+    return out
+}
+
+main {
+    # 1. Keyless sort via on int, float (NaN + -0.0), string (Unicode code point)
+    let list<int> nums ← [3, 1, 4, 1, 5, 9, 2]
+    console.out ⇇ "§\n"(sort via asc from nums)
+    console.out ⇇ "§\n"(sort via desc from nums)
+    console.out ⇇ "§\n"(nums)
+
+    let list<float> fs ← [2.0, NaN, 1.0, -1.0, NaN, 0.0, -∞, ∞]
+    console.out ⇇ "§\n"(sort via asc from fs)
+    console.out ⇇ "§\n"(sort via desc from fs)
+    let list<float> zeros ← [0.0, -0.0]
+    console.out ⇇ "§\n"(sort via asc from zeros)
+    console.out ⇇ "§\n"(sort via desc from zeros)
+
+    let list<string> ts ← ["b", "É", "a", "B", "", "aa", "豈", "😀"]
+    console.out ⇇ "§\n"(sort via asc from ts)
+    console.out ⇇ "§\n"(sort via desc from ts)
+
+    # 2. Set and map sources (values via `from`, keys via `ref`)
+    mut set<int> s ← empty
+    s.add(30)
+    s.add(10)
+    s.add(20)
+    console.out ⇇ "§\n"(sort via asc from s)
+    console.out ⇇ "§\n"(sort via desc from s)
+
+    mut map<string, int> m ← empty
+    m["gamma"] ← 30
+    m["alpha"] ← 20
+    m["beta"] ← 10
+    m["delta"] ← 20
+    console.out ⇇ "§\n"(sort via asc from m)
+    console.out ⇇ "§\n"(sort via desc from m)
+    console.out ⇇ "§\n"(sort via asc ref m)
+    console.out ⇇ "§\n"(sort via desc ref m)
+
+    # 3. Keyed sort via (int, string, float, bool, early return, compact form) + stability
+    let list<Item> items ← [
+        Item { label = "Livia", rank = 30, weight = 1.5 },
+        Item { label = "Marcus", rank = 30, weight = 0.0 },
+        Item { label = "Aulus", rank = 25, weight = NaN },
+        Item { label = "Cornelia", rank = 25, weight = -0.0 },
+        Item { label = "Titus", rank = 40, weight = -2.0 },
+        Item { label = "Émilia", rank = 30, weight = 1.5 }
+    ]
+
+    let list<Item> by_r_asc ← sort via asc from items let it {
+        return it.rank
+    }
+    let list<Item> by_r_desc ← sort via desc from items let it {
+        return it.rank
+    }
+    console.out ⇇ "r_asc=§\n"(labels(by_r_asc))
+    console.out ⇇ "r_desc=§\n"(labels(by_r_desc))
+    console.out ⇇ "orig=§\n"(labels(items))
+
+    let list<Item> by_n_asc ← sort via asc from items let it ∴ it.label
+    let list<Item> by_n_desc ← sort via desc from items let it ∴ it.label
+    console.out ⇇ "n_asc=§\n"(labels(by_n_asc))
+    console.out ⇇ "n_desc=§\n"(labels(by_n_desc))
+
+    let list<Item> by_w_asc ← sort via asc from items let it {
+        return it.weight
+    }
+    let list<Item> by_w_desc ← sort via desc from items let it {
+        return it.weight
+    }
+    console.out ⇇ "w_asc=§\n"(labels(by_w_asc))
+    console.out ⇇ "w_desc=§\n"(labels(by_w_desc))
+
+    let list<Item> by_early ← sort via asc from items let it {
+        if it.rank ≡ 40 {
+            return 0
+        }
+
+        return it.rank
+    }
+    console.out ⇇ "early=§\n"(labels(by_early))
+
+    let list<int> parity_src ← [3, 1, 2, 4]
+    console.out ⇇ "b_asc=§\n"(sort via asc from parity_src let x {
+        return x % 2 ≡ 0
+    })
+    console.out ⇇ "b_desc=§\n"(sort via desc from parity_src let x {
+        return x % 2 ≡ 0
+    })
+
+    # 4. In-place keyed sort (closure, capturing closure, named fn, direction)
+    mut list<Item> mut_items ← copy items
+    mut_items.sort(fn (Item it) ∴ it.rank)
+    console.out ⇇ "m_asc=§\n"(labels(mut_items))
+    console.out ⇇ "orig_after=§\n"(labels(items))
+
+    mut_items.sort<via desc>(fn (Item it) ∴ it.rank)
+    console.out ⇇ "m_desc=§\n"(labels(mut_items))
+
+    mut_items.sort<via asc>(by_rank)
+    console.out ⇇ "m_fn=§\n"(labels(mut_items))
+
+    let int sign ← -1
+    mut_items.sort(fn (Item it) capture ∴ it.rank * sign)
+    console.out ⇇ "m_cap=§\n"(labels(mut_items))
+
+    # 5. Keyless sort<via desc>() and non-mutating sorted() / sorted<via desc>()
+    mut list<int> ms ← [3, 1, 2, 4]
+    let list<int> s_asc ← ms.sorted()
+    let list<int> s_desc ← ms.sorted<via desc>()
+    console.out ⇇ "ms_orig=§\n"(ms)
+    console.out ⇇ "s_asc=§\n"(s_asc)
+    console.out ⇇ "s_desc=§\n"(s_desc)
+    ms.sort<via desc>()
+    console.out ⇇ "ms_desc=§\n"(ms)
+
+    # 6. Empty and single-element edge cases
+    mut list<int> emp ← []
+    console.out ⇇ "emp_via=§\n"(sort via desc from emp)
+    console.out ⇇ "emp_sorted=§\n"(emp.sorted<via desc>())
+    emp.sort<via desc>()
+    console.out ⇇ "emp_len=§\n"(emp.length())
+
+    mut list<int> one ← [42]
+    console.out ⇇ "one_via=§\n"(sort via desc from one)
+    console.out ⇇ "one_sorted=§\n"(one.sorted<via desc>())
+    one.sort<via desc>()
+    console.out ⇇ "one_after=§\n"(one)
+}
