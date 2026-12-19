@@ -28,9 +28,10 @@ use std::ffi::c_void;
 
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId,
-    MirOperand, MirPlace, MirProgram, MirStatement, MirStatementKind, MirTemp, MirTempId,
-    MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
+    MirBlock, MirBlockId, MirCallee, MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId,
+    MirOperand, MirParam, MirParamMode, MirPlace, MirProgram, MirStatement, MirStatementKind,
+    MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId,
+    MirValueKind,
 };
 use radix_types::{Primitive, TypeTable};
 
@@ -105,88 +106,125 @@ fn run_case(
     let right_ty = MirType::semantic(types.sized_numeric(Primitive::Int, right_width));
     let result_ty = MirType::semantic(types.sized_numeric(Primitive::Int, result_width));
     let span = Span::default();
-    let mut statements = vec![
-        assign(
-            MirPlace::local(MirLocalId(0)),
-            0,
-            left_ty,
-            MirValueKind::Operand(MirOperand::Constant(left)),
-        ),
-        assign(
-            MirPlace::local(MirLocalId(1)),
-            1,
-            right_ty,
-            MirValueKind::Operand(MirOperand::Constant(right)),
-        ),
-        assign(
-            MirPlace::temp(MirTempId(0)),
-            2,
-            result_ty,
-            MirValueKind::Binary {
-                op,
-                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
-                rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
-            },
-        ),
-    ];
+    let mut statements = vec![assign(
+        MirPlace::temp(MirTempId(0)),
+        0,
+        result_ty,
+        MirValueKind::Binary {
+            op,
+            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+        },
+    )];
     if escaping {
         statements.push(assign(
             MirPlace::temp(MirTempId(1)),
-            3,
+            1,
             result_ty,
             MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
         ));
     }
     let program = MirProgram {
-        functions: vec![MirFunction {
-            id: MirFunctionId(0),
-            source: None,
-            name: None,
-            params: vec![],
-            locals: vec![
-                MirLocal {
-                    id: MirLocalId(0),
-                    name: None,
-                    ty: left_ty,
-                    mutable: false,
-                    span,
-                },
-                MirLocal {
-                    id: MirLocalId(1),
-                    name: None,
-                    ty: right_ty,
-                    mutable: false,
-                    span,
-                },
-            ],
-            temps: vec![
-                MirTemp {
+        functions: vec![
+            MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![],
+                temps: vec![MirTemp {
                     id: MirTempId(0),
                     ty: result_ty,
                     span,
-                },
-                MirTemp {
-                    id: MirTempId(1),
-                    ty: result_ty,
+                }],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::temp(MirTempId(0))),
+                            callee: MirCallee::Function(MirFunctionId(1)),
+                            args: vec![MirOperand::Constant(left), MirOperand::Constant(right)],
+                        },
+                        span,
+                    }],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                        span,
+                    },
                     span,
-                },
-            ],
-            blocks: vec![MirBlock {
-                id: MirBlockId(0),
-                statements,
-                terminator: MirTerminator {
-                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
-                    span,
-                },
+                }],
+                return_ty: result_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
                 span,
-            }],
-            return_ty: result_ty,
-            error_ty: None,
-            is_async: false,
-            is_generator: false,
-            shader_stage: None,
-            span,
-        }],
+            },
+            MirFunction {
+                id: MirFunctionId(1),
+                source: None,
+                name: None,
+                params: vec![
+                    MirParam {
+                        local: MirLocalId(0),
+                        name: None,
+                        ty: left_ty,
+                        mode: MirParamMode::Owned,
+                        span,
+                    },
+                    MirParam {
+                        local: MirLocalId(1),
+                        name: None,
+                        ty: right_ty,
+                        mode: MirParamMode::Owned,
+                        span,
+                    },
+                ],
+                locals: vec![
+                    MirLocal {
+                        id: MirLocalId(0),
+                        name: None,
+                        ty: left_ty,
+                        mutable: false,
+                        span,
+                    },
+                    MirLocal {
+                        id: MirLocalId(1),
+                        name: None,
+                        ty: right_ty,
+                        mutable: false,
+                        span,
+                    },
+                ],
+                temps: vec![
+                    MirTemp {
+                        id: MirTempId(0),
+                        ty: result_ty,
+                        span,
+                    },
+                    MirTemp {
+                        id: MirTempId(1),
+                        ty: result_ty,
+                        span,
+                    },
+                ],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements,
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                        span,
+                    },
+                    span,
+                }],
+                return_ty: result_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span,
+            },
+        ],
     };
     let interner = Interner::new();
     let structs = StructMeta::default();
@@ -227,15 +265,20 @@ fn run_case(
     });
     if escaping {
         // The ordinary limb path is inspected without executing the aborting helper stubs.
-        return ([0; 3], ir[0].clone());
+        return ([0; 3], ir[1].clone());
     }
+    assert!(
+        !ir[1].contains(WIDE_BINOP_SIGNATURE),
+        "unexpected limb binary: {}",
+        ir[1]
+    );
     let mut cell = [0_i64; 2];
     // SAFETY: the shim writes two words and the test runtime stubs implement its ABI.
     let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
     assert_eq!(status, 0);
     assert_eq!(cell[0], abi::TAG_WIDE_INT);
     let slot = BOXED.with(|slot| unsafe { *slot.get() });
-    (slot, ir[0].clone())
+    (slot, ir[1].clone())
 }
 
 // Captured CLIF uses function references instead of import names. This is the
