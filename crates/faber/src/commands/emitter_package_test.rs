@@ -1183,3 +1183,454 @@ fn shared_import_diamond_local_profile_report() {
         elapsed.as_millis()
     );
 }
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn analyze_diamond_package(fixture: &DiamondFixture) -> radix::program::analyze::AnalyzedProgram {
+    let input = faber_cli::package::absolutize_path(&fixture.consumer_dir);
+    let config = faber_cli::package::apply_manifest_check_budgets(
+        faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir),
+        &input,
+        None,
+        None,
+    )
+    .with_library_home(faber_cli::package::absolutize_path(&fixture.vendor_home));
+    let (package, _cache) = radix::program::analyze::analyze_package_retaining_library_cache(
+        &config,
+        &input,
+        &faber_cli::package::faber_analysis_seams(),
+    )
+    .unwrap();
+    package
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn select_local_provider_edges_maps_diamond_relative_template_selective_and_library() {
+    use crate::commands::emitter_package::{RetainedProviderReason, select_local_provider_edges};
+
+    let params = DiamondFixtureParams {
+        fan_out: 3,
+        cross_links: 1,
+        body_lines: 0,
+    };
+    let fixture = generate_shared_import_diamond(params);
+    let package = analyze_diamond_package(&fixture);
+    let selection = select_local_provider_edges(&package).unwrap();
+
+    let expected_nodes = 4 + params.fan_out * 2;
+    assert_eq!(selection.stats().nodes_visited, expected_nodes);
+
+    // main.fab maps both relative and template spellings to src/core/leaf.fab.
+    assert_eq!(
+        selection.target_for("src/main.fab", "./core/leaf"),
+        Some("src/core/leaf.fab")
+    );
+    assert_eq!(
+        selection.target_for("src/main.fab", "§core/leaf"),
+        Some("src/core/leaf.fab")
+    );
+    let leaf_spellings = selection
+        .spellings_for("src/main.fab", "src/core/leaf.fab")
+        .unwrap();
+    assert_eq!(
+        leaf_spellings,
+        &std::collections::BTreeSet::from(["./core/leaf".to_owned(), "§core/leaf".to_owned()])
+    );
+
+    // Distinct targets sharing basename `util.fab` stay distinct.
+    assert_eq!(
+        selection.target_for("src/main.fab", "./core/util"),
+        Some("src/core/util.fab")
+    );
+    assert_eq!(
+        selection.target_for("src/main.fab", "./alt/util"),
+        Some("src/alt/util.fab")
+    );
+
+    // Shared utilities resolve their own local edges.
+    assert_eq!(
+        selection.target_for("src/core/util.fab", "./leaf"),
+        Some("src/core/leaf.fab")
+    );
+    assert_eq!(
+        selection.target_for("src/alt/util.fab", "§core/leaf"),
+        Some("src/core/leaf.fab")
+    );
+
+    // Library-only providers remain retained in every importer.
+    assert_eq!(selection.target_for("src/main.fab", "extlib:badge"), None);
+    assert_eq!(
+        selection.retained_reason("src/main.fab", "extlib:badge"),
+        Some(&RetainedProviderReason::LibraryOnly)
+    );
+    assert_eq!(selection.target_for("src/main.fab", "norma:console"), None);
+    assert_eq!(
+        selection.retained_reason("src/main.fab", "norma:console"),
+        Some(&RetainedProviderReason::LibraryOnly)
+    );
+    assert_eq!(
+        selection.retained_reason("src/alt/util.fab", "extlib:badge"),
+        Some(&RetainedProviderReason::LibraryOnly)
+    );
+
+    // Equal raw spelling `./helper` under distinct parents maps to distinct targets.
+    for branch in 0..params.fan_out {
+        let node_source = format!("src/mid/branch_{branch}/node.fab");
+        let helper_source = format!("src/mid/branch_{branch}/helper.fab");
+        assert_eq!(
+            selection.target_for(&node_source, "./helper"),
+            Some(helper_source.as_str())
+        );
+        assert_eq!(
+            selection.target_for(&node_source, "§core/leaf"),
+            Some("src/core/leaf.fab")
+        );
+        assert_eq!(
+            selection.target_for(&node_source, "§core/util"),
+            Some("src/core/util.fab")
+        );
+        assert_eq!(
+            selection.target_for(&node_source, "§alt/util"),
+            Some("src/alt/util.fab")
+        );
+        assert_eq!(
+            selection.target_for(&helper_source, "§core/leaf"),
+            Some("src/core/leaf.fab")
+        );
+        assert_eq!(
+            selection.retained_reason(&node_source, "extlib:badge"),
+            Some(&RetainedProviderReason::LibraryOnly)
+        );
+        assert!(
+            !selection
+                .omittable_spellings(&node_source)
+                .unwrap()
+                .contains_key("extlib:badge")
+        );
+        assert_eq!(
+            selection.target_for("src/main.fab", &format!("./mid/branch_{branch}/node")),
+            Some(node_source.as_str())
+        );
+        for prev in branch.saturating_sub(params.cross_links)..branch {
+            let prev_source = format!("src/mid/branch_{prev}/node.fab");
+            assert_eq!(
+                selection.target_for(&node_source, &format!("§mid/branch_{prev}/node")),
+                Some(prev_source.as_str())
+            );
+        }
+    }
+
+    // No library-only target ever appears in eligible_edges.
+    assert!(selection.eligible_edges().keys().all(|key| {
+        !key.target.contains("extlib")
+            && !key.target.ends_with("badge.fab")
+            && !key.target.contains("norma")
+    }));
+    assert_eq!(selection.retained().len(), selection.stats().retained_count);
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn select_local_provider_edges_retains_failures_missing_unproved_and_ambiguous() {
+    use crate::commands::emitter_package::{RetainedProviderReason, select_local_provider_edges};
+    use radix::module::driver::{CarriedProviderUnit, ProviderUnitView};
+
+    let params = DiamondFixtureParams {
+        fan_out: 2,
+        cross_links: 0,
+        body_lines: 0,
+    };
+    let fixture = generate_shared_import_diamond(params);
+    let base = analyze_diamond_package(&fixture);
+    let clone_graph_without = |program: &radix::program::analyze::AnalyzedProgram,
+                               drop_from: &radix::program::analyze::ModuleId,
+                               drop_binding: &str| {
+        let mut graph = radix::program::analyze::ModuleGraph::default();
+        for id in program.nodes.keys() {
+            for (binding, target) in program.imports.local_edges(id) {
+                if id == drop_from && binding == drop_binding {
+                    continue;
+                }
+                graph.insert_local(id.clone(), binding.clone(), target.clone());
+            }
+        }
+        graph
+    };
+
+    let main_id = base.entry.clone().unwrap();
+    let branch_0_id = base
+        .nodes
+        .iter()
+        .find(|(_, node)| node.path.ends_with("src/mid/branch_0/node.fab"))
+        .map(|(id, _)| id.clone())
+        .unwrap();
+    let core_util_id = base
+        .nodes
+        .iter()
+        .find(|(_, node)| node.path.ends_with("src/core/util.fab"))
+        .map(|(id, _)| id.clone())
+        .unwrap();
+    let alt_util_id = base
+        .nodes
+        .iter()
+        .find(|(_, node)| node.path.ends_with("src/alt/util.fab"))
+        .map(|(id, _)| id.clone())
+        .unwrap();
+
+    // 1. Failed carriage for `./helper` in branch_0 does not affect branch_1.
+    let mut failed_pkg = analyze_diamond_package(&fixture);
+    failed_pkg
+        .nodes
+        .get_mut(&branch_0_id)
+        .unwrap()
+        .analysis
+        .provider_units
+        .insert(
+            "./helper",
+            CarriedProviderUnit::Failed {
+                message: "simulated provider failure".to_owned(),
+            },
+        );
+    let failed_sel = select_local_provider_edges(&failed_pkg).unwrap();
+    assert_eq!(
+        failed_sel.target_for("src/mid/branch_0/node.fab", "./helper"),
+        None
+    );
+    assert_eq!(
+        failed_sel.retained_reason("src/mid/branch_0/node.fab", "./helper"),
+        Some(&RetainedProviderReason::Failed)
+    );
+    assert_eq!(
+        failed_sel.target_for("src/mid/branch_1/node.fab", "./helper"),
+        Some("src/mid/branch_1/helper.fab")
+    );
+
+    // 2. Missing carriage retains the edge instead of omitting it.
+    let mut missing_carriage_pkg = analyze_diamond_package(&fixture);
+    let mut trimmed = ProviderUnitView::default();
+    let original_main = &base.nodes[&main_id].analysis.provider_units;
+    for spelling in [
+        "./core/leaf",
+        "§core/leaf",
+        "./alt/util",
+        "./mid/branch_0/node",
+        "./mid/branch_1/node",
+        "extlib:badge",
+        "norma:console",
+    ] {
+        if let Some(entry) = original_main.get(spelling) {
+            trimmed.insert(spelling, entry.clone());
+        }
+    }
+    missing_carriage_pkg
+        .nodes
+        .get_mut(&main_id)
+        .unwrap()
+        .analysis
+        .provider_units = trimmed;
+    let missing_sel = select_local_provider_edges(&missing_carriage_pkg).unwrap();
+    assert_eq!(missing_sel.target_for("src/main.fab", "./core/util"), None);
+    assert_eq!(
+        missing_sel.retained_reason("src/main.fab", "./core/util"),
+        Some(&RetainedProviderReason::MissingCarriage)
+    );
+
+    // 3. Unproved edge (present in HIR + carriage, absent from local_edges).
+    let mut unproved_pkg = analyze_diamond_package(&fixture);
+    unproved_pkg.imports = clone_graph_without(&unproved_pkg, &main_id, "core_util");
+    let unproved_sel = select_local_provider_edges(&unproved_pkg).unwrap();
+    assert_eq!(unproved_sel.target_for("src/main.fab", "./core/util"), None);
+    assert_eq!(
+        unproved_sel.retained_reason("src/main.fab", "./core/util"),
+        Some(&RetainedProviderReason::Unproved)
+    );
+
+    // 4. Ambiguous binding (one binding points to two distinct targets).
+    let mut ambig_pkg = analyze_diamond_package(&fixture);
+    ambig_pkg
+        .imports
+        .insert_local(main_id.clone(), "core_util".to_owned(), alt_util_id.clone());
+    let ambig_sel = select_local_provider_edges(&ambig_pkg).unwrap();
+    assert_eq!(ambig_sel.target_for("src/main.fab", "./core/util"), None);
+    assert_eq!(
+        ambig_sel.retained_reason("src/main.fab", "./core/util"),
+        Some(&RetainedProviderReason::Ambiguous)
+    );
+
+    // 5. Missing local document (local_edges target absent from package.nodes).
+    let mut missing_doc_pkg = analyze_diamond_package(&fixture);
+    missing_doc_pkg.imports = clone_graph_without(&missing_doc_pkg, &main_id, "core_util");
+    let ghost_id = radix::program::analyze::ModuleId::for_spec(
+        &missing_doc_pkg.spec,
+        vec!["ghost_util".to_owned()],
+    );
+    missing_doc_pkg
+        .imports
+        .insert_local(main_id.clone(), "core_util".to_owned(), ghost_id);
+    let missing_doc_sel = select_local_provider_edges(&missing_doc_pkg).unwrap();
+    assert_eq!(
+        missing_doc_sel.target_for("src/main.fab", "./core/util"),
+        None
+    );
+    assert_eq!(
+        missing_doc_sel.retained_reason("src/main.fab", "./core/util"),
+        Some(&RetainedProviderReason::MissingLocalDocument)
+    );
+
+    // 6. Duplicate package-relative source path across distinct ModuleIds.
+    let mut dup_source_pkg = analyze_diamond_package(&fixture);
+    let dup_id = radix::program::analyze::ModuleId::for_spec(
+        &dup_source_pkg.spec,
+        vec!["dup_util".to_owned()],
+    );
+    let dup_node = dup_source_pkg.nodes[&core_util_id].clone();
+    dup_source_pkg.nodes.insert(dup_id, dup_node);
+    let dup_sel = select_local_provider_edges(&dup_source_pkg).unwrap();
+    assert_eq!(dup_sel.target_for("src/main.fab", "./core/util"), None);
+    assert_eq!(
+        dup_sel.retained_reason("src/main.fab", "./core/util"),
+        Some(&RetainedProviderReason::Ambiguous)
+    );
+    // Edges imported by a module whose own source identity collides are also retained.
+    assert_eq!(dup_sel.target_for("src/core/util.fab", "./leaf"), None);
+    assert_eq!(
+        dup_sel.retained_reason("src/core/util.fab", "./leaf"),
+        Some(&RetainedProviderReason::Ambiguous)
+    );
+
+    // 7. Extra carried entry without a corresponding HIR import stays intact.
+    let mut extra_pkg = analyze_diamond_package(&fixture);
+    let carried_leaf = extra_pkg.nodes[&main_id]
+        .analysis
+        .provider_units
+        .get("./core/leaf")
+        .unwrap()
+        .clone();
+    extra_pkg
+        .nodes
+        .get_mut(&main_id)
+        .unwrap()
+        .analysis
+        .provider_units
+        .insert("./implicit_extra", carried_leaf);
+    let extra_sel = select_local_provider_edges(&extra_pkg).unwrap();
+    assert_eq!(
+        extra_sel.target_for("src/main.fab", "./implicit_extra"),
+        None
+    );
+    assert!(
+        !extra_sel
+            .omittable_spellings("src/main.fab")
+            .unwrap()
+            .contains_key("./implicit_extra")
+    );
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn select_local_provider_edges_scales_with_graph_and_ignores_body_size() {
+    use crate::commands::emitter_package::select_local_provider_edges;
+
+    let cases = [
+        DiamondFixtureParams {
+            fan_out: 2,
+            cross_links: 0,
+            body_lines: 0,
+        },
+        DiamondFixtureParams {
+            fan_out: 4,
+            cross_links: 0,
+            body_lines: 0,
+        },
+        DiamondFixtureParams {
+            fan_out: 8,
+            cross_links: 0,
+            body_lines: 0,
+        },
+        DiamondFixtureParams {
+            fan_out: 8,
+            cross_links: 2,
+            body_lines: 0,
+        },
+        DiamondFixtureParams {
+            fan_out: 8,
+            cross_links: 0,
+            body_lines: 40,
+        },
+    ];
+
+    let mut stats_by_case = Vec::new();
+    for params in cases {
+        let fixture = generate_shared_import_diamond(params);
+        let package = analyze_diamond_package(&fixture);
+        // Hold a shared provider lock across selection to prove selection never
+        // locks or recursively copies carried provider bodies.
+        let held_guard = package
+            .entry_node()
+            .and_then(|node| node.analysis.provider_units.get("./core/leaf"))
+            .and_then(radix::module::driver::CarriedProviderUnit::lock_unit)
+            .unwrap();
+        let start = std::time::Instant::now();
+        let selection = select_local_provider_edges(&package).unwrap();
+        let elapsed = start.elapsed();
+        drop(held_guard);
+
+        let stats = selection.stats();
+        let expected_nodes = 4 + params.fan_out * 2;
+        let expected_cross_edges: usize = (0..params.fan_out)
+            .map(|branch| branch.min(params.cross_links))
+            .sum();
+        let expected_local_edges = 6 + 7 * params.fan_out + expected_cross_edges;
+        let expected_eligible_pairs = expected_local_edges - 1 - params.fan_out;
+        let expected_eligible_spellings = expected_local_edges - params.fan_out;
+
+        assert_eq!(stats.nodes_visited, expected_nodes);
+        assert_eq!(stats.local_edges_indexed, expected_local_edges);
+        assert_eq!(stats.eligible_pair_count, expected_eligible_pairs);
+        assert_eq!(stats.eligible_spelling_count, expected_eligible_spellings);
+        assert!(stats.carriage_lookups <= stats.hir_imports_visited);
+        println!(
+            "SELECTION_SCALE fan_out={} cross_links={} body_lines={} nodes={} local_edges={} hir_imports={} carriage_lookups={} eligible_pairs={} eligible_spellings={} retained={} elapsed_us={}",
+            params.fan_out,
+            params.cross_links,
+            params.body_lines,
+            stats.nodes_visited,
+            stats.local_edges_indexed,
+            stats.hir_imports_visited,
+            stats.carriage_lookups,
+            stats.eligible_pair_count,
+            stats.eligible_spelling_count,
+            stats.retained_count,
+            elapsed.as_micros(),
+        );
+        stats_by_case.push(stats);
+    }
+
+    // Adding cross-links increases counters by exactly the added edges.
+    let no_cross = stats_by_case[2];
+    let with_cross = stats_by_case[3];
+    let added_cross = 13usize; // 0 + 1 + 2*6 for fan_out=8, cross_links=2
+    assert_eq!(with_cross.nodes_visited, no_cross.nodes_visited);
+    assert_eq!(
+        with_cross.local_edges_indexed - no_cross.local_edges_indexed,
+        added_cross
+    );
+    assert_eq!(
+        with_cross.eligible_pair_count - no_cross.eligible_pair_count,
+        added_cross
+    );
+    assert_eq!(
+        with_cross.eligible_spelling_count - no_cross.eligible_spelling_count,
+        added_cross
+    );
+    assert_eq!(
+        with_cross.carriage_lookups - no_cross.carriage_lookups,
+        added_cross
+    );
+
+    // Growing provider body size changes zero selection work counts.
+    let body_0 = stats_by_case[2];
+    let body_40 = stats_by_case[4];
+    assert_eq!(body_40, body_0);
+}
