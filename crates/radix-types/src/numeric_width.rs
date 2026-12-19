@@ -3268,7 +3268,8 @@ impl NumericWidth {
             Self::U32 => (0, i128::from(u32::MAX)),
             Self::U64 => (0, i128::from(u64::MAX)),
             Self::UnsignedBits(bits) if (1..=127).contains(&bits) && bits != 64 => {
-                (0, (1i128 << bits) - 1)
+                // Shifting a signed one into bit 127 would overflow on subtraction.
+                (0, i128::MAX >> (127 - bits))
             }
             _ => return None,
         };

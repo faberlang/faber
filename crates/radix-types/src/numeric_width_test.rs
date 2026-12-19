@@ -10,6 +10,20 @@ use crate::{
 use crate::{Primitive, TypeTable};
 
 #[test]
+fn unsigned_integer_range_includes_the_127_bit_maximum() {
+    for bits in 1..=127 {
+        let width = NumericWidth::unsigned_int(bits).unwrap();
+        let maximum = i128::try_from((1u128 << bits) - 1).unwrap();
+        assert_eq!(width.integer_range(), Some((0, maximum)), "{bits} bits");
+    }
+    assert_eq!(
+        NumericWidth::UnsignedBits(127).integer_range(),
+        Some((0, i128::MAX))
+    );
+    assert_eq!(NumericWidth::UnsignedBits(128).integer_range(), None);
+}
+
+#[test]
 fn standalone_width_type_maps_integer_markers() {
     for (marker, width) in [
         ("i8", NumericWidth::I8),
