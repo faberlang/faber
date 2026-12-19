@@ -15,6 +15,7 @@ mod digest;
 mod identity;
 mod input_fingerprint;
 mod manifest;
+mod policy_fingerprint;
 
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
@@ -39,6 +40,13 @@ pub use input_fingerprint::{
 pub use manifest::{
     EntryMetadata, GenerationId, GenerationManifest, ModuleArtifactRecord, PackageLinkKind,
     PackageLinkRecord,
+};
+pub use policy_fingerprint::{
+    CommandMode, DiagnosticCapPolicy, DiagnosticLevelPolicy, DiagnosticPolicyRule,
+    EffectivePolicyFingerprint, ModeAndLintPolicy, POLICY_FINGERPRINT_SCHEMA_VERSION,
+    PolicyDisableReason, PolicyFingerprintError, ProducerIdentity, ReaderPackFingerprint,
+    ReuseEligibility, SourcePolicyInputs, TargetPolicyInputs, TierLoweringPolicy,
+    reader_pack_rows_digest,
 };
 
 /// Schema version of the local v1 IR cache store contract.
