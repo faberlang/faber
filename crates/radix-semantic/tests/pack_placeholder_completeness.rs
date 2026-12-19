@@ -149,6 +149,8 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
         DiagnosticId::UnitStepUnboundedLoop,
         &["counter", "suggestion"],
     ),
+    // radix-semantic passes/prefer_membership.rs: the operator and suggestion.
+    (DiagnosticId::PreferMembership, &["operator", "suggestion"]),
     // radix-semantic typecheck/intrinsics.rs: check_permute_axis_correspondence
     // supplies the shared moving extent for static-extent E1914; size-identity
     // ambiguity omits the optional `{extent}` fragment.
@@ -196,6 +198,7 @@ const ROW_IN_LA_AND_EN_ONLY: &[DiagnosticId] = &[
     DiagnosticId::BoundedBufferCapture,
     DiagnosticId::BoundedBufferNamedPlace,
     DiagnosticId::ExplicitValueNeedsMarker,
+    DiagnosticId::PreferMembership,
 ];
 
 fn load_pack(locale: &str) -> LocalePack {

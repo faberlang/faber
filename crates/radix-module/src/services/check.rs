@@ -809,6 +809,7 @@ fn check_source_deferring_locale(
     );
     pass_config.edition = edition;
     pass_config.route_aliases = route_aliases;
+    pass_config.source_text = Some(std::sync::Arc::from(body));
     // The single-source check assembles its own pass config; carry the caller's advisory budgets
     // across so a CLI override is not replaced by the baked defaults here.
     pass_config.complexity_budget = locale_config.complexity_budget;

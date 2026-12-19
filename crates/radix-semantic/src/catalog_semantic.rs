@@ -144,6 +144,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::LargeHeaderComment,
     WarningKind::LicenseComment,
     WarningKind::UnitStepUnboundedLoop,
+    WarningKind::PreferMembership,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -2152,6 +2153,12 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             code: "WARN051",
             help: Some(
                 "write the loop as a bounded range over the counter; the outer mutable counter can then be removed unless code after the loop reads it",
+            ),
+        },
+        WarningKind::PreferMembership => DiagnosticSpec {
+            code: "WARN052",
+            help: Some(
+                "use `∈` or `∉` with a list literal instead of repeated comparisons against the same value",
             ),
         },
     }

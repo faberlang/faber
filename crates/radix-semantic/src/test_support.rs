@@ -182,6 +182,9 @@ pub fn analyze_source_with_config(source: &str, mut config: PassConfig) -> Analy
             .file_interfaces
             .insert(crate::deprecated_io::CONSOLE.to_owned(), console_stand_in());
     }
+    if config.source_text.is_none() {
+        config.source_text = Some(std::sync::Arc::from(source));
+    }
     let result = crate::analyze(program, &config, &mut parsed.interner);
     AnalyzedFixture {
         result,

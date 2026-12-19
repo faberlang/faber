@@ -1482,6 +1482,16 @@ pub fn analyze_with_cli(
             interner,
             config.locale_pack.as_ref(),
         ));
+        diagnostics.extend(passes::prefer_membership::check(
+            &hir,
+            &lowered.presentation,
+            &resolver,
+            &types,
+            interner,
+            config.locale_pack.as_ref(),
+            config.source_text.as_deref(),
+            config.target,
+        ));
 
         if let Err(e) = passes::visibility_annotation::check(program, interner) {
             diagnostics.extend(e);

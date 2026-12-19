@@ -392,6 +392,9 @@ pub enum WarningKind {
     /// A `for ∞` loop walks a counter by unit steps from a known start to a
     /// known end, which a bounded `for range` / `for exclusive` loop expresses.
     UnitStepUnboundedLoop,
+    /// Repeated equality/inequality comparisons against the same stable operand
+    /// can be expressed with collection membership (`∈` / `∉`).
+    PreferMembership,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.
