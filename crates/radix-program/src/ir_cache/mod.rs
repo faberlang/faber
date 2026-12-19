@@ -12,6 +12,7 @@ use std::fmt;
 
 mod digest;
 mod identity;
+mod input_fingerprint;
 mod manifest;
 
 pub use digest::{
@@ -21,6 +22,13 @@ pub use digest::{
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,
     TierPolicy, TierProfile, normalize_source_path, validate_normalized_source_path,
+};
+pub use input_fingerprint::{
+    FileStateDigest, ImportBindingKind, ImportTargetIdentity, InputCaptureContext,
+    InputFingerprintError, InputMismatchReason, InputRevalidationOutcome, LibraryHomePolicy,
+    LibrarySearchRootSnapshot, LockedProviderRootSnapshot, NegativeLookupRecord, NormaIdentity,
+    ObservedImport, PackageInputFingerprint, ResolvedImportRecord, SelectedLibrarySnapshot,
+    TemplateMountSnapshot,
 };
 pub use manifest::{
     EntryMetadata, GenerationId, GenerationManifest, ModuleArtifactRecord, PackageLinkKind,
