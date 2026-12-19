@@ -1,0 +1,278 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+type Op = (int) → int
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+union Ev {
+    Hit { int vis },
+    Touch { int vis },
+    Sound,
+    Quiet
+}
+
+class Leaf {
+    let int value
+}
+
+class Branch {
+    let Leaf leaf
+}
+
+class Tree {
+    let Branch ∪ none branch
+}
+
+class Box {
+    mut int v
+    mut list<int> xs
+
+    fn inc(int d) → int {
+        self.v ← self.v + d
+        return self.v
+    }
+
+    fn maybe_v(bool ok) → int ∪ none {
+        if ok then return self.v
+
+        return null
+    }
+}
+
+class Holder {
+    mut (int) → int cb optional
+    mut list<int> xs
+    mut list<float> fs
+    mut list<Box> boxes
+    mut map<string, float> fm
+    mut map<string, string> sm
+    mut map<string, Box> bm
+    mut list<int ∪ none> oxs
+    mut map<string, int ∪ none> om
+    mut i128 w
+    mut list<i128> ws
+}
+
+class FnBox {
+    let (int) → int cb
+}
+
+fn shout(int x) → int {
+    return x + 100
+}
+
+fn probe_idx() → int {
+    console.out ⇇ "§\n"("idx-eval")
+    return 1
+}
+
+fn probe_arg() → int {
+    console.out ⇇ "§\n"("arg-eval")
+    return 5
+}
+
+fn classify_color(Color c) → int {
+    switch c {
+        case Color.Red { return 1 }
+        case Color.Green { return 2 }
+        default { return 3 }
+    }
+}
+
+fn classify_opt_int(int ∪ none x) → string {
+    switch x {
+        case 3 { return "three" }
+        case -1 { return "neg-one" }
+        case null { return "null" }
+        default { return "other" }
+    }
+}
+
+fn classify_opt_str(string ∪ none s) → string {
+    match s {
+        case string as val { return "s:" + val }
+        case none { return "s:none" }
+    }
+}
+
+fn classify_neg_int(int n) → string {
+    switch n {
+        case -255 { return "neg-hex" }
+        case -1 { return "neg-one" }
+        case 0 { return "zero" }
+        default { return "other" }
+    }
+}
+
+fn classify_neg_float(float x) → string {
+    switch x {
+        case -∞ { return "neg-inf" }
+        case -2.5 { return "neg-2.5" }
+        case 1.5 { return "pos-1.5" }
+        default { return "other" }
+    }
+}
+
+fn classify_wide(i128 w) → int {
+    switch w {
+        case -18446744073709551615 { return 1 }
+        case -1 { return 2 }
+        case 0 { return 3 }
+        case 42 { return 4 }
+        default { return 5 }
+    }
+}
+
+fn classify_ev_alias(Ev e) → int {
+    match e {
+        case Hit as whole { return 10 }
+        case Touch let v { return v }
+        case Sound or Quiet { return 99 }
+    }
+}
+
+fn classify_ev_or_bind(Ev e) → int {
+    match e {
+        case Hit let v or Touch let v { return v }
+        case Sound or Quiet { return 0 }
+    }
+}
+
+fn make_box(bool ok) → Box ∪ none {
+    if ok then return Box { v ← 10, xs ← [11, 22, 33] }
+
+    return null
+}
+
+fn make_fn_box(bool ok) → FnBox ∪ none {
+    if ok then return FnBox { cb ← fn (int x) ∴ x * 3 }
+
+    return null
+}
+
+fn make_opt_list(bool ok) → list<int> ∪ none {
+    if ok {
+        let list<int> xs ← [10, 20, 30]
+        return xs
+    }
+
+    return null
+}
+
+fn make_opt_float_list(bool ok) → list<float> ∪ none {
+    if ok {
+        let list<float> fs ← [1.5, 2.5]
+        return fs
+    }
+
+    return null
+}
+
+fn make_opt_map(bool ok) → map<string, int> ∪ none {
+    if ok {
+        let map<string, int> m ← {"a": 7}
+        return m
+    }
+
+    return null
+}
+
+main {
+    console.out ⇇ "col:§,§,§\n"(classify_color(Color.Red), classify_color(Color.Green), classify_color(Color.Blue))
+    console.out ⇇ "oi:§,§,§,§\n"(classify_opt_int(3), classify_opt_int(-1), classify_opt_int(9), classify_opt_int(null))
+    console.out ⇇ "os:§,§\n"(classify_opt_str("hi"), classify_opt_str(null))
+    console.out ⇇ "ni:§,§,§,§\n"(classify_neg_int(-0xFF), classify_neg_int(-1), classify_neg_int(0), classify_neg_int(5))
+    console.out ⇇ "nf:§,§,§,§\n"(classify_neg_float(-∞), classify_neg_float(-2.5), classify_neg_float(1.5), classify_neg_float(9.0))
+    let i128 w_big ← -18446744073709551615
+    console.out ⇇ "wd:§,§,§,§,§\n"(classify_wide(w_big), classify_wide(-1), classify_wide(0), classify_wide(42), classify_wide(7))
+    console.out ⇇ "al:§,§,§,§\n"(classify_ev_alias(variant Hit { vis ← 3 }), classify_ev_alias(variant Touch { vis ← 4 }), classify_ev_alias(variant Sound), classify_ev_alias(variant Quiet))
+    console.out ⇇ "ob:§,§,§,§\n"(classify_ev_or_bind(variant Hit { vis ← 11 }), classify_ev_or_bind(variant Touch { vis ← 22 }), classify_ev_or_bind(variant Sound), classify_ev_or_bind(variant Quiet))
+
+    let Tree full ← Tree { branch ← Branch { leaf ← Leaf { value ← 7 } } }
+    let Tree bare ← Tree { branch ← null }
+    console.out ⇇ "tr:§,§\n"(full.branch?leaf?value, bare.branch?leaf?value)
+    console.out ⇇ "tr-opt:§,§\n"(full?branch?leaf?value, bare?branch?leaf?value)
+
+    let list<int> ∪ none ol_yes ← make_opt_list(true)
+    let list<int> ∪ none ol_no ← make_opt_list(false)
+    console.out ⇇ "oli:§\n"(ol_no?[probe_idx()])
+    console.out ⇇ "oli:§\n"(ol_yes?[probe_idx()])
+    console.out ⇇ "oloob:§\n"(ol_yes?[99])
+
+    let list<float> ∪ none of_yes ← make_opt_float_list(true)
+    let list<float> ∪ none of_no ← make_opt_float_list(false)
+    console.out ⇇ "olf:§,§\n"(of_yes?[0], of_no?[0])
+
+    let map<string, int> ∪ none om_yes ← make_opt_map(true)
+    let map<string, int> ∪ none om_no ← make_opt_map(false)
+    console.out ⇇ "omi:§,§,§\n"(om_yes?["a"], om_yes?["miss"], om_no?["a"])
+
+    let Box ∪ none bx_yes ← make_box(true)
+    let Box ∪ none bx_no ← make_box(false)
+    console.out ⇇ "bmc:§\n"(bx_no?inc(probe_arg()))
+    console.out ⇇ "bmc:§\n"(bx_yes?inc(probe_arg()))
+    console.out ⇇ "bmo:§,§,§\n"(bx_yes?maybe_v(true), bx_yes?maybe_v(false), bx_no?maybe_v(true))
+    console.out ⇇ "bmx:§,§\n"(bx_yes?xs?[1], bx_no?xs?[1])
+
+    let FnBox ∪ none fb_yes ← make_fn_box(true)
+    let FnBox ∪ none fb_no ← make_fn_box(false)
+    console.out ⇇ "fnb:§\n"(fb_no?cb?(probe_arg()))
+    console.out ⇇ "fnb:§\n"(fb_yes?cb?(probe_arg()))
+
+    let Op ∪ none op_no ← null
+    let Op ∪ none op_yes ← shout
+    console.out ⇇ "opc:§\n"(op_no?(probe_arg()))
+    console.out ⇇ "opc:§\n"(op_yes?(probe_arg()))
+
+    mut Holder h ← Holder {
+        cb ← fn (int x) ∴ x * 2,
+        xs ← [1, 2],
+        fs ← [0.5],
+        boxes ← [Box { v ← 4, xs ← [] }],
+        fm ← {},
+        sm ← {"k": "old"},
+        bm ← {},
+        oxs ← [null, 9],
+        om ← {},
+        w ← 0,
+        ws ← [0]
+    }
+    let Holder h_empty ← Holder {
+        xs ← [],
+        fs ← [],
+        boxes ← [],
+        fm ← {},
+        sm ← {},
+        bm ← {},
+        oxs ← [],
+        om ← {},
+        w ← 0,
+        ws ← []
+    }
+    console.out ⇇ "hcb:§\n"(h_empty.cb?(probe_arg()))
+    console.out ⇇ "hcb:§\n"(h.cb?(probe_arg()))
+
+    let int idx ← 1
+    let int plain ← 77
+    h.xs[idx] ← 99
+    h.fs[0] ← 3.25
+    h.boxes[0].v ← 88
+    h.fm["k"] ← 1.5
+    h.sm["k"] ← "new"
+    h.bm["k"] ← Box { v ← 42, xs ← [] }
+    h.oxs[0] ← plain
+    h.oxs[1] ← null
+    h.om["a"] ← plain
+    h.om["b"] ← null
+    h.w ← -5
+    h.ws[0] ← 12
+    console.out ⇇ "as:§,§,§,§,§,§,§,§,§,§,§,§\n"(h.xs[1], h.fs[0], h.boxes[0].v, h.fm["k"], h.sm["k"], h.bm["k"].v, h.oxs[0], h.oxs[1], h.om["a"], h.om["b"], h.w, h.ws[0])
+}

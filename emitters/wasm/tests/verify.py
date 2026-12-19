@@ -219,6 +219,7 @@ def test_fixtures_parity():
             "higher_order_and_reduce",
             "reject_unsupported_type",
             "json_and_instant",
+            "patterns_optchain_assign",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`

@@ -112,13 +112,17 @@ fn scan_subtree_free_refs(sexp.Tree htree, int nid, mut list<int> bound, mut lis
 
     let int kn ← hir.kid_count(htree, nid)
 
-    if tag ≡ "parameter" or tag ≡ "local" or tag ≡ "binding" {
+    if tag ≡ "parameter" or tag ≡ "local" or tag ≡ "binding" or tag ≡ "alias" {
         if kn ≽ 2 {
             append_unique_int(mut bound, hir.decode_def_id(htree, hir.kid_at(htree, nid, 1)))
         }
 
         if tag ≡ "local" and kn ≽ 5 {
             scan_subtree_free_refs(htree, hir.kid_at(htree, nid, 4), mut bound, mut refs)
+        }
+
+        if tag ≡ "alias" and kn ≽ 4 {
+            scan_subtree_free_refs(htree, hir.kid_at(htree, nid, 3), mut bound, mut refs)
         }
 
         return

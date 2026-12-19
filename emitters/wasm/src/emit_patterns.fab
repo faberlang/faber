@@ -22,6 +22,311 @@ import from "./module_builder" let mb
 
 import from "./units" let ug
 
+fn bind_local_from(mut es.FnState st, int bdef, int src_loc, int ty_id, int wty) → void {
+    if wty ≡ 0 or bdef ≺ 0 then return
+
+    mut int bloc ← st.find_local(bdef)
+
+    if bloc ≺ 0 {
+        bloc ← st.alloc_local(bdef, wty)
+    }
+
+    if ty_id ≽ 0 {
+        st.set_local_ty_id(bdef, ty_id)
+    }
+
+    st.local_get(src_loc)
+    st.local_set(bloc)
+}
+
+fn emit_option_unwrap(mut es.FnState st, mb.WasmModule mod, int subj_loc, string ekind) → void {
+    st.local_get(subj_loc)
+
+    if ekind ≡ "float" {
+        st.call(mod.imp_option_get_f64)
+        return
+    }
+
+    st.call(mod.imp_option_get)
+
+    if es.is_i32_handle_kind(ekind) {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+}
+
+fn load_variant_slot_local(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mb.StructMeta sm,
+    int subj_loc,
+    int slot,
+    int target_def,
+    int field_ty_id
+) → int {
+    let int fty ← sm.field_types[slot]
+    mut int loc ← -1
+
+    if target_def ≽ 0 {
+        loc ← st.find_local(target_def)
+
+        if loc ≺ 0 {
+            loc ← st.alloc_local(target_def, fty)
+        }
+
+        if field_ty_id ≽ 0 {
+            st.set_local_ty_id(target_def, field_ty_id)
+        }
+    }
+    else {
+        loc ← st.alloc_local(-1, fty)
+    }
+
+    st.local_get(subj_loc)
+    st.i32_const(slot)
+
+    if fty ≡ binary.VAL_I64 {
+        st.call(mod.imp_field_get_i64)
+    }
+    elif fty ≡ binary.VAL_F64 {
+        st.call(mod.imp_field_get_f64)
+    }
+    else {
+        st.call(mod.imp_field_get_i32)
+    }
+
+    st.local_set(loc)
+    return loc
+}
+
+fn is_trivial_cond_pat(sexp.Tree htree, int pat) → bool {
+    let string pkind ← hir.head_sym(htree, pat)
+    return pkind ≡ "wildcard" or pkind ≡ "binding"
+}
+
+fn has_non_trivial_variant_subpats(sexp.Tree htree, list<int> pks) → bool {
+    for range 2 ‥ pks.length() let i {
+        if ¬is_trivial_cond_pat(htree, pks[i]) then return true
+    }
+
+    return false
+}
+
+fn emit_negated_literal_value(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int inner,
+    string val_kind,
+    int wide_w
+) → void {
+    let string lkind ← hir.head_sym(htree, inner)
+    let list<int> iks ← hir.kids_or_empty(htree, inner)
+
+    if val_kind ≡ "wide" and iks.length() ≽ 2 {
+        let string raw ← hir.atom_text(htree, iks[1])
+        es.emit_text_const(mut st, mut mod, «-§»(raw))
+        st.i32_const(wide_w)
+        st.call(mod.imp_wide_parse)
+        return
+    }
+
+    if val_kind ≡ "inf" and iks.length() ≽ 2 {
+        let string raw ← hir.atom_text(htree, iks[1])
+        es.emit_text_const(mut st, mut mod, «-§»(raw))
+        st.call(mod.imp_inf_from_text)
+        return
+    }
+
+    if val_kind ≡ "float" {
+        if lkind ≡ "infinity" {
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, 9218868437227405312)
+            st.op(binary.OP_F64_NEG)
+            return
+        }
+
+        if (lkind ≡ "float" or lkind ≡ "float-text" or lkind ≡ "math-atom") and iks.length() ≽ 2 {
+            let int fnode ← iks[1]
+
+            if hir.kid_count(htree, fnode) ≽ 2 {
+                let int bits ← hir.parse_u64_bits_atom(htree, hir.kid_at(htree, fnode, 1))
+                st.op(binary.OP_F64_CONST)
+                binary.write_f64_bits(mut st.code, bits)
+                st.op(binary.OP_F64_NEG)
+                return
+            }
+        }
+
+        if lkind ≡ "int" and iks.length() ≽ 2 {
+            st.i64_const(hir.parse_int_atom(htree, iks[1]))
+            st.op(binary.OP_F64_CONVERT_I64_S)
+            st.op(binary.OP_F64_NEG)
+            return
+        }
+
+        err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported negated float pattern literal: §»(lkind))
+        return
+    }
+
+    if val_kind ≡ "int" and (lkind ≡ "int" or lkind ≡ "int-text" or lkind ≡ "big-int") and iks.length() ≽ 2 {
+        let string raw ← hir.atom_text(htree, iks[1])
+        let int mag ← when raw.length() ≽ 19 then hir.parse_u64_bits_atom(htree, iks[1]) else hir.parse_int_atom(htree, iks[1])
+        st.i64_const(0)
+        st.i64_const(mag)
+        st.op(binary.OP_I64_SUB)
+        return
+    }
+
+    err.set_err("wasm_unsupported_pattern_not_yet", val_kind, «unsupported negated literal pattern on §»(val_kind))
+}
+
+fn emit_literal_value_for_kind(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int inner,
+    int val_ty,
+    string val_kind
+) → void {
+    let string lkind ← hir.head_sym(htree, inner)
+    let int ikn ← hir.kid_count(htree, inner)
+
+    if val_kind ≡ "float" and (lkind ≡ "int" or lkind ≡ "int-text") and ikn ≽ 2 {
+        st.i64_const(hir.parse_int_atom(htree, hir.kid_at(htree, inner, 1)))
+        st.op(binary.OP_F64_CONVERT_I64_S)
+        return
+    }
+
+    if lkind ≡ "int-text" and ikn ≽ 2 {
+        let int val_node ← hir.kid_at(htree, inner, 1)
+        let string raw ← hir.atom_text(htree, val_node)
+
+        if val_kind ≡ "wide" {
+            let int wide_w ← et.wide_width(htree, type_nodes, mut resolved_types, val_ty)
+            es.emit_text_const(mut st, mut mod, raw)
+            st.i32_const(wide_w)
+            st.call(mod.imp_wide_parse)
+            return
+        }
+
+        if val_kind ≡ "inf" {
+            es.emit_text_const(mut st, mut mod, raw)
+            st.call(mod.imp_inf_from_text)
+            return
+        }
+
+        let int word_w ← et.word_width(htree, type_nodes, mut resolved_types, val_ty)
+        let int val ← when word_w ≡ 64 and raw.length() ≽ 19 then hir.parse_u64_bits_atom(htree, val_node) else hir.parse_int_atom(htree, val_node)
+        st.i64_const(val)
+        return
+    }
+
+    let int wide_w ← when val_kind ≡ "wide" then et.wide_width(htree, type_nodes, mut resolved_types, val_ty) else 0
+    let int word_w ← when lkind ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, val_ty) else 0
+    eso.emit_literal_scalar_op(htree, mut st, mut mod, mut err, inner, lkind, ikn, val_kind, wide_w, word_w)
+}
+
+fn emit_literal_match_cond(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut mb.WasmModule mod,
+    mut es.FnState st,
+    mut es.EmitErr err,
+    int inner,
+    bool is_negated,
+    int subj_loc,
+    int subj_ty,
+    string subj_kind
+) → void {
+    let string lkind ← hir.head_sym(htree, inner)
+
+    if subj_kind ≡ "option" {
+        if ¬is_negated and lkind ≡ "nil" {
+            st.local_get(subj_loc)
+            st.call(mod.imp_option_is_present)
+            st.op(binary.OP_I32_EQZ)
+            return
+        }
+
+        let int elem_ty ← et.option_elem_ty(htree, type_nodes, mut resolved_types, subj_ty)
+        let string elem_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, elem_ty)
+        st.local_get(subj_loc)
+        st.call(mod.imp_option_is_present)
+        st.op(binary.OP_IF)
+        st.op(binary.VAL_I32)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        emit_option_unwrap(mut st, mod, subj_loc, elem_kind)
+
+        if is_negated {
+            let int wide_w ← when elem_kind ≡ "wide" then et.wide_width(htree, type_nodes, mut resolved_types, elem_ty) else 0
+            emit_negated_literal_value(htree, mut st, mut mod, mut err, inner, elem_kind, wide_w)
+        }
+        else {
+            emit_literal_value_for_kind(htree, type_nodes, mut resolved_types, mut st, mut mod, mut err, inner, elem_ty, elem_kind)
+        }
+
+        if ¬err.has_err() {
+            emit_literal_pattern_cmp(mut st, mod, mut err, elem_kind)
+        }
+
+        st.op(binary.OP_ELSE)
+        st.i32_const(0)
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+        return
+    }
+
+    st.local_get(subj_loc)
+
+    if is_negated {
+        let int wide_w ← when subj_kind ≡ "wide" then et.wide_width(htree, type_nodes, mut resolved_types, subj_ty) else 0
+        emit_negated_literal_value(htree, mut st, mut mod, mut err, inner, subj_kind, wide_w)
+    }
+    else {
+        emit_literal_value_for_kind(htree, type_nodes, mut resolved_types, mut st, mut mod, mut err, inner, subj_ty, subj_kind)
+    }
+
+    if ¬err.has_err() {
+        emit_literal_pattern_cmp(mut st, mod, mut err, subj_kind)
+    }
+}
+
+@ public
+fn pattern_has_bindings(sexp.Tree htree, int pat) → bool {
+    let string pkind ← hir.head_sym(htree, pat)
+    let list<int> pks ← hir.kids_or_empty(htree, pat)
+
+    if pkind ≡ "binding" or pkind ≡ "alias" then return true
+
+    if pkind ≡ "type-test" then return pks.length() ≽ 4 and ¬hir.is_nil(htree, pks[3])
+
+    if pkind ≡ "family" then return pks.length() ≽ 3 and ¬hir.is_nil(htree, pks[2])
+
+    if pkind ≡ "variant" {
+        for range 2 ‥ pks.length() let i {
+            if pattern_has_bindings(htree, pks[i]) then return true
+        }
+
+        return false
+    }
+
+    if pkind ≡ "or" {
+        for range 1 ‥ pks.length() let i {
+            if pattern_has_bindings(htree, pks[i]) then return true
+        }
+
+        return false
+    }
+
+    return false
+}
+
 @ public
 fn emit_literal_pattern_cmp(
     mut es.FnState st,
@@ -32,8 +337,20 @@ fn emit_literal_pattern_cmp(
     switch subj_kind {
         case "int" { st.op(binary.OP_I64_EQ) }
         case "float" { st.op(binary.OP_F64_EQ) }
-        case "bool" { st.op(binary.OP_I32_EQ) }
-        case "string" { st.call(mod.imp_text_eq) }
+        case "bool", "enum" { st.op(binary.OP_I32_EQ) }
+        case "string", "cursor-string" { st.call(mod.imp_text_eq) }
+        case "wide" {
+            st.i32_const(0x50)
+            st.i32_const(0)
+            st.call(mod.imp_wide_op)
+            st.i64_const(0)
+            st.op(binary.OP_I64_EQ)
+        }
+        case "inf" {
+            st.call(mod.imp_inf_compare)
+            st.i32_const(0)
+            st.op(binary.OP_I32_EQ)
+        }
         default {
             err.set_err("wasm_unsupported_pattern_not_yet", subj_kind, «unsupported switch literal pattern on §»(subj_kind))
         }
@@ -43,7 +360,10 @@ fn emit_literal_pattern_cmp(
 @ public
 fn emit_variant_pattern_cond(
     sexp.Tree htree,
-    mb.WasmModule mod,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut mb.WasmModule mod,
     list<ug.UnitInfo> units,
     int cur_unit,
     mut es.FnState st,
@@ -66,6 +386,46 @@ fn emit_variant_pattern_cond(
     st.call(mod.imp_genus_id)
     st.i32_const(sm.genus_id)
     st.op(binary.OP_I32_EQ)
+
+    if ¬has_non_trivial_variant_subpats(htree, pks) then return
+
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I32)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    mut bool emitted_any ← false
+
+    for range 2 ‥ pks.length() let i {
+        let int sub ← pks[i]
+        let int slot ← i - 2
+
+        if is_trivial_cond_pat(htree, sub) or slot ≽ sm.field_types.length() then continue
+
+        let int fty_id ← when slot ≺ sm.field_ty_ids.length() then sm.field_ty_ids[slot] else -1
+        let string fkind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, fty_id)
+        let int tmp_loc ← load_variant_slot_local(mut st, mod, sm, subj_loc, slot, -1, fty_id)
+        emit_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, sub, tmp_loc, fty_id, fkind)
+
+        if err.has_err() {
+            st.ctrl_depth ← st.ctrl_depth - 1
+            st.op(binary.OP_END)
+            return
+        }
+
+        if emitted_any {
+            st.op(binary.OP_I32_AND)
+        }
+
+        emitted_any ← true
+    }
+
+    if ¬emitted_any {
+        st.i32_const(1)
+    }
+
+    st.op(binary.OP_ELSE)
+    st.i32_const(0)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
 }
 
 @ public
@@ -86,30 +446,109 @@ fn emit_type_test_pattern_cond(
         return
     }
 
-    if pks.length() ≽ 3 and ¬hir.is_nil(htree, pks[2]) {
-        err.set_err("wasm_unsupported_pattern_not_yet", "type-test", "nested type-test sub-patterns are not supported")
-        return
-    }
-
     let int test_ty ← hir.parse_int_atom(htree, pks[1])
 
-    if subj_kind ≢ "option" {
-        let string test_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, test_ty)
+    if subj_kind ≡ "option" {
+        st.local_get(subj_loc)
+        st.call(mod.imp_option_is_present)
 
-        if subj_kind ≡ "unsupported" or subj_kind ≡ "interface" or test_kind ≡ "unsupported" {
-            err.set_err("wasm_unsupported_pattern_not_yet", "type-test", «unsupported type-test pattern on §»(subj_kind))
-            return
+        if et.is_none_type(htree, type_nodes, test_ty) {
+            st.op(binary.OP_I32_EQZ)
         }
 
-        st.i32_const(when subj_kind ≡ test_kind then 1 else 0)
         return
     }
 
-    st.local_get(subj_loc)
-    st.call(mod.imp_option_is_present)
+    let string test_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, test_ty)
 
-    if et.is_none_type(htree, type_nodes, test_ty) {
-        st.op(binary.OP_I32_EQZ)
+    if subj_kind ≡ "unsupported" or subj_kind ≡ "interface" or test_kind ≡ "unsupported" {
+        err.set_err("wasm_unsupported_pattern_not_yet", "type-test", «unsupported type-test pattern on §»(subj_kind))
+        return
+    }
+
+    st.i32_const(when subj_kind ≡ test_kind then 1 else 0)
+}
+
+@ public
+fn emit_pattern_cond(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut mb.WasmModule mod,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    mut es.EmitErr err,
+    int pat,
+    int subj_loc,
+    int subj_ty,
+    string subj_kind
+) → void {
+    let string pkind ← hir.head_sym(htree, pat)
+    let list<int> pks ← hir.kids_or_empty(htree, pat)
+
+    switch pkind {
+        case "wildcard", "binding" { st.i32_const(1) }
+        case "alias" {
+            if pks.length() ≺ 4 {
+                st.i32_const(1)
+                return
+            }
+
+            emit_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks[3], subj_loc, subj_ty, subj_kind)
+        }
+        case "literal" {
+            if pks.length() ≺ 2 {
+                st.i32_const(0)
+                return
+            }
+
+            emit_literal_match_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, mut st, mut err, pks[1], false, subj_loc, subj_ty, subj_kind)
+        }
+        case "negated-literal" {
+            if pks.length() ≺ 2 {
+                st.i32_const(0)
+                return
+            }
+
+            emit_literal_match_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, mut st, mut err, pks[1], true, subj_loc, subj_ty, subj_kind)
+        }
+        case "or" {
+            if pks.length() ≺ 2 {
+                st.i32_const(0)
+                return
+            }
+
+            for range 1 ‥ pks.length() - 1 let i {
+                emit_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks[i], subj_loc, subj_ty, subj_kind)
+
+                if err.has_err() then return
+
+                st.op(binary.OP_IF)
+                st.op(binary.VAL_I32)
+                st.ctrl_depth ← st.ctrl_depth + 1
+                st.i32_const(1)
+                st.op(binary.OP_ELSE)
+            }
+
+            let int last_i ← pks.length() - 1
+            emit_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks[last_i], subj_loc, subj_ty, subj_kind)
+
+            for range 1 ‥ pks.length() - 1 let ? {
+                st.ctrl_depth ← st.ctrl_depth - 1
+                st.op(binary.OP_END)
+            }
+        }
+        case "variant" {
+            emit_variant_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks, subj_loc)
+        }
+        case "type-test" {
+            emit_type_test_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mod, mut st, mut err, pks, subj_loc, subj_kind)
+        }
+        default {
+            err.set_err("wasm_unsupported_pattern_not_yet", pkind, «unsupported match pattern: §»(pkind))
+        }
     }
 }
 
@@ -127,8 +566,11 @@ fn emit_type_test_pattern_bindings(
 ) → void {
     if pks.length() ≺ 4 or hir.is_nil(htree, pks[3]) then return
 
-    let string subj_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty)
     let int test_ty ← hir.parse_int_atom(htree, pks[1])
+    let string subj_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty)
+
+    if subj_kind ≡ "option" and et.is_none_type(htree, type_nodes, test_ty) then return
+
     let int bnode ← pks[3]
 
     if hir.head_sym(htree, bnode) ≢ "binding" then return
@@ -145,42 +587,34 @@ fn emit_type_test_pattern_bindings(
 
     if subj_kind ≢ "option" {
         if subj_kind ≡ test_kind {
-            let int bloc ← st.alloc_local(bdef, bwty)
-            st.set_local_ty_id(bdef, test_ty)
-            st.local_get(subj_loc)
-            st.local_set(bloc)
+            bind_local_from(mut st, bdef, subj_loc, test_ty, bwty)
         }
 
         return
     }
 
-    if et.is_none_type(htree, type_nodes, test_ty) then return
+    mut int bloc ← st.find_local(bdef)
 
-    let int bloc ← st.alloc_local(bdef, bwty)
+    if bloc ≺ 0 {
+        bloc ← st.alloc_local(bdef, bwty)
+    }
+
     st.set_local_ty_id(bdef, test_ty)
-    st.local_get(subj_loc)
-
-    if bwty ≡ binary.VAL_F64 {
-        st.call(mod.imp_option_get_f64)
-    }
-    else {
-        st.call(mod.imp_option_get)
-
-        if bwty ≡ binary.VAL_I32 {
-            st.op(binary.OP_I32_WRAP_I64)
-        }
-    }
-
+    emit_option_unwrap(mut st, mod, subj_loc, test_kind)
     st.local_set(bloc)
 }
 
 @ public
 fn emit_variant_pattern_bindings(
     sexp.Tree htree,
-    mb.WasmModule mod,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut mb.WasmModule mod,
     list<ug.UnitInfo> units,
     int cur_unit,
     mut es.FnState st,
+    mut es.EmitErr err,
     list<int> pks,
     int subj_loc
 ) → void {
@@ -192,7 +626,25 @@ fn emit_variant_pattern_bindings(
     let mb.StructMeta sm ← mod.structs[sidx]
 
     for range 2 ‥ pks.length() let i {
-        eso.emit_variant_slot_binding(htree, mut st, mod, sm, subj_loc, i - 2, pks[i])
+        let int sub ← pks[i]
+        let int slot ← i - 2
+
+        if slot ≽ sm.field_types.length() or ¬pattern_has_bindings(htree, sub) then continue
+
+        let int fty_id ← when slot ≺ sm.field_ty_ids.length() then sm.field_ty_ids[slot] else -1
+
+        if hir.head_sym(htree, sub) ≡ "binding" {
+            let list<int> bks ← hir.kids_or_empty(htree, sub)
+
+            if bks.length() ≽ 2 {
+                let int ? ← load_variant_slot_local(mut st, mod, sm, subj_loc, slot, hir.decode_def_id(htree, bks[1]), fty_id)
+            }
+
+            continue
+        }
+
+        let int tmp_loc ← load_variant_slot_local(mut st, mod, sm, subj_loc, slot, -1, fty_id)
+        emit_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, sub, tmp_loc, fty_id)
     }
 }
 
@@ -202,10 +654,11 @@ fn emit_pattern_bindings(
     list<int> type_nodes,
     mut list<int> resolved_types,
     mut list<string> type_kinds,
-    mb.WasmModule mod,
+    mut mb.WasmModule mod,
     list<ug.UnitInfo> units,
     int cur_unit,
     mut es.FnState st,
+    mut es.EmitErr err,
     int pat,
     int subj_loc,
     int subj_ty
@@ -216,23 +669,49 @@ fn emit_pattern_bindings(
     if pkind ≡ "binding" and pks.length() ≽ 2 {
         let int bdef ← hir.decode_def_id(htree, pks[1])
         let int bwty ← et.wasm_val_type_of_kind(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty))
+        bind_local_from(mut st, bdef, subj_loc, subj_ty, bwty)
+        return
+    }
 
-        if bwty ≢ 0 {
-            let int bloc ← st.alloc_local(bdef, bwty)
-            st.set_local_ty_id(bdef, subj_ty)
-            st.local_get(subj_loc)
-            st.local_set(bloc)
-        }
-
+    if pkind ≡ "alias" and pks.length() ≽ 4 {
+        let int bdef ← hir.decode_def_id(htree, pks[1])
+        let int bwty ← et.wasm_val_type_of_kind(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty))
+        bind_local_from(mut st, bdef, subj_loc, subj_ty, bwty)
+        emit_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks[3], subj_loc, subj_ty)
         return
     }
 
     if pkind ≡ "variant" and pks.length() ≽ 3 {
-        emit_variant_pattern_bindings(htree, mod, units, cur_unit, mut st, pks, subj_loc)
+        emit_variant_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks, subj_loc)
         return
     }
 
     if pkind ≡ "type-test" {
         emit_type_test_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mod, mut st, pks, subj_loc, subj_ty)
+        return
+    }
+
+    if pkind ≡ "or" and pks.length() ≽ 2 and pattern_has_bindings(htree, pat) {
+        let string subj_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty)
+
+        for range 1 ‥ pks.length() - 1 let i {
+            emit_pattern_cond(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks[i], subj_loc, subj_ty, subj_kind)
+
+            if err.has_err() then return
+
+            st.op(binary.OP_IF)
+            st.op(binary.BLOCK_VOID)
+            st.ctrl_depth ← st.ctrl_depth + 1
+            emit_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks[i], subj_loc, subj_ty)
+            st.op(binary.OP_ELSE)
+        }
+
+        let int last_i ← pks.length() - 1
+        emit_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mut mod, units, cur_unit, mut st, mut err, pks[last_i], subj_loc, subj_ty)
+
+        for range 1 ‥ pks.length() - 1 let ? {
+            st.ctrl_depth ← st.ctrl_depth - 1
+            st.op(binary.OP_END)
+        }
     }
 }

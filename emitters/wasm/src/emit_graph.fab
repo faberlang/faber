@@ -751,7 +751,8 @@ class GraphBuilder {
 
         if hir.kid_count(self.htree, recv_expr) ≺ 4 then return
 
-        let int recv_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, recv_expr, 3))
+        let int raw_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, recv_expr, 3))
+        let int recv_ty ← when self.type_kind(raw_ty) ≡ "option" then et.option_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, raw_ty) else raw_ty
         let string rkind ← self.type_kind(recv_ty)
 
         if rkind ≡ "struct" {
@@ -914,6 +915,21 @@ class GraphBuilder {
         if hir.kid_count(self.htree, callee_expr) ≺ 5 then return
 
         let int body ← hir.kid_at(self.htree, callee_expr, 4)
+
+        if hir.head_sym(self.htree, body) ≡ "optional-chain" {
+            let list<int> ks ← hir.kids_or_empty(self.htree, body)
+
+            if ks.length() ≽ 3 and hir.head_sym(self.htree, ks[2]) ≡ "member" and hir.kid_count(self.htree, ks[2]) ≽ 2 {
+                let string mname ← hir.string_atom_text(self.htree, hir.kid_at(self.htree, ks[2], 1))
+                self.scan_struct_or_iface_method(ks[1], mname)
+            }
+
+            if ks.length() ≽ 2 {
+                self.scan_reachable(ks[1])
+            }
+
+            return
+        }
 
         if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
 
