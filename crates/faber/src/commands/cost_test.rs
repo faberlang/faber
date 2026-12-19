@@ -438,6 +438,97 @@ fn report_over_fixture_package_pins_dominant_classes_and_buckets() {
     assert!(tag_count(&filtered, "U") >= 1);
 }
 
+#[test]
+fn cost_arithmetic_assertion_variants_show_widths_on_both_surfaces() {
+    let root = tempfile::tempdir().expect("cost fixture root");
+    let package = write_cost_fixture(root.path());
+    let source = package.join("src/main.fab");
+    for (width, result, route) in [
+        ("u32", "64 bits", "scalar/fixed-multiword (conditional)"),
+        (
+            "u64",
+            "128 bits",
+            "fixed-multiword/runtime-helper (conditional)",
+        ),
+    ] {
+        std::fs::write(
+            &source,
+            format!(
+                "fn compute({width} a, {width} b) → u64 ∴ a + b\n\
+                 main {{\n\
+                   mut u32 i ← 0\n\
+                   mut u64 answer ← 0\n\
+                   for ∞ while i ≺ 1000000 {{\n\
+                     answer ← compute(i, 7)\n\
+                     i ← i + 1\n\
+                   }}\n\
+                   assert answer ≡ 1000006\n\
+                 }}\n"
+            ),
+        )
+        .expect("write assertion fixture");
+        let report = super::cost::cost_report_for_input(&package, None, None, CostClass::C0)
+            .expect("lower assertion fixture");
+        assert_eq!(report.package.dominant.as_deref(), Some("C0"));
+        let operation = report
+            .arithmetic
+            .iter()
+            .find(|site| {
+                site.operation == "add"
+                    && site.result == result
+                    && site.operands.iter().all(|operand| {
+                        operand.as_deref()
+                            == Some(if width == "u32" { "32 bits" } else { "64 bits" })
+                    })
+            })
+            .expect("compute addition");
+        assert_eq!(operation.native_route, route);
+        let human = render_human(&report);
+        assert!(human.contains(route), "{human}");
+        let json: Value =
+            serde_json::from_str(&render_json_compact(&report).expect("serialize")).expect("parse");
+        assert_eq!(json["package"]["dominant"], "C0");
+        assert!(
+            json["arithmetic"]
+                .as_array()
+                .expect("arithmetic")
+                .iter()
+                .any(|site| site["result"] == result && site["native_route"] == route)
+        );
+    }
+}
+
+#[test]
+fn cost_arithmetic_reports_inf_multiword_and_unknown() {
+    let root = tempfile::tempdir().expect("cost fixture root");
+    let package = write_cost_fixture(root.path());
+    std::fs::write(
+        package.join("src/main.fab"),
+        r#"
+fn big(inf a, inf b) → inf ∴ a + b
+fn fixed(u256 a, u256 b) → u256 ∴ a + b
+fn unknown(u32 a) → u64 ∴ a + 1
+main {}
+"#,
+    )
+    .expect("write arithmetic fixture");
+    let report = super::cost::cost_report_for_input(&package, None, None, CostClass::C0)
+        .expect("lower arithmetic fixture");
+    for (precision, route) in [
+        ("unbounded", "runtime-helper"),
+        ("static", "fixed-multiword/runtime-helper (conditional)"),
+        ("unknown", "unknown"),
+    ] {
+        assert!(
+            report
+                .arithmetic
+                .iter()
+                .any(|site| site.precision == precision && site.native_route == route),
+            "{report:?}"
+        );
+    }
+}
+
 fn cost_faber_binary() -> std::path::PathBuf {
     super::format_test::faber_binary()
 }
