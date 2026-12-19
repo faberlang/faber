@@ -9,6 +9,7 @@ fn disabled_collector_records_nothing_and_leaves_status_untouched() {
     record_hir_document_decode();
     record_hir_artifact_validation();
     record_document_write(128);
+    record_peak_pending_document_bytes(128);
     record_manifest_write(64);
     record_persisted_write();
     record_plugin_capability_probe();
@@ -28,6 +29,8 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
         record_hir_artifact_validation();
         record_rational_type_table_decode();
         record_document_write(100);
+        record_peak_pending_document_bytes(100);
+        record_peak_pending_document_bytes(40);
         record_manifest_write(50);
         record_persisted_write();
         record_plugin_capability_probe();
@@ -53,6 +56,7 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(report.transport.document_writes, 1);
     assert_eq!(report.transport.manifest_writes, 1);
     assert_eq!(report.transport.transport_bytes_written, 150);
+    assert_eq!(report.transport.peak_pending_document_bytes, 100);
     assert_eq!(report.transport.persisted_writes, 1);
     assert_eq!(report.plugin.capability_probes, 1);
     assert_eq!(report.plugin.launches, 1);
@@ -63,6 +67,7 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(json["decodes"]["mir_document_decodes"], 0);
     assert_eq!(json["decodes"]["hir_artifact_validations"], 1);
     assert_eq!(json["transport"]["bundle_builds"], 0);
+    assert_eq!(json["transport"]["peak_pending_document_bytes"], 100);
     assert_eq!(json["prepare"]["hir_omitted_local_edges"], 0);
     assert!(!is_active());
 }

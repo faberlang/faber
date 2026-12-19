@@ -432,6 +432,36 @@ struct ModuleDocument {
     tiers: Vec<(Tier, String)>,
 }
 
+struct PendingDocumentBytes {
+    current: u64,
+    peak: u64,
+}
+
+impl PendingDocumentBytes {
+    fn new() -> Self {
+        Self {
+            current: 0,
+            peak: 0,
+        }
+    }
+
+    #[cfg_attr(
+        not(any(test, feature = "hir-fhir", feature = "run")),
+        allow(dead_code)
+    )]
+    fn push(&mut self, bytes: usize) {
+        self.current = self.current.saturating_add(bytes as u64);
+        if self.current > self.peak {
+            self.peak = self.current;
+            phase_counts::record_peak_pending_document_bytes(self.peak);
+        }
+    }
+
+    fn release(&mut self, bytes: usize) {
+        self.current = self.current.saturating_sub(bytes as u64);
+    }
+}
+
 /// Provider-carriage policy for package HIR documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PackageProviderCarriage {
@@ -648,7 +678,6 @@ pub(super) fn prepare_with_carriage(
     not(any(test, feature = "hir-fhir", feature = "run")),
     allow(dead_code)
 )]
-#[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))]
 pub(super) fn prepare_with_options(
     input: &str,
     library_home: Option<&Path>,
@@ -663,6 +692,84 @@ pub(super) fn prepare_with_options(
     supports_rational: bool,
     carriage: PackageProviderCarriage,
     hir_layout: PackageHirLayout,
+) -> Result<tempfile::TempDir, Failure> {
+    let stream_hir_only =
+        cfg!(feature = "hir-fhir") && hir && mir_omit_edge_guard.is_none() && kir.is_none();
+    prepare_with_options_inner(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        stream_hir_only,
+        &mut write_document,
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_with_strategy_and_writer(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    stream_hir_only: bool,
+    write_doc: &mut dyn FnMut(&Path, &str, &[(Tier, String)]) -> Result<(), Failure>,
+) -> Result<tempfile::TempDir, Failure> {
+    prepare_with_options_inner(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        stream_hir_only,
+        write_doc,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))]
+fn prepare_with_options_inner(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    stream_hir_only: bool,
+    write_doc: &mut dyn FnMut(&Path, &str, &[(Tier, String)]) -> Result<(), Failure>,
 ) -> Result<tempfile::TempDir, Failure> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     // Analyze in the portable, target-neutral posture; backend qualification can
@@ -759,26 +866,49 @@ pub(super) fn prepare_with_options(
         } else {
             None
         };
-    let mut modules = Vec::new();
+    // On the HIR-only package path, allocate the private staging directory before
+    // encoding modules so each completed document can be written and dropped
+    // immediately before preparing the next module.
+    let mut temp = if stream_hir_only {
+        Some(tempfile::tempdir().map_err(|e| transport_error("create", e))?)
+    } else {
+        None
+    };
+    let mut modules = Vec::with_capacity(package.nodes.len());
+    let mut pending_bytes = PendingDocumentBytes::new();
     for (index, (id, node)) in package.nodes.iter().enumerate() {
         let source = relative(&node.path)?;
         let document = format!("module-{index}.fab");
         let mut tiers = Vec::new();
         #[cfg(feature = "hir-fhir")]
         if hir || !supports_rational {
-            let prepared = prepare_package_module_hir_with_layout(
-                &source,
-                &node.analysis,
-                &config,
-                host_float_widen,
-                local_selection.as_ref(),
-                hir_layout,
-            )?;
-            if !supports_rational {
-                emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
-            }
-            if hir {
-                tiers.push((Tier::Hir, prepared.text));
+            let prepared_text = {
+                let prepared = prepare_package_module_hir_with_layout(
+                    &source,
+                    &node.analysis,
+                    &config,
+                    host_float_widen,
+                    local_selection.as_ref(),
+                    hir_layout,
+                )?;
+                if !supports_rational {
+                    emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+                }
+                if hir { Some(prepared.text) } else { None }
+                // `prepared.artifact` is dropped here before writing or moving on.
+            };
+            if let Some(text) = prepared_text {
+                let doc_bytes = text.len();
+                pending_bytes.push(doc_bytes);
+                if let Some(staging) = temp.as_ref() {
+                    let single_tier = [(Tier::Hir, text)];
+                    let write_result = write_doc(staging.path(), &document, &single_tier);
+                    drop(single_tier);
+                    pending_bytes.release(doc_bytes);
+                    write_result?;
+                } else {
+                    tiers.push((Tier::Hir, text));
+                }
             }
         }
         #[cfg(not(feature = "hir-fhir"))]
@@ -824,7 +954,10 @@ pub(super) fn prepare_with_options(
         });
     }
 
-    let temp = tempfile::tempdir().map_err(|e| transport_error("create", e))?;
+    let temp = match temp.take() {
+        Some(temp) => temp,
+        None => tempfile::tempdir().map_err(|e| transport_error("create", e))?,
+    };
     #[cfg(feature = "run")]
     let mir_providers = mir_omit_edge_guard
         .map(|omit| {
@@ -839,7 +972,14 @@ pub(super) fn prepare_with_options(
             for diagnostic in &mir.diagnostics {
                 eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
             }
-            add_mir_documents(temp.path(), &mut modules, mir, target, supports_rational)
+            add_mir_documents(
+                temp.path(),
+                &mut modules,
+                mir,
+                target,
+                supports_rational,
+                &mut pending_bytes,
+            )
         })
         .transpose()?;
     #[cfg(not(feature = "run"))]
@@ -853,9 +993,15 @@ pub(super) fn prepare_with_options(
         }
         None
     };
-    let mut module_records = Vec::new();
+    let mut module_records = Vec::with_capacity(modules.len());
     for module in modules {
-        write_document(temp.path(), &module.name, &module.tiers)?;
+        if !stream_hir_only {
+            let tier_bytes: usize = module.tiers.iter().map(|(_, text)| text.len()).sum();
+            let write_result = write_doc(temp.path(), &module.name, &module.tiers);
+            drop(module.tiers);
+            pending_bytes.release(tier_bytes);
+            write_result?;
+        }
         module_records.push(module.record);
     }
     let device = if let Some(kir) = kir {
@@ -900,6 +1046,7 @@ fn add_mir_documents(
     mir: radix::program::mir::ExternalMirPackage,
     target: &str,
     supports_rational: bool,
+    pending_bytes: &mut PendingDocumentBytes,
 ) -> Result<Vec<serde_json::Value>, Failure> {
     use std::collections::BTreeMap;
     let radix::program::mir::ExternalMirPackage {
@@ -960,9 +1107,9 @@ fn add_mir_documents(
             .ok_or_else(|| source_error("package module MIR is missing"))?;
         module.record["mir_links"] = link_records(&unit)?.into();
         module.record["mir_nominals"] = nominal_records(&unit)?.into();
-        module
-            .tiers
-            .push((Tier::Mir, format!("+++ sexp mir\n{}\n", unit.text)));
+        let mir_text = format!("+++ sexp mir\n{}\n", unit.text);
+        pending_bytes.push(mir_text.len());
+        module.tiers.push((Tier::Mir, mir_text));
     }
     let mut records = Vec::new();
     for (path, provider) in providers {
