@@ -7,7 +7,7 @@ results describe one AArch64 macOS host and do not establish portable timings.
 
 ## Builds and method
 
-The baseline is the published 1.40.0 compiler from
+The baseline is the published rolling 1.40.0-edge compiler from
 `4cb7eb6e9ba18b5f61805965a3b2050f90e0abc1`, SHA-256
 `dca84f59ce71112f9c260591ff1be42ec7a0b33170d1fef406fcc3eddd5ee5bf`.
 The integrated compiler was built with `cargo build --locked -p faber` at
@@ -61,6 +61,9 @@ between builds. All 12 checked-store overflow probes passed on both JIT and
 native for each build. The driver checks the exact overflow value and the
 `checked` store identity. The table shows high-input fixed medians in
 microseconds, before → after. The JSON also includes small and `inf` cases.
+The two boundary runs were sequential, so host drift can affect their
+comparison. The paired million-call results above provide the interleaved
+comparison.
 
 | Bits | Add | Multiply | Divide | Remainder | Store |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -131,7 +134,8 @@ The integrated matrix preserves the baseline HIR widths and verifies all
 outputs. Additional signed and unsigned boundary controls compare JIT and
 native results, exit status, error identities and the order of effectful
 arguments. Fourteen add/sub cases and one intermediate-returning-to-range
-case matched across both builds and execution modes. The checked-store
+case matched across the 1.40.0-edge baseline and integrated build, in both
+JIT and native execution. The checked-store
 probes exercise recovery and overflow separately. Division by zero retains
 ERR032.
 
