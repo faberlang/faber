@@ -2,7 +2,13 @@
 locale = "en"
 
 +++ faber
-# Classification and policy helpers for list, map, and option lowering in `emit.fab`.
+# Classification, policy, and bytecode-tail helpers for list, map, and option lowering in `emit.fab`.
+
+import from "./binary"
+
+import from "./emit_state" let es
+
+import from "./module_builder" let mb
 
 @ public
 fn is_bisect_upper(string policy) → bool {
@@ -122,4 +128,368 @@ fn is_map_at_method(string mname) → bool {
 @ public
 fn is_map_has_method(string mname) → bool {
     return mname ≡ "continet" or mname ≡ "contains" or mname ≡ "habet" or mname ≡ "has"
+}
+
+@ public
+fn emit_array_extremum_opt(mut es.FnState st, mb.WasmModule mod, string ekind, bool is_last) → void {
+    let bool is_f64 ← ekind ≡ "float"
+    let int kcode ← es.host_kind_code(ekind)
+    let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(arr_loc)
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_is_empty)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I32)
+    st.i32_const(kcode)
+    st.call(mod.imp_option_none)
+    st.op(binary.OP_ELSE)
+    st.local_get(arr_loc)
+
+    if is_f64 {
+        st.call(when is_last then mod.imp_array_last_f64 else mod.imp_array_first_f64)
+        st.i32_const(kcode)
+        st.call(mod.imp_option_some_f64)
+    }
+    else {
+        st.call(when is_last then mod.imp_array_last else mod.imp_array_first)
+        st.i32_const(kcode)
+        st.call(mod.imp_option_some)
+    }
+
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_array_method_call(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string mname,
+    string ekind,
+    bool wrap_opt,
+    int argc,
+    string policy
+) → void {
+    let bool narrow ← es.is_i32_handle_kind(ekind)
+    let bool is_f64 ← ekind ≡ "float"
+
+    if is_array_join_method(mname) {
+        st.call(mod.imp_array_join)
+    }
+    elif is_array_at_method(mname) {
+        st.call(when is_f64 then mod.imp_array_at_f64 else mod.imp_array_at)
+        es.emit_post_failable_check(mut st, mod, when is_f64 then binary.VAL_F64 else binary.VAL_I64)
+
+        if narrow {
+            st.op(binary.OP_I32_WRAP_I64)
+        }
+    }
+    elif is_array_added_method(mname) {
+        st.call(when is_f64 then mod.imp_array_added_f64 else mod.imp_array_added)
+    }
+    elif is_array_sink_method(mname) {
+        st.call(when is_f64 then mod.imp_array_push_f64 else mod.imp_array_push)
+        st.op(binary.OP_DROP)
+    }
+    elif is_array_argmax_method(mname) {
+        st.i32_const(1)
+        st.call(mod.imp_array_arg_extremum)
+    }
+    elif is_array_argmin_method(mname) {
+        st.i32_const(0)
+        st.call(mod.imp_array_arg_extremum)
+    }
+    elif is_array_bisect_method(mname) {
+        st.i32_const(when is_bisect_upper(policy) then 1 else 0)
+        st.call(when is_f64 then mod.imp_array_bisect_f64 else mod.imp_array_bisect)
+    }
+    elif is_array_remove_first_method(mname) {
+        st.call(mod.imp_array_remove_first)
+    }
+    elif is_array_remove_last_method(mname) {
+        st.call(mod.imp_array_remove_last)
+    }
+    elif is_array_insert_method(mname) {
+        st.call(when is_f64 then mod.imp_array_insert_f64 else mod.imp_array_insert)
+        es.emit_post_failable_check(mut st, mod, 0)
+    }
+    elif is_array_swap_method(mname) {
+        st.call(mod.imp_array_swap)
+        es.emit_post_failable_check(mut st, mod, 0)
+    }
+    elif is_array_drop_method(mname) {
+        st.call(mod.imp_array_drop)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+    }
+    elif is_array_take_method(mname, argc) {
+        st.call(mod.imp_array_take)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+    }
+    elif is_array_take_last_method(mname, argc) {
+        st.call(mod.imp_array_take_last)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+    }
+    elif is_array_argsort_method(mname) {
+        st.i32_const(when is_sort_desc(policy) then 1 else 0)
+        st.call(mod.imp_array_argsort)
+    }
+    elif is_array_maximum_method(mname) {
+        st.call(when is_f64 then mod.imp_array_maximum_f64 else mod.imp_array_maximum_i64)
+    }
+    elif is_array_minimum_method(mname) {
+        st.call(when is_f64 then mod.imp_array_minimum_f64 else mod.imp_array_minimum_i64)
+    }
+    elif is_array_topk_method(mname) {
+        err.set_err("wasm_unsupported_array_method_not_yet", mname, "topk returns a tuple, which is not yet supported by faber-emit-wasm")
+    }
+    else {
+        switch mname {
+            case "accipe", "get" { st.call(mod.imp_array_lookup) }
+            case "extende", "extend" { st.call(mod.imp_array_extend) }
+            case "appende", "append", "push" {
+                st.call(when is_f64 then mod.imp_array_push_f64 else mod.imp_array_push)
+                st.op(binary.OP_DROP)
+            }
+            case "longitudo", "length" { st.call(mod.imp_array_length) }
+            case "inanis", "vacua", "is_empty" { st.call(mod.imp_array_is_empty) }
+            case "continet", "contains" {
+                st.call(when is_f64 then mod.imp_array_contains_f64 else mod.imp_array_contains)
+            }
+            case "inversa", "inverte", "reverse" {
+                st.call(mod.imp_array_reverse)
+                st.op(binary.OP_DROP)
+            }
+            case "ordinata", "ordina", "sort" {
+                st.call(mod.imp_array_sort)
+                st.op(binary.OP_DROP)
+            }
+            case "summa", "sum" {
+                st.call(when is_f64 then mod.imp_array_sum_f64 else mod.imp_array_sum_i64)
+            }
+            case "prima", "primus", "first" {
+                if wrap_opt {
+                    emit_array_extremum_opt(mut st, mod, ekind, false)
+                }
+                elif is_f64 {
+                    st.call(mod.imp_array_first_f64)
+                }
+                else {
+                    st.call(mod.imp_array_first)
+
+                    if narrow {
+                        st.op(binary.OP_I32_WRAP_I64)
+                    }
+                }
+            }
+            case "ultima", "ultimus", "last" {
+                if wrap_opt {
+                    emit_array_extremum_opt(mut st, mod, ekind, true)
+                }
+                elif is_f64 {
+                    st.call(mod.imp_array_last_f64)
+                }
+                else {
+                    st.call(mod.imp_array_last)
+
+                    if narrow {
+                        st.op(binary.OP_I32_WRAP_I64)
+                    }
+                }
+            }
+            case "sectio", "slice" {
+                st.call(mod.imp_array_slice)
+                es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+            }
+            default { err.set_err("wasm_unsupported_array_method_not_yet", mname, «unsupported list method: §»(mname)) }
+        }
+    }
+}
+
+@ public
+fn emit_map_get_option_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int map_loc,
+    int key_loc,
+    string vkind
+) → void {
+    let int vcode ← es.host_kind_code(vkind)
+    st.local_get(map_loc)
+    st.local_get(key_loc)
+    st.call(mod.imp_map_contains)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I32)
+    st.local_get(map_loc)
+    st.local_get(key_loc)
+
+    if vkind ≡ "float" {
+        st.call(mod.imp_map_get_f64)
+        st.i32_const(vcode)
+        st.call(mod.imp_option_some_f64)
+    }
+    else {
+        st.call(mod.imp_map_get)
+        st.i32_const(vcode)
+        st.call(mod.imp_option_some)
+    }
+
+    st.op(binary.OP_ELSE)
+    st.i32_const(vcode)
+    st.call(mod.imp_option_none)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_map_method_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string mname,
+    string vkind
+) → void {
+    if is_map_at_method(mname) {
+        if vkind ≡ "float" {
+            st.call(mod.imp_map_get_f64)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_F64)
+        }
+        else {
+            st.call(mod.imp_map_get)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+
+            if es.is_i32_handle_kind(vkind) {
+                st.op(binary.OP_I32_WRAP_I64)
+            }
+        }
+    }
+    elif is_map_has_method(mname) {
+        st.call(mod.imp_map_contains)
+    }
+    else {
+        switch mname {
+            case "longitudo", "length" { st.call(mod.imp_map_length) }
+            case "inanis", "vacua", "is_empty" { st.call(mod.imp_map_is_empty) }
+            case "dele", "delete", "remove" { st.call(mod.imp_map_delete) }
+            case "claves", "keys" { st.call(mod.imp_map_keys) }
+            case "valores", "values" { st.call(mod.imp_map_values) }
+            default { err.set_err("wasm_unsupported_map_method_not_yet", mname, «unsupported map method: §»(mname)) }
+        }
+    }
+}
+
+@ public
+fn emit_index_map_get_tail(mut es.FnState st, mb.WasmModule mod, string rk) → void {
+    if rk ≡ "float" {
+        st.call(mod.imp_map_get_f64)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_F64)
+        return
+    }
+
+    st.call(mod.imp_map_get)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+
+    if es.is_i32_handle_kind(rk) {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+}
+
+@ public
+fn emit_index_array_get_tail(mut es.FnState st, mb.WasmModule mod, string rk) → void {
+    if rk ≡ "float" {
+        st.call(mod.imp_array_get_f64)
+        return
+    }
+
+    st.call(mod.imp_array_get)
+
+    if es.is_i32_handle_kind(rk) {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+}
+
+@ public
+fn emit_index_map_put_tail(mut es.FnState st, mb.WasmModule mod, string vkind) → void {
+    if vkind ≡ "float" {
+        st.call(mod.imp_map_put_f64)
+        st.op(binary.OP_DROP)
+        return
+    }
+
+    if es.is_i32_handle_kind(vkind) {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+
+    st.call(mod.imp_map_put)
+    st.op(binary.OP_DROP)
+}
+
+@ public
+fn emit_index_array_set_tail(mut es.FnState st, mb.WasmModule mod, string ekind) → void {
+    if ekind ≡ "float" {
+        st.call(mod.imp_array_set_f64)
+        return
+    }
+
+    if es.is_i32_handle_kind(ekind) {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+
+    st.call(mod.imp_array_set)
+}
+
+@ public
+fn check_membership_elem_kind(mut es.EmitErr err, string op, string rkind, string ekind) → bool {
+    if rkind ≡ "array" {
+        if ekind ≢ "int" and ekind ≢ "float" and ekind ≢ "string" and ekind ≢ "bool" {
+            err.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on list element kind `§`»(op, ekind))
+            return false
+        }
+
+        return true
+    }
+
+    if rkind ≡ "set" {
+        if ekind ≢ "int" and ekind ≢ "string" and ekind ≢ "bool" {
+            err.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on set element kind `§`»(op, ekind))
+            return false
+        }
+
+        return true
+    }
+
+    if rkind ≡ "map" {
+        if ekind ≢ "int" and ekind ≢ "string" and ekind ≢ "bool" {
+            err.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on map key kind `§`»(op, ekind))
+            return false
+        }
+
+        return true
+    }
+
+    err.set_err("wasm_unsupported_binop_not_yet", «§ §»(rkind, op), «unsupported membership op `§` on type kind `§`»(op, rkind))
+    return false
+}
+
+@ public
+fn emit_array_new_local(mut es.FnState st, mb.WasmModule mod, string ekind) → int {
+    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.i32_const(es.host_kind_code(ekind))
+    st.call(mod.imp_array_new)
+    st.local_set(h_loc)
+    return h_loc
+}
+
+@ public
+fn emit_array_push_elem(mut es.FnState st, mb.WasmModule mod, string ekind, bool allow_f64) → void {
+    if allow_f64 and ekind ≡ "float" {
+        st.call(mod.imp_array_push_f64)
+    }
+    else {
+        if es.is_i32_handle_kind(ekind) {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+
+        st.call(mod.imp_array_push)
+    }
+
+    st.op(binary.OP_DROP)
 }

@@ -6,6 +6,10 @@ locale = "en"
 
 import from "./binary"
 
+import from "./emit_state" let es
+
+import from "./module_builder" let mb
+
 @ public
 fn display_elem_code(string kind) → int {
     switch kind {
@@ -121,4 +125,28 @@ fn emit_replace_loop(
     emit_local_get(mut code, text_loc)
     emit_local_get(mut code, repls_loc)
     emit_call(mut code, imp_replace_each)
+}
+
+@ public
+fn emit_regex_method_tail(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
+    switch mname {
+        case "consentit", "matches" { st.call(mod.imp_regex_matches) }
+        case "inventa", "find" { st.call(mod.imp_regex_find) }
+        case "collecta", "find_all" { st.call(mod.imp_regex_find_all) }
+        case "divide", "split" { st.call(mod.imp_regex_split) }
+        case "muta", "replace" { st.call(mod.imp_regex_replace) }
+        default { err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported regex method: §»(mname)) }
+    }
+}
+
+@ public
+fn emit_match_method_tail(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
+    switch mname {
+        case "inventum", "text" { st.call(mod.imp_match_text) }
+        case "principium", "start" { st.call(mod.imp_match_start) }
+        case "terminus", "end" { st.call(mod.imp_match_end) }
+        case "coetus", "group" { st.call(mod.imp_match_group) }
+        case "nominatus", "named" { st.call(mod.imp_match_named) }
+        default { err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported match method: §»(mname)) }
+    }
 }
