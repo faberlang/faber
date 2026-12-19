@@ -68,7 +68,7 @@ fn relative_package_source(root: &Path, path: &Path) -> Result<String, Failure> 
 /// WHY: Equal raw spellings (such as `./helper`) and equal basenames (such as `util.fab`)
 /// can resolve to distinct modules under different importers, so selection keys every
 /// eligible edge by `(importer, target)` rather than basename or import spelling alone.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "hir-fhir")), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct LocalProviderEdgeKey {
     /// Package-root-relative POSIX source path of the importing module.
@@ -78,7 +78,7 @@ pub(super) struct LocalProviderEdgeKey {
 }
 
 /// Reason a carried import edge is retained intact rather than selected as local.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "hir-fhir")), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RetainedProviderReason {
     /// External library module absent from `package.imports.local_edges`.
@@ -100,7 +100,7 @@ pub(super) enum RetainedProviderReason {
 /// PERF: Selection inspects package nodes, direct local edges, direct `HirImport`
 /// items, and top-level `ProviderUnitView` handles only; it never locks or walks
 /// nested provider bodies.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "hir-fhir")), allow(dead_code))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct LocalProviderSelectionStats {
     pub(super) nodes_visited: usize,
@@ -117,7 +117,7 @@ pub(super) struct LocalProviderSelectionStats {
 /// WHY: Downstream package serialization omits only entries explicitly proved here,
 /// scoped to each importer's own `ProviderUnitView`, leaving library-only providers,
 /// failures, unproved edges, and implicit entries intact.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "hir-fhir")), allow(dead_code))]
 #[derive(Debug, Clone, Default)]
 pub(super) struct LocalProviderSelection {
     eligible_edges: BTreeMap<LocalProviderEdgeKey, BTreeSet<String>>,
@@ -149,6 +149,7 @@ impl LocalProviderSelection {
     /// Keys match the importer's top-level `ProviderUnitView` entries so package-only
     /// serialization can skip eligible local edges before `provider_units_wire`
     /// descends into nested snapshots.
+    #[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
     #[must_use]
     pub(super) fn omittable_spellings(&self, importer: &str) -> Option<&BTreeMap<String, String>> {
         self.by_importer.get(importer)
@@ -296,7 +297,7 @@ fn resolve_hir_import_candidate<'a>(
 /// template paths, selective imports, renamed namespace imports, distinct targets
 /// sharing a basename, equal spellings under distinct parents, and library-only
 /// providers without consulting the filesystem or locking carried provider arenas.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "hir-fhir")), allow(dead_code))]
 pub(super) fn select_local_provider_edges(
     package: &radix::program::analyze::AnalyzedProgram,
 ) -> Result<LocalProviderSelection, Failure> {
@@ -431,7 +432,6 @@ struct ModuleDocument {
 }
 
 /// Provider-carriage policy for package HIR documents.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PackageProviderCarriage {
     /// Embed all carried provider units inside every module document (default).
@@ -443,7 +443,6 @@ pub(super) enum PackageProviderCarriage {
 }
 
 #[cfg(feature = "hir-fhir")]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn encode_package_module_hir(
     source: &str,
     unit: &radix::module::driver::AnalyzedModule,
@@ -476,6 +475,7 @@ pub(super) fn encode_package_module_hir(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prepare(
     input: &str,
     library_home: Option<&Path>,
@@ -506,7 +506,10 @@ pub(super) fn prepare(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(
+    not(any(test, feature = "hir-fhir", feature = "run")),
+    allow(dead_code)
+)]
 #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))]
 pub(super) fn prepare_with_carriage(
     input: &str,

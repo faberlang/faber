@@ -163,6 +163,7 @@ def test_capabilities():
     assert cap["output_extension"] == "wasm", cap
     assert cap["supports_package"] is True, cap
     assert cap["supports_build"] is True, cap
+    assert cap["package_omit_local_providers"] is True, cap
     assert cap["input_tiers"] == ["hir"], cap
     assert cap["schema_versions"]["hir"] == 168, cap
     print("[PASS] capabilities handshake")
@@ -742,38 +743,46 @@ def _expected_diamond_checksum(fan_out: int = 2, cross_links: int = 0) -> int:
     return total
 
 
-def _capture_package_transport(vendor_home: pathlib.Path, consumer_dir: pathlib.Path, capture_dir: pathlib.Path) -> dict:
+def _capture_package_transport(
+    vendor_home: pathlib.Path,
+    consumer_dir: pathlib.Path,
+    capture_dir: pathlib.Path,
+    *,
+    target: str = "capture",
+    extra_caps: dict | None = None,
+) -> dict:
     """Capture the compiler-prepared package.json + HIR documents via a temporary shim emitter."""
-    shim_dir = capture_dir.parent / "capture_shim"
+    shim_dir = capture_dir.parent / f"capture_shim_{capture_dir.name}"
     shim_dir.mkdir(exist_ok=True)
+    caps = {
+        "protocol_version": 1,
+        "target": target,
+        "description": "test-only package transport capture",
+        "output_extension": "wasm" if target == "wasm" else "cap",
+        "supports_package": True,
+        "supports_build": True,
+        "supports_run": False,
+        "input_tiers": ["hir"],
+        "schema_versions": {"hir": 168},
+    }
+    if extra_caps:
+        caps.update(extra_caps)
     caps_file = shim_dir / "caps.json"
-    caps_file.write_text(
-        json.dumps(
-            {
-                "protocol_version": 1,
-                "target": "capture",
-                "description": "test-only package transport capture",
-                "output_extension": "cap",
-                "supports_package": True,
-                "supports_build": False,
-                "supports_run": False,
-                "input_tiers": ["hir"],
-                "schema_versions": {"hir": 168},
-            }
-        ),
-        encoding="utf-8",
-    )
-    shim = shim_dir / "faber-emit-capture"
+    caps_file.write_text(json.dumps(caps), encoding="utf-8")
+    shim = shim_dir / f"faber-emit-{target}"
     shim.write_text(
         f'#!/bin/sh\nif [ "$1" = capabilities ]; then cat "{caps_file}"; '
         f'else cp -R "$2" "{capture_dir}"; echo ok; fi\n',
         encoding="utf-8",
     )
     shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+    fake_home = capture_dir.parent / f"capture_home_{capture_dir.name}"
+    fake_home.mkdir(exist_ok=True)
     env = os.environ.copy()
+    env["HOME"] = str(fake_home)
     env["PATH"] = f"{shim_dir}:{env.get('PATH', '')}"
     r = subprocess.run(
-        [FABER, "emit", "--target", "capture", "--library-home", str(vendor_home), str(consumer_dir)],
+        [FABER, "emit", "--target", target, "--library-home", str(vendor_home), str(consumer_dir)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1300,6 +1309,288 @@ def test_diamond_import_resolution(strict_reduced_local: bool = False):
         )
 
 
+def test_cli_reduced_package_dispatch():
+    """Exercise real `faber emit`/`faber build -t wasm` carriage negotiation and edge checks (#232)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        totals = {"full": [], "reduced": []}
+        plugin_abs = str(pathlib.Path(PLUGIN).resolve())
+
+        for fan_out in (2, 4):
+            case_root = root / f"f{fan_out}"
+            case_root.mkdir()
+            vendor_home, consumer_dir = _build_diamond_fixture(case_root, fan_out=fan_out, cross_links=0)
+            expected_out = f"{_expected_diamond_checksum(fan_out=fan_out, cross_links=0)}\n"
+
+            # 1. Capture what real CLI sends to legacy wasm, compatible wasm, and non-wasm consumers.
+            full_dir = case_root / "legacy_wasm"
+            reduced_dir = case_root / "compat_wasm"
+            nonwasm_dir = case_root / "nonwasm"
+            full_pkg = _capture_package_transport(vendor_home, consumer_dir, full_dir, target="wasm")
+            reduced_pkg = _capture_package_transport(
+                vendor_home,
+                consumer_dir,
+                reduced_dir,
+                target="wasm",
+                extra_caps={"package_omit_local_providers": True},
+            )
+            nonwasm_pkg = _capture_package_transport(vendor_home, consumer_dir, nonwasm_dir, target="other")
+
+            full_units, _ = _trace_unit_graph(full_dir, full_pkg)
+            reduced_units, _ = _trace_unit_graph(reduced_dir, reduced_pkg)
+            nonwasm_units, _ = _trace_unit_graph(nonwasm_dir, nonwasm_pkg)
+            full_embedded = [u for u in full_units if u["source"].startswith("embedded:")]
+            nonwasm_embedded = [u for u in nonwasm_units if u["source"].startswith("embedded:")]
+            reduced_embedded = [u for u in reduced_units if u["source"].startswith("embedded:")]
+
+            full_bytes = sum((full_dir / m["document"]).stat().st_size for m in full_pkg["modules"])
+            reduced_bytes = sum((reduced_dir / m["document"]).stat().st_size for m in reduced_pkg["modules"])
+            totals["full"].append(full_bytes)
+            totals["reduced"].append(reduced_bytes)
+
+            def direct_provider_keys(tdir: pathlib.Path, pkg_meta: dict) -> list[str]:
+                keys: list[str] = []
+                for m in pkg_meta["modules"]:
+                    raw = (tdir / m["document"]).read_text(encoding="utf-8")
+                    marker = raw.find("+++ sexp hir")
+                    assert marker >= 0, m["document"]
+                    root_start = raw.find("(", marker)
+                    assert root_start >= 0, m["document"]
+                    root_end = _sexp_span(raw, root_start)
+                    _, root_children = _sexp_children(raw, root_start, root_end)
+                    for cs, ce in root_children:
+                        if raw[cs] != "(":
+                            continue
+                        kh, pchildren = _sexp_children(raw, cs, ce)
+                        if kh != "providers":
+                            continue
+                        for ps, pe in pchildren:
+                            if raw[ps] != "(":
+                                continue
+                            _, entry_children = _sexp_children(raw, ps, pe)
+                            if entry_children:
+                                ks, _ = entry_children[0]
+                                key, _ = _sexp_read_atom(raw, ks)
+                                keys.append(key)
+                return keys
+
+            full_keys = direct_provider_keys(full_dir, full_pkg)
+            nonwasm_keys = direct_provider_keys(nonwasm_dir, nonwasm_pkg)
+            reduced_keys = direct_provider_keys(reduced_dir, reduced_pkg)
+            assert any(":" not in k for k in full_keys), f"legacy wasm must receive local providers: {full_keys}"
+            assert any(":" not in k for k in nonwasm_keys), f"non-wasm must receive local providers: {nonwasm_keys}"
+            assert "extlib:badge" in reduced_keys, f"compatible wasm must keep extlib:badge: {reduced_keys}"
+            assert "norma:console" in reduced_keys, f"compatible wasm must keep norma:console: {reduced_keys}"
+            assert all(":" in k for k in reduced_keys), (
+                f"compatible wasm must omit all local providers: {reduced_keys}"
+            )
+            assert any(u["canonical_key"] == "extlib:badge" for u in full_embedded)
+            assert any(u["canonical_key"] == "extlib:badge" for u in nonwasm_embedded)
+            assert any(u["canonical_key"] == "extlib:badge" for u in reduced_embedded)
+            assert not any(":" not in u["canonical_key"] for u in reduced_embedded), (
+                f"compatible wasm must not carry embedded local provider units: {reduced_embedded}"
+            )
+            assert reduced_bytes < full_bytes, (fan_out, full_bytes, reduced_bytes)
+
+            # 2. Real PLUGIN must accept BOTH full and reduced packages with byte-identical wasm and output.
+            em_full = subprocess.run([PLUGIN, "emit", str(full_dir)], capture_output=True)
+            assert em_full.returncode == 0, em_full.stderr.decode("utf-8", "replace")
+            em_reduced = subprocess.run([PLUGIN, "emit", str(reduced_dir)], capture_output=True)
+            assert em_reduced.returncode == 0, em_reduced.stderr.decode("utf-8", "replace")
+            assert em_reduced.stdout == em_full.stdout, (
+                f"real CLI reduced package diverged for fan_out={fan_out}: "
+                f"full={len(em_full.stdout)}B vs reduced={len(em_reduced.stdout)}B"
+            )
+
+            # 3. Run real `faber emit -t wasm` and `faber build -t wasm` directly against the real plugin.
+            real_home = case_root / "real_home"
+            bin_dir = real_home / ".faber" / "emitters"
+            bin_dir.mkdir(parents=True)
+            os.symlink(plugin_abs, bin_dir / "faber-emit-wasm")
+            real_env = os.environ.copy()
+            real_env["HOME"] = str(real_home)
+
+            emit_out = case_root / "cli_emit.wasm"
+            r_emit = subprocess.run(
+                [
+                    FABER,
+                    "emit",
+                    "--target",
+                    "wasm",
+                    "--library-home",
+                    str(vendor_home),
+                    "-o",
+                    str(emit_out),
+                    str(consumer_dir),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=real_env,
+            )
+            assert r_emit.returncode == 0, r_emit.stderr
+            assert emit_out.read_bytes() == em_full.stdout
+
+            build_dir = case_root / "cli_build"
+            build_dir.mkdir()
+            r_build = subprocess.run(
+                [
+                    FABER,
+                    "build",
+                    "--target",
+                    "wasm",
+                    "--library-home",
+                    str(vendor_home),
+                    "-o",
+                    str(build_dir),
+                    str(consumer_dir),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=real_env,
+            )
+            assert r_build.returncode == 0, r_build.stderr
+            built_wasm = pathlib.Path(r_build.stdout.strip())
+            assert built_wasm.read_bytes() == em_full.stdout
+            for host_name in ("host.mjs", "browser.mjs"):
+                got = run_node_wasm(RUNTIME_DIR / host_name, built_wasm)
+                assert got == expected_out, f"CLI build {host_name} mismatch: {got!r} != {expected_out!r}"
+
+            print(
+                f"[INFO] CLI diamond fan_out={fan_out}: full={full_bytes}B reduced={reduced_bytes}B "
+                f"(delta=-{full_bytes - reduced_bytes}B, wasm={len(em_full.stdout)}B, out={expected_out.strip()})"
+            )
+
+        full_growth = totals["full"][1] - totals["full"][0]
+        reduced_growth = totals["reduced"][1] - totals["reduced"][0]
+        assert reduced_growth < full_growth, (
+            f"expected reduced growth < full growth: full={totals['full']} reduced={totals['reduced']}"
+        )
+
+        # 4. Real CLI compile diagnostic inside a package fails cleanly.
+        diag_root = root / "diag"
+        diag_root.mkdir()
+        diag_vendor, diag_consumer = _build_diamond_fixture(diag_root, fan_out=2, cross_links=0)
+        (diag_consumer / "src" / "core" / "leaf.fab").write_text(
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int x) → int {\n    return \"not-an-int\"\n}\n",
+            encoding="utf-8",
+        )
+        diag_home = diag_root / "home"
+        diag_bin = diag_home / ".faber" / "emitters"
+        diag_bin.mkdir(parents=True)
+        os.symlink(plugin_abs, diag_bin / "faber-emit-wasm")
+        diag_env = os.environ.copy()
+        diag_env["HOME"] = str(diag_home)
+        r_diag = subprocess.run(
+            [FABER, "emit", "--target", "wasm", "--library-home", str(diag_vendor), str(diag_consumer)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=diag_env,
+        )
+        assert r_diag.returncode != 0, "compile error in package must fail"
+        assert "error[" in r_diag.stderr, r_diag.stderr
+
+        # 5. Real CLI schema mismatch fails closed even with package_omit_local_providers: true.
+        bad_home = root / "bad_schema_home"
+        bad_bin = bad_home / ".faber" / "emitters"
+        bad_bin.mkdir(parents=True)
+        bad_caps = bad_home / "caps.json"
+        bad_caps.write_text(
+            json.dumps(
+                {
+                    "protocol_version": 1,
+                    "target": "wasm",
+                    "output_extension": "wasm",
+                    "supports_package": True,
+                    "supports_build": True,
+                    "package_omit_local_providers": True,
+                    "input_tiers": ["hir"],
+                    "schema_versions": {"hir": 999},
+                }
+            ),
+            encoding="utf-8",
+        )
+        invoked_flag = bad_home / "invoked"
+        bad_plugin = bad_bin / "faber-emit-wasm"
+        bad_plugin.write_text(
+            f'#!/bin/sh\nif [ "$1" = capabilities ]; then cat "{bad_caps}"; else touch "{invoked_flag}"; fi\n',
+            encoding="utf-8",
+        )
+        bad_plugin.chmod(bad_plugin.stat().st_mode | stat.S_IXUSR)
+        bad_env = os.environ.copy()
+        bad_env["HOME"] = str(bad_home)
+        ok_root = root / "ok"
+        ok_root.mkdir()
+        good_vendor, good_consumer = _build_diamond_fixture(ok_root, fan_out=2, cross_links=0)
+        r_schema = subprocess.run(
+            [FABER, "emit", "--target", "wasm", "--library-home", str(good_vendor), str(good_consumer)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=bad_env,
+        )
+        assert r_schema.returncode != 0 and not invoked_flag.exists(), r_schema.stderr
+        assert "schema version" in r_schema.stderr, r_schema.stderr
+
+        # 6. Real CLI structured refusal fails closed without writing output.
+        ref_home = root / "refusal_home"
+        ref_bin = ref_home / ".faber" / "emitters"
+        ref_bin.mkdir(parents=True)
+        ref_caps = ref_home / "caps.json"
+        ref_caps.write_text(
+            json.dumps(
+                {
+                    "protocol_version": 1,
+                    "target": "wasm",
+                    "output_extension": "wasm",
+                    "supports_package": True,
+                    "supports_build": True,
+                    "package_omit_local_providers": True,
+                    "input_tiers": ["hir"],
+                    "schema_versions": {"hir": 168},
+                }
+            ),
+            encoding="utf-8",
+        )
+        ref_plugin = ref_bin / "faber-emit-wasm"
+        ref_plugin.write_text(
+            f'#!/bin/sh\nif [ "$1" = capabilities ]; then cat "{ref_caps}"; '
+            'else printf \'%s\\n\' \'{"kind":"refusal","category":"unsupported","issue":"wasm_cli_refusal","target":"wasm","shape":"test","message":"cli refusal check"}\' >&2; exit 2; fi\n',
+            encoding="utf-8",
+        )
+        ref_plugin.chmod(ref_plugin.stat().st_mode | stat.S_IXUSR)
+        ref_out = ref_home / "out.wasm"
+        ref_env = os.environ.copy()
+        ref_env["HOME"] = str(ref_home)
+        r_ref = subprocess.run(
+            [
+                FABER,
+                "emit",
+                "--target",
+                "wasm",
+                "--library-home",
+                str(good_vendor),
+                "-o",
+                str(ref_out),
+                str(good_consumer),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=ref_env,
+        )
+        assert r_ref.returncode != 0 and not ref_out.exists(), r_ref.stderr
+        assert "cli refusal check" in r_ref.stderr, r_ref.stderr
+
+        print(
+            f"[PASS] CLI reduced package dispatch (#232): "
+            f"full={totals['full']}B reduced={totals['reduced']}B "
+            f"(growth full={full_growth}B vs reduced={reduced_growth}B)"
+        )
+
+
 def _run_node_answers(host_mjs: pathlib.Path, wasm_path: pathlib.Path, routes: list[str]) -> dict:
     routes_js = json.dumps(routes)
     script = f"""
@@ -1722,6 +2013,7 @@ if __name__ == "__main__":
     if "--only-diamond" in args:
         test_diamond_import_resolution(strict_reduced_local=strict_reduced_local)
         test_diamond_exported_answers_and_refusals()
+        test_cli_reduced_package_dispatch()
         print("DIAMOND IMPORT RESOLUTION CHECK COMPLETED!")
         sys.exit(0)
     test_host_emit_import_contract()
@@ -1739,6 +2031,7 @@ if __name__ == "__main__":
     test_package_and_library_linking()
     test_diamond_import_resolution(strict_reduced_local=strict_reduced_local)
     test_diamond_exported_answers_and_refusals()
+    test_cli_reduced_package_dispatch()
     test_multifile_sibling_class_export()
     test_rss_budget_multifile()
     print("ALL WASM VERIFICATION TESTS PASSED!")
