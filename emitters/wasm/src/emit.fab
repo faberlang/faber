@@ -16,6 +16,8 @@ import from "./emit_collections" let ecol
 
 import from "./emit_graph" let eg
 
+import from "./emit_higher_order" let eho
+
 import from "./emit_host_abi" let eha
 
 import from "./emit_loops" let el
@@ -831,9 +833,12 @@ class WasmEmitter {
         }
 
         if kind ≡ "return" {
-            if st.map_ret_depths.length() ≻ 0 {
+            let int m_depth ← when st.map_ret_depths.length() ≻ 0 then st.map_ret_depths[st.map_ret_depths.length() - 1] else -1
+            let int r_depth ← when st.reduce_ret_depths.length() ≻ 0 then st.reduce_ret_depths[st.reduce_ret_depths.length() - 1] else -1
+            let int s_depth ← st.sort_ret_depth
+
+            if m_depth ≽ 0 and m_depth ≽ r_depth and m_depth ≽ s_depth {
                 let int top ← st.map_ret_depths.length() - 1
-                let int mdepth ← st.map_ret_depths[top]
                 let int mty ← st.map_ret_ty_ids[top]
                 let int mopt ← st.map_ret_opt_codes[top]
 
@@ -850,14 +855,42 @@ class WasmEmitter {
                     }
                 }
 
-                self.emit_leave_catches_above(mut st, mdepth)
+                self.emit_leave_catches_above(mut st, m_depth)
                 st.op(binary.OP_BR)
-                binary.write_u32(mut st.code, st.ctrl_depth - mdepth)
+                binary.write_u32(mut st.code, st.ctrl_depth - m_depth)
                 return
             }
 
-            if st.sort_ret_depth ≽ 0 {
-                let int s_depth ← st.sort_ret_depth
+            if r_depth ≽ 0 and r_depth ≽ s_depth {
+                let int top ← st.reduce_ret_depths.length() - 1
+                let int rloc ← st.reduce_ret_locs[top]
+                let int rty ← st.reduce_ret_ty_ids[top]
+                let int ropt ← st.reduce_ret_opt_codes[top]
+
+                if pn ≽ 2 {
+                    let int val ← hir.kid_at(self.htree, payload, 1)
+
+                    if ¬hir.is_nil(self.htree, val) {
+                        self.emit_expr_opt(mut st, val, ropt)
+
+                        if ropt ≼ 0 {
+                            let int pty ← self.produced_ty(st, val)
+                            self.emit_join_wide(mut st, pty, rty)
+                        }
+
+                        if rloc ≽ 0 {
+                            st.local_set(rloc)
+                        }
+                    }
+                }
+
+                self.emit_leave_catches_above(mut st, r_depth)
+                st.op(binary.OP_BR)
+                binary.write_u32(mut st.code, st.ctrl_depth - r_depth)
+                return
+            }
+
+            if s_depth ≽ 0 {
                 let int s_loc ← st.sort_ret_loc
                 let int s_ty ← st.sort_ret_ty_id
                 let int s_opt ← st.sort_ret_opt_code
@@ -924,6 +957,16 @@ class WasmEmitter {
 
         if kind ≡ "continue" {
             self.emit_continue(mut st)
+            return
+        }
+
+        if kind ≡ "reduce-next" and pn ≽ 2 {
+            self.emit_reduce_next(mut st, hir.kid_at(self.htree, payload, 1))
+            return
+        }
+
+        if kind ≡ "reduce-stop" {
+            self.emit_reduce_stop(mut st)
             return
         }
 
@@ -1242,9 +1285,11 @@ class WasmEmitter {
         self.emit_for_guard(mut st, ks[9])
 
         # Inner block so `continue` jumps to the increment step!
-        let int ? ← el.emit_cont_open(mut st, break_d)
+        let int cont_d ← el.emit_cont_open(mut st, break_d)
         self.emit_for_filter(mut st, ks[10])
+        st.carry_enter_loop(cont_d)
         self.emit_block(mut st, body_block)
+        st.carry_leave_loop()
         el.emit_cont_close(mut st)
 
         self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
@@ -1309,9 +1354,11 @@ class WasmEmitter {
         el.emit_idx_exit_check(mut st, idx_loc, len_loc)
         el.emit_for_from_elem_load(mut st, self.mod, arr_loc, idx_loc, item_loc, ekind, item_wty)
         self.emit_for_guard(mut st, ks[9])
-        let int ? ← el.emit_cont_open(mut st, break_d)
+        let int cont_d ← el.emit_cont_open(mut st, break_d)
         self.emit_for_filter(mut st, ks[10])
+        st.carry_enter_loop(cont_d)
         self.emit_block(mut st, body_block)
+        st.carry_leave_loop()
         el.emit_cont_close(mut st)
         el.emit_idx_loop_close(mut st, idx_loc)
     }
@@ -1358,9 +1405,11 @@ class WasmEmitter {
         }
 
         self.emit_for_guard(mut st, ks[9])
-        let int ? ← el.emit_cont_open(mut st, break_d)
+        let int cont_d ← el.emit_cont_open(mut st, break_d)
         self.emit_for_filter(mut st, ks[10])
+        st.carry_enter_loop(cont_d)
         self.emit_block(mut st, ks[11])
+        st.carry_leave_loop()
         el.emit_cont_close(mut st)
         el.emit_idx_loop_close(mut st, idx_loc)
     }
@@ -1628,9 +1677,11 @@ class WasmEmitter {
             let int break_d ← el.emit_block_loop_open(mut st)
             el.emit_idx_exit_check(mut st, idx_loc, len_loc)
             self.emit_for_guard(mut st, ks[9])
-            let int ? ← el.emit_cont_open(mut st, break_d)
+            let int cont_d ← el.emit_cont_open(mut st, break_d)
             self.emit_for_filter(mut st, ks[10])
+            st.carry_enter_loop(cont_d)
             self.emit_block(mut st, ks[11])
+            st.carry_leave_loop()
             el.emit_cont_close(mut st)
             el.emit_idx_loop_close(mut st, idx_loc)
             return
@@ -1653,9 +1704,11 @@ class WasmEmitter {
         }
 
         self.emit_for_guard(mut st, ks[9])
-        let int ? ← el.emit_cont_open(mut st, break_d)
+        let int cont_d ← el.emit_cont_open(mut st, break_d)
         self.emit_for_filter(mut st, ks[10])
+        st.carry_enter_loop(cont_d)
         self.emit_block(mut st, ks[11])
+        st.carry_leave_loop()
         el.emit_cont_close(mut st)
         el.emit_idx_loop_close(mut st, idx_loc)
     }
@@ -1685,9 +1738,11 @@ class WasmEmitter {
         }
 
         self.emit_for_guard(mut st, ks[9])
-        let int ? ← el.emit_cont_open(mut st, break_d)
+        let int cont_d ← el.emit_cont_open(mut st, break_d)
         self.emit_for_filter(mut st, ks[10])
+        st.carry_enter_loop(cont_d)
         self.emit_block(mut st, ks[11])
+        st.carry_leave_loop()
         el.emit_cont_close(mut st)
         self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
         el.emit_loop_back_close(mut st)
@@ -1820,9 +1875,11 @@ class WasmEmitter {
         }
 
         self.emit_for_guard(mut st, ks[5])
-        let int ? ← el.emit_cont_open(mut st, break_d)
+        let int cont_d ← el.emit_cont_open(mut st, break_d)
         self.emit_for_filter(mut st, ks[6])
+        st.carry_enter_loop(cont_d)
         self.emit_block(mut st, ks[7])
+        st.carry_leave_loop()
         el.emit_cont_close(mut st)
 
         for range 0 ‥ src_count let i {
@@ -2127,6 +2184,10 @@ class WasmEmitter {
             case "closure" { self.emit_closure_expr(mut st, body, ty_id) }
             case "sort" { self.emit_sort_expr(mut st, body, ty_id) }
             case "map-fields" { self.emit_map_fields(mut st, body, ty_id) }
+            case "reduction" { self.emit_reduction(mut st, body, ty_id) }
+            case "carried-reduce" { self.emit_carried_reduce(mut st, body, ty_id) }
+            case "carried-reduction" { self.set_err("wasm_unsupported_reduction_not_yet", "carried-reduction", "undesugared carried-reduction node is not yet supported by faber-emit-wasm") }
+            case "scan" { self.set_err("wasm_unsupported_scan_not_yet", "scan", "tensor scan expressions are not yet supported by faber-emit-wasm") }
             default { self.set_err("wasm_unsupported_expr_not_yet", kind, «unsupported expression kind: §»(kind)) }
         }
     }
@@ -4518,6 +4579,11 @@ class WasmEmitter {
     }
 
     fn emit_array_method(mut es.FnState st, int recv, int recv_ty, string mname, list<int> aks, int res_ty, string policy) → void {
+        if eho.is_array_ho_method(mname) {
+            self.emit_array_ho_method(mut st, recv, recv_ty, mname, aks, res_ty)
+            return
+        }
+
         let string ekind ← self.array_elem_kind(recv_ty)
         let int argc ← aks.length() - 1
         self.emit_expr(mut st, recv)
@@ -5053,6 +5119,368 @@ class WasmEmitter {
         self.emit_expr(mut st, ks[1])
         self.emit_int_operand(mut st, ks[2])
         ecol.emit_index_array_get_tail(mut st, self.mod, self.type_kind(res_ty))
+    }
+
+    fn emit_array_ho_method(mut es.FnState st, int recv, int recv_ty, string mname, list<int> aks, int res_ty) → void {
+        if aks.length() ≺ 2 or hir.kid_count(self.htree, aks[1]) ≺ 5 {
+            self.set_err("wasm_unsupported_array_method_not_yet", mname, «malformed higher-order list method: §»(mname))
+            return
+        }
+
+        let int elem_ty ← self.array_elem_type(recv_ty)
+        let string ekind ← when elem_ty ≺ 0 then "int" else self.type_kind(elem_ty)
+
+        if self.refuse_unsupported_kind(ekind, «list ho elem ty §»(elem_ty)) then return
+
+        let int elem_wty ← self.wty_for_kind(ekind)
+        let int elem_kcode ← self.host_kind_code(ekind)
+        let int fn_expr ← hir.kid_at(self.htree, aks[1], 4)
+        let int fn_ty_id ← self.expr_type(fn_expr)
+        let ec.ClosureSig sig ← ec.parse_func_type_sig(self.htree, self.resolve_type_node(fn_ty_id))
+
+        if sig.param_ty_ids.length() ≺ 1 or sig.ret_ty_id ≺ 0 {
+            self.set_err("wasm_unsupported_array_method_not_yet", mname, «higher-order list method requires a function argument: §»(mname))
+            return
+        }
+
+        self.mod.register_closure_imports()
+        let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_expr(mut st, recv)
+        st.local_set(arr_loc)
+        let int fn_loc ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_expr(mut st, fn_expr)
+        st.local_set(fn_loc)
+        mut list<int> wasm_params ← [binary.VAL_I32]
+
+        for from sig.param_ty_ids let pty {
+            if self.refuse_unsupported_kind(self.type_kind(pty), «list ho param ty §»(pty)) then return
+
+            wasm_params.append(self.wasm_val_type(pty))
+        }
+
+        let string ret_kind ← self.type_kind(sig.ret_ty_id)
+
+        if self.refuse_unsupported_kind(ret_kind, «list ho ret ty §»(sig.ret_ty_id)) then return
+
+        let int ret_wty ← self.wasm_val_type(sig.ret_ty_id)
+        let int tidx ← self.mod.add_type(wasm_params, [ret_wty])
+
+        if eho.is_ho_filter(mname) {
+            eho.emit_ho_filter_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, elem_kcode, sig.is_failable)
+            return
+        }
+
+        if eho.is_ho_map(mname) {
+            let int out_elem_ty ← self.array_elem_type(res_ty)
+            let string out_ekind ← when out_elem_ty ≺ 0 then ret_kind else self.type_kind(out_elem_ty)
+
+            if self.refuse_unsupported_kind(out_ekind, «list map out ty §»(out_elem_ty)) then return
+
+            let int out_wty ← self.wty_for_kind(out_ekind)
+            let int out_kcode ← self.host_kind_code(out_ekind)
+            let int wrap_opt ← when out_ekind ≡ "option" and ret_kind ≢ "option" then self.host_kind_code(self.option_elem_kind(out_elem_ty)) else 0
+            eho.emit_ho_map_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, ret_wty, out_wty, out_kcode, wrap_opt, sig.is_failable)
+            return
+        }
+
+        if eho.is_ho_all(mname) or eho.is_ho_any(mname) {
+            eho.emit_ho_bool_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, eho.is_ho_all(mname), sig.is_failable)
+            return
+        }
+
+        if eho.is_ho_find(mname) {
+            eho.emit_ho_find_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, elem_kcode, sig.is_failable)
+            return
+        }
+
+        if eho.is_ho_position(mname) {
+            eho.emit_ho_position_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, sig.is_failable)
+            return
+        }
+
+        if aks.length() ≺ 3 or hir.kid_count(self.htree, aks[2]) ≺ 5 or sig.param_ty_ids.length() ≺ 2 {
+            self.set_err("wasm_unsupported_array_method_not_yet", mname, «higher-order fold method requires (fn, init): §»(mname))
+            return
+        }
+
+        let int acc_ty ← sig.param_ty_ids[0]
+        let string acc_ekind ← self.type_kind(acc_ty)
+        let int acc_wty ← self.wty_for_kind(acc_ekind)
+        let int acc_opt ← self.option_target_code(self.cur_unit, acc_ty)
+        let int acc_loc ← st.alloc_local(-1, acc_wty)
+        let int init_expr ← hir.kid_at(self.htree, aks[2], 4)
+        self.emit_expr_opt(mut st, init_expr, acc_opt)
+
+        if acc_opt ≼ 0 {
+            let int pty ← self.produced_ty(st, init_expr)
+            self.emit_join_wide(mut st, pty, acc_ty)
+        }
+
+        st.local_set(acc_loc)
+
+        if eho.is_ho_reduce(mname) {
+            eho.emit_ho_reduce_loop(mut st, self.mod, tidx, arr_loc, fn_loc, acc_loc, elem_wty, acc_wty, sig.is_failable)
+            return
+        }
+
+        let int acc_kcode ← self.host_kind_code(acc_ekind)
+        eho.emit_ho_cumulate_loop(mut st, self.mod, tidx, arr_loc, fn_loc, acc_loc, elem_wty, acc_wty, acc_kcode, sig.is_failable)
+    }
+
+    fn emit_reduction(mut es.FnState st, int red_node, int res_ty) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, red_node)
+
+        if ks.length() ≺ 15 {
+            self.set_err("wasm_unsupported_reduction_not_yet", "reduction", "malformed reduction node in HIR")
+            return
+        }
+
+        let string op ← hir.head_sym(self.htree, ks[1])
+
+        if ¬eho.is_supported_reduction_op(op) {
+            self.set_err("wasm_unsupported_reduction_not_yet", op, «unsupported reduction op: §»(op))
+            return
+        }
+
+        if ¬hir.is_nil(self.htree, ks[6]) or hir.kid_count(self.htree, ks[3]) ≻ 1 or hir.kid_count(self.htree, ks[13]) ≻ 1 {
+            self.set_err("wasm_unsupported_reduction_not_yet", op, "grouped, lockstep, or prelude reductions are not yet supported by faber-emit-wasm")
+            return
+        }
+
+        let list<int> seks ← hir.kids_or_empty(self.htree, ks[2])
+
+        if seks.length() ≺ 5 or hir.head_sym(self.htree, seks[4]) ≢ "range" {
+            self.set_err("wasm_unsupported_reduction_not_yet", op, "only written-range reductions are currently supported by faber-emit-wasm")
+            return
+        }
+
+        let bool is_opt_op ← eho.is_option_reduction_op(op)
+        let bool wrap_opt ← is_opt_op and self.type_kind(res_ty) ≡ "option"
+        let int elem_ty ← when wrap_opt then self.option_elem_ty(res_ty) else res_ty
+        let string rkind ← self.type_kind(elem_ty)
+
+        if self.refuse_unsupported_kind(rkind, «reduction elem ty §»(elem_ty)) then return
+
+        let bool is_wide ← rkind ≡ "wide"
+
+        if is_wide {
+            self.mod.register_word_imports()
+        }
+
+        let int wide_w ← when is_wide then self.wide_width(elem_ty) else 0
+        let int opt_kcode ← when wrap_opt then self.host_kind_code(rkind) else 0
+        let int acc_wty ← when op ≡ "all" or op ≡ "any" then binary.VAL_I32 else self.wty_for_kind(rkind)
+        let bool bool_body ← eho.is_bool_reduction_body_op(op)
+        let int term_ty ← when bool_body then -1 else elem_ty
+        let int term_wty ← when bool_body then binary.VAL_I32 else self.wty_for_kind(rkind)
+        let int acc_loc ← st.alloc_local(-1, acc_wty)
+        let int has_loc ← when is_opt_op then st.alloc_local(-1, binary.VAL_I32) else -1
+        let int term_loc ← st.alloc_local(-1, term_wty)
+        let int binding ← ks[8]
+        let int var_def ← when ¬hir.is_nil(self.htree, binding) and hir.kid_count(self.htree, binding) ≽ 2 then hir.decode_def_id(self.htree, hir.kid_at(self.htree, binding, 1)) else -1
+        let int idx_loc ← st.alloc_local(var_def, binary.VAL_I64)
+        let int lower_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int asc_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let list<int> rks ← hir.kids_or_empty(self.htree, seks[4])
+        let bool descending ← rks.length() ≽ 6 and hir.parse_bool_atom(self.htree, rks[5])
+        let bool inclusive ← rks.length() ≽ 7 and hir.atom_text(self.htree, rks[6]) ≡ "inclusive"
+        let bool is_inf_end ← self.is_infinity_literal_expr(rks[2])
+
+        if descending and is_inf_end {
+            self.set_err("wasm_unsupported_range", "reverse-infinity", "descending ranges require a finite upper bound")
+            return
+        }
+
+        self.emit_int_operand(mut st, rks[1])
+        st.local_set(lower_loc)
+
+        if ¬is_inf_end {
+            self.emit_int_operand(mut st, rks[2])
+            st.local_set(end_loc)
+        }
+
+        self.emit_range_step_and_dir(mut st, rks, descending, step_loc, asc_loc)
+
+        if ¬hir.is_nil(self.htree, ks[11]) and ¬is_opt_op {
+            self.emit_expr_join(mut st, ks[11], elem_ty)
+            st.local_set(acc_loc)
+        }
+        else {
+            eho.emit_reduction_init(mut st, self.mod, op, acc_loc, has_loc, rkind)
+        }
+
+        if descending {
+            st.local_get(end_loc)
+
+            if ¬inclusive {
+                st.i64_const(1)
+                st.op(binary.OP_I64_SUB)
+            }
+
+            st.local_set(idx_loc)
+        }
+        else {
+            st.local_get(lower_loc)
+            st.local_set(idx_loc)
+        }
+
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int break_d ← st.ctrl_depth
+        st.op(binary.OP_LOOP)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+
+        if ¬is_inf_end {
+            self.emit_range_exit_check(mut st, inclusive, idx_loc, lower_loc, end_loc, asc_loc)
+        }
+
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        self.emit_for_filter(mut st, ks[9])
+        let int body_block ← ks[10]
+        let bool has_body ← ¬hir.is_nil(self.htree, body_block)
+
+        if has_body {
+            st.op(binary.OP_BLOCK)
+            st.op(binary.BLOCK_VOID)
+            st.ctrl_depth ← st.ctrl_depth + 1
+            let int ret_d ← st.ctrl_depth
+            st.reduce_ret_locs.append(term_loc)
+            st.reduce_ret_depths.append(ret_d)
+            st.reduce_ret_ty_ids.append(term_ty)
+            st.reduce_ret_opt_codes.append(0)
+            self.emit_block(mut st, body_block)
+            st.reduce_ret_locs ← es.pop_last(st.reduce_ret_locs)
+            st.reduce_ret_depths ← es.pop_last(st.reduce_ret_depths)
+            st.reduce_ret_ty_ids ← es.pop_last(st.reduce_ret_ty_ids)
+            st.reduce_ret_opt_codes ← es.pop_last(st.reduce_ret_opt_codes)
+            st.ctrl_depth ← st.ctrl_depth - 1
+            st.op(binary.OP_END)
+        }
+        elif op ≢ "count" and op ≢ "first" {
+            st.local_get(idx_loc)
+
+            if is_wide {
+                st.call(self.mod.imp_wide_int)
+            }
+            elif rkind ≡ "float" {
+                st.op(binary.OP_F64_CONVERT_I64_S)
+            }
+
+            st.local_set(term_loc)
+        }
+
+        eho.emit_reduction_combine(mut st, self.mod, op, acc_loc, has_loc, term_loc, idx_loc, rkind, wide_w, has_body, break_d)
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+        self.emit_range_advance(mut st, idx_loc, step_loc, asc_loc)
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, 0)
+        st.ctrl_depth ← st.ctrl_depth - 2
+        st.op(binary.OP_END)
+        st.op(binary.OP_END)
+        eho.emit_reduction_finish(mut st, self.mod, wrap_opt, acc_loc, has_loc, rkind, opt_kcode)
+    }
+
+    fn emit_carried_reduce(mut es.FnState st, int node, int res_ty) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, node)
+
+        if ks.length() ≺ 6 {
+            self.set_err("wasm_unsupported_reduction_not_yet", "carried-reduce", "malformed carried-reduce node in HIR")
+            return
+        }
+
+        let int init_node ← ks[1]
+        let int carry_node ← ks[2]
+        let int carry_def ← when hir.kid_count(self.htree, carry_node) ≽ 2 then hir.decode_def_id(self.htree, hir.kid_at(self.htree, carry_node, 1)) else -1
+        let int carry_ty ← when hir.is_nil(self.htree, ks[3]) then res_ty else hir.parse_int_atom(self.htree, ks[3])
+        let int levels ← hir.parse_int_atom(self.htree, ks[4])
+        let int nest_node ← ks[5]
+        let string ckind ← self.type_kind(carry_ty)
+
+        if self.refuse_unsupported_kind(ckind, «carried-reduce ty §»(carry_ty)) then return
+
+        let int carry_wty ← self.wty_for_kind(ckind)
+        let int carry_opt ← self.option_target_code(self.cur_unit, carry_ty)
+        let int acc_loc ← st.alloc_local(carry_def, carry_wty)
+        st.set_local_ty_id(carry_def, carry_ty)
+        self.emit_expr_opt(mut st, init_node, carry_opt)
+
+        if carry_opt ≼ 0 {
+            let int pty ← self.produced_ty(st, init_node)
+            self.emit_join_wide(mut st, pty, carry_ty)
+        }
+
+        st.local_set(acc_loc)
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        let int stop_d ← st.ctrl_depth
+        st.carry_acc_locs.append(acc_loc)
+        st.carry_ty_ids.append(carry_ty)
+        st.carry_stop_depths.append(stop_d)
+        st.carry_cont_depths.append(-1)
+        st.carry_rem_levels.append(levels)
+        self.emit_expr_stmt(mut st, nest_node)
+        st.carry_acc_locs ← es.pop_last(st.carry_acc_locs)
+        st.carry_ty_ids ← es.pop_last(st.carry_ty_ids)
+        st.carry_stop_depths ← es.pop_last(st.carry_stop_depths)
+        st.carry_cont_depths ← es.pop_last(st.carry_cont_depths)
+        st.carry_rem_levels ← es.pop_last(st.carry_rem_levels)
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+        st.local_get(acc_loc)
+    }
+
+    fn emit_reduce_next(mut es.FnState st, int val_node) → void {
+        let int n ← st.carry_acc_locs.length()
+
+        if n ≡ 0 {
+            self.set_err("wasm_invalid_break", "reduce-next", "reduce-next outside carried reduction")
+            return
+        }
+
+        let int idx ← n - 1
+        let int acc_loc ← st.carry_acc_locs[idx]
+        let int carry_ty ← st.carry_ty_ids[idx]
+        let int cont_d ← st.carry_cont_depths[idx]
+
+        if cont_d ≺ 0 {
+            self.set_err("wasm_invalid_continue", "reduce-next", "reduce-next without active carried reduction loop")
+            return
+        }
+
+        let int carry_opt ← self.option_target_code(self.cur_unit, carry_ty)
+        self.emit_expr_opt(mut st, val_node, carry_opt)
+
+        if carry_opt ≼ 0 {
+            let int pty ← self.produced_ty(st, val_node)
+            self.emit_join_wide(mut st, pty, carry_ty)
+        }
+
+        st.local_set(acc_loc)
+        self.emit_leave_catches_above(mut st, cont_d)
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, st.ctrl_depth - cont_d)
+    }
+
+    fn emit_reduce_stop(mut es.FnState st) → void {
+        let int n ← st.carry_stop_depths.length()
+
+        if n ≡ 0 {
+            self.set_err("wasm_invalid_break", "reduce-stop", "reduce-stop outside carried reduction")
+            return
+        }
+
+        let int stop_d ← st.carry_stop_depths[n - 1]
+        self.emit_leave_catches_above(mut st, stop_d)
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, st.ctrl_depth - stop_d)
     }
 }
 
