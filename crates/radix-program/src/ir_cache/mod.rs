@@ -21,6 +21,7 @@ mod hir_validation;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
+mod invalidation_plan;
 mod maintenance;
 mod manifest;
 mod package_checks;
@@ -95,6 +96,13 @@ pub use input_fingerprint::{
     LibrarySearchRootSnapshot, LockedProviderRootSnapshot, NegativeLookupRecord, NormaIdentity,
     ObservedImport, PackageInputFingerprint, ResolvedImportRecord, SelectedLibrarySnapshot,
     TemplateMountSnapshot,
+};
+pub use invalidation_plan::{
+    AuditOutcome, AuditReport, INVALIDATION_PLAN_SCHEMA_VERSION, InvalidationPlan,
+    InvalidationReason, PackagePlanSnapshot, PlanStage, PlanSummary, ResolvedDependencyEdge,
+    StageAuditCounts, StagePrediction, UnitAuditEntry, UnitGroundTruth, UnitKind, UnitPlan,
+    UnitSnapshot, audit_plan_against_fresh_builds, capture_snapshot_from_analyzed_program,
+    plan_invalidation,
 };
 pub use maintenance::{
     CacheControlMode, CacheDegradationReason, CacheOpOutcome, CleanReport, DEFAULT_MAX_BYTES,

@@ -1,0 +1,1300 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use radix_module::codegen::Target;
+use radix_module::driver::Config;
+use tempfile::TempDir;
+
+use super::{
+    AuditOutcome, INVALIDATION_PLAN_SCHEMA_VERSION, InvalidationReason, LogicalModuleId,
+    PackageInstanceId, PackagePlanSnapshot, ProviderCarriageMode, ResolvedDependencyEdge,
+    StagePrediction, UnitGroundTruth, UnitKind, UnitSnapshot, audit_plan_against_fresh_builds,
+    capture_snapshot_from_analyzed_program, plan_invalidation,
+};
+use crate::analyze::analyze_package_spec;
+use crate::discovery::discover_package;
+use crate::ir_cache::{
+    ContractAccessSeam, DeclarationSummary, DigestFreshness, ImportContractEligibility,
+    LiveProviderRequirement, SemanticInterfaceDigest, Sha256Hex, SummaryEligibility,
+    UnsupportedSeamReason, compute_semantic_digest,
+};
+use crate::library::{LibraryInterfaceCache, LibraryResolver, library_cached_file_interface};
+use crate::test_support::test_analysis_seams;
+
+fn pkg(name: &str, version: &str, source_id: &str) -> PackageInstanceId {
+    PackageInstanceId::new(name, version, source_id).expect("valid package id")
+}
+
+fn mod_id(package: &PackageInstanceId, path: &str) -> LogicalModuleId {
+    LogicalModuleId::new(package.clone(), path).expect("valid logical module id")
+}
+
+fn sha(label: &str) -> Sha256Hex {
+    Sha256Hex::of_bytes(label.as_bytes())
+}
+
+fn sem_digest(label: &str) -> DigestFreshness {
+    let hex = sha(label);
+    DigestFreshness::Provable(
+        SemanticInterfaceDigest::parse("semantic_digest", hex.as_str()).expect("valid digest"),
+    )
+}
+
+fn local_unit(
+    module: LogicalModuleId,
+    source_label: &str,
+    semantic_label: &str,
+    deps: Vec<ResolvedDependencyEdge>,
+) -> UnitSnapshot {
+    UnitSnapshot {
+        module,
+        kind: UnitKind::LocalModule,
+        source_digest: Some(sha(source_label)),
+        semantic_freshness: sem_digest(semantic_label),
+        summary_eligibility: SummaryEligibility::SelfContained,
+        import_contract_digest: Some(sha(&format!("contract:{source_label}:{deps:?}"))),
+        import_contract_eligibility: Some(ImportContractEligibility::Eligible),
+        portable_hir_import_digests: Some(vec![
+            sha(&format!("portable:{semantic_label}"))
+                .as_str()
+                .to_owned(),
+        ]),
+        dependencies: deps,
+        unknown_body_reads: Vec::new(),
+        export_names: vec!["f".to_owned()],
+        namespace_exports: BTreeMap::new(),
+    }
+}
+
+fn ext_unit(module: LogicalModuleId, source_label: &str, semantic_label: &str) -> UnitSnapshot {
+    UnitSnapshot {
+        module,
+        kind: UnitKind::ExternalLibrary,
+        source_digest: Some(sha(source_label)),
+        semantic_freshness: sem_digest(semantic_label),
+        summary_eligibility: SummaryEligibility::SelfContained,
+        import_contract_digest: None,
+        import_contract_eligibility: None,
+        portable_hir_import_digests: None,
+        dependencies: Vec::new(),
+        unknown_body_reads: Vec::new(),
+        export_names: vec!["tag".to_owned()],
+        namespace_exports: BTreeMap::new(),
+    }
+}
+
+fn local_edge(binding: &str, target: LogicalModuleId, embedded: bool) -> ResolvedDependencyEdge {
+    ResolvedDependencyEdge {
+        binding: binding.to_owned(),
+        target,
+        access_seam: ContractAccessSeam::SamePackage,
+        embedded_payload: embedded,
+    }
+}
+
+fn ext_edge(binding: &str, target: LogicalModuleId) -> ResolvedDependencyEdge {
+    ResolvedDependencyEdge {
+        binding: binding.to_owned(),
+        target,
+        access_seam: ContractAccessSeam::CrossPackage,
+        embedded_payload: true,
+    }
+}
+
+fn snapshot(
+    package: PackageInstanceId,
+    carriage_mode: ProviderCarriageMode,
+    units: Vec<UnitSnapshot>,
+) -> PackagePlanSnapshot {
+    let map = units.into_iter().map(|u| (u.module.clone(), u)).collect();
+    PackagePlanSnapshot {
+        schema_version: INVALIDATION_PLAN_SCHEMA_VERSION,
+        package,
+        carriage_mode,
+        policy_fingerprint_digest: Some(sha("policy-v1")),
+        input_fingerprint: None,
+        units: map,
+        cycle_errors: Vec::new(),
+        unsupported_package_seams: Vec::new(),
+    }
+}
+
+fn write_file(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent dirs");
+    }
+    fs::write(path, content).expect("write file");
+}
+
+fn diamond_body_helper(stem: &str, seed: usize, body_lines: usize) -> String {
+    if body_lines == 0 {
+        return String::new();
+    }
+    let mut lines = vec![
+        format!("\nfn {stem}_work(int x) → int {{"),
+        "    mut int acc ← x % 997".to_owned(),
+    ];
+    for step in 0..body_lines {
+        let delta = ((seed + step) % 7) + 1;
+        if step % 3 == 0 {
+            lines.push(format!("    acc ← acc * 3 + x + {delta}"));
+        } else if step % 3 == 1 {
+            lines.push("    acc ← acc % 997".to_owned());
+        } else {
+            let mod_k = ((seed + step) % 5) + 3;
+            let rem_k = step % mod_k;
+            let bonus = ((seed * 3 + step) % 11) + 1;
+            lines.push(format!(
+                "    if (acc % {mod_k}) ≡ {rem_k} then acc ← acc + {bonus}"
+            ));
+        }
+    }
+    lines.push("    return acc\n}\n".to_owned());
+    lines.join("\n")
+}
+
+/// Build the A4 2:2:16 m8 diamond fixture plus `vendor/extlib/src/badge.fab`.
+fn build_diamond_fixture(root: &Path) -> (PathBuf, PathBuf) {
+    let vendor_home = root.join("vendor");
+    let extlib_dir = vendor_home.join("extlib");
+    let consumer_dir = root.join("consumer");
+
+    write_file(
+        &extlib_dir.join("faber.toml"),
+        "[package]\nname = \"extlib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"extlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+    );
+    write_file(
+        &extlib_dir.join("src/badge.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → int {\n    return 7001\n}\n",
+    );
+
+    write_file(
+        &consumer_dir.join("faber.toml"),
+        "[package]\nname = \"shared-import-diamond\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[routes]\ndia = \"@demo/dia\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[paths.templates]\ncore = \"src/core\"\nalt = \"src/alt\"\nmid = \"src/mid\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+
+    let body_lines = 4;
+    let leaf_extra = diamond_body_helper("leaf", 1, body_lines);
+    write_file(
+        &consumer_dir.join("src/core/leaf.fab"),
+        &format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule leaf\n{leaf_extra}\n@ public\nfn leaf_base(int x) → int {{\n    return leaf_work(x) + 11\n}}\n\n@ public\nfn leaf_sel() → int {{\n    return 13\n}}\n"
+        ),
+    );
+    let core_util_extra = diamond_body_helper("core_util", 2, body_lines);
+    write_file(
+        &consumer_dir.join("src/core/util.fab"),
+        &format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"./leaf\" let core_leaf\nimport from \"extlib:badge\" let b\n{core_util_extra}\n@ public\nfn util_val(int x) → int {{\n    return core_util_work(0) + core_leaf.leaf_base(0) + b.tag() + x\n}}\n"
+        ),
+    );
+    let alt_util_extra = diamond_body_helper("alt_util", 3, body_lines);
+    write_file(
+        &consumer_dir.join("src/alt/util.fab"),
+        &format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"§core/leaf\" let alt_leaf\n{alt_util_extra}\n@ public\nfn alt_val(int x) → int {{\n    return alt_util_work(0) + alt_leaf.leaf_base(1) + x\n}}\n"
+        ),
+    );
+    write_file(
+        &consumer_dir.join("src/core/mid_a.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule mid_a\n\nimport from \"./util\" let u\nimport from \"./leaf\" let l\n\n@ public\nfn mid_a_val(int x) → int {\n    return u.util_val(x) + l.leaf_sel()\n}\n",
+    );
+    write_file(
+        &consumer_dir.join("src/alt/mid_b.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule mid_b\n\nimport from \"./util\" let au\nimport from \"§core/leaf\" let l\n\n@ public\nfn mid_b_val(int x) → int {\n    return au.alt_val(x) + l.leaf_base(2)\n}\n",
+    );
+    write_file(
+        &consumer_dir.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./core/mid_a\" let ma\nimport from \"./alt/mid_b\" let mb\n\n@ public\nfn total(int x) → int {\n    return ma.mid_a_val(x) + mb.mid_b_val(x)\n}\n",
+    );
+
+    (vendor_home, consumer_dir)
+}
+
+fn build_equal_basenames_fixture(root: &Path) -> (PathBuf, PathBuf) {
+    let vendor_home = root.join("vendor");
+    fs::create_dir_all(&vendor_home).expect("create vendor home");
+    let consumer_dir = root.join("equal_basenames");
+
+    write_file(
+        &consumer_dir.join("faber.toml"),
+        "[package]\nname = \"equal-basenames\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+    write_file(
+        &consumer_dir.join("src/alpha/helper.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\n@ public\nfn val() → int {\n    return 101\n}\n",
+    );
+    write_file(
+        &consumer_dir.join("src/alpha/caller.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule caller\n\nimport from \"./helper\" let h\n\n@ public\nfn compute() → int {\n    return h.val() + 10\n}\n",
+    );
+    write_file(
+        &consumer_dir.join("src/beta/helper.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\n@ public\nfn val() → int {\n    return 202\n}\n",
+    );
+    write_file(
+        &consumer_dir.join("src/beta/caller.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule caller\n\nimport from \"./helper\" let h\n\n@ public\nfn compute() → int {\n    return h.val() + 20\n}\n",
+    );
+    write_file(
+        &consumer_dir.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./alpha/caller\" let alpha\nimport from \"./beta/caller\" let beta\n\n@ public\nfn combined() → int {\n    return alpha.compute() + beta.compute()\n}\n",
+    );
+
+    (vendor_home, consumer_dir)
+}
+
+fn analyze_and_capture(
+    pkg_id: &PackageInstanceId,
+    consumer_dir: &Path,
+    vendor_home: &Path,
+    carriage_mode: ProviderCarriageMode,
+    extra_unknown_body_reads: Option<&BTreeMap<LogicalModuleId, Vec<String>>>,
+) -> (
+    PackagePlanSnapshot,
+    BTreeMap<LogicalModuleId, UnitGroundTruth>,
+) {
+    let seams = test_analysis_seams();
+    let config = Config::default().with_target(Target::HirRust);
+    let spec = discover_package(consumer_dir).expect("discover package");
+    let resolver = LibraryResolver::with_optional_home(Some(vendor_home.to_path_buf()));
+    let program = analyze_package_spec(&config, spec, &resolver, false, None, &seams)
+        .unwrap_or_else(|diags| {
+            let msgs: Vec<String> = diags
+                .iter()
+                .map(|d| format!("{}: {}", d.file, d.message))
+                .collect();
+            panic!("analyze_package_spec failed: {}", msgs.join(" | "))
+        });
+    let mut lib_cache =
+        LibraryInterfaceCache::with_config(&config).with_locale_loader(seams.locale_loader);
+    capture_snapshot_from_analyzed_program(
+        pkg_id.clone(),
+        &program,
+        &mut lib_cache,
+        carriage_mode,
+        None,
+        extra_unknown_body_reads,
+    )
+    .expect("capture snapshot from analyzed program")
+}
+
+/// Replay helper projecting real `analyze_package_spec` outputs onto a declaration-only view
+/// (omitting live-only `device_source_bodies` and supplying normalized direct import digests) so
+/// the A4 semantic propagation matrix can be audited against two independent fresh builds.
+fn analyze_and_capture_declaration_only(
+    pkg_id: &PackageInstanceId,
+    consumer_dir: &Path,
+    vendor_home: &Path,
+    carriage_mode: ProviderCarriageMode,
+    extra_unknown_body_reads: Option<&BTreeMap<LogicalModuleId, Vec<String>>>,
+) -> (
+    PackagePlanSnapshot,
+    BTreeMap<LogicalModuleId, UnitGroundTruth>,
+) {
+    let seams = test_analysis_seams();
+    let config = Config::default().with_target(Target::HirRust);
+    let spec = discover_package(consumer_dir).expect("discover package");
+    let resolver = LibraryResolver::with_optional_home(Some(vendor_home.to_path_buf()));
+    let mut program = analyze_package_spec(&config, spec, &resolver, false, None, &seams)
+        .unwrap_or_else(|diags| {
+            let msgs: Vec<String> = diags
+                .iter()
+                .map(|d| format!("{}: {}", d.file, d.message))
+                .collect();
+            panic!("analyze_package_spec failed: {}", msgs.join(" | "))
+        });
+
+    let mut lib_cache =
+        LibraryInterfaceCache::with_config(&config).with_locale_loader(seams.locale_loader);
+    let mut lib_decl_only = BTreeMap::new();
+    for node in program.nodes.values_mut() {
+        node.file_interface.device_source_bodies = None;
+        for lib_binding in &node.expanded_library_imports {
+            let mut iface = library_cached_file_interface(
+                lib_binding,
+                &program.library_resolver,
+                &mut lib_cache,
+            )
+            .expect("load library interface");
+            iface.device_source_bodies = None;
+            lib_decl_only.insert(
+                lib_binding.module.interface_path.clone(),
+                (lib_binding.clone(), iface),
+            );
+        }
+    }
+
+    // Start from the strict snapshot capture to preserve exact dependency graph, source digests,
+    // diagnostics, and ground-truth computation, then swap in the declaration-only surfaces.
+    let (mut snap, mut gt) = capture_snapshot_from_analyzed_program(
+        pkg_id.clone(),
+        &program,
+        &mut lib_cache,
+        carriage_mode,
+        None,
+        extra_unknown_body_reads,
+    )
+    .expect("capture snapshot");
+
+    // Apply declaration-only semantics to external library units.
+    for (lib_path, (lib_binding, iface)) in &lib_decl_only {
+        let lib_pkg_id_opt = snap.units.iter().find_map(|(id, u)| {
+            (u.kind == UnitKind::ExternalLibrary
+                && id.package.name == lib_binding.module.package
+                && id.source_path == format!("{}.fab", lib_binding.module.module_path.join("/")))
+            .then(|| id.clone())
+        });
+        let Some(lib_id) = lib_pkg_id_opt else {
+            continue;
+        };
+        let summary =
+            DeclarationSummary::from_file_interface(lib_id.clone(), iface).expect("lib summary");
+        let freshness = compute_semantic_digest(&summary);
+        let exports: Vec<String> = summary.exports.keys().cloned().collect();
+        if let Some(unit) = snap.units.get_mut(&lib_id) {
+            unit.semantic_freshness = freshness.clone();
+            unit.summary_eligibility = summary.eligibility.clone();
+            unit.export_names = exports.clone();
+        }
+        if let Some(entry) = gt.get_mut(&lib_id) {
+            let mut fe = handroll::Sha256::new();
+            fe.update(b"faber.ir-cache.invalidation-gt.frontend.v1\0");
+            fe.update(&[2]);
+            lib_id.hash_into(&mut fe);
+            if let Some(d) = freshness.digest() {
+                fe.update(&[1]);
+                fe.update(&(d.as_str().len() as u64).to_be_bytes());
+                fe.update(d.as_str().as_bytes());
+            } else {
+                fe.update(&[0]);
+            }
+            let fe_hex = Sha256Hex::parse("lib_fe", fe.finalize_hex()).expect("sha");
+            let mut tr = handroll::Sha256::new();
+            tr.update(b"faber.ir-cache.invalidation-gt.transport.v1\0");
+            tr.update(&[2]);
+            lib_id.hash_into(&mut tr);
+            if let Ok(raw) = fs::read(lib_path) {
+                let raw_hex = Sha256Hex::of_bytes(&raw);
+                tr.update(&[1]);
+                tr.update(&(raw_hex.as_str().len() as u64).to_be_bytes());
+                tr.update(raw_hex.as_str().as_bytes());
+            } else {
+                tr.update(&[0]);
+            }
+            tr.update(fe_hex.as_str().as_bytes());
+            entry.frontend_output_digest = fe_hex;
+            entry.transport_output_digest =
+                Sha256Hex::parse("lib_tr", tr.finalize_hex()).expect("sha");
+        }
+    }
+
+    // Recompute direct portable imported interface digests for local units from their dependencies'
+    // normalized `semantic_freshness` digests (matching `portable_hir_imported_interface_digests`).
+    let sem_by_id: BTreeMap<LogicalModuleId, Option<String>> = snap
+        .units
+        .iter()
+        .map(|(id, u)| {
+            (
+                id.clone(),
+                u.semantic_freshness.digest().map(|d| d.as_str().to_owned()),
+            )
+        })
+        .collect();
+    let local_ids: Vec<LogicalModuleId> = snap
+        .units
+        .iter()
+        .filter(|(_, u)| u.kind == UnitKind::LocalModule)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &local_ids {
+        if let Some(unit) = snap.units.get_mut(id) {
+            let digests: Option<Vec<String>> = unit
+                .dependencies
+                .iter()
+                .map(|edge| sem_by_id.get(&edge.target).and_then(Clone::clone))
+                .collect();
+            unit.portable_hir_import_digests = digests;
+        }
+    }
+
+    // Recompute transport ground-truth digest for local units using the populated portable digests
+    // and declaration-only external transport digests.
+    let mut tr_map: BTreeMap<LogicalModuleId, Sha256Hex> = gt
+        .iter()
+        .map(|(id, entry)| (id.clone(), entry.transport_output_digest.clone()))
+        .collect();
+    let plan_order = plan_invalidation(None, &snap).topological_order;
+    for id in plan_order {
+        let Some(unit) = snap.units.get(&id) else {
+            continue;
+        };
+        if unit.kind != UnitKind::LocalModule {
+            continue;
+        }
+        let mut h = handroll::Sha256::new();
+        h.update(b"faber.ir-cache.invalidation-gt.transport-decl.v1\0");
+        if let Some(d) = &unit.source_digest {
+            h.update(d.as_str().as_bytes());
+        }
+        if let Some(d) = &unit.import_contract_digest {
+            h.update(d.as_str().as_bytes());
+        }
+        if let Some(list) = &unit.portable_hir_import_digests {
+            for item in list {
+                h.update(item.as_bytes());
+            }
+        }
+        for edge in &unit.dependencies {
+            let prov_kind = snap.units.get(&edge.target).map(|u| u.kind);
+            if edge.embedded_payload
+                || carriage_mode == ProviderCarriageMode::IncludeCarried
+                || prov_kind == Some(UnitKind::ExternalLibrary)
+            {
+                if let Some(dep_tr) = tr_map.get(&edge.target) {
+                    h.update(dep_tr.as_str().as_bytes());
+                }
+            }
+        }
+        let digest = Sha256Hex::parse("local_tr", h.finalize_hex()).expect("sha");
+        tr_map.insert(id.clone(), digest.clone());
+        if let Some(entry) = gt.get_mut(&id) {
+            entry.transport_output_digest = digest;
+        }
+    }
+
+    (snap, gt)
+}
+
+fn replace_in_file(path: &Path, old: &str, new: &str) {
+    let content = fs::read_to_string(path).expect("read file");
+    assert!(
+        content.contains(old),
+        "expected snippet `{old}` in `{}`",
+        path.display()
+    );
+    fs::write(path, content.replacen(old, new, 1)).expect("write mutated file");
+}
+
+#[test]
+fn topological_order_places_providers_before_consumers_in_diamond() {
+    let p = pkg("demo", "0.1.0", "root");
+    let leaf = mod_id(&p, "src/leaf.fab");
+    let left = mod_id(&p, "src/left.fab");
+    let right = mod_id(&p, "src/right.fab");
+    let main = mod_id(&p, "src/main.fab");
+
+    let snap = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            local_unit(leaf.clone(), "leaf", "leaf-sem", vec![]),
+            local_unit(
+                left.clone(),
+                "left",
+                "left-sem",
+                vec![local_edge("l", leaf.clone(), false)],
+            ),
+            local_unit(
+                right.clone(),
+                "right",
+                "right-sem",
+                vec![local_edge("l", leaf.clone(), false)],
+            ),
+            local_unit(
+                main.clone(),
+                "main",
+                "main-sem",
+                vec![
+                    local_edge("a", left.clone(), false),
+                    local_edge("b", right.clone(), false),
+                ],
+            ),
+        ],
+    );
+
+    let plan = plan_invalidation(Some(&snap), &snap);
+    let pos = |id: &LogicalModuleId| plan.units[id].topological_index;
+    assert!(pos(&leaf) < pos(&left));
+    assert!(pos(&leaf) < pos(&right));
+    assert!(pos(&left) < pos(&main));
+    assert!(pos(&right) < pos(&main));
+    assert_eq!(plan.summary.frontend_hits, 4);
+    assert_eq!(plan.summary.transport_hits, 4);
+    assert!(plan.cycles.is_empty());
+}
+
+#[test]
+fn cold_baseline_misses_every_unit_with_no_baseline_reason() {
+    let p = pkg("demo", "0.1.0", "root");
+    let a = mod_id(&p, "src/a.fab");
+    let snap = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![local_unit(a.clone(), "a", "a-sem", vec![])],
+    );
+
+    let plan = plan_invalidation(None, &snap);
+    assert_eq!(plan.summary.frontend_misses, 1);
+    assert_eq!(plan.summary.transport_misses, 1);
+    assert!(
+        plan.units[&a]
+            .frontend_analysis
+            .reasons()
+            .contains(&InvalidationReason::NoBaselineSnapshot)
+    );
+}
+
+#[test]
+fn private_body_edit_reuses_downstream_in_omit_carried_and_misses_in_include_carried() {
+    let p = pkg("demo", "0.1.0", "root");
+    let leaf = mod_id(&p, "src/leaf.fab");
+    let app = mod_id(&p, "src/app.fab");
+
+    let base_omit = snapshot(
+        p.clone(),
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            local_unit(leaf.clone(), "leaf-v1", "leaf-sem", vec![]),
+            local_unit(
+                app.clone(),
+                "app-v1",
+                "app-sem",
+                vec![local_edge("l", leaf.clone(), false)],
+            ),
+        ],
+    );
+    let mut cur_omit = base_omit.clone();
+    cur_omit.units.get_mut(&leaf).expect("leaf").source_digest = Some(sha("leaf-v2"));
+    let plan_omit = plan_invalidation(Some(&base_omit), &cur_omit);
+    assert!(!plan_omit.units[&leaf].frontend_analysis.is_hit());
+    assert!(!plan_omit.units[&leaf].transport_serialization.is_hit());
+    assert!(plan_omit.units[&app].frontend_analysis.is_hit());
+    assert!(plan_omit.units[&app].transport_serialization.is_hit());
+
+    let base_full = snapshot(
+        p,
+        ProviderCarriageMode::IncludeCarried,
+        vec![
+            local_unit(leaf.clone(), "leaf-v1", "leaf-sem", vec![]),
+            local_unit(
+                app.clone(),
+                "app-v1",
+                "app-sem",
+                vec![local_edge("l", leaf.clone(), true)],
+            ),
+        ],
+    );
+    let mut cur_full = base_full.clone();
+    cur_full.units.get_mut(&leaf).expect("leaf").source_digest = Some(sha("leaf-v2"));
+    let plan_full = plan_invalidation(Some(&base_full), &cur_full);
+    assert!(plan_full.units[&app].frontend_analysis.is_hit());
+    assert!(!plan_full.units[&app].transport_serialization.is_hit());
+    assert!(
+        plan_full.units[&app]
+            .transport_serialization
+            .reasons()
+            .contains(&InvalidationReason::RetainedPayloadDependencyChanged { provider: leaf })
+    );
+}
+
+#[test]
+fn exported_facts_change_propagates_to_consumers_in_both_stages() {
+    let p = pkg("demo", "0.1.0", "root");
+    let leaf = mod_id(&p, "src/leaf.fab");
+    let mid = mod_id(&p, "src/mid.fab");
+    let base = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            local_unit(leaf.clone(), "leaf-v1", "leaf-sem-v1", vec![]),
+            local_unit(
+                mid.clone(),
+                "mid-v1",
+                "mid-sem-v1",
+                vec![local_edge("l", leaf.clone(), false)],
+            ),
+        ],
+    );
+    let mut cur = base.clone();
+    let leaf_cur = cur.units.get_mut(&leaf).expect("leaf");
+    leaf_cur.source_digest = Some(sha("leaf-v2"));
+    leaf_cur.semantic_freshness = sem_digest("leaf-sem-v2");
+
+    let plan = plan_invalidation(Some(&base), &cur);
+    assert!(!plan.units[&mid].frontend_analysis.is_hit());
+    assert!(!plan.units[&mid].transport_serialization.is_hit());
+    assert!(
+        plan.units[&mid]
+            .frontend_analysis
+            .reasons()
+            .contains(&InvalidationReason::ExportedFactsChanged { provider: leaf })
+    );
+}
+
+#[test]
+fn external_body_edit_with_identical_signature_hits_frontend_and_misses_transport() {
+    let p = pkg("demo", "0.1.0", "root");
+    let ext_p = pkg("extlib", "0.1.0", "lib:1");
+    let badge = mod_id(&ext_p, "badge.fab");
+    let consumer = mod_id(&p, "src/consumer.fab");
+    let unaffected = mod_id(&p, "src/unaffected.fab");
+
+    let base = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            ext_unit(badge.clone(), "badge-v1", "badge-sig-v1"),
+            local_unit(
+                consumer.clone(),
+                "consumer-v1",
+                "consumer-sem",
+                vec![ext_edge("b", badge.clone())],
+            ),
+            local_unit(
+                unaffected.clone(),
+                "unaffected-v1",
+                "unaffected-sem",
+                vec![],
+            ),
+        ],
+    );
+    let mut cur = base.clone();
+    cur.units.get_mut(&badge).expect("badge").source_digest = Some(sha("badge-v2"));
+
+    let plan = plan_invalidation(Some(&base), &cur);
+    assert!(plan.units[&consumer].frontend_analysis.is_hit());
+    assert!(!plan.units[&consumer].transport_serialization.is_hit());
+    assert!(
+        plan.units[&consumer]
+            .transport_serialization
+            .reasons()
+            .contains(&InvalidationReason::ExternalImplementationChanged { provider: badge })
+    );
+    assert!(plan.units[&unaffected].frontend_analysis.is_hit());
+    assert!(plan.units[&unaffected].transport_serialization.is_hit());
+}
+
+#[test]
+fn cycle_detection_marks_members_and_transitive_dependents_conservatively() {
+    let p = pkg("demo", "0.1.0", "root");
+    let a = mod_id(&p, "src/a.fab");
+    let b = mod_id(&p, "src/b.fab");
+    let caller = mod_id(&p, "src/caller.fab");
+
+    let snap = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            local_unit(
+                a.clone(),
+                "a",
+                "a-sem",
+                vec![local_edge("b", b.clone(), false)],
+            ),
+            local_unit(
+                b.clone(),
+                "b",
+                "b-sem",
+                vec![local_edge("a", a.clone(), false)],
+            ),
+            local_unit(
+                caller.clone(),
+                "caller",
+                "caller-sem",
+                vec![local_edge("a", a.clone(), false)],
+            ),
+        ],
+    );
+
+    let plan = plan_invalidation(Some(&snap), &snap);
+    assert!(!plan.cycles.is_empty());
+    assert!(plan.units[&a].in_cycle);
+    assert!(plan.units[&b].in_cycle);
+    assert!(plan.units[&caller].in_cycle);
+    assert!(!plan.units[&a].frontend_analysis.is_hit());
+    assert!(!plan.units[&b].frontend_analysis.is_hit());
+    assert!(!plan.units[&caller].frontend_analysis.is_hit());
+    assert_eq!(plan.summary.cycle_affected_units, 3);
+}
+
+#[test]
+fn unknown_body_read_live_provider_and_unsupported_seam_fail_closed() {
+    let p = pkg("demo", "0.1.0", "root");
+    let prov = mod_id(&p, "src/prov.fab");
+    let cons = mod_id(&p, "src/cons.fab");
+
+    let base = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            local_unit(prov.clone(), "prov", "prov-sem", vec![]),
+            local_unit(
+                cons.clone(),
+                "cons",
+                "cons-sem",
+                vec![local_edge("p", prov.clone(), false)],
+            ),
+        ],
+    );
+
+    // Unknown body read on provider propagates to consumer.
+    let mut with_read = base.clone();
+    with_read
+        .units
+        .get_mut(&prov)
+        .expect("prov")
+        .unknown_body_reads = vec!["comptime_read:k".to_owned()];
+    let plan_read = plan_invalidation(Some(&base), &with_read);
+    assert!(!plan_read.units[&prov].frontend_analysis.is_hit());
+    assert!(!plan_read.units[&cons].frontend_analysis.is_hit());
+    assert!(
+        plan_read.units[&cons]
+            .frontend_analysis
+            .reasons()
+            .iter()
+            .any(|r| {
+                matches!(r, InvalidationReason::UnknownBodyRead { unit, .. } if unit == &prov)
+            })
+    );
+
+    // Live provider requirement forces miss on provider and consumer.
+    let mut with_live = base.clone();
+    with_live
+        .units
+        .get_mut(&prov)
+        .expect("prov")
+        .summary_eligibility = SummaryEligibility::RequiresLiveProvider {
+        reasons: vec![LiveProviderRequirement::DeviceSourceBodies],
+    };
+    let plan_live = plan_invalidation(Some(&base), &with_live);
+    assert!(!plan_live.units[&prov].frontend_analysis.is_hit());
+    assert!(!plan_live.units[&cons].frontend_analysis.is_hit());
+
+    // Unsupported import seam forces conservative miss.
+    let mut with_seam = base;
+    with_seam
+        .units
+        .get_mut(&cons)
+        .expect("cons")
+        .import_contract_eligibility = Some(ImportContractEligibility::Unsupported {
+        reasons: vec![UnsupportedSeamReason::MissingTargetFile {
+            specifier: "./missing".to_owned(),
+            path: "src/missing.fab".to_owned(),
+        }],
+    });
+    let plan_seam = plan_invalidation(Some(&with_seam), &with_seam);
+    assert!(!plan_seam.units[&cons].frontend_analysis.is_hit());
+    assert!(
+        plan_seam.units[&cons]
+            .frontend_analysis
+            .reasons()
+            .iter()
+            .any(|r| { matches!(r, InvalidationReason::UnsupportedImportSeam { .. }) })
+    );
+}
+
+#[test]
+fn carriage_mode_policy_and_missing_dependency_invalidate_conservatively() {
+    let p = pkg("demo", "0.1.0", "root");
+    let a = mod_id(&p, "src/a.fab");
+    let missing = mod_id(&p, "src/missing.fab");
+    let base = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![local_unit(
+            a.clone(),
+            "a",
+            "a-sem",
+            vec![local_edge("m", missing.clone(), false)],
+        )],
+    );
+    let mut cur = base.clone();
+    cur.carriage_mode = ProviderCarriageMode::IncludeCarried;
+    cur.policy_fingerprint_digest = Some(sha("policy-v2"));
+
+    let plan = plan_invalidation(Some(&base), &cur);
+    let fe_reasons = plan.units[&a].frontend_analysis.reasons();
+    let tr_reasons = plan.units[&a].transport_serialization.reasons();
+    assert!(fe_reasons.contains(&InvalidationReason::PolicyFingerprintChanged));
+    assert!(fe_reasons.contains(&InvalidationReason::MissingDependencyFacts { provider: missing }));
+    assert!(
+        tr_reasons.contains(&InvalidationReason::CarriageModeChanged {
+            baseline: ProviderCarriageMode::OmitCarried,
+            current: ProviderCarriageMode::IncludeCarried,
+        })
+    );
+}
+
+#[test]
+fn audit_evaluator_detects_false_positives_and_conservative_misses() {
+    let p = pkg("demo", "0.1.0", "root");
+    let a = mod_id(&p, "src/a.fab");
+    let b = mod_id(&p, "src/b.fab");
+    let snap = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            local_unit(a.clone(), "a", "a-sem", vec![]),
+            local_unit(b.clone(), "b", "b-sem", vec![]),
+        ],
+    );
+    let mut plan = plan_invalidation(Some(&snap), &snap);
+    // Force a conservative miss on `b` while keeping `a` as Hit.
+    plan.units.get_mut(&b).expect("b").frontend_analysis = StagePrediction::Miss {
+        reasons: vec![InvalidationReason::SourceChanged],
+    };
+
+    let base_truth: BTreeMap<LogicalModuleId, UnitGroundTruth> = [
+        (
+            a.clone(),
+            UnitGroundTruth {
+                module: a.clone(),
+                kind: UnitKind::LocalModule,
+                frontend_output_digest: sha("a-fe-v1"),
+                transport_output_digest: sha("a-tr-v1"),
+            },
+        ),
+        (
+            b.clone(),
+            UnitGroundTruth {
+                module: b.clone(),
+                kind: UnitKind::LocalModule,
+                frontend_output_digest: sha("b-fe-v1"),
+                transport_output_digest: sha("b-tr-v1"),
+            },
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let mut cur_truth = base_truth.clone();
+    // Mutate `a`'s actual frontend output while planner claims Hit => FalsePositive!
+    cur_truth.get_mut(&a).expect("a").frontend_output_digest = sha("a-fe-v2");
+
+    let report = audit_plan_against_fresh_builds(&plan, &base_truth, &cur_truth);
+    assert_eq!(report.frontend.false_positives, 1);
+    assert_eq!(report.frontend.conservative_misses, 1);
+    assert_eq!(report.transport.true_hits, 2);
+    assert_eq!(
+        report.units[&a].frontend_outcome,
+        AuditOutcome::FalsePositive
+    );
+    assert_eq!(
+        report.units[&b].frontend_outcome,
+        AuditOutcome::ConservativeMiss
+    );
+    assert_eq!(report.false_positive_units, vec![a]);
+    assert_eq!(report.conservative_miss_units, vec![b]);
+}
+
+#[test]
+fn replay_a4_diamond_mutation_matrix_zero_false_positives() {
+    let p = pkg("shared-import-diamond", "0.1.0", "root");
+    let modes = [
+        ProviderCarriageMode::OmitCarried,
+        ProviderCarriageMode::IncludeCarried,
+    ];
+
+    let scenarios: &[(&str, &str, &str, &str, bool)] = &[
+        ("noop", "", "", "", false),
+        (
+            "private_leaf_body_edit",
+            "src/core/leaf.fab",
+            "return 13",
+            "return 14",
+            false,
+        ),
+        (
+            "public_signature_edit",
+            "src/core/leaf.fab",
+            "fn leaf_sel() → int {\n    return 13\n}",
+            "fn leaf_sel() → int {\n    return 13\n}\n\n@ public\nfn leaf_extra(int z) → int {\n    return z\n}",
+            false,
+        ),
+        (
+            "external_badge_body_edit",
+            "extlib/src/badge.fab",
+            "return 7001",
+            "return 7002",
+            true,
+        ),
+        (
+            "external_badge_signature_edit",
+            "extlib/src/badge.fab",
+            "fn tag() → int {\n    return 7001\n}",
+            "fn tag() → int {\n    return 7001\n}\n\n@ public\nfn version() → int {\n    return 2\n}",
+            true,
+        ),
+        (
+            "declaration_reorder",
+            "src/core/leaf.fab",
+            "@ public\nfn leaf_base(int x) → int {\n    return leaf_work(x) + 11\n}\n\n@ public\nfn leaf_sel() → int {\n    return 13\n}",
+            "@ public\nfn leaf_sel() → int {\n    return 13\n}\n\n@ public\nfn leaf_base(int x) → int {\n    return leaf_work(x) + 11\n}",
+            false,
+        ),
+        (
+            "aliases",
+            "src/core/util.fab",
+            "import from \"./leaf\" let core_leaf",
+            "import from \"./leaf\" let renamed_leaf",
+            false,
+        ),
+        (
+            "reexport_edit",
+            "src/core/leaf.fab",
+            "@ public\nfn leaf_sel() → int {",
+            "@ public\nfn leaf_alias_helper() → int {\n    return 99\n}\n\n@ public\nfn leaf_sel() → int {",
+            false,
+        ),
+        (
+            "comment_and_line_shift",
+            "src/core/leaf.fab",
+            "module leaf",
+            "module leaf\n\n# shifted comment line 1\n# shifted comment line 2\n",
+            false,
+        ),
+    ];
+
+    for mode in modes {
+        for &(name, rel_path, old, new, is_lib) in scenarios {
+            let tmp = TempDir::new().expect("tempdir");
+            let (vendor_home, consumer_dir) = build_diamond_fixture(tmp.path());
+
+            let (base_snap, base_gt) =
+                analyze_and_capture_declaration_only(&p, &consumer_dir, &vendor_home, mode, None);
+
+            if !rel_path.is_empty() {
+                let target = if is_lib {
+                    vendor_home.join(rel_path)
+                } else {
+                    consumer_dir.join(rel_path)
+                };
+                replace_in_file(&target, old, new);
+                if name == "aliases" {
+                    replace_in_file(
+                        &target,
+                        "core_leaf.leaf_base(0)",
+                        "renamed_leaf.leaf_base(0)",
+                    );
+                }
+            }
+
+            let (cur_snap, cur_gt) =
+                analyze_and_capture_declaration_only(&p, &consumer_dir, &vendor_home, mode, None);
+            let plan = plan_invalidation(Some(&base_snap), &cur_snap);
+            let report = audit_plan_against_fresh_builds(&plan, &base_gt, &cur_gt);
+
+            eprintln!(
+                "A4[{mode:?}] {name:30} | FE(hit={} miss={} cons={} FP={}) | TR(hit={} miss={} cons={} FP={})",
+                report.frontend.true_hits,
+                report.frontend.true_misses,
+                report.frontend.conservative_misses,
+                report.frontend.false_positives,
+                report.transport.true_hits,
+                report.transport.true_misses,
+                report.transport.conservative_misses,
+                report.transport.false_positives,
+            );
+
+            assert_eq!(
+                report.total_false_positives, 0,
+                "scenario `{name}` ({mode:?}) produced false positives: {:?}",
+                report.false_positive_units
+            );
+
+            // Key semantic assertions verifying planner precision.
+            let leaf_id = mod_id(&p, "src/core/leaf.fab");
+            let main_id = mod_id(&p, "src/main.fab");
+            let core_util_id = mod_id(&p, "src/core/util.fab");
+            if name == "noop" {
+                for (id, uplan) in &plan.units {
+                    if !uplan.frontend_analysis.is_hit() {
+                        eprintln!(
+                            "  noop miss {}: {:?}",
+                            id.canonical_label(),
+                            uplan.frontend_analysis.reasons()
+                        );
+                    }
+                }
+            }
+            match name {
+                "noop" => {
+                    assert_eq!(report.frontend.true_hits, plan.summary.total_units);
+                    assert_eq!(report.frontend.conservative_misses, 0);
+                }
+                "private_leaf_body_edit" | "declaration_reorder" | "comment_and_line_shift" => {
+                    assert!(!plan.units[&leaf_id].frontend_analysis.is_hit());
+                    assert!(
+                        plan.units[&main_id].frontend_analysis.is_hit(),
+                        "expected main frontend Hit on `{name}` ({mode:?})"
+                    );
+                }
+                "external_badge_body_edit" => {
+                    assert!(
+                        plan.units[&core_util_id].frontend_analysis.is_hit(),
+                        "expected core/util frontend Hit on external body edit"
+                    );
+                    assert!(
+                        !plan.units[&core_util_id].transport_serialization.is_hit(),
+                        "expected core/util transport Miss on external body edit"
+                    );
+                }
+                "public_signature_edit" | "reexport_edit" => {
+                    assert!(!plan.units[&leaf_id].frontend_analysis.is_hit());
+                    assert!(!plan.units[&core_util_id].frontend_analysis.is_hit());
+                }
+                "aliases" => {
+                    assert!(!plan.units[&core_util_id].frontend_analysis.is_hit());
+                    assert!(plan.units[&leaf_id].frontend_analysis.is_hit());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn replay_a4_strict_live_interfaces_fail_closed_with_device_source_bodies() {
+    let p = pkg("shared-import-diamond", "0.1.0", "root");
+    let tmp = TempDir::new().expect("tempdir");
+    let (vendor_home, consumer_dir) = build_diamond_fixture(tmp.path());
+
+    let (base_snap, base_gt) = analyze_and_capture(
+        &p,
+        &consumer_dir,
+        &vendor_home,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+    let (cur_snap, cur_gt) = analyze_and_capture(
+        &p,
+        &consumer_dir,
+        &vendor_home,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    );
+
+    let plan = plan_invalidation(Some(&base_snap), &cur_snap);
+    let report = audit_plan_against_fresh_builds(&plan, &base_gt, &cur_gt);
+    assert_eq!(report.total_false_positives, 0);
+    // Real `analyze_package_spec` attaches live `device_source_bodies` to exported public fns and
+    // omits `portable_hir_import_digests` on automatic source selection, so the strict planner
+    // MUST conservatively miss every unit instead of guessing unsafe hits.
+    assert_eq!(report.frontend.true_hits, 0);
+    assert_eq!(
+        report.frontend.conservative_misses,
+        plan.summary.total_units
+    );
+    assert_eq!(report.transport.true_hits, 0);
+    assert_eq!(
+        report.transport.conservative_misses,
+        plan.summary.total_units
+    );
+    assert!(plan.units.values().all(|u| {
+        u.frontend_analysis.reasons().iter().any(|r| {
+            matches!(
+                r,
+                InvalidationReason::LiveProviderRequired { reasons, .. }
+                    if reasons.contains(&LiveProviderRequirement::DeviceSourceBodies)
+            )
+        })
+    }));
+}
+
+#[test]
+fn replay_a4_equal_basenames_zero_false_positives() {
+    let p = pkg("equal-basenames", "0.1.0", "root");
+    let alpha_helper = mod_id(&p, "src/alpha/helper.fab");
+    let beta_helper = mod_id(&p, "src/beta/helper.fab");
+
+    for (name, rel_path, old, new) in [
+        ("equal_basenames_noop", "", "", ""),
+        (
+            "equal_basenames_edit_alpha",
+            "src/alpha/helper.fab",
+            "return 101",
+            "return 109",
+        ),
+        (
+            "equal_basenames_edit_beta",
+            "src/beta/helper.fab",
+            "return 202",
+            "return 209",
+        ),
+    ] {
+        let tmp = TempDir::new().expect("tempdir");
+        let (vendor_home, consumer_dir) = build_equal_basenames_fixture(tmp.path());
+
+        let (base_snap, base_gt) = analyze_and_capture_declaration_only(
+            &p,
+            &consumer_dir,
+            &vendor_home,
+            ProviderCarriageMode::OmitCarried,
+            None,
+        );
+        if !rel_path.is_empty() {
+            replace_in_file(&consumer_dir.join(rel_path), old, new);
+        }
+        let (cur_snap, cur_gt) = analyze_and_capture_declaration_only(
+            &p,
+            &consumer_dir,
+            &vendor_home,
+            ProviderCarriageMode::OmitCarried,
+            None,
+        );
+
+        let plan = plan_invalidation(Some(&base_snap), &cur_snap);
+        let report = audit_plan_against_fresh_builds(&plan, &base_gt, &cur_gt);
+        eprintln!(
+            "A4[EqualBasenames] {name:26} | FE(hit={} miss={} cons={} FP={}) | TR(hit={} miss={} cons={} FP={})",
+            report.frontend.true_hits,
+            report.frontend.true_misses,
+            report.frontend.conservative_misses,
+            report.frontend.false_positives,
+            report.transport.true_hits,
+            report.transport.true_misses,
+            report.transport.conservative_misses,
+            report.transport.false_positives,
+        );
+        assert_eq!(
+            report.total_false_positives, 0,
+            "scenario `{name}` produced false positives"
+        );
+        match name {
+            "equal_basenames_edit_alpha" => {
+                assert!(!plan.units[&alpha_helper].frontend_analysis.is_hit());
+                assert!(plan.units[&beta_helper].frontend_analysis.is_hit());
+            }
+            "equal_basenames_edit_beta" => {
+                assert!(!plan.units[&beta_helper].frontend_analysis.is_hit());
+                assert!(plan.units[&alpha_helper].frontend_analysis.is_hit());
+            }
+            _ => {
+                assert!(plan.units[&alpha_helper].frontend_analysis.is_hit());
+                assert!(plan.units[&beta_helper].frontend_analysis.is_hit());
+            }
+        }
+    }
+}
+
+#[test]
+fn replay_a4_cycle_error_preserves_diagnostic_and_misses_conservatively() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+    let vendor_home = root.join("vendor");
+    fs::create_dir_all(&vendor_home).expect("create vendor home");
+    let pkg_dir = root.join("cycle_pkg");
+
+    write_file(
+        &pkg_dir.join("faber.toml"),
+        "[package]\nname = \"cycle-pkg\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"a.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    );
+    write_file(
+        &pkg_dir.join("src/a.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./b\" let b\n\n@ public\nfn fa() → int {\n    return b.fb()\n}\n",
+    );
+    write_file(
+        &pkg_dir.join("src/b.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./a\" let a\n\n@ public\nfn fb() → int {\n    return a.fa()\n}\n",
+    );
+
+    let seams = test_analysis_seams();
+    let config = Config::default().with_target(Target::HirRust);
+    let spec = discover_package(&pkg_dir).expect("discover cycle pkg");
+    let resolver = LibraryResolver::with_optional_home(Some(vendor_home));
+    let diags = analyze_package_spec(&config, spec, &resolver, false, None, &seams)
+        .err()
+        .expect("cycle package must fail analysis");
+    assert!(
+        diags.iter().any(|d| {
+            d.message.contains("cycle")
+                || d.args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "package_import_cycle")
+        }),
+        "expected cycle diagnostic, got: {:?}",
+        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+
+    let p = pkg("cycle-pkg", "0.1.0", "root");
+    let a = mod_id(&p, "src/a.fab");
+    let b = mod_id(&p, "src/b.fab");
+    let mut snap = snapshot(
+        p,
+        ProviderCarriageMode::OmitCarried,
+        vec![
+            local_unit(
+                a.clone(),
+                "a",
+                "a-sem",
+                vec![local_edge("b", b.clone(), false)],
+            ),
+            local_unit(
+                b.clone(),
+                "b",
+                "b-sem",
+                vec![local_edge("a", a.clone(), false)],
+            ),
+        ],
+    );
+    snap.cycle_errors
+        .push(vec![a.clone(), b.clone(), a.clone()]);
+
+    let plan = plan_invalidation(Some(&snap), &snap);
+    assert!(!plan.cycles.is_empty());
+    assert!(!plan.units[&a].frontend_analysis.is_hit());
+    assert!(!plan.units[&b].frontend_analysis.is_hit());
+    assert!(
+        plan.units[&a]
+            .frontend_analysis
+            .reasons()
+            .iter()
+            .any(|r| { matches!(r, InvalidationReason::CycleDetected { .. }) })
+    );
+}
+
+#[test]
+fn replay_a4_unknown_body_read_and_live_provider_fail_closed_against_fresh_builds() {
+    let p = pkg("shared-import-diamond", "0.1.0", "root");
+    let tmp = TempDir::new().expect("tempdir");
+    let (vendor_home, consumer_dir) = build_diamond_fixture(tmp.path());
+    let leaf_id = mod_id(&p, "src/core/leaf.fab");
+    let main_id = mod_id(&p, "src/main.fab");
+
+    let mut extra_reads = BTreeMap::new();
+    extra_reads.insert(
+        leaf_id.clone(),
+        vec!["live_body_read:macro_or_praefixum".to_owned()],
+    );
+
+    let (base_snap, base_gt) = analyze_and_capture(
+        &p,
+        &consumer_dir,
+        &vendor_home,
+        ProviderCarriageMode::OmitCarried,
+        Some(&extra_reads),
+    );
+    replace_in_file(
+        &consumer_dir.join("src/core/leaf.fab"),
+        "return 13",
+        "return 14",
+    );
+    let (cur_snap, cur_gt) = analyze_and_capture(
+        &p,
+        &consumer_dir,
+        &vendor_home,
+        ProviderCarriageMode::OmitCarried,
+        Some(&extra_reads),
+    );
+
+    let plan = plan_invalidation(Some(&base_snap), &cur_snap);
+    let report = audit_plan_against_fresh_builds(&plan, &base_gt, &cur_gt);
+    assert_eq!(report.total_false_positives, 0);
+    assert!(!plan.units[&leaf_id].frontend_analysis.is_hit());
+    assert!(
+        !plan.units[&main_id].frontend_analysis.is_hit(),
+        "unknown body read on provider must conservatively invalidate downstream consumer"
+    );
+}
