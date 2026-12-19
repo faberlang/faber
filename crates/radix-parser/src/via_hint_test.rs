@@ -73,7 +73,7 @@ fn a_hint_as_a_further_type_argument_is_rejected() {
     for source in [
         "sit _ n ← s ↦ ascii<8, hex>",
         "sit _ n ← s ↦ ascii<_, bin>",
-        "sit _ n ← s ↦ littera<code>",
+        "sit _ n ← s ↦ ascii<1, code>",
         "sit _ n ← s ↦ ascii<8, hex> ⊥ 0",
     ] {
         crate::test_support::assert_parse_error_id_la(

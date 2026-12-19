@@ -161,7 +161,7 @@ class ExactRuntime {
         mut list<int> digits ← []
 
         for from mag let ch {
-            if ch ≽ '0' and ch ≼ '9' {
+            if ch ≽ "0" and ch ≼ "9" {
                 let int d ↤ (ch ↦ string) ⊥ 0
 
                 if digits.length() ≻ 0 or d ≢ 0 {

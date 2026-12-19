@@ -259,7 +259,7 @@ functio mensura_directa(Mensura m) generis → numerus {
     redde alias.gradus()
 }
 functio terminata(Punctum p, varia lista<numerus, magnitudo 8> xs) generis → numerus {
-    sit textus<magnitudo 16> s ← "salve"
+    sit textus<magnitudo 5> s ← "salve"
     sit textus lit ← "salve"
     sit ratio<x: numerus, y: f32> r ← ratio<x: numerus, y: f32> { x = 3, y = 1.5 }
     fac { xs.appende(p.summa(r.x)) } cape err {}
@@ -1566,7 +1566,7 @@ fn value_types_and_reads(
     let record<a: int, b: f32> rec ← record<a: int, b: f32> { a = b.x, b = 1.0 }
     let vf32[4] vec ← vf32[4] {}
     let matrix<f32, [2, 2]> mat ← matrix<f32, [2, 2]> {}
-    let string[16] bounded_s ← "hi"
+    let string[2] bounded_s ← "hi"
     let list<int, size 4> bounded_l ← [1, 2]
     let list<int, size 1> idx ← [0]
     b.x ← rec.a + bounded_s.length() + bounded_l.length() + sp.count_nonzero()

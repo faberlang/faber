@@ -510,6 +510,11 @@ impl TypeChecker<'_> {
         let ty = self.check_expr(expr);
         let ty = self.word_inferred_slot(expr, ty, site);
         let ty = self.strip_inferred_policy_int(expr, ty, site.mutable_hole, site);
+        let ty = if site.mutable_hole {
+            self.widen_mutable_inferred_scalar_literal(expr, ty)
+        } else {
+            ty
+        };
         if self.is_bottom(ty) {
             // This declaration has no other source of type evidence. Unlike
             // a call argument, the initializer alone defines its inferred type.

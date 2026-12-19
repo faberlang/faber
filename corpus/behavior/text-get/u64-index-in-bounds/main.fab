@@ -12,8 +12,8 @@ main {
     let u64 i ← 1
     let u64 oob ← 5
     console.out ⇇ "§\n"(s[i])
-    console.out ⇇ "§\n"(s.get(2 ↦ u64) coalesce '?')
-    console.out ⇇ "§\n"(s.get(oob) coalesce '?')
+    console.out ⇇ "§\n"(s.get(2 ↦ u64) coalesce "?")
+    console.out ⇇ "§\n"(s.get(oob) coalesce "?")
 }
 
 +++ text stdout

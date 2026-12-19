@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit ascii[8] a ← 'ab'
-    sit ascii[8] b ← 'cd'
+    sit ascii[2] a ← 'ab'
+    sit ascii[2] b ← 'cd'
     console.out ⇇ "§\n"(a + b)
 }
 

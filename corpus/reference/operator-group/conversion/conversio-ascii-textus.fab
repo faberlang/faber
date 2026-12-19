@@ -44,10 +44,10 @@ import from "norma:console"
 #   conversio-ascii-textus.expected — the widened textus value.
 
 main {
-    let ascii[8] a ← 'ab'
+    let ascii[8] a ← 'abcdefgh'
     let string s ← a ↦ string
     console.out ⇇ "§\n"(s)
 }
 
 +++ text stdout
-ab
+abcdefgh

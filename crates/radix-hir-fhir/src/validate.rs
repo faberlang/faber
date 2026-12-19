@@ -2201,6 +2201,15 @@ fn validate_shape_obligation_table(
     for access in &table.proven_indexes {
         checks.check_hir(*access)?;
     }
+    for access in &table.proven_slices {
+        checks.check_hir(*access)?;
+    }
+    for access in &table.proven_ats {
+        checks.check_hir(*access)?;
+    }
+    for access in &table.suffix_slices {
+        checks.check_hir(*access)?;
+    }
     Ok(())
 }
 

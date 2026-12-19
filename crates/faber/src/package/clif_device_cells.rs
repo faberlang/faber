@@ -318,17 +318,10 @@ fn record_tensor_struct_value(
     Value::Struct(spec.def, Rc::new(RefCell::new(fields)))
 }
 
-/// Read one `[length][bytes]`-headed text cell as an owned string.
-///
-/// # Safety-free variant of the runtime's own reader: the handle layout is the ABI contract
-/// documented on `TEXT_FROM_BITS` and every emitter text literal.
+/// Read one runtime text cell (inline `[length][bytes]` or `TextView`) as an owned string.
 pub(super) fn read_text_cell(bits: i64) -> String {
-    let bytes = bits as *const u8;
-    // SAFETY: the emitter stored a length word then the payload, both readable for the run.
-    let len = unsafe { std::ptr::read_unaligned::<u64>(bytes as *const u64) } as usize;
-    // SAFETY: `len` payload bytes follow the header.
-    let slice = unsafe { std::slice::from_raw_parts(bytes.add(8), len) };
-    String::from_utf8_lossy(slice).into_owned()
+    // SAFETY: `bits` encodes a live text handle from the emitter or runtime.
+    unsafe { faber_rt_clif::text_string(bits as *const u8) }
 }
 
 /// Decode integer and raw-bits payloads without conflating unsigned patterns with signed integers.

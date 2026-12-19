@@ -188,6 +188,19 @@ impl TypeChecker<'_> {
         {
             return false;
         }
+        let expr = Self::peel_store_wrappers(expr);
+        if let Some(ty) = self.value_type(expr).or(expr.ty) {
+            let resolved = self.resolve_inferred_type(ty);
+            let (_, bare) = self.types.peel_access_marker(resolved);
+            if let Type::BoundedString { capacity } | Type::BoundedAscii { capacity } =
+                self.types.get(bare)
+            {
+                let cap = self.resolve_index(*capacity);
+                if matches!(self.types.get_index(cap), IndexExpr::Literal(1)) {
+                    return true;
+                }
+            }
+        }
         match &expr.kind {
             HirExpressionKind::Literal(lit) => self.literal_is_single_scalar_text(lit),
             HirExpressionKind::Path(def_id) => self
@@ -198,6 +211,14 @@ impl TypeChecker<'_> {
                     radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*name))
                         == Some(radix_intrinsics::IntrinsicId::Slice)
                 }) && Self::is_unit_sectio_span(&args[0].expr, &args[1].expr)
+            }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                body.statements.is_empty()
+                    && body
+                        .expr
+                        .as_deref()
+                        .is_some_and(|inner| self.is_provably_single_scalar_text(inner))
+                    && self.is_provably_single_scalar_text(default)
             }
             _ => false,
         }
@@ -262,30 +283,32 @@ impl TypeChecker<'_> {
         matches!(&rhs.kind, HirExpressionKind::Path(right) if *right == left)
     }
 
-    /// Recognize unbounded `textus`, unbounded ASCII, or literal-capacity-one bounded ASCII.
+    /// Recognize unbounded `textus`, `string[1]`, unbounded ASCII, or `ascii[1]`.
     ///
     /// The ID must belong to this arena. This is a consumer-specific classification for source
-    /// and scalar-order checks, not all text carriers: bounded `textus`, wider bounded ASCII,
-    /// and `littera` return false. It does not prove an expression has one scalar.
+    /// and scalar-order checks, not all text carriers: wider bounded `textus`/`ascii` return
+    /// false. It does not prove an expression has one scalar.
     pub fn is_text_family(&self, ty: TypeId) -> bool {
-        self.is_text(ty) || self.is_ascii(ty) || self.is_bounded_ascii_one(ty)
+        self.is_text(ty)
+            || self.is_string_one(ty)
+            || self.is_ascii(ty)
+            || self.is_bounded_ascii_one(ty)
     }
 
-    /// Recognize candidates for scalar ordering: one-capacity ASCII, bare ASCII, or `littera`.
+    /// Recognize candidates for scalar ordering: one-capacity ASCII, bare ASCII, or `string[1]`.
     ///
     /// `ty` must belong to this arena. Bare ASCII alone is not single-scalar evidence; the
     /// expression-sensitive `char_order_operand_ok` check still applies. This classification
     /// is separate from the whole-text ordering path in `ops.rs`.
     pub fn is_char_order_type(&self, ty: TypeId) -> bool {
-        self.is_bounded_ascii_one(ty) || self.is_ascii(ty) || self.is_littera(ty)
+        self.is_bounded_ascii_one(ty) || self.is_ascii(ty) || self.is_string_one(ty)
     }
 
     /// Check comparison operands with peer-directed literal typing, returning both type IDs.
     ///
-    /// Checks the left operand first, then adapts a right literal to a bits or `littera` peer
+    /// Checks the left operand first, then adapts a right literal to a bits peer
     /// before ordinary checking. A right-hand peer can trigger a corresponding left-literal
-    /// recheck. A one-character ASCII literal beside `littera` is checked as that scalar so
-    /// later consumers see matching operand types and literal representation.
+    /// recheck.
     ///
     /// With `decimal_constants`, constant expressions beside a decimal peer may join its
     /// decimal family; ordering enables this, while equality passes false. Operands, IDs, and
@@ -301,8 +324,6 @@ impl TypeChecker<'_> {
         let lhs_ty = self.check_comparison_operand(lhs);
         let rhs_ty = if let Some(ty) = self.bits_peer_literal(rhs, lhs_ty) {
             ty
-        } else if self.is_littera(lhs_ty) && is_ascii_literal(rhs) {
-            self.check_expr_with_expected(rhs, Some(lhs_ty))
         } else if let Some(ty) = decimal_constants
             .then(|| self.check_constant_beside_decimal(rhs, lhs_ty))
             .flatten()
@@ -316,6 +337,8 @@ impl TypeChecker<'_> {
         } else if let Some(ty) = self.check_literal_beside_numeric_param(rhs, lhs_ty) {
             ty
         } else if let Some(ty) = self.check_float_literal_beside_plain_float(rhs, lhs_ty) {
+            ty
+        } else if let Some(ty) = self.check_literal_beside_text_peer(rhs, lhs_ty) {
             ty
         } else {
             self.check_comparison_operand(rhs)
@@ -337,15 +360,38 @@ impl TypeChecker<'_> {
         let lhs_ty = self
             .check_float_literal_beside_plain_float(lhs, rhs_ty)
             .unwrap_or(lhs_ty);
-        if self.is_littera(rhs_ty) && is_ascii_literal(lhs) && self.is_bounded_ascii_one(lhs_ty) {
-            let lhs_ty = self.check_expr_with_expected(lhs, Some(rhs_ty));
-            return (lhs_ty, rhs_ty);
-        }
+        let lhs_ty = self
+            .check_literal_beside_text_peer(lhs, rhs_ty)
+            .unwrap_or(lhs_ty);
         (lhs_ty, rhs_ty)
     }
 
+    /// Adapt a string or ASCII literal to an unbounded `string` or `ascii` comparison peer so
+    /// 1-scalar literals (`"*"`, `'x'`) compare cleanly under exact equality (`≡`/`≢`) against
+    /// unbounded variables of the same family.
+    fn check_literal_beside_text_peer(
+        &mut self,
+        expr: &mut HirExpression,
+        peer_ty: TypeId,
+    ) -> Option<TypeId> {
+        let resolved = self.resolve_inferred_type(peer_ty);
+        let (_, payload) = self.types.peel_access_marker(resolved);
+        let payload = self.resolve_inferred_type(payload);
+        match (&expr.kind, self.types.get(payload)) {
+            (
+                HirExpressionKind::Literal(HirLiteral::String(_)),
+                Type::Primitive(Primitive::String),
+            )
+            | (
+                HirExpressionKind::Literal(HirLiteral::Ascii(_)),
+                Type::Primitive(Primitive::Ascii),
+            ) => Some(self.check_expr_with_expected(expr, Some(payload))),
+            _ => None,
+        }
+    }
+
     /// `BoundedAscii` with a literal capacity of exactly one.
-    fn is_bounded_ascii_one(&self, ty: TypeId) -> bool {
+    pub fn is_bounded_ascii_one(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::BoundedAscii { capacity } => {
                 matches!(self.types.get_index(*capacity), IndexExpr::Literal(1))
@@ -356,10 +402,10 @@ impl TypeChecker<'_> {
 
     /// Admit one operand to the scalar-order path, not to general text ordering.
     ///
-    /// One-capacity bounded ASCII and `littera` pass by type. Bare ASCII passes for nonliterals;
+    /// One-capacity bounded ASCII and `string[1]` pass by type. Bare ASCII passes for nonliterals;
     /// a literal of that type needs single-scalar evidence. False leaves caller policy in charge.
     fn char_order_operand_ok(&mut self, expr: &HirExpression, ty: TypeId) -> bool {
-        if self.is_bounded_ascii_one(ty) || self.is_littera(ty) {
+        if self.is_bounded_ascii_one(ty) || self.is_string_one(ty) {
             return true;
         }
         if self.is_ascii(ty) {
@@ -391,8 +437,11 @@ impl TypeChecker<'_> {
         rhs_ty: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
+        let lhs_is_string = self.is_string_one(lhs_ty);
+        let rhs_is_string = self.is_string_one(rhs_ty);
         if self.is_char_order_type(lhs_ty)
             && self.is_char_order_type(rhs_ty)
+            && lhs_is_string == rhs_is_string
             && self.char_order_operand_ok(lhs, lhs_ty)
             && self.char_order_operand_ok(rhs, rhs_ty)
         {
@@ -408,7 +457,9 @@ impl TypeChecker<'_> {
         // An unresolved scalar-evidenced operand is provisionally treated as textus. Do not
         // admit an inferred value against ASCII while it is still unknown; it will be unified
         // with textus below, so its family must match the textus side here as well.
-        if (self.is_text(lhs_ty) || lhs_is_infer) != (self.is_text(rhs_ty) || rhs_is_infer) {
+        if (self.is_text(lhs_ty) || self.is_string_one(lhs_ty) || lhs_is_infer)
+            != (self.is_text(rhs_ty) || self.is_string_one(rhs_ty) || rhs_is_infer)
+        {
             return false;
         }
         if !self.is_provably_single_scalar_text(lhs) || !self.is_provably_single_scalar_text(rhs) {
@@ -440,9 +491,4 @@ impl TypeChecker<'_> {
         }
         true
     }
-}
-
-/// An `ascii` literal expression (`'…'`).
-fn is_ascii_literal(expr: &HirExpression) -> bool {
-    matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Ascii(_)))
 }

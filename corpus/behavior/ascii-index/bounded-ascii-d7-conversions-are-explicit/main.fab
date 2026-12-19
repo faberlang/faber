@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit ascii[8] bounded ← 'abc'
+    sit ascii[8] bounded ← 'abcdefgh'
     sit ascii unbounded ← bounded ↦ ascii
     sit textus text ← bounded ↦ textus
     sit ascii[8] roundtrip ← unbounded ↦ ascii[8]

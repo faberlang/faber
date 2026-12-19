@@ -2,7 +2,7 @@
 
 use super::TypeChecker;
 use crate::locale::LocalePack;
-use crate::{Primitive, Resolver, Type, TypeTable};
+use crate::{IndexExpr, Resolver, Type, TypeTable};
 use radix_intrinsics::{
     IntrinsicReceiver, IntrinsicReturnKind, lookup_method_for_type, receivers_for_type,
 };
@@ -20,8 +20,8 @@ fn text_cursor_type_is_cursor_of_character() {
     let text_ty = checker.types.get(text).clone();
     assert_eq!(receivers_for_type(&text_ty), &[IntrinsicReceiver::String]);
     let entry = lookup_method_for_type(&text_ty, "cursor", 0).expect("textus.cursor");
-    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorChar);
-    let element = checker.text_element_type();
+    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorStringOne);
+    let element = checker.string_one_type();
     let cursor_ty = checker.types.cursor(element);
     let Type::Cursor(inner) = checker.types.get(cursor_ty).clone() else {
         panic!(
@@ -30,8 +30,12 @@ fn text_cursor_type_is_cursor_of_character() {
         );
     };
     assert!(
-        matches!(checker.types.get(inner), Type::Primitive(Primitive::Char)),
-        "textus.cursor() element is littera (D10.1), got {:?}",
+        matches!(
+            checker.types.get(inner),
+            Type::BoundedString { capacity }
+                if matches!(checker.types.get_index(*capacity), IndexExpr::Literal(1))
+        ),
+        "textus.cursor() element is textus[1], got {:?}",
         checker.types.get(inner)
     );
 }
@@ -43,7 +47,7 @@ fn en_pack() -> LocalePack {
 
 #[test]
 fn en_string_cursor_accepts_as_iterator_character() {
-    let source = r"fn walk(string s) → generator<char> {
+    let source = r"fn walk(string s) → generator<string[1]> {
     return s.iterator()
 }";
     let mut config = crate::PassConfig::for_target(Target::HirRust);
@@ -54,7 +58,7 @@ fn en_string_cursor_accepts_as_iterator_character() {
 
 #[test]
 fn en_string_retired_cursor_is_refused() {
-    let source = r"fn walk(string s) → generator<char> {
+    let source = r"fn walk(string s) → generator<string[1]> {
     return s.cursor()
 }";
     let mut config = crate::PassConfig::for_target(Target::HirRust);

@@ -13,6 +13,6 @@ importa ex "norma:console"
 
 incipit {
     sit textus s ← "hé"
-    sit littera picked ← s.accipe(9) vel '?'
+    sit textus[1] picked ← s.accipe(9) vel "?"
     console.out ⇇ "§\n"(picked)
 }

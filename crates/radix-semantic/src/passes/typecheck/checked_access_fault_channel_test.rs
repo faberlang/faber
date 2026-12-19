@@ -19,7 +19,7 @@ fn enclosing_family_channel_accepts_the_checked_read() {
     );
     // Bare `ascii` is text, so its checked read rides the same family channel.
     let _ = crate::test_support::analyze_ok_la(
-        "functio k(ascii s) → littera ⇥ IndexFault {\n    redde s.apud(0)\n}\n",
+        "functio k(ascii s) → ascii[1] ⇥ IndexFault {\n    redde s.apud(0)\n}\n",
     );
 }
 

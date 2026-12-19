@@ -753,7 +753,6 @@ impl<'a> DeviceSafeClassifier<'a> {
             Type::Primitive(
                 Primitive::String
                 | Primitive::Ascii
-                | Primitive::Char
                 | Primitive::Bytes
                 | Primitive::Regex
                 | Primitive::Match

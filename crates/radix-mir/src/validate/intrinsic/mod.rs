@@ -351,12 +351,18 @@ impl Validator<'_, '_> {
         self.require_arg_count(call.args.len(), 1, span, "character classification");
         if let [receiver] = call.args.as_slice()
             && let Some(receiver_ty) = self.validate_operand(scope, receiver, span)
+            && !matches!(
+                self.type_kind(receiver_ty),
+                Type::BoundedString { capacity } | Type::BoundedAscii { capacity }
+                    if matches!(
+                        self.context.types.get_index(*capacity),
+                        radix_types::IndexExpr::Literal(1)
+                    )
+            )
         {
-            self.require_exact(
-                receiver_ty,
-                self.primitive(Primitive::Char),
+            self.error(
                 span,
-                "character classification receiver is not littera",
+                "character classification receiver is not string[1] or ascii[1]",
             );
         }
         self.require_exact(

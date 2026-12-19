@@ -9,8 +9,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit ascii[8] a ← 'abc'
-    console.out ⇇ "§\n"(a.sectio(0, 2))
+    sit ascii[8] a ← 'abcdefgh'
+    sit ascii[2] sl ← a.sectio(0, 2)
+    console.out ⇇ "§\n"(sl)
 }
 
 +++ text stdout

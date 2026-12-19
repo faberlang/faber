@@ -38,7 +38,10 @@ use radix_types::{RegionRelationship, ReturnedBorrowProvenance};
 use std::collections::VecDeque;
 
 pub(super) fn tracked_ref_view(types: &TypeTable, ty: radix_types::TypeId) -> bool {
-    types.is_ref_view(ty) && (types.is_bounded_buffer(ty) || unbounded_byte_ref(types, ty))
+    types.is_ref_view(ty)
+        && (types.is_bounded_buffer(ty)
+            || types.is_bounded_text(ty)
+            || unbounded_byte_ref(types, ty))
 }
 
 pub(super) fn unbounded_byte_ref(types: &TypeTable, ty: radix_types::TypeId) -> bool {

@@ -422,7 +422,7 @@ fn sexp_closed_semantic_leaves() {
         }};
     }
     use radix_types::*;
-    check!(encode_primitive, decode_primitive, Primitive, [Ascii => "ascii", String => "string", Int => "int", Float => "float", Bool => "bool", None => "none", Void => "void", Never => "never", Unknown => "unknown", Bytes => "bytes", Regex => "regex", Match => "match", Json => "json", Value => "value", Instant => "instant", Char => "char", Signed => "signed", Unsigned => "unsigned", Decimal => "decimal"]);
+    check!(encode_primitive, decode_primitive, Primitive, [Ascii => "ascii", String => "string", Int => "int", Float => "float", Bool => "bool", None => "none", Void => "void", Never => "never", Unknown => "unknown", Bytes => "bytes", Regex => "regex", Match => "match", Json => "json", Value => "value", Instant => "instant", Signed => "signed", Unsigned => "unsigned", Decimal => "decimal"]);
     check!(encode_int_policy, decode_int_policy, IntPolicy, [Trapping => "trapping", Wrapping => "wrapping", Saturating => "saturating"]);
     check!(encode_float_policy, decode_float_policy, FloatPolicy, [Trapping => "trapping", Saturating => "saturating"]);
     check!(encode_instans_precision, decode_instans_precision, InstansPrecision, [Millis => "millis", Micros => "micros", Nanos => "nanos"]);
@@ -1299,7 +1299,7 @@ fn sexp_type_table_envelope_canonical_form() {
         " (primitive string) (primitive int) (primitive float) (primitive bool)",
         " (primitive none) (primitive void) (primitive never) (primitive unknown)",
         " (primitive bytes) (primitive regex) (primitive match) (primitive json)",
-        " (primitive value) (primitive ascii) (primitive char) (primitive instant)",
+        " (primitive value) (primitive ascii) (primitive instant)",
         " (primitive signed) (primitive unsigned) (primitive decimal)",
         " (bits b8) (bits (bits-width 1024))))"
     );

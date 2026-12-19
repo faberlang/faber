@@ -49,7 +49,7 @@ unsafe extern "C" fn unexpected_wide_call() {
     std::process::abort();
 }
 
-fn runtime_stubs() -> [(&'static str, *const u8); 21] {
+fn runtime_stubs() -> [(&'static str, *const u8); 23] {
     [
         (
             abi::SET_DISPLAY_TOKENS.name,
@@ -58,6 +58,7 @@ fn runtime_stubs() -> [(&'static str, *const u8); 21] {
         (abi::CALL_ENTER.name, call_boundary_stub as *const u8),
         (abi::CALL_LEAVE.name, call_boundary_stub as *const u8),
         (abi::TRAP.name, trap_stub as *const u8),
+        (abi::TRAP_TEXT.name, trap_stub as *const u8),
         (abi::TRAP_STORE_WIDE.name, trap_store_wide_stub as *const u8),
         (
             abi::WIDE_LIMBS_FROM_I64.name,
@@ -90,6 +91,10 @@ fn runtime_stubs() -> [(&'static str, *const u8); 21] {
             unexpected_wide_call as *const u8,
         ),
         (abi::TRAP_CONVERSION.name, unexpected_wide_call as *const u8),
+        (
+            abi::TRAP_CONVERSION_TEXT.name,
+            unexpected_wide_call as *const u8,
+        ),
         (
             abi::TRAP_CONVERSION_FAULT.name,
             unexpected_wide_call as *const u8,

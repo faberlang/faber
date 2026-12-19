@@ -7112,12 +7112,12 @@ fn char_classification_unicode_corpus_compiles_for_clif() {
 }
 
 #[test]
-fn char_classification_ascii_literal_receiver_is_rejected() {
-    let source = "main { print '7'.letter() }";
+fn char_classification_multi_scalar_literal_receiver_is_rejected() {
+    let source = "main { print '77'.letter() }";
     let session = Session::new(Config::default().with_target(Target::MirClif));
     let Err(errors) = crate::driver::analyze_source(&session, "char-literal.fab", source, AnalyzeRequest::default())
     else {
-        panic!("ASCII receiver must be rejected");
+        panic!("multi-scalar ASCII receiver must be rejected");
     };
     assert!(
         errors

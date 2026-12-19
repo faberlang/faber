@@ -145,15 +145,15 @@ const ROWS: &[Row] = &[
     },
     Row {
         name: "code read",
-        frame: "functio f(littera c) → u32 {{ redde c {} }}",
+        frame: "functio f(ascii[1] c) → u32 {{ redde c {} }}",
         legacy: "↦ numerus<u32, code>",
         via: "↦ u32 via code",
     },
     Row {
         name: "code build",
-        frame: "functio f(numerus n) → littera {{ redde n {} ⊥ '?' }}",
-        legacy: "↦ littera<code>",
-        via: "↦ littera via code",
+        frame: "functio f(numerus n) → ascii[1] {{ redde n {} ⊥ '?' }}",
+        legacy: "↦ ascii<1, code>",
+        via: "↦ ascii[1] via code",
     },
     Row {
         name: "ascii hex",
@@ -207,12 +207,15 @@ fn the_retired_type_argument_is_rejected_under_the_english_surface() {
     for source in [
         "fn f(string s) → i32 { return s ↦ int<i32, hex> ⊥ 0 }",
         "fn f(u32 n) → f32 { return n ↦ float<f32, Bits> }",
-        "fn f(char c) → u32 { return c ↦ int<u32, code> }",
+        "fn f(ascii[1] c) → u32 { return c ↦ int<u32, code> }",
     ] {
         assert_id(&diagnostics_with(english_config(), source), DiagnosticId::NumericWrapperRetired);
     }
     assert_id(
-        &diagnostics_with(english_config(), "fn f(char c) → char { return c ↦ char<code> ⊥ '?' }"),
+        &diagnostics_with(
+            english_config(),
+            "fn f(ascii[1] c) → ascii[1] { return c ↦ ascii<1, code> ⊥ '?' }",
+        ),
         DiagnosticId::ConversionHintTypeArgument,
     );
 }
@@ -222,7 +225,7 @@ fn the_conversion_node_carries_the_via_hint() {
     let via = entry_conversions(
         r#"incipit {
     sit _ a ← "ff" ↦ i32 via hex
-    sit littera big ← 'A'
+    sit ascii[1] big ← 'A'
     sit _ b ← big ↦ u32 via code
 }"#,
     );

@@ -47,6 +47,7 @@ unsafe extern "C" fn capture_tokens(
 }
 
 unsafe extern "C" fn noop_trap(_arena: *const std::ffi::c_void, _ptr: *const u8, _len: i64) {}
+unsafe extern "C" fn noop_trap_text(_arena: *const std::ffi::c_void, _handle: *const u8) {}
 
 unsafe extern "C" fn noop_call_hook(_arena: *const std::ffi::c_void) {}
 
@@ -184,6 +185,7 @@ fn multi_entry_jit_bundle_compiles_shared_helper_once_and_runs_each_entry() {
             capture_tokens as *const u8,
         ),
         (crate::abi::TRAP.name, noop_trap as *const u8),
+        (crate::abi::TRAP_TEXT.name, noop_trap_text as *const u8),
         (crate::abi::CALL_ENTER.name, noop_call_hook as *const u8),
         (crate::abi::CALL_LEAVE.name, noop_call_hook as *const u8),
     ];
@@ -647,6 +649,7 @@ fn multi_entry_jit_bundle_shared_helper_alternates_tuple_and_bool_tokens() {
         (crate::abi::SERMO_OPEN.name, arena_open_console as *const u8),
         (crate::abi::SERMO_SEND.name, arena_send_text as *const u8),
         (crate::abi::TRAP.name, noop_trap as *const u8),
+        (crate::abi::TRAP_TEXT.name, noop_trap_text as *const u8),
         (crate::abi::CALL_ENTER.name, noop_call_hook as *const u8),
         (crate::abi::CALL_LEAVE.name, noop_call_hook as *const u8),
     ];
@@ -723,6 +726,7 @@ fn designated_step_entries_count_fresh_calls() {
             capture_tokens as *const u8,
         ),
         (crate::abi::TRAP.name, noop_trap as *const u8),
+        (crate::abi::TRAP_TEXT.name, noop_trap_text as *const u8),
         (crate::abi::CALL_ENTER.name, noop_call_hook as *const u8),
         (crate::abi::CALL_LEAVE.name, noop_call_hook as *const u8),
         (

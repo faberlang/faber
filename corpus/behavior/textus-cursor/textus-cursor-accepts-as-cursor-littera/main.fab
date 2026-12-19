@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio walk(textus s) → fiunt<littera> {
+functio walk(textus s) → fiunt<textus[1]> {
     redde s.cursor()
 }

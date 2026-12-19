@@ -277,6 +277,25 @@ impl TypeChecker<'_> {
             .map_or(radix_lexer::Span::default(), |init| init.span)
     }
 
+    /// Widen an inferred mutable local initialized from a bare 1-scalar text/ASCII
+    /// literal (`mut _ x ← "a"` / `mut _ x ← 'a'`) so subsequent reassignments
+    /// (`x ← "hello"`) use the unbounded family rather than `string[1]`/`ascii[1]`.
+    pub(super) fn widen_mutable_inferred_scalar_literal(
+        &mut self,
+        init: &HirExpression,
+        ty: TypeId,
+    ) -> TypeId {
+        match &init.kind {
+            HirExpressionKind::Literal(HirLiteral::String(_)) if self.is_string_one(ty) => {
+                self.text_type()
+            }
+            HirExpressionKind::Literal(HirLiteral::Ascii(_)) if self.is_bounded_ascii_one(ty) => {
+                self.ascii_type()
+            }
+            _ => ty,
+        }
+    }
+
     /// Whether `expr` is a scalar bracket read from one of the text carriers.
     /// The base and result types are checked after expression typing has filled
     /// their HIR annotations; a range index is not a scalar read.
@@ -300,7 +319,7 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::String | Primitive::Ascii)
                 | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
-        ) && matches!(self.types.get(result_ty), Type::Primitive(Primitive::Char))
+        ) && (self.is_string_one(result_ty) || self.is_bounded_ascii_one(result_ty))
     }
 
     /// Establish a local declaration's type and install its binding.
@@ -566,6 +585,11 @@ impl TypeChecker<'_> {
                 let site = StoreSite::new(HirStoreKind::Declaration).named(local.name);
                 let inferred = self.word_inferred_slot(init, inferred, site);
                 let inferred = self.strip_inferred_policy_int(init, inferred, local.mutable, site);
+                let inferred = if local.mutable {
+                    self.widen_mutable_inferred_scalar_literal(init, inferred)
+                } else {
+                    inferred
+                };
                 self.store_state
                     .inferred_slot_sources
                     .insert(local.def_id, init.span);
@@ -612,7 +636,8 @@ impl TypeChecker<'_> {
                     .contains(&local.def_id)
                 && matches!(init.kind, HirExpressionKind::Path(_))
                 && self.types.is_ref_view(source_ty)
-                && self.types.is_bounded_buffer(source_ty)
+                && (self.types.is_bounded_buffer(source_ty)
+                    || self.types.is_bounded_text(source_ty))
             {
                 inferred = source_ty;
                 local.ty = Some(source_ty);

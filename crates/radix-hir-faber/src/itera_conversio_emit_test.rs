@@ -53,8 +53,8 @@ fn itera_conversion_heads_reemit_and_reparse() {
             "sit j ↦ fractus",
         ),
         (
-            "incipit { itera ante 2 varia j ↦ littera via code ⊥ '?' { nota j } }",
-            "varia j ↦ littera via code ⊥ '?'",
+            "incipit { itera ante 2 varia j ↦ ascii[1] via code ⊥ '?' { nota j } }",
+            "varia j ↦ ascii[1] via code ⊥ '?'",
         ),
         (
             "incipit { itera ex [1, 2] cum [3, 4] sit a ↦ numerus cum b ↦ numerus ⊥ a { nota a, b } }",

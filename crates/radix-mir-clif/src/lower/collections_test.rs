@@ -280,3 +280,212 @@ fn list_join_names_the_linear_runtime_join() {
         "the object does not call the pair text join"
     );
 }
+
+#[test]
+fn slice_from_text_slice_bytes_and_text_byte_len_emit_expected_abi_imports_and_jit_calls() {
+    use std::cell::Cell;
+
+    thread_local! {
+        static BYTE_LEN_CALLS: Cell<usize> = const { Cell::new(0) };
+        static SLICE_BYTES_ARGS: Cell<(i64, i64)> = const { Cell::new((-1, -1)) };
+        static SLICE_FROM_START: Cell<i64> = const { Cell::new(-1) };
+    }
+
+    unsafe fn decode_handle<'a>(handle: *const u8) -> &'a [u8] {
+        // SAFETY: CLIF literal text handles store `{ len: i64, bytes: [u8; len] }` inline.
+        let len = unsafe { *(handle.cast::<i64>()) } as usize;
+        unsafe { std::slice::from_raw_parts(handle.add(8), len) }
+    }
+
+    extern "C" fn stub_boundary(_: *const u8) {}
+    extern "C" fn stub_trap(_: *const u8, _: *const u8, _: i64) -> ! {
+        std::process::abort()
+    }
+    extern "C" fn stub_tokens(
+        _: *const u8,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+    ) {
+    }
+    extern "C" fn stub_byte_len(_: *const u8, handle: *const u8) -> i64 {
+        BYTE_LEN_CALLS.with(|c| c.set(c.get() + 1));
+        // SAFETY: `handle` points to a CLIF literal text handle.
+        let bytes = unsafe { decode_handle(handle) };
+        assert_eq!(bytes, b"abcdef");
+        bytes.len() as i64
+    }
+    extern "C" fn stub_slice_bytes(
+        _: *const u8,
+        handle: *const u8,
+        start: i64,
+        end: i64,
+    ) -> *const u8 {
+        SLICE_BYTES_ARGS.with(|c| c.set((start, end)));
+        // SAFETY: `handle` points to a CLIF literal text handle.
+        assert_eq!(unsafe { decode_handle(handle) }, b"abcdef");
+        handle
+    }
+    extern "C" fn stub_slice_from(_: *const u8, handle: *const u8, start: i64) -> *const u8 {
+        SLICE_FROM_START.with(|c| c.set(start));
+        // SAFETY: `handle` points to a CLIF literal text handle.
+        assert_eq!(unsafe { decode_handle(handle) }, b"hello world");
+        handle
+    }
+
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let ascii_sym = interner.intern("abcdef");
+    let text_sym = interner.intern("hello world");
+
+    let stmt = |kind| MirStatement {
+        kind,
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: Some(interner.intern("entry")),
+            params: Vec::new(),
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: int_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: text_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: text_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TextByteLen),
+                            args: vec![MirOperand::Constant(MirConstant::Ascii(ascii_sym))],
+                            return_ty: int_ty,
+                        },
+                    }),
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TextSliceBytes),
+                            args: vec![
+                                MirOperand::Constant(MirConstant::Ascii(ascii_sym)),
+                                MirOperand::Constant(MirConstant::Int(1)),
+                                MirOperand::Constant(MirConstant::Int(4)),
+                            ],
+                            return_ty: text_ty,
+                        },
+                    }),
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(2))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::SliceFrom),
+                            args: vec![
+                                MirOperand::Constant(MirConstant::String(text_sym)),
+                                MirOperand::Constant(MirConstant::Int(6)),
+                            ],
+                            return_ty: text_ty,
+                        },
+                    }),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: int_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    assert_eq!(
+        crate::capability::classify_with_types(&program, &types),
+        radix_types::vocabulary::Lowerability::Capable
+    );
+
+    let object = crate::emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("slice/byte-len ops emit object");
+    for symbol in [
+        abi::TEXT_BYTE_LEN.name,
+        abi::TEXT_SLICE_BYTES.name,
+        abi::TEXT_SLICE_FROM.name,
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "missing ABI symbol {symbol}"
+        );
+    }
+
+    BYTE_LEN_CALLS.with(|c| c.set(0));
+    SLICE_BYTES_ARGS.with(|c| c.set((-1, -1)));
+    SLICE_FROM_START.with(|c| c.set(-1));
+    let structs = StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let runtime = [
+        (abi::SET_DISPLAY_TOKENS.name, stub_tokens as *const u8),
+        (abi::CALL_ENTER.name, stub_boundary as *const u8),
+        (abi::CALL_LEAVE.name, stub_boundary as *const u8),
+        (abi::TEXT_BYTE_LEN.name, stub_byte_len as *const u8),
+        (abi::TEXT_SLICE_BYTES.name, stub_slice_bytes as *const u8),
+        (abi::TEXT_SLICE_FROM.name, stub_slice_from as *const u8),
+        (abi::TRAP.name, stub_trap as *const u8),
+    ];
+    let jit = crate::lower::lower_program_jit(&input, &runtime).expect("JIT lowers");
+    // SAFETY: literal text handles live in the JIT module for the duration of this call.
+    let byte_len = unsafe { (jit.incipit())(std::ptr::null()) };
+    assert_eq!(byte_len, 6);
+    assert_eq!(BYTE_LEN_CALLS.with(Cell::get), 1);
+    assert_eq!(SLICE_BYTES_ARGS.with(Cell::get), (1, 4));
+    assert_eq!(SLICE_FROM_START.with(Cell::get), 6);
+}

@@ -1651,34 +1651,38 @@ fn conversio_ascii_format_policy_radix_selects_first_recognized_word() {
 
 #[test]
 fn conversio_code_point_pair_and_failure_channel() {
-    test_support::assert_accepts_la("functio f(littera c) → u32 { redde c ↦ u32 via code }");
+    test_support::assert_accepts_la("functio f(textus[1] c) → u32 { redde c ↦ u32 via code }");
+    test_support::assert_accepts_la("functio f(ascii[1] c) → u32 { redde c ↦ u32 via code }");
     test_support::assert_rejects_with_id_la(
-        "functio f(littera c) → i64 { redde c ↦ i64 via code }",
+        "functio f(textus[1] c) → i64 { redde c ↦ i64 via code }",
         radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(numerus n) → littera ⇥ numerus { redde n ↦ littera via code }",
+        "functio f(numerus n) → textus[1] ⇥ numerus { redde n ↦ textus[1] via code }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
     test_support::assert_accepts_la(
-        "functio f(numerus n) → littera { redde n ↦ littera via code ⊥ '?' }",
+        "functio f(numerus n) → textus[1] { redde n ↦ textus[1] via code ⊥ \"?\" }",
+    );
+    test_support::assert_accepts_la(
+        "functio f(numerus n) → ascii[1] { redde n ↦ ascii[1] via code ⊥ '?' }",
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(textus s) → littera { redde s ↦ littera via code ⊥ '?' }",
+        "functio f(textus s) → textus[1] { redde s ↦ textus[1] via code ⊥ \"?\" }",
         radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
     test_support::assert_accepts_la(
-        "functio f(numerus n) → littera ⇥ textus { redde n ↦ littera via code }",
+        "functio f(numerus n) → textus[1] ⇥ textus { redde n ↦ textus[1] via code }",
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(numerus n) ⇥ numerus { varia littera c ← '?'\n c ↤ n via code }",
+        "functio f(numerus n) ⇥ numerus { varia textus[1] c ← \"?\"\n c ↤ n via code }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
     test_support::assert_accepts_la(
-        "functio f(numerus n) { varia littera c ← '?'\n c ↤ n via code ⊥ '?' }",
+        "functio f(numerus n) { varia textus[1] c ← \"?\"\n c ↤ n via code ⊥ \"?\" }",
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(littera c) { varia i64 n ← 0\n n ↤ c via code }",
+        "functio f(textus[1] c) { varia i64 n ← 0\n n ↤ c via code }",
         radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
 }

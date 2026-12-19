@@ -2304,7 +2304,7 @@ fn text_chars_reuses_immutable_snapshot_for_the_same_handle() {
     let cells = unsafe { list_ref(first) }.items.as_slice();
     assert_eq!(
         cells.iter().map(|&(tag, _)| tag).collect::<Vec<_>>(),
-        [TAG_CHAR; 3]
+        [TAG_TEXT; 3]
     );
     for ((_, bits), expected) in cells.iter().zip(["A", "é", "漢"]) {
         assert_eq!(
@@ -2324,7 +2324,7 @@ fn text_chars_reuses_immutable_snapshot_for_the_same_handle() {
     let equal_cells = unsafe { list_ref(equal_list) }.items.as_slice();
     assert_eq!(
         equal_cells.iter().map(|&(tag, _)| tag).collect::<Vec<_>>(),
-        [TAG_CHAR; 3]
+        [TAG_TEXT; 3]
     );
     for ((_, bits), expected) in equal_cells.iter().zip(["A", "é", "漢"]) {
         assert_eq!(

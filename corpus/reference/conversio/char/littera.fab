@@ -48,16 +48,16 @@ main {
     console.out ⇇ "§\n"(s)
     let ascii a ← 42 ↦ ascii
     console.out ⇇ "§\n"(a)
-    let char seven ← 7 ↦ char ⊥ '?'
+    let ascii[1] seven ← 7 ↦ ascii[1] ⊥ '?'
     console.out ⇇ "§\n"(seven)
-    let char two ← 42 ↦ char ⊥ '?'
+    let ascii[1] two ← 42 ↦ ascii[1] ⊥ '?'
     console.out ⇇ "§\n"(two)
 
     # A char parses as its digit.
-    let char d ← '7'
+    let ascii[1] d ← '7'
     let int n ← d ↦ int ⊥ (-1)
     console.out ⇇ "§\n"(n)
-    let char x ← 'x'
+    let ascii[1] x ← 'x'
     let int bad ← x ↦ int ⊥ (-1)
     console.out ⇇ "§\n"(bad)
 
@@ -67,10 +67,10 @@ main {
 
     # A string converts to a char only with exactly one letter.
     let string u ← "ü"
-    let char uc ← u ↦ char ⊥ '?'
+    let string[1] uc ← u ↦ string[1] ⊥ "?"
     console.out ⇇ "§\n"(uc)
     let string pair ← "xy"
-    let char pc ← pair ↦ char ⊥ '?'
+    let string[1] pc ← pair ↦ string[1] ⊥ "?"
     console.out ⇇ "§\n"(pc)
 
     # Bytes decode to text; one byte converts through a window.
@@ -85,14 +85,14 @@ main {
     console.out ⇇ "§\n"(high)
 
     # Code points use the code hint.
-    let char big ← 'A'
+    let ascii[1] big ← 'A'
     let u32 code ← big ↦ u32 via code
     console.out ⇇ "§\n"(code)
-    let char back ← 65 ↦ char via code ⊥ '?'
+    let ascii[1] back ← 65 ↦ ascii[1] via code ⊥ '?'
     console.out ⇇ "§\n"(back)
-    let char surrogate ← 55296 ↦ char via code ⊥ '?'
+    let ascii[1] surrogate ← 55296 ↦ ascii[1] via code ⊥ '?'
     console.out ⇇ "§\n"(surrogate)
-    let char beyond ← 1114112 ↦ char via code ⊥ '?'
+    let ascii[1] beyond ← 1114112 ↦ ascii[1] via code ⊥ '?'
     console.out ⇇ "§\n"(beyond)
 }
 

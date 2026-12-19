@@ -289,7 +289,6 @@ ignotum = "ignotum"
 clampa = "clampa"
 reflexa = "reflexa"
 involuta = "involuta"
-littera = "littera"
 regex = "regex"
 json = "json"
 valor = "valor"
@@ -1917,7 +1916,7 @@ help = "scribe indicium ut clausulam `{via}` post scopum: `{lista}<b8, {magnitud
 
 [diagnostics.E0390]
 message = "indicium conversionis argumentum typi non est"
-help = "scribe indicium ut clausulam `{via}` post scopum: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "scribe indicium ut clausulam `{via}` post scopum: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "pro valore praedefinito conversionis `⊥` requiritur"
@@ -5713,8 +5712,8 @@ message = "conversio ad `{bivalens}` deficere non potest, itaque praedefinitum `
 help = "tolle ramum recuperationis; adhibe exitum veracitatis directe"
 
 [diagnostics.E1351]
-message = "indicium `{code}` tantum `littera ↦ u32 via code` (punctum codicis legere) et `numerus ↦ littera via code` (unum construere) convertit"
-help = "adhibe `littera ↦ u32 via code` aut `numerus ↦ littera via code`; sine `{code}` numerus ad notas suas convertitur"
+message = "indicium `{code}` tantum `textus[1]` aut `ascii[1] ↦ u32 via code` (punctum codicis legere) et `numerus ↦ textus[1]` aut `ascii[1] via code` (unum construere) convertit"
+help = "adhibe `textus[1] ↦ u32 via code`, `ascii[1] ↦ u32 via code`, aut `numerus ↦ textus[1] via code`; sine `{code}` numerus ad notas suas convertitur"
 
 [diagnostics.E1352]
 message = "conversio inter valores complexos et `lista<b8>` ordinem explicitum octetorum requirit"

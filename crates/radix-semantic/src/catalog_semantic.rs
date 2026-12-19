@@ -787,7 +787,7 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("write the map with `string` keys; a conversion never parses keys, and `@ json` on a class defines the wire mapping".to_owned())
         }
         "code_hint_pair_mismatch" => {
-            Some("code reads a code point as littera ↦ u32 via code or builds one as numerus ↦ littera via code".to_owned())
+            Some("code reads a code point as string[1] or ascii[1] ↦ u32 via code or builds one as int ↦ string[1] or ascii[1] via code".to_owned())
         }
         "conversio_via_policy_param_mismatch" => {
             Some("bind the via parameter to a hint compatible with this conversion".to_owned())
@@ -799,7 +799,7 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("use one of hex, bin, oct, be, le, or code after via; floor, ceil, half_even and trunc belong only to a float or decimal converted to an integer".to_owned())
         }
         "conversio_via_target_takes_no_hint" => {
-            Some("drop the via clause; only numeric, ascii, littera, vector, and octeti<N> targets take a hint".to_owned())
+            Some("drop the via clause; only numeric, ascii, string[1], vector, and octeti<N> targets take a hint".to_owned())
         }
         "ascii_format_hint_not_capacity" => {
             Some("write ascii<size N> via hex, ascii<size N> via bin, or ascii<size N> via oct with N as digit width".to_owned())

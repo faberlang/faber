@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<littera> xs ← "ab".cursor() ↦ lista<littera>
+    sit lista<textus[1]> xs ← "ab".cursor() ↦ lista<textus[1]>
     console.out ⇇ "§\n"(xs)
 }

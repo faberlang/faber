@@ -1,9 +1,9 @@
 +++ toml
 origin = "crates/radix-semantic/src/passes/typecheck/littera_conversio_test.rs::code_is_not_a_declaration_type"
 locale = "la"
-diagnostics = ["E0528"]
+diagnostics = ["E0141"]
 
 +++ faber
 importa ex "norma:console"
 
-functio f(littera<Code> c) → vacuum { console.out ⇇ "§\n"( c) }
+functio f(ascii[1]<Code> c) → vacuum { console.out ⇇ "§\n"( c) }

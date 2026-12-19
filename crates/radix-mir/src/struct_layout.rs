@@ -567,7 +567,7 @@ fn field_spec(
         Type::Option(_) => return Err(StructLayoutRefusal::Nullable),
         Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
-        | Type::Primitive(Primitive::String | Primitive::Char | Primitive::Ascii) => {
+        | Type::Primitive(Primitive::String | Primitive::Ascii) => {
             return Err(StructLayoutRefusal::Text);
         }
         _ => {}

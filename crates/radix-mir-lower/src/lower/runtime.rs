@@ -754,7 +754,8 @@ impl FunctionBuilder<'_> {
         let method_name = self.resolve_method_name(method)?.to_owned();
         if let Some(receiver_ty) = receiver.ty {
             let payload = self.normalized_type(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+            if let Some(entry) =
+                radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &method_name, args.len())
                 && let radix_intrinsics::IntrinsicMirKind::CharClassification(predicate) = entry.mir_kind
             {
                 let lowered_receiver = self.lower_expr_value(receiver)?;
@@ -1192,32 +1193,42 @@ impl FunctionBuilder<'_> {
         ) {
             lowered_receiver = self.settle_unsized_float_receiver(receiver, lowered_receiver, expr_ty, expr.span)?;
         }
-        // The registry admits bounded cords, but these text intrinsic rows require `textus`.
-        let mut widened_text_receiver = false;
+        let is_ascii_receiver = receiver.ty.is_some_and(|ty| {
+            matches!(
+                self.normalized_type(self.method_receiver_payload_id(ty)),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+        });
+        // The registry admits bounded cords, but these text intrinsic rows require unbounded
+        // text (`textus`, or `ascii` for `Index` on bounded ASCII to preserve `ascii[1]`).
+        let mut widened_text_receiver: Option<MirType> = None;
         if is_text_receiver_op(op)
             && let Some(source_ty) = self.expr_ty(receiver)
-            && matches!(
-                self.normalized_type(source_ty.semantic_id()),
-                Type::BoundedString { .. } | Type::BoundedAscii { .. }
-            )
+            && let source_kind = self.normalized_type(source_ty.semantic_id())
+            && matches!(source_kind, Type::BoundedString { .. } | Type::BoundedAscii { .. })
         {
-            let textus = MirType::semantic(self.types.primitive(Primitive::String));
+            let target_prim = if op == MirCollectionOp::Index && matches!(source_kind, Type::BoundedAscii { .. }) {
+                Primitive::Ascii
+            } else {
+                Primitive::String
+            };
+            let widened_ty = MirType::semantic(self.types.primitive(target_prim));
             lowered_receiver = self.runtime_call_value(
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
                     source_ty,
-                    target_ty: textus,
+                    target_ty: widened_ty,
                     params: Vec::new(),
                     recovery: None,
                     recovery_block: None,
                     struct_defaults: Vec::new(),
                 }),
                 vec![lowered_receiver],
-                textus,
+                widened_ty,
                 expr.span,
             );
-            widened_text_receiver = true;
+            widened_text_receiver = Some(widened_ty);
         }
         if matches!(op, MirCollectionOp::TensorGet | MirCollectionOp::TensorSet)
             && let Some(lowered) = self.lower_kernel_checked_tensor_access(
@@ -1273,9 +1284,18 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
+        let is_suffix_slice = op == MirCollectionOp::Slice
+            && method_name == "sectio"
+            && args.len() == 2
+            && self.device.role.is_none()
+            && self.context.shapes.suffix_slices.contains(&expr.id)
+            && self.is_text_receiver(receiver);
         let mut lowered_args = Vec::with_capacity(args.len() + 1);
         lowered_args.push(lowered_receiver);
         for (index, arg) in args.iter().enumerate() {
+            if is_suffix_slice && index == 1 {
+                continue;
+            }
             if indexed_gather_axis.is_some() && index == 0 {
                 continue;
             }
@@ -1292,6 +1312,9 @@ impl FunctionBuilder<'_> {
                 continue;
             }
             let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
+            if op == MirCollectionOp::Contains && index == 0 && self.is_text_receiver(receiver) {
+                lowered_arg = self.widen_text_argument(lowered_arg, &arg.expr)?;
+            }
             if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
                 lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
                 lowered_arg = self.lift_extremum_operand_to_call_width(lowered_arg, &arg.expr, expr_ty);
@@ -1326,6 +1349,9 @@ impl FunctionBuilder<'_> {
                 .map_or(expr_ty, MirType::semantic),
             _ => expr_ty,
         };
+        if op == MirCollectionOp::Length && is_ascii_receiver && self.device.role.is_none() {
+            op = MirCollectionOp::TextByteLen;
+        }
         if op == MirCollectionOp::TensorSlice && self.is_checked_tensor_method(receiver, &method_name, args) {
             let mut param_tys = vec![self.checked_tensor_receiver_ty(receiver)?];
             for arg in args {
@@ -1357,12 +1383,13 @@ impl FunctionBuilder<'_> {
             };
             return self.lower_checked_tensor_access(op, lowered_args, &[receiver_ty, index_ty], expr_ty, expr.span);
         }
-        if op == MirCollectionOp::Index && method_name == "apud" && args.len() == 1 && self.device.role.is_none() {
-            let receiver_ty = if widened_text_receiver {
-                Some(MirType::semantic(self.types.primitive(Primitive::String)))
-            } else {
-                self.checked_tensor_receiver_ty(receiver)
-            };
+        if op == MirCollectionOp::Index
+            && method_name == "apud"
+            && args.len() == 1
+            && self.device.role.is_none()
+            && !self.context.shapes.proven_ats.contains(&expr.id)
+        {
+            let receiver_ty = widened_text_receiver.or_else(|| self.checked_tensor_receiver_ty(receiver));
             let (Some(index_ty), Some(receiver_ty)) = (self.expr_ty(&args[0].expr), receiver_ty) else {
                 return None;
             };
@@ -1399,41 +1426,73 @@ impl FunctionBuilder<'_> {
                 || self.is_byte_list_receiver(receiver)
                 || self.is_text_receiver(receiver))
         {
-            let receiver_ty = if widened_text_receiver {
-                Some(MirType::semantic(self.types.primitive(Primitive::String)))
+            let is_proven = self.context.shapes.proven_slices.contains(&expr.id);
+            if is_proven {
+                if is_suffix_slice {
+                    op = MirCollectionOp::SliceFrom;
+                } else if is_ascii_receiver {
+                    op = MirCollectionOp::TextSliceBytes;
+                }
             } else {
-                self.checked_tensor_receiver_ty(receiver)
-            };
-            if let (Some(start_ty), Some(end_ty), Some(receiver_ty)) =
-                (self.expr_ty(&args[0].expr), self.expr_ty(&args[1].expr), receiver_ty)
-            {
-                let textus = MirType::semantic(self.types.primitive(Primitive::String));
-                // An enclosing `IndexFault` function channel receives the exact
-                // payload-free window variant; a local handler keeps the text.
-                let window_variant = match self.types.get(receiver_ty.semantic_id()) {
-                    // Bare `ascii` is text (ASCII-only string with `littera`
-                    // elements), so it raises the text variant like `textus`.
-                    Type::Primitive(Primitive::String | Primitive::Ascii) => "TextWindowOutOfBounds",
-                    _ => "ListWindowOutOfBounds",
-                };
-                let channel = if self.scopes.handlers.is_empty() && self.scopes.traps.is_empty() {
-                    self.signature
-                        .error_ty
-                        .filter(|channel| self.fault_variant_def(*channel, window_variant).is_some())
-                        .unwrap_or(textus)
-                } else {
-                    textus
-                };
-                let helper =
-                    self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, channel, expr.span);
-                return self.lower_failable_call(
-                    MirCallee::Function(helper),
-                    lowered_args,
-                    expr_ty,
-                    channel,
-                    None,
-                    expr.span,
-                );
+                let receiver_ty = widened_text_receiver.or_else(|| self.checked_tensor_receiver_ty(receiver));
+                if let (Some(start_ty), Some(receiver_ty)) = (self.expr_ty(&args[0].expr), receiver_ty) {
+                    let helper_op = if is_ascii_receiver {
+                        MirCollectionOp::TextSliceBytes
+                    } else if is_suffix_slice {
+                        MirCollectionOp::SliceFrom
+                    } else {
+                        op
+                    };
+                    let param_tys = if is_suffix_slice {
+                        vec![receiver_ty, start_ty]
+                    } else {
+                        let Some(end_ty) = self.expr_ty(&args[1].expr) else {
+                            return None;
+                        };
+                        vec![receiver_ty, start_ty, end_ty]
+                    };
+                    let textus = MirType::semantic(self.types.primitive(Primitive::String));
+                    // An enclosing `IndexFault` function channel receives the exact
+                    // payload-free window variant; a local handler keeps the text.
+                    let window_variant = match self.types.get(receiver_ty.semantic_id()) {
+                        // Bare and bounded `string`/`ascii` are text carriers,
+                        // so they raise the text variant like `textus`.
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
+                        | Type::BoundedString { .. }
+                        | Type::BoundedAscii { .. } => "TextWindowOutOfBounds",
+                        _ => "ListWindowOutOfBounds",
+                    };
+                    let channel = if self.scopes.handlers.is_empty() && self.scopes.traps.is_empty() {
+                        self.signature
+                            .error_ty
+                            .filter(|channel| self.fault_variant_def(*channel, window_variant).is_some())
+                            .unwrap_or(textus)
+                    } else {
+                        textus
+                    };
+                    let slice_return_ty = if is_ascii_receiver
+                        && matches!(self.normalized_type(expr_ty.semantic_id()), Type::Primitive(Primitive::String))
+                    {
+                        MirType::semantic(self.types.primitive(Primitive::Ascii))
+                    } else {
+                        expr_ty
+                    };
+                    let helper =
+                        self.push_checked_trim_helper(helper_op, &param_tys, slice_return_ty, channel, expr.span);
+                    let result = self.lower_failable_call(
+                        MirCallee::Function(helper),
+                        lowered_args,
+                        slice_return_ty,
+                        channel,
+                        None,
+                        expr.span,
+                    )?;
+                    return Some(if slice_return_ty == expr_ty {
+                        result
+                    } else {
+                        self.assign_temp(MirValueKind::Operand(result), expr_ty, expr.span)
+                    });
+                }
             }
         }
         if matches!(
@@ -1554,12 +1613,29 @@ impl FunctionBuilder<'_> {
             // scalar first and the range second.
             lowered_args.swap(0, 1);
         }
+        let call_ty = if matches!(
+            op,
+            MirCollectionOp::Slice | MirCollectionOp::SliceFrom | MirCollectionOp::TextSliceBytes
+        ) && is_ascii_receiver
+            && matches!(self.normalized_type(call_ty.semantic_id()), Type::Primitive(Primitive::String))
+        {
+            MirType::semantic(self.types.primitive(Primitive::Ascii))
+        } else {
+            call_ty
+        };
         let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
         if let Some((policy_op, policy_param)) = deferred_tensor_policy {
             self.record_deferred_tensor_policy(&value, policy_op, policy_param, expr.id, expr.span)?;
         }
         if call_ty != expr_ty && self.types.nullable_inner(expr_ty.semantic_id()) == Some(call_ty.semantic_id()) {
             return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), expr_ty, expr.span));
+        }
+        if call_ty != expr_ty
+            && self
+                .types
+                .is_assignable(call_ty.semantic_id(), expr_ty.semantic_id())
+        {
+            return Some(self.assign_temp(MirValueKind::Operand(value), expr_ty, expr.span));
         }
         Some(value)
     }
@@ -2776,8 +2852,7 @@ fn glyph_method_name(op: HirBinOp, lhs_ty: &Type, rhs_ty: &Type) -> Option<&'sta
 fn is_text_receiver_op(op: MirCollectionOp) -> bool {
     matches!(
         op,
-        MirCollectionOp::Slice
-            | MirCollectionOp::Index
+        MirCollectionOp::Index
             | MirCollectionOp::Contains
             | MirCollectionOp::Find
             | MirCollectionOp::StartsWith

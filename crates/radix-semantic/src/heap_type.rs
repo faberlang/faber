@@ -69,7 +69,6 @@ pub(crate) fn orderable(types: &TypeTable, element: TypeId) -> bool {
                     | Primitive::Bool
                     | Primitive::Ascii
                     | Primitive::String
-                    | Primitive::Char
                     | Primitive::Instant
             ),
             // The instantiated alias carrier is checked when the type is finalized.

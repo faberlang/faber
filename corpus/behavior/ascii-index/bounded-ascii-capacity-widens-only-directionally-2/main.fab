@@ -7,7 +7,7 @@ diagnostics = ["E0899"]
 importa ex "norma:console"
 
 incipit {
-    sit ascii[16] wide ← 'abc'
+    sit ascii[16] wide ← '0123456789abcdef'
     sit ascii[8] narrow ← wide
     console.out ⇇ "§\n"( narrow)
 }

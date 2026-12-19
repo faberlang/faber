@@ -481,8 +481,8 @@ impl Validator<'_, '_> {
                 Some(MirType::semantic(element))
             }
             // Bounded text buffers use the shared scalar-result rules, while
-            // ranges produce text windows. Bounded byte buffers are separate:
-            // their range result preserves the `bytes` carrier.
+            // ranges preserve the receiver's text/ASCII family. Bounded byte buffers
+            // preserve the `bytes` carrier.
             Type::BoundedAscii { .. } | Type::BoundedString { .. } => {
                 if let Some((_, index_ty)) = index
                     && let Some(bound) = self.intervallum_bound(index_ty)
@@ -493,7 +493,12 @@ impl Validator<'_, '_> {
                         span,
                         "bounded cord index range bounds are not numerus",
                     );
-                    return Some(self.primitive(Primitive::String));
+                    let family = if matches!(self.type_kind(base_ty), Type::BoundedAscii { .. }) {
+                        Primitive::Ascii
+                    } else {
+                        Primitive::String
+                    };
+                    return Some(self.primitive(family));
                 }
                 self.require_numerus_index(index, span, "bounded buffer index is not numerus");
                 match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table())
@@ -712,10 +717,14 @@ impl Validator<'_, '_> {
             }
             self.require_numerus_index(index, span, "textus index is not numerus");
         }
-        self.primitive(Primitive::Char)
+        if let Some(id) = self.context.types.find_bounded_string_one() {
+            MirType::semantic(id)
+        } else {
+            self.primitive(Primitive::String)
+        }
     }
 
-    /// Index ascii text: a range produces a `text` window, a scalar index reads one character.
+    /// Index ascii text: a range produces an `ascii` window, a scalar index reads `ascii[1]`.
     /// Supplied scalar indices or range bounds must be integer-assignable; an absent index
     /// type skips this check. Type errors do not suppress the result.
     fn project_ascii_index(
@@ -731,11 +740,15 @@ impl Validator<'_, '_> {
                     span,
                     "ascii index range bounds are not numerus",
                 );
-                return self.primitive(Primitive::String);
+                return self.primitive(Primitive::Ascii);
             }
             self.require_numerus_index(index, span, "ascii index is not numerus");
         }
-        self.primitive(Primitive::Char)
+        if let Some(id) = self.context.types.find_bounded_ascii_one() {
+            MirType::semantic(id)
+        } else {
+            self.primitive(Primitive::Ascii)
+        }
     }
 
     /// Preserve the byte-buffer carrier for a range, or derive a scalar byte type.
@@ -1365,7 +1378,7 @@ impl Validator<'_, '_> {
             return;
         }
         if self.integer_constant_fits(operand, expected)
-            || self.littera_constant_fits(operand, expected)
+            || self.bounded_text_constant_fits(operand, expected)
             || self.policy_float_constant_fits(operand, expected)
         {
             return;
@@ -1373,12 +1386,24 @@ impl Validator<'_, '_> {
         self.error(span, message);
     }
 
-    /// Admit an ASCII constant in a character slot despite its default ASCII type.
-    /// Only the constant and destination kinds are checked; this helper relies
-    /// on the producer for the single-scalar payload requirement.
-    fn littera_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
-        matches!(operand, MirOperand::Constant(MirConstant::Ascii(_)))
-            && matches!(self.type_kind(expected), Type::Primitive(Primitive::Char))
+    /// Admit a string or ASCII constant in an exact-length text slot (including
+    /// inside a union slot such as `int ∪ string[1]`). Only the constant family
+    /// and destination family are checked; exact length is enforced by semantic
+    /// analysis.
+    fn bounded_text_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
+        let is_ascii = match operand {
+            MirOperand::Constant(MirConstant::Ascii(_)) => true,
+            MirOperand::Constant(MirConstant::String(_)) => false,
+            _ => return false,
+        };
+        match self.type_kind(expected) {
+            Type::BoundedAscii { .. } => is_ascii,
+            Type::BoundedString { .. } => !is_ascii,
+            Type::Union(members) => members
+                .iter()
+                .any(|&member| self.bounded_text_constant_fits(operand, MirType::semantic(member))),
+            _ => false,
+        }
     }
 
     /// Admit a default-typed float literal in a policy-float slot.

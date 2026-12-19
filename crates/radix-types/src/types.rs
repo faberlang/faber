@@ -460,7 +460,7 @@ impl TypeTableSnapshot {
 ///
 /// Order is the seeding order; primitive `TypeId`s are assigned by first
 /// intern, so it also fixes their ids in a freshly built table.
-const REQUIRED_PRIMITIVES: [Primitive; 19] = [
+const REQUIRED_PRIMITIVES: [Primitive; 18] = [
     Primitive::String,
     Primitive::Int,
     Primitive::Float,
@@ -475,7 +475,6 @@ const REQUIRED_PRIMITIVES: [Primitive; 19] = [
     Primitive::Json,
     Primitive::Value,
     Primitive::Ascii,
-    Primitive::Char,
     Primitive::Instant,
     Primitive::Signed,
     Primitive::Unsigned,
@@ -1662,11 +1661,11 @@ impl TypeTable {
     }
 
     /// Whether `ty` is a bounded buffer: a fixed-capacity list, an upper-bounded
-    /// length-range list, a bounded byte/text buffer, a bounded `queue`/`stack`,
+    /// length-range list, a bounded byte buffer, a bounded `queue`/`stack`,
     /// or a `pages[N]` buffer. Aliases and one access marker peel
     /// ([`Self::peel_access_marker`]); an open upper bound is not fixed storage.
-    /// Unbounded collections, scalars, register-class `vector`/`matrix` values
-    /// and maps are not bounded buffers.
+    /// Unbounded collections, immutable `string[N]`/`ascii[N]` values, scalars,
+    /// register-class `vector`/`matrix` values and maps are not bounded buffers.
     #[must_use]
     pub fn is_bounded_buffer(&self, ty: TypeId) -> bool {
         let (_, carrier) = self.peel_access_marker(ty);
@@ -1674,11 +1673,21 @@ impl TypeTable {
             Type::Alias(_, inner) => self.is_bounded_buffer(*inner),
             Type::BoundedArray { .. } | Type::RangedArray { max: Some(_), .. } => true,
             Type::BoundedBytes { .. } => true,
-            Type::BoundedString { .. } => true,
-            Type::BoundedAscii { .. } => true,
             Type::BoundedQueue { .. } => true,
             Type::BoundedStack { .. } => true,
             Type::Pages { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` is a fixed-length text carrier (`string[N]` or `ascii[N]`).
+    /// Aliases and one access marker peel.
+    #[must_use]
+    pub fn is_bounded_text(&self, ty: TypeId) -> bool {
+        let (_, carrier) = self.peel_access_marker(ty);
+        match self.get(carrier) {
+            Type::Alias(_, inner) => self.is_bounded_text(*inner),
+            Type::BoundedString { .. } | Type::BoundedAscii { .. } => true,
             _ => false,
         }
     }
@@ -1716,8 +1725,6 @@ impl TypeTable {
             Type::BoundedArray { .. }
             | Type::RangedArray { max: Some(_), .. }
             | Type::BoundedBytes { .. }
-            | Type::BoundedString { .. }
-            | Type::BoundedAscii { .. }
             | Type::BoundedQueue { .. }
             | Type::BoundedStack { .. } => true,
             _ if through_option => self
@@ -1790,7 +1797,6 @@ impl TypeTable {
                     | Primitive::Float
                     | Primitive::Decimal
                     | Primitive::Bool
-                    | Primitive::Char
                     | Primitive::None
                     | Primitive::Void
                     | Primitive::Never
@@ -1902,11 +1908,21 @@ impl TypeTable {
 
     /// Allocate a `textus<N>` bounded Unicode buffer.
     pub fn bounded_textus(&mut self, capacity: IndexId) -> TypeId {
+        let capacity = if matches!(self.get_index(capacity), IndexExpr::Literal(1)) {
+            self.interval_step_one()
+        } else {
+            capacity
+        };
         self.intern(Type::BoundedString { capacity })
     }
 
     /// Allocate an `ascii<N>` bounded ASCII buffer.
     pub fn bounded_ascii(&mut self, capacity: IndexId) -> TypeId {
+        let capacity = if matches!(self.get_index(capacity), IndexExpr::Literal(1)) {
+            self.interval_step_one()
+        } else {
+            capacity
+        };
         self.intern(Type::BoundedAscii { capacity })
     }
 
@@ -2555,6 +2571,26 @@ impl TypeTable {
         })
     }
 
+    /// Return an existing `ascii[1]` id if one is already interned.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn find_bounded_ascii_one(&self) -> Option<TypeId> {
+        self.types.iter().enumerate().find_map(|(index, ty)| {
+            matches!(ty, Type::BoundedAscii { capacity } if matches!(self.get_index(*capacity), IndexExpr::Literal(1)))
+                .then_some(TypeId(index as u32))
+        })
+    }
+
+    /// Return an existing `string[1]` (`textus[1]`) id if one is already interned.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn find_bounded_string_one(&self) -> Option<TypeId> {
+        self.types.iter().enumerate().find_map(|(index, ty)| {
+            matches!(ty, Type::BoundedString { capacity } if matches!(self.get_index(*capacity), IndexExpr::Literal(1)))
+                .then_some(TypeId(index as u32))
+        })
+    }
+
     /// Remove an uninhabited optional error channel, including transparent aliases.
     /// Open type parameters remain present until their substitution is known.
     #[must_use]
@@ -3195,15 +3231,6 @@ impl TypeTable {
                 true
             }
 
-            // Widening chain `ascii<1> → littera → textus`: a one-letter
-            // ASCII string is a scalar, and a scalar is a one-letter string, so
-            // `s[i] ≡ '\n'` and `textus t ← c` keep working. Bare / multi-char
-            // `ascii` never widens to `littera` (it is not one scalar).
-            (Type::BoundedAscii { capacity }, Type::Primitive(Primitive::Char)) => {
-                matches!(self.get_index(*capacity), IndexExpr::Literal(1))
-            }
-            (Type::Primitive(Primitive::Char), Type::Primitive(Primitive::String)) => true,
-
             // Scalar Faber values widen into dynamic `valor` for captured template params.
             (
                 Type::Primitive(
@@ -3226,6 +3253,11 @@ impl TypeTable {
             (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Value)) => true,
             // The internal byte-buffer carrier widens to `valor` like any list.
             (Type::Primitive(Primitive::Bytes), Type::Primitive(Primitive::Value)) => true,
+            // Exact-length text/ASCII carriers widen to `valor` like `string` / `ascii`.
+            (
+                Type::BoundedString { .. } | Type::BoundedAscii { .. },
+                Type::Primitive(Primitive::Value),
+            ) => true,
 
             (
                 Type::SymbolicFloat {
@@ -3411,19 +3443,18 @@ impl TypeTable {
                 Type::BoundedString { capacity: to_cap },
             )
             | (
+                Type::BoundedAscii { capacity: from_cap },
+                Type::BoundedAscii { capacity: to_cap },
+            )
+            | (
                 Type::BoundedBytes { capacity: from_cap },
                 Type::BoundedBytes { capacity: to_cap },
             )
             | (Type::Pages { count: from_cap }, Type::Pages { count: to_cap }) => {
                 self.index_equals(*from_cap, *to_cap)
             }
-            (
-                Type::BoundedAscii { capacity: from_cap },
-                Type::BoundedAscii { capacity: to_cap },
-            ) => self.is_bounded_ascii_capacity_assignable(*from_cap, *to_cap),
-            (Type::BoundedAscii { capacity }, Type::Primitive(Primitive::Ascii)) => {
-                self.bounded_ascii_capacity_is_one(*capacity)
-            }
+            (Type::BoundedString { .. }, Type::Primitive(Primitive::String))
+            | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::Ascii)) => true,
 
             // Function subtyping: `capture-free <: capturing`, `pure <: impure`,
             // `readonly <: mutable-capable`, and `static <: allocating`.
@@ -3476,21 +3507,6 @@ impl TypeTable {
             }
             && a_sig.is_async == b_sig.is_async
             && a_sig.is_generator == b_sig.is_generator
-    }
-
-    /// `ascii<N>` widens into `ascii<M>` only when both capacities are
-    /// literal and the target's is at least as large; non-literal capacities
-    /// never widen implicitly.
-    fn is_bounded_ascii_capacity_assignable(&self, from: IndexId, to: IndexId) -> bool {
-        match (self.get_index(from), self.get_index(to)) {
-            (IndexExpr::Literal(from), IndexExpr::Literal(to)) => from <= to,
-            _ => false,
-        }
-    }
-
-    /// Whether an `ascii<N>` capacity is the literal `1` (a one-scalar string).
-    fn bounded_ascii_capacity_is_one(&self, capacity: IndexId) -> bool {
-        matches!(self.get_index(capacity), IndexExpr::Literal(1))
     }
 
     /// Whether an ASCII payload widens implicitly to `textus`.
@@ -4262,11 +4278,6 @@ pub enum Primitive {
     /// Absolute point-in-time (bare spelling = Unix seconds).
     Instant,
 
-    /// One Unicode scalar value: Rust `char`, Go `rune`. Four bytes, never
-    /// allocates. Element of `textus` / `ascii` iteration and of `ascii[i]`;
-    /// `ascii<1> → littera → textus` widen implicitly.
-    Char,
-
     /// Bare host-only signed integer (`signed`, `la`: `signatus`), defaulting to `i64`.
     /// Appended to preserve postcard discriminants of preceding `Primitive` variants.
     Signed,
@@ -4310,7 +4321,6 @@ impl Primitive {
             Self::Json => "json",
             Self::Value => "valor",
             Self::Instant => "instans",
-            Self::Char => "littera",
             Self::Signed => "signatus",
             Self::Unsigned => "insignatus",
             Self::Decimal => "decimalis",
@@ -4341,11 +4351,6 @@ pub static PRIMITIVE_TYPE_SPECS: &[PrimitiveTypeSpec] = &[
     PrimitiveTypeSpec {
         text: "textus",
         primitive: Primitive::String,
-        canonical: true,
-    },
-    PrimitiveTypeSpec {
-        text: "littera",
-        primitive: Primitive::Char,
         canonical: true,
     },
     PrimitiveTypeSpec {
@@ -4936,7 +4941,6 @@ impl BuiltinTypeHead {
             Self::Primitive(Primitive::Json) => Syntax::Json,
             Self::Primitive(Primitive::Value) => Syntax::DynamicValue,
             Self::Primitive(Primitive::Instant) => Syntax::Instant,
-            Self::Primitive(Primitive::Char) => Syntax::Char,
             Self::Primitive(Primitive::Signed) => Syntax::Signed,
             Self::Primitive(Primitive::Unsigned) => Syntax::Unsigned,
             Self::Primitive(Primitive::Decimal) => Syntax::Decimal,
@@ -5001,7 +5005,6 @@ impl BuiltinTypeHead {
             Syntax::Json => Self::Primitive(Primitive::Json),
             Syntax::DynamicValue => Self::Primitive(Primitive::Value),
             Syntax::Instant => Self::Primitive(Primitive::Instant),
-            Syntax::Char => Self::Primitive(Primitive::Char),
             Syntax::List => Self::Collection(CollectionKind::List),
             Syntax::Map => Self::Collection(CollectionKind::Map),
             Syntax::Ledger => Self::Collection(CollectionKind::Ledger),

@@ -218,7 +218,7 @@ Whether `b ← a` shares or duplicates depends on the *kind* of type, and the co
 
 | Kind | Types | Plain bind `mut b ← a` |
 | --- | --- | --- |
-| Scalars | integers, floats, `bool`, `char`, register-class `vector` / `matrix` | copies every time; `ref`, `copy`, `own` are refused (`E0739`) |
+| Scalars | integers, floats, `bool`, register-class `vector` / `matrix` | copies every time; `ref`, `copy`, `own` are refused (`E0739`) |
 | Bounded buffers | `list<T, [N]>`, `string[N]`, `queue<T, [N]>`, `stack<T, [N]>` | **refused** from a named place (`E1666`); you must choose a marker |
 | Aliasing containers | unbounded `list`, `map`, `set`, `queue`, `stack`, `tensor`, class instances | aliases the same storage |
 

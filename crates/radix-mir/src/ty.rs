@@ -389,9 +389,14 @@ pub fn index_projection_result_ty(
         | Type::Tensor(inner, _)
         | Type::Vector(inner, _) => Ok(MirType::semantic(*inner)),
         Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
-        Type::Primitive(Primitive::String | Primitive::Ascii)
-        | Type::BoundedAscii { .. }
-        | Type::BoundedString { .. } => Ok(MirType::semantic(types.primitive(Primitive::Char))),
+        Type::Primitive(Primitive::String) | Type::BoundedString { .. } => types
+            .find_bounded_string_one()
+            .map(MirType::semantic)
+            .ok_or_else(|| MirTypeError::unsupported("textus element type")),
+        Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. } => types
+            .find_bounded_ascii_one()
+            .map(MirType::semantic)
+            .ok_or_else(|| MirTypeError::unsupported("ascii element type")),
         Type::Primitive(Primitive::Bytes) => types
             .find_sized_numeric(Primitive::Int, NumericWidth::U8)
             .map(MirType::semantic)

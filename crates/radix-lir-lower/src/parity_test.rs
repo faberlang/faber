@@ -2022,7 +2022,8 @@ fn remaining_classified_refusals() {
         is_readonly: false,
         is_static: false,
     }));
-    let char_ty = MirType::semantic(types.primitive(Primitive::Char));
+    let one = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let char_ty = MirType::semantic(types.bounded_ascii(one));
     let value_ty = MirType::semantic(types.primitive(Primitive::Value));
     let promise = MirType::semantic(types.intern(Type::Promise(int.semantic_id())));
     let complex = MirType::semantic(types.complex(float.semantic_id()));

@@ -24,8 +24,8 @@ import from "norma:console"
 #   • A bounded `ascii[N]` receiver takes the whole text method surface:
 #     length, is_empty, slice, uppercase, lowercase, trim, contains,
 #     starts_with, ends_with, replace and split.
-#   • Methods that return text return unbounded `string`; the receiver's
-#     capacity does not carry over to the result.
+#   • `slice(a, b)` preserves the `ascii` family (`ascii[K]` for constant span,
+#     `ascii` otherwise); other text-returning methods return unbounded `string`.
 #   • Text arguments may be ASCII values: an ASCII literal, a bare `ascii`
 #     value, or a one-letter `ascii[1]` value widen to `string` implicitly.
 #
@@ -43,7 +43,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let ascii[16] a ← ' Hello '
+    let ascii[7] a ← ' Hello '
     let ascii prefix ← ' H'
     let ascii[1] from ← 'l'
     let ascii[1] into ← 'L'

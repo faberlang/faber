@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(numerus n) → littera {
-    redde n ↦ littera ⊥ '?'
+functio f(numerus n) → ascii[1] {
+    redde n ↦ ascii[1] ⊥ '?'
 }

@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1351"]
 
 +++ faber
-functio f(littera c) → i64 { redde c ↦ i64 via code }
+functio f(ascii[1] c) → i64 { redde c ↦ i64 via code }

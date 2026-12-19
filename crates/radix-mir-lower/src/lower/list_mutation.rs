@@ -137,7 +137,7 @@ impl FunctionBuilder<'_> {
                 && self.list_mutation_open_list_element(*element))
                 && self.types.is_assignable(source, target))
             || (matches!(self.normalized_type(target), Type::Primitive(Primitive::String))
-                && (matches!(self.normalized_type(source), Type::Primitive(Primitive::Char))
+                && (matches!(self.normalized_type(source), Type::BoundedString { .. })
                     || self.types.ascii_payload_widens_to_textus(source)))
     }
 

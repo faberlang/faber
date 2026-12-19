@@ -15,8 +15,8 @@ Strings provide `.length()`, `.split(separator)`, `.trim()`, `.uppercase()`,
 `.lowercase()`, `.starts_with(prefix)` and `.replace(old, new)`. Join a
 `list<string>` with `pieces.join(", ")`, or use `norma:text`'s
 `join(segments, separator)`; consult `faber doc norma:text` for the live API. Text indexing counts
-Unicode characters, not bytes. `char` represents a character; convert deliberately rather than
-assuming byte indexing. Maps provide `.keys()` and `.values()`; membership
+Unicode characters, not bytes. Single-scalar reads return `string[1]` (or `ascii[1]` on ASCII
+receivers); convert deliberately rather than assuming byte indexing. Maps provide `.keys()` and `.values()`; membership
 `x ∈ xs` works for lists, sets, map keys and ranges, not text (use `.contains`).
 
 ## Three reads
@@ -41,14 +41,14 @@ main {
     # get: the element, or none
     console.print("§"(xs.get(1) coalesce 0))
     console.print("§"(xs.get(far) coalesce 0))
-    console.print("§"(s.get(1) coalesce '?'))
-    console.print("§"(s.get(far) coalesce '?'))
+    console.print("§"(s.get(1) coalesce "?"))
+    console.print("§"(s.get(far) coalesce "?"))
 
     # at: the element, or a report that a default or a handler takes
     console.print("§"(xs.at(1) ⊥ 0))
     console.print("§"(xs.at(far) ⊥ 0))
-    console.print("§"(s.at(1) ⊥ '?'))
-    console.print("§"(s.at(far) ⊥ '?'))
+    console.print("§"(s.at(1) ⊥ "?"))
+    console.print("§"(s.at(far) ⊥ "?"))
 
     mut string list_status ← ""
     do {
@@ -62,7 +62,7 @@ main {
 
     mut string text_status ← ""
     do {
-        let char c ← s.at(far)
+        let string[1] c ← s.at(far)
         text_status ← "§"(c)
     }
     catch err {

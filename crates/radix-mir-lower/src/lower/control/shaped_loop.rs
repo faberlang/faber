@@ -354,7 +354,8 @@ impl FunctionBuilder<'_> {
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => self
                 .types
                 .find_sized_numeric(Primitive::Int, NumericWidth::U8),
-            Type::BoundedAscii { .. } | Type::BoundedString { .. } => Some(self.types.primitive(Primitive::Char)),
+            Type::BoundedAscii { .. } => self.types.find_bounded_ascii_one(),
+            Type::BoundedString { .. } => self.types.find_bounded_string_one(),
             _ => None,
         }
     }
