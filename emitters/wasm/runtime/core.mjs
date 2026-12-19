@@ -964,6 +964,347 @@ function f64Ldexp(x, expBig) {
   return y * (2 ** k);
 }
 
+const I64_MIN_BI = -9223372036854775808n;
+const I64_MAX_BI = 9223372036854775807n;
+const INSTANT_NANOS_PER_SECOND = 1000000000n;
+const INSTANT_NANOS_PER_MILLI = 1000000n;
+const INSTANT_NANOS_PER_MICRO = 1000n;
+const INSTANT_NANOS_PER_DAY = 86400000000000n;
+
+function fitsI64BigInt(v) {
+  return v >= I64_MIN_BI && v <= I64_MAX_BI;
+}
+
+function floorDivBig(a, b) {
+  const q = a / b;
+  const r = a % b;
+  return r !== 0n && (r < 0n) !== (b < 0n) ? q - 1n : q;
+}
+
+function floorModBig(a, b) {
+  const r = a % b;
+  return r !== 0n && (r < 0n) !== (b < 0n) ? r + b : r;
+}
+
+function instantModulus(prec) {
+  switch (prec) {
+    case 1: return INSTANT_NANOS_PER_MILLI;
+    case 2: return INSTANT_NANOS_PER_MICRO;
+    case 3: return 1n;
+    default: return INSTANT_NANOS_PER_SECOND;
+  }
+}
+
+function instantTruncate(nanos, prec) {
+  const m = instantModulus(prec);
+  return m === 1n ? nanos : floorDivBig(nanos, m) * m;
+}
+
+function isLeapYear(y) {
+  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+}
+
+function daysInMonth(y, m) {
+  switch (m) {
+    case 1: case 3: case 5: case 7: case 8: case 10: case 12: return 31;
+    case 4: case 6: case 9: case 11: return 30;
+    case 2: return isLeapYear(y) ? 29 : 28;
+    default: return 0;
+  }
+}
+
+function daysFromCivil(y, m, d) {
+  const yAdj = y - (m <= 2 ? 1 : 0);
+  const era = Math.floor(yAdj / 400);
+  const yoe = yAdj - era * 400;
+  const mAdj = m + (m > 2 ? -3 : 9);
+  const doy = Math.floor((153 * mAdj + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return BigInt(era * 146097 + doe - 719468);
+}
+
+function civilFromDays(zBig) {
+  const z = zBig + 719468n;
+  const era = floorDivBig(z, 146097n);
+  const doe = z - era * 146097n;
+  const yoe = (doe - doe / 1460n + doe / 36524n - doe / 146096n) / 365n;
+  const y = yoe + era * 400n;
+  const doy = doe - (365n * yoe + yoe / 4n - yoe / 100n);
+  const mp = (5n * doy + 2n) / 153n;
+  const d = doy - (153n * mp + 2n) / 5n + 1n;
+  const m = mp < 10n ? mp + 3n : mp - 9n;
+  const year = Number(y + (m <= 2n ? 1n : 0n));
+  return [year, Number(m), Number(d)];
+}
+
+function parseRfc3339Instant(input, prec) {
+  if (typeof input !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}(?::?\d{2})?)$/.exec(input);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  if (month < 1 || month > 12) return null;
+  const dim = daysInMonth(year, month);
+  if (day < 1 || day > dim) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  let fracNanos = 0n;
+  if (m[7]) {
+    const digits = m[7].slice(0, 9).padEnd(9, "0");
+    fracNanos = BigInt(digits);
+  }
+  let offsetMin = 0;
+  const tz = m[8];
+  if (tz !== "Z" && tz !== "z") {
+    const sign = tz[0] === "-" ? -1 : 1;
+    const body = tz.slice(1).replace(":", "");
+    const oh = Number(body.slice(0, 2));
+    const om = body.length === 4 ? Number(body.slice(2, 4)) : 0;
+    if (oh > 23 || om > 59) return null;
+    offsetMin = sign * (oh * 60 + om);
+  }
+  const dayNanos = daysFromCivil(year, month, day) * INSTANT_NANOS_PER_DAY;
+  const sod = BigInt(hour * 3600 + minute * 60 + second);
+  const localNanos = dayNanos + sod * INSTANT_NANOS_PER_SECOND + fracNanos;
+  const totalNanos = localNanos - BigInt(offsetMin) * 60n * INSTANT_NANOS_PER_SECOND;
+  if (!fitsI64BigInt(totalNanos)) return null;
+  return { kind: "instant", nanos: instantTruncate(totalNanos, prec), precision: prec };
+}
+
+function formatRfc3339Instant(nanos, prec) {
+  const truncated = instantTruncate(nanos, prec);
+  const dayIdx = floorDivBig(truncated, INSTANT_NANOS_PER_DAY);
+  const nanosOfDay = floorModBig(truncated, INSTANT_NANOS_PER_DAY);
+  const [year, month, day] = civilFromDays(dayIdx);
+  const secsOfDay = Number(nanosOfDay / INSTANT_NANOS_PER_SECOND);
+  const nanosRem = Number(nanosOfDay % INSTANT_NANOS_PER_SECOND);
+  const hour = Math.floor(secsOfDay / 3600);
+  const minute = Math.floor((secsOfDay % 3600) / 60);
+  const second = secsOfDay % 60;
+  const pad = (n, w) => String(n).padStart(w, "0");
+  let out = `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}T${pad(hour, 2)}:${pad(minute, 2)}:${pad(second, 2)}`;
+  const fracDigits = prec === 1 ? 3 : prec === 2 ? 6 : prec === 3 ? 9 : 0;
+  if (fracDigits > 0) {
+    const scale = 10 ** (9 - fracDigits);
+    out += "." + pad(Math.floor(nanosRem / scale), fracDigits);
+  }
+  return out + "Z";
+}
+
+function utf8Cmp(a, b) {
+  if (a === b) return 0;
+  const ba = UTF8_ENCODER.encode(a);
+  const bb = UTF8_ENCODER.encode(b);
+  const n = Math.min(ba.length, bb.length);
+  for (let i = 0; i < n; i += 1) {
+    if (ba[i] !== bb[i]) return ba[i] < bb[i] ? -1 : 1;
+  }
+  return ba.length < bb.length ? -1 : 1;
+}
+
+const VAL_NULL = { tag: "null", v: null };
+
+function valFromBigInt(bi) {
+  return fitsI64BigInt(bi) ? { tag: "int", v: bi } : { tag: "inf", v: bi };
+}
+
+function valEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.tag !== b.tag) return false;
+  switch (a.tag) {
+    case "null": return true;
+    case "bool":
+    case "int":
+    case "inf":
+    case "string":
+      return a.v === b.v;
+    case "float":
+      return a.v === b.v;
+    case "instant":
+      return a.v === b.v && a.precision === b.precision;
+    case "array":
+      if (a.v.length !== b.v.length) return false;
+      for (let i = 0; i < a.v.length; i += 1) {
+        if (!valEqual(a.v[i], b.v[i])) return false;
+      }
+      return true;
+    case "map":
+      if (a.v.size !== b.v.size) return false;
+      for (const [k, av] of a.v.entries()) {
+        if (!b.v.has(k) || !valEqual(av, b.v.get(k))) return false;
+      }
+      return true;
+    default:
+      return false;
+  }
+}
+
+function jsonValidateValue(v) {
+  switch (v.tag) {
+    case "null":
+    case "bool":
+    case "int":
+    case "inf":
+    case "string":
+      return true;
+    case "float":
+      return Number.isFinite(v.v);
+    case "instant":
+      return true;
+    case "array":
+      for (const item of v.v) {
+        if (!jsonValidateValue(item)) return false;
+      }
+      return true;
+    case "map":
+      for (const item of v.v.values()) {
+        if (!jsonValidateValue(item)) return false;
+      }
+      return true;
+    default:
+      return false;
+  }
+}
+
+function cloneForJson(v) {
+  switch (v.tag) {
+    case "instant":
+      return { tag: "string", v: formatRfc3339Instant(v.v, v.precision ?? 0) };
+    case "array":
+      return { tag: "array", v: v.v.map(cloneForJson) };
+    case "map": {
+      const m = new Map();
+      for (const [k, item] of v.v.entries()) m.set(k, cloneForJson(item));
+      return { tag: "map", v: m };
+    }
+    default:
+      return v;
+  }
+}
+
+function jsonEscapeString(s) {
+  let out = '"';
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s.charCodeAt(i);
+    if (ch === 34) out += '\\"';
+    else if (ch === 92) out += "\\\\";
+    else if (ch === 10) out += "\\n";
+    else if (ch === 13) out += "\\r";
+    else if (ch === 9) out += "\\t";
+    else if (ch === 8) out += "\\b";
+    else if (ch === 12) out += "\\f";
+    else if (ch < 32) out += "\\u" + ch.toString(16).padStart(4, "0");
+    else out += s[i];
+  }
+  return out + '"';
+}
+
+function valToCompactString(v, displayTokens) {
+  switch (v.tag) {
+    case "null": return displayTokens.none;
+    case "bool": return v.v ? displayTokens.true : displayTokens.false;
+    case "int":
+    case "inf":
+      return v.v.toString();
+    case "float":
+      return formatFloat(v.v);
+    case "string":
+      return v.v;
+    case "instant":
+      return formatRfc3339Instant(v.v, v.precision ?? 0);
+    case "array":
+      return "[" + v.v.map((x) => x.tag === "string" ? jsonEscapeString(x.v) : valToCompactString(x, displayTokens)).join(", ") + "]";
+    case "map": {
+      const keys = Array.from(v.v.keys()).sort(utf8Cmp);
+      return "{" + keys.map((k) => {
+        const item = v.v.get(k);
+        const vs = item.tag === "string" ? jsonEscapeString(item.v) : valToCompactString(item, displayTokens);
+        return jsonEscapeString(k) + ": " + vs;
+      }).join(", ") + "}";
+    }
+    default:
+      return "";
+  }
+}
+
+function unescapeSchemaField(s) {
+  let out = "";
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === "\\" && i + 1 < s.length) {
+      const next = s[i + 1];
+      if (next === "n") out += "\n";
+      else if (next === "r") out += "\r";
+      else if (next === "t") out += "\t";
+      else out += next;
+      i += 1;
+    } else {
+      out += s[i];
+    }
+  }
+  return out;
+}
+
+function parseSchemaSpec(spec) {
+  if (!spec) return [];
+  const fields = [];
+  for (const line of spec.split("\n")) {
+    if (!line) continue;
+    const parts = line.split("\t");
+    if (parts.length < 4) continue;
+    fields.push({
+      name: unescapeSchemaField(parts[0]),
+      wire: unescapeSchemaField(parts[1]),
+      opt: parts[2] === "1",
+      desc: parts[3],
+    });
+  }
+  return fields;
+}
+
+function f64ToI64Bits(x) {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, x, true);
+  return new DataView(buf).getBigInt64(0, true);
+}
+
+function i64BitsToF64(bits) {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setBigInt64(0, BigInt(bits), true);
+  return new DataView(buf).getFloat64(0, true);
+}
+
+function intRangeOfDesc(desc) {
+  switch (desc) {
+    case "i8": return [-128n, 127n];
+    case "i16": return [-32768n, 32767n];
+    case "i32": return [-2147483648n, 2147483647n];
+    case "i64": return [I64_MIN_BI, I64_MAX_BI];
+    case "u8":
+    case "b8": return [0n, 255n];
+    case "u16": return [0n, 65535n];
+    case "u32": return [0n, 4294967295n];
+    case "u64": return [0n, 18446744073709551615n];
+    default: return null;
+  }
+}
+
+function descHostKindCode(desc) {
+  if (desc === "f64" || desc === "f32") return 2;
+  if (desc === "bool" || desc === "str") return 4;
+  if (
+    desc === "inf" || desc === "ins" || desc.startsWith("ins:") ||
+    desc === "json" || desc === "val" ||
+    desc.startsWith("opt:") || desc.startsWith("arr:") ||
+    desc.startsWith("map:") || desc.startsWith("set:") || desc.startsWith("rec:")
+  ) {
+    return 3;
+  }
+  return 1;
+}
+
 export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external = null, routes = null } = {}) {
   let instanceRef = null;
   let routeTable = null;
@@ -977,6 +1318,349 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
   let errActive = 0;
   let errPayload = 0n;
   let catchDepth = 0;
+  const structSchemas = new Map();
+
+  function getValueObj(h) {
+    if (h === 0) return VAL_NULL;
+    const obj = handles.tryGet(h);
+    if (!obj) return VAL_NULL;
+    if (obj.kind === "value" || obj.kind === "json") return obj.v;
+    return VAL_NULL;
+  }
+
+  function failValueConv(msg = "value to record conversion failed") {
+    if (raiseHostError(msg)) return false;
+    throw new Error(msg);
+  }
+
+  function valFromDescRaw(raw, desc) {
+    if (desc === "none") return VAL_NULL;
+    if (desc === "val") return getValueObj(Number(raw));
+    if (desc === "json") return getValueObj(Number(raw));
+    if (desc === "bool") return { tag: "bool", v: Number(raw) !== 0 };
+    if (desc === "str") return { tag: "string", v: texts.read(Number(raw)) };
+    if (desc === "f64" || desc === "f32") return { tag: "float", v: i64BitsToF64(raw) };
+    if (desc === "inf") return valFromBigInt(handles.get(Number(raw)).value);
+    if (desc === "ins" || desc.startsWith("ins:")) {
+      const ins = handles.get(Number(raw));
+      return { tag: "instant", v: ins.nanos, precision: ins.precision };
+    }
+    if (intRangeOfDesc(desc)) {
+      const bi = BigInt(raw);
+      return { tag: "int", v: desc === "u64" ? BigInt.asUintN(64, bi) : bi };
+    }
+    if (desc.startsWith("opt:")) {
+      const h = Number(raw);
+      if (h === 0) return VAL_NULL;
+      const opt = handles.get(h);
+      if (!opt.present) return VAL_NULL;
+      const inner = desc.slice(4);
+      const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(opt.value)) : opt.value;
+      return valFromDescRaw(valBits, inner);
+    }
+    if (desc.startsWith("arr:")) {
+      const inner = desc.slice(4);
+      const arr = handles.get(Number(raw));
+      return {
+        tag: "array",
+        v: arr.items.map((item) => {
+          const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+          return valFromDescRaw(valBits, inner);
+        }),
+      };
+    }
+    if (desc.startsWith("set:")) {
+      const inner = desc.slice(4);
+      const s = handles.get(Number(raw));
+      return {
+        tag: "array",
+        v: Array.from(s.items).map((item) => {
+          const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+          return valFromDescRaw(valBits, inner);
+        }),
+      };
+    }
+    if (desc.startsWith("map:")) {
+      const inner = desc.slice(4);
+      const mp = handles.get(Number(raw));
+      const out = new Map();
+      for (const [k, item] of mp.entries.entries()) {
+        const keyStr = texts.read(Number(k));
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        out.set(keyStr, valFromDescRaw(valBits, inner));
+      }
+      return { tag: "map", v: out };
+    }
+    if (desc.startsWith("rec:")) {
+      const gid = Number(desc.slice(4));
+      const st = handles.get(Number(raw));
+      const schema = structSchemas.get(gid);
+      if (!schema) throw new Error(`missing struct schema for genus ${gid}`);
+      const out = new Map();
+      for (let i = 0; i < schema.fields.length; i += 1) {
+        const f = schema.fields[i];
+        const fraw = st.fields[i];
+        if (f.opt) {
+          const oh = Number(fraw);
+          if (oh === 0) {
+            out.set(f.wire, VAL_NULL);
+          } else {
+            const opt = handles.get(oh);
+            if (!opt.present) {
+              out.set(f.wire, VAL_NULL);
+            } else {
+              const innerBits = (f.desc === "f64" || f.desc === "f32") ? f64ToI64Bits(Number(opt.value)) : opt.value;
+              out.set(f.wire, valFromDescRaw(innerBits, f.desc));
+            }
+          }
+        } else {
+          const innerBits = (f.desc === "f64" || f.desc === "f32") ? f64ToI64Bits(Number(fraw)) : fraw;
+          out.set(f.wire, valFromDescRaw(innerBits, f.desc));
+        }
+      }
+      return { tag: "map", v: out };
+    }
+    return VAL_NULL;
+  }
+
+  function defaultValueForDesc(desc) {
+    if (desc === "bool") return { ok: true, raw: 0n };
+    if (desc === "str") return { ok: true, raw: BigInt(texts.intern("")) };
+    if (desc === "f64" || desc === "f32") return { ok: true, raw: f64ToI64Bits(0.0) };
+    if (intRangeOfDesc(desc)) return { ok: true, raw: 0n };
+    if (desc === "inf") return { ok: true, raw: BigInt(handles.alloc({ kind: "inf", value: 0n })) };
+    if (desc.startsWith("opt:")) {
+      const inner = desc.slice(4);
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "option", elemKind: descHostKindCode(inner), present: false, value: 0n })) };
+    }
+    return { ok: false, raw: 0n };
+  }
+
+  function convertValToDesc(v, desc, strict) {
+    if (desc === "none") {
+      if (v.tag === "null") return { ok: true, raw: 0n };
+      return { ok: false, raw: 0n };
+    }
+    if (desc === "val") {
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "value", v })) };
+    }
+    if (desc === "json") {
+      if (!jsonValidateValue(v)) return { ok: false, raw: 0n };
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "json", v: cloneForJson(v) })) };
+    }
+    if (desc === "bool") {
+      if (v.tag !== "bool") return { ok: false, raw: 0n };
+      return { ok: true, raw: v.v ? 1n : 0n };
+    }
+    if (desc === "str") {
+      if (v.tag === "string") return { ok: true, raw: BigInt(texts.intern(v.v)) };
+      if (v.tag === "instant") return { ok: true, raw: BigInt(texts.intern(formatRfc3339Instant(v.v, v.precision ?? 0))) };
+      return { ok: false, raw: 0n };
+    }
+    if (desc === "ins" || desc.startsWith("ins:")) {
+      const prec = desc.startsWith("ins:") ? Number(desc.slice(4)) : 0;
+      if (v.tag === "instant") {
+        const inst = { kind: "instant", nanos: instantTruncate(v.v, prec), precision: prec };
+        return { ok: true, raw: BigInt(handles.alloc(inst)) };
+      }
+      if (v.tag === "string") {
+        const inst = parseRfc3339Instant(v.v, prec);
+        if (!inst) return { ok: false, raw: 0n };
+        return { ok: true, raw: BigInt(handles.alloc(inst)) };
+      }
+      return { ok: false, raw: 0n };
+    }
+    if (desc === "f64" || desc === "f32") {
+      if (v.tag === "float") return { ok: true, raw: f64ToI64Bits(v.v) };
+      if (v.tag === "int" || v.tag === "inf") return { ok: true, raw: f64ToI64Bits(Number(v.v)) };
+      return { ok: false, raw: 0n };
+    }
+    if (desc === "inf") {
+      if (v.tag === "int" || v.tag === "inf") {
+        return { ok: true, raw: BigInt(handles.alloc({ kind: "inf", value: v.v })) };
+      }
+      return { ok: false, raw: 0n };
+    }
+    const range = intRangeOfDesc(desc);
+    if (range) {
+      if (v.tag !== "int") return { ok: false, raw: 0n };
+      const bi = v.v;
+      if (bi < range[0] || bi > range[1]) return { ok: false, raw: 0n };
+      return { ok: true, raw: desc === "u64" ? BigInt.asIntN(64, bi) : bi };
+    }
+    if (desc.startsWith("opt:")) {
+      const inner = desc.slice(4);
+      const ek = descHostKindCode(inner);
+      if (v.tag === "null") {
+        return { ok: true, raw: BigInt(handles.alloc({ kind: "option", elemKind: ek, present: false, value: 0n })) };
+      }
+      const res = convertValToDesc(v, inner, strict);
+      if (!res.ok) return { ok: false, raw: 0n };
+      const ov = (inner === "f64" || inner === "f32") ? i64BitsToF64(res.raw) : res.raw;
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "option", elemKind: ek, present: true, value: ov })) };
+    }
+    if (desc.startsWith("arr:")) {
+      if (v.tag !== "array") return { ok: false, raw: 0n };
+      const inner = desc.slice(4);
+      const ek = descHostKindCode(inner);
+      const items = [];
+      for (const item of v.v) {
+        const res = convertValToDesc(item, inner, strict);
+        if (!res.ok) return { ok: false, raw: 0n };
+        items.push((inner === "f64" || inner === "f32") ? i64BitsToF64(res.raw) : res.raw);
+      }
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "array", elemKind: ek, items })) };
+    }
+    if (desc.startsWith("set:")) {
+      if (v.tag !== "array") return { ok: false, raw: 0n };
+      const inner = desc.slice(4);
+      const ek = descHostKindCode(inner);
+      const items = new Set();
+      for (const item of v.v) {
+        const res = convertValToDesc(item, inner, strict);
+        if (!res.ok) return { ok: false, raw: 0n };
+        const sv = (inner === "f64" || inner === "f32") ? i64BitsToF64(res.raw) : res.raw;
+        items.add(sv);
+      }
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "set", elemKind: ek, items })) };
+    }
+    if (desc.startsWith("map:")) {
+      if (v.tag !== "map") return { ok: false, raw: 0n };
+      const inner = desc.slice(4);
+      const vk = descHostKindCode(inner);
+      const entries = new Map();
+      for (const [k, item] of v.v.entries()) {
+        const res = convertValToDesc(item, inner, strict);
+        if (!res.ok) return { ok: false, raw: 0n };
+        const mv = (inner === "f64" || inner === "f32") ? i64BitsToF64(res.raw) : res.raw;
+        entries.set(BigInt(texts.intern(k)), mv);
+      }
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "map", keyKind: 3, valKind: vk, entries })) };
+    }
+    if (desc.startsWith("rec:")) {
+      if (v.tag !== "map") return { ok: false, raw: 0n };
+      const gid = Number(desc.slice(4));
+      const schema = structSchemas.get(gid);
+      if (!schema) return { ok: false, raw: 0n };
+      const fields = [];
+      for (let i = 0; i < schema.fields.length; i += 1) {
+        const f = schema.fields[i];
+        const has = v.v.has(f.wire);
+        const fval = has ? v.v.get(f.wire) : null;
+        if (f.opt) {
+          const ek = descHostKindCode(f.desc);
+          if (!has || fval.tag === "null") {
+            fields.push(handles.alloc({ kind: "option", elemKind: ek, present: false, value: 0n }));
+          } else {
+            const res = convertValToDesc(fval, f.desc, strict);
+            if (!res.ok) return { ok: false, raw: 0n };
+            const ov = (f.desc === "f64" || f.desc === "f32") ? i64BitsToF64(res.raw) : res.raw;
+            fields.push(handles.alloc({ kind: "option", elemKind: ek, present: true, value: ov }));
+          }
+        } else if (f.desc.startsWith("opt:")) {
+          if (!has || fval.tag === "null") {
+            const inner = f.desc.slice(4);
+            fields.push(handles.alloc({ kind: "option", elemKind: descHostKindCode(inner), present: false, value: 0n }));
+          } else {
+            const res = convertValToDesc(fval, f.desc, strict);
+            if (!res.ok) return { ok: false, raw: 0n };
+            fields.push(Number(res.raw));
+          }
+        } else if (!has) {
+          if (strict) return { ok: false, raw: 0n };
+          const def = defaultValueForDesc(f.desc);
+          if (!def.ok) return { ok: false, raw: 0n };
+          if (f.desc === "f64" || f.desc === "f32") fields.push(i64BitsToF64(def.raw));
+          else if (intRangeOfDesc(f.desc)) fields.push(def.raw);
+          else fields.push(Number(def.raw));
+        } else {
+          const res = convertValToDesc(fval, f.desc, strict);
+          if (!res.ok) return { ok: false, raw: 0n };
+          if (f.desc === "f64" || f.desc === "f32") fields.push(i64BitsToF64(res.raw));
+          else if (intRangeOfDesc(f.desc)) fields.push(res.raw);
+          else fields.push(Number(res.raw));
+        }
+      }
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "struct", genusId: gid, fields })) };
+    }
+    return { ok: false, raw: 0n };
+  }
+
+  function formatDisplayDesc(raw, desc, quoteStrings) {
+    if (desc === "none") return displayTokens.none;
+    if (desc === "bool") return Number(raw) !== 0 ? displayTokens.true : displayTokens.false;
+    if (desc === "str") {
+      const s = texts.read(Number(raw));
+      return quoteStrings ? jsonEscapeString(s) : s;
+    }
+    if (desc === "f64" || desc === "f32") return formatFloat(i64BitsToF64(raw));
+    if (desc === "inf") return handles.get(Number(raw)).value.toString();
+    if (desc === "ins" || desc.startsWith("ins:")) {
+      const ins = handles.get(Number(raw));
+      return formatRfc3339Instant(ins.nanos, ins.precision);
+    }
+    if (desc === "val" || desc === "json") {
+      const v = getValueObj(Number(raw));
+      if (quoteStrings && v.tag === "string") return jsonEscapeString(v.v);
+      return valToCompactString(v, displayTokens);
+    }
+    if (intRangeOfDesc(desc)) {
+      const bi = BigInt(raw);
+      return (desc === "u64" ? BigInt.asUintN(64, bi) : bi).toString();
+    }
+    if (desc.startsWith("opt:")) {
+      const h = Number(raw);
+      if (h === 0) return displayTokens.none;
+      const opt = handles.get(h);
+      if (!opt.present) return displayTokens.none;
+      const inner = desc.slice(4);
+      const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(opt.value)) : opt.value;
+      return formatDisplayDesc(valBits, inner, quoteStrings);
+    }
+    if (desc.startsWith("arr:")) {
+      const inner = desc.slice(4);
+      const arr = handles.get(Number(raw));
+      return "[" + arr.items.map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "]";
+    }
+    if (desc.startsWith("set:")) {
+      const inner = desc.slice(4);
+      const s = handles.get(Number(raw));
+      return "{" + Array.from(s.items).map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "}";
+    }
+    if (desc.startsWith("map:")) {
+      const inner = desc.slice(4);
+      const mp = handles.get(Number(raw));
+      const pairs = Array.from(mp.entries.entries()).map(([k, item]) => {
+        const ks = texts.read(Number(k));
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return [ks, formatDisplayDesc(valBits, inner, true)];
+      });
+      pairs.sort((a, b) => utf8Cmp(a[0], b[0]));
+      return "{" + pairs.map(([k, vs]) => `${jsonEscapeString(k)}: ${vs}`).join(", ") + "}";
+    }
+    if (desc.startsWith("rec:")) {
+      const gid = Number(desc.slice(4));
+      const st = handles.get(Number(raw));
+      const schema = structSchemas.get(gid);
+      if (!schema) return `Record#${gid}`;
+      const parts = [];
+      for (let i = 0; i < schema.fields.length; i += 1) {
+        const f = schema.fields[i];
+        const fdesc = f.opt ? `opt:${f.desc}` : f.desc;
+        const fraw = st.fields[i];
+        const bits = (fdesc === "f64" || fdesc === "f32") ? f64ToI64Bits(Number(fraw)) : fraw;
+        parts.push(`${f.name} = ${formatDisplayDesc(bits, fdesc, true)}`);
+      }
+      return `${schema.name} { ${parts.join(", ")} }`;
+    }
+    return "";
+  }
 
   function raiseHostError(msg) {
     if (catchDepth > 0) {
@@ -1038,6 +1722,9 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       }
       return 1;
     }
+    if (a?.kind === "instant" && b?.kind === "instant") return a.nanos === b.nanos && a.precision === b.precision ? 1 : 0;
+    if (a?.kind === "value" && b?.kind === "value") return valEqual(a.v, b.v) ? 1 : 0;
+    if (a?.kind === "json" && b?.kind === "json") return valEqual(a.v, b.v) ? 1 : 0;
     if (!a || !b || a.kind !== "struct" || b.kind !== "struct") return 0;
     if (a.genusId !== b.genusId || a.fields.length !== b.fields.length) return 0;
     for (let i = 0; i < a.fields.length; i += 1) {
@@ -1391,6 +2078,12 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       return handles.alloc({ kind: "option", elemKind, present: false, value: 0n });
     },
     __faber_rt_v1_option_some(val, elemKind) {
+      if (elemKind === 3) {
+        const obj = handles.tryGet(Number(val));
+        if (obj?.kind === "value" && obj.v.tag === "null") {
+          return handles.alloc({ kind: "option", elemKind, present: false, value: 0n });
+        }
+      }
       return handles.alloc({ kind: "option", elemKind, present: true, value: val });
     },
     __faber_rt_v1_option_some_f64(val, elemKind) {
@@ -2421,6 +3114,96 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
         }
       }
       return isUnsigned ? BigInt.asIntN(64, result) : result;
+    },
+    __faber_rt_v1_val_null() {
+      return handles.alloc({ kind: "value", v: VAL_NULL });
+    },
+    __faber_rt_v1_val_bool(b) {
+      return handles.alloc({ kind: "value", v: { tag: "bool", v: b !== 0 } });
+    },
+    __faber_rt_v1_val_i64(n) {
+      return handles.alloc({ kind: "value", v: { tag: "int", v: BigInt(n) } });
+    },
+    __faber_rt_v1_val_f64(x) {
+      return handles.alloc({ kind: "value", v: { tag: "float", v: Number(x) } });
+    },
+    __faber_rt_v1_val_text(h) {
+      return handles.alloc({ kind: "value", v: { tag: "string", v: texts.read(h) } });
+    },
+    __faber_rt_v1_val_array_new() {
+      return handles.alloc({ kind: "value", v: { tag: "array", v: [] } });
+    },
+    __faber_rt_v1_val_array_push(arrH, itemH) {
+      handles.get(arrH).v.v.push(getValueObj(itemH));
+    },
+    __faber_rt_v1_val_map_new() {
+      return handles.alloc({ kind: "value", v: { tag: "map", v: new Map() } });
+    },
+    __faber_rt_v1_val_map_put(mapH, keyH, itemH) {
+      handles.get(mapH).v.v.set(texts.read(keyH), getValueObj(itemH));
+    },
+    __faber_rt_v1_val_to_json(valH) {
+      const v = getValueObj(valH);
+      if (!jsonValidateValue(v)) {
+        failValueConv("value to json conversion failed");
+        return 0;
+      }
+      return handles.alloc({ kind: "json", v: cloneForJson(v) });
+    },
+    __faber_rt_v1_json_to_val(jsonH) {
+      return handles.alloc({ kind: "value", v: getValueObj(jsonH) });
+    },
+    __faber_rt_v1_val_is(valH, descH) {
+      const v = getValueObj(valH);
+      const desc = texts.read(descH);
+      switch (desc) {
+        case "none": return v.tag === "null" ? 1 : 0;
+        case "bool": return v.tag === "bool" ? 1 : 0;
+        case "int": return v.tag === "int" ? 1 : 0;
+        case "inf": return v.tag === "int" || v.tag === "inf" ? 1 : 0;
+        case "float": return v.tag === "float" ? 1 : 0;
+        case "string": return v.tag === "string" ? 1 : 0;
+        case "instant": return v.tag === "instant" ? 1 : 0;
+        case "array": return v.tag === "array" ? 1 : 0;
+        case "map": return v.tag === "map" ? 1 : 0;
+        case "json": return jsonValidateValue(v) ? 1 : 0;
+        case "value": return 1;
+        default: return 0;
+      }
+    },
+    __faber_rt_v1_val_from_desc(raw, descH) {
+      return handles.alloc({ kind: "value", v: valFromDescRaw(raw, texts.read(descH)) });
+    },
+    __faber_rt_v1_val_to_desc(valH, descH, strict) {
+      const v = getValueObj(valH);
+      const desc = texts.read(descH);
+      const res = convertValToDesc(v, desc, strict !== 0);
+      if (!res.ok) {
+        failValueConv("value to record conversion failed");
+        return 0n;
+      }
+      return res.raw;
+    },
+    __faber_rt_v1_instant_from_text(textH, prec) {
+      const inst = parseRfc3339Instant(texts.read(textH), prec);
+      if (!inst) {
+        failValueConv("invalid RFC3339 instant");
+        return 0;
+      }
+      return handles.alloc(inst);
+    },
+    __faber_rt_v1_instant_text(instH) {
+      const inst = handles.get(instH);
+      return texts.intern(formatRfc3339Instant(inst.nanos, inst.precision));
+    },
+    __faber_rt_v1_schema_register(genusId, nameH, specH) {
+      structSchemas.set(genusId, {
+        name: texts.read(nameH),
+        fields: parseSchemaSpec(texts.read(specH)),
+      });
+    },
+    __faber_rt_v1_display_desc(raw, descH) {
+      return texts.intern(formatDisplayDesc(raw, texts.read(descH), false));
     },
   };
 

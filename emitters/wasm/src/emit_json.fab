@@ -1,0 +1,632 @@
++++ toml
+locale = "en"
+
++++ faber
+# JSON, `value`, `instant`, `@ json` schema metadata, dynamic type-check, and
+# schema-aware display lowering helpers for `faber-emit-wasm`.
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_aggregates" let ea
+
+import from "./emit_state" let es
+
+import from "./emit_types" let et
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+import from "./units" let ug
+
+@ public
+fn has_json_annotation(sexp.Tree htree, int annots_node) → bool {
+    let list<int> aks ← hir.kids_or_empty(htree, annots_node)
+
+    for range 1 ‥ aks.length() let i {
+        let list<int> item ← hir.kids_or_empty(htree, aks[i])
+
+        if item.length() ≽ 2 and hir.head_sym(htree, aks[i]) ≡ "annotation" {
+            if hir.string_atom_text(htree, item[1]) ≡ "json" then return true
+        }
+    }
+
+    return false
+}
+
+fn unwrap_annotation_string(sexp.Tree htree, int val_node) → string {
+    let string head ← hir.head_sym(htree, val_node)
+    let list<int> ks ← hir.kids_or_empty(htree, val_node)
+
+    if head ≡ "expr" and ks.length() ≽ 2 then return unwrap_annotation_string(htree, ks[1])
+
+    if head ≡ "expression" and ks.length() ≽ 5 then return unwrap_annotation_string(htree, ks[4])
+
+    if head ≡ "literal" and ks.length() ≽ 2 then return unwrap_annotation_string(htree, ks[1])
+
+    if head ≡ "string" and ks.length() ≽ 2 then return hir.string_atom_text(htree, ks[1])
+
+    return hir.string_atom_text(htree, val_node)
+}
+
+@ public
+fn extract_field_wire_key(sexp.Tree htree, int field_annots_node, string default_name) → string {
+    let list<int> aks ← hir.kids_or_empty(htree, field_annots_node)
+
+    for range 1 ‥ aks.length() let i {
+        let list<int> item ← hir.kids_or_empty(htree, aks[i])
+
+        if item.length() ≺ 3 or hir.head_sym(htree, aks[i]) ≢ "annotation" then continue
+
+        if hir.string_atom_text(htree, item[1]) ≢ "json" then continue
+
+        let list<int> fields ← hir.kids_or_empty(htree, item[2])
+
+        for range 1 ‥ fields.length() let j {
+            let list<int> fks ← hir.kids_or_empty(htree, fields[j])
+
+            if fks.length() ≺ 3 or hir.head_sym(htree, fields[j]) ≢ "field" then continue
+
+            let string key ← hir.string_atom_text(htree, fks[1])
+
+            if key ≡ "nomen" or key ≡ "name" then return unwrap_annotation_string(htree, fks[2])
+        }
+    }
+
+    return default_name
+}
+
+@ public
+fn extract_field_is_opt(sexp.Tree htree, list<int> fk) → bool {
+    if fk.length() ≺ 6 then return false
+
+    return hir.parse_bool_atom(htree, fk[5])
+}
+
+@ public
+fn parse_json_int_atom(sexp.Tree htree, int node_id) → int {
+    let string raw ← hir.atom_text(htree, node_id)
+
+    if raw.starts_with("+") then return (raw[1 ‥ raw.length()]) ↦ int ⊥ 0
+
+    return raw ↦ int ⊥ 0
+}
+
+@ public
+fn instant_precision_code(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return 0
+
+    let list<int> ks ← hir.kids_or_empty(htree, nid)
+
+    if ks.length() ≽ 3 and hir.head_sym(htree, nid) ≡ "primitive" {
+        switch hir.atom_text(htree, ks[2]) {
+            case "ms", "millis", "millisecunda" { return 1 }
+            case "us", "micros", "microsecunda" { return 2 }
+            case "ns", "nanos", "nanosecunda" { return 3 }
+            default { return 0 }
+        }
+    }
+
+    return 0
+}
+
+fn int_desc_for_sized(sexp.Tree htree, int nid) → string {
+    if hir.kid_count(htree, nid) ≺ 3 then return "i64"
+
+    switch hir.atom_text(htree, hir.kid_at(htree, nid, 2)) {
+        case "i8" { return "i8" }
+        case "i16" { return "i16" }
+        case "i32" { return "i32" }
+        case "i64" { return "i64" }
+        case "u8" { return "u8" }
+        case "u16" { return "u16" }
+        case "u32" { return "u32" }
+        case "u64" { return "u64" }
+        case "inf" { return "inf" }
+        default { return "i64" }
+    }
+}
+
+fn union_non_none_member(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int union_nid
+) → int {
+    let int kn ← hir.kid_count(htree, union_nid)
+
+    for range 1 ‥ kn let i {
+        let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, union_nid, i))
+        let int mid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, mty)
+
+        if mid ≺ 0 then continue
+
+        if hir.head_sym(htree, mid) ≡ "primitive" and hir.kid_count(htree, mid) ≽ 2 {
+            if hir.atom_text(htree, hir.kid_at(htree, mid, 1)) ≡ "none" then continue
+        }
+
+        return mty
+    }
+
+    return -1
+}
+
+@ public
+fn type_desc(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<ug.UnitInfo> units,
+    mb.WasmModule mod,
+    int uid,
+    int ty_id
+) → string {
+    if ty_id ≺ 0 then return "none"
+
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return "i64"
+
+    let string head ← hir.head_sym(htree, nid)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if head ≡ "primitive" and kn ≽ 2 {
+        switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
+            case "none", "void", "never" { return "none" }
+            case "bool" { return "bool" }
+            case "int", "signed", "unsigned" { return "i64" }
+            case "float", "decimal" { return "f64" }
+            case "string", "char", "ascii" { return "str" }
+            case "inf" { return "inf" }
+            case "json" { return "json" }
+            case "value" { return "val" }
+            case "instant" {
+                let int prec ← instant_precision_code(htree, type_nodes, mut resolved_types, peeled)
+                return «ins:§»(prec)
+            }
+            default { return "none" }
+        }
+    }
+
+    if head ≡ "sized-numeric" and kn ≽ 2 {
+        if hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then return "f64"
+
+        return int_desc_for_sized(htree, nid)
+    }
+
+    if head ≡ "bits" then return "b8"
+
+    if head ≡ "modular-word" and kn ≽ 2 {
+        switch hir.atom_text(htree, hir.kid_at(htree, nid, 1)) {
+            case "u8", "b8" { return "u8" }
+            case "u16" { return "u16" }
+            case "u32" { return "u32" }
+            case "u64" { return "u64" }
+            default { return "i64" }
+        }
+    }
+
+    if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "str"
+
+    if head ≡ "option" and kn ≽ 2 {
+        let int inner ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+        return «opt:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, inner))
+    }
+
+    if head ≡ "union" and et.union_has_none(htree, type_nodes, mut resolved_types, nid) {
+        let int inner ← union_non_none_member(htree, type_nodes, mut resolved_types, nid)
+        return «opt:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, inner))
+    }
+
+    if (head ≡ "array" or head ≡ "bounded-array") and kn ≽ 2 {
+        let int elem ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+        return «arr:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, elem))
+    }
+
+    if head ≡ "set" and kn ≽ 2 {
+        let int elem ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+        return «set:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, elem))
+    }
+
+    if head ≡ "map" and kn ≽ 3 {
+        let int val_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
+        return «map:§»(type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, val_ty))
+    }
+
+    if head ≡ "struct" and kn ≽ 2 {
+        let int sdef ← hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
+        let int sidx ← ea.resolve_struct_idx(mod, units, uid, sdef)
+
+        if sidx ≽ 0 then return «rec:§»(mod.structs[sidx].genus_id)
+    }
+
+    return "none"
+}
+
+fn escape_schema_text(string s) → string {
+    if ¬s.contains("\\") and ¬s.contains("\t") and ¬s.contains("\n") and ¬s.contains("\r") then return s
+
+    mut string out ← s.replace("\\", "\\\\")
+    out ← out.replace("\t", "\\t")
+    out ← out.replace("\n", "\\n")
+    out ← out.replace("\r", "\\r")
+    return out
+}
+
+@ public
+fn emit_schema_registrations(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut es.FnState st,
+    mut mb.WasmModule mod
+) → void {
+    if mod.imp_schema_register ≺ 0 then return
+
+    for range 0 ‥ mod.structs.length() let si {
+        let mb.StructMeta sm ← mod.structs[si]
+
+        if sm.field_ty_ids.length() ≢ sm.field_names.length() then continue
+
+        let int suid ← sm.unit_id
+
+        if suid ≺ 0 or suid ≽ units.length() then continue
+
+        let sexp.Tree shtree ← trees[units[suid].tree_idx]
+        let list<int> tnodes ← units[suid].type_nodes
+        mut list<int> rtypes ← copy units[suid].resolved_types
+        mut list<string> tkinds ← copy units[suid].type_kinds
+        mut string spec ← ""
+
+        for range 0 ‥ sm.field_names.length() let fi {
+            let string fname ← escape_schema_text(sm.field_names[fi])
+            let string wire ← escape_schema_text(when fi ≺ sm.field_wire_keys.length() then sm.field_wire_keys[fi] else sm.field_names[fi])
+            let string opt_flag ← when fi ≺ sm.field_is_opt.length() and sm.field_is_opt[fi] then "1" else "0"
+            let string fdesc ← type_desc(shtree, tnodes, mut rtypes, mut tkinds, units, mod, suid, sm.field_ty_ids[fi])
+
+            if fi ≻ 0 {
+                spec ← spec + "\n"
+            }
+
+            spec ← spec + "§\t§\t§\t§"(fname, wire, opt_flag, fdesc)
+        }
+
+        units[suid].resolved_types ← rtypes
+        units[suid].type_kinds ← tkinds
+        st.i32_const(sm.genus_id)
+        es.emit_text_const(mut st, mut mod, sm.name)
+        es.emit_text_const(mut st, mut mod, spec)
+        st.call(mod.imp_schema_register)
+    }
+}
+
+@ public
+fn emit_json_tree(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int vnode
+) → void {
+    let string vtag ← hir.head_sym(htree, vnode)
+    let list<int> vks ← hir.kids_or_empty(htree, vnode)
+
+    if vtag ≡ "null" or vtag ≡ "nil" {
+        st.call(mod.imp_val_null)
+        return
+    }
+
+    if vtag ≡ "bool" and vks.length() ≽ 2 {
+        st.i32_const(when hir.parse_bool_atom(htree, vks[1]) then 1 else 0)
+        st.call(mod.imp_val_bool)
+        return
+    }
+
+    if vtag ≡ "int" and vks.length() ≽ 2 {
+        st.i64_const(parse_json_int_atom(htree, vks[1]))
+        st.call(mod.imp_val_i64)
+        return
+    }
+
+    if vtag ≡ "big-int" and vks.length() ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.atom_text(htree, vks[1]))
+        st.call(mod.imp_inf_from_text)
+        st.op(binary.OP_I64_EXTEND_I32_S)
+        es.emit_text_const(mut st, mut mod, "inf")
+        st.call(mod.imp_val_from_desc)
+        return
+    }
+
+    if (vtag ≡ "float" or vtag ≡ "float-text") and vks.length() ≽ 2 {
+        let int fnode ← vks[1]
+
+        if hir.kid_count(htree, fnode) ≽ 2 {
+            let int bits ← hir.parse_u64_bits_atom(htree, hir.kid_at(htree, fnode, 1))
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, bits)
+            st.call(mod.imp_val_f64)
+            return
+        }
+    }
+
+    if vtag ≡ "string" and vks.length() ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, vks[1]))
+        st.call(mod.imp_val_text)
+        return
+    }
+
+    if vtag ≡ "array" {
+        let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.call(mod.imp_val_array_new)
+        st.local_set(arr_loc)
+
+        for range 1 ‥ vks.length() let i {
+            st.local_get(arr_loc)
+            emit_json_tree(htree, mut st, mut mod, mut err, vks[i])
+            st.call(mod.imp_val_array_push)
+        }
+
+        st.local_get(arr_loc)
+        return
+    }
+
+    if vtag ≡ "object" {
+        let int map_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.call(mod.imp_val_map_new)
+        st.local_set(map_loc)
+
+        for range 1 ‥ vks.length() let i {
+            let list<int> mk ← hir.kids_or_empty(htree, vks[i])
+
+            if hir.head_sym(htree, vks[i]) ≢ "member" or mk.length() ≺ 4 then continue
+
+            st.local_get(map_loc)
+            es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, mk[2]))
+            emit_json_tree(htree, mut st, mut mod, mut err, mk[3])
+            st.call(mod.imp_val_map_put)
+        }
+
+        st.local_get(map_loc)
+        return
+    }
+
+    err.set_err("wasm_unsupported_literal_not_yet", vtag, «unsupported json value kind: §»(vtag))
+}
+
+@ public
+fn emit_json_literal(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int json_node
+) → void {
+    let list<int> jks ← hir.kids_or_empty(htree, json_node)
+
+    if jks.length() ≺ 2 {
+        st.call(mod.imp_val_null)
+    }
+    else {
+        emit_json_tree(htree, mut st, mut mod, mut err, jks[1])
+    }
+
+    st.call(mod.imp_val_to_json)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+}
+
+@ public
+fn emit_value_literal(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int inner,
+    string lkind,
+    int ikn
+) → void {
+    if lkind ≡ "nil" or lkind ≡ "null" {
+        st.call(mod.imp_val_null)
+        return
+    }
+
+    if lkind ≡ "bool" and ikn ≽ 2 {
+        st.i32_const(when hir.parse_bool_atom(htree, hir.kid_at(htree, inner, 1)) then 1 else 0)
+        st.call(mod.imp_val_bool)
+        return
+    }
+
+    if lkind ≡ "int" and ikn ≽ 2 {
+        st.i64_const(hir.parse_int_atom(htree, hir.kid_at(htree, inner, 1)))
+        st.call(mod.imp_val_i64)
+        return
+    }
+
+    if lkind ≡ "big-int" and ikn ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.atom_text(htree, hir.kid_at(htree, inner, 1)))
+        st.call(mod.imp_inf_from_text)
+        st.op(binary.OP_I64_EXTEND_I32_S)
+        es.emit_text_const(mut st, mut mod, "inf")
+        st.call(mod.imp_val_from_desc)
+        return
+    }
+
+    if (lkind ≡ "float" or lkind ≡ "float-text" or lkind ≡ "math-atom") and ikn ≽ 2 {
+        let int fnode ← hir.kid_at(htree, inner, 1)
+
+        if hir.kid_count(htree, fnode) ≽ 2 {
+            let int bits ← hir.parse_u64_bits_atom(htree, hir.kid_at(htree, fnode, 1))
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, bits)
+            st.call(mod.imp_val_f64)
+            return
+        }
+    }
+
+    if (lkind ≡ "string" or lkind ≡ "ascii" or lkind ≡ "char") and ikn ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, hir.kid_at(htree, inner, 1)))
+        st.call(mod.imp_val_text)
+        return
+    }
+
+    if lkind ≡ "json" and ikn ≽ 2 {
+        emit_json_tree(htree, mut st, mut mod, mut err, hir.kid_at(htree, inner, 1))
+        return
+    }
+
+    err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported value literal kind: §»(lkind))
+}
+
+@ public
+fn emit_pack_raw_i64(mut es.FnState st, string sk) → void {
+    if sk ≡ "float" {
+        st.op(binary.OP_I64_REINTERPRET_F64)
+        return
+    }
+
+    if es.is_i32_handle_kind(sk) {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+}
+
+@ public
+fn emit_unpack_raw_i64(mut es.FnState st, string tk) → void {
+    if tk ≡ "float" {
+        st.op(binary.OP_F64_REINTERPRET_I64)
+        return
+    }
+
+    if es.is_i32_handle_kind(tk) {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+}
+
+@ public
+fn emit_json_or_value_conversion(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<ug.UnitInfo> units,
+    int uid,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int src_ty,
+    int dst_ty,
+    string sk,
+    string tk
+) → bool {
+    if sk ≡ "json" and tk ≡ "value" {
+        st.call(mod.imp_json_to_val)
+        return true
+    }
+
+    if sk ≡ "value" and tk ≡ "json" {
+        st.call(mod.imp_val_to_json)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return true
+    }
+
+    if sk ≡ "instant" and tk ≡ "string" {
+        st.call(mod.imp_instant_text)
+        return true
+    }
+
+    if sk ≡ "string" and tk ≡ "instant" {
+        let int prec ← instant_precision_code(htree, type_nodes, mut resolved_types, dst_ty)
+        st.i32_const(prec)
+        st.call(mod.imp_instant_from_text)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return true
+    }
+
+    if sk ≡ "array" and tk ≡ "array" then return true
+
+    if sk ≡ "void" and tk ≡ "value" {
+        st.op(binary.OP_DROP)
+        st.call(mod.imp_val_null)
+        return true
+    }
+
+    if sk ≡ "void" and tk ≡ "json" {
+        st.op(binary.OP_DROP)
+        st.call(mod.imp_val_null)
+        st.call(mod.imp_val_to_json)
+        return true
+    }
+
+    if tk ≡ "value" and sk ≢ "value" {
+        let string sdesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, src_ty)
+        emit_pack_raw_i64(mut st, sk)
+        es.emit_text_const(mut st, mut mod, sdesc)
+        st.call(mod.imp_val_from_desc)
+        return true
+    }
+
+    if tk ≡ "json" and sk ≢ "json" {
+        let string sdesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, src_ty)
+        emit_pack_raw_i64(mut st, sk)
+        es.emit_text_const(mut st, mut mod, sdesc)
+        st.call(mod.imp_val_from_desc)
+        st.call(mod.imp_val_to_json)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return true
+    }
+
+    if (sk ≡ "value" or sk ≡ "json") and tk ≢ "value" and tk ≢ "json" {
+        let string ddesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, dst_ty)
+        let int strict ← when sk ≡ "json" then 1 else 0
+        es.emit_text_const(mut st, mut mod, ddesc)
+        st.i32_const(strict)
+        st.call(mod.imp_val_to_desc)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        emit_unpack_raw_i64(mut st, tk)
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn val_test_desc(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int target_ty
+) → string {
+    let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
+
+    if tk ≡ "void" then return "none"
+
+    return tk
+}
+
+@ public
+fn emit_display_desc(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<ug.UnitInfo> units,
+    int uid,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int ty_id,
+    string kind
+) → void {
+    let string desc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, ty_id)
+    emit_pack_raw_i64(mut st, kind)
+    es.emit_text_const(mut st, mut mod, desc)
+    st.call(mod.imp_display_desc)
+}

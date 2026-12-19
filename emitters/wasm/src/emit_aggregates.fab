@@ -7,6 +7,8 @@ locale = "en"
 
 import from "norma:sexp"
 
+import from "./binary"
+
 import from "./emit_state" let es
 
 import from "./emit_types" let et
@@ -16,6 +18,47 @@ import from "./hir"
 import from "./module_builder" let mb
 
 import from "./units" let ug
+
+fn unwrap_annot_str(sexp.Tree htree, int val_node) → string {
+    let string head ← hir.head_sym(htree, val_node)
+    let list<int> ks ← hir.kids_or_empty(htree, val_node)
+
+    if head ≡ "expr" and ks.length() ≽ 2 then return unwrap_annot_str(htree, ks[1])
+
+    if head ≡ "expression" and ks.length() ≽ 5 then return unwrap_annot_str(htree, ks[4])
+
+    if head ≡ "literal" and ks.length() ≽ 2 then return unwrap_annot_str(htree, ks[1])
+
+    if head ≡ "string" and ks.length() ≽ 2 then return hir.string_atom_text(htree, ks[1])
+
+    return hir.string_atom_text(htree, val_node)
+}
+
+fn extract_json_wire_key(sexp.Tree htree, int field_annots_node, string default_name) → string {
+    let list<int> aks ← hir.kids_or_empty(htree, field_annots_node)
+
+    for range 1 ‥ aks.length() let i {
+        let list<int> item ← hir.kids_or_empty(htree, aks[i])
+
+        if item.length() ≺ 3 or hir.head_sym(htree, aks[i]) ≢ "annotation" then continue
+
+        if hir.string_atom_text(htree, item[1]) ≢ "json" then continue
+
+        let list<int> fields ← hir.kids_or_empty(htree, item[2])
+
+        for range 1 ‥ fields.length() let j {
+            let list<int> fks ← hir.kids_or_empty(htree, fields[j])
+
+            if fks.length() ≺ 3 or hir.head_sym(htree, fields[j]) ≢ "field" then continue
+
+            let string key ← hir.string_atom_text(htree, fks[1])
+
+            if key ≡ "nomen" or key ≡ "name" then return unwrap_annot_str(htree, fks[2])
+        }
+    }
+
+    return default_name
+}
 
 fn refuse_unsupported_kind(mut es.EmitErr err, string k, string shape) → bool {
     if k ≡ "unsupported" {
@@ -151,6 +194,8 @@ fn collect_struct(
     let string name ← hir.atom_text(htree, ks[1])
     let list<int> fks ← hir.kids_or_empty(htree, ks[3])
     mut list<string> fnames ← []
+    mut list<string> fwire_keys ← []
+    mut list<bool> fis_opt ← []
     mut list<int> ftypes ← []
     mut list<int> fopt_codes ← []
     mut list<int> fty_ids ← []
@@ -166,16 +211,31 @@ fn collect_struct(
 
         if refuse_unsupported_kind(mut err, fkind, «struct field ty §»(fty_id)) then return -1
 
-        fnames.append(hir.atom_text(htree, fk[2]))
-        ftypes.append(et.wasm_val_type_of_kind(fkind))
-        fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
+        let string fname ← hir.atom_text(htree, fk[2])
+        let bool is_opt ← fk.length() ≽ 6 and hir.parse_bool_atom(htree, fk[5])
+        let string wire_key ← when fk.length() ≽ 7 then extract_json_wire_key(htree, fk[6], fname) else fname
+        fnames.append(fname)
+        fwire_keys.append(wire_key)
+        fis_opt.append(is_opt)
+
+        if is_opt and fkind ≢ "option" {
+            ftypes.append(binary.VAL_I32)
+            fopt_codes.append(es.host_kind_code(fkind))
+        }
+        else {
+            ftypes.append(et.wasm_val_type_of_kind(fkind))
+            fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
+        }
+
         fty_ids.append(fty_id)
-        feq_kinds ← feq_kinds + es.struct_field_eq_char(fkind)
+        feq_kinds ← feq_kinds + es.struct_field_eq_char(when is_opt and fkind ≢ "option" then "option" else fkind)
     }
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
     let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
+    mod.structs[sidx].field_wire_keys ← fwire_keys
+    mod.structs[sidx].field_is_opt ← fis_opt
 
     for range 0 ‥ fty_ids.length() let fi {
         let int fty_id ← fty_ids[fi]

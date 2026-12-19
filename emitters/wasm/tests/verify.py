@@ -217,6 +217,8 @@ def test_fixtures_parity():
             "sort_keyed_and_via",
             "loops_and_stmts",
             "higher_order_and_reduce",
+            "reject_unsupported_type",
+            "json_and_instant",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -251,7 +253,7 @@ def test_fixtures_parity():
 
 def test_refusal():
     for name, expected_issue in [
-        ("reject_unsupported_type", "wasm_unsupported_type_not_yet"),
+        ("reject_tensor", "wasm_unsupported_type_not_yet"),
     ]:
         fab = FIX_DIR / f"{name}.fab"
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
@@ -2017,6 +2019,97 @@ HOST_ONLY_ALLOWLIST = {
 }
 
 
+def _corpus_expected_stdout(fab_path: pathlib.Path) -> str:
+    text = fab_path.read_text(encoding="utf-8")
+    marker = "+++ text stdout\n"
+    idx = text.find(marker)
+    assert idx >= 0, f"missing +++ text stdout section in {fab_path}"
+    body = text[idx + len(marker):]
+    next_sec = body.find("\n+++ ")
+    if next_sec >= 0:
+        body = body[:next_sec + 1]
+    return body
+
+
+def test_json_genus_corpus():
+    """Verify all 12 runtime corpus/behavior/json-genus cases on host.mjs & browser.mjs."""
+    corpus_dir = WASM_DIR.parent.parent / "corpus" / "behavior" / "json-genus"
+    cases = [
+        ("backslash-wire-key-keeps-one-backslash", "native"),
+        ("collection-field-conversion", "corpus"),
+        ("genus-instant-field-renders-as-wire-text", "native"),
+        ("json-genus-wire-key-ignores-non-json-annotation-nomen", "native"),
+        ("json-to-genus-rejects-missing-required-primitive-fields", "trap"),
+        ("nested-genus-fields-decode-through-aliases-options-and-sponte", "native"),
+        ("nullable-collection-slots", "corpus"),
+        ("primitive-kind-failures-propagate-through-nested-records", "native"),
+        ("valor-to-genus-fills-missing-primitives-with-natural-defaults", "native"),
+        ("wire-keys-with-quote-brace-and-breakout-text-decode", "native"),
+        ("wire-keys-with-quote-brace-and-breakout-text-encode", "native"),
+        ("wire-keys-with-quote-brace-and-breakout-text-stringify", "native"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for case_name, mode in cases:
+            fabs = sorted((corpus_dir / case_name).glob("*.fab"))
+            assert len(fabs) == 1, f"expected 1 .fab in {case_name}, found {fabs}"
+            fab = fabs[0]
+
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            if em.returncode != 0:
+                raise RuntimeError(f"emit failed for {case_name}: rc={em.returncode}\n{em.stderr.decode()}")
+
+            wasm_bytes = em.stdout
+            assert wasm_bytes[:8] == b"\x00asm\x01\x00\x00\x00", f"bad wasm header for {case_name}"
+            wasm_path = tmp_dir / f"{case_name}.wasm"
+            wasm_path.write_bytes(wasm_bytes)
+
+            if mode == "trap":
+                ref = subprocess.run([FABER, "run", str(fab)], capture_output=True, text=True, encoding="utf-8")
+                assert ref.returncode != 0, f"expected native nonzero exit for {case_name}"
+                assert "value to record conversion failed" in ref.stderr, ref.stderr
+                for runner in ("host.mjs", "browser.mjs"):
+                    r = subprocess.run(
+                        [
+                            "node",
+                            "--input-type=module",
+                            "-e",
+                            (
+                                f"import {{ instantiateFaber }} from {json.dumps(str(RUNTIME_DIR / runner))};\n"
+                                f"import fs from 'node:fs';\n"
+                                f"const inst = instantiateFaber(fs.readFileSync({json.dumps(str(wasm_path))}), {{ onDiagnostic: () => {{}} }});\n"
+                                f"(inst.exports.incipit ?? inst.exports.main)();\n"
+                            ),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                    )
+                    assert r.returncode != 0, f"expected nonzero exit on {runner} for {case_name}"
+                    assert "value to record conversion failed" in r.stderr, (runner, r.stderr)
+                print(f"[PASS] json-genus/{case_name} -> trap parity on host.mjs & browser.mjs")
+                continue
+
+            if mode == "native":
+                ref = subprocess.run(
+                    [FABER, "run", str(fab)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=True,
+                )
+                expected = ref.stdout
+            else:
+                expected = _corpus_expected_stdout(fab)
+
+            out_host = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+            out_browser = run_node_wasm(RUNTIME_DIR / "browser.mjs", wasm_path)
+            assert out_host == expected, f"{case_name} host.mjs mismatch:\nGOT:\n{out_host!r}\nEXP:\n{expected!r}"
+            assert out_browser == expected, f"{case_name} browser.mjs mismatch:\nGOT:\n{out_browser!r}\nEXP:\n{expected!r}"
+            print(f"[PASS] json-genus/{case_name} -> {len(wasm_bytes)}B .wasm ({mode} parity on host.mjs & browser.mjs)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -2052,6 +2145,7 @@ if __name__ == "__main__":
     test_refusal_categories_source()
     test_capabilities()
     test_fixtures_parity()
+    test_json_genus_corpus()
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()

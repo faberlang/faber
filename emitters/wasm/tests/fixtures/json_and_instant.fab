@@ -1,0 +1,94 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:json"
+
+@ json
+class Meta {
+    @ meta { name = "ignored" }
+    @ json { name = "wire_tag" }
+    mut string tag
+    @ json { name = "a\\b" }
+    mut int slashed
+}
+
+@ json
+class Payload {
+    mut string name
+    mut int count
+    mut bool active
+    mut f64 score
+    mut Meta meta
+    mut int note optional
+}
+
+@ json
+class Event {
+    let instant at
+}
+
+main {
+    let json doc ← {
+        "name": "Ada",
+        "count": 7,
+        "active": true,
+        "score": 2.5,
+        "meta": {
+            "wire_tag": "ok",
+            "a\\b": 9
+        },
+        "extra": null,
+        "nested": [{ "k": false }]
+    }
+    let string compact ← json.stringify(doc)
+    let json reparsed ← json.parse(compact) ⊥ { "bad": true }
+    let Payload decoded ← reparsed ↦ Payload
+    console.out ⇇ "§ § § § § §\n"(decoded.name, decoded.count, decoded.active, decoded.score, decoded.meta.tag, decoded.meta.slashed)
+
+    if decoded.note ⊨ none {
+        console.out ⇇ "note=none\n"
+    }
+
+    let map<string, f64> ratios ← { "ratio": 2.5, "half": 0.5 }
+    console.out ⇇ "§ §\n"(ratios["ratio"], ratios["half"])
+
+    let value v_str ← "1979-05-27T07:32:00Z"
+    let instant ins ← v_str ↦ instant
+    let string ins_text ← ins ↦ string
+    console.out ⇇ "ins=§\n"(ins_text)
+
+    let Event ev ← Event { at = ins }
+    console.out ⇇ "ev=§\n"(json.stringify(ev ↦ json))
+
+    let value v_bad_ins ← "not-a-date"
+    let instant ins_fb ← v_bad_ins ↦ instant ⊥ ins
+    console.out ⇇ "ins_fb=§\n"(ins_fb ↦ string)
+
+    let value v_num ← 42
+    let value v_flt ← 3.5
+    let value v_bool ← true
+    let value v_nil ← null
+    console.out ⇇ "is=§ § § § §\n"(v_nil ⊨ none, v_bool ⊨ bool, v_num ⊨ int, v_flt ⊨ float, v_str ⊨ string)
+
+    let json ∪ none bad ← json.try_parse("{bad]")
+    let json ∪ none good ← json.try_parse(«{"ok":1}»)
+    console.out ⇇ "try=§ §\n"(bad ⊨ none, good ⊭ none)
+
+    let json small ← { "b": [1, 2], "a": "x" }
+    console.out ⇇ "compact=§\n"(json.stringify(small))
+    console.out ⇇ "pretty0=§\n"(json.stringify_pretty(small, 0))
+    console.out ⇇ "pretty2=\n§\n"(json.stringify_pretty(small, 2))
+
+    let json reencoded ← decoded.meta ↦ json
+    let Meta roundtrip ← reencoded ↦ Meta
+    console.out ⇇ "rt=§ §\n"(roundtrip.tag, roundtrip.slashed)
+
+    let value v_opt ← null
+    let json ∪ none oj ← null
+    let value ∪ none ov ← v_opt
+    let instant ∪ none oi ← null
+    console.out ⇇ "opts=§ § §\n"(oj ⊨ none, ov ⊭ none, oi ⊨ none)
+}

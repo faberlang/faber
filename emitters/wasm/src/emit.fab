@@ -20,6 +20,8 @@ import from "./emit_higher_order" let eho
 
 import from "./emit_host_abi" let eha
 
+import from "./emit_json" let ej
+
 import from "./emit_loops" let el
 
 import from "./emit_operators" let eo
@@ -719,6 +721,7 @@ class WasmEmitter {
             pa
         )
         self.emit_display_tokens_init(mut st)
+        ej.emit_schema_registrations(self.trees, mut self.units, mut st, mut self.mod)
         self.emit_block(mut st, block_node)
 
         if self.has_err() then return
@@ -2573,6 +2576,20 @@ class WasmEmitter {
             return
         }
 
+        if lkind ≡ "json" and self.type_kind(ty_id) ≢ "value" {
+            mut es.EmitErr err ← es.new_emit_err()
+            ej.emit_json_literal(self.htree, mut st, mut self.mod, mut err, inner)
+            self.sync_err(err)
+            return
+        }
+
+        if self.type_kind(ty_id) ≡ "value" {
+            mut es.EmitErr err ← es.new_emit_err()
+            ej.emit_value_literal(self.htree, mut st, mut self.mod, mut err, inner, lkind, ikn)
+            self.sync_err(err)
+            return
+        }
+
         if lkind ≡ "nil" {
             self.emit_nil_literal(mut st, ty_id)
             return
@@ -2592,9 +2609,22 @@ class WasmEmitter {
     }
 
     fn emit_nil_literal(mut es.FnState st, int ty_id) → void {
-        if self.type_kind(ty_id) ≡ "option" {
+        let string tk ← self.type_kind(ty_id)
+
+        if tk ≡ "option" {
             st.i32_const(self.host_kind_code(self.option_elem_kind(ty_id)))
             st.call(self.mod.imp_option_none)
+            return
+        }
+
+        if tk ≡ "value" {
+            st.call(self.mod.imp_val_null)
+            return
+        }
+
+        if tk ≡ "json" {
+            st.call(self.mod.imp_val_null)
+            st.call(self.mod.imp_val_to_json)
             return
         }
 
@@ -2714,6 +2744,25 @@ class WasmEmitter {
         }
 
         if op ≡ "neg" or op ≡ "not" or op ≡ "bit-not" {
+            if ek ≡ "inf" and (op ≡ "neg" or op ≡ "bit-not") {
+                let int obody ← when hir.kid_count(self.htree, ks[2]) ≽ 5 then hir.kid_at(self.htree, ks[2], 4) else -1
+
+                if obody ≽ 0 and hir.head_sym(self.htree, obody) ≡ "literal" {
+                    self.emit_literal_typed(mut st, obody, ty_id)
+                }
+                else {
+                    self.emit_expr(mut st, ks[2])
+
+                    if self.type_kind(self.expr_type(ks[2])) ≡ "int" {
+                        st.call(self.mod.imp_inf_int)
+                    }
+                }
+
+                eso.emit_unary_tail(mut st, self.mod, op, ek, 0)
+                self.emit_wrap_if_option(mut st, ty_id, ek)
+                return
+            }
+
             if op ≡ "neg" and ek ≢ "float" and ek ≢ "inf" {
                 st.i64_const(0)
             }
@@ -2873,7 +2922,7 @@ class WasmEmitter {
 
                 if ¬es.is_comparison_op(op) then self.mask_word(mut st, self.word_width(res_ty_id))
             }
-            case "enum", "option", "regex", "match", "struct", "array", "map", "set", "range" { self.emit_enum_binop(mut st, op) }
+            case "enum", "option", "regex", "match", "struct", "array", "map", "set", "range", "json", "value", "instant" { self.emit_enum_binop(mut st, op) }
             default {
                 self.set_err("wasm_unsupported_binop_not_yet", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
                 return
@@ -3272,7 +3321,7 @@ class WasmEmitter {
         let int oty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
         let string ok ← self.type_kind(oty)
 
-        if oks.length() ≽ 5 and ok ≡ "unsupported" {
+        if oks.length() ≽ 5 and (ok ≡ "unsupported" or ok ≡ "value") {
             self.emit_route_value_opener(mut st, oks[4])
             return
         }
@@ -3384,7 +3433,7 @@ class WasmEmitter {
         let list<int> oks ← hir.kids_or_empty(self.htree, opener_node)
         let int oty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
 
-        if oks.length() ≽ 5 and self.type_kind(oty) ≡ "unsupported" {
+        if oks.length() ≽ 5 and (self.type_kind(oty) ≡ "unsupported" or self.type_kind(oty) ≡ "value") {
             let int body ← oks[4]
             let string bkind ← hir.head_sym(self.htree, body)
 
@@ -3486,7 +3535,12 @@ class WasmEmitter {
     }
 
     fn emit_conversion_cast_mode(mut es.FnState st, int src_ty, int target_ty, int conv_node) → void {
-        let string dst_opt_ek ← when self.type_kind(target_ty) ≡ "option" and self.type_kind(src_ty) ≢ "option" then self.option_elem_kind(target_ty) else ""
+        let string sk ← self.type_kind(src_ty)
+        let string tk ← self.type_kind(target_ty)
+
+        if ej.emit_json_or_value_conversion(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, src_ty, target_ty, sk, tk) then return
+
+        let string dst_opt_ek ← when tk ≡ "option" and sk ≢ "option" then self.option_elem_kind(target_ty) else ""
         mut es.EmitErr err ← es.new_emit_err()
         eso.emit_conversion_cast_full(
             self.htree,
@@ -4184,6 +4238,25 @@ class WasmEmitter {
         let string tk ← self.type_kind(target_ty)
         let int tnid ← self.resolve_type_node(target_ty)
 
+        if sk ≡ "value" or sk ≡ "json" {
+            self.emit_expr(mut st, subj_node)
+
+            if sk ≡ "json" {
+                st.call(self.mod.imp_json_to_val)
+            }
+
+            let string desc ← ej.val_test_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, target_ty)
+            self.emit_text_const(mut st, desc)
+            st.call(self.mod.imp_val_is)
+
+            if ¬positive {
+                st.op(binary.OP_I32_EQZ)
+            }
+
+            self.emit_wrap_if_option(mut st, ty_id, "bool")
+            return
+        }
+
         if sk ≡ "option" {
             self.emit_expr(mut st, subj_node)
             eo.emit_type_check_option_tail(mut st, self.mod, positive, self.is_none_type(target_ty), tk)
@@ -4365,18 +4438,33 @@ class WasmEmitter {
 
     fn emit_console_value(mut es.FnState st, int aexpr) → void {
         let list<int> aeks ← hir.kids_or_empty(self.htree, aexpr)
-        let string akind ← self.type_kind(when aeks.length() ≽ 4 then hir.parse_int_atom(self.htree, aeks[3]) else -1)
+        let int ty_id ← when aeks.length() ≽ 4 then hir.parse_int_atom(self.htree, aeks[3]) else -1
+        let string akind ← self.type_kind(ty_id)
         self.emit_expr(mut st, aexpr)
 
+        if akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" {
+            ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
+            st.call(self.mod.imp_diagnostic_nota_ptr)
+            return
+        }
+
         if akind ≡ "option" {
-            let int ty_id ← when aeks.length() ≽ 4 then hir.parse_int_atom(self.htree, aeks[3]) else -1
             let int code ← er.display_elem_code(self.option_elem_kind(ty_id))
 
             if code ≽ 0 {
                 st.i32_const(code)
                 st.call(self.mod.imp_option_text)
             }
+            else {
+                ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
+            }
 
+            st.call(self.mod.imp_diagnostic_nota_ptr)
+            return
+        }
+
+        if akind ≡ "array" {
+            ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
             st.call(self.mod.imp_diagnostic_nota_ptr)
             return
         }
@@ -4679,10 +4767,27 @@ class WasmEmitter {
         mut int elem_code ← -1
 
         if akind ≡ "option" {
-            elem_code ← er.display_elem_code(self.option_elem_kind(self.expr_type(aexpr)))
+            let int ty_id ← self.expr_type(aexpr)
+            elem_code ← er.display_elem_code(self.option_elem_kind(ty_id))
+
+            if elem_code ≺ 0 {
+                ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
+                return
+            }
         }
         elif akind ≡ "array" {
-            elem_code ← er.display_elem_code(self.array_elem_kind(self.expr_type(aexpr)))
+            let int ty_id ← self.expr_type(aexpr)
+            elem_code ← er.display_elem_code(self.array_elem_kind(ty_id))
+
+            if elem_code ≺ 0 {
+                ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
+                return
+            }
+        }
+        elif akind ≡ "value" or akind ≡ "json" or akind ≡ "instant" or akind ≡ "struct" or akind ≡ "map" or akind ≡ "set" {
+            let int ty_id ← self.expr_type(aexpr)
+            ej.emit_display_desc(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, self.units, self.cur_unit, mut st, mut self.mod, ty_id, akind)
+            return
         }
 
         eo.emit_format_arg_text_tail(mut st, self.mod, akind, elem_code)
