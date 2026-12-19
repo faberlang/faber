@@ -21,24 +21,16 @@ fn compare(
         write_wide_slot(r.as_mut_ptr().cast(), r_bits, r_signed, false, rhs);
         let (_, ll) = header_and_limbs(l.as_ptr().cast());
         let (_, rl) = header_and_limbs(r.as_ptr().cast());
-        if matches!(op, 3 | 4) {
-            let result = if op == 3 {
-                core_limbs::limbs_div_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
-            } else {
-                core_limbs::limbs_rem_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
-            }
-            .expect("nonzero divisor");
-            write_wide_slot(
-                expected.as_mut_ptr().cast(),
-                dst_bits,
-                dst_signed,
-                false,
-                &result,
-            );
-        } else {
-            wide_binop_limbs(
-                expected.as_mut_ptr().cast(),
-                op,
+        let expected_limbs = match op {
+            0 => core_limbs::limbs_add(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
+            1 => core_limbs::limbs_sub(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
+            2 => core_limbs::limbs_mul(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
+            3 => core_limbs::limbs_div_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
+                .unwrap(),
+            4 => core_limbs::limbs_rem_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
+                .unwrap(),
+            5 => core_limbs::limbs_int_bitwise(
+                BitwiseOp::And,
                 ll,
                 l_bits,
                 l_signed,
@@ -46,9 +38,36 @@ fn compare(
                 r_bits,
                 r_signed,
                 dst_bits,
-                dst_signed,
-            );
-        }
+            ),
+            6 => core_limbs::limbs_int_bitwise(
+                BitwiseOp::Or,
+                ll,
+                l_bits,
+                l_signed,
+                rl,
+                r_bits,
+                r_signed,
+                dst_bits,
+            ),
+            7 => core_limbs::limbs_int_bitwise(
+                BitwiseOp::Xor,
+                ll,
+                l_bits,
+                l_signed,
+                rl,
+                r_bits,
+                r_signed,
+                dst_bits,
+            ),
+            _ => panic!("unsupported test operation"),
+        };
+        write_wide_slot(
+            expected.as_mut_ptr().cast(),
+            dst_bits,
+            dst_signed,
+            false,
+            &expected_limbs,
+        );
         __faber_clif_v1_wide_limbs_binop(
             std::ptr::null(),
             actual.as_mut_ptr().cast(),

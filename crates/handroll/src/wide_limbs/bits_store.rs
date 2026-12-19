@@ -44,6 +44,26 @@ pub fn limbs_int_bitwise(
 ) -> LimbBuf {
     let count = limb_count(dst_bits);
     let mut out = LimbBuf::zeroed(count);
+    limbs_int_bitwise_into(
+        op, lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, &mut out,
+    );
+    out
+}
+
+/// Write a bitwise operation into exactly the destination's limb count.
+pub fn limbs_int_bitwise_into(
+    op: BitwiseOp,
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    out: &mut [u64],
+) {
+    let count = limb_count(dst_bits);
+    assert_eq!(out.len(), count);
     for i in 0..count {
         let a = read_sign_extended(lhs, lh_bits, lh_signed, i);
         let b = read_sign_extended(rhs, rh_bits, rh_signed, i);
@@ -53,8 +73,7 @@ pub fn limbs_int_bitwise(
             BitwiseOp::Xor => a ^ b,
         };
     }
-    mask_in_place(&mut out, dst_bits);
-    out
+    mask_in_place(out, dst_bits);
 }
 
 /// Two's-complement bitwise NOT (`~a = -a - 1`) directly on fixed-count limbs.
@@ -67,11 +86,24 @@ pub fn limbs_int_bitnot(
 ) -> LimbBuf {
     let count = limb_count(dst_bits);
     let mut out = LimbBuf::zeroed(count);
+    limbs_int_bitnot_into(operand, src_bits, src_signed, dst_bits, &mut out);
+    out
+}
+
+/// Write a bitwise complement into exactly the destination's limb count.
+pub fn limbs_int_bitnot_into(
+    operand: &[u64],
+    src_bits: u16,
+    src_signed: bool,
+    dst_bits: u16,
+    out: &mut [u64],
+) {
+    let count = limb_count(dst_bits);
+    assert_eq!(out.len(), count);
     for i in 0..count {
         out[i] = !read_sign_extended(operand, src_bits, src_signed, i);
     }
-    mask_in_place(&mut out, dst_bits);
-    out
+    mask_in_place(out, dst_bits);
 }
 
 /// Exact integer left shift (`a << n`) directly on fixed-count limbs.
@@ -84,12 +116,32 @@ pub fn limbs_int_shl(
     rh_signed: bool,
     dst_bits: u16,
 ) -> Result<LimbBuf, ShiftError> {
+    let mut out = LimbBuf::zeroed(limb_count(dst_bits));
+    limbs_int_shl_into(
+        lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, &mut out,
+    )?;
+    Ok(out)
+}
+
+/// Shift left into exactly the destination's limb count.
+pub fn limbs_int_shl_into(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    out: &mut [u64],
+) -> Result<(), ShiftError> {
     if rh_signed && is_negative_signed(rhs, rh_bits) {
         return Err(ShiftError::NegativeCount);
     }
     let count = limb_count(dst_bits);
+    assert_eq!(out.len(), count);
+    out.fill(0);
     if is_zero(lhs, lh_bits) {
-        return Ok(LimbBuf::zeroed(count));
+        return Ok(());
     }
     let Some(shift) = try_nonneg_u64(rhs, rh_bits, rh_signed) else {
         return Err(ShiftError::Overflow);
@@ -97,7 +149,6 @@ pub fn limbs_int_shl(
     if shift > u64::from(dst_bits) + 64 {
         return Err(ShiftError::Overflow);
     }
-    let mut out = LimbBuf::zeroed(count);
     if shift >= u64::from(dst_bits) {
         // Non-zero operand shifted past the entire destination width.
         return Err(ShiftError::Overflow);
@@ -121,8 +172,8 @@ pub fn limbs_int_shl(
             out[dst] = hi_part | lo_part;
         }
     }
-    mask_in_place(&mut out, dst_bits);
-    Ok(out)
+    mask_in_place(out, dst_bits);
+    Ok(())
 }
 
 /// Arithmetic integer right shift (`a >> n`, floor division by `2^n`) directly on fixed-count limbs.
@@ -135,26 +186,44 @@ pub fn limbs_int_shr(
     rh_signed: bool,
     dst_bits: u16,
 ) -> Result<LimbBuf, ShiftError> {
+    let mut out = LimbBuf::zeroed(limb_count(dst_bits));
+    limbs_int_shr_into(
+        lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, &mut out,
+    )?;
+    Ok(out)
+}
+
+/// Shift right into exactly the destination's limb count.
+pub fn limbs_int_shr_into(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    out: &mut [u64],
+) -> Result<(), ShiftError> {
     if rh_signed && is_negative_signed(rhs, rh_bits) {
         return Err(ShiftError::NegativeCount);
     }
     let count = limb_count(dst_bits);
+    assert_eq!(out.len(), count);
     let neg = lh_signed && is_negative_signed(lhs, lh_bits);
     let Some(shift) = try_nonneg_u64(rhs, rh_bits, rh_signed) else {
-        let mut out = LimbBuf::filled(count, if neg { u64::MAX } else { 0 });
-        mask_in_place(&mut out, dst_bits);
-        return Ok(out);
+        out.fill(if neg { u64::MAX } else { 0 });
+        mask_in_place(out, dst_bits);
+        return Ok(());
     };
     if shift >= u64::from(lh_bits) {
-        let mut out = LimbBuf::filled(count, if neg { u64::MAX } else { 0 });
-        mask_in_place(&mut out, dst_bits);
-        return Ok(out);
+        out.fill(if neg { u64::MAX } else { 0 });
+        mask_in_place(out, dst_bits);
+        return Ok(());
     }
     #[allow(clippy::cast_possible_truncation)]
     let word_shift = (shift / 64) as usize;
     #[allow(clippy::cast_possible_truncation)]
     let bit_shift = (shift % 64) as u32;
-    let mut out = LimbBuf::zeroed(count);
     for dst in 0..count {
         let src = dst + word_shift;
         let lo = read_sign_extended(lhs, lh_bits, lh_signed, src);
@@ -165,8 +234,8 @@ pub fn limbs_int_shr(
             out[dst] = (lo >> bit_shift) | (hi << (64 - bit_shift));
         }
     }
-    mask_in_place(&mut out, dst_bits);
-    Ok(out)
+    mask_in_place(out, dst_bits);
+    Ok(())
 }
 
 /// Store a fixed-width limb integer into a narrow `[lo, hi]` `i128` destination range
