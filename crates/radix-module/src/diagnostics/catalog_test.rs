@@ -266,6 +266,8 @@ fn warning_codes_are_stable() {
         (WarningKind::DiscardedPureExpression, "WARN045"),
         (WarningKind::ConfusableIdentifier, "WARN046"),
         (WarningKind::BareNumericFamilyTypeParam, "WARN047"),
+        (WarningKind::LargeHeaderComment, "WARN049"),
+        (WarningKind::LicenseComment, "WARN050"),
     ];
     for (kind, expected_code) in &cases {
         let spec = semantic_spec(SemanticErrorKind::Warning(*kind));

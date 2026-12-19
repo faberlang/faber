@@ -395,6 +395,11 @@ pub struct ManifestCheck {
     /// (kernel functions); `None` leaves the baked kernel default in
     /// place. Warns only; never gates kernel admission.
     pub kernel_complexity_budget: Option<u32>,
+
+    /// Advisory line budget for top-of-file header comments (`W0070`); `None`
+    /// leaves the baked default (`10`) in place, and `0` disables `W0070`.
+    /// Manifest-only (no CLI flag).
+    pub header_comment_budget: Option<u32>,
 }
 
 /// `[format]` settings for `faber format` (product view only).
@@ -560,12 +565,17 @@ pub fn apply_manifest_check_budgets(
     let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
     let kernel_budget =
         kernel_complexity_budget.or_else(|| check.as_ref()?.kernel_complexity_budget);
+    let header_budget = check.as_ref().and_then(|c| c.header_comment_budget);
     let config = match budget {
         Some(budget) => config.with_complexity_budget(budget),
         None => config,
     };
-    match kernel_budget {
+    let config = match kernel_budget {
         Some(budget) => config.with_kernel_complexity_budget(budget),
+        None => config,
+    };
+    match header_budget {
+        Some(budget) => config.with_header_comment_budget(budget),
         None => config,
     }
 }

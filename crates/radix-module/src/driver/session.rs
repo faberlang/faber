@@ -682,6 +682,10 @@ pub struct Config {
     /// subject to `diagnostic_policy`.
     pub kernel_complexity_budget: Option<u32>,
 
+    /// Advisory line budget for top-of-file header comments (`W0070`). `None` uses the
+    /// semantic default (`10`); `Some(0)` disables `W0070` without affecting `W0071`.
+    pub header_comment_budget: Option<u32>,
+
     /// The kernel safe switch (`faber run --safe`, `faber build --safe`,
     /// `safe = true` in `faber.toml`): every kernel runs at the default tier
     /// whatever its annotation says. It can only lower a tier. No environment
@@ -849,6 +853,7 @@ impl Default for Config {
             import_path_templates: None,
             complexity_budget: None,
             kernel_complexity_budget: None,
+            header_comment_budget: None,
             deny_kernel_tiers: false,
             deterministic_kernels: false,
             providers_none: false,
@@ -1136,6 +1141,13 @@ impl Config {
     #[must_use]
     pub fn with_kernel_complexity_budget(mut self, budget: u32) -> Self {
         self.kernel_complexity_budget = Some(budget);
+        self
+    }
+
+    /// Set the advisory top-of-file header-comment line budget (`0` disables `W0070`).
+    #[must_use]
+    pub fn with_header_comment_budget(mut self, budget: u32) -> Self {
+        self.header_comment_budget = Some(budget);
         self
     }
 

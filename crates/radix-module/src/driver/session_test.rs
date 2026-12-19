@@ -290,3 +290,17 @@ fn diagnostic_policy_cli_overrides_manifest_layer() {
     assert_eq!(merged_exception.resolve_severity(&warn018), None);
     assert_eq!(merged_exception.resolve_severity(&warn030), Some(Severity::Error));
 }
+
+#[test]
+fn header_comment_policy_group_isolation() {
+    let w0070 = Diagnostic::warning("large header").with_id(DiagnosticId::LargeHeaderComment);
+    let w0071 = Diagnostic::warning("license comment").with_id(DiagnosticId::LicenseComment);
+
+    let allow_style = DiagnosticPolicy::default().with_allow("style");
+    assert_eq!(allow_style.resolve_severity(&w0070), None);
+    assert_eq!(allow_style.resolve_severity(&w0071), Some(Severity::Warning));
+
+    let allow_w0071 = DiagnosticPolicy::default().with_allow(DiagnosticId::LicenseComment.code());
+    assert_eq!(allow_w0071.resolve_severity(&w0071), None);
+    assert_eq!(allow_w0071.resolve_severity(&w0070), Some(Severity::Warning));
+}

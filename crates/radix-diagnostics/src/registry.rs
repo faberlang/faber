@@ -178,7 +178,8 @@ const fn diagnostic_groups_for(
         | DiagnosticId::PreferGuillemetQuote
         | DiagnosticId::PreferGuillemetForQuote
         | DiagnosticId::RedundantMemberPublic
-        | DiagnosticId::RedundantValueEquality => DiagnosticGroups::STYLE,
+        | DiagnosticId::RedundantValueEquality
+        | DiagnosticId::LargeHeaderComment => DiagnosticGroups::STYLE,
         _ => DiagnosticGroups::NONE,
     };
     if let Some(spec) = deprecation {
@@ -2217,6 +2218,8 @@ define_diagnostic_registry! {
     (ConfusableIdentifier, "W0067", Warning),
     (BareNumericFamilyTypeParam, "W0068", Warning),
     (UnindentedPostfixContinuation, "W0069", Warning),
+    (LargeHeaderComment, "W0070", Warning),
+    (LicenseComment, "W0071", Warning),
 }
 
 impl DiagnosticId {

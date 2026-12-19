@@ -1151,6 +1151,7 @@ fn analyze_package_spec_with_deadline(
                         })
                 })
                 .flatten(),
+            is_test_section: crate::test_sections::is_test_section_unit_path(&file.path),
         };
         #[cfg(feature = "hir-fhir")]
         let freshness_contract =

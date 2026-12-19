@@ -297,3 +297,123 @@ fn manifest_check_budget_honored_by_external_plugin_emit_package() {
         "external plugin emit --package must honor [check] complexity-budget = 45:\n{stderr}"
     );
 }
+
+#[test]
+fn manifest_header_comment_budget_raises_and_disables_w0070() {
+    let header = (1..=12)
+        .map(|i| format!("# header line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let main_src = format!("+++\nlocale = \"en\"\n+++\n\n{header}\nmain {{}}\n");
+
+    let make_pkg = |label: &str, check_section: Option<&str>| {
+        let package = TempDir::new("faber-manifest-header", label);
+        let src = package.join("src");
+        fs::create_dir_all(&src).expect("create src");
+        let manifest = match check_section {
+            Some(section) => format!("{MANIFEST_BASE}\n{section}\n"),
+            None => format!("{MANIFEST_BASE}\n"),
+        };
+        fs::write(package.join("faber.toml"), manifest).expect("write manifest");
+        fs::write(src.join("main.fab"), &main_src).expect("write entry");
+        package
+    };
+
+    let default_pkg = make_pkg("default", None);
+    let (_, stderr, code) = run_faber_check(&["check"], &default_pkg);
+    assert_eq!(code, Some(0), "stderr:\n{stderr}");
+    assert_eq!(
+        stderr.matches("W0070").count(),
+        1,
+        "default header budget (10) must warn on 12-line header:\n{stderr}"
+    );
+
+    let raised_pkg = make_pkg("raised", Some("[check]\nheader-comment-budget = 20\n"));
+    let (_, stderr, code) = run_faber_check(&["check"], &raised_pkg);
+    assert_eq!(code, Some(0), "stderr:\n{stderr}");
+    assert_eq!(
+        stderr.matches("W0070").count(),
+        0,
+        "header-comment-budget = 20 must silence 12-line header:\n{stderr}"
+    );
+
+    let disabled_pkg = make_pkg("disabled", Some("[check]\nheader-comment-budget = 0\n"));
+    let (_, stderr, code) = run_faber_check(&["check"], &disabled_pkg);
+    assert_eq!(code, Some(0), "stderr:\n{stderr}");
+    assert_eq!(
+        stderr.matches("W0070").count(),
+        0,
+        "header-comment-budget = 0 must disable W0070:\n{stderr}"
+    );
+}
+
+#[test]
+fn manifest_check_parses_header_comment_budget_zero() {
+    let root = TempDir::new("faber-manifest-header-parse", "zero");
+    let path = write_bare_manifest(&root, Some("[check]\nheader-comment-budget = 0\n"));
+    let product = faber_cli::package::read_manifest(&path)
+        .expect("load product manifest with header-comment-budget = 0");
+    assert_eq!(product.check.header_comment_budget, Some(0));
+}
+
+#[test]
+fn header_comment_policy_and_test_section_exclusion() {
+    let long_header = (1..=12)
+        .map(|i| format!("# header line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let root = TempDir::new("faber-header-policy", "suite");
+
+    // 1. W0070 is in `style`, while W0071 is ungrouped (`--allow style` keeps W0071 active).
+    let license_file = root.join("license.fab");
+    fs::write(
+        &license_file,
+        format!("+++ toml\nlocale = \"en\"\n\n+++ faber\n# SPDX-License-Identifier: MIT\n{long_header}\nmain {{}}\n"),
+    )
+    .expect("write license.fab");
+
+    let (_, stderr, code) = run_faber_check(&["check", "--allow", "style"], &license_file);
+    assert_eq!(code, Some(0), "stderr:\n{stderr}");
+    assert_eq!(stderr.matches("W0070").count(), 0, "stderr:\n{stderr}");
+    assert_eq!(
+        stderr.matches("W0071").count(),
+        1,
+        "--allow style must not silence W0071:\n{stderr}"
+    );
+
+    let (_, stderr, code) = run_faber_check(&["check", "--allow", "W0071"], &license_file);
+    assert_eq!(code, Some(0), "stderr:\n{stderr}");
+    assert_eq!(
+        stderr.matches("W0071").count(),
+        0,
+        "--allow W0071 must silence W0071:\n{stderr}"
+    );
+
+    // 2. Co-located and standalone `+++ faber test` sections never emit W0070 or W0071.
+    let colocated = root.join("colocated.fab");
+    fs::write(
+        &colocated,
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn ok() → int {{ return 1 }}\n\n+++ faber test\n# SPDX-License-Identifier: MIT\n{long_header}\ntest \"ok\" {{ assert ok() ≡ 1 }}\n"
+        ),
+    )
+    .expect("write colocated.fab");
+    let (_, stderr, code) = run_faber_check(&["check"], &colocated);
+    assert_eq!(code, Some(0), "stderr:\n{stderr}");
+    assert_eq!(stderr.matches("W0070").count(), 0, "stderr:\n{stderr}");
+    assert_eq!(stderr.matches("W0071").count(), 0, "stderr:\n{stderr}");
+
+    let standalone_test = root.join("standalone_test.fab");
+    fs::write(
+        &standalone_test,
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber test\n# SPDX-License-Identifier: MIT\n{long_header}\ntest \"ok\" {{ assert 1 ≡ 1 }}\n"
+        ),
+    )
+    .expect("write standalone_test.fab");
+    let (_, stderr, code) = run_faber_check(&["check"], &standalone_test);
+    assert_eq!(code, Some(0), "stderr:\n{stderr}");
+    assert_eq!(stderr.matches("W0070").count(), 0, "stderr:\n{stderr}");
+    assert_eq!(stderr.matches("W0071").count(), 0, "stderr:\n{stderr}");
+}

@@ -334,7 +334,8 @@ fn build_dual_test_section_contract(
     program_capture: &CapturedInspection,
 ) -> (String, Option<String>, Option<crate::driver::ModuleImportContract>) {
     let (Some(program), Some(interner)) = (&program_capture.program, &program_capture.interner) else {
-        return (test_content.to_owned(), None, None);
+        let test_contract = crate::driver::ModuleImportContract { is_test_section: true, ..Default::default() };
+        return (test_content.to_owned(), None, Some(test_contract));
     };
     let pack = program_capture.locale_pack.as_ref();
     let interface = crate::program::compile::file_interface_for_program_with_locale(program, interner, None, pack);
@@ -390,6 +391,7 @@ fn build_dual_test_section_contract(
         .insert(specifier.clone(), declarations_map);
     contract.namespace_seams.insert(specifier.clone(), true);
     contract.self_test_import = Some(specifier.clone());
+    contract.is_test_section = true;
 
     let mut source_with_import = test_content.to_owned();
     let synthesized_specifier = if exported_names.is_empty() {
@@ -557,7 +559,10 @@ fn check_diagnostics_for_source_internal(
             test_source.replace_range(marker..marker + "+++ faber test".len(), "+++ faber");
         }
         test_source.push_str(test.content);
-        let mut result = check_diagnostics_for_source_internal(name, &test_source, options, capture);
+        let mut test_contract = options.extra_contract.cloned().unwrap_or_default();
+        test_contract.is_test_section = true;
+        let test_options = CheckOptions { extra_contract: Some(&test_contract), ..options };
+        let mut result = check_diagnostics_for_source_internal(name, &test_source, test_options, capture);
         // The checker reports body-relative lines; test bodies start after their marker.
         // Leave imported and source-free diagnostics in their own coordinate systems.
         let offset = u32::try_from(
@@ -810,6 +815,7 @@ fn check_source_deferring_locale(
     // across so a CLI override is not replaced by the baked defaults here.
     pass_config.complexity_budget = locale_config.complexity_budget;
     pass_config.kernel_complexity_budget = locale_config.kernel_complexity_budget;
+    pass_config.header_comment_budget = locale_config.header_comment_budget;
     // Import templates are caller-owned context: file discovery must use the
     // same expansion policy as semantic path validation, not config defaults.
     pass_config.import_path_templates = templates.cloned();
@@ -923,6 +929,7 @@ fn check_source_deferring_locale(
                 .self_test_import
                 .clone_from(&extra.self_test_import);
         }
+        pass_config.is_test_section |= extra.is_test_section || extra.self_test_import.is_some();
     }
     // Forward the merged reader after discovery so imported and local
     // intrinsic spellings resolve through one semantic surface.

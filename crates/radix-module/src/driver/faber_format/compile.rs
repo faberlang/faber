@@ -1052,6 +1052,7 @@ fn merge_extra_contract(target: &mut ModuleImportContract, extra: &ModuleImportC
     if extra.self_test_import.is_some() {
         target.self_test_import = extra.self_test_import.clone();
     }
+    target.is_test_section |= extra.is_test_section || extra.self_test_import.is_some();
 }
 
 #[cfg(test)]

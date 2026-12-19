@@ -186,6 +186,7 @@ pub(super) fn build_test_section_context(
         .insert(specifier.clone(), exports_map);
     contract.namespace_seams.insert(specifier.clone(), true);
     contract.self_test_import = Some(specifier.clone());
+    contract.is_test_section = true;
 
     let synthesized_import_line = self_import_line(&specifier, &exported_names, pack);
     let mut source_with_self_import = test_content.to_owned();

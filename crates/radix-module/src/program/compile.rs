@@ -832,6 +832,7 @@ impl ImportContract {
             // Bare-file discovery builds no test-section units; the package
             // loader is the only self_test_import supplier.
             self_test_import: None,
+            is_test_section: false,
         }
     }
 }

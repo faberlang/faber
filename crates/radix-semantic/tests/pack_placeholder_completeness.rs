@@ -141,6 +141,8 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
         &["identifier", "existing"],
     ),
     (DiagnosticId::BareNumericFamilyTypeParam, &["name"]),
+    (DiagnosticId::LargeHeaderComment, &["lines", "budget"]),
+    (DiagnosticId::LicenseComment, &[]),
     // radix-semantic typecheck/intrinsics.rs: check_permute_axis_correspondence
     // supplies the shared moving extent for static-extent E1914; size-identity
     // ambiguity omits the optional `{extent}` fragment.

@@ -257,6 +257,9 @@ pub struct ModuleImportContract {
     /// file that also has a program section. Unresolved names in that unit are
     /// checked against the program module's declarations under this key.
     pub self_test_import: Option<String>,
+    /// Whether this unit represents a `+++ faber test` section (co-located or standalone
+    /// test-only). Skips main-section-only lints such as `W0070` and `W0071`.
+    pub is_test_section: bool,
 }
 
 /// Analyzed provider-module facts retained for HIR import emission.
@@ -3001,6 +3004,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         namespace_declarations,
         default_import_names: _,
         self_test_import,
+        is_test_section,
     } = contract;
     let insere = insere::resolve_insere_files(&program, &interner, name);
     // Read the file's display words before the pack moves into the analysis.
@@ -3030,6 +3034,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         lex_pack,
         edition,
         self_test_import,
+        is_test_section,
         route_aliases,
     }) else {
         return Err(diagnostics);
@@ -3747,6 +3752,8 @@ struct SemanticAnalysisInput<'a> {
     /// Sibling import specifier of a test-section unit's implicit self-import;
     /// `None` for every other unit. See [`ModuleImportContract::self_test_import`].
     self_test_import: Option<String>,
+    /// Whether this unit represents a `+++ faber test` section (co-located or standalone).
+    is_test_section: bool,
     /// Merged route prefix alias table for this source unit.
     route_aliases: BTreeMap<String, String>,
 }
@@ -3772,6 +3779,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
         lex_pack,
         edition,
         self_test_import,
+        is_test_section,
         route_aliases,
     } = input;
 
@@ -3810,6 +3818,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     pass_config.import_path_templates = session.config.import_path_templates.clone();
     pass_config.complexity_budget = session.config.complexity_budget;
     pass_config.kernel_complexity_budget = session.config.kernel_complexity_budget;
+    pass_config.header_comment_budget = session.config.header_comment_budget;
     pass_config.deny_kernel_tiers = session.config.deny_kernel_tiers;
     pass_config.fold_literal_floats = !session.config.keep_authored_constants;
     // The compilation policy reaches every analysis the driver owns: every
@@ -3818,6 +3827,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     pass_config.infer_kernel_helpers = session.config.device_mode.infers_local_kernel_helpers();
     pass_config.insere_files = insere_files;
     pass_config.self_test_import = self_test_import;
+    pass_config.is_test_section = is_test_section || pass_config.self_test_import.is_some();
     pass_config.route_aliases = route_aliases;
     pass_config.source_text = Some(std::sync::Arc::from(body));
     let semantic_result = semantic::analyze_with_cli(program, &pass_config, interner, cli_program);

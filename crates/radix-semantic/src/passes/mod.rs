@@ -118,6 +118,8 @@ pub mod exhaustive;
 pub mod float_literal_fold;
 /// Compute narrow-float host arithmetic in `f64` and round once at the store.
 pub mod float_widen;
+/// Check top-of-file header comments for length budgets (`W0070`) and license notices (`W0071`).
+pub mod header_comment;
 /// Report ordinary functions a device body may execute, from HIR reachability alone.
 pub mod helper_demand;
 /// Reject malformed parsed import specifiers using caller-supplied path templates.
