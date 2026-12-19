@@ -552,3 +552,102 @@ fn wide_pow_non_word_boundary_and_signed_minimum() {
     assert_eq!(&*pow(&[u64::MAX - 1, 1], 63, true).unwrap(), &[1 << 63, 1]);
     assert_eq!(pow(&[u64::MAX - 1, 1], 63, false), Err(PowError::Overflow));
 }
+
+#[test]
+fn floor_division_bounded_scratch_matches_exact_oracle() {
+    let numerators = [
+        "0",
+        "6",
+        "7",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+    ];
+    let divisors = [
+        "3",
+        "18446744073709551617",
+        "340282366920938463463374607431768211457",
+    ];
+    for a in numerators {
+        for b in divisors {
+            for a_sign in ["", "-"] {
+                for b_sign in ["", "-"] {
+                    let a_text = format!("{a_sign}{a}");
+                    let b_text = format!("{b_sign}{b}");
+                    let am = Magnus::parse_decimal(&a_text).unwrap();
+                    let bm = Magnus::parse_decimal(&b_text).unwrap();
+                    let al = limbs_parse_decimal_wrapping(&a_text, 257).unwrap();
+                    let bl = limbs_parse_decimal_wrapping(&b_text, 257).unwrap();
+                    for dst_bits in [7, 65, 255, 513] {
+                        for remainder in [false, true] {
+                            let expected = if remainder {
+                                am.mod_floor(&bm).unwrap()
+                            } else {
+                                am.div_floor(&bm).unwrap()
+                            };
+                            let expected = limbs_from_magnus_wrapping(&expected, dst_bits);
+                            with_floor_division(
+                                &al,
+                                257,
+                                true,
+                                &bl,
+                                257,
+                                true,
+                                dst_bits,
+                                remainder,
+                                |actual, negative| {
+                                    let actual =
+                                        super::div_pow::division_result(actual, negative, dst_bits)
+                                            .unwrap();
+                                    assert_eq!(&*actual, &*expected, "{a_text} / {b_text}");
+                                },
+                            )
+                            .unwrap();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for remainder in [false, true] {
+        assert!(
+            with_floor_division(
+                &[1],
+                256,
+                false,
+                &[0],
+                256,
+                false,
+                256,
+                remainder,
+                |_, _| ()
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn floor_division_normalization_uses_guard_at_maximum_width() {
+    let mut numerator = [0_u64; MAX_LIMBS - 1];
+    numerator[0] = 0x1234_5678_9abc_def1;
+    numerator[MAX_LIMBS - 2] = 7;
+    let denominator = [3_u64, 1];
+    let (q, r) = limbs_div_rem_unsigned(&numerator, &denominator).unwrap();
+    for (remainder, expected) in [(false, &*q), (true, &*r)] {
+        with_floor_division(
+            &numerator,
+            65535,
+            false,
+            &denominator,
+            128,
+            false,
+            65535,
+            remainder,
+            |actual, negative| {
+                assert!(!negative);
+                assert_eq!(&actual[..expected.len()], expected);
+                assert!(actual[expected.len()..].iter().all(|&word| word == 0));
+            },
+        )
+        .unwrap();
+    }
+}

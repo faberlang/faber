@@ -1,8 +1,8 @@
 //! Multi-limb division, floor remainder, and binary exponentiation over fixed-count `[u64]` limbs.
 //!
-//! All scratch buffers use [`LimbBuf`] (fixed-capacity inline `[u64; MAX_LIMBS]` on the
-//! stack across `1..=65535`, with zero heap allocation). Division uses a single-limb
-//! `u128` fast path and Knuth Algorithm D for multi-limb divisors.
+//! Division uses width-bounded stack scratch, a single-limb `u128` fast path,
+//! and Knuth Algorithm D for multi-limb divisors. The compatibility APIs and
+//! exponentiation return inline `LimbBuf` values.
 
 use super::arith::try_nonneg_u64;
 use super::{
@@ -19,16 +19,16 @@ pub enum PowError {
     Overflow,
 }
 
-/// Unsigned multi-limb division with remainder (`num / den`, `num % den`).
-///
-/// Returns `None` when `den` is zero or either slice exceeds `MAX_LIMBS - 1` limbs
-/// (reserving one guard limb for Knuth normalization). Uses a single-limb `u128` pass
-/// when the divisor fits in one `u64` and Knuth Algorithm D for multi-limb divisors.
-#[must_use]
-pub fn limbs_div_rem_unsigned(num: &[u64], den: &[u64]) -> Option<(LimbBuf, LimbBuf)> {
-    if num.len() >= MAX_LIMBS || den.len() >= MAX_LIMBS {
-        return None;
-    }
+// Scratch slices are sized by the caller. The normalization dividend needs one
+// additional word even when the numerator occupies the maximum static width.
+fn div_rem_into(
+    num: &[u64],
+    den: &[u64],
+    q: &mut [u64],
+    r: &mut [u64],
+    vn: &mut [u64],
+    un: &mut [u64],
+) -> Option<(usize, usize)> {
     let mut n = den.len();
     while n > 0 && den[n - 1] == 0 {
         n -= 1;
@@ -41,11 +41,11 @@ pub fn limbs_div_rem_unsigned(num: &[u64], den: &[u64]) -> Option<(LimbBuf, Limb
         u_len -= 1;
     }
     if u_len == 0 {
-        return Some((LimbBuf::try_zeroed(1)?, LimbBuf::try_zeroed(1)?));
+        return Some((1, 1));
     }
     if n == 1 {
         let d = u128::from(den[0]);
-        let mut q = LimbBuf::try_zeroed(u_len)?;
+        let q = &mut q[..u_len];
         let mut rem: u128 = 0;
         for i in (0..u_len).rev() {
             let cur = (rem << 64) | u128::from(num[i]);
@@ -55,25 +55,26 @@ pub fn limbs_div_rem_unsigned(num: &[u64], den: &[u64]) -> Option<(LimbBuf, Limb
             }
             rem = cur % d;
         }
-        let mut r = LimbBuf::try_zeroed(1)?;
+        let r = &mut r[..1];
         #[allow(clippy::cast_possible_truncation)]
         {
             r[0] = rem as u64;
         }
-        return Some((q, r));
+        return Some((u_len, 1));
     }
     if u_len < n {
-        let mut r = LimbBuf::try_zeroed(u_len)?;
+        let r = &mut r[..u_len];
         r.copy_from_slice(&num[..u_len]);
-        return Some((LimbBuf::try_zeroed(1)?, r));
+        return Some((1, u_len));
     }
 
     // Knuth Algorithm D (TAOCP Vol. 2, §4.3.1), base B = 2^64.
     let m = u_len - n;
     let shift = den[n - 1].leading_zeros();
 
-    let mut vn = LimbBuf::try_zeroed(n)?;
-    let mut un = LimbBuf::try_zeroed(u_len + 1)?;
+    let vn = &mut vn[..n];
+    let un = &mut un[..u_len + 1];
+    un[u_len] = 0;
     if shift == 0 {
         vn.copy_from_slice(&den[..n]);
         un[..u_len].copy_from_slice(&num[..u_len]);
@@ -93,7 +94,7 @@ pub fn limbs_div_rem_unsigned(num: &[u64], den: &[u64]) -> Option<(LimbBuf, Limb
 
     let v1 = u128::from(vn[n - 1]);
     let v0 = u128::from(vn[n - 2]);
-    let mut q = LimbBuf::try_zeroed(m + 1)?;
+    let q = &mut q[..m + 1];
 
     for j in (0..=m).rev() {
         let u2 = u128::from(un[j + n]);
@@ -148,7 +149,7 @@ pub fn limbs_div_rem_unsigned(num: &[u64], den: &[u64]) -> Option<(LimbBuf, Limb
     }
 
     // Unnormalize remainder: `r = un[0..n] >> shift`.
-    let mut r = LimbBuf::try_zeroed(n)?;
+    let r = &mut r[..n];
     if shift == 0 {
         r.copy_from_slice(&un[..n]);
     } else {
@@ -159,7 +160,177 @@ pub fn limbs_div_rem_unsigned(num: &[u64], den: &[u64]) -> Option<(LimbBuf, Limb
         r[n - 1] = un[n - 1] >> shift;
     }
 
-    Some((q, r))
+    Some((m + 1, n))
+}
+
+// Monomorphize the scratch frame by the largest required width. The separate
+// guard length permits normalization at the maximum static width on stable Rust.
+macro_rules! dispatch_division {
+    ($count:expr, $function:ident($($arg:expr),* $(,)?)) => {
+        match $count {
+            0..=1 => $function::<1, 2, _>($($arg),*),
+            2 => $function::<2, 3, _>($($arg),*),
+            3..=4 => $function::<4, 5, _>($($arg),*),
+            5..=8 => $function::<8, 9, _>($($arg),*),
+            9..=16 => $function::<16, 17, _>($($arg),*),
+            17..=32 => $function::<32, 33, _>($($arg),*),
+            33..=64 => $function::<64, 65, _>($($arg),*),
+            65..=128 => $function::<128, 129, _>($($arg),*),
+            129..=256 => $function::<256, 257, _>($($arg),*),
+            257..=512 => $function::<512, 513, _>($($arg),*),
+            513..=1024 => $function::<1024, 1025, _>($($arg),*),
+            _ => None,
+        }
+    };
+}
+
+/// Unsigned multi-limb division with remainder. Returns `None` for a zero
+/// divisor or slices exceeding the static width limit.
+#[must_use]
+pub fn limbs_div_rem_unsigned(num: &[u64], den: &[u64]) -> Option<(LimbBuf, LimbBuf)> {
+    if num.len() >= MAX_LIMBS || den.len() >= MAX_LIMBS {
+        return None;
+    }
+    let count = num.len().max(den.len());
+    dispatch_division!(
+        count,
+        unsigned_division_scratch(num, den, |q, r| {
+            Some((LimbBuf::try_from_slice(q)?, LimbBuf::try_from_slice(r)?))
+        })
+    )
+    .flatten()
+}
+
+#[inline(never)]
+fn unsigned_division_scratch<const N: usize, const G: usize, R>(
+    num: &[u64],
+    den: &[u64],
+    consume: impl FnOnce(&[u64], &[u64]) -> R,
+) -> Option<R> {
+    let mut q = [0_u64; N];
+    let mut r = [0_u64; N];
+    let mut vn = [0_u64; N];
+    let mut un = [0_u64; G];
+    let (ql, rl) = div_rem_into(num, den, &mut q, &mut r, &mut vn, &mut un)?;
+    Some(consume(&q[..ql], &r[..rl]))
+}
+
+/// Compute a floor quotient or remainder in width-bounded stack scratch and
+/// consume the result before the scratch expires. Returns `None` for a zero
+/// divisor. The result is reduced to `dst_bits` after exact sign adjustment.
+/// The callback receives the low words and whether higher words must be
+/// sign-extended. This keeps operand scratch independent of the output width.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn with_floor_division<R>(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    remainder: bool,
+    consume: impl FnOnce(&[u64], bool) -> R,
+) -> Option<R> {
+    let count = limb_count(lh_bits).max(limb_count(rh_bits));
+    dispatch_division!(
+        count,
+        floor_division_scratch(
+            lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, remainder, consume
+        )
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn floor_division_scratch<const N: usize, const G: usize, R>(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    remainder: bool,
+    consume: impl FnOnce(&[u64], bool) -> R,
+) -> Option<R> {
+    let a_neg = lh_signed && is_negative_signed(lhs, lh_bits);
+    let b_neg = rh_signed && is_negative_signed(rhs, rh_bits);
+    let mut a = [0_u64; N];
+    let mut b = [0_u64; N];
+    let a = &mut a[..limb_count(lh_bits)];
+    let b = &mut b[..limb_count(rh_bits)];
+    super::extend_into(lhs, lh_bits, lh_signed, a);
+    super::extend_into(rhs, rh_bits, rh_signed, b);
+    if a_neg {
+        negate_in_place(a);
+    }
+    if b_neg {
+        negate_in_place(b);
+    }
+    mask_in_place(a, lh_bits);
+    mask_in_place(b, rh_bits);
+
+    let mut q = [0_u64; N];
+    let mut r = [0_u64; N];
+    let mut vn = [0_u64; N];
+    let mut un = [0_u64; G];
+    let (ql, rl) = div_rem_into(a, b, &mut q, &mut r, &mut vn, &mut un)?;
+    let r_nonzero = r[..rl].iter().any(|&word| word != 0);
+    let negative = if remainder {
+        b_neg && r_nonzero
+    } else {
+        a_neg != b_neg && (r_nonzero || q[..ql].iter().any(|&word| word != 0))
+    };
+    let count = limb_count(dst_bits).min(N);
+    let mut out = [0_u64; N];
+    let out = &mut out[..count];
+    if remainder {
+        if r_nonzero {
+            if a_neg != b_neg {
+                let mut borrow = false;
+                for (i, slot) in out.iter_mut().enumerate() {
+                    let bw = b.get(i).copied().unwrap_or(0);
+                    let rw = r.get(i).copied().unwrap_or(0);
+                    let (d1, b1) = bw.overflowing_sub(rw);
+                    let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
+                    *slot = d2;
+                    borrow = b1 || b2;
+                }
+            } else {
+                let len = count.min(rl);
+                out[..len].copy_from_slice(&r[..len]);
+            }
+            if b_neg {
+                negate_in_place(out);
+            }
+        }
+    } else {
+        let len = count.min(ql);
+        out[..len].copy_from_slice(&q[..len]);
+        if a_neg != b_neg {
+            if r_nonzero {
+                let mut carry = true;
+                for word in out.iter_mut() {
+                    let (sum, next) = word.overflowing_add(u64::from(carry));
+                    *word = sum;
+                    carry = next;
+                }
+            }
+            negate_in_place(out);
+        }
+    }
+    mask_in_place(out, dst_bits);
+    Some(consume(out, negative))
+}
+
+// Materialize the compatibility API's full-width inline result.
+pub(super) fn division_result(words: &[u64], negative: bool, bits: u16) -> Option<LimbBuf> {
+    let mut out = LimbBuf::try_filled(limb_count(bits), if negative { u64::MAX } else { 0 })?;
+    out[..words.len()].copy_from_slice(words);
+    mask_in_place(&mut out, bits);
+    Some(out)
 }
 
 /// Floor division directly on fixed-count limbs, returning `None` on zero divisor.
@@ -173,29 +344,18 @@ pub fn limbs_div_floor(
     rh_signed: bool,
     dst_bits: u16,
 ) -> Option<LimbBuf> {
-    let (a_neg, a_mag) = abs_magnitude(lhs, lh_bits, lh_signed);
-    let (b_neg, b_mag) = abs_magnitude(rhs, rh_bits, rh_signed);
-    let (q_mag, r_mag) = limbs_div_rem_unsigned(&a_mag, &b_mag)?;
-    let count = limb_count(dst_bits);
-    let mut out = LimbBuf::zeroed(count);
-    let copy_len = count.min(q_mag.len());
-    out[..copy_len].copy_from_slice(&q_mag[..copy_len]);
-
-    let signs_differ = a_neg != b_neg;
-    let rem_nonzero = r_mag.iter().any(|&w| w != 0);
-    if signs_differ {
-        if rem_nonzero {
-            let mut carry = true;
-            for word in out.iter_mut() {
-                let (s, c) = word.overflowing_add(u64::from(carry));
-                *word = s;
-                carry = c;
-            }
-        }
-        negate_in_place(&mut out);
-    }
-    mask_in_place(&mut out, dst_bits);
-    Some(out)
+    with_floor_division(
+        lhs,
+        lh_bits,
+        lh_signed,
+        rhs,
+        rh_bits,
+        rh_signed,
+        dst_bits,
+        false,
+        |out, negative| division_result(out, negative, dst_bits),
+    )
+    .flatten()
 }
 
 /// Floor remainder directly on fixed-count limbs, returning `None` on zero divisor.
@@ -209,36 +369,18 @@ pub fn limbs_rem_floor(
     rh_signed: bool,
     dst_bits: u16,
 ) -> Option<LimbBuf> {
-    let (a_neg, a_mag) = abs_magnitude(lhs, lh_bits, lh_signed);
-    let (b_neg, b_mag) = abs_magnitude(rhs, rh_bits, rh_signed);
-    let (_, r_mag) = limbs_div_rem_unsigned(&a_mag, &b_mag)?;
-    let count = limb_count(dst_bits);
-    let mut out = LimbBuf::zeroed(count);
-
-    let rem_nonzero = r_mag.iter().any(|&w| w != 0);
-    if !rem_nonzero {
-        return Some(out);
-    }
-    if a_neg != b_neg {
-        // `out = b_mag - r_mag` (exact since `0 < r_mag < b_mag`).
-        let mut borrow = false;
-        for i in 0..count {
-            let bw = b_mag.get(i).copied().unwrap_or(0);
-            let rw = r_mag.get(i).copied().unwrap_or(0);
-            let (d1, b1) = bw.overflowing_sub(rw);
-            let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
-            out[i] = d2;
-            borrow = b1 || b2;
-        }
-    } else {
-        let copy_len = count.min(r_mag.len());
-        out[..copy_len].copy_from_slice(&r_mag[..copy_len]);
-    }
-    if b_neg {
-        negate_in_place(&mut out);
-    }
-    mask_in_place(&mut out, dst_bits);
-    Some(out)
+    with_floor_division(
+        lhs,
+        lh_bits,
+        lh_signed,
+        rhs,
+        rh_bits,
+        rh_signed,
+        dst_bits,
+        true,
+        |out, negative| division_result(out, negative, dst_bits),
+    )
+    .flatten()
 }
 
 /// Compute `mag % divisor` for an arbitrary unsigned limb slice and `u128` divisor.
