@@ -1097,8 +1097,9 @@ fn emit_closure_expr_build(
     mut mb.WasmModule mod,
     mut list<ec.PendingClosure> pending_closures,
     int cur_unit,
-    string policy_name,
-    string policy_value,
+    list<string> policy_names,
+    list<string> policy_values,
+    string policy_key,
     int closure_node,
     int ty_id
 ) → void {
@@ -1141,8 +1142,9 @@ fn emit_closure_expr_build(
     pending_closures.append(ec.PendingClosure {
         table_idx ← table_idx,
         unit_id ← cur_unit,
-        policy_name ← policy_name,
-        policy_value ← policy_value,
+        policy_names ← policy_names,
+        policy_values ← policy_values,
+        policy_key ← policy_key,
         closure_node ← closure_node,
         fn_ty_id ← ty_id,
         capture_defs ← caps,

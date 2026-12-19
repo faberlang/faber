@@ -15,8 +15,9 @@ import from "./pair_elision" let pe
 
 @ public
 class FnDecl {
-    let string policy_name
-    let string policy_value
+    let list<string> policy_names
+    let list<string> policy_values
+    let string policy_key
     let int unit_id
     let int def_id
     let string name
@@ -31,6 +32,24 @@ class FnDecl {
     let int type_idx
     let int wasm_fn_idx
     let bool is_exported
+}
+
+@ public
+class StructMethod {
+    let int unit_id
+    let int sidx
+    let int struct_def_id
+    let string name
+    let int method_def_id
+    let int payload_node
+    mut int fn_decl_idx
+}
+
+@ public
+class StructIfaceImpl {
+    let int sidx
+    let int iface_unit
+    let int iface_def_id
 }
 
 @ public
@@ -282,14 +301,14 @@ fn is_comparison_op(string op) → bool {
 
 @ public
 fn is_i32_handle_kind(string k) → bool {
-    return k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match"
+    return k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match"
 }
 
 @ public
 fn host_kind_code(string k) → int {
     if k ≡ "float" then return 2
 
-    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" {
+    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" {
         return 3
     }
 

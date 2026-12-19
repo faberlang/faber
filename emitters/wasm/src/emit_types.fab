@@ -158,7 +158,7 @@ fn compute_type_kind(
     if head ≡ "ref" and kn ≽ 3 {
         let string ik ← type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
 
-        if ik ≡ "array" or ik ≡ "struct" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" then return ik
+        if ik ≡ "array" or ik ≡ "struct" or ik ≡ "interface" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" then return ik
     }
 
     if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "string"
@@ -170,6 +170,8 @@ fn compute_type_kind(
     }
 
     if head ≡ "struct" then return "struct"
+
+    if head ≡ "interface" then return "interface"
 
     if head ≡ "enum" then return "enum"
 

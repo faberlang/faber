@@ -16,6 +16,8 @@ import from "./emit_host_abi" let eha
 
 import from "./emit_patterns" let epat
 
+import from "./emit_policy" let epol
+
 import from "./emit_regex" let er
 
 import from "./emit_scalar_ops" let eso
@@ -46,6 +48,9 @@ class WasmEmitter {
     mut mb.WasmModule mod
     mut list<es.ConstDecl> const_decls
     mut list<es.FnDecl> fn_decls
+    mut list<es.StructMethod> struct_methods
+    mut list<es.StructIfaceImpl> iface_impls
+    mut int indexed_structs_len
     mut list<es.AnswerRoute> answer_routes
     mut list<int> enum_units
     mut list<int> enum_defs
@@ -60,8 +65,9 @@ class WasmEmitter {
     mut list<int> struct_fn_sidx
     mut list<int> struct_fn_slot
     mut list<int> struct_fn_ty_id
-    mut string policy_name
-    mut string policy_value
+    mut list<string> policy_names
+    mut list<string> policy_values
+    mut string policy_key
     mut string err_issue
     mut string err_shape
     mut string err_msg
@@ -83,12 +89,12 @@ class WasmEmitter {
         return et.unwrap_ref_ty_id(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn push_work(int uid, int node, string name, string member) → void {
+    fn push_work(int uid, int node, list<string> names, list<string> values) → void {
         if node ≽ 0 and ¬hir.is_nil(self.trees[self.units[uid].tree_idx], node) {
             self.wl_units.append(uid)
             self.wl_nodes.append(node)
-            self.wl_names.append(name)
-            self.wl_values.append(member)
+            self.wl_names.append(epol.encode_csv(names))
+            self.wl_values.append(epol.encode_csv(values))
         }
     }
 
@@ -375,20 +381,60 @@ class WasmEmitter {
         return -1
     }
 
-    fn find_fn(int uid, int def_id) → int {
+    fn find_fn_key(int uid, int def_id, string pkey) → int {
         for range 0 ‥ self.fn_decls.length() let i {
-            if self.fn_decls[i].policy_value ≡ self.policy_value and self.fn_decls[i].unit_id ≡ uid and self.fn_decls[i].def_id ≡ def_id then return i
+            if self.fn_decls[i].policy_key ≡ pkey and self.fn_decls[i].unit_id ≡ uid and self.fn_decls[i].def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+
+    fn find_fn(int uid, int def_id) → int {
+        return self.find_fn_key(uid, def_id, self.policy_key)
+    }
+
+    fn find_fn_by_name_key(int uid, string name, string pkey) → int {
+        for range 0 ‥ self.fn_decls.length() let i {
+            if self.fn_decls[i].policy_key ≡ pkey and self.fn_decls[i].unit_id ≡ uid and self.fn_decls[i].name ≡ name then return i
         }
 
         return -1
     }
 
     fn find_fn_by_name(int uid, string name) → int {
-        for range 0 ‥ self.fn_decls.length() let i {
-            if self.fn_decls[i].policy_value ≡ self.policy_value and self.fn_decls[i].unit_id ≡ uid and self.fn_decls[i].name ≡ name then return i
+        return self.find_fn_by_name_key(uid, name, self.policy_key)
+    }
+
+    fn find_fn_payload(int target_uid, int fn_def_id) → int {
+        if target_uid ≺ 0 then return -1
+
+        let ug.UnitInfo u ← self.units[target_uid]
+
+        for from u.fn_items let ref {
+            if ref.def_id ≡ fn_def_id then return ref.payload_node
         }
 
         return -1
+    }
+
+    fn find_fn_payload_by_name(int target_uid, string name) → int {
+        if target_uid ≺ 0 then return -1
+
+        let ug.UnitInfo u ← self.units[target_uid]
+
+        for from u.fn_items let ref {
+            if ref.name ≡ name then return ref.payload_node
+        }
+
+        return -1
+    }
+
+    fn iface_def_of_type(int ty_id) → int {
+        let int nid ← self.resolve_type_node(self.unwrap_ref_ty_id(ty_id))
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "interface" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+
+        return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
     }
 
     fn resolve_struct_idx(int uid, int local_def_id) → int {
@@ -432,19 +478,37 @@ class WasmEmitter {
         self.sync_err(err)
     }
 
-    fn ensure_fn_in_unit(int target_uid, int fn_def_id) → bool {
+    fn ensure_fn_in_unit_policy(int target_uid, int fn_def_id, list<string> call_args) → bool {
         if target_uid ≺ 0 then return false
 
-        if self.find_fn(target_uid, fn_def_id) ≽ 0 then return true
+        let int payload ← self.find_fn_payload(target_uid, fn_def_id)
+
+        if payload ≺ 0 then return false
+
+        let sexp.Tree ctree ← self.trees[self.units[target_uid].tree_idx]
+        let list<string> pnames ← epol.policy_param_names(ctree, payload)
+        let list<string> pvals ← when pnames.length() ≻ 0 then epol.merge_call_policy(ctree, payload, call_args) else []
+        let string pkey ← epol.encode_policy_key(pnames, pvals)
+
+        if self.find_fn_key(target_uid, fn_def_id, pkey) ≽ 0 then return true
 
         let ug.UnitInfo u ← self.units[target_uid]
 
         for from u.fn_items let ref {
             if ref.def_id ≡ fn_def_id {
                 let int prev_unit ← self.cur_unit
+                let list<string> saved_names ← self.policy_names
+                let list<string> saved_values ← self.policy_values
+                let string saved_key ← self.policy_key
+                self.policy_names ← pnames
+                self.policy_values ← pvals
+                self.policy_key ← pkey
                 self.select_unit(target_uid)
                 self.collect_function_item(ref.def_id, ref.annots_node, ref.payload_node, target_uid ≡ 0)
                 self.select_unit(prev_unit)
+                self.policy_names ← saved_names
+                self.policy_values ← saved_values
+                self.policy_key ← saved_key
                 return true
             }
         }
@@ -452,29 +516,39 @@ class WasmEmitter {
         return false
     }
 
-    fn ensure_fn_by_name(int target_uid, string name) → bool {
-        if target_uid ≺ 0 then return false
+    fn ensure_fn_in_unit(int target_uid, int fn_def_id) → bool {
+        return self.ensure_fn_in_unit_policy(target_uid, fn_def_id, [])
+    }
 
-        if self.find_fn_by_name(target_uid, name) ≽ 0 then return true
+    fn ensure_fn_by_name_policy(int target_uid, string name, list<string> call_args) → bool {
+        if target_uid ≺ 0 then return false
 
         let ug.UnitInfo u ← self.units[target_uid]
 
         for from u.fn_items let ref {
-            if ref.name ≡ name then return self.ensure_fn_in_unit(target_uid, ref.def_id)
+            if ref.name ≡ name then return self.ensure_fn_in_unit_policy(target_uid, ref.def_id, call_args)
         }
 
         return false
     }
 
-    fn ensure_fn_by_local_or_sel(int uid, int def_id) → void {
-        if self.ensure_fn_in_unit(uid, def_id) then return
+    fn ensure_fn_by_name(int target_uid, string name) → bool {
+        return self.ensure_fn_by_name_policy(target_uid, name, [])
+    }
+
+    fn ensure_fn_by_local_or_sel_policy(int uid, int def_id, list<string> call_args) → void {
+        if self.ensure_fn_in_unit_policy(uid, def_id, call_args) then return
 
         let int sidx ← self.find_sel_import_idx(uid, def_id)
 
         if sidx ≽ 0 {
             let ug.UnitImportSel sel ← self.units[uid].sel_imports[sidx]
-            let bool ? ← self.ensure_fn_by_name(sel.target_unit, sel.exported_name)
+            let bool ? ← self.ensure_fn_by_name_policy(sel.target_unit, sel.exported_name, call_args)
         }
+    }
+
+    fn ensure_fn_by_local_or_sel(int uid, int def_id) → void {
+        self.ensure_fn_by_local_or_sel_policy(uid, def_id, [])
     }
 
     fn ensure_const_in_unit(int target_uid, int const_def_id) → bool {
@@ -548,8 +622,9 @@ class WasmEmitter {
 
             let int uid ← self.wl_units[wi]
             let int node ← self.wl_nodes[wi]
-            self.policy_name ← self.wl_names[wi]
-            self.policy_value ← self.wl_values[wi]
+            self.policy_names ← epol.decode_csv(self.wl_names[wi])
+            self.policy_values ← epol.decode_csv(self.wl_values[wi])
+            self.policy_key ← epol.encode_policy_key(self.policy_names, self.policy_values)
             wi ← wi + 1
             self.select_unit(uid)
             self.scan_reachable(node)
@@ -568,63 +643,236 @@ class WasmEmitter {
         }
     }
 
-    # A policy parameter is erased from the Wasm signature. Key functions and
-    # queued bodies by the concrete member, including forwarded arguments.
-    fn policy_parameter(int payload) → string {
-        let int params_node ← hir.kid_at(self.htree, payload, 2)
-        let int pn ← hir.kid_count(self.htree, params_node)
-
-        for range 1 ‥ pn let i {
-            let int param_node ← hir.kid_at(self.htree, params_node, i)
-
-            if hir.kid_count(self.htree, param_node) ≺ 4 then continue
-
-            let int gen_node ← hir.kid_at(self.htree, param_node, 3)
-
-            if hir.kid_count(self.htree, gen_node) ≽ 3 and hir.atom_text(self.htree, hir.kid_at(self.htree, gen_node, 2)) ≡ "policy" then return hir.atom_text(self.htree, hir.kid_at(self.htree, gen_node, 1))
-        }
-
-        return ""
+    fn call_policy_args(int types_node) → list<string> {
+        return epol.extract_call_policy_args(self.htree, self.type_nodes, types_node, self.policy_names, self.policy_values)
     }
 
-    fn call_policy(int types_node) → string {
-        let int tn ← hir.kid_count(self.htree, types_node)
-        mut string result ← ""
+    fn resolve_callee_policy_key(int target_uid, int payload, list<string> call_args) → string {
+        if target_uid ≺ 0 or payload ≺ 0 then return ""
 
-        for range 1 ‥ tn let i {
-            let int tid ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, types_node, i))
-            let int node ← self.resolve_type_node(tid)
+        let sexp.Tree ctree ← self.trees[self.units[target_uid].tree_idx]
+        let list<string> pnames ← epol.policy_param_names(ctree, payload)
 
-            if node ≺ 0 or hir.head_sym(self.htree, node) ≢ "param" then continue
+        if pnames.length() ≡ 0 then return ""
 
-            let string arg ← hir.atom_text(self.htree, hir.kid_at(self.htree, node, 1))
-
-            if ¬arg.starts_with("via ") then continue
-
-            if result ≢ "" then self.set_err("wasm_unsupported_policy_not_yet", arg, "multiple policy parameters are unsupported")
-
-            let string member ← arg[4 ‥ arg.length()]
-            result ← when member ≡ self.policy_name then self.policy_value else member
-        }
-
-        return result
+        let list<string> pvals ← epol.merge_call_policy(ctree, payload, call_args)
+        return epol.encode_policy_key(pnames, pvals)
     }
 
     fn policy_arm(int node) → int {
-        let int arms_node ← hir.kid_at(self.htree, node, 3)
-        let int an ← hir.kid_count(self.htree, arms_node)
+        let int arm ← epol.select_policy_arm(self.htree, node, self.policy_names, self.policy_values)
 
-        if hir.atom_text(self.htree, hir.kid_at(self.htree, node, 1)) ≡ self.policy_name {
-            for range 1 ‥ an let i {
-                let int arm_node ← hir.kid_at(self.htree, arms_node, i)
-                let int pat_node ← hir.kid_at(self.htree, arm_node, 1)
+        if arm ≺ 0 {
+            self.set_err("wasm_unsupported_policy_not_yet", self.policy_key, "unresolved policy dispatch")
+        }
 
-                if hir.kid_count(self.htree, pat_node) ≽ 2 and hir.atom_text(self.htree, hir.kid_at(self.htree, pat_node, 1)) ≡ self.policy_value then return hir.kid_at(self.htree, arm_node, 3)
+        return arm
+    }
+
+    fn eval_policy_cond(int expr_node) → int {
+        return epol.eval_policy_predicate(self.htree, expr_node, self.policy_names, self.policy_values)
+    }
+
+    fn sync_struct_methods() → void {
+        if self.indexed_structs_len ≽ self.mod.structs.length() then return
+
+        for range self.indexed_structs_len ‥ self.mod.structs.length() let sidx {
+            let mb.StructMeta sm ← self.mod.structs[sidx]
+            let ug.UnitInfo u ← self.units[sm.unit_id]
+            let sexp.Tree stree ← self.trees[u.tree_idx]
+            mut int payload ← -1
+
+            for from u.struct_items let ref {
+                if ref.def_id ≡ sm.def_id {
+                    payload ← ref.payload_node
+                    break
+                }
+            }
+
+            if payload ≺ 0 then continue
+
+            let list<int> ks ← hir.kids_or_empty(stree, payload)
+
+            if ks.length() ≽ 5 {
+                let list<int> mks ← hir.kids_or_empty(stree, ks[4])
+
+                for range 1 ‥ mks.length() let i {
+                    let list<int> mk ← hir.kids_or_empty(stree, mks[i])
+
+                    if mk.length() ≺ 3 or hir.head_sym(stree, mk[2]) ≢ "function" then continue
+
+                    let int mdef ← hir.decode_def_id(stree, mk[1])
+                    let string mname ← hir.atom_text(stree, hir.kid_at(stree, mk[2], 1))
+                    self.struct_methods.append(es.StructMethod {
+                        unit_id ← sm.unit_id,
+                        sidx ← sidx,
+                        struct_def_id ← sm.def_id,
+                        name ← mname,
+                        method_def_id ← mdef,
+                        payload_node ← mk[2],
+                        fn_decl_idx ← -1
+                    })
+                }
+            }
+
+            if ks.length() ≽ 6 {
+                let list<int> iks ← hir.kids_or_empty(stree, ks[5])
+
+                for range 1 ‥ iks.length() let i {
+                    let list<int> ik ← hir.kids_or_empty(stree, iks[i])
+
+                    if ik.length() ≺ 2 then continue
+
+                    let int idef ← hir.decode_def_id(stree, ik[1])
+
+                    if idef ≽ 0 {
+                        self.iface_impls.append(es.StructIfaceImpl {
+                            sidx ← sidx,
+                            iface_unit ← sm.unit_id,
+                            iface_def_id ← idef
+                        })
+                    }
+                }
             }
         }
 
-        self.set_err("wasm_unsupported_policy_not_yet", self.policy_value, "unresolved policy dispatch")
+        self.indexed_structs_len ← self.mod.structs.length()
+    }
+
+    fn find_struct_method_idx(int sidx, string mname) → int {
+        for range 0 ‥ self.struct_methods.length() let i {
+            if self.struct_methods[i].sidx ≡ sidx and self.struct_methods[i].name ≡ mname then return i
+        }
+
         return -1
+    }
+
+    fn ensure_struct_method(int sm_idx) → void {
+        if sm_idx ≺ 0 or sm_idx ≽ self.struct_methods.length() then return
+
+        if self.struct_methods[sm_idx].fn_decl_idx ≽ 0 then return
+
+        let es.StructMethod sm ← self.struct_methods[sm_idx]
+        let int prev_unit ← self.cur_unit
+        self.select_unit(sm.unit_id)
+        let list<int> ks ← hir.kids_or_empty(self.htree, sm.payload_node)
+
+        if ks.length() ≺ 9 {
+            self.select_unit(prev_unit)
+            self.set_err("wasm_malformed_function", "method", "malformed method node in HIR")
+            return
+        }
+
+        let string disc ← hir.atom_text(self.htree, ks[8])
+
+        if disc.starts_with("async") {
+            self.select_unit(prev_unit)
+            self.set_err("wasm_unsupported_async_not_yet", "async-method", «async method '§' is not supported by faber-emit-wasm»(sm.name))
+            return
+        }
+
+        if epol.policy_param_names(self.htree, sm.payload_node).length() ≻ 0 {
+            self.select_unit(prev_unit)
+            self.set_err("wasm_unsupported_policy_not_yet", sm.name, «policy-generic method '§' is not supported yet»(sm.name))
+            return
+        }
+
+        mut list<int> pdefs ← [sm.struct_def_id]
+        mut list<int> ptypes ← [binary.VAL_I32]
+        mut list<int> pty_ids ← [-1]
+        let list<int> pks ← hir.kids_or_empty(self.htree, ks[3])
+
+        for range 1 ‥ pks.length() let i {
+            let list<int> pk ← hir.kids_or_empty(self.htree, pks[i])
+
+            if pk.length() ≺ 4 then continue
+
+            let int pty_id ← hir.parse_int_atom(self.htree, pk[3])
+
+            if self.refuse_unsupported_kind(self.type_kind(pty_id), «param ty §»(pty_id)) {
+                self.select_unit(prev_unit)
+                return
+            }
+
+            self.ensure_type_structs(pty_id)
+            pdefs.append(hir.decode_def_id(self.htree, pk[1]))
+            ptypes.append(self.wasm_val_type(pty_id))
+            pty_ids.append(pty_id)
+        }
+
+        let int ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
+        let string ret_kind ← self.type_kind(ret_ty_id)
+        let bool is_failable ← ¬hir.is_nil(self.htree, ks[6])
+
+        if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) {
+            self.select_unit(prev_unit)
+            return
+        }
+
+        self.ensure_type_structs(ret_ty_id)
+        let int ret_wty ← self.wasm_val_type(ret_ty_id)
+        mut list<int> results ← []
+
+        if ret_wty ≢ 0 {
+            results.append(ret_wty)
+        }
+
+        let int tidx ← self.mod.add_type(ptypes, results)
+        let int fn_idx ← self.fn_decls.length()
+        self.fn_decls.append(es.FnDecl {
+            policy_names ← [],
+            policy_values ← [],
+            policy_key ← "",
+            unit_id ← sm.unit_id,
+            def_id ← sm.method_def_id,
+            name ← sm.name,
+            param_defs ← pdefs,
+            param_types ← ptypes,
+            param_ty_ids ← pty_ids,
+            ret_wasm_type ← ret_wty,
+            ret_ty_id ← ret_ty_id,
+            ret_kind ← ret_kind,
+            is_failable ← is_failable,
+            body_node ← ks[7],
+            type_idx ← tidx,
+            wasm_fn_idx ← -1,
+            is_exported ← false
+        })
+        self.struct_methods[sm_idx].fn_decl_idx ← fn_idx
+        self.push_work(sm.unit_id, ks[7], [], [])
+        self.select_unit(prev_unit)
+    }
+
+    fn scan_struct_or_iface_method(int recv_expr, string mname) → void {
+        self.sync_struct_methods()
+
+        if hir.kid_count(self.htree, recv_expr) ≺ 4 then return
+
+        let int recv_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, recv_expr, 3))
+        let string rkind ← self.type_kind(recv_ty)
+
+        if rkind ≡ "struct" {
+            let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(recv_ty))
+
+            if sidx ≽ 0 {
+                self.ensure_struct_method(self.find_struct_method_idx(sidx, mname))
+            }
+        }
+        elif rkind ≡ "interface" {
+            let int iface_def ← self.iface_def_of_type(recv_ty)
+
+            if iface_def ≺ 0 then return
+
+            self.mod.register_aggregate_imports()
+
+            for range 0 ‥ self.iface_impls.length() let i {
+                let es.StructIfaceImpl imp ← self.iface_impls[i]
+
+                if imp.iface_unit ≡ self.cur_unit and imp.iface_def_id ≡ iface_def {
+                    self.ensure_struct_method(self.find_struct_method_idx(imp.sidx, mname))
+                }
+            }
+        }
     }
 
     fn scan_reachable(int nid) → void {
@@ -638,6 +886,36 @@ class WasmEmitter {
 
         switch tag {
             case "policy-dispatch" { self.scan_reachable(self.policy_arm(nid)) }
+            case "policy-test" { return }
+            case "if" {
+                if kn ≽ 3 {
+                    let int pred ← self.eval_policy_cond(hir.kid_at(self.htree, nid, 1))
+
+                    if pred ≡ 1 and (kn ≺ 5 or hir.is_nil(self.htree, hir.kid_at(self.htree, nid, 3))) {
+                        self.scan_reachable(hir.kid_at(self.htree, nid, 2))
+                        return
+                    }
+
+                    if pred ≡ 0 {
+                        mut int else_node ← -1
+
+                        if kn ≽ 5 {
+                            else_node ← hir.kid_at(self.htree, nid, 4)
+                        }
+                        elif kn ≽ 4 {
+                            else_node ← hir.kid_at(self.htree, nid, 3)
+                        }
+
+                        if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
+                            self.scan_reachable(else_node)
+                        }
+
+                        return
+                    }
+                }
+
+                self.scan_children_of(nid)
+            }
             case "expression", "local" {
                 if kn ≽ 5 {
                     let int ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3))
@@ -681,24 +959,21 @@ class WasmEmitter {
             }
             case "call" {
                 if kn ≽ 4 {
-                    let string saved ← self.policy_value
-                    self.policy_value ← self.call_policy(hir.kid_at(self.htree, nid, 2))
-                    self.scan_call_target(hir.kid_at(self.htree, nid, 1))
-                    self.policy_value ← saved
+                    let list<string> cargs ← self.call_policy_args(hir.kid_at(self.htree, nid, 2))
+                    self.scan_call_target(hir.kid_at(self.htree, nid, 1), cargs)
                     self.scan_reachable(hir.kid_at(self.htree, nid, 3))
                 }
             }
             case "method-call" {
                 if kn ≽ 5 {
-                    let string saved ← self.policy_value
-                    self.policy_value ← self.call_policy(hir.kid_at(self.htree, nid, 3))
+                    let list<string> cargs ← self.call_policy_args(hir.kid_at(self.htree, nid, 3))
                     let string method ← hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2))
 
                     if method ≡ "accipe" or method ≡ "get" or method ≡ "extende" or method ≡ "extend" or method ≡ "prospectus_octetorum" or method ≡ "bytes" or method ≡ "octeti" then self.mod.register_word_imports()
 
                     let int recv ← hir.kid_at(self.htree, nid, 1)
-                    self.scan_ns_method_target(recv, method)
-                    self.policy_value ← saved
+                    self.scan_ns_method_target(recv, method, cargs)
+                    self.scan_struct_or_iface_method(recv, method)
                     self.scan_reachable(recv)
                     self.scan_reachable(hir.kid_at(self.htree, nid, 4))
                 }
@@ -719,17 +994,17 @@ class WasmEmitter {
         }
     }
 
-    fn scan_call_target(int callee_expr) → void {
+    fn scan_call_target(int callee_expr, list<string> call_args) → void {
         if hir.kid_count(self.htree, callee_expr) ≺ 5 then return
 
         let int body ← hir.kid_at(self.htree, callee_expr, 4)
 
         if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
 
-        self.ensure_fn_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1)))
+        self.ensure_fn_by_local_or_sel_policy(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1)), call_args)
     }
 
-    fn scan_ns_method_target(int recv_expr, string mname) → void {
+    fn scan_ns_method_target(int recv_expr, string mname, list<string> call_args) → void {
         if hir.kid_count(self.htree, recv_expr) ≺ 5 then return
 
         let int body ← hir.kid_at(self.htree, recv_expr, 4)
@@ -740,7 +1015,7 @@ class WasmEmitter {
         let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
         if target_uid ≽ 0 {
-            let bool ? ← self.ensure_fn_by_name(target_uid, mname)
+            let bool ? ← self.ensure_fn_by_name_policy(target_uid, mname, call_args)
         }
     }
 
@@ -780,8 +1055,9 @@ class WasmEmitter {
 
         self.select_unit(0)
 
-        self.policy_name ← ""
-        self.policy_value ← ""
+        self.policy_names ← []
+        self.policy_values ← []
+        self.policy_key ← ""
 
         if ¬hir.is_nil(self.htree, entry_node) {
             self.emit_entry_block(entry_node)
@@ -837,7 +1113,7 @@ class WasmEmitter {
 
         if self.has_err() then return []
 
-        self.push_work(0, u0.entry_node, "", "")
+        self.push_work(0, u0.entry_node, [], [])
         self.run_reachability()
 
         if self.has_err() then return []
@@ -927,7 +1203,7 @@ class WasmEmitter {
 
             if self.is_skipped_builtin_item(ks[2], kind) then continue
 
-            if kind ≡ "import" or kind ≡ "type-alias" {
+            if kind ≡ "import" or kind ≡ "interface" or kind ≡ "type-alias" or kind ≡ "schema" {
                 continue
             }
             elif kind ≡ "constant" {
@@ -943,7 +1219,7 @@ class WasmEmitter {
                 self.collect_enum(self.cur_unit, def_id, payload)
             }
             elif kind ≡ "function" {
-                if self.policy_parameter(payload) ≡ "" then self.collect_function_item(def_id, annots, payload, true)
+                if epol.policy_param_names(self.htree, payload).length() ≡ 0 then self.collect_function_item(def_id, annots, payload, true)
             }
             else {
                 self.set_err("wasm_unsupported_item_not_yet", kind, «unsupported top-level item kind: §»(kind))
@@ -1010,7 +1286,7 @@ class WasmEmitter {
             name ← name,
             expr_node ← ks[3]
         })
-        self.push_work(uid, ks[3], "", "")
+        self.push_work(uid, ks[3], [], [])
     }
 
     fn collect_struct(int uid, int def_id, int payload) → int {
@@ -1030,6 +1306,7 @@ class WasmEmitter {
             payload
         )
         self.sync_err(err)
+        self.sync_struct_methods()
         return sidx
     }
 
@@ -1107,10 +1384,10 @@ class WasmEmitter {
         }
 
         let int tidx ← self.mod.add_type(ptypes, results)
-        let string policy_name ← self.policy_parameter(payload)
         self.fn_decls.append(es.FnDecl {
-            policy_name ← policy_name,
-            policy_value ← self.policy_value,
+            policy_names ← self.policy_names,
+            policy_values ← self.policy_values,
+            policy_key ← self.policy_key,
             unit_id ← self.cur_unit,
             def_id ← def_id,
             name ← name,
@@ -1124,15 +1401,16 @@ class WasmEmitter {
             body_node ← ks[7],
             type_idx ← tidx,
             wasm_fn_idx ← -1,
-            is_exported ← is_exported and self.policy_value ≡ ""
+            is_exported ← is_exported and self.policy_key ≡ ""
         })
-        self.push_work(self.cur_unit, ks[7], policy_name, self.policy_value)
+        self.push_work(self.cur_unit, ks[7], self.policy_names, self.policy_values)
     }
 
     fn emit_function_decl(es.FnDecl fd) → void {
         self.select_unit(fd.unit_id)
-        self.policy_name ← fd.policy_name
-        self.policy_value ← fd.policy_value
+        self.policy_names ← fd.policy_names
+        self.policy_values ← fd.policy_values
+        self.policy_key ← fd.policy_key
         let pe.PairAnalysis pa ← pe.analyze_function_pairs(
             self.htree,
             self.type_nodes,
@@ -1514,12 +1792,6 @@ class WasmEmitter {
 
         if kn ≺ 3 then return
 
-        self.emit_expr(mut st, hir.kid_at(self.htree, if_node, 1))
-        st.op(binary.OP_IF)
-        st.op(binary.BLOCK_VOID)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        self.emit_block(mut st, hir.kid_at(self.htree, if_node, 2))
-
         mut int else_node ← -1
 
         if kn ≽ 5 {
@@ -1528,6 +1800,32 @@ class WasmEmitter {
         elif kn ≽ 4 {
             else_node ← hir.kid_at(self.htree, if_node, 3)
         }
+
+        let int pred ← self.eval_policy_cond(hir.kid_at(self.htree, if_node, 1))
+
+        if pred ≡ 1 and (kn ≺ 5 or hir.is_nil(self.htree, hir.kid_at(self.htree, if_node, 3))) {
+            self.emit_block(mut st, hir.kid_at(self.htree, if_node, 2))
+            return
+        }
+
+        if pred ≡ 0 {
+            if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
+                if hir.head_sym(self.htree, else_node) ≡ "block" {
+                    self.emit_block(mut st, else_node)
+                }
+                else {
+                    self.emit_expr_stmt(mut st, else_node)
+                }
+            }
+
+            return
+        }
+
+        self.emit_expr(mut st, hir.kid_at(self.htree, if_node, 1))
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        self.emit_block(mut st, hir.kid_at(self.htree, if_node, 2))
 
         if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
             st.op(binary.OP_ELSE)
@@ -2262,6 +2560,21 @@ class WasmEmitter {
             case "match" { self.emit_match(mut st, body, ty_id) }
             case "throw" { self.emit_throw(mut st, body) }
             case "handled" { self.emit_handled(mut st, body) }
+            case "policy-dispatch" {
+                let int arm ← self.policy_arm(body)
+
+                if arm ≽ 0 then self.emit_expr_join(mut st, arm, ty_id)
+            }
+            case "policy-test" {
+                let int tv ← epol.eval_policy_test(self.htree, body, self.policy_names, self.policy_values)
+
+                if tv ≺ 0 {
+                    self.set_err("wasm_unsupported_policy_not_yet", self.policy_key, "unresolved policy test")
+                }
+                else {
+                    st.i32_const(tv)
+                }
+            }
             case "call-default" { self.emit_call_default(mut st, body, ty_id) }
             case "closure" { self.emit_closure_expr(mut st, body, ty_id) }
             default { self.set_err("wasm_unsupported_expr_not_yet", kind, «unsupported expression kind: §»(kind)) }
@@ -2273,13 +2586,6 @@ class WasmEmitter {
 
         if ks.length() ≺ 3 then return
 
-        let int wty ← self.wasm_val_type(ty_id)
-        let int btype ← when wty ≢ 0 then wty else binary.BLOCK_VOID
-        self.emit_expr(mut st, ks[1])
-        st.op(binary.OP_IF)
-        st.op(btype)
-        st.ctrl_depth ← st.ctrl_depth + 1
-        self.emit_block_value(mut st, ks[2], ty_id)
         mut int else_node ← -1
 
         if ks.length() ≽ 5 {
@@ -2288,6 +2594,34 @@ class WasmEmitter {
         elif ks.length() ≽ 4 {
             else_node ← ks[3]
         }
+
+        let int pred ← self.eval_policy_cond(ks[1])
+
+        if pred ≡ 1 and (ks.length() ≺ 5 or hir.is_nil(self.htree, ks[3])) {
+            self.emit_block_value(mut st, ks[2], ty_id)
+            return
+        }
+
+        if pred ≡ 0 {
+            if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
+                if hir.head_sym(self.htree, else_node) ≡ "block" {
+                    self.emit_block_value(mut st, else_node, ty_id)
+                }
+                else {
+                    self.emit_expr_join(mut st, else_node, ty_id)
+                }
+            }
+
+            return
+        }
+
+        let int wty ← self.wasm_val_type(ty_id)
+        let int btype ← when wty ≢ 0 then wty else binary.BLOCK_VOID
+        self.emit_expr(mut st, ks[1])
+        st.op(binary.OP_IF)
+        st.op(btype)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        self.emit_block_value(mut st, ks[2], ty_id)
 
         if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
             st.op(binary.OP_ELSE)
@@ -3651,20 +3985,21 @@ class WasmEmitter {
             return
         }
 
-        let string saved ← self.policy_value
-        self.policy_value ← self.call_policy(hir.kid_at(self.htree, call_node, 2))
-        mut int fi ← self.find_fn(self.cur_unit, def_id)
+        let list<string> call_args ← self.call_policy_args(hir.kid_at(self.htree, call_node, 2))
+        let int local_payload ← self.find_fn_payload(self.cur_unit, def_id)
+        let string local_pkey ← self.resolve_callee_policy_key(self.cur_unit, local_payload, call_args)
+        mut int fi ← self.find_fn_key(self.cur_unit, def_id, local_pkey)
 
         if fi ≺ 0 {
             let int sidx ← self.find_sel_import_idx(self.cur_unit, def_id)
 
             if sidx ≽ 0 {
                 let ug.UnitImportSel sel ← self.units[self.cur_unit].sel_imports[sidx]
-                fi ← self.find_fn_by_name(sel.target_unit, sel.exported_name)
+                let int sel_payload ← self.find_fn_payload_by_name(sel.target_unit, sel.exported_name)
+                let string sel_pkey ← self.resolve_callee_policy_key(sel.target_unit, sel_payload, call_args)
+                fi ← self.find_fn_by_name_key(sel.target_unit, sel.exported_name, sel_pkey)
             }
         }
-
-        self.policy_value ← saved
 
         if fi ≺ 0 {
             let int vsidx ← self.resolve_struct_idx(self.cur_unit, def_id)
@@ -3764,7 +4099,7 @@ class WasmEmitter {
                 let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
                 if target_uid ≽ 0 {
-                    self.emit_ns_call_node(mut st, target_uid, mname, args_node, res_ty, self.call_policy(hir.kid_at(self.htree, mc_node, 3)))
+                    self.emit_ns_call_node(mut st, target_uid, mname, args_node, res_ty, self.call_policy_args(hir.kid_at(self.htree, mc_node, 3)))
                     return
                 }
             }
@@ -3809,9 +4144,132 @@ class WasmEmitter {
             return
         }
 
-        if rkind ≡ "struct" and self.try_emit_struct_fn_field_call(mut st, recv, recv_ty, mname, args_node, res_ty) then return
+        if rkind ≡ "struct" {
+            if self.try_emit_struct_fn_field_call(mut st, recv, recv_ty, mname, args_node, res_ty) then return
+
+            self.emit_struct_method_call(mut st, recv, recv_ty, mname, aks)
+            return
+        }
+
+        if rkind ≡ "interface" {
+            self.emit_iface_method_call(mut st, recv, recv_ty, mname, aks)
+            return
+        }
 
         self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on §»(mname, rkind))
+    }
+
+    fn emit_struct_method_call(mut es.FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
+        let int sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(recv_ty))
+        let int sm_idx ← when sidx ≽ 0 then self.find_struct_method_idx(sidx, mname) else -1
+
+        if sm_idx ≺ 0 or self.struct_methods[sm_idx].fn_decl_idx ≺ 0 {
+            self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on struct»(mname))
+            return
+        }
+
+        let es.FnDecl callee ← self.fn_decls[self.struct_methods[sm_idx].fn_decl_idx]
+        self.emit_expr(mut st, recv)
+
+        for range 1 ‥ aks.length() let i {
+            let int arg_node ← aks[i]
+
+            if hir.kid_count(self.htree, arg_node) ≽ 5 {
+                let int p_opt ← when i ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[i]) else 0
+                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
+            }
+        }
+
+        self.emit_call_fn_decl(mut st, callee)
+    }
+
+    fn emit_iface_method_call(mut es.FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
+        let int iface_def ← self.iface_def_of_type(recv_ty)
+        mut list<int> impl_sidxs ← []
+        mut list<int> impl_fdis ← []
+
+        for range 0 ‥ self.iface_impls.length() let i {
+            let es.StructIfaceImpl imp ← self.iface_impls[i]
+
+            if imp.iface_unit ≡ self.cur_unit and imp.iface_def_id ≡ iface_def {
+                let int sm_idx ← self.find_struct_method_idx(imp.sidx, mname)
+
+                if sm_idx ≽ 0 and self.struct_methods[sm_idx].fn_decl_idx ≽ 0 {
+                    impl_sidxs.append(imp.sidx)
+                    impl_fdis.append(self.struct_methods[sm_idx].fn_decl_idx)
+                }
+            }
+        }
+
+        if impl_fdis.length() ≡ 0 {
+            self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported interface method '§'»(mname))
+            return
+        }
+
+        if impl_fdis.length() ≡ 1 {
+            let es.FnDecl callee ← self.fn_decls[impl_fdis[0]]
+            self.emit_expr(mut st, recv)
+
+            for range 1 ‥ aks.length() let i {
+                let int arg_node ← aks[i]
+
+                if hir.kid_count(self.htree, arg_node) ≽ 5 {
+                    let int p_opt ← when i ≺ callee.param_ty_ids.length() then self.option_target_code(callee.unit_id, callee.param_ty_ids[i]) else 0
+                    self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
+                }
+            }
+
+            self.emit_call_fn_decl(mut st, callee)
+            return
+        }
+
+        let es.FnDecl first ← self.fn_decls[impl_fdis[0]]
+        let int recv_loc ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_expr(mut st, recv)
+        st.local_set(recv_loc)
+        mut list<int> arg_locs ← []
+
+        for range 1 ‥ aks.length() let i {
+            let int arg_node ← aks[i]
+
+            if hir.kid_count(self.htree, arg_node) ≽ 5 {
+                let int awty ← when i ≺ first.param_types.length() then first.param_types[i] else binary.VAL_I64
+                let int aloc ← st.alloc_local(-1, awty)
+                let int p_opt ← when i ≺ first.param_ty_ids.length() then self.option_target_code(first.unit_id, first.param_ty_ids[i]) else 0
+                self.emit_expr_opt(mut st, hir.kid_at(self.htree, arg_node, 4), p_opt)
+                st.local_set(aloc)
+                arg_locs.append(aloc)
+            }
+        }
+
+        let int btype ← when first.ret_wasm_type ≢ 0 then first.ret_wasm_type else binary.BLOCK_VOID
+
+        for range 0 ‥ impl_fdis.length() let i {
+            let int gid ← self.mod.structs[impl_sidxs[i]].genus_id
+            let es.FnDecl callee ← self.fn_decls[impl_fdis[i]]
+            st.local_get(recv_loc)
+            st.call(self.mod.imp_genus_id)
+            st.i32_const(gid)
+            st.op(binary.OP_I32_EQ)
+            st.op(binary.OP_IF)
+            st.op(btype)
+            st.ctrl_depth ← st.ctrl_depth + 1
+            st.local_get(recv_loc)
+
+            for from arg_locs let aloc {
+                st.local_get(aloc)
+            }
+
+            self.emit_call_fn_decl(mut st, callee)
+            st.op(binary.OP_ELSE)
+        }
+
+        st.op(binary.OP_UNREACHABLE)
+
+        for range 0 ‥ impl_fdis.length() {
+            st.ctrl_depth ← st.ctrl_depth - 1
+            st.op(binary.OP_END)
+        }
     }
 
     fn emit_box_push_value(mut es.FnState st, int wty) → void {
@@ -3955,8 +4413,9 @@ class WasmEmitter {
             mut self.mod,
             mut self.pending_closures,
             self.cur_unit,
-            self.policy_name,
-            self.policy_value,
+            self.policy_names,
+            self.policy_values,
+            self.policy_key,
             closure_node,
             ty_id
         )
@@ -3966,8 +4425,9 @@ class WasmEmitter {
     fn emit_pending_closure(int ci) → void {
         let ec.PendingClosure pc ← self.pending_closures[ci]
         self.select_unit(pc.unit_id)
-        self.policy_name ← pc.policy_name
-        self.policy_value ← pc.policy_value
+        self.policy_names ← pc.policy_names
+        self.policy_values ← pc.policy_values
+        self.policy_key ← pc.policy_key
         let list<int> ks ← hir.kids_or_empty(self.htree, pc.closure_node)
 
         if ks.length() ≺ 5 {
@@ -4218,11 +4678,10 @@ class WasmEmitter {
         }
     }
 
-    fn emit_ns_call_node(mut es.FnState st, int target_uid, string mname, int args_node, int res_ty_id, string member) → void {
-        let string saved ← self.policy_value
-        self.policy_value ← member
-        let int fi ← self.find_fn_by_name(target_uid, mname)
-        self.policy_value ← saved
+    fn emit_ns_call_node(mut es.FnState st, int target_uid, string mname, int args_node, int res_ty_id, list<string> call_args) → void {
+        let int payload ← self.find_fn_payload_by_name(target_uid, mname)
+        let string pkey ← self.resolve_callee_policy_key(target_uid, payload, call_args)
+        let int fi ← self.find_fn_by_name_key(target_uid, mname, pkey)
 
         if fi ≺ 0 {
             self.set_err("wasm_unknown_callee", mname, «unresolved imported function: §»(mname))
@@ -5109,6 +5568,9 @@ fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
         mod ← mb.new_module(),
         const_decls ← [],
         fn_decls ← [],
+        struct_methods ← [],
+        iface_impls ← [],
+        indexed_structs_len ← 0,
         answer_routes ← [],
         enum_units ← [],
         enum_defs ← [],
@@ -5123,8 +5585,9 @@ fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
         struct_fn_sidx ← [],
         struct_fn_slot ← [],
         struct_fn_ty_id ← [],
-        policy_name ← "",
-        policy_value ← "",
+        policy_names ← [],
+        policy_values ← [],
+        policy_key ← "",
         err_issue ← graph.err_issue,
         err_shape ← graph.err_shape,
         err_msg ← graph.err_msg

@@ -1,0 +1,119 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+type Count = int
+
+schema Record {
+    column int id
+    column string name
+}
+
+interface Adder {
+    fn add(int x) → int
+}
+
+class Plus implements Adder {
+    let int base
+
+    fn add(int x) → int {
+        return self.base + x
+    }
+}
+
+class Times implements Adder {
+    let int factor
+
+    fn add(int x) → int {
+        return self.factor * x
+    }
+}
+
+class Counter {
+    mut int value
+
+    fn bump(int delta) → int {
+        self.value ← self.value + delta
+        return self.value
+    }
+}
+
+fn use_iface(Adder a, int x) → int {
+    return a.add(x)
+}
+
+fn pick_default<via P ∈ [sum, product] = sum>(int a, int b) → int {
+    match P {
+        case sum { return a + b }
+        case product { return a * b }
+    }
+}
+
+fn pick_or<via P ∈ [sum, product, sub]>(int a, int b) → int {
+    match P {
+        case sum or sub { return a + b }
+        default { return a * b }
+    }
+}
+
+fn combine<via P ∈ [sum, product], via Q ∈ [single, double]>(int a, int b) → int {
+    mut int v ← 0
+
+    match P {
+        case sum { v ← a + b }
+        case product { v ← a * b }
+    }
+
+    if Q ≡ double {
+        return v * 2
+    }
+
+    return v
+}
+
+fn forward_multi<via A ∈ [sum, product], via B ∈ [single, double]>(int x, int y) → int {
+    return combine<via A, via B>(x, y)
+}
+
+fn check_policy<via P ∈ [sum, product], via Q ∈ [single, double]>(int a, int b) → int {
+    let bool is_sum ← P ≡ sum
+    let bool not_prod ← P ≢ product
+    let int bonus ← when P ≡ sum then 10 else 20
+
+    if is_sum and not_prod and Q ≡ double {
+        return a + b + bonus + 1
+    }
+
+    if ¬(P ≡ product) or Q ≡ single {
+        return a + b + bonus
+    }
+
+    return a * b + bonus
+}
+
+main {
+    let Count n ← 5
+    let Plus p ← Plus { base ← n }
+    let Times t ← Times { factor ← 3 }
+    console.write_line("§"(p.add(3)))
+    console.write_line("§"(t.add(4)))
+    console.write_line("§"(use_iface(p, 4)))
+    console.write_line("§"(use_iface(t, 5)))
+    mut Counter c ← Counter { value ← 10 }
+    console.write_line("§"(c.bump(2)))
+    console.write_line("§"(c.bump(5)))
+    console.write_line("§"(pick_default(3, 4)))
+    console.write_line("§"(pick_default<via product>(3, 4)))
+    console.write_line("§"(pick_or<via sum>(3, 4)))
+    console.write_line("§"(pick_or<via sub>(3, 4)))
+    console.write_line("§"(pick_or<via product>(3, 4)))
+    console.write_line("§"(combine<via sum, via double>(2, 3)))
+    console.write_line("§"(combine<via product, via single>(2, 3)))
+    console.write_line("§"(forward_multi<via product, via double>(2, 3)))
+    console.write_line("§"(check_policy<via sum, via double>(2, 3)))
+    console.write_line("§"(check_policy<via sum, via single>(2, 3)))
+    console.write_line("§"(check_policy<via product, via single>(2, 3)))
+    console.write_line("§"(check_policy<via product, via double>(2, 3)))
+}
