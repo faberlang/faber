@@ -45,7 +45,367 @@
 //! short names or arena indexes across files.
 
 use super::emitter_plugin::{self, Failure, Tier};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+fn relative_package_source(root: &Path, path: &Path) -> Result<String, Failure> {
+    let path = path
+        .strip_prefix(root)
+        .map_err(|_| source_error("package module is outside the package root"))?;
+    path.components()
+        .map(|component| match component {
+            std::path::Component::Normal(part) => part
+                .to_str()
+                .ok_or_else(|| source_error("package module path is not UTF-8")),
+            _ => Err(source_error("invalid package module path")),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|parts| parts.join("/"))
+}
+
+/// Resolved identity of a direct carried import edge selected for local omission.
+///
+/// WHY: Equal raw spellings (such as `./helper`) and equal basenames (such as `util.fab`)
+/// can resolve to distinct modules under different importers, so selection keys every
+/// eligible edge by `(importer, target)` rather than basename or import spelling alone.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct LocalProviderEdgeKey {
+    /// Package-root-relative POSIX source path of the importing module.
+    pub(super) importer: String,
+    /// Package-root-relative POSIX source path of the independently emitted target module.
+    pub(super) target: String,
+}
+
+/// Reason a carried import edge is retained intact rather than selected as local.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RetainedProviderReason {
+    /// External library module absent from `package.imports.local_edges`.
+    LibraryOnly,
+    /// Carried provider entry is `CarriedProviderUnit::Failed`.
+    Failed,
+    /// No carried entry exists for this spelling in the importer's `ProviderUnitView`.
+    MissingCarriage,
+    /// No local graph edge proves this import declaration resolves to a local document.
+    Unproved,
+    /// Conflicting targets share a binding, spelling, or package-relative source path.
+    Ambiguous,
+    /// Resolved local `ModuleId` has no corresponding node in `package.nodes`.
+    MissingLocalDocument,
+}
+
+/// Graph-level work counters recorded during [`select_local_provider_edges`].
+///
+/// PERF: Selection inspects package nodes, direct local edges, direct `HirImport`
+/// items, and top-level `ProviderUnitView` handles only; it never locks or walks
+/// nested provider bodies.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct LocalProviderSelectionStats {
+    pub(super) nodes_visited: usize,
+    pub(super) local_edges_indexed: usize,
+    pub(super) hir_imports_visited: usize,
+    pub(super) carriage_lookups: usize,
+    pub(super) eligible_pair_count: usize,
+    pub(super) eligible_spelling_count: usize,
+    pub(super) retained_count: usize,
+}
+
+/// Allowlist of proved local provider edges for a prepared package graph.
+///
+/// WHY: Downstream package serialization omits only entries explicitly proved here,
+/// scoped to each importer's own `ProviderUnitView`, leaving library-only providers,
+/// failures, unproved edges, and implicit entries intact.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Default)]
+pub(super) struct LocalProviderSelection {
+    eligible_edges: BTreeMap<LocalProviderEdgeKey, BTreeSet<String>>,
+    by_importer: BTreeMap<String, BTreeMap<String, String>>,
+    retained: BTreeMap<(String, String), RetainedProviderReason>,
+    stats: LocalProviderSelectionStats,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl LocalProviderSelection {
+    #[must_use]
+    pub(super) fn target_for(&self, importer: &str, import_path: &str) -> Option<&str> {
+        self.by_importer
+            .get(importer)
+            .and_then(|edges| edges.get(import_path))
+            .map(String::as_str)
+    }
+
+    #[must_use]
+    pub(super) fn spellings_for(&self, importer: &str, target: &str) -> Option<&BTreeSet<String>> {
+        self.eligible_edges.get(&LocalProviderEdgeKey {
+            importer: importer.to_owned(),
+            target: target.to_owned(),
+        })
+    }
+
+    /// Exact `import_path -> resolved_target` spellings proved for one importer.
+    ///
+    /// Keys match the importer's top-level `ProviderUnitView` entries so package-only
+    /// serialization can skip eligible local edges before `provider_units_wire`
+    /// descends into nested snapshots.
+    #[must_use]
+    pub(super) fn omittable_spellings(&self, importer: &str) -> Option<&BTreeMap<String, String>> {
+        self.by_importer.get(importer)
+    }
+
+    #[must_use]
+    pub(super) fn retained_reason(
+        &self,
+        importer: &str,
+        import_path: &str,
+    ) -> Option<&RetainedProviderReason> {
+        self.retained
+            .get(&(importer.to_owned(), import_path.to_owned()))
+    }
+
+    #[must_use]
+    pub(super) fn eligible_edges(&self) -> &BTreeMap<LocalProviderEdgeKey, BTreeSet<String>> {
+        &self.eligible_edges
+    }
+
+    #[must_use]
+    pub(super) fn retained(&self) -> &BTreeMap<(String, String), RetainedProviderReason> {
+        &self.retained
+    }
+
+    #[must_use]
+    pub(super) fn stats(&self) -> LocalProviderSelectionStats {
+        self.stats
+    }
+}
+
+enum BindingTarget<'a> {
+    Unique(&'a radix::program::analyze::ModuleId),
+    Ambiguous,
+}
+
+enum CandidateTarget<'a> {
+    Unique(&'a str),
+    Retained(RetainedProviderReason),
+}
+
+impl<'a> CandidateTarget<'a> {
+    fn merge(self, next: Self) -> Self {
+        match (self, next) {
+            (Self::Unique(a), Self::Unique(b)) if a == b => Self::Unique(a),
+            (Self::Unique(_), Self::Unique(_))
+            | (Self::Retained(RetainedProviderReason::Ambiguous), _)
+            | (_, Self::Retained(RetainedProviderReason::Ambiguous))
+            | (Self::Unique(_), Self::Retained(_))
+            | (Self::Retained(_), Self::Unique(_)) => {
+                Self::Retained(RetainedProviderReason::Ambiguous)
+            }
+            (Self::Retained(reason), Self::Retained(_)) => Self::Retained(reason),
+        }
+    }
+}
+
+fn index_local_binding_targets<'a>(
+    edges: &'a [(String, radix::program::analyze::ModuleId)],
+) -> BTreeMap<&'a str, BindingTarget<'a>> {
+    let mut binding_targets: BTreeMap<&'a str, BindingTarget<'a>> = BTreeMap::new();
+    for (binding, target) in edges {
+        binding_targets
+            .entry(binding.as_str())
+            .and_modify(|existing| match existing {
+                BindingTarget::Unique(prev) if *prev == target => {}
+                BindingTarget::Unique(_) | BindingTarget::Ambiguous => {
+                    *existing = BindingTarget::Ambiguous;
+                }
+            })
+            .or_insert(BindingTarget::Unique(target));
+    }
+    binding_targets
+}
+
+fn resolve_hir_import_candidate<'a>(
+    import: &radix::module::hir::HirImport,
+    interner: &radix::module::lexer::Interner,
+    import_path: &str,
+    binding_targets: &BTreeMap<&str, BindingTarget<'a>>,
+    module_sources: &'a BTreeMap<&'a radix::program::analyze::ModuleId, String>,
+    source_counts: &BTreeMap<&str, usize>,
+    library_coords: &mut Option<BTreeSet<(&'a str, String)>>,
+    expanded_library_imports: &'a [radix::program::LibraryImportBinding],
+) -> CandidateTarget<'a> {
+    let mut target_from_binding = |binding: &str| -> CandidateTarget<'a> {
+        match binding_targets.get(binding) {
+            Some(BindingTarget::Unique(target_id)) => match module_sources.get(target_id) {
+                Some(source) => {
+                    if source_counts.get(source.as_str()).copied().unwrap_or(0) == 1 {
+                        CandidateTarget::Unique(source.as_str())
+                    } else {
+                        CandidateTarget::Retained(RetainedProviderReason::Ambiguous)
+                    }
+                }
+                None => CandidateTarget::Retained(RetainedProviderReason::MissingLocalDocument),
+            },
+            Some(BindingTarget::Ambiguous) => {
+                CandidateTarget::Retained(RetainedProviderReason::Ambiguous)
+            }
+            None => {
+                if let Some((provider, module)) = import_path.split_once(':') {
+                    let coords = library_coords.get_or_insert_with(|| {
+                        expanded_library_imports
+                            .iter()
+                            .map(|lib| {
+                                (
+                                    lib.module.package.as_str(),
+                                    lib.module.module_path.join("/"),
+                                )
+                            })
+                            .collect()
+                    });
+                    if coords.contains(&(provider, module.to_owned())) {
+                        return CandidateTarget::Retained(RetainedProviderReason::LibraryOnly);
+                    }
+                }
+                CandidateTarget::Retained(RetainedProviderReason::Unproved)
+            }
+        }
+    };
+
+    if import.selective {
+        return target_from_binding(import_path);
+    }
+    if import.items.is_empty() {
+        return CandidateTarget::Retained(RetainedProviderReason::Unproved);
+    }
+    let mut resolved: Option<CandidateTarget<'a>> = None;
+    for item in &import.items {
+        let binding = interner.resolve(item.alias.unwrap_or(item.name));
+        let candidate = target_from_binding(binding);
+        resolved = Some(match resolved {
+            Some(prev) => prev.merge(candidate),
+            None => candidate,
+        });
+    }
+    resolved.unwrap_or(CandidateTarget::Retained(RetainedProviderReason::Unproved))
+}
+
+/// Derive which direct carried imports in `package` map unambiguously to independently
+/// emitted local module documents.
+///
+/// EDGE: Does not alter `package` or any `ProviderUnit`. Handles relative paths,
+/// template paths, selective imports, renamed namespace imports, distinct targets
+/// sharing a basename, equal spellings under distinct parents, and library-only
+/// providers without consulting the filesystem or locking carried provider arenas.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn select_local_provider_edges(
+    package: &radix::program::analyze::AnalyzedProgram,
+) -> Result<LocalProviderSelection, Failure> {
+    let root = &package.spec.package_root;
+    let mut module_sources = BTreeMap::new();
+    for (id, node) in &package.nodes {
+        let source = relative_package_source(root, &node.path)?;
+        module_sources.insert(id, source);
+    }
+    let mut source_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for source in module_sources.values() {
+        *source_counts.entry(source.as_str()).or_default() += 1;
+    }
+
+    let mut selection = LocalProviderSelection::default();
+    for (id, node) in &package.nodes {
+        selection.stats.nodes_visited += 1;
+        let importer = match module_sources.get(id) {
+            Some(source) => source.as_str(),
+            None => continue,
+        };
+        let importer_ambiguous = source_counts.get(importer).copied().unwrap_or(0) != 1;
+        let local_edges = package.imports.local_edges(id);
+        selection.stats.local_edges_indexed += local_edges.len();
+        let binding_targets = index_local_binding_targets(local_edges);
+        let mut library_coords: Option<BTreeSet<(&str, String)>> = None;
+        let mut candidates: BTreeMap<&str, CandidateTarget<'_>> = BTreeMap::new();
+
+        for item in &node.analysis.hir.items {
+            let radix::module::hir::HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if import.target.is_some() {
+                continue;
+            }
+            selection.stats.hir_imports_visited += 1;
+            let import_path = node.analysis.interner.resolve(import.path);
+            let candidate = if importer_ambiguous {
+                CandidateTarget::Retained(RetainedProviderReason::Ambiguous)
+            } else {
+                resolve_hir_import_candidate(
+                    import,
+                    &node.analysis.interner,
+                    import_path,
+                    &binding_targets,
+                    &module_sources,
+                    &source_counts,
+                    &mut library_coords,
+                    &node.expanded_library_imports,
+                )
+            };
+            match candidates.remove(import_path) {
+                Some(prev) => {
+                    candidates.insert(import_path, prev.merge(candidate));
+                }
+                None => {
+                    candidates.insert(import_path, candidate);
+                }
+            }
+        }
+
+        for (import_path, candidate) in candidates {
+            selection.stats.carriage_lookups += 1;
+            match node.analysis.provider_units.get(import_path) {
+                None => {
+                    selection.retained.insert(
+                        (importer.to_owned(), import_path.to_owned()),
+                        RetainedProviderReason::MissingCarriage,
+                    );
+                }
+                Some(radix::module::driver::CarriedProviderUnit::Failed { .. }) => {
+                    selection.retained.insert(
+                        (importer.to_owned(), import_path.to_owned()),
+                        RetainedProviderReason::Failed,
+                    );
+                }
+                Some(radix::module::driver::CarriedProviderUnit::Unit(_)) => match candidate {
+                    CandidateTarget::Unique(target) => {
+                        let key = LocalProviderEdgeKey {
+                            importer: importer.to_owned(),
+                            target: target.to_owned(),
+                        };
+                        selection
+                            .eligible_edges
+                            .entry(key)
+                            .or_default()
+                            .insert(import_path.to_owned());
+                        selection
+                            .by_importer
+                            .entry(importer.to_owned())
+                            .or_default()
+                            .insert(import_path.to_owned(), target.to_owned());
+                    }
+                    CandidateTarget::Retained(reason) => {
+                        selection
+                            .retained
+                            .insert((importer.to_owned(), import_path.to_owned()), reason);
+                    }
+                },
+            }
+        }
+    }
+
+    selection.stats.eligible_pair_count = selection.eligible_edges.len();
+    selection.stats.eligible_spelling_count =
+        selection.by_importer.values().map(BTreeMap::len).sum();
+    selection.stats.retained_count = selection.retained.len();
+    Ok(selection)
+}
 
 fn source_error(message: impl Into<String>) -> Failure {
     Failure::new(faber_cli::exit_status::DATA_ERROR, message)
@@ -139,20 +499,7 @@ pub(super) fn prepare(
         }
     }
     let root = &package.spec.package_root;
-    let relative = |path: &Path| -> Result<String, Failure> {
-        let path = path
-            .strip_prefix(root)
-            .map_err(|_| source_error("package module is outside the package root"))?;
-        path.components()
-            .map(|component| match component {
-                std::path::Component::Normal(part) => part
-                    .to_str()
-                    .ok_or_else(|| source_error("package module path is not UTF-8")),
-                _ => Err(source_error("invalid package module path")),
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(|parts| parts.join("/"))
-    };
+    let relative = |path: &Path| -> Result<String, Failure> { relative_package_source(root, path) };
     let entry = match package.entry.as_ref() {
         Some(entry) => Some(relative(
             &package
