@@ -93,13 +93,25 @@ impl FunctionLower<'_, '_> {
     }
 
     pub(super) fn exact_store_scalar_range(&self, operand: &MirOperand) -> Option<(i128, i128)> {
-        let slot = match operand {
-            MirOperand::Place(place) if place.projections.is_empty() => Self::base_slot(place),
-            MirOperand::Temp(temp) => super::Slot::Temp(*temp),
-            _ => return None,
-        };
-        if self.int_carriers.is_wide_slot(slot) || self.slot(slot).ok()?.1 != Rep::Int {
-            return None;
+        // WHY: Forwarded fields of a scalar-replaced local integer pair hold
+        // already-narrowed `i64` SSA values captured at `construct_stmt_idx`, so
+        // they establish the same static bounds as unprojected scalar slots.
+        let is_scalar_pair = matches!(
+            operand,
+            MirOperand::Place(place)
+                if self
+                    .scalar_pair_field_read(place)
+                    .is_some_and(|(value, rep)| rep == Rep::Int && !self.is_wide(value))
+        );
+        if !is_scalar_pair {
+            let slot = match operand {
+                MirOperand::Place(place) if place.projections.is_empty() => Self::base_slot(place),
+                MirOperand::Temp(temp) => super::Slot::Temp(*temp),
+                _ => return None,
+            };
+            if self.int_carriers.is_wide_slot(slot) || self.slot(slot).ok()?.1 != Rep::Int {
+                return None;
+            }
         }
         let ty = self.operand_type(operand).ok()?;
         let width = match resolve(self.state.input.types, ty.semantic_id()) {

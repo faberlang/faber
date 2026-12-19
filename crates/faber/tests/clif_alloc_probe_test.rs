@@ -500,6 +500,11 @@ fn clif_alloc_probe_temporary_pairs() {
         {
             assert_eq!(scalar.stats.allocations, 0, "pair_scalar must not allocate");
             assert_eq!(scalar.stats.requested_bytes, 0);
+            assert_eq!(
+                record.stats.allocations, 0,
+                "pair_record must not allocate after #239 scalar replacement"
+            );
+            assert_eq!(record.stats.requested_bytes, 0);
             assert!(
                 escape_slot.stats.allocations > 0,
                 "pair_escape_slot must allocate escaping Pair storage"
