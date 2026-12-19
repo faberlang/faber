@@ -6,10 +6,12 @@ fn compute(u64 a, u64 b) → u64 ∴ a + b
 main {
     mut u32 i ← 0
     mut u64 answer ← 0
+
     for ∞ while i ≺ 1000000 {
         answer ← compute(i, 7)
         i ← i + 1
     }
+
     assert answer ≡ 1000006
 }
 
