@@ -918,6 +918,7 @@ class PairAnalyzer {
                     elif in_write_lhs {
                         reason ← "reassign"
                     }
+
                     self.reject_candidate_idx(cidx, reason)
                 }
             }
