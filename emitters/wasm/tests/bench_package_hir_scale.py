@@ -64,6 +64,40 @@ class Profile:
         return f"m{self.local_modules}-x{self.cross_links}-b{self.body_lines}"
 
 
+NAMED_PROFILES: dict[str, Profile] = {
+    "m8": Profile(fan_out=2, cross_links=2, body_lines=535),
+    "m12": Profile(fan_out=4, cross_links=4, body_lines=535),
+    "m36": Profile(fan_out=16, cross_links=4, body_lines=535),
+    "m80": Profile(fan_out=38, cross_links=5, body_lines=535),
+}
+
+FULL_CARRIAGE_MAX_EXCLUSIVE_MODULES = 36
+
+
+def normalize_mode(mode: str) -> str:
+    """Map mode aliases (`full`/`reduced`) to canonical harness modes (`baseline`/`candidate`)."""
+    m = mode.strip().lower()
+    if m in ("baseline", "full"):
+        return "baseline"
+    if m in ("candidate", "reduced"):
+        return "candidate"
+    raise ValueError(f"unknown mode {mode!r}; expected one of baseline, full, candidate, reduced")
+
+
+def validate_profile_modes(profiles: list[Profile], modes: list[str]) -> list[str]:
+    """Validate requested profiles/modes and refuse full carriage on m36/m80 or larger."""
+    canonical = [normalize_mode(m) for m in modes]
+    for profile in profiles:
+        for mode in canonical:
+            if mode == "baseline" and profile.local_modules >= FULL_CARRIAGE_MAX_EXCLUSIVE_MODULES:
+                raise ValueError(
+                    f"refusing full local provider carriage (mode={mode!r}) on profile "
+                    f"{profile.label!r} ({profile.local_modules} local modules >= "
+                    f"{FULL_CARRIAGE_MAX_EXCLUSIVE_MODULES}); use reduced/candidate mode instead"
+                )
+    return canonical
+
+
 @dataclass
 class FixtureStats:
     source_lines: int
@@ -109,6 +143,7 @@ class RunMetrics:
     swap_delta_mib: float
     wasm_bytes: int | None
     wasm_sha256: str | None
+    swap_peak_delta_mib: float = 0.0
 
 
 def _diamond_body_helper(stem: str, seed: int, body_lines: int) -> str:
@@ -472,12 +507,16 @@ def _run_with_pgid_sampling(
     max_rss_bytes: int,
     timeout_s: float,
     out_dir: pathlib.Path,
-) -> RunMetrics:
+    max_swap_delta_mib: float | None = None,
+    cwd: pathlib.Path | None = None,
+    capture_stdio: bool = False,
+) -> RunMetrics | tuple[RunMetrics, str, str]:
     swap_before = _read_swap_used_mib()
     t0 = time.perf_counter()
     proc = subprocess.Popen(
         cmd,
         env=env,
+        cwd=str(cwd) if cwd is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -497,16 +536,20 @@ def _run_with_pgid_sampling(
         "concurrent_peak_time": 0.0,
         "concurrent_peak_procs": [],
         "samples": 0,
+        "swap_peak_delta": 0.0,
     }
     interval_s = max(0.005, sample_ms / 1000.0)
+    swap_check_every = max(1, int(250 / max(1, sample_ms)))
 
     def sampler() -> None:
+        sample_idx = 0
         while not stop.is_set():
             now = time.perf_counter() - t0
             p_rss, c_rss, names = _query_pgid_rss(pgid, proc.pid)
             total = p_rss + c_rss
             with lock:
                 state["samples"] += 1
+                sample_idx = state["samples"]
                 if p_rss > state["parent_peak"]:
                     state["parent_peak"] = p_rss
                 if c_rss > state["child_peak"]:
@@ -523,6 +566,20 @@ def _run_with_pgid_sampling(
                         aborted.append(f"concurrent_rss_cap_exceeded ({total / GIB:.2f} GiB > {max_rss_bytes / GIB:.2f} GiB)")
                 _kill_pgid(pgid)
                 return
+            if max_swap_delta_mib is not None and (sample_idx == 1 or sample_idx % swap_check_every == 0):
+                cur_swap = _read_swap_used_mib()
+                cur_delta = cur_swap - swap_before
+                with lock:
+                    if cur_delta > state["swap_peak_delta"]:
+                        state["swap_peak_delta"] = cur_delta
+                if cur_delta > max_swap_delta_mib:
+                    with lock:
+                        if not aborted:
+                            aborted.append(
+                                f"swap_delta_cap_exceeded ({cur_delta:+.1f} MiB > {max_swap_delta_mib:.1f} MiB)"
+                            )
+                    _kill_pgid(pgid)
+                    return
             if now > timeout_s:
                 with lock:
                     if not aborted:
@@ -538,6 +595,8 @@ def _run_with_pgid_sampling(
     thread.join(timeout=5.0)
     elapsed = time.perf_counter() - t0
     swap_after = _read_swap_used_mib()
+    swap_delta = swap_after - swap_before
+    swap_peak_delta = max(state["swap_peak_delta"], swap_delta)
 
     wasm_bytes = None
     wasm_sha256 = None
@@ -552,7 +611,7 @@ def _run_with_pgid_sampling(
     if proc.returncode != 0 and aborted_reason is None:
         aborted_reason = f"exit_{proc.returncode}: {(stderr or stdout).strip()[:300]}"
 
-    return RunMetrics(
+    metrics = RunMetrics(
         repeat=repeat,
         elapsed_s=elapsed,
         returncode=proc.returncode,
@@ -567,10 +626,14 @@ def _run_with_pgid_sampling(
         sample_count=state["samples"],
         swap_before_used_mib=swap_before,
         swap_after_used_mib=swap_after,
-        swap_delta_mib=swap_after - swap_before,
+        swap_delta_mib=swap_delta,
         wasm_bytes=wasm_bytes,
         wasm_sha256=wasm_sha256,
+        swap_peak_delta_mib=swap_peak_delta,
     )
+    if capture_stdio:
+        return metrics, stdout, stderr
+    return metrics
 
 
 def _count_providers_streaming(doc_path: pathlib.Path) -> tuple[int, int, int]:
@@ -668,6 +731,7 @@ def _setup_emitter_home(
     if target_bin.exists() or target_bin.is_symlink():
         target_bin.unlink()
 
+    mode = normalize_mode(mode)
     raw_caps = subprocess.run(
         [str(plugin_abs), "capabilities"],
         capture_output=True,
@@ -697,17 +761,19 @@ def _setup_emitter_home(
     return env
 
 
-def capture_transport_stats(
+def capture_transport_with_metrics(
     faber_bin: str,
     plugin_abs: pathlib.Path,
-    vendor_home: pathlib.Path,
+    vendor_home: pathlib.Path | None,
     consumer_dir: pathlib.Path,
     *,
     mode: str,
     timeout_s: float,
     max_rss_bytes: int,
     sample_ms: int = 15,
-) -> TransportStats:
+    max_swap_delta_mib: float | None = None,
+) -> tuple[TransportStats, RunMetrics]:
+    mode = normalize_mode(mode)
     with tempfile.TemporaryDirectory(prefix=f"faber-cap-{mode}-") as tmp:
         root = pathlib.Path(tmp)
         capture_dir = root / "capture"
@@ -722,7 +788,10 @@ def capture_transport_stats(
             check=True,
         ).stdout
         caps = json.loads(raw_caps)
-        if mode == "baseline":
+        if mode == "candidate":
+            if caps.get("package_omit_local_providers") is not True:
+                raise RuntimeError(f"candidate/reduced plugin missing package_omit_local_providers: true: {caps}")
+        else:
             caps.pop("package_omit_local_providers", None)
         caps_file = root / "caps.json"
         caps_file.write_text(json.dumps(caps), encoding="utf-8")
@@ -735,14 +804,19 @@ def capture_transport_stats(
         env = os.environ.copy()
         env["HOME"] = str(home_dir)
         out_wasm = root / "out.wasm"
+        cmd = [faber_bin, "emit", "--target", "wasm"]
+        if vendor_home is not None:
+            cmd.extend(["--library-home", str(vendor_home)])
+        cmd.extend(["-o", str(out_wasm), str(consumer_dir)])
         metrics = _run_with_pgid_sampling(
-            [faber_bin, "emit", "--target", "wasm", "--library-home", str(vendor_home), "-o", str(out_wasm), str(consumer_dir)],
+            cmd,
             env,
             repeat=0,
             sample_ms=sample_ms,
             max_rss_bytes=max_rss_bytes,
             timeout_s=timeout_s,
             out_dir=root,
+            max_swap_delta_mib=max_swap_delta_mib,
         )
         if metrics.returncode != 0 or metrics.aborted_reason is not None:
             raise RuntimeError(
@@ -781,7 +855,7 @@ def capture_transport_stats(
             total_sum += t
             failed_sum += f
         scan_s = time.perf_counter() - t_scan0
-        return TransportStats(
+        tstats = TransportStats(
             package_json_bytes=pkg_bytes,
             document_count=doc_count,
             total_document_bytes=total_doc_bytes,
@@ -794,16 +868,47 @@ def capture_transport_stats(
             failed_embedded_providers=failed_sum,
             provider_scan_s=scan_s,
         )
+        return tstats, metrics
+
+
+def capture_transport_stats(
+    faber_bin: str,
+    plugin_abs: pathlib.Path,
+    vendor_home: pathlib.Path,
+    consumer_dir: pathlib.Path,
+    *,
+    mode: str,
+    timeout_s: float,
+    max_rss_bytes: int,
+    sample_ms: int = 15,
+    max_swap_delta_mib: float | None = None,
+) -> TransportStats:
+    tstats, _ = capture_transport_with_metrics(
+        faber_bin,
+        plugin_abs,
+        vendor_home,
+        consumer_dir,
+        mode=mode,
+        timeout_s=timeout_s,
+        max_rss_bytes=max_rss_bytes,
+        sample_ms=sample_ms,
+        max_swap_delta_mib=max_swap_delta_mib,
+    )
+    return tstats
 
 
 def verify_wasm_runtime(
     node_bin: str,
     wasm_path: pathlib.Path,
-    expected_checksum: int,
+    expected_checksum: int | str,
     expected_answers: dict[str, str],
+    *,
+    missing_route: str = "dia:nonexistent",
 ) -> dict[str, dict]:
     """Run compiled `.wasm` under both host.mjs and browser.mjs and verify stdout, `@ answer` routes, and missing route error."""
     routes_js = json.dumps(list(expected_answers.keys()))
+    missing_route_js = json.dumps(missing_route)
+    expected_stdout = str(expected_checksum).strip()
     out: dict[str, dict] = {}
     for host_name in ("host.mjs", "browser.mjs"):
         host_uri = (RUNTIME_DIR / host_name).as_uri()
@@ -820,7 +925,7 @@ for (const r of {routes_js}) {{
 }}
 let missingRouteOutcome = null;
 try {{
-  const res = inst.answer("dia:nonexistent", "0");
+  const res = inst.answer({missing_route_js}, "0");
   missingRouteOutcome = res === undefined ? "returned:undefined" : `returned:${{JSON.stringify(res)}}`;
 }} catch (err) {{
   missingRouteOutcome = `threw:${{String(err?.message ?? err)}}`;
@@ -836,9 +941,9 @@ console.log(JSON.stringify({{ lines, answers, missingRouteOutcome }}));
         if r.returncode != 0:
             raise RuntimeError(f"node verification failed ({host_name}):\n{r.stderr}\n{r.stdout}")
         payload = json.loads(r.stdout)
-        got_line = "".join(payload["lines"]).strip()
-        if got_line != str(expected_checksum):
-            raise AssertionError(f"{host_name} checksum mismatch: got {got_line!r}, expected {expected_checksum!r}")
+        got_line = "\n".join(payload["lines"]).strip() if len(payload["lines"]) > 1 else "".join(payload["lines"]).strip()
+        if got_line != expected_stdout:
+            raise AssertionError(f"{host_name} output mismatch: got {got_line!r}, expected {expected_stdout!r}")
         for route, want in expected_answers.items():
             got = payload["answers"].get(route)
             if got != want:
@@ -965,10 +1070,17 @@ def _parse_profiles(spec: str) -> list[Profile]:
         item = item.strip()
         if not item:
             continue
-        parts = [int(p) for p in item.split(":")]
+        named = NAMED_PROFILES.get(item.lower())
+        if named is not None:
+            profiles.append(named)
+            continue
+        parts = item.split(":")
         if len(parts) != 3:
-            raise ValueError(f"invalid profile {item!r}; expected fan_out:cross_links:body_lines")
-        profiles.append(Profile(fan_out=parts[0], cross_links=parts[1], body_lines=parts[2]))
+            raise ValueError(
+                f"invalid profile {item!r}; expected named profile ({', '.join(NAMED_PROFILES)}) "
+                "or fan_out:cross_links:body_lines"
+            )
+        profiles.append(Profile(fan_out=int(parts[0]), cross_links=int(parts[1]), body_lines=int(parts[2])))
     return profiles
 
 
@@ -1038,6 +1150,7 @@ def main() -> int:
     ap.add_argument("--baseline-repeats", type=int, default=2)
     ap.add_argument("--sample-ms", type=int, default=15)
     ap.add_argument("--max-rss-gib", type=float, default=16.0)
+    ap.add_argument("--max-swap-delta-mib", type=float, default=None)
     ap.add_argument("--timeout-s", type=float, default=600.0)
     ap.add_argument("--skip-capture", action="store_true")
     ap.add_argument("--skip-errors", action="store_true")
@@ -1049,7 +1162,7 @@ def main() -> int:
     plugin_path = pathlib.Path(shutil.which(args.plugin) or args.plugin).resolve()
     node_path = shutil.which(args.node) or args.node
     profiles = _parse_profiles(args.profiles)
-    modes = [m.strip() for m in args.modes.split(",") if m.strip()]
+    modes = validate_profile_modes(profiles, [m.strip() for m in args.modes.split(",") if m.strip()])
     max_rss_bytes = int(args.max_rss_gib * GIB)
 
     caps = json.loads(subprocess.run([str(plugin_path), "capabilities"], capture_output=True, text=True, check=True).stdout)
@@ -1088,7 +1201,7 @@ def main() -> int:
                 m_entry: dict = {"transport": None, "runs": []}
                 if not args.skip_capture:
                     try:
-                        tstats = capture_transport_stats(
+                        tstats, cap_metrics = capture_transport_with_metrics(
                             faber_path,
                             plugin_path,
                             vendor_home,
@@ -1097,19 +1210,22 @@ def main() -> int:
                             timeout_s=args.timeout_s,
                             max_rss_bytes=max_rss_bytes,
                             sample_ms=args.sample_ms,
+                            max_swap_delta_mib=args.max_swap_delta_mib,
                         )
                         m_entry["transport"] = asdict(tstats)
+                        m_entry["capture_metrics"] = asdict(cap_metrics)
                         print(
                             f"  [{mode}] transport: docs={tstats.document_count} total={tstats.total_document_bytes:,}B "
                             f"pkg_json={tstats.package_json_bytes:,}B largest={tstats.largest_document_name}({tstats.largest_document_bytes:,}B) "
                             f"providers={tstats.direct_embedded_providers}/{tstats.total_embedded_providers}(failed={tstats.failed_embedded_providers}) "
-                            f"scan={tstats.provider_scan_s:.2f}s",
+                            f"scan={tstats.provider_scan_s:.2f}s peak={_fmt_gib(cap_metrics.concurrent_peak_rss_bytes)} "
+                            f"swap={cap_metrics.swap_delta_mib:+.1f}M",
                             flush=True,
                         )
                     except Exception as exc:
                         print(f"  [{mode}] transport capture failed: {exc}", flush=True)
                         m_entry["transport_error"] = str(exc)
-                        if "concurrent_rss_cap_exceeded" in str(exc) or "timeout_exceeded" in str(exc):
+                        if any(k in str(exc) for k in ("concurrent_rss_cap_exceeded", "swap_delta_cap_exceeded", "timeout_exceeded")):
                             print(f"  [{mode}] skipping build repeats after guarded transport abort", flush=True)
                             profile_entry["modes"][mode] = m_entry
                             continue
@@ -1140,6 +1256,7 @@ def main() -> int:
                         max_rss_bytes=max_rss_bytes,
                         timeout_s=args.timeout_s,
                         out_dir=out_dir,
+                        max_swap_delta_mib=args.max_swap_delta_mib,
                     )
                     m_entry["runs"].append(asdict(metrics))
                     print(
