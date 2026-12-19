@@ -296,7 +296,7 @@ fn primitive_kind(string p) → string {
 
 @ public
 fn is_comparison_op(string op) → bool {
-    return op ≡ "eq" or op ≡ "not-eq" or op ≡ "ne" or op ≡ "lt" or op ≡ "lt-eq" or op ≡ "le" or op ≡ "gt" or op ≡ "gt-eq" or op ≡ "ge"
+    return op ≡ "eq" or op ≡ "not-eq" or op ≡ "ne" or op ≡ "approx-eq" or op ≡ "approx-not-eq" or op ≡ "strict-eq" or op ≡ "strict-not-eq" or op ≡ "fuzzy-eq" or op ≡ "fuzzy-not-eq" or op ≡ "is" or op ≡ "is-not" or op ≡ "lt" or op ≡ "lt-eq" or op ≡ "le" or op ≡ "gt" or op ≡ "gt-eq" or op ≡ "ge"
 }
 
 @ public
@@ -308,11 +308,28 @@ fn is_i32_handle_kind(string k) → bool {
 fn host_kind_code(string k) → int {
     if k ≡ "float" then return 2
 
-    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" {
+    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" then return 4
+
+    if k ≡ "wide" then return 5
+
+    if k ≡ "struct" or k ≡ "interface" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" {
         return 3
     }
 
     return 1
+}
+
+@ public
+fn struct_field_eq_char(string k) → string {
+    if k ≡ "int" then return "i"
+
+    if k ≡ "float" then return "f"
+
+    if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" then return "s"
+
+    if k ≡ "wide" then return "w"
+
+    return "h"
 }
 
 @ public

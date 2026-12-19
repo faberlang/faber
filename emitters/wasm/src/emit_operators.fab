@@ -1,0 +1,635 @@
++++ toml
+locale = "en"
+
++++ faber
+# Bytecode-emitting helpers for equality, approximate equality, true division,
+# float classification & activations, integer/word scalar methods, and `¶`
+# format specifications for `faber-emit-wasm`.
+
+import from "./binary"
+
+import from "./emit_state" let es
+
+import from "./module_builder" let mb
+
+const int F64_BITS_HALF = 4602678819172646912
+const int F64_BITS_ONE = 4607182418800017408
+const int F64_BITS_POS_INF = 9218868437227405312
+const int F64_BITS_FUZZY_REL = 4472406533629990549
+const int F64_BITS_GELU_CUBIC = 4586604931670606327
+const int F64_BITS_SQRT_2_OVER_PI = 4605361924766709329
+
+@ public
+fn emit_f64_const(mut es.FnState st, int bits) → void {
+    st.op(binary.OP_F64_CONST)
+    binary.write_f64_bits(mut st.code, bits)
+}
+
+@ public
+fn normalize_eq_op(string op) → string {
+    if op ≡ "approx-eq" or op ≡ "strict-eq" then return "eq"
+
+    if op ≡ "approx-not-eq" or op ≡ "strict-not-eq" then return "not-eq"
+
+    return op
+}
+
+@ public
+fn is_eq_tier_op(string op) → bool {
+    return op ≡ "eq" or op ≡ "not-eq" or op ≡ "ne" or op ≡ "approx-eq" or op ≡ "approx-not-eq" or op ≡ "strict-eq" or op ≡ "strict-not-eq"
+}
+
+@ public
+fn is_fuzzy_eq_op(string op) → bool {
+    return op ≡ "fuzzy-eq" or op ≡ "fuzzy-not-eq"
+}
+
+@ public
+fn is_exact_eq_op(string op) → bool {
+    return op ≡ "approx-eq" or op ≡ "approx-not-eq" or op ≡ "strict-eq" or op ≡ "strict-not-eq"
+}
+
+@ public
+fn emit_i64_to_f64(mut es.FnState st, bool is_unsigned) → void {
+    st.op(when is_unsigned then binary.OP_F64_CONVERT_I64_U else binary.OP_F64_CONVERT_I64_S)
+}
+
+@ public
+fn emit_int_true_div_trap(mut es.FnState st, int rhs_loc) → void {
+    st.local_get(rhs_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_EQ)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.op(binary.OP_UNREACHABLE)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_f64_fuzzy_eq_tail(mut es.FnState st, bool negated) → void {
+    let int b_loc ← st.alloc_local(-1, binary.VAL_F64)
+    let int a_loc ← st.alloc_local(-1, binary.VAL_F64)
+    st.local_set(b_loc)
+    st.local_set(a_loc)
+    # distance = |a - b|
+    st.local_get(a_loc)
+    st.local_get(b_loc)
+    st.op(binary.OP_F64_SUB)
+    st.op(binary.OP_F64_ABS)
+    # limit = 1e-9 * max(|a|, |b|)
+    emit_f64_const(mut st, F64_BITS_FUZZY_REL)
+    st.local_get(a_loc)
+    st.op(binary.OP_F64_ABS)
+    st.local_get(b_loc)
+    st.op(binary.OP_F64_ABS)
+    st.op(binary.OP_F64_MAX)
+    st.op(binary.OP_F64_MUL)
+    st.op(binary.OP_F64_LE)
+
+    if negated {
+        st.op(binary.OP_I32_EQZ)
+    }
+}
+
+fn exact_num_kind_code(string k, bool is_uns) → int {
+    if k ≡ "float" then return 2
+
+    if is_uns then return 1
+
+    return 0
+}
+
+@ public
+fn emit_exact_num_eq_tail(mut es.FnState st, mb.WasmModule mod, string lk, bool l_uns, string rk, bool r_uns, bool negated) → void {
+    let int lcode ← exact_num_kind_code(lk, l_uns)
+    let int rcode ← exact_num_kind_code(rk, r_uns)
+    let int r_tmp ← st.alloc_local(-1, binary.VAL_I64)
+
+    if rk ≡ "float" {
+        st.op(binary.OP_I64_REINTERPRET_F64)
+    }
+
+    st.local_set(r_tmp)
+
+    if lk ≡ "float" {
+        st.op(binary.OP_I64_REINTERPRET_F64)
+    }
+
+    st.local_get(r_tmp)
+    st.i32_const(lcode ∨ (rcode ⇐ 2))
+    st.call(mod.imp_exact_eq_num)
+
+    if negated {
+        st.op(binary.OP_I32_EQZ)
+    }
+}
+
+@ public
+fn try_emit_float_classify_tail(mut es.FnState st, string mname) → bool {
+    switch mname {
+        case "nan" {
+            let int x_loc ← st.alloc_local(-1, binary.VAL_F64)
+            st.local_set(x_loc)
+            st.local_get(x_loc)
+            st.local_get(x_loc)
+            st.op(binary.OP_F64_NE)
+            return true
+        }
+        case "infinite" {
+            st.op(binary.OP_F64_ABS)
+            emit_f64_const(mut st, F64_BITS_POS_INF)
+            st.op(binary.OP_F64_EQ)
+            return true
+        }
+        case "finite" {
+            st.op(binary.OP_F64_ABS)
+            emit_f64_const(mut st, F64_BITS_POS_INF)
+            st.op(binary.OP_F64_LT)
+            return true
+        }
+        case "sign" {
+            let int x_loc ← st.alloc_local(-1, binary.VAL_F64)
+            st.local_set(x_loc)
+            st.local_get(x_loc)
+            st.local_get(x_loc)
+            st.op(binary.OP_F64_EQ)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_F64)
+            emit_f64_const(mut st, F64_BITS_ONE)
+            st.local_get(x_loc)
+            st.op(binary.OP_F64_COPYSIGN)
+            st.op(binary.OP_ELSE)
+            st.local_get(x_loc)
+            st.op(binary.OP_END)
+            return true
+        }
+        default { return false }
+    }
+}
+
+@ public
+fn try_emit_float_activation_tail(mut es.FnState st, mb.WasmModule mod, string mname) → bool {
+    switch mname {
+        case "sigmoid" {
+            # 0.5 * (1.0 + tanh(x * 0.5))
+            emit_f64_const(mut st, F64_BITS_HALF)
+            st.op(binary.OP_F64_MUL)
+            st.i32_const(14)
+            st.call(mod.imp_f64_math_u1)
+            emit_f64_const(mut st, F64_BITS_ONE)
+            st.op(binary.OP_F64_ADD)
+            emit_f64_const(mut st, F64_BITS_HALF)
+            st.op(binary.OP_F64_MUL)
+            return true
+        }
+        case "gelu" {
+            # 0.5 * x * (1.0 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+            let int x_loc ← st.alloc_local(-1, binary.VAL_F64)
+            st.local_set(x_loc)
+            emit_f64_const(mut st, F64_BITS_HALF)
+            st.local_get(x_loc)
+            st.op(binary.OP_F64_MUL)
+            emit_f64_const(mut st, F64_BITS_ONE)
+            emit_f64_const(mut st, F64_BITS_SQRT_2_OVER_PI)
+            st.local_get(x_loc)
+            emit_f64_const(mut st, F64_BITS_GELU_CUBIC)
+            st.local_get(x_loc)
+            st.local_get(x_loc)
+            st.op(binary.OP_F64_MUL)
+            st.local_get(x_loc)
+            st.op(binary.OP_F64_MUL)
+            st.op(binary.OP_F64_MUL)
+            st.op(binary.OP_F64_ADD)
+            st.op(binary.OP_F64_MUL)
+            st.i32_const(14)
+            st.call(mod.imp_f64_math_u1)
+            st.op(binary.OP_F64_ADD)
+            st.op(binary.OP_F64_MUL)
+            return true
+        }
+        case "silu" {
+            # x / (1.0 + exp(-x))
+            let int x_loc ← st.alloc_local(-1, binary.VAL_F64)
+            st.local_set(x_loc)
+            st.local_get(x_loc)
+            emit_f64_const(mut st, F64_BITS_ONE)
+            st.local_get(x_loc)
+            st.op(binary.OP_F64_NEG)
+            st.i32_const(6)
+            st.call(mod.imp_f64_math_u1)
+            st.op(binary.OP_F64_ADD)
+            st.op(binary.OP_F64_DIV)
+            return true
+        }
+        default { return false }
+    }
+}
+
+fn emit_word_bswap(mut es.FnState st, int word_w) → void {
+    if word_w ≼ 8 {
+        st.i64_const(0xFF)
+        st.op(binary.OP_I64_AND)
+        return
+    }
+
+    let int bytes ← word_w / 8
+    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int out_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(x_loc)
+    st.i64_const(0)
+    st.local_set(out_loc)
+
+    for range 0 ‥ bytes let i {
+        st.local_get(out_loc)
+        st.local_get(x_loc)
+        st.i64_const(i * 8)
+        st.op(binary.OP_I64_SHR_U)
+        st.i64_const(0xFF)
+        st.op(binary.OP_I64_AND)
+        st.i64_const((bytes - 1 - i) * 8)
+        st.op(binary.OP_I64_SHL)
+        st.op(binary.OP_I64_OR)
+        st.local_set(out_loc)
+    }
+
+    st.local_get(out_loc)
+}
+
+fn emit_word_bit_reverse(mut es.FnState st, int word_w) → void {
+    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int out_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(x_loc)
+    st.i64_const(0)
+    st.local_set(out_loc)
+    st.i64_const(0)
+    st.local_set(i_loc)
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(i_loc)
+    st.i64_const(word_w)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+    st.local_get(out_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_SHL)
+    st.local_get(x_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_AND)
+    st.op(binary.OP_I64_OR)
+    st.local_set(out_loc)
+    st.local_get(x_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_SHR_U)
+    st.local_set(x_loc)
+    st.local_get(i_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(i_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+    st.local_get(out_loc)
+}
+
+fn emit_word_rotate(mut es.FnState st, int word_w, bool left) → void {
+    if word_w ≡ 64 {
+        st.op(when left then binary.OP_I64_ROTL else binary.OP_I64_ROTR)
+        return
+    }
+
+    let int k_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.i64_const(word_w - 1)
+    st.op(binary.OP_I64_AND)
+    st.local_set(k_loc)
+    st.local_set(x_loc)
+    st.local_get(k_loc)
+    st.op(binary.OP_I64_EQZ)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.local_get(x_loc)
+    st.op(binary.OP_ELSE)
+    st.local_get(x_loc)
+    st.local_get(k_loc)
+    st.op(when left then binary.OP_I64_SHL else binary.OP_I64_SHR_U)
+    st.local_get(x_loc)
+    st.i64_const(word_w)
+    st.local_get(k_loc)
+    st.op(binary.OP_I64_SUB)
+    st.op(when left then binary.OP_I64_SHR_U else binary.OP_I64_SHL)
+    st.op(binary.OP_I64_OR)
+    es.mask_word(mut st, word_w)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_int_method_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string mname,
+    int word_w,
+    bool is_unsigned
+) → void {
+    let int eff_w ← when word_w ≻ 0 then word_w else 64
+
+    switch mname {
+        case "abs" {
+            if is_unsigned then return
+
+            let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(x_loc)
+            st.local_get(x_loc)
+            st.i64_const(0)
+            st.op(binary.OP_I64_LT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.i64_const(0)
+            st.local_get(x_loc)
+            st.op(binary.OP_I64_SUB)
+            st.op(binary.OP_ELSE)
+            st.local_get(x_loc)
+            st.op(binary.OP_END)
+        }
+        case "sign" {
+            let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(x_loc)
+
+            if is_unsigned {
+                st.local_get(x_loc)
+                st.i64_const(0)
+                st.op(binary.OP_I64_NE)
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+            else {
+                st.local_get(x_loc)
+                st.i64_const(0)
+                st.op(binary.OP_I64_GT_S)
+                st.op(binary.OP_I64_EXTEND_I32_S)
+                st.local_get(x_loc)
+                st.i64_const(0)
+                st.op(binary.OP_I64_LT_S)
+                st.op(binary.OP_I64_EXTEND_I32_S)
+                st.op(binary.OP_I64_SUB)
+            }
+        }
+        case "minimus", "min" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I64)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.op(when is_unsigned then binary.OP_I64_LT_U else binary.OP_I64_LT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.local_get(a_loc)
+            st.op(binary.OP_ELSE)
+            st.local_get(b_loc)
+            st.op(binary.OP_END)
+        }
+        case "maximus", "max" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I64)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.op(when is_unsigned then binary.OP_I64_GT_U else binary.OP_I64_GT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.local_get(a_loc)
+            st.op(binary.OP_ELSE)
+            st.local_get(b_loc)
+            st.op(binary.OP_END)
+        }
+        case "power" {
+            st.i32_const(when is_unsigned then 1 else 0)
+            st.call(mod.imp_i64_pow)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        }
+        case "clz" {
+            st.op(binary.OP_I64_CLZ)
+
+            if eff_w ≺ 64 {
+                st.i64_const(64 - eff_w)
+                st.op(binary.OP_I64_SUB)
+            }
+        }
+        case "ctz" {
+            let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(x_loc)
+            st.local_get(x_loc)
+            st.op(binary.OP_I64_EQZ)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.i64_const(eff_w)
+            st.op(binary.OP_ELSE)
+            st.local_get(x_loc)
+            st.op(binary.OP_I64_CTZ)
+            st.op(binary.OP_END)
+        }
+        case "ones" {
+            st.op(binary.OP_I64_POPCNT)
+        }
+        case "rotl" { emit_word_rotate(mut st, eff_w, true) }
+        case "rotr" { emit_word_rotate(mut st, eff_w, false) }
+        case "bswap" { emit_word_bswap(mut st, eff_w) }
+        case "reverse", "retro" { emit_word_bit_reverse(mut st, eff_w) }
+        default {
+            err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on int»(mname))
+        }
+    }
+}
+
+@ public
+fn emit_inf_method_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string mname
+) → void {
+    switch mname {
+        case "abs" {
+            let int x_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(x_loc)
+            st.local_get(x_loc)
+            st.i64_const(0)
+            st.call(mod.imp_inf_int)
+            st.call(mod.imp_inf_compare)
+            st.i32_const(0)
+            st.op(binary.OP_I32_LT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I32)
+            st.local_get(x_loc)
+            st.call(mod.imp_inf_neg)
+            st.op(binary.OP_ELSE)
+            st.local_get(x_loc)
+            st.op(binary.OP_END)
+        }
+        case "sign" {
+            st.i64_const(0)
+            st.call(mod.imp_inf_int)
+            st.call(mod.imp_inf_compare)
+            st.op(binary.OP_I64_EXTEND_I32_S)
+            st.call(mod.imp_inf_int)
+        }
+        case "minimus", "min" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I32)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.call(mod.imp_inf_compare)
+            st.i32_const(0)
+            st.op(binary.OP_I32_LT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I32)
+            st.local_get(a_loc)
+            st.op(binary.OP_ELSE)
+            st.local_get(b_loc)
+            st.op(binary.OP_END)
+        }
+        case "maximus", "max" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I32)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.call(mod.imp_inf_compare)
+            st.i32_const(0)
+            st.op(binary.OP_I32_GT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I32)
+            st.local_get(a_loc)
+            st.op(binary.OP_ELSE)
+            st.local_get(b_loc)
+            st.op(binary.OP_END)
+        }
+        default {
+            err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on inf»(mname))
+        }
+    }
+}
+
+@ public
+fn emit_wide_method_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string mname,
+    int width
+) → void {
+    switch mname {
+        case "abs" {
+            let int x_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(x_loc)
+            st.local_get(x_loc)
+            st.i64_const(0)
+            st.i32_const(0x50)
+            st.i32_const(0)
+            st.call(mod.imp_wide_op)
+            st.i64_const(0)
+            st.op(binary.OP_I64_LT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.i64_const(0)
+            st.local_get(x_loc)
+            st.i32_const(binary.OP_I64_SUB)
+            st.i32_const(width)
+            st.call(mod.imp_wide_op)
+            st.op(binary.OP_ELSE)
+            st.local_get(x_loc)
+            st.op(binary.OP_END)
+        }
+        case "sign" {
+            st.i64_const(0)
+            st.i32_const(0x50)
+            st.i32_const(0)
+            st.call(mod.imp_wide_op)
+            st.call(mod.imp_wide_int)
+        }
+        case "minimus", "min" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I64)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.i32_const(0x50)
+            st.i32_const(0)
+            st.call(mod.imp_wide_op)
+            st.i64_const(0)
+            st.op(binary.OP_I64_LT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.local_get(a_loc)
+            st.op(binary.OP_ELSE)
+            st.local_get(b_loc)
+            st.op(binary.OP_END)
+        }
+        case "maximus", "max" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I64)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I64)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.i32_const(0x50)
+            st.i32_const(0)
+            st.call(mod.imp_wide_op)
+            st.i64_const(0)
+            st.op(binary.OP_I64_GT_S)
+            st.op(binary.OP_IF)
+            st.op(binary.VAL_I64)
+            st.local_get(a_loc)
+            st.op(binary.OP_ELSE)
+            st.local_get(b_loc)
+            st.op(binary.OP_END)
+        }
+        default {
+            err.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on wide»(mname))
+        }
+    }
+}
+
+@ public
+fn emit_format_spec_op(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    string subj_kind,
+    bool is_unsigned,
+    string spec
+) → void {
+    es.emit_text_const(mut st, mut mod, spec)
+
+    switch subj_kind {
+        case "int" {
+            st.i32_const(when is_unsigned then 1 else 0)
+            st.call(mod.imp_format_spec_i64)
+        }
+        case "float" {
+            st.call(mod.imp_format_spec_f64)
+        }
+        case "string" {
+            st.call(mod.imp_format_spec_text)
+        }
+        case "inf" {
+            st.call(mod.imp_format_spec_inf)
+        }
+        case "wide" {
+            st.call(mod.imp_format_spec_wide)
+        }
+        default {
+            err.set_err("wasm_unsupported_expr_not_yet", "format", «unsupported format spec subject kind: §»(subj_kind))
+        }
+    }
+}

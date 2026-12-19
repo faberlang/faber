@@ -752,6 +752,217 @@ function formatTemplate(template, args) {
   return out;
 }
 
+function parseLayoutSpec(text) {
+  const chars = Array.from(text);
+  let fill = " ";
+  let align = null;
+  let plus = false;
+  let zero = false;
+  let width = null;
+  let precision = null;
+  let kind = null;
+  let at = 0;
+  const isAlign = (c) => c === "<" || c === ">" || c === "^";
+  if (chars.length >= 2 && isAlign(chars[1])) {
+    fill = chars[0];
+    align = chars[1];
+    at = 2;
+  } else if (chars.length >= 1 && isAlign(chars[0])) {
+    align = chars[0];
+    at = 1;
+  }
+  if (chars[at] === "+") {
+    plus = true;
+    at += 1;
+  }
+  if (chars[at] === "0") {
+    zero = true;
+    at += 1;
+  }
+  let start = at;
+  while (at < chars.length && chars[at] >= "0" && chars[at] <= "9") at += 1;
+  if (at > start) width = Number(chars.slice(start, at).join(""));
+  if (chars[at] === ".") {
+    at += 1;
+    start = at;
+    while (at < chars.length && chars[at] >= "0" && chars[at] <= "9") at += 1;
+    precision = Number(chars.slice(start, at).join(""));
+  }
+  if (at < chars.length && "dXxboe".includes(chars[at])) {
+    kind = chars[at];
+  }
+  return { fill, align, plus, zero, width, precision, kind };
+}
+
+function formatSpecSign(neg, plus) {
+  return neg ? "-" : plus ? "+" : "";
+}
+
+function formatSpecFinish(sign, body, spec, defaultAlign, zeroOk) {
+  const len = Array.from(sign).length + Array.from(body).length;
+  const width = spec.width ?? 0;
+  if (len >= width) return sign + body;
+  const pad = width - len;
+  if (spec.zero && zeroOk) return sign + "0".repeat(pad) + body;
+  const eff = spec.align ?? defaultAlign;
+  if (eff === "<") return sign + body + spec.fill.repeat(pad);
+  if (eff === ">") return spec.fill.repeat(pad) + sign + body;
+  const left = Math.floor(pad / 2);
+  return spec.fill.repeat(left) + sign + body + spec.fill.repeat(pad - left);
+}
+
+function formatSpecScientific(mag, precision) {
+  if (precision !== null) {
+    return mag.toExponential(precision).replace("e+", "e");
+  }
+  const raw = mag.toExponential().replace("e+", "e");
+  const eIdx = raw.indexOf("e");
+  const coeff = raw.slice(0, eIdx).replace(/\.?0+$/, "");
+  return (coeff || "0") + raw.slice(eIdx);
+}
+
+function formatFloatFixedHalfEven(mag, precision) {
+  if (mag === 0) return precision > 0 ? "0." + "0".repeat(precision) : "0";
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setFloat64(0, mag, false);
+  const bits = view.getBigUint64(0, false);
+  const expBits = Number((bits >> 52n) & 0x7ffn);
+  const fracBits = bits & ((1n << 52n) - 1n);
+  let mant;
+  let exp2;
+  if (expBits === 0) {
+    mant = fracBits;
+    exp2 = -1074;
+  } else {
+    mant = (1n << 52n) | fracBits;
+    exp2 = expBits - 1075;
+  }
+  const scale = 10n ** BigInt(precision);
+  let scaled;
+  if (exp2 >= 0) {
+    scaled = mant * scale * (1n << BigInt(exp2));
+  } else {
+    const num = mant * scale;
+    const shift = BigInt(-exp2);
+    const den = 1n << shift;
+    const q = num / den;
+    const r = num % den;
+    const half = den >> 1n;
+    scaled = r > half || (r === half && (q & 1n) === 1n) ? q + 1n : q;
+  }
+  const digits = scaled.toString(10).padStart(precision + 1, "0");
+  if (precision === 0) return digits;
+  return digits.slice(0, digits.length - precision) + "." + digits.slice(digits.length - precision);
+}
+
+function formatSpecBigInt(value, specText) {
+  const spec = parseLayoutSpec(specText);
+  const neg = value < 0n;
+  const mag = neg ? -value : value;
+  let body;
+  switch (spec.kind) {
+    case "d": body = mag.toString(10); break;
+    case "X": body = mag.toString(16).toUpperCase(); break;
+    case "x": body = mag.toString(16); break;
+    case "b": body = mag.toString(2); break;
+    case "o": body = mag.toString(8); break;
+    case "e": {
+      const f = Number(mag);
+      if (Number.isFinite(f)) {
+        body = formatSpecScientific(f, spec.precision);
+      } else {
+        const digits = mag.toString(10);
+        const exp = digits.length - 1;
+        let coeff;
+        if (spec.precision !== null) {
+          const p = spec.precision;
+          const take = Math.min(p + 1, digits.length);
+          let shown = digits.slice(0, take) + "0".repeat(p + 1 - take);
+          if (p > 0) shown = shown.slice(0, 1) + "." + shown.slice(1);
+          coeff = shown;
+        } else {
+          const trimmed = digits.replace(/0+$/, "") || "0";
+          coeff = trimmed.length > 1 ? trimmed.slice(0, 1) + "." + trimmed.slice(1) : trimmed;
+        }
+        body = coeff + "e" + exp;
+      }
+      break;
+    }
+    default: {
+      const digits = mag.toString(10);
+      body = spec.precision !== null && spec.precision > 0 ? digits + "." + "0".repeat(spec.precision) : digits;
+    }
+  }
+  return formatSpecFinish(formatSpecSign(neg, spec.plus), body, spec, ">", true);
+}
+
+function formatSpecFloat(value, specText) {
+  const spec = parseLayoutSpec(specText);
+  if (Number.isNaN(value)) return formatSpecFinish("", "NaN", spec, ">", false);
+  const neg = Object.is(value, -0) || value < 0;
+  const sign = formatSpecSign(neg, spec.plus);
+  const mag = Math.abs(value);
+  if (!Number.isFinite(mag)) return formatSpecFinish(sign, "∞", spec, ">", false);
+  let body;
+  if (spec.kind === "e") {
+    body = formatSpecScientific(mag, spec.precision);
+  } else if (spec.precision !== null) {
+    body = formatFloatFixedHalfEven(mag, spec.precision);
+  } else {
+    body = formatFloat(mag);
+  }
+  return formatSpecFinish(sign, body, spec, ">", true);
+}
+
+function formatSpecText(str, specText) {
+  const spec = parseLayoutSpec(specText);
+  const body = spec.precision !== null ? Array.from(str).slice(0, spec.precision).join("") : str;
+  return formatSpecFinish("", body, spec, "<", false);
+}
+
+function f64BitsToNumber(bits) {
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setBigInt64(0, BigInt(bits), true);
+  return view.getFloat64(0, true);
+}
+
+function exactIntEqualsFloat(intVal, f) {
+  if (!Number.isFinite(f)) return false;
+  if (f === 0) return intVal === 0n;
+  if (!Number.isInteger(f)) return false;
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setFloat64(0, Math.abs(f), false);
+  const bits = view.getBigUint64(0, false);
+  const expBits = Number((bits >> 52n) & 0x7ffn);
+  const fracBits = bits & ((1n << 52n) - 1n);
+  const mant = (1n << 52n) | fracBits;
+  const exp2 = expBits - 1075;
+  let fInt;
+  if (exp2 >= 0) {
+    fInt = mant << BigInt(exp2);
+  } else {
+    const shift = BigInt(-exp2);
+    if ((mant & ((1n << shift) - 1n)) !== 0n) return false;
+    fInt = mant >> shift;
+  }
+  if (f < 0) fInt = -fInt;
+  return intVal === fInt;
+}
+
+function f64Ldexp(x, expBig) {
+  if (!Number.isFinite(x) || x === 0) return x;
+  if (expBig > 4096n) return x > 0 ? Infinity : -Infinity;
+  if (expBig < -4096n) return Object.is(x, -0) || x < 0 ? -0 : 0;
+  let k = Number(expBig);
+  let y = x;
+  while (k > 512) { y *= 2 ** 512; k -= 512; }
+  while (k < -512) { y *= 2 ** -512; k += 512; }
+  return y * (2 ** k);
+}
+
 export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external = null, routes = null } = {}) {
   let instanceRef = null;
   let routeTable = null;
@@ -775,6 +986,18 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     return false;
   }
 
+  function elemEq(kindCode, av, bv) {
+    if (kindCode === 5) return unpackWide(av) === unpackWide(bv);
+    if (kindCode === 3) {
+      if (av === bv) return true;
+      const ah = handles.tryGet(Number(av));
+      const bh = handles.tryGet(Number(bv));
+      if (ah && bh) return aggregateEq(Number(av), Number(bv)) === 1;
+      return false;
+    }
+    return av === bv;
+  }
+
   function aggregateEq(aH, bH) {
     if (aH === bH) return 1;
     const a = handles.tryGet(aH);
@@ -784,23 +1007,49 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     if (a?.kind === "option" && b?.kind === "option") {
       if (!a.present && !b.present) return 1;
       if (a.present !== b.present) return 0;
-      if (a.value === b.value) return 1;
-      if (a.elemKind === 3 && b.elemKind === 3) {
-        const av = handles.tryGet(Number(a.value));
-        const bv = handles.tryGet(Number(b.value));
-        if (av && bv) return aggregateEq(Number(a.value), Number(b.value));
-      }
-      return 0;
+      return elemEq(a.elemKind, a.value, b.value) ? 1 : 0;
+    }
+    if (a?.kind === "inf" && b?.kind === "inf") return a.value === b.value ? 1 : 0;
+    if (a?.kind === "range" && b?.kind === "range") {
+      return a.start === b.start && a.end === b.end && a.step === b.step && a.inclusive === b.inclusive ? 1 : 0;
     }
     if (a?.kind === "regex" && b?.kind === "regex") return a.pattern === b.pattern ? 1 : 0;
     if (a?.kind === "match" && b?.kind === "match") return matchEqual(a, b) ? 1 : 0;
+    if (a?.kind === "array" && b?.kind === "array") {
+      if (a.items.length !== b.items.length) return 0;
+      for (let i = 0; i < a.items.length; i += 1) {
+        if (!elemEq(a.elemKind, a.items[i], b.items[i])) return 0;
+      }
+      return 1;
+    }
+    if (a?.kind === "map" && b?.kind === "map") {
+      if (a.entries.size !== b.entries.size) return 0;
+      for (const [k, v] of a.entries.entries()) {
+        if (!b.entries.has(k)) return 0;
+        if (!elemEq(a.valKind, v, b.entries.get(k))) return 0;
+      }
+      return 1;
+    }
+    if (a?.kind === "set" && b?.kind === "set") {
+      if (a.items.size !== b.items.size) return 0;
+      for (const item of a.items) {
+        if (!b.items.has(item)) return 0;
+      }
+      return 1;
+    }
     if (!a || !b || a.kind !== "struct" || b.kind !== "struct") return 0;
     if (a.genusId !== b.genusId || a.fields.length !== b.fields.length) return 0;
     for (let i = 0; i < a.fields.length; i += 1) {
-      if (a.fields[i] !== b.fields[i]) {
-        const af = handles.tryGet(Number(a.fields[i]));
-        const bf = handles.tryGet(Number(b.fields[i]));
-        if (af && bf && aggregateEq(Number(a.fields[i]), Number(b.fields[i])) === 1) continue;
+      const fk = a.fieldKinds ? a.fieldKinds[i] : "h";
+      if (fk === "w") {
+        if (unpackWide(a.fields[i]) !== unpackWide(b.fields[i])) return 0;
+      } else if (fk === "h") {
+        if (a.fields[i] !== b.fields[i]) {
+          const af = handles.tryGet(Number(a.fields[i]));
+          const bf = handles.tryGet(Number(b.fields[i]));
+          if (!af || !bf || aggregateEq(Number(a.fields[i]), Number(b.fields[i])) !== 1) return 0;
+        }
+      } else if (a.fields[i] !== b.fields[i]) {
         return 0;
       }
     }
@@ -1064,7 +1313,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_text_split(h, sepH) {
       const parts = texts.read(h).split(texts.read(sepH)).map((p) => BigInt(texts.intern(p)));
-      return handles.alloc({ kind: "array", elemKind: 3, items: parts });
+      return handles.alloc({ kind: "array", elemKind: 4, items: parts });
     },
     __faber_rt_v1_text_find(h, needleH, offset) {
       const pos = textFindScalar(texts.read(h), texts.read(needleH), offset);
@@ -1072,7 +1321,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     },
     __faber_rt_v1_text_get(h, idx) {
       const ch = textCharAtScalar(texts.read(h), idx);
-      return handles.alloc({ kind: "option", elemKind: 3, present: ch !== null, value: ch !== null ? BigInt(texts.intern(ch)) : 0n });
+      return handles.alloc({ kind: "option", elemKind: 4, present: ch !== null, value: ch !== null ? BigInt(texts.intern(ch)) : 0n });
     },
     __faber_rt_v1_text_at(h, idx) {
       const ch = textCharAtScalar(texts.read(h), idx);
@@ -1087,7 +1336,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const str = texts.read(h);
       const items = [];
       for (const ch of str) items.push(BigInt(texts.intern(ch)));
-      return handles.alloc({ kind: "array", elemKind: 3, items });
+      return handles.alloc({ kind: "array", elemKind: 4, items });
     },
     __faber_rt_v1_text_char_class(h, kind) {
       return textCharClass(texts.read(h), kind);
@@ -1358,7 +1607,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
             bestIdx = i;
             bestVal = v;
           }
-        } else if (arr.elemKind === 3) {
+        } else if (arr.elemKind === 4) {
           const v = texts.read(Number(arr.items[i]));
           const bv = texts.read(Number(bestVal));
           if (isMax ? v > bv : v < bv) {
@@ -1379,10 +1628,10 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const arr = handles.get(h);
       let lo = 0;
       let hi = arr.items.length;
-      const t = arr.elemKind === 3 ? texts.read(Number(target)) : target;
+      const t = arr.elemKind === 4 ? texts.read(Number(target)) : target;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
-        const m = arr.elemKind === 3 ? texts.read(Number(arr.items[mid])) : arr.items[mid];
+        const m = arr.elemKind === 4 ? texts.read(Number(arr.items[mid])) : arr.items[mid];
         const c = m < t ? -1 : m > t ? 1 : 0;
         if (upper ? c <= 0 : c < 0) lo = mid + 1;
         else hi = mid;
@@ -1408,7 +1657,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
         let c = 0;
         if (arr.elemKind === 2) {
           c = cmpFloatTotal(Number(arr.items[ia]), Number(arr.items[ib]));
-        } else if (arr.elemKind === 3) {
+        } else if (arr.elemKind === 4) {
           const sa = texts.read(Number(arr.items[ia]));
           const sb = texts.read(Number(arr.items[ib]));
           c = sa < sb ? -1 : sa > sb ? 1 : 0;
@@ -1669,6 +1918,13 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       // Same operation numbers as the corresponding Wasm i64 instructions.
       switch (op) {
         case 0x50: return a < b ? -1n : a > b ? 1n : 0n;
+        case 0x51: {
+          const diff = a >= b ? a - b : b - a;
+          const absA = a < 0n ? -a : a;
+          const absB = b < 0n ? -b : b;
+          const larger = absA >= absB ? absA : absB;
+          return diff * 1000000000n <= larger ? 1n : 0n;
+        }
         case 0x7c: return packWide(a + b, width);
         case 0x7d: return packWide(a - b, width);
         case 0x7e: return packWide(a * b, width);
@@ -1831,7 +2087,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_route_call_list_text(routeH, openerKind, openerBits) {
       const res = dispatchHostRoute(routeH, openerKind, openerBits);
       const items = Array.isArray(res) ? res.map((x) => BigInt(texts.intern(String(x)))) : [];
-      return handles.alloc({ kind: "array", elemKind: 3, items });
+      return handles.alloc({ kind: "array", elemKind: 4, items });
     },
     __faber_rt_v1_f64_math_u1(x, op) {
       switch (op) {
@@ -1921,7 +2177,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
         pos = hits[i].end;
       }
       items.push(BigInt(texts.intern(str.slice(pos))));
-      return handles.alloc({ kind: "array", elemKind: 3, items });
+      return handles.alloc({ kind: "array", elemKind: 4, items });
     },
     __faber_rt_v1_regex_replace(reH, textH, replH) {
       const prog = handles.get(reH);
@@ -1969,7 +2225,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const val = i >= 0 && i < rec.groups.length ? rec.groups[i] : null;
       return handles.alloc({
         kind: "option",
-        elemKind: 3,
+        elemKind: 4,
         present: val !== null,
         value: val !== null ? BigInt(texts.intern(val)) : 0n,
       });
@@ -1987,7 +2243,7 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const val = idx >= 0 && idx < rec.groups.length ? rec.groups[idx] : null;
       return handles.alloc({
         kind: "option",
-        elemKind: 3,
+        elemKind: 4,
         present: val !== null,
         value: val !== null ? BigInt(texts.intern(val)) : 0n,
       });
@@ -2003,6 +2259,97 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const parts = arr.items.map((x) => formatDisplayElem(elemDisplayKind, x, texts, handles, displayTokens, true));
       return texts.intern("[" + parts.join(", ") + "]");
     },
+    // --- Format specs, exact/fuzzy equality, type-checks, scalar math ---
+    __faber_rt_v1_format_spec_i64(val, specH, isUnsigned) {
+      const v = isUnsigned ? BigInt.asUintN(64, BigInt(val)) : BigInt(val);
+      return texts.intern(formatSpecBigInt(v, texts.read(specH)));
+    },
+    __faber_rt_v1_format_spec_f64(val, specH) {
+      return texts.intern(formatSpecFloat(val, texts.read(specH)));
+    },
+    __faber_rt_v1_format_spec_text(valH, specH) {
+      return texts.intern(formatSpecText(texts.read(valH), texts.read(specH)));
+    },
+    __faber_rt_v1_format_spec_inf(h, specH) {
+      return texts.intern(formatSpecBigInt(handles.get(h).value, texts.read(specH)));
+    },
+    __faber_rt_v1_format_spec_wide(bits, specH) {
+      return texts.intern(formatSpecBigInt(unpackWide(bits), texts.read(specH)));
+    },
+    __faber_rt_v1_fuzzy_eq_i64(a, b, aUnsigned, bUnsigned) {
+      const va = aUnsigned ? BigInt.asUintN(64, BigInt(a)) : BigInt(a);
+      const vb = bUnsigned ? BigInt.asUintN(64, BigInt(b)) : BigInt(b);
+      const diff = va >= vb ? va - vb : vb - va;
+      const absA = va < 0n ? -va : va;
+      const absB = vb < 0n ? -vb : vb;
+      const larger = absA >= absB ? absA : absB;
+      return diff * 1000000000n <= larger ? 1 : 0;
+    },
+    __faber_rt_v1_exact_eq_num(aBits, bBits, mode) {
+      const lk = mode & 3;
+      const rk = (mode >> 2) & 3;
+      if (lk === 2 && rk === 2) {
+        return f64BitsToNumber(aBits) === f64BitsToNumber(bBits) ? 1 : 0;
+      }
+      if (lk === 2) {
+        const iv = rk === 1 ? BigInt.asUintN(64, BigInt(bBits)) : BigInt(bBits);
+        return exactIntEqualsFloat(iv, f64BitsToNumber(aBits)) ? 1 : 0;
+      }
+      if (rk === 2) {
+        const iv = lk === 1 ? BigInt.asUintN(64, BigInt(aBits)) : BigInt(aBits);
+        return exactIntEqualsFloat(iv, f64BitsToNumber(bBits)) ? 1 : 0;
+      }
+      const la = lk === 1 ? BigInt.asUintN(64, BigInt(aBits)) : BigInt(aBits);
+      const rb = rk === 1 ? BigInt.asUintN(64, BigInt(bBits)) : BigInt(bBits);
+      return la === rb ? 1 : 0;
+    },
+    __faber_rt_v1_inf_fuzzy_eq(aH, bH) {
+      const va = handles.get(aH).value;
+      const vb = handles.get(bH).value;
+      const diff = va >= vb ? va - vb : vb - va;
+      const absA = va < 0n ? -va : va;
+      const absB = vb < 0n ? -vb : vb;
+      const larger = absA >= absB ? absA : absB;
+      return diff * 1000000000n <= larger ? 1 : 0;
+    },
+    __faber_rt_v1_f64_ldexp(x, exp) {
+      return f64Ldexp(x, BigInt(exp));
+    },
+    __faber_rt_v1_i64_pow(base, exp, isUnsigned) {
+      const e = BigInt(exp);
+      if (e < 0n) {
+        if (raiseHostError("negative integer exponent")) return 0n;
+        throw new RangeError("negative integer exponent");
+      }
+      const b = isUnsigned ? BigInt.asUintN(64, BigInt(base)) : BigInt(base);
+      const max = isUnsigned ? (1n << 64n) - 1n : (1n << 63n) - 1n;
+      const min = isUnsigned ? 0n : -(1n << 63n);
+      if (e === 0n) return 1n;
+      if (b === 0n) return 0n;
+      if (b === 1n) return 1n;
+      if (b === -1n) return (e & 1n) === 0n ? 1n : -1n;
+      let result = 1n;
+      let cur = b;
+      let p = e;
+      while (p > 0n) {
+        if ((p & 1n) === 1n) {
+          result *= cur;
+          if (result > max || result < min) {
+            if (raiseHostError("integer power overflow")) return 0n;
+            throw new RangeError("integer power overflow");
+          }
+        }
+        p >>= 1n;
+        if (p > 0n) {
+          cur *= cur;
+          if (cur > max || cur < min) {
+            if (raiseHostError("integer power overflow")) return 0n;
+            throw new RangeError("integer power overflow");
+          }
+        }
+      }
+      return isUnsigned ? BigInt.asIntN(64, result) : result;
+    },
   };
 
   // --- Aggregate (struct/class) host functions ---
@@ -2011,7 +2358,9 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       return (h) => handles.get(h).genusId;
     }
     if (name.startsWith("struct_")) {
-      return (genusId, ...fields) => handles.alloc({ kind: "struct", genusId, fields });
+      const parts = name.split("_");
+      const fieldKinds = parts.length >= 4 ? parts[3] : null;
+      return (genusId, ...fields) => handles.alloc({ kind: "struct", genusId, fields, fieldKinds });
     }
     if (name.startsWith("field_i32_to_")) {
       return (h, slot) => handles.get(h).fields[slot];

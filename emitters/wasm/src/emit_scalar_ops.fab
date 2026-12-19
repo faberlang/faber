@@ -11,6 +11,8 @@ import from "./binary"
 
 import from "./emit_closures" let ec
 
+import from "./emit_operators" let eo
+
 import from "./emit_state" let es
 
 import from "./hir"
@@ -18,7 +20,9 @@ import from "./hir"
 import from "./module_builder" let mb
 
 @ public
-fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op) → void {
+fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string raw_op) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
+
     switch op {
         case "add" { st.call(mod.imp_text_concat) }
         case "eq" { st.call(mod.imp_text_eq) }
@@ -53,7 +57,9 @@ fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, s
 }
 
 @ public
-fn emit_enum_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op) → void {
+fn emit_enum_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string raw_op) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
+
     if op ≡ "eq" {
         st.call(mod.imp_aggregate_eq)
     }
@@ -136,7 +142,9 @@ fn emit_i64_floor_mod(mut es.FnState st) → void {
 }
 
 @ public
-fn emit_i64_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
+fn emit_i64_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
+
     switch op {
         case "add" { st.op(binary.OP_I64_ADD) }
         case "sub" { st.op(binary.OP_I64_SUB) }
@@ -162,12 +170,14 @@ fn emit_i64_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
 }
 
 @ public
-fn emit_f64_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
+fn emit_f64_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
+
     switch op {
         case "add" { st.op(binary.OP_F64_ADD) }
         case "sub" { st.op(binary.OP_F64_SUB) }
         case "mul" { st.op(binary.OP_F64_MUL) }
-        case "div" { st.op(binary.OP_F64_DIV) }
+        case "div", "true-div" { st.op(binary.OP_F64_DIV) }
         case "eq" { st.op(binary.OP_F64_EQ) }
         case "not-eq" { st.op(binary.OP_F64_NE) }
         case "ne" { st.op(binary.OP_F64_NE) }
@@ -182,7 +192,9 @@ fn emit_f64_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
 }
 
 @ public
-fn emit_bool_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
+fn emit_bool_binop(mut es.FnState st, mut es.EmitErr err, string raw_op) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
+
     switch op {
         case "and" { st.op(binary.OP_I32_AND) }
         case "or" { st.op(binary.OP_I32_OR) }
@@ -194,7 +206,22 @@ fn emit_bool_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
 }
 
 @ public
-fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op, int width) → void {
+fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string raw_op, int width) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
+
+    if eo.is_fuzzy_eq_op(op) {
+        st.i32_const(0x51)
+        st.i32_const(0)
+        st.call(mod.imp_wide_op)
+        st.op(binary.OP_I32_WRAP_I64)
+
+        if op ≡ "fuzzy-not-eq" {
+            st.op(binary.OP_I32_EQZ)
+        }
+
+        return
+    }
+
     if es.is_comparison_op(op) {
         st.i32_const(0x50)
         st.i32_const(0)
@@ -226,7 +253,8 @@ fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err,
 }
 
 @ public
-fn emit_inf_compare_tail(mut es.FnState st, mb.WasmModule mod, string op) → void {
+fn emit_inf_compare_tail(mut es.FnState st, mb.WasmModule mod, string raw_op) → void {
+    let string op ← eo.normalize_eq_op(raw_op)
     st.call(mod.imp_inf_compare)
 
     if op ≡ "eq" {
