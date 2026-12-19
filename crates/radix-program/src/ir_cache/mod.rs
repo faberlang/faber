@@ -23,6 +23,7 @@ mod maintenance;
 mod manifest;
 mod package_record;
 mod policy_fingerprint;
+mod projection;
 mod relocation;
 mod semantic_digest;
 
@@ -111,6 +112,17 @@ pub use policy_fingerprint::{
     PolicyDisableReason, PolicyFingerprintError, ProducerIdentity, ReaderPackFingerprint,
     ReuseEligibility, SourcePolicyInputs, TargetPolicyInputs, TierLoweringPolicy,
     reader_pack_rows_digest,
+};
+pub use projection::{
+    BareMarkerPolicy, ByteEditRecord, ByteRange, CachedIrSectionSpec, CachedSectionDigest,
+    DualExportBoundary, ExistingIrSectionSlice, FreshnessStampCheck, IntegritySurfaceReport,
+    LineEndingStyle, OriginalBytesRetention, OriginalDocumentSlice, PROJECTION_SCHEMA_VERSION,
+    PayloadDigestCheck, PreservedSectionSlice, ProjectionEditKind, ProjectionIntegritySurface,
+    ProjectionOutput, ProjectionOutputMode, ProjectionRefusalReason, ReversalMetadata,
+    SIGNATURE_SECTION_RANK, SignatureMarkerInfo, SignatureTrailerCheck, SignatureTrailerInfo,
+    SignedInputPolicy, SourceProjectionPlan, inspect_integrity_surfaces, inspect_signature_trailer,
+    merge_cached_sections, public_sexp_tier_name, snapshot_original_document,
+    strip_cached_sections,
 };
 pub use relocation::{
     CanonicalExportKey, CanonicalTargetDescriptor, ConsumerRefId, ImportedReferenceRecord,
