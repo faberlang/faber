@@ -360,6 +360,15 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_aggregate_eq(aH, bH) {
       return aggregateEq(aH, bH);
     },
+    __faber_rt_v1_closure_new(tableIdx, envHandle) {
+      return handles.alloc({ kind: "closure", tableIdx, env: envHandle });
+    },
+    __faber_rt_v1_closure_fn(h) {
+      return handles.get(h).tableIdx;
+    },
+    __faber_rt_v1_closure_env(h) {
+      return handles.get(h).env;
+    },
 
     // --- Text literal & full string operations (GAP-HOST-1) ---
     __faber_rt_v1_text_from_mem(ptr, len) {

@@ -1,0 +1,247 @@
++++ toml
+locale = "en"
+
++++ faber
+# Closure lifting metadata, function-type signature parsing, free-variable
+# capture analysis, and shared mutable-capture boxing analysis for `faber-emit-wasm`.
+
+import from "norma:sexp"
+
+import from "./hir"
+
+@ public
+class ClosureSig {
+    let list<int> param_ty_ids
+    let int ret_ty_id
+    let bool is_failable
+}
+
+@ public
+class PendingClosure {
+    let int table_idx
+    let int unit_id
+    let string policy_name
+    let string policy_value
+    let int closure_node
+    let int fn_ty_id
+    let list<int> capture_defs
+    let list<int> capture_wtypes
+    let list<int> capture_ty_ids
+    let list<bool> capture_boxed
+}
+
+@ public
+class PendingTrampoline {
+    let int table_idx
+    let int fn_decl_idx
+}
+
+@ public
+fn list_contains_int(list<int> xs, int v) → bool {
+    for from xs let x {
+        if x ≡ v then return true
+    }
+
+    return false
+}
+
+@ public
+fn box_elem_kind_code(int wty) → int {
+    if wty ≡ 0x7C then return 2
+
+    if wty ≡ 0x7F then return 3
+
+    return 1
+}
+
+fn append_unique_int(mut list<int> xs, int v) → void {
+    if v ≺ 0 or list_contains_int(xs, v) then return
+
+    xs.append(v)
+}
+
+@ public
+fn parse_func_type_sig(sexp.Tree htree, int func_nid) → ClosureSig {
+    mut list<int> param_ty_ids ← []
+    mut int ret_ty_id ← -1
+    mut bool is_failable ← false
+
+    if func_nid ≺ 0 or hir.head_sym(htree, func_nid) ≢ "func" then return ClosureSig {
+        param_ty_ids ← param_ty_ids,
+        ret_ty_id ← ret_ty_id,
+        is_failable ← is_failable
+    }
+
+    let int kn ← hir.kid_count(htree, func_nid)
+
+    if kn ≽ 3 {
+        let int params_node ← hir.kid_at(htree, func_nid, 2)
+        let int pn ← hir.kid_count(htree, params_node)
+
+        for range 1 ‥ pn let i {
+            let int pt ← hir.kid_at(htree, params_node, i)
+
+            if hir.kid_count(htree, pt) ≽ 2 and hir.head_sym(htree, pt) ≡ "param-type" {
+                param_ty_ids.append(hir.parse_int_atom(htree, hir.kid_at(htree, pt, 1)))
+            }
+        }
+    }
+
+    if kn ≽ 4 {
+        ret_ty_id ← hir.parse_int_atom(htree, hir.kid_at(htree, func_nid, 3))
+    }
+
+    if kn ≽ 5 {
+        is_failable ← ¬hir.is_nil(htree, hir.kid_at(htree, func_nid, 4))
+    }
+
+    return ClosureSig {
+        param_ty_ids ← param_ty_ids,
+        ret_ty_id ← ret_ty_id,
+        is_failable ← is_failable
+    }
+}
+
+fn scan_subtree_free_refs(sexp.Tree htree, int nid, mut list<int> bound, mut list<int> refs) → void {
+    if nid ≺ 0 or ¬sexp.is_list(htree, nid) then return
+
+    let string tag ← hir.head_sym(htree, nid)
+
+    if tag ≡ "span" or tag ≡ "literal" or tag ≡ "discipline" or tag ≡ "end" or tag ≡ "store" or tag ≡ "types" then return
+
+    let int kn ← hir.kid_count(htree, nid)
+
+    if tag ≡ "parameter" or tag ≡ "local" or tag ≡ "binding" {
+        if kn ≽ 2 {
+            append_unique_int(mut bound, hir.decode_def_id(htree, hir.kid_at(htree, nid, 1)))
+        }
+
+        if tag ≡ "local" and kn ≽ 5 {
+            scan_subtree_free_refs(htree, hir.kid_at(htree, nid, 4), mut bound, mut refs)
+        }
+
+        return
+    }
+
+    if tag ≡ "for" and kn ≽ 5 {
+        append_unique_int(mut bound, hir.decode_def_id(htree, hir.kid_at(htree, nid, 4)))
+    }
+
+    if tag ≡ "path" and kn ≽ 2 {
+        let int def_id ← hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
+
+        if def_id ≽ 0 and ¬list_contains_int(bound, def_id) {
+            append_unique_int(mut refs, def_id)
+        }
+
+        return
+    }
+
+    for range 1 ‥ kn let i {
+        scan_subtree_free_refs(htree, hir.kid_at(htree, nid, i), mut bound, mut refs)
+    }
+}
+
+@ public
+fn collect_closure_captures(sexp.Tree htree, int closure_node, list<int> enclosing_locals) → list<int> {
+    mut list<int> bound ← []
+    mut list<int> refs ← []
+    let int kn ← hir.kid_count(htree, closure_node)
+
+    if kn ≺ 5 then return []
+
+    let int params_node ← hir.kid_at(htree, closure_node, 1)
+    let int pn ← hir.kid_count(htree, params_node)
+
+    for range 1 ‥ pn let i {
+        let int p ← hir.kid_at(htree, params_node, i)
+
+        if hir.kid_count(htree, p) ≽ 2 {
+            append_unique_int(mut bound, hir.decode_def_id(htree, hir.kid_at(htree, p, 1)))
+        }
+    }
+
+    scan_subtree_free_refs(htree, hir.kid_at(htree, closure_node, 4), mut bound, mut refs)
+    mut list<int> caps ← []
+
+    for from refs let def_id {
+        if list_contains_int(enclosing_locals, def_id) {
+            caps.append(def_id)
+        }
+    }
+
+    return caps
+}
+
+fn target_path_def(sexp.Tree htree, int target_expr) → int {
+    if hir.kid_count(htree, target_expr) ≺ 5 then return -1
+
+    let int body ← hir.kid_at(htree, target_expr, 4)
+
+    if hir.head_sym(htree, body) ≢ "path" or hir.kid_count(htree, body) ≺ 2 then return -1
+
+    return hir.decode_def_id(htree, hir.kid_at(htree, body, 1))
+}
+
+fn scan_captured_and_mutated(sexp.Tree htree, int nid, mut list<int> captured, mut list<int> mutated) → void {
+    if nid ≺ 0 or ¬sexp.is_list(htree, nid) then return
+
+    let string tag ← hir.head_sym(htree, nid)
+
+    if tag ≡ "span" or tag ≡ "literal" or tag ≡ "discipline" or tag ≡ "end" or tag ≡ "store" or tag ≡ "types" then return
+
+    let int kn ← hir.kid_count(htree, nid)
+
+    if tag ≡ "closure" and kn ≽ 5 {
+        mut list<int> cbound ← []
+        let int params_node ← hir.kid_at(htree, nid, 1)
+        let int pn ← hir.kid_count(htree, params_node)
+
+        for range 1 ‥ pn let i {
+            let int p ← hir.kid_at(htree, params_node, i)
+
+            if hir.kid_count(htree, p) ≽ 2 {
+                append_unique_int(mut cbound, hir.decode_def_id(htree, hir.kid_at(htree, p, 1)))
+            }
+        }
+
+        mut list<int> crefs ← []
+        let int body ← hir.kid_at(htree, nid, 4)
+        scan_subtree_free_refs(htree, body, mut cbound, mut crefs)
+
+        for from crefs let r {
+            append_unique_int(mut captured, r)
+        }
+
+        scan_captured_and_mutated(htree, body, mut captured, mut mutated)
+        return
+    }
+
+    if (tag ≡ "assign" or tag ≡ "inc-dec") and kn ≽ 2 {
+        let int def_id ← target_path_def(htree, hir.kid_at(htree, nid, 1))
+
+        if def_id ≽ 0 {
+            append_unique_int(mut mutated, def_id)
+        }
+    }
+
+    for range 1 ‥ kn let i {
+        scan_captured_and_mutated(htree, hir.kid_at(htree, nid, i), mut captured, mut mutated)
+    }
+}
+
+@ public
+fn collect_boxed_defs(sexp.Tree htree, int root_node) → list<int> {
+    mut list<int> captured ← []
+    mut list<int> mutated ← []
+    scan_captured_and_mutated(htree, root_node, mut captured, mut mutated)
+    mut list<int> boxed ← []
+
+    for from captured let def_id {
+        if list_contains_int(mutated, def_id) {
+            boxed.append(def_id)
+        }
+    }
+
+    return boxed
+}
