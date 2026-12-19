@@ -30,6 +30,7 @@ mod policy_fingerprint;
 mod projection;
 mod relocation;
 mod semantic_digest;
+mod standalone_air;
 
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
@@ -159,6 +160,16 @@ pub use semantic_digest::{
     SemanticInterfaceDigest, SourceLocation, SummaryDigestOutcome, UnprovableFreshnessReason,
     compute_semantic_digest, compute_semantic_digest_with_sink, digest_summary_with_provenance,
     frame_semantic_summary_into,
+};
+pub use standalone_air::{
+    AirMathPolicy, CachedDiagnosticArg, CachedDiagnosticIdentity, CachedDiagnosticSpan,
+    STANDALONE_AIR_CACHE_SCHEMA_VERSION, STANDALONE_AIR_METADATA_DISPLAY_NAME,
+    STANDALONE_AIR_METADATA_SOURCE_PATH, STANDALONE_AIR_PROFILE_PREFIX,
+    StandaloneAirAdmissionFacts, StandaloneAirCacheError, StandaloneAirCacheOutcome,
+    StandaloneAirCacheRecord, StandaloneAirCacheRequest, StandaloneAirCacheResult,
+    StandaloneAirDependencyEvidence, StandaloneAirMissReason, StandaloneAirMode,
+    StandaloneAirRoute, StandaloneAirTransformProfile, derive_standalone_air_key,
+    emit_or_load_standalone_air, validate_standalone_air_section,
 };
 
 /// Schema version of the local v1 IR cache store contract.
