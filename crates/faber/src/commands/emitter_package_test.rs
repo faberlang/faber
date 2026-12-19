@@ -1644,7 +1644,19 @@ fn measure_prepared_transport(
     std::collections::BTreeMap<String, String>,
     DiamondTransportStats,
 ) {
-    let package_json_bytes_vec = std::fs::read(transport.path().join("package.json")).unwrap();
+    measure_transport_dir(transport.path(), params)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn measure_transport_dir(
+    transport_dir: &Path,
+    params: DiamondFixtureParams,
+) -> (
+    radix_hir_fhir::emitter_package::EmitterPackage,
+    std::collections::BTreeMap<String, String>,
+    DiamondTransportStats,
+) {
+    let package_json_bytes_vec = std::fs::read(transport_dir.join("package.json")).unwrap();
     let package_json_bytes = package_json_bytes_vec.len();
     let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
         serde_json::from_slice(&package_json_bytes_vec).unwrap();
@@ -1660,7 +1672,7 @@ fn measure_prepared_transport(
 
     for module in &envelope.modules {
         local_edge_count += module.imports.len();
-        let text = std::fs::read_to_string(transport.path().join(&module.document)).unwrap();
+        let text = std::fs::read_to_string(transport_dir.join(&module.document)).unwrap();
         let bytes = text.len();
         total_document_bytes += bytes;
         if bytes > largest_document_bytes {
@@ -2254,4 +2266,320 @@ fn empty_omission_set_and_default_standalone_and_cache_paths_stay_identical() {
         expected_cache_text.push('\n');
     }
     assert_eq!(cache_section.content, expected_cache_text);
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn dispatch_selects_reduced_package_carriage_strictly_by_capability() {
+    let mut reduced_totals = Vec::new();
+    let mut full_totals = Vec::new();
+
+    for fan_out in [2usize, 4usize] {
+        let params = DiamondFixtureParams {
+            fan_out,
+            cross_links: 0,
+            body_lines: 0,
+        };
+        let fixture = generate_shared_import_diamond(params);
+        let input = fixture.consumer_dir.to_str().unwrap();
+
+        let cases = [
+            ("wasm", "", false),
+            ("wasm", r#", "package_omit_local_providers":false"#, false),
+            ("wasm", r#", "package_omit_local_providers":true"#, true),
+            ("otherpkg", "", false),
+            ("otherpkg", r#", "package_omit_local_providers":true"#, true),
+        ];
+
+        for (target, extra_caps, expect_reduced) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let caps = caps_json(
+                target,
+                &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+                &format!(r#", "supports_package":true{extra_caps}"#),
+            );
+            std::fs::write(dir.path().join("caps.json"), caps).unwrap();
+            let capture = dir.path().join("capture");
+            let script = format!(
+                "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else cp -R \"$2\" '{}' ; echo ok; fi\n",
+                capture.display()
+            );
+            write_executable(dir.path(), &format!("faber-emit-{target}"), &script);
+            let output = dir.path().join("artifact");
+
+            with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
+                emit_with_mode(
+                    target,
+                    input,
+                    None,
+                    Some(&output),
+                    None,
+                    true,
+                    Some(&fixture.vendor_home),
+                    Tier::preparation_available,
+                    &canned_prepare,
+                )
+                .unwrap();
+            });
+
+            let (env, docs, stats) = measure_transport_dir(&capture, params);
+            assert_eq!(
+                stats.failed_embedded_providers, 0,
+                "case target={target} extra={extra_caps}"
+            );
+            let main_mod = env
+                .modules
+                .iter()
+                .find(|m| m.source == "src/main.fab")
+                .unwrap();
+            let main_split =
+                radix::module::driver::split_frontmatter(&docs[&main_mod.document]).unwrap();
+            let main_art =
+                radix_hir_fhir::decode_sexp(main_split.hir_section().unwrap().content).unwrap();
+            assert!(
+                main_art.provider_units.contains_key("extlib:badge"),
+                "extlib:badge must remain embedded for target={target} extra={extra_caps}"
+            );
+
+            let analyzed = analyze_diamond_package(&fixture);
+            let selection =
+                crate::commands::emitter_package::select_local_provider_edges(&analyzed).unwrap();
+            if expect_reduced {
+                for module in &env.modules {
+                    let split =
+                        radix::module::driver::split_frontmatter(&docs[&module.document]).unwrap();
+                    let artifact =
+                        radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+                    if let Some(omittable) = selection.omittable_spellings(&module.source) {
+                        for spelling in omittable.keys() {
+                            assert!(
+                                !artifact.provider_units.contains_key(spelling),
+                                "{} must omit proved local provider {spelling} (fan_out={fan_out}, target={target})",
+                                module.source
+                            );
+                        }
+                    }
+                    if module.source == "src/main.fab" {
+                        assert!(artifact.provider_units.contains_key("norma:console"));
+                    }
+                }
+                // Library-only direct carriage count: main(2: extlib:badge + norma:console)
+                // + alt/util(1: extlib:badge) + fan_out nodes(1 each: extlib:badge).
+                assert_eq!(
+                    stats.direct_embedded_providers,
+                    3 + fan_out,
+                    "only library-only providers should remain directly embedded (fan_out={fan_out}, target={target})"
+                );
+                if target == "wasm" {
+                    reduced_totals.push(stats.total_document_bytes);
+                }
+            } else {
+                assert!(
+                    stats.direct_embedded_providers > 3 + fan_out,
+                    "unadvertised consumer must receive full duplicated local providers (fan_out={fan_out}, target={target})"
+                );
+                if target == "wasm" && extra_caps.is_empty() {
+                    full_totals.push(stats.total_document_bytes);
+                }
+            }
+        }
+    }
+
+    assert!(
+        reduced_totals[0] < full_totals[0] && reduced_totals[1] < full_totals[1],
+        "reduced carriage must shrink package HIR bytes: full={full_totals:?} reduced={reduced_totals:?}"
+    );
+    let full_growth = full_totals[1] - full_totals[0];
+    let reduced_growth = reduced_totals[1] - reduced_totals[0];
+    assert!(
+        reduced_growth < full_growth,
+        "reduced carriage must eliminate duplicated local growth (full_growth={full_growth}, reduced_growth={reduced_growth})"
+    );
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn reduced_capability_preserves_schema_mismatch_refusal_rational_and_standalone_checks() {
+    // 1. Schema mismatch fails closed before invoking emit.
+    let dir = tempfile::tempdir().unwrap();
+    let bad_caps = format!(
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"package_omit_local_providers":true,"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        HIR_SCHEMA + 1
+    );
+    std::fs::write(dir.path().join("caps.json"), bad_caps).unwrap();
+    let invoked = dir.path().join("invoked");
+    write_executable(
+        dir.path(),
+        "faber-emit-wasm",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else touch '{}'; fi\n",
+            invoked.display()
+        ),
+    );
+    let fixture = generate_shared_import_diamond(DiamondFixtureParams {
+        fan_out: 2,
+        cross_links: 0,
+        body_lines: 0,
+    });
+    let schema_err = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
+        emit_with_mode(
+            "wasm",
+            fixture.consumer_dir.to_str().unwrap(),
+            None,
+            None,
+            None,
+            true,
+            Some(&fixture.vendor_home),
+            Tier::preparation_available,
+            &canned_prepare,
+        )
+        .unwrap_err()
+    });
+    assert!(!invoked.exists(), "schema mismatch must prevent emit spawn");
+    assert!(schema_err.contains("schema version"), "{schema_err}");
+
+    // 2. Structured refusal fails closed without publishing output.
+    let dir = tempfile::tempdir().unwrap();
+    let caps = caps_json(
+        "wasm",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "supports_package":true, "package_omit_local_providers":true"#,
+    );
+    std::fs::write(dir.path().join("caps.json"), caps).unwrap();
+    let refused_out = dir.path().join("out.wasm");
+    write_executable(
+        dir.path(),
+        "faber-emit-wasm",
+        concat!(
+            "#!/bin/sh\n",
+            "if [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; ",
+            "else printf '%s\\n' '{\"kind\":\"refusal\",\"category\":\"unsupported\",\"issue\":\"wasm_test_refusal\",\"target\":\"wasm\",\"shape\":\"test\",\"message\":\"refused for test\"}' >&2; exit 2; fi\n",
+        ),
+    );
+    let refusal_err = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
+        emit_with_mode(
+            "wasm",
+            fixture.consumer_dir.to_str().unwrap(),
+            None,
+            Some(&refused_out),
+            None,
+            true,
+            Some(&fixture.vendor_home),
+            Tier::preparation_available,
+            &canned_prepare,
+        )
+        .unwrap_err()
+    });
+    assert!(!refused_out.exists(), "refusal must never publish output");
+    assert!(refusal_err.contains("plugin refusal"), "{refusal_err}");
+
+    // 3. Rational rejection still rejects a rational inside an omitted local provider module.
+    let rat_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        rat_dir.path().join("faber.toml"),
+        "[package]\nname = \"ratpkg\"\nversion = \"0.1.0\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        rat_dir.path().join("local.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational {\n    return 0.1\n}\n\n@ public\nfn value() → int {\n    return 1\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        rat_dir.path().join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./local\" local\nmain {\n    print local.value()\n}\n",
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let caps = caps_json(
+        "wasm",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "supports_package":true, "package_omit_local_providers":true"#,
+    );
+    std::fs::write(dir.path().join("caps.json"), caps).unwrap();
+    let rat_invoked = dir.path().join("rat_invoked");
+    write_executable(
+        dir.path(),
+        "faber-emit-wasm",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else touch '{}'; fi\n",
+            rat_invoked.display()
+        ),
+    );
+    let rat_err = with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
+        emit_with_mode(
+            "wasm",
+            rat_dir.path().to_str().unwrap(),
+            None,
+            None,
+            None,
+            true,
+            None,
+            Tier::preparation_available,
+            &canned_prepare,
+        )
+        .unwrap_err()
+    });
+    assert!(
+        !rat_invoked.exists(),
+        "rational package must be rejected before spawning plugin"
+    );
+    assert!(rat_err.contains("rational"), "{rat_err}");
+
+    // 4. Standalone single-file emit retains embedded local provider even when capability is advertised.
+    let single_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        single_dir.path().join("dep.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → int { return 7 }\n",
+    )
+    .unwrap();
+    let single_main = single_dir.path().join("main.fab");
+    let single_source =
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./dep\" dep\nmain { print dep.value() }\n";
+    std::fs::write(&single_main, single_source).unwrap();
+    let standalone_doc = radix::services::emit_portable_hir_document(
+        &radix::Config::default().with_target(radix::Target::HirFhir),
+        single_main.to_str().unwrap(),
+        single_source,
+    )
+    .unwrap()
+    .text;
+    let dir = tempfile::tempdir().unwrap();
+    let caps = caps_json(
+        "wasm",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "supports_package":true, "package_omit_local_providers":true"#,
+    );
+    std::fs::write(dir.path().join("caps.json"), caps).unwrap();
+    let received = dir.path().join("received.fab");
+    write_executable(
+        dir.path(),
+        "faber-emit-wasm",
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else cat > \"$MOCK_RECEIVED\"; echo ok; fi\n",
+    );
+    let standalone_prepare = |tier: Tier, _: &TierInput<'_>| {
+        assert_eq!(tier, Tier::Hir);
+        Ok(standalone_doc.clone())
+    };
+    with_mock_env(dir.path(), &received, None, |_| {
+        emit_with_mode(
+            "wasm",
+            single_main.to_str().unwrap(),
+            None,
+            None,
+            None,
+            false,
+            None,
+            Tier::preparation_available,
+            &standalone_prepare,
+        )
+        .unwrap();
+    });
+    let received_text = std::fs::read_to_string(&received).unwrap();
+    let split = radix::module::driver::split_frontmatter(&received_text).unwrap();
+    let artifact = radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+    assert!(
+        artifact.provider_units.contains_key("./dep"),
+        "standalone emit must retain embedded local provider even when plugin advertises package_omit_local_providers"
+    );
 }

@@ -175,6 +175,9 @@ pub struct Capabilities {
     pub distinct_build_verb: bool,
     #[serde(default)]
     pub package_files_v1: bool,
+    /// Opt in to omitting proved top-level local provider bodies from package HIR documents.
+    #[serde(default)]
+    pub package_omit_local_providers: bool,
     /// Opt in to entryless libraries and name their artifact extension.
     #[serde(default)]
     pub library_output_extension: Option<String>,
@@ -262,6 +265,8 @@ struct RawCapabilities {
     #[serde(default)]
     package_files_v1: bool,
     #[serde(default)]
+    package_omit_local_providers: bool,
+    #[serde(default)]
     library_output_extension: Option<String>,
     #[serde(default)]
     supports_emit_library: bool,
@@ -337,6 +342,7 @@ impl TryFrom<RawCapabilities> for Capabilities {
             supports_build: raw.supports_build,
             distinct_build_verb: raw.distinct_build_verb,
             package_files_v1: raw.package_files_v1,
+            package_omit_local_providers: raw.package_omit_local_providers,
             library_output_extension: raw.library_output_extension,
             supports_emit_library: raw.supports_emit_library,
             supports_run: raw.supports_run,

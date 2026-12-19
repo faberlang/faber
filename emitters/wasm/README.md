@@ -6,7 +6,7 @@ Pure-Faber external emitter plugin targeting WebAssembly 1.0 (`.wasm` binary) wi
 
 - **Target**: `wasm`
 - **Output extension**: `.wasm` (direct binary encoding — no external `wat2wasm` required)
-- **Input tier**: `["hir"]` (schema `168`, `supports_package: true`, `supports_build: true`)
+- **Input tier**: `["hir"]` (schema `168`, `supports_package: true`, `supports_build: true`, `package_omit_local_providers: true`)
 - **Host ABI**:
   - `faber_rt_v1`: diagnostics, printing, assertions, traps, full text/string suite, formatting, options, lists/arrays, maps, sets, arbitrary-precision `inf` integers
   - `faber_aggregate`: `genus_id`, `struct_<n>`, `field_i32_to_<carrier>`, `set_field_i32_<carrier>`

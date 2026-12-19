@@ -955,7 +955,12 @@ fn emit_with_artifact(
         } else {
             None
         };
-        Some(super::emitter_package::prepare(
+        let carriage = if caps.package_omit_local_providers {
+            super::emitter_package::PackageProviderCarriage::OmitLocalDocuments
+        } else {
+            super::emitter_package::PackageProviderCarriage::Full
+        };
+        Some(super::emitter_package::prepare_with_carriage(
             input,
             library_home,
             requests(Tier::Hir),
@@ -967,6 +972,7 @@ fn emit_with_artifact(
             caps.library_output_extension.is_some(),
             target,
             caps.supports_rational,
+            carriage,
         )?)
     } else {
         None
