@@ -20,6 +20,8 @@ mod clif_list_buffer_recycle_test;
 #[cfg(feature = "mir-clif")]
 mod clif_list_growth_alias_test;
 #[cfg(feature = "mir-clif")]
+mod clif_pair_scalar_lowering_test;
+#[cfg(feature = "mir-clif")]
 mod clif_record_presize_test;
 mod clif_tensor_views_test;
 mod cmd_hir_load_test;

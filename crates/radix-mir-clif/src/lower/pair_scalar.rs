@@ -4,16 +4,13 @@
 //! record (`Pair { a, b }; p.a + p.b`) allocates a heap record on every iteration. This
 //! private analysis proves when a straight-line constructor and its uses can be lowered as
 //! two scalar values without changing observable behavior, evaluation order, or traps.
-//! Code generation stays unchanged in this step; issue #239 consumes [`find_eligible_pairs`].
+//! Code generation consumes [`find_eligible_pairs`] via [`ScalarPairPlan`] in `lower.rs`.
 //!
 //! EDGE: `StructMeta::order` defines the evaluation order performed by `named_aggregate`.
-//! [`EligiblePair::fields`] is returned in that schema order, and `#239` must snapshot both
-//! field operands at [`EligiblePair::construct_stmt_idx`] rather than lazily re-reading them
+//! [`EligiblePair::fields`] is returned in that schema order, and [`ScalarPairPlan`] snapshots
+//! both field operands at [`EligiblePair::construct_stmt_idx`] rather than lazily re-reading them
 //! at field-read sites (which would break fallible initializers or later mutations of source
 //! locals).
-// WHY: Private analysis introduced ahead of #239's code generation wiring; keep non-test builds
-// warning-free without adding unused calls in `lower_function`.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -144,6 +141,54 @@ pub(crate) struct EligiblePair {
     pub(crate) read_in_return: bool,
     /// Whether the supplied `Named` field list matched `StructMeta::order`.
     pub(crate) source_order_matches_schema: bool,
+}
+
+/// Per-function lowering plan for eligible nonescaping local two-integer records.
+#[derive(Default)]
+pub(crate) struct ScalarPairPlan {
+    /// Eligible constructions keyed by `construct_stmt_idx` in block 0.
+    constructs: FxHashMap<usize, EligiblePair>,
+    /// Single-use compiler `Temp` move statements eliminated by scalar forwarding.
+    move_stmts: FxHashSet<usize>,
+    /// Carrier slots whose direct field reads are forwarded from snapshotted SSA values.
+    carriers: FxHashSet<SlotId>,
+}
+
+impl ScalarPairPlan {
+    /// Build a disjoint lowering plan for all eligible pairs in `function`.
+    pub(crate) fn for_function(
+        function: &MirFunction,
+        types: &TypeTable,
+        structs: &StructMeta,
+    ) -> Self {
+        let mut plan = Self::default();
+        for pair in find_eligible_pairs(function, types, structs) {
+            if plan.carriers.contains(&pair.carrier)
+                || plan.constructs.contains_key(&pair.construct_stmt_idx)
+                || plan.move_stmts.contains(&pair.construct_stmt_idx)
+                || pair
+                    .move_stmts
+                    .iter()
+                    .any(|idx| plan.constructs.contains_key(idx) || plan.move_stmts.contains(idx))
+            {
+                continue;
+            }
+            plan.carriers.insert(pair.carrier);
+            plan.move_stmts.extend(pair.move_stmts.iter().copied());
+            plan.constructs.insert(pair.construct_stmt_idx, pair);
+        }
+        plan
+    }
+
+    /// Return the eligible pair whose `Construct` sits at `stmt_idx` in block 0.
+    pub(crate) fn construct_at(&self, stmt_idx: usize) -> Option<&EligiblePair> {
+        self.constructs.get(&stmt_idx)
+    }
+
+    /// Whether `stmt_idx` in block 0 is a single-use temp move eliminated by this plan.
+    pub(crate) fn is_move_stmt(&self, stmt_idx: usize) -> bool {
+        self.move_stmts.contains(&stmt_idx)
+    }
 }
 
 /// Return all eligible local two-integer record constructions in `function`.

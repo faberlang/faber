@@ -1441,6 +1441,10 @@ struct FunctionLower<'f, 'a> {
     protocol: ProtocolState,
     /// Dedicated stack slots holding fixed-width wide integer / wide bits values by slot.
     wide_stack_slots: FxHashMap<Slot, (StackSlot, u16)>,
+    /// Forwarded scalar field values for proven nonescaping local two-integer records.
+    /// Populated in `StructMeta::order` at `construct_stmt_idx` to preserve evaluation order
+    /// and snapshot semantics; read directly by `read_projected`.
+    scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1533,6 +1537,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             call_refs: CallRefCache::default(),
             protocol: ProtocolState::default(),
             wide_stack_slots: FxHashMap::default(),
+            scalar_pairs: FxHashMap::default(),
         };
         lower.run(function, entry)?;
         lower.builder.seal_all_blocks();
@@ -1584,6 +1589,11 @@ impl FunctionLower<'_, '_> {
 
         let reachable = self.reachable_blocks(function);
         let temp_uses = fast_store::TempUses::collect(function);
+        let scalar_pair_plan = pair_scalar::ScalarPairPlan::for_function(
+            function,
+            self.state.input.types,
+            self.state.input.structs,
+        );
         for (position, block) in function.blocks.iter().enumerate() {
             let created = self.block(block.id)?;
             // With a root frame the entry block only declares and binds, then jumps to the
@@ -1598,6 +1608,20 @@ impl FunctionLower<'_, '_> {
             }
             let mut index = 0;
             while index < block.statements.len() {
+                if position == 0 {
+                    if let Some(pair) = scalar_pair_plan.construct_at(index) {
+                        self.lower_scalar_pair_construct(pair)?;
+                        index += 1;
+                        continue;
+                    }
+                    if scalar_pair_plan.is_move_stmt(index) {
+                        if self.device.shape_error.is_pending() {
+                            self.trap_pending_shape_error()?;
+                        }
+                        index += 1;
+                        continue;
+                    }
+                }
                 if !self.device.shape_error.is_pending()
                     && let Some(next_index) =
                         self.try_lower_trapping_exact_store(&block.statements, index, &temp_uses)?
@@ -1644,6 +1668,38 @@ impl FunctionLower<'_, '_> {
             self.terminator(&block.terminator)?;
         }
         self.finish_tensor_roots()
+    }
+
+    /// Evaluate both fields of a proven local integer pair in schema order and snapshot them
+    /// as SSA values, eliminating runtime record allocation and initialization.
+    fn lower_scalar_pair_construct(&mut self, pair: &pair_scalar::EligiblePair) -> Lowered<()> {
+        if self.device.shape_error.is_pending() {
+            self.trap_pending_shape_error()?;
+        }
+        let carrier = match pair.carrier {
+            pair_scalar::SlotId::Local(id) => Slot::Local(id),
+            pair_scalar::SlotId::Temp(id) => Slot::Temp(id),
+        };
+        // WHY: Evaluate both field operands strictly in `StructMeta::order` at
+        // `construct_stmt_idx` (never lazily at read sites) so fallible initializers
+        // trap in the exact same order and subsequent mutations of source locals do
+        // not affect the snapshotted field values.
+        for field in &pair.fields {
+            let (value, rep) = self.element_operand(&field.operand, field.ty)?;
+            self.scalar_pairs
+                .insert((carrier, field.name), (value, rep));
+        }
+        Ok(())
+    }
+
+    /// Forward a direct field read on a scalar-replaced local integer pair.
+    pub(super) fn scalar_pair_field_read(&self, place: &MirPlace) -> Option<(Value, Rep)> {
+        let [MirProjection::Field(field)] = place.projections.as_slice() else {
+            return None;
+        };
+        self.scalar_pairs
+            .get(&(Self::base_slot(place), *field))
+            .copied()
     }
 
     /// Record before fitting storage; copy register aggregates, unbox proven union reads.
@@ -2575,3 +2631,7 @@ mod bits_switch_test;
 #[cfg(test)]
 #[path = "lower/text_bytes_view_test.rs"]
 mod text_bytes_view_test;
+
+#[cfg(test)]
+#[path = "lower/pair_scalar_lowering_test.rs"]
+mod pair_scalar_lowering_test;

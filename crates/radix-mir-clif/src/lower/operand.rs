@@ -200,6 +200,9 @@ impl FunctionLower<'_, '_> {
         if let Some(read) = self.stepped_cursor_read(place) {
             return Ok(read);
         }
+        if let Some(read) = self.scalar_pair_field_read(place) {
+            return Ok(read);
+        }
         let slot = Self::base_slot(place);
         let (variable, rep) = self.slot(slot)?;
         let mut ty = self.place_type(&MirPlace {
