@@ -103,6 +103,8 @@ pub(super) struct TransportCounts {
     pub(super) manifest_writes: u64,
     /// Total UTF-8 bytes written into transport `.fab` documents and `package.json`.
     pub(super) transport_bytes_written: u64,
+    /// Peak UTF-8 bytes of completed package module tier documents retained simultaneously before transport write.
+    pub(super) peak_pending_document_bytes: u64,
     /// Final persisted files written or published outside the temporary transport directory.
     pub(super) persisted_writes: u64,
     /// Child `faber emit --target ...` preparation subprocesses launched.
@@ -306,6 +308,18 @@ pub(super) fn record_document_write(bytes: usize) {
     update(|report| {
         report.transport.document_writes += 1;
         report.transport.transport_bytes_written += bytes as u64;
+    });
+}
+
+#[cfg_attr(
+    not(any(test, feature = "hir-fhir", feature = "run")),
+    allow(dead_code)
+)]
+pub(super) fn record_peak_pending_document_bytes(bytes: u64) {
+    update(|report| {
+        if bytes > report.transport.peak_pending_document_bytes {
+            report.transport.peak_pending_document_bytes = bytes;
+        }
     });
 }
 
