@@ -154,6 +154,7 @@ fn collect_struct(
     mut list<int> ftypes ← []
     mut list<int> fopt_codes ← []
     mut list<int> fty_ids ← []
+    mut string feq_kinds ← ""
 
     for range 1 ‥ fks.length() let i {
         let list<int> fk ← hir.kids_or_empty(htree, fks[i])
@@ -169,11 +170,12 @@ fn collect_struct(
         ftypes.append(et.wasm_val_type_of_kind(fkind))
         fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
         fty_ids.append(fty_id)
+        feq_kinds ← feq_kinds + es.struct_field_eq_char(fkind)
     }
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes)
+    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds)
 
     for range 0 ‥ fty_ids.length() let fi {
         let int fty_id ← fty_ids[fi]
@@ -229,6 +231,7 @@ fn collect_interface_struct(
     mut list<int> ftypes ← []
     mut list<int> fopt_codes ← []
     mut list<int> fty_ids ← []
+    mut string feq_kinds ← ""
 
     for range 1 ‥ fks.length() let i {
         let list<int> fk ← hir.kids_or_empty(htree, fks[i])
@@ -244,11 +247,12 @@ fn collect_interface_struct(
         ftypes.append(et.wasm_val_type_of_kind(fkind))
         fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
         fty_ids.append(fty_id)
+        feq_kinds ← feq_kinds + es.struct_field_eq_char(fkind)
     }
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes)
+    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds)
 
     for range 0 ‥ fty_ids.length() let fi {
         let int fty_id ← fty_ids[fi]
@@ -309,6 +313,7 @@ fn collect_enum_variant(
     mut list<int> ftypes ← []
     mut list<int> fopt_codes ← []
     mut list<int> fty_ids ← []
+    mut string feq_kinds ← ""
 
     for range 1 ‥ fks.length() let i {
         let list<int> fk ← hir.kids_or_empty(htree, fks[i])
@@ -324,11 +329,12 @@ fn collect_enum_variant(
         ftypes.append(et.wasm_val_type_of_kind(fkind))
         fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
         fty_ids.append(fty_id)
+        feq_kinds ← feq_kinds + es.struct_field_eq_char(fkind)
     }
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int ? ← mod.register_struct(uid, vdef, vname, fnames, ftypes, fopt_codes)
+    let int ? ← mod.register_struct(uid, vdef, vname, fnames, ftypes, fopt_codes, feq_kinds)
 
     for from fty_ids let fty_id {
         ensure_type_structs(

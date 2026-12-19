@@ -222,6 +222,16 @@ class WasmModule {
     mut int imp_map_keys
     mut int imp_map_values
     mut int imp_aggregate_eq
+    mut int imp_format_spec_i64
+    mut int imp_format_spec_f64
+    mut int imp_format_spec_text
+    mut int imp_format_spec_inf
+    mut int imp_format_spec_wide
+    mut int imp_fuzzy_eq_i64
+    mut int imp_exact_eq_num
+    mut int imp_inf_fuzzy_eq
+    mut int imp_f64_ldexp
+    mut int imp_i64_pow
     mut int imp_genus_id
     mut int imp_field_get_i64
     mut int imp_field_get_f64
@@ -426,6 +436,7 @@ class WasmModule {
         self.imp_aggregate_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_aggregate_eq", [i32, i32], [i32])
         self.register_regex_imports()
         self.register_display_imports()
+        self.register_operator_imports()
     }
 
     # Register before assigning function indices, only for programs that
@@ -502,6 +513,24 @@ class WasmModule {
         self.imp_array_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_text", [i32, i32], [i32])
     }
 
+    fn register_operator_imports() → void {
+        if self.imp_format_spec_i64 ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+        self.imp_format_spec_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_i64", [i64, i32, i32], [i32])
+        self.imp_format_spec_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_f64", [f64, i32], [i32])
+        self.imp_format_spec_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_text", [i32, i32], [i32])
+        self.imp_format_spec_inf ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_inf", [i32, i32], [i32])
+        self.imp_format_spec_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_spec_wide", [i64, i32], [i32])
+        self.imp_fuzzy_eq_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_fuzzy_eq_i64", [i64, i64, i32, i32], [i32])
+        self.imp_exact_eq_num ← self.add_import("faber_rt_v1", "__faber_rt_v1_exact_eq_num", [i64, i64, i32], [i32])
+        self.imp_inf_fuzzy_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_fuzzy_eq", [i32, i32], [i32])
+        self.imp_f64_ldexp ← self.add_import("faber_rt_v1", "__faber_rt_v1_f64_ldexp", [f64, i64], [f64])
+        self.imp_i64_pow ← self.add_import("faber_rt_v1", "__faber_rt_v1_i64_pow", [i64, i64, i32], [i64])
+    }
+
     fn reserve_table_slot() → int {
         let int idx ← self.table_funcs.length()
         self.table_funcs.append(0)
@@ -512,7 +541,7 @@ class WasmModule {
         self.table_funcs[slot] ← fidx
     }
 
-    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes) → int {
+    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes, string field_eq_kinds) → int {
         let int sidx ← self.structs.length()
         let int genus_id ← sidx + 1
         mut list<int> params ← [binary.VAL_I32]
@@ -521,7 +550,7 @@ class WasmModule {
             params.append(ft)
         }
 
-        let string ctor_name ← «struct_§_§»(field_types.length(), genus_id)
+        let string ctor_name ← when field_eq_kinds.length() ≻ 0 then «struct_§_§_§»(field_types.length(), genus_id, field_eq_kinds) else «struct_§_§»(field_types.length(), genus_id)
         let int ctor_idx ← self.add_import("faber_aggregate", ctor_name, params, [binary.VAL_I32])
         self.structs.append(StructMeta {
             unit_id ← unit_id,
@@ -889,6 +918,16 @@ fn new_module() → WasmModule {
         imp_map_keys ← -1,
         imp_map_values ← -1,
         imp_aggregate_eq ← -1,
+        imp_format_spec_i64 ← -1,
+        imp_format_spec_f64 ← -1,
+        imp_format_spec_text ← -1,
+        imp_format_spec_inf ← -1,
+        imp_format_spec_wide ← -1,
+        imp_fuzzy_eq_i64 ← -1,
+        imp_exact_eq_num ← -1,
+        imp_inf_fuzzy_eq ← -1,
+        imp_f64_ldexp ← -1,
+        imp_i64_pow ← -1,
         imp_genus_id ← -1,
         imp_field_get_i64 ← -1,
         imp_field_get_f64 ← -1,

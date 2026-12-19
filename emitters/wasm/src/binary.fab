@@ -163,6 +163,26 @@ const int OP_I64_SHR_S = 0x87
 const int OP_I64_SHR_U = 0x88
 @ public
 const int OP_I64_LT_U = 0x54
+@ public
+const int OP_I64_GT_U = 0x56
+@ public
+const int OP_I64_LE_U = 0x58
+@ public
+const int OP_I64_GE_U = 0x5A
+@ public
+const int OP_I64_CLZ = 0x79
+@ public
+const int OP_I64_CTZ = 0x7A
+@ public
+const int OP_I64_POPCNT = 0x7B
+@ public
+const int OP_I64_DIV_U = 0x80
+@ public
+const int OP_I64_REM_U = 0x82
+@ public
+const int OP_I64_ROTL = 0x89
+@ public
+const int OP_I64_ROTR = 0x8A
 
 @ public
 const int OP_F64_ABS = 0x99
@@ -190,6 +210,8 @@ const int OP_F64_DIV = 0xA3
 const int OP_F64_MIN = 0xA4
 @ public
 const int OP_F64_MAX = 0xA5
+@ public
+const int OP_F64_COPYSIGN = 0xA6
 
 # Conversions
 @ public
@@ -204,6 +226,8 @@ const int OP_I64_REINTERPRET_F64 = 0xBD
 const int OP_F64_REINTERPRET_I64 = 0xBF
 @ public
 const int OP_F64_CONVERT_I64_S = 0xB9
+@ public
+const int OP_F64_CONVERT_I64_U = 0xBA
 
 @ public
 fn append_bytes(mut list<int> dst, list<int> src) → void {

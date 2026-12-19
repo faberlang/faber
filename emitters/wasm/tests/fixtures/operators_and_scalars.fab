@@ -1,0 +1,91 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Inner {
+    let int v
+    let string label
+}
+
+class Outer {
+    let Inner inner
+    let float f
+}
+
+union Shape {
+    Circle { float r },
+    Square { int s }
+}
+
+main {
+    # Structural equality on nested structs (including string fields & -0.0 == 0.0)
+    let Outer o1 ← Outer { inner ← Inner { v ← 1, label ← "hi" }, f ← -0.0 }
+    let Outer o2 ← Outer { inner ← Inner { v ← 1, label ← "hi" }, f ← 0.0 }
+    let Outer o3 ← Outer { inner ← Inner { v ← 2, label ← "hi" }, f ← 0.0 }
+    console.write_line("struct_eq=§ struct_ne=§ struct_neq=§"(o1 ≡ o2, o1 ≢ o3, o1 ≢ o2))
+
+    # Structural equality on lists and maps
+    let list<int> l1 ← [1, 2, 3]
+    let list<int> l2 ← [1, 2, 3]
+    let list<int> l3 ← [1, 2, 4]
+    console.write_line("list_eq=§ list_ne=§ list_neq=§"(l1 ≡ l2, l1 ≢ l3, l1 ≢ l2))
+
+    let map<string, int> m1 ← { "a": 1, "b": 2 }
+    let map<string, int> m2 ← { "b": 2, "a": 1 }
+    let map<string, int> m3 ← { "a": 1, "b": 3 }
+    console.write_line("map_eq=§ map_ne=§"(m1 ≡ m2, m1 ≢ m3))
+
+    # Approximate equality (≈ / ≉) on integers, floats, and mixed numerics
+    console.write_line("approx_i=§ § §"(1_000_000_000 ≈ 1_000_000_001, 100 ≈ 101, 100 ≉ 101))
+    console.write_line("approx_f=§ § §"(1.0 ≈ 1.0 + 1e-10, 0.0 ≈ 1e-13, 1.0 ≉ 2.0))
+    console.write_line("approx_z=§"(0.0 ≈ 0.0))
+
+    # Exact cross-carrier equality (≅ / ≇)
+    console.write_line("exact_nf=§ § §"(1 ≅ 1.0, 9007199254740993 ≅ 9007199254740992.0, 1 ≇ 2.0))
+
+    # True division (÷) on int, u64, float, and mixed operands
+    let u64 ua ← 7
+    let u64 ub ← 2
+    console.write_line("tdiv=§ § § § §"(7 ÷ 2, 7.0 ÷ 2.0, ua ÷ ub, 7 ÷ 2.0, 7.0 ÷ 2))
+
+    # Float classification and math methods
+    let float x ← 1.5
+    let float pz ← 0.0
+    let float nz ← -0.0
+    let float pinf ← 1.0 / 0.0
+    let float nanv ← 0.0 / 0.0
+    console.write_line("cls_x=§ § §"(x.finite(), x.infinite(), x.nan()))
+    console.write_line("cls_i=§ § §"(pinf.finite(), pinf.infinite(), pinf.nan()))
+    console.write_line("cls_n=§ § §"(nanv.finite(), nanv.infinite(), nanv.nan()))
+    console.write_line("sign_f=§ § § §"(x.sign(), pz.sign(), nz.sign(), nanv.sign()))
+    console.write_line("act=§ § §"(x.sigmoid(), x.gelu(), x.silu()))
+    console.write_line("ldexp=§ rsqrt=§ cbrt=§"(x.ldexp(2), 4.0.rsqrt(), 27.0.cbrt()))
+
+    # Integer, inf, and modular word scalar methods
+    let int n ← -7
+    let int z ← 0
+    console.write_line("int_m=§ § § § § §"(n.abs(), n.sign(), z.sign(), n ⊓ 3, n ⊔ 3, 2.power(10)))
+    let u32 w ← 8
+    console.write_line("word_m=§ § § § § §"(w.clz(), w.ctz(), w.ones(), w.bswap(), w.rotl(1), w.rotr(1)))
+    let inf big ← -(42 ↦ inf)
+    console.write_line("inf_m=§ §"(big.abs(), big.sign()))
+
+    # Format specifications (¶) on int, float, and string
+    let float pi ← 3.14159
+    let float h2 ← 2.5
+    let float h3 ← 3.5
+    console.write_line("fmt_i=§ § § § § §"(42 ¶ "x", 255 ¶ "X", 10 ¶ "b", 64 ¶ "o", -42 ¶ "+06d", 7 ¶ "04"))
+    console.write_line("fmt_f=§ § § § § §"(pi ¶ ".2", h2 ¶ ".0", h3 ¶ ".0", 1234.5 ¶ ".2e", pz ¶ ".1", nz ¶ ".1"))
+    console.write_line("fmt_s=§ § §"("hi" ¶ ">5", "hi" ¶ "<5", "abcdef" ¶ ".3"))
+
+    # Type-check expressions (⊨ / ⊭) on options, enum variants, and inf
+    let int ∪ none opt_some ← 5
+    let int ∪ none opt_none ← null
+    console.write_line("tc_opt=§ § § §"(opt_some ⊨ int, opt_some ⊨ none, opt_some ⊭ none, opt_none ⊨ none))
+    let Shape sh ← variant Circle { r ← 2.0 }
+    console.write_line("tc_var=§ § §"(sh ⊨ Circle, sh ⊨ Square, sh ⊭ Square))
+    let inf small ← 42 ↦ inf
+    console.write_line("tc_inf=§ § § §"(small ⊨ int, small ⊨ inf, small ⊭ int, z ⊨ inf))
+}
