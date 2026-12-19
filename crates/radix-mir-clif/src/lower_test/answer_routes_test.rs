@@ -234,6 +234,15 @@ unsafe extern "C" fn list_len(_: *const c_void, list: *mut c_void) -> i64 {
 unsafe extern "C" fn record_new(_: *const c_void, _: *const u8, _: i32) -> *mut c_void {
     TestRecord::new_boxed().cast()
 }
+unsafe extern "C" fn record_new_wide(
+    _: *const c_void,
+    _: *const u8,
+    _: i32,
+    _: i64,
+    _: i64,
+) -> *mut c_void {
+    TestRecord::new_boxed().cast()
+}
 unsafe extern "C" fn record_set(
     _: *const c_void,
     record: *mut c_void,
@@ -669,6 +678,7 @@ fn run_jit(
         (abi::LIST_GET.name, list_get as *const u8),
         (abi::LIST_LEN.name, list_len as *const u8),
         (abi::RECORD_NEW.name, record_new as *const u8),
+        (abi::RECORD_NEW_WIDE.name, record_new_wide as *const u8),
         (abi::RECORD_SET.name, record_set as *const u8),
         (abi::RECORD_GET.name, record_get as *const u8),
         (abi::OPT_BITS.name, opt_bits as *const u8),

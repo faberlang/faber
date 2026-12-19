@@ -372,6 +372,16 @@ pub(crate) mod clif_jit {
         ptr.cast()
     }
 
+    unsafe extern "C" fn record_new_wide(
+        host: *mut JitHost,
+        name: *const u8,
+        variant: i32,
+        _field_capacity: i64,
+        _wide_words: i64,
+    ) -> *mut c_void {
+        unsafe { record_new(host, name, variant) }
+    }
+
     unsafe extern "C" fn record_set(
         _: *mut JitHost,
         record: *mut c_void,
@@ -952,6 +962,7 @@ pub(crate) mod clif_jit {
             (abi::UNION_IS_STRUCT.name, union_is_struct as *const u8),
             (abi::UNION_IS_VARIANT.name, union_is_variant as *const u8),
             (abi::RECORD_NEW.name, record_new as *const u8),
+            (abi::RECORD_NEW_WIDE.name, record_new_wide as *const u8),
             (abi::RECORD_SET.name, record_set as *const u8),
             (abi::RECORD_GET.name, record_get as *const u8),
             (abi::RECORD_IS_NAMED.name, record_is_named as *const u8),

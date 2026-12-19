@@ -36,6 +36,16 @@ unsafe extern "C" fn record(_: *mut std::ffi::c_void, _: *mut std::ffi::c_void, 
         radix_runtime_contract::clif_shapes::FaberClifRecordHeader { fields: &mut *field, len: 1, capacity: 1 };
     Box::into_raw(Box::new(Record { header, field })).cast()
 }
+unsafe extern "C" fn record_wide(
+    arena: *mut std::ffi::c_void,
+    name: *mut std::ffi::c_void,
+    variant: i32,
+    _field_capacity: i64,
+    _wide_words: i64,
+) -> *mut std::ffi::c_void {
+    // SAFETY: forwards to the single-field fixture constructor.
+    unsafe { record(arena, name, variant) }
+}
 unsafe extern "C" fn set(
     _: *mut std::ffi::c_void,
     record: *mut std::ffi::c_void,
@@ -204,6 +214,7 @@ fn probe_loop() → int {
             (radix_mir_clif::abi::LIST_PUSH.name, list_push as *const u8),
             (radix_mir_clif::abi::LIST_GET.name, list_get as *const u8),
             (radix_mir_clif::abi::RECORD_NEW.name, record as *const u8),
+            (radix_mir_clif::abi::RECORD_NEW_WIDE.name, record_wide as *const u8),
             (radix_mir_clif::abi::RECORD_SET.name, set as *const u8),
             (radix_mir_clif::abi::RECORD_GET.name, get as *const u8),
         ];

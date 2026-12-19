@@ -459,6 +459,17 @@ unsafe extern "C" fn record_new(host: *mut ClifJitHost, name: *const u8, variant
     ptr.cast()
 }
 
+unsafe extern "C" fn record_new_wide(
+    host: *mut ClifJitHost,
+    name: *const u8,
+    variant: i32,
+    _field_capacity: i64,
+    _wide_words: i64,
+) -> *mut c_void {
+    // SAFETY: forwards to `record_new` with the same live host and text handle.
+    unsafe { record_new(host, name, variant) }
+}
+
 unsafe extern "C" fn record_set(
     _: *mut ClifJitHost,
     record: *mut c_void,
@@ -1276,6 +1287,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::TEXT_FROM_UNION.name, text_from_union as *const u8),
         (abi::UNION_HAS_TAG.name, union_has_tag as *const u8),
         (abi::RECORD_NEW.name, record_new as *const u8),
+        (abi::RECORD_NEW_WIDE.name, record_new_wide as *const u8),
         (abi::RECORD_SET.name, record_set as *const u8),
         (abi::RECORD_GET.name, record_get as *const u8),
         (abi::RECORD_IS_NAMED.name, record_is_named as *const u8),

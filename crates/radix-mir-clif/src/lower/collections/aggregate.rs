@@ -471,18 +471,7 @@ impl FunctionLower<'_, '_> {
         }
         let name = self.text_literal(b"")?;
         let variant_flag = self.builder.ins().iconst(types::I32, 0);
-        let record = if wide_words > 0 {
-            let cap = self
-                .builder
-                .ins()
-                .iconst(types::I64, i64::try_from(fields.len()).unwrap_or(0));
-            let words = self.builder.ins().iconst(types::I64, wide_words);
-            self.call_runtime(&abi::RECORD_NEW_WIDE, &[name, variant_flag, cap, words])?
-                .ok_or_else(|| Decline::new("record new wide result"))?
-        } else {
-            self.call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
-                .ok_or_else(|| Decline::new("record new result"))?
-        };
+        let record = self.alloc_record(name, variant_flag, fields.len(), wide_words)?;
         for item in supplied {
             let field = self.state.input.interner.resolve(item.name).to_owned();
             let (position, (_, field_ty)) = fields
@@ -575,18 +564,7 @@ impl FunctionLower<'_, '_> {
         }
         let name = self.text_literal(name.as_bytes())?;
         let variant_flag = self.builder.ins().iconst(types::I32, i64::from(variant));
-        let record = if wide_words > 0 {
-            let cap = self
-                .builder
-                .ins()
-                .iconst(types::I64, i64::try_from(order.len()).unwrap_or(0));
-            let words = self.builder.ins().iconst(types::I64, wide_words);
-            self.call_runtime(&abi::RECORD_NEW_WIDE, &[name, variant_flag, cap, words])?
-                .ok_or_else(|| Decline::new("record new wide result"))?
-        } else {
-            self.call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
-                .ok_or_else(|| Decline::new("record new result"))?
-        };
+        let record = self.alloc_record(name, variant_flag, order.len(), wide_words)?;
         for (position, field) in order.iter().enumerate() {
             let field_ty = if variant {
                 self.variant_slot_for_type(ty, def, *field)?.1
@@ -599,6 +577,33 @@ impl FunctionLower<'_, '_> {
             self.set_record_field(record, position, &field_name, tag, value, rep, false)?;
         }
         Ok(record)
+    }
+
+    /// Allocate a runtime record, pre-reserving known field capacity (and any
+    /// wide-limb storage) via `RECORD_NEW_WIDE` to avoid growth reallocations.
+    ///
+    /// PERF: `RECORD_NEW_WIDE` accepts `wide_words == 0`, allocating zero
+    /// `wide_storage` while sizing `fields` and `display_order` once. Empty
+    /// records stay on `RECORD_NEW`.
+    fn alloc_record(
+        &mut self,
+        name: Value,
+        variant_flag: Value,
+        field_count: usize,
+        wide_words: i64,
+    ) -> Lowered<Value> {
+        if field_count > 0 || wide_words > 0 {
+            let cap = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(field_count).unwrap_or(0));
+            let words = self.builder.ins().iconst(types::I64, wide_words);
+            self.call_runtime(&abi::RECORD_NEW_WIDE, &[name, variant_flag, cap, words])?
+                .ok_or_else(|| Decline::new("record new wide result"))
+        } else {
+            self.call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
+                .ok_or_else(|| Decline::new("record new result"))
+        }
     }
 
     fn struct_field_value(
