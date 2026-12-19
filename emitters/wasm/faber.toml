@@ -1,6 +1,6 @@
 [package]
 name = "faber-emit-wasm"
-version = "0.1.1"
+version = "1.39.0"
 edition = "balbus"
 
 # Emitter role metadata (enabled alongside `faber library install`):
