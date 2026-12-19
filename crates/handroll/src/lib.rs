@@ -33,6 +33,8 @@ pub mod rational;
 pub use rational::Rational;
 /// Strict standard-alphabet Base64 decoding and MIME-wrapped encoding.
 pub mod base64;
+/// Bounded BFAB v1 binary container and S-expression token-stream codec.
+pub mod bfab;
 /// Non-cryptographic hashing and standard collection aliases; see [`fx`] for portability limits.
 pub mod fx;
 /// JSON parsed into a value model that compares by meaning (exact decimals, unordered keys).

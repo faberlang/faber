@@ -439,7 +439,7 @@ fn push_escaped(out: &mut String, text: &str, quote: char) {
 /// Whether `text` can be printed as a bare atom token: it must contain no delimiter or control
 /// character, must not shape like a number, float, or `#` atom, and must not start with `+++`
 /// (the `.fab` frontmatter delimiter). Everything else prints bar-quoted.
-fn bare_symbol(text: &str) -> bool {
+pub(crate) fn bare_symbol(text: &str) -> bool {
     if text.is_empty() || text.starts_with("+++") {
         return false;
     }
