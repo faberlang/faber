@@ -17,6 +17,7 @@ mod digest;
 mod exact_hit;
 mod generation_store;
 mod identity;
+mod import_contract;
 mod input_fingerprint;
 mod manifest;
 mod policy_fingerprint;
@@ -65,6 +66,15 @@ pub use exact_hit::{
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,
     TierPolicy, TierProfile, normalize_source_path, validate_normalized_source_path,
+};
+pub use import_contract::{
+    ContractAccessSeam, ContractEdgeOrigin, ContractTargetIdentity, ContractVisibilityTier,
+    FileInterfaceSlot, IMPORT_CONTRACT_SCHEMA_VERSION, ImplicitConsoleContract, ImportBindingForm,
+    ImportContractCaptureContext, ImportContractEligibility, ImportContractError,
+    ImportContractMismatchReason, ImportContractVerification, ImportReexportVisibility,
+    ResolvedImportContract, ResolvedNamespaceBinding, SelectiveBindingRecord,
+    SelectiveImportRecord, ShadowProbeSlot, TemplateMountBinding, TestSelfImportContract,
+    UnsupportedSeamReason,
 };
 pub use input_fingerprint::{
     FileStateDigest, ImportBindingKind, ImportTargetIdentity, InputCaptureContext,
