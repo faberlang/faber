@@ -92,6 +92,9 @@ def test_fixtures_parity():
             "words",
             "string_parse_float",
             "narrowed_option",
+            "mut_ref_collections",
+            "list_handle_slice",
+            "wide_when_join",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`

@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn wide_from_when(bool take_wide) → i128 {
+    return when take_wide then 2026 - 1 else 2026
+}
+
+fn wide_from_int(int n) → i128 {
+    return n
+}
+
+main {
+    let i128 mixed ← when false then 2026 - 1 else 2026
+    assert mixed ≡ 2026
+    console.write_line("§"(mixed))
+
+    let i128 taken ← when true then 2026 - 1 else 2026
+    console.write_line("§"(taken))
+
+    let i128 other ← when false then 2026 else 2026 - 1
+    console.write_line("§"(other))
+
+    console.write_line("§"(wide_from_when(false)))
+    console.write_line("§"(wide_from_when(true)))
+    console.write_line("§"(wide_from_int(2026)))
+
+    let i128 stored ← 2026
+    console.write_line("§"(stored))
+
+    mut i128 assigned ← 1
+    assigned ← 2026
+    console.write_line("§"(assigned))
+}
