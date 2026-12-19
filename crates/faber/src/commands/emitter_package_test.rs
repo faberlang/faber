@@ -569,3 +569,617 @@ fn entryless_library_requires_opt_in_and_uses_library_artifact_extension() {
         b"artifact"
     );
 }
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DiamondFixtureParams {
+    pub(super) fan_out: usize,
+    pub(super) cross_links: usize,
+    pub(super) body_lines: usize,
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+struct DiamondFixture {
+    _root: tempfile::TempDir,
+    vendor_home: PathBuf,
+    consumer_dir: PathBuf,
+    source_lines: usize,
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[derive(Debug, Clone)]
+struct DiamondTransportStats {
+    fan_out: usize,
+    cross_links: usize,
+    body_lines: usize,
+    source_lines: usize,
+    local_module_count: usize,
+    local_edge_count: usize,
+    document_count: usize,
+    total_document_bytes: usize,
+    package_json_bytes: usize,
+    largest_document_name: String,
+    largest_document_bytes: usize,
+    direct_embedded_providers: usize,
+    total_embedded_providers: usize,
+    failed_embedded_providers: usize,
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn diamond_body_helper(stem: &str, seed: usize, body_lines: usize) -> (String, usize) {
+    if body_lines == 0 {
+        return (String::new(), 0);
+    }
+    let mut text = format!("\nfn {stem}_work(int x) → int {{\n    mut int acc ← x\n");
+    for step in 0..body_lines {
+        let delta = ((seed + step) % 7) + 1;
+        text.push_str(&format!("    acc ← acc + ({delta} - {delta})\n"));
+    }
+    text.push_str("    return acc\n}\n");
+    (text, body_lines)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_leaf_base(x: i64) -> i64 {
+    x + 11
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_core_util() -> i64 {
+    201 + expected_leaf_base(0)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_extlib_tag() -> i64 {
+    7001
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_alt_util() -> i64 {
+    307 + expected_leaf_base(0) + expected_extlib_tag()
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_helper_val(branch: usize) -> i64 {
+    500 + (branch as i64 * 13) + expected_leaf_base(0)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_branch_tag(branch: usize) -> i64 {
+    1000 + (branch as i64 * 17)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_branch_eval(branch: usize, cross_links: usize) -> i64 {
+    let mut total = expected_branch_tag(branch)
+        + expected_leaf_base(branch as i64)
+        + 13
+        + expected_core_util()
+        + expected_alt_util()
+        + expected_helper_val(branch)
+        + expected_extlib_tag();
+    for prev in branch.saturating_sub(cross_links)..branch {
+        total += expected_branch_tag(prev);
+    }
+    total
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn expected_diamond_checksum(params: DiamondFixtureParams) -> i64 {
+    let mut total = expected_leaf_base(1)
+        + expected_leaf_base(2)
+        + expected_core_util()
+        + expected_alt_util()
+        + expected_extlib_tag();
+    for branch in 0..params.fan_out {
+        total += expected_branch_eval(branch, params.cross_links);
+    }
+    total
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixture {
+    assert!(params.fan_out >= 2, "diamond fixture requires fan_out >= 2");
+    let root = tempfile::tempdir().unwrap();
+    let vendor_home = root.path().join("vendor");
+    let extlib_dir = vendor_home.join("extlib");
+    let consumer_dir = root.path().join("consumer");
+    std::fs::create_dir_all(extlib_dir.join("src")).unwrap();
+    std::fs::create_dir_all(consumer_dir.join("src/core")).unwrap();
+    std::fs::create_dir_all(consumer_dir.join("src/alt")).unwrap();
+    let mut source_lines = 0usize;
+    let write_counted = |path: PathBuf, content: String, lines: &mut usize| {
+        *lines += content.lines().count();
+        std::fs::write(path, content).unwrap();
+    };
+
+    write_counted(
+        extlib_dir.join("faber.toml"),
+        "[package]\nname = \"extlib\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"extlib\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n".to_owned(),
+        &mut source_lines,
+    );
+    write_counted(
+        extlib_dir.join("src/badge.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → int {\n    return 7001\n}\n".to_owned(),
+        &mut source_lines,
+    );
+
+    write_counted(
+        consumer_dir.join("faber.toml"),
+        "[package]\nname = \"shared-import-diamond\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[paths.templates]\ncore = \"src/core\"\nalt = \"src/alt\"\nmid = \"src/mid\"\n\n[locale]\nlocale = \"en\"\n".to_owned(),
+        &mut source_lines,
+    );
+
+    let (leaf_extra, has_leaf_extra) = diamond_body_helper("leaf", 1, params.body_lines);
+    let leaf_call = if has_leaf_extra > 0 {
+        "leaf_work(x)"
+    } else {
+        "x"
+    };
+    write_counted(
+        consumer_dir.join("src/core/leaf.fab"),
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule leaf\n{leaf_extra}\n@ public\nfn leaf_base(int x) → int {{\n    return {leaf_call} + 11\n}}\n\n@ public\nfn leaf_sel() → int {{\n    return 13\n}}\n"
+        ),
+        &mut source_lines,
+    );
+
+    let (core_util_extra, has_core_util_extra) =
+        diamond_body_helper("core_util", 2, params.body_lines);
+    let core_util_call = if has_core_util_extra > 0 {
+        "core_util_work(0) + "
+    } else {
+        ""
+    };
+    write_counted(
+        consumer_dir.join("src/core/util.fab"),
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"./leaf\" let core_leaf\n{core_util_extra}\n@ public\nfn code() → int {{\n    return {core_util_call}201 + core_leaf.leaf_base(0)\n}}\n"
+        ),
+        &mut source_lines,
+    );
+
+    let (alt_util_extra, has_alt_util_extra) =
+        diamond_body_helper("alt_util", 3, params.body_lines);
+    let alt_util_call = if has_alt_util_extra > 0 {
+        "alt_util_work(0) + "
+    } else {
+        ""
+    };
+    write_counted(
+        consumer_dir.join("src/alt/util.fab"),
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"§core/leaf\" let alt_leaf\nimport from \"extlib:badge\" let ext_badge\n{alt_util_extra}\n@ public\nfn code() → int {{\n    return {alt_util_call}307 + alt_leaf.leaf_base(0) + ext_badge.tag()\n}}\n"
+        ),
+        &mut source_lines,
+    );
+
+    let mut main_imports = vec![
+        "import from \"norma:console\"".to_owned(),
+        "import from \"§core/leaf\" let tpl_leaf".to_owned(),
+        "import from \"./core/leaf\" let rel_leaf".to_owned(),
+        "import from \"./core/util\" let core_util".to_owned(),
+        "import from \"./alt/util\" let alt_util".to_owned(),
+        "import from \"extlib:badge\" let ext_badge".to_owned(),
+    ];
+    let mut main_terms = vec![
+        "tpl_leaf.leaf_base(1)".to_owned(),
+        "rel_leaf.leaf_base(2)".to_owned(),
+        "core_util.code()".to_owned(),
+        "alt_util.code()".to_owned(),
+        "ext_badge.tag()".to_owned(),
+    ];
+
+    for branch in 0..params.fan_out {
+        let branch_dir = consumer_dir.join(format!("src/mid/branch_{branch}"));
+        std::fs::create_dir_all(&branch_dir).unwrap();
+        let helper_val = 500 + (branch * 13);
+        let (helper_extra, has_helper_extra) =
+            diamond_body_helper("helper", 10 + branch, params.body_lines);
+        let helper_call = if has_helper_extra > 0 {
+            "helper_work(0) + "
+        } else {
+            ""
+        };
+        write_counted(
+            branch_dir.join("helper.fab"),
+            format!(
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\nimport from \"§core/leaf\" let helper_leaf\n{helper_extra}\n@ public\nfn helper_val() → int {{\n    return {helper_call}{helper_val} + helper_leaf.leaf_base(0)\n}}\n"
+            ),
+            &mut source_lines,
+        );
+
+        let mut node_imports = vec![
+            "import from \"§core/leaf\" let core_leaf".to_owned(),
+            "import from \"§core/leaf\" let { leaf_sel }".to_owned(),
+            "import from \"§core/util\" let core_util".to_owned(),
+            "import from \"§alt/util\" let alt_util".to_owned(),
+            "import from \"./helper\" let local_helper".to_owned(),
+            "import from \"extlib:badge\" let ext_badge".to_owned(),
+        ];
+        let tag = 1000 + (branch * 17);
+        let (node_extra, has_node_extra) =
+            diamond_body_helper("node", 100 + branch, params.body_lines);
+        let node_call = if has_node_extra > 0 {
+            "node_work(0) + "
+        } else {
+            ""
+        };
+        let mut node_terms = vec![
+            format!("{node_call}branch_tag()"),
+            format!("core_leaf.leaf_base({branch})"),
+            "leaf_sel()".to_owned(),
+            "core_util.code()".to_owned(),
+            "alt_util.code()".to_owned(),
+            "local_helper.helper_val()".to_owned(),
+            "ext_badge.tag()".to_owned(),
+        ];
+        for prev in branch.saturating_sub(params.cross_links)..branch {
+            node_imports.push(format!(
+                "import from \"§mid/branch_{prev}/node\" let prev_{prev}"
+            ));
+            node_terms.push(format!("prev_{prev}.branch_tag()"));
+        }
+        write_counted(
+            branch_dir.join("node.fab"),
+            format!(
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule node\n\n{}\n{node_extra}\n@ public\nfn branch_tag() → int {{\n    return {tag}\n}}\n\n@ public\nfn eval() → int {{\n    return {}\n}}\n",
+                node_imports.join("\n"),
+                node_terms.join(" + ")
+            ),
+            &mut source_lines,
+        );
+        main_imports.push(format!(
+            "import from \"./mid/branch_{branch}/node\" let branch_{branch}"
+        ));
+        main_terms.push(format!("branch_{branch}.eval()"));
+    }
+
+    write_counted(
+        consumer_dir.join("src/main.fab"),
+        format!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n{}\n\nmain {{\n    let int total ← {}\n    console.out ⇇ \"§\\n\"(total)\n}}\n",
+            main_imports.join("\n"),
+            main_terms.join(" + ")
+        ),
+        &mut source_lines,
+    );
+
+    DiamondFixture {
+        _root: root,
+        vendor_home,
+        consumer_dir,
+        source_lines,
+    }
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn count_embedded_providers(
+    entries: &std::collections::BTreeMap<
+        String,
+        radix_hir_fhir::artifact::ProviderCarriageEntryWire,
+    >,
+) -> (usize, usize) {
+    let mut total = 0usize;
+    let mut failed = 0usize;
+    for entry in entries.values() {
+        total += 1;
+        match entry {
+            radix_hir_fhir::artifact::ProviderCarriageEntryWire::Unit(unit) => {
+                let (nested_total, nested_failed) = count_embedded_providers(&unit.nested);
+                total += nested_total;
+                failed += nested_failed;
+            }
+            radix_hir_fhir::artifact::ProviderCarriageEntryWire::Failed { .. } => {
+                failed += 1;
+            }
+        }
+    }
+    (total, failed)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn capture_hir_package_transport(
+    fixture: &DiamondFixture,
+    params: DiamondFixtureParams,
+) -> (
+    tempfile::TempDir,
+    PathBuf,
+    radix_hir_fhir::emitter_package::EmitterPackage,
+    DiamondTransportStats,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = caps_json(
+        "hirpackage",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "supports_package":true"#,
+    );
+    std::fs::write(dir.path().join("caps.json"), caps).unwrap();
+    let capture = dir.path().join("capture");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat \"$MOCK_CAPS\"; else cp -R \"$2\" '{}' ; echo artifact; fi\n",
+        capture.display()
+    );
+    write_executable(dir.path(), "faber-emit-hirpackage", &script);
+    let output = dir.path().join("artifact");
+    with_mock_env(dir.path(), &dir.path().join("unused"), None, |_| {
+        emit_with_mode(
+            "hirpackage",
+            fixture.consumer_dir.to_str().unwrap(),
+            None,
+            Some(&output),
+            None,
+            true,
+            Some(&fixture.vendor_home),
+            Tier::preparation_available,
+            &canned_prepare,
+        )
+        .unwrap();
+    });
+    let package_json_bytes_vec = std::fs::read(capture.join("package.json")).unwrap();
+    let package_json_bytes = package_json_bytes_vec.len();
+    let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
+        serde_json::from_slice(&package_json_bytes_vec).unwrap();
+    envelope.validate().unwrap();
+    let loaded = radix_hir_fhir::emitter_package::load_units(&envelope, |name| {
+        std::fs::read_to_string(capture.join(name)).map_err(|error| error.to_string())
+    })
+    .unwrap();
+    assert_eq!(loaded.len(), envelope.modules.len());
+
+    let mut total_document_bytes = 0usize;
+    let mut largest_document_name = String::new();
+    let mut largest_document_bytes = 0usize;
+    let mut direct_embedded_providers = 0usize;
+    let mut total_embedded_providers = 0usize;
+    let mut failed_embedded_providers = 0usize;
+    let mut local_edge_count = 0usize;
+
+    for module in &envelope.modules {
+        local_edge_count += module.imports.len();
+        let text = std::fs::read_to_string(capture.join(&module.document)).unwrap();
+        let bytes = text.len();
+        total_document_bytes += bytes;
+        if bytes > largest_document_bytes {
+            largest_document_bytes = bytes;
+            largest_document_name = format!("{} ({})", module.document, module.source);
+        }
+        let split = radix::module::driver::split_frontmatter(&text).unwrap();
+        assert!(split.mir_section().is_none());
+        assert!(split.kir_section().is_none());
+        let artifact = radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+        direct_embedded_providers += artifact.provider_units.len();
+        let (nested_total, nested_failed) = count_embedded_providers(&artifact.provider_units);
+        total_embedded_providers += nested_total;
+        failed_embedded_providers += nested_failed;
+    }
+
+    let stats = DiamondTransportStats {
+        fan_out: params.fan_out,
+        cross_links: params.cross_links,
+        body_lines: params.body_lines,
+        source_lines: fixture.source_lines,
+        local_module_count: envelope.modules.len(),
+        local_edge_count,
+        document_count: envelope.modules.len(),
+        total_document_bytes,
+        package_json_bytes,
+        largest_document_name,
+        largest_document_bytes,
+        direct_embedded_providers,
+        total_embedded_providers,
+        failed_embedded_providers,
+    };
+    (dir, capture, envelope, stats)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn assert_diamond_edge_targets(
+    capture: &Path,
+    envelope: &radix_hir_fhir::emitter_package::EmitterPackage,
+    params: DiamondFixtureParams,
+) {
+    assert_eq!(envelope.entry.as_deref(), Some("src/main.fab"));
+    let expected_modules = 4 + params.fan_out * 2;
+    assert_eq!(envelope.modules.len(), expected_modules);
+
+    let by_source: std::collections::BTreeMap<
+        &str,
+        &radix_hir_fhir::emitter_package::EmitterModule,
+    > = envelope
+        .modules
+        .iter()
+        .map(|module| (module.source.as_str(), module))
+        .collect();
+
+    assert!(
+        !by_source
+            .keys()
+            .any(|source| source.contains("extlib") || source.ends_with("badge.fab")),
+        "library provider must have no standalone local document"
+    );
+
+    let edge_map = |source: &str| -> std::collections::BTreeMap<&str, &str> {
+        by_source[source]
+            .imports
+            .iter()
+            .map(|edge| (edge.binding.as_str(), edge.source.as_str()))
+            .collect()
+    };
+
+    assert_eq!(
+        edge_map("src/core/util.fab").get("core_leaf"),
+        Some(&"src/core/leaf.fab")
+    );
+    assert_eq!(
+        edge_map("src/alt/util.fab").get("alt_leaf"),
+        Some(&"src/core/leaf.fab")
+    );
+
+    let alt_util = by_source["src/alt/util.fab"];
+    assert!(
+        alt_util
+            .providers
+            .iter()
+            .any(|p| p.provider == "extlib" && p.module == ["badge"])
+    );
+
+    let main_edges = edge_map("src/main.fab");
+    assert_eq!(main_edges.get("tpl_leaf"), Some(&"src/core/leaf.fab"));
+    assert_eq!(main_edges.get("rel_leaf"), Some(&"src/core/leaf.fab"));
+    assert_eq!(main_edges.get("core_util"), Some(&"src/core/util.fab"));
+    assert_eq!(main_edges.get("alt_util"), Some(&"src/alt/util.fab"));
+    assert_ne!(main_edges["core_util"], main_edges["alt_util"]);
+    assert!(
+        by_source["src/main.fab"]
+            .providers
+            .iter()
+            .any(|p| p.provider == "extlib" && p.module == ["badge"])
+    );
+
+    for branch in 0..params.fan_out {
+        let helper_source = format!("src/mid/branch_{branch}/helper.fab");
+        let helper_edges = edge_map(&helper_source);
+        assert_eq!(helper_edges.get("helper_leaf"), Some(&"src/core/leaf.fab"));
+        let node_source = format!("src/mid/branch_{branch}/node.fab");
+        let node_edges = edge_map(&node_source);
+        assert_eq!(node_edges.get("core_leaf"), Some(&"src/core/leaf.fab"));
+        assert_eq!(node_edges.get("§core/leaf"), Some(&"src/core/leaf.fab"));
+        assert_eq!(node_edges.get("core_util"), Some(&"src/core/util.fab"));
+        assert_eq!(node_edges.get("alt_util"), Some(&"src/alt/util.fab"));
+        assert_eq!(
+            node_edges.get("local_helper"),
+            Some(&helper_source.as_str()),
+            "equal spelling ./helper must resolve per parent"
+        );
+        for prev in branch.saturating_sub(params.cross_links)..branch {
+            let prev_binding = format!("prev_{prev}");
+            let prev_source = format!("src/mid/branch_{prev}/node.fab");
+            assert_eq!(
+                node_edges.get(prev_binding.as_str()),
+                Some(&prev_source.as_str())
+            );
+        }
+        assert_eq!(
+            main_edges.get(format!("branch_{branch}").as_str()),
+            Some(&node_source.as_str())
+        );
+        assert!(
+            by_source[node_source.as_str()]
+                .providers
+                .iter()
+                .any(|p| p.provider == "extlib" && p.module == ["badge"])
+        );
+    }
+
+    let main_text =
+        std::fs::read_to_string(capture.join(&by_source["src/main.fab"].document)).unwrap();
+    let split = radix::module::driver::split_frontmatter(&main_text).unwrap();
+    let main_artifact = radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+    assert!(
+        main_artifact
+            .provider_units
+            .keys()
+            .any(|key| key.contains("extlib") && key.contains("badge")),
+        "library provider payload must remain embedded in consumer HIR"
+    );
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn format_diamond_stats(stats: &DiamondTransportStats) -> String {
+    format!(
+        "fan_out={} cross_links={} body_lines={} source_lines={} modules={} local_edges={} docs={} total_doc_bytes={} package_json_bytes={} largest_doc={} ({} bytes) direct_providers={} total_providers={} failed_providers={}",
+        stats.fan_out,
+        stats.cross_links,
+        stats.body_lines,
+        stats.source_lines,
+        stats.local_module_count,
+        stats.local_edge_count,
+        stats.document_count,
+        stats.total_document_bytes,
+        stats.package_json_bytes,
+        stats.largest_document_name,
+        stats.largest_document_bytes,
+        stats.direct_embedded_providers,
+        stats.total_embedded_providers,
+        stats.failed_embedded_providers,
+    )
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn shared_import_diamond_transport_and_expansion() {
+    let mut reports = Vec::new();
+    for fan_out in [2usize, 4usize] {
+        let params = DiamondFixtureParams {
+            fan_out,
+            cross_links: 0,
+            body_lines: 0,
+        };
+        let fixture = generate_shared_import_diamond(params);
+        let (_dir, capture, envelope, stats) = capture_hir_package_transport(&fixture, params);
+        assert_diamond_edge_targets(&capture, &envelope, params);
+        assert_eq!(stats.failed_embedded_providers, 0);
+        println!("DIAMOND_STATS {}", format_diamond_stats(&stats));
+        reports.push(stats);
+    }
+    assert!(reports[1].document_count > reports[0].document_count);
+    assert!(reports[1].total_document_bytes > reports[0].total_document_bytes);
+    assert!(reports[1].total_embedded_providers > reports[0].total_embedded_providers);
+}
+
+#[cfg(all(unix, feature = "hir-fhir", feature = "run"))]
+#[test]
+fn shared_import_diamond_returns_distinctive_values() {
+    let params = DiamondFixtureParams {
+        fan_out: 2,
+        cross_links: 0,
+        body_lines: 0,
+    };
+    let fixture = generate_shared_import_diamond(params);
+    let output = std::process::Command::new(crate::commands::format_test::faber_binary())
+        .args([
+            "run",
+            "--library-home",
+            fixture.vendor_home.to_str().unwrap(),
+            fixture.consumer_dir.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run shared-import diamond package");
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expected = expected_diamond_checksum(params).to_string();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+#[ignore = "local profile: larger shared-import diamond measurement"]
+fn shared_import_diamond_local_profile_report() {
+    let parse_env = |name: &str, default: usize| -> usize {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(default)
+    };
+    let params = DiamondFixtureParams {
+        fan_out: parse_env("FABER_DIAMOND_FAN_OUT", 12),
+        cross_links: parse_env("FABER_DIAMOND_CROSS_LINKS", 0),
+        body_lines: parse_env("FABER_DIAMOND_BODY_LINES", 40),
+    };
+    let fixture = generate_shared_import_diamond(params);
+    let start = std::time::Instant::now();
+    let (_dir, capture, envelope, stats) = capture_hir_package_transport(&fixture, params);
+    let elapsed = start.elapsed();
+    assert_diamond_edge_targets(&capture, &envelope, params);
+    assert_eq!(stats.failed_embedded_providers, 0);
+    println!(
+        "DIAMOND_LOCAL_PROFILE {} elapsed_ms={}",
+        format_diamond_stats(&stats),
+        elapsed.as_millis()
+    );
+}
