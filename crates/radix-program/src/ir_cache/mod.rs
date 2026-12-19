@@ -1,0 +1,232 @@
+//! Versioned identities, derivation keys, and generation manifest contract for the local IR cache.
+//!
+//! This module defines the pure data model shared across compiler and CLI cache layers under
+//! [`STORE_RELATIVE_ROOT`] (`target/faber/ir/v1`). One [`LogicalModuleId`] can carry multiple
+//! independently materialized tier and [`TierProfile`] payloads; a [`GenerationManifest`] pins the
+//! exact set of module artifacts and resolved package links used together for a generation.
+//!
+//! Filesystem I/O, content-addressed blob publication, and atomic generation commits live outside
+//! this contract module.
+
+use std::fmt;
+
+mod digest;
+mod identity;
+mod manifest;
+
+pub use digest::{
+    DerivationInputs, DerivationKey, PackageDerivationInputs, PayloadDigest, PayloadEncoding,
+    Sha256Hex, compute_package_derivation_inputs_digest,
+};
+pub use identity::{
+    ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,
+    TierPolicy, TierProfile, normalize_source_path, validate_normalized_source_path,
+};
+pub use manifest::{
+    EntryMetadata, GenerationId, GenerationManifest, ModuleArtifactRecord, PackageLinkKind,
+    PackageLinkRecord,
+};
+
+/// Schema version of the local v1 IR cache store contract.
+pub const STORE_SCHEMA_VERSION: u32 = 1;
+
+/// Package-local relative directory for the disposable v1 IR cache store.
+///
+/// The store sits alongside, and does not replace, `target/faber-hir`.
+pub const STORE_RELATIVE_ROOT: &str = "target/faber/ir/v1";
+
+/// Typed contract validation, versioning, and canonical encoding errors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreContractError {
+    /// Serialized manifest omitted the required `schema_version` field.
+    MissingSchemaVersion,
+    /// Serialized manifest carried a `schema_version` that is not a valid `u32`.
+    InvalidSchemaVersion {
+        /// Human-readable description of the malformed version value.
+        detail: String,
+    },
+    /// Serialized manifest or derivation input used an unsupported schema version.
+    UnsupportedSchemaVersion {
+        /// Schema version found in the input.
+        found: u32,
+        /// Schema version expected by this reader ([`STORE_SCHEMA_VERSION`]).
+        expected: u32,
+    },
+    /// Canonical JSON encoding or decoding failed.
+    InvalidEncoding {
+        /// Human-readable description of the codec failure.
+        detail: String,
+    },
+    /// A digest field was not 64 lowercase hexadecimal ASCII characters.
+    InvalidDigest {
+        /// Field name carrying the invalid digest.
+        field: &'static str,
+        /// Rejected digest text.
+        found: String,
+    },
+    /// A required identity or profile identifier was empty or contained invalid characters.
+    InvalidIdentity {
+        /// Field name carrying the invalid value.
+        field: &'static str,
+        /// Human-readable validation failure reason.
+        detail: String,
+    },
+    /// A module source path was not in normalized forward-slash relative form.
+    UnnormalizedPath {
+        /// Field name carrying the rejected path.
+        field: &'static str,
+        /// Rejected path string.
+        path: String,
+    },
+    /// A [`ModuleArtifactRecord`]'s `tier` did not match its `profile.tier()`.
+    TierProfileMismatch {
+        /// Declared record tier.
+        tier: ArtifactTier,
+        /// Tier implied by the record's [`TierProfile`].
+        profile_tier: ArtifactTier,
+    },
+    /// Two module artifact records claimed the same `(module, tier, profile)` slot.
+    DuplicateArtifact {
+        /// Conflicting module identity.
+        module: LogicalModuleId,
+        /// Conflicting artifact tier.
+        tier: ArtifactTier,
+        /// Canonical description of the conflicting profile.
+        profile_key: String,
+    },
+    /// Module artifact records were not strictly ordered by `(module, tier, profile)`.
+    UnsortedArtifacts,
+    /// Two package link records claimed the same `(from_module, binding)` slot.
+    DuplicateLink {
+        /// Importing module identity.
+        from_module: LogicalModuleId,
+        /// Duplicate binding name.
+        binding: String,
+    },
+    /// Package link records were not strictly ordered by `(from_module, binding)`.
+    UnsortedLinks,
+    /// A package link violated local/library package ownership rules.
+    InvalidLink {
+        /// Human-readable explanation of the invalid link.
+        detail: String,
+    },
+    /// A record referenced a package instance different from the manifest's package instance.
+    PackageInstanceMismatch {
+        /// Manifest package instance.
+        expected: PackageInstanceId,
+        /// Conflicting package instance found on the record.
+        found: PackageInstanceId,
+        /// Location within the manifest where the mismatch occurred.
+        context: &'static str,
+    },
+    /// A manifest-level field or invariant was invalid.
+    InvalidManifest {
+        /// Human-readable validation failure reason.
+        detail: String,
+    },
+}
+
+impl fmt::Display for StoreContractError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingSchemaVersion => {
+                f.write_str("IR cache manifest is missing required `schema_version`")
+            }
+            Self::InvalidSchemaVersion { detail } => {
+                write!(f, "invalid IR cache `schema_version`: {detail}")
+            }
+            Self::UnsupportedSchemaVersion { found, expected } => write!(
+                f,
+                "unsupported IR cache schema version {found} (expected {expected})"
+            ),
+            Self::InvalidEncoding { detail } => {
+                write!(f, "invalid IR cache canonical encoding: {detail}")
+            }
+            Self::InvalidDigest { field, found } => {
+                write!(f, "invalid SHA-256 hex digest in `{field}`: `{found}`")
+            }
+            Self::InvalidIdentity { field, detail } => {
+                write!(f, "invalid IR cache identity in `{field}`: {detail}")
+            }
+            Self::UnnormalizedPath { field, path } => {
+                write!(f, "unnormalized IR cache path in `{field}`: `{path}`")
+            }
+            Self::TierProfileMismatch { tier, profile_tier } => write!(
+                f,
+                "artifact record tier `{}` does not match profile tier `{}`",
+                tier.as_str(),
+                profile_tier.as_str()
+            ),
+            Self::DuplicateArtifact {
+                module,
+                tier,
+                profile_key,
+            } => write!(
+                f,
+                "duplicate artifact record for module `{}` tier `{}` profile `{profile_key}`",
+                module.canonical_label(),
+                tier.as_str()
+            ),
+            Self::UnsortedArtifacts => {
+                f.write_str("IR cache manifest artifacts are not in canonical sorted order")
+            }
+            Self::DuplicateLink {
+                from_module,
+                binding,
+            } => write!(
+                f,
+                "duplicate package link binding `{binding}` in module `{}`",
+                from_module.canonical_label()
+            ),
+            Self::UnsortedLinks => {
+                f.write_str("IR cache manifest links are not in canonical sorted order")
+            }
+            Self::InvalidLink { detail } => {
+                write!(f, "invalid package link record: {detail}")
+            }
+            Self::PackageInstanceMismatch {
+                expected,
+                found,
+                context,
+            } => write!(
+                f,
+                "package instance mismatch in {context}: expected `{}`, found `{}`",
+                expected.canonical_label(),
+                found.canonical_label()
+            ),
+            Self::InvalidManifest { detail } => {
+                write!(f, "invalid IR cache generation manifest: {detail}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for StoreContractError {}
+
+pub(crate) fn validate_non_empty_field(
+    field: &'static str,
+    value: &str,
+) -> Result<(), StoreContractError> {
+    if value.is_empty() {
+        return Err(StoreContractError::InvalidIdentity {
+            field,
+            detail: "must not be empty".to_owned(),
+        });
+    }
+    if value.contains('\0') {
+        return Err(StoreContractError::InvalidIdentity {
+            field,
+            detail: "must not contain NUL bytes".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn hash_len_prefixed_str(hasher: &mut handroll::Sha256, value: &str) {
+    hasher.update(&(value.len() as u64).to_be_bytes());
+    hasher.update(value.as_bytes());
+}
+
+#[cfg(test)]
+#[path = "ir_cache_test.rs"]
+mod ir_cache_test;
