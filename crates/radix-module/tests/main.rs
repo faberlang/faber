@@ -32,6 +32,8 @@ mod locale002_explicit_pack;
 mod math_word_locale002;
 mod matrix_tensor_trap_test;
 
+#[cfg(feature = "hir-fhir")]
+mod portable_hir_compact_test;
 mod readme_examples_test;
 mod release_skill_examples_test;
 #[cfg(feature = "mir-clif")]

@@ -60,6 +60,15 @@ enum ProviderCarriageMode {
     OmitCarried,
 }
 
+/// Whitespace layout for serialized portable HIR S-expression payloads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SexpLayout {
+    /// Canonical indented form used for standalone `.fab` documents, caches, and default packages.
+    Pretty,
+    /// Single-line compact form for package-only transport when explicitly requested.
+    Compact,
+}
+
 /// Emit a canonical IR-only `.fab` document (`+++ toml` + `+++ sexp hir`) using
 /// the normal driver source/cache selection path.
 ///
@@ -150,6 +159,7 @@ pub fn encode_portable_hir_document(
         &portable_relative_path(name),
         ProviderCarriageMode::IncludeCarried,
         None,
+        SexpLayout::Pretty,
     )?;
     Ok(format_ir_only_document(edition, &payload))
 }
@@ -167,6 +177,33 @@ pub fn encode_portable_hir_package_document(
     config: &Config,
     host_float_widen: bool,
 ) -> Result<String, Vec<Diagnostic>> {
+    encode_portable_hir_package_document_with_layout(name, unit, config, host_float_widen, SexpLayout::Pretty)
+}
+
+/// Encode a package-analyzed module as a compact IR-only `.fab` document.
+///
+/// Identical to [`encode_portable_hir_package_document`] in admission checks,
+/// host-float adaptation, header, schema, shape hash, and trailing newline
+/// termination, except the S-expression payload omits pretty-print whitespace.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or a carried provider is invalid.
+pub fn encode_portable_hir_package_document_compact(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+) -> Result<String, Vec<Diagnostic>> {
+    encode_portable_hir_package_document_with_layout(name, unit, config, host_float_widen, SexpLayout::Compact)
+}
+
+fn encode_portable_hir_package_document_with_layout(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    layout: SexpLayout,
+) -> Result<String, Vec<Diagnostic>> {
     validate_analyzed_for_portable_hir(name, unit)?;
     let mut unit = unit.clone();
     if host_float_widen {
@@ -175,7 +212,16 @@ pub fn encode_portable_hir_package_document(
         unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
         crate::driver::widen_portable_host_floats(&mut unit, config);
     }
-    encode_portable_hir_document(name, &unit, "", None)
+    let payload = encode_canonical_payload(
+        name,
+        &unit,
+        "",
+        &portable_relative_path(name),
+        ProviderCarriageMode::IncludeCarried,
+        None,
+        layout,
+    )?;
+    Ok(format_ir_only_document(None, &payload))
 }
 
 /// Encode a package-analyzed module while omitting proved top-level local
@@ -196,6 +242,51 @@ pub fn encode_portable_hir_package_document_with_omitted_providers(
     host_float_widen: bool,
     omitted_providers: &BTreeSet<String>,
 ) -> Result<String, Vec<Diagnostic>> {
+    encode_portable_hir_package_document_with_omitted_providers_and_layout(
+        name,
+        unit,
+        config,
+        host_float_widen,
+        omitted_providers,
+        SexpLayout::Pretty,
+    )
+}
+
+/// Encode a package-analyzed module with omitted top-level local providers as a
+/// compact IR-only `.fab` document.
+///
+/// Identical to [`encode_portable_hir_package_document_with_omitted_providers`]
+/// in provider filtering, admission checks, host-float adaptation, header,
+/// schema, shape hash, and trailing newline termination, except the
+/// S-expression payload omits pretty-print whitespace.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or any retained provider is invalid.
+pub fn encode_portable_hir_package_document_with_omitted_providers_compact(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: &BTreeSet<String>,
+) -> Result<String, Vec<Diagnostic>> {
+    encode_portable_hir_package_document_with_omitted_providers_and_layout(
+        name,
+        unit,
+        config,
+        host_float_widen,
+        omitted_providers,
+        SexpLayout::Compact,
+    )
+}
+
+fn encode_portable_hir_package_document_with_omitted_providers_and_layout(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: &BTreeSet<String>,
+    layout: SexpLayout,
+) -> Result<String, Vec<Diagnostic>> {
     let mut unit = unit.clone();
     if !omitted_providers.is_empty() {
         unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted_providers);
@@ -212,6 +303,7 @@ pub fn encode_portable_hir_package_document_with_omitted_providers(
         &portable_relative_path(name),
         ProviderCarriageMode::IncludeCarried,
         Some(omitted_providers),
+        layout,
     )?;
     Ok(format_ir_only_document(None, &payload))
 }
@@ -321,7 +413,8 @@ pub fn debug_portable_hir_payload(
     } else {
         ProviderCarriageMode::IncludeCarried
     };
-    let text = encode_canonical_payload(name, &unit, &content_hash, &relative_path, carriage, None)?;
+    let text =
+        encode_canonical_payload(name, &unit, &content_hash, &relative_path, carriage, None, SexpLayout::Pretty)?;
     Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
 }
 
@@ -356,8 +449,15 @@ pub fn refresh_portable_hir_cache(
     validate_analyzed_for_portable_hir(&name, &unit)?;
     let stamp = compute_required_freshness_stamp(&name, &effective_body, &unit, &contract)?;
     let relative_path = portable_relative_path(&name);
-    let payload =
-        encode_canonical_payload(&name, &unit, &stamp, &relative_path, ProviderCarriageMode::OmitCarried, None)?;
+    let payload = encode_canonical_payload(
+        &name,
+        &unit,
+        &stamp,
+        &relative_path,
+        ProviderCarriageMode::OmitCarried,
+        None,
+        SexpLayout::Pretty,
+    )?;
     let text = splice_hir_section(source, &stamp, &payload).map_err(|error| {
         vec![source_load_diagnostic(
             &name,
@@ -423,6 +523,7 @@ pub fn verify_portable_hir_cache(
         &relative_path,
         ProviderCarriageMode::OmitCarried,
         None,
+        SexpLayout::Pretty,
     )
     .map_err(PortableHirVerifyFailure::AnalysisFailed)?;
     if hir_section.content.as_bytes() != expected_payload.as_bytes() {
@@ -524,6 +625,7 @@ fn encode_canonical_payload(
     relative_path: &str,
     carriage: ProviderCarriageMode,
     omitted_providers: Option<&BTreeSet<String>>,
+    layout: SexpLayout,
 ) -> Result<String, Vec<Diagnostic>> {
     let mut artifact = match omitted_providers {
         Some(omitted) => {
@@ -537,7 +639,11 @@ fn encode_canonical_payload(
     if carriage == ProviderCarriageMode::OmitCarried {
         artifact.provider_units.clear();
     }
-    let mut payload = radix_hir_fhir::encode_sexp(&artifact).map_err(|error| {
+    let mut payload = match layout {
+        SexpLayout::Pretty => radix_hir_fhir::encode_sexp(&artifact),
+        SexpLayout::Compact => radix_hir_fhir::encode_sexp_compact(&artifact),
+    }
+    .map_err(|error| {
         vec![
             Diagnostic::error(format!("failed to encode canonical portable HIR: {error}"))
                 .with_phase(DiagnosticPhase::Tool)
