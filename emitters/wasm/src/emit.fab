@@ -14,6 +14,10 @@ import from "./module_builder" let mb
 
 import from "./package" let pkg
 
+import from "./pair_elision" let pe
+
+import from "./protocol"
+
 import from "./units" let ug
 
 @ public
@@ -1358,6 +1362,125 @@ class WasmEmitter {
         if self.has_err() then return []
 
         return self.mod.assemble_wasm()
+    }
+
+    # Test/analysis entry point for #244: runs emitter-local immutable integer
+    # pair eligibility analysis over all collected functions and `main` without
+    # emitting or altering any WebAssembly bytecode.
+    @ public
+    fn analyze_all_pairs_json() → string {
+        self.select_unit(0)
+        let ug.UnitInfo u0 ← self.units[0]
+
+        if u0.mod_node ≺ 0 {
+            self.set_err("wasm_missing_module", "artifact", "missing (module ...) section in HIR")
+            return ""
+        }
+
+        self.mod.register_core_imports()
+        self.collect_items(u0.items_node)
+
+        if self.has_err() then return ""
+
+        mut list<string> fn_rows ← []
+
+        for from self.fn_decls let fd {
+            self.select_unit(fd.unit_id)
+            let pe.PairAnalysis pa ← pe.analyze_function_pairs(
+                self.htree,
+                self.type_nodes,
+                fd.unit_id,
+                self.units[fd.unit_id].items_node,
+                self.mod.structs,
+                fd.param_defs,
+                fd.body_node
+            )
+            fn_rows.append(self.format_pair_analysis_json(fd.name, pa))
+        }
+
+        self.select_unit(0)
+
+        if u0.entry_node ≽ 0 and ¬hir.is_nil(self.htree, u0.entry_node) {
+            let pe.PairAnalysis pa ← pe.analyze_function_pairs(
+                self.htree,
+                self.type_nodes,
+                0,
+                u0.items_node,
+                self.mod.structs,
+                [],
+                u0.entry_node
+            )
+            fn_rows.append(self.format_pair_analysis_json("main", pa))
+        }
+
+        return «{"functions":[§]}»(fn_rows.join(","))
+    }
+
+    fn describe_pair_init_expr(int expr_node) → string {
+        if hir.kid_count(self.htree, expr_node) ≺ 5 then return "malformed"
+
+        let int body ← hir.kid_at(self.htree, expr_node, 4)
+        let string head ← hir.head_sym(self.htree, body)
+
+        if head ≡ "path" and hir.kid_count(self.htree, body) ≽ 2 {
+            return «path:§»(hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1)))
+        }
+
+        if head ≡ "literal" and hir.kid_count(self.htree, body) ≽ 2 {
+            let int inner ← hir.kid_at(self.htree, body, 1)
+
+            if hir.kid_count(self.htree, inner) ≽ 2 {
+                return «literal:§:§»(hir.head_sym(self.htree, inner), hir.atom_text(self.htree, hir.kid_at(self.htree, inner, 1)))
+            }
+        }
+
+        return head
+    }
+
+    fn format_pair_analysis_json(string fn_name, pe.PairAnalysis pa) → string {
+        mut list<string> adm_rows ← []
+
+        for from pa.admitted let ep {
+            adm_rows.append(
+                «{"binding_def_id":§,"binding_name":§,"struct_idx":§,"struct_def_id":§,"struct_name":§,"field_name_0":§,"field_name_1":§,"init_slot_0":§,"init_slot_1":§,"init_expr_0_node":§,"init_expr_1_node":§,"init_expr_0_desc":§,"init_expr_1_desc":§,"slot_for_0":§,"slot_for_1":§,"read_count":§}»(
+                    ep.binding_def_id,
+                    protocol.json_escape(ep.binding_name),
+                    ep.struct_idx,
+                    ep.struct_def_id,
+                    protocol.json_escape(ep.struct_name),
+                    protocol.json_escape(ep.field_name_0),
+                    protocol.json_escape(ep.field_name_1),
+                    ep.init_slot_0,
+                    ep.init_slot_1,
+                    ep.init_expr_0,
+                    ep.init_expr_1,
+                    protocol.json_escape(self.describe_pair_init_expr(ep.init_expr_0)),
+                    protocol.json_escape(self.describe_pair_init_expr(ep.init_expr_1)),
+                    ep.slot_for_field(ep.field_name_0),
+                    ep.slot_for_field(ep.field_name_1),
+                    ep.read_count
+                )
+            )
+        }
+
+        mut list<string> rej_rows ← []
+
+        for from pa.rejected let r {
+            rej_rows.append(
+                «{"binding_def_id":§,"binding_name":§,"struct_name":§,"reason":§}»(
+                    r.binding_def_id,
+                    protocol.json_escape(r.binding_name),
+                    protocol.json_escape(r.struct_name),
+                    protocol.json_escape(r.reason)
+                )
+            )
+        }
+
+        return «{"name":§,"admitted":[§],"rejected":[§]}»(
+            protocol.json_escape(fn_name),
+            adm_rows.join(","),
+            rej_rows.join(",")
+        )
     }
 
     fn collect_items(int items_node) → void {
@@ -5160,6 +5283,10 @@ class WasmEmitter {
         return -1
     }
 
+    # WHY (#244): Existing `StructMeta` host-backed struct construction path.
+    # Every struct binding NOT admitted by `pair_elision.analyze_function_pairs`
+    # falls back unconditionally here (allocating a host handle via `struct_<n>`).
+    # Issue #245 will bypass this only for proven local two-integer pairs.
     fn emit_ascribe(mut FnState st, int asc_node, int res_ty_id) → void {
         if hir.kid_count(self.htree, asc_node) ≺ 4 then return
 
@@ -5219,6 +5346,10 @@ class WasmEmitter {
         self.emit_wrap_if_option(mut st, res_ty_id, "struct")
     }
 
+    # WHY (#244): Existing `StructMeta` host-backed field load path.
+    # Every field read whose receiver is NOT an admitted binding in
+    # `pair_elision.PairAnalysis` falls back unconditionally here (`field_i32_to_*`).
+    # Issue #245 will lower admitted direct reads to `local.get` on the slot local.
     fn emit_field(mut FnState st, int field_node, int res_ty_id) → void {
         if hir.kid_count(self.htree, field_node) ≺ 3 then return
 

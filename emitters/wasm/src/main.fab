@@ -94,6 +94,28 @@ main {
         process.exit_process(0)
     }
 
+    if cmd ≡ "analyze-pairs" {
+        let pkg.LoadedPackage loaded ← load_input(args)
+        let emit.WasmEmitter em ← emit.new_package_emitter(loaded)
+        let string report ← em.analyze_all_pairs_json()
+
+        if em.has_err() {
+            let string cat ← when em.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+            protocol.write_refusal("refusal", cat, em.err_issue, em.err_shape, em.err_msg)
+            process.exit_process(2)
+        }
+
+        do {
+            console.write_line(report)
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
     if cmd ≢ "emit" {
         console.warn_line("usage: faber-emit-wasm <capabilities | emit [path|-]>")
         process.exit_process(64)
