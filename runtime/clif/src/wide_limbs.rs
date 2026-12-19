@@ -220,6 +220,21 @@ pub(crate) fn rebase_wide_ptr(bits: &mut i64, rebase: (usize, usize, usize)) {
 /// `out` must point to at least `HEADER_SIZE + limb_count(bits) * 8` writable,
 /// 8-byte aligned bytes.
 unsafe fn write_wide_slot(out: *mut u8, bits: u16, signed: bool, is_bits: bool, limbs: &[u64]) {
+    unsafe { write_wide_slot_extended(out, bits, signed, is_bits, limbs, false) }
+}
+
+/// Write low words followed by the requested extension to a writable wide slot.
+///
+/// # Safety
+/// `out` must point to a writable, aligned slot for `bits`.
+unsafe fn write_wide_slot_extended(
+    out: *mut u8,
+    bits: u16,
+    signed: bool,
+    is_bits: bool,
+    limbs: &[u64],
+    negative: bool,
+) {
     let count = core_limbs::limb_count(bits);
     let header = WideLimbsHeader {
         bits,
@@ -231,7 +246,10 @@ unsafe fn write_wide_slot(out: *mut u8, bits: u16, signed: bool, is_bits: bool, 
         out.cast::<WideLimbsHeader>().write(header);
         let payload = out.add(HEADER_SIZE).cast::<u64>();
         for index in 0..count {
-            let word = limbs.get(index).copied().unwrap_or(0);
+            let word = limbs
+                .get(index)
+                .copied()
+                .unwrap_or(if negative { u64::MAX } else { 0 });
             payload.add(index).write(word);
         }
         let slice = std::slice::from_raw_parts_mut(payload, count);
@@ -750,6 +768,23 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
         };
         return;
     }
+    if matches!(op, 3 | 4) {
+        unsafe {
+            wide_division(
+                out,
+                op == 4,
+                ll,
+                lh.bits,
+                l_signed,
+                rl,
+                rh.bits,
+                r_signed,
+                dst_bits,
+                dst_signed,
+            )
+        };
+        return;
+    }
 
     // Keep the fixed-capacity limb scratch out of the common entry's frame.
     unsafe {
@@ -891,6 +926,38 @@ unsafe fn try_native_binop(
     true
 }
 
+// Keep division scratch separate from other operations. The result is consumed
+// before the width-specific stack frame is released.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn wide_division(
+    out: *mut u8,
+    remainder: bool,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) {
+    core_limbs::with_floor_division(
+        ll,
+        l_bits,
+        l_signed,
+        rl,
+        r_bits,
+        r_signed,
+        dst_bits,
+        remainder,
+        |result, negative| unsafe {
+            write_wide_slot_extended(out, dst_bits, dst_signed, false, result, negative)
+        },
+    )
+    .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_DIVISION_FAILED));
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 unsafe fn wide_binop_limbs(
@@ -910,10 +977,6 @@ unsafe fn wide_binop_limbs(
         0 => core_limbs::limbs_add(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
         1 => core_limbs::limbs_sub(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
         2 => core_limbs::limbs_mul(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
-        3 => core_limbs::limbs_div_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
-            .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
-        4 => core_limbs::limbs_rem_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
-            .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
         5 => core_limbs::limbs_int_bitwise(
             BitwiseOp::And,
             ll,
