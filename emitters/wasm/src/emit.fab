@@ -332,7 +332,7 @@ class WasmEmitter {
         if head ≡ "ref" and kn ≽ 3 {
             let string ik ← self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
 
-            if ik ≡ "array" or ik ≡ "struct" or ik ≡ "map" or ik ≡ "set" then return ik
+            if ik ≡ "array" or ik ≡ "struct" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" then return ik
         }
 
         if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "string"
@@ -346,6 +346,8 @@ class WasmEmitter {
         if head ≡ "map" then return "map"
 
         if head ≡ "set" then return "set"
+
+        if head ≡ "range" then return "range"
 
         if head ≡ "option" then return "option"
 
@@ -520,7 +522,7 @@ class WasmEmitter {
 
         if k ≡ "float" then return binary.VAL_F64
 
-        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf" {
+        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" {
             return binary.VAL_I32
         }
 
@@ -554,7 +556,7 @@ class WasmEmitter {
     fn host_kind_code(string k) → int {
         if k ≡ "float" then return 2
 
-        if k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf" {
+        if k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" {
             return 3
         }
 
@@ -3021,6 +3023,7 @@ class WasmEmitter {
                 self.emit_array(mut st, body, ty_id)
                 self.emit_wrap_if_option(mut st, ty_id, "array")
             }
+            case "range" { self.emit_range_value(mut st, body) }
             case "index" { self.emit_index(mut st, body, ty_id) }
             case "empty" { self.emit_empty(mut st, ty_id) }
             case "conversion-assign" {
@@ -3986,6 +3989,11 @@ class WasmEmitter {
             return
         }
 
+        if op ≡ "between" or op ≡ "not-between" or op ≡ "in-range" or op ≡ "not-in-range" {
+            self.emit_membership_binary(mut st, op, lhs_node, rhs_node, res_ty_id)
+            return
+        }
+
         let int wide ← self.wide_width(res_ty_id)
 
         if wide ≻ 0 or tk ≡ "wide" or (is_comparison_op(op) and self.type_kind(self.expr_type(rhs_node)) ≡ "wide") {
@@ -4037,6 +4045,163 @@ class WasmEmitter {
 
         let string pkind ← when is_comparison_op(op) then "bool" else tk
         self.emit_wrap_if_option(mut st, res_ty_id, pkind)
+    }
+
+    fn emit_membership_binary(mut FnState st, string op, int lhs_node, int rhs_node, int res_ty_id) → void {
+        if op ≡ "in-range" or op ≡ "not-in-range" {
+            self.emit_range_membership(mut st, op, lhs_node, rhs_node)
+        }
+        else {
+            self.emit_collection_contains(mut st, op, lhs_node, rhs_node)
+        }
+
+        if self.err_issue.length() ≻ 0 then return
+
+        if op ≡ "not-between" or op ≡ "not-in-range" {
+            st.op(binary.OP_I32_EQZ)
+        }
+
+        self.emit_wrap_if_option(mut st, res_ty_id, "bool")
+    }
+
+    fn emit_collection_contains(mut FnState st, string op, int lhs_node, int rhs_node) → void {
+        let int rty ← self.expr_type(rhs_node)
+        let string rkind ← self.type_kind(rty)
+
+        switch rkind {
+            case "array" {
+                let string ekind ← self.array_elem_kind(rty)
+
+                if ekind ≢ "int" and ekind ≢ "float" and ekind ≢ "string" and ekind ≢ "bool" {
+                    self.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on list element kind `§`»(op, ekind))
+                    return
+                }
+
+                self.emit_expr(mut st, rhs_node)
+                self.emit_expr(mut st, lhs_node)
+
+                if ekind ≡ "float" {
+                    st.call(self.mod.imp_array_contains_f64)
+                }
+                else {
+                    if is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+
+                    st.call(self.mod.imp_array_contains)
+                }
+            }
+            case "set" {
+                let string ekind ← self.set_elem_kind(rty)
+
+                if ekind ≢ "int" and ekind ≢ "string" and ekind ≢ "bool" {
+                    self.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, ekind), «unsupported membership op `§` on set element kind `§`»(op, ekind))
+                    return
+                }
+
+                self.emit_expr(mut st, rhs_node)
+                self.emit_expr(mut st, lhs_node)
+
+                if is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+
+                st.call(self.mod.imp_set_contains)
+            }
+            case "map" {
+                let string kkind ← self.map_key_kind(rty)
+
+                if kkind ≢ "int" and kkind ≢ "string" and kkind ≢ "bool" {
+                    self.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, kkind), «unsupported membership op `§` on map key kind `§`»(op, kkind))
+                    return
+                }
+
+                self.emit_expr(mut st, rhs_node)
+                self.emit_expr(mut st, lhs_node)
+
+                if is_i32_handle_kind(kkind) then st.op(binary.OP_I64_EXTEND_I32_S)
+
+                st.call(self.mod.imp_map_contains)
+            }
+            default {
+                self.set_err("wasm_unsupported_binop_not_yet", «§ §»(rkind, op), «unsupported membership op `§` on type kind `§`»(op, rkind))
+            }
+        }
+    }
+
+    fn emit_range_membership(mut FnState st, string op, int lhs_node, int rhs_node) → void {
+        if self.type_kind(self.expr_type(lhs_node)) ≢ "int" {
+            let string lkind ← self.type_kind(self.expr_type(lhs_node))
+            self.set_err("wasm_unsupported_binop_not_yet", «§ §»(op, lkind), «unsupported range membership op `§` on type kind `§`»(op, lkind))
+            return
+        }
+
+        let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_int_operand(mut st, lhs_node)
+        st.local_set(val_loc)
+        let list<int> rparts ← hir.kids_or_empty(self.htree, rhs_node)
+
+        if rparts.length() ≽ 5 and hir.head_sym(self.htree, rparts[4]) ≡ "range" {
+            let list<int> rks ← hir.kids_or_empty(self.htree, rparts[4])
+
+            if rks.length() ≺ 7 {
+                self.set_err("wasm_malformed_range", "range", "expected full (range ...) expression")
+                return
+            }
+
+            if self.is_infinity_literal_expr(rks[1]) or self.is_infinity_literal_expr(rks[2]) {
+                self.set_err("wasm_unsupported_range", "range-infinity", "range membership requires finite bounds")
+                return
+            }
+
+            if hir.is_nil(self.htree, rks[3]) {
+                let bool inclusive ← hir.atom_text(self.htree, rks[6]) ≡ "inclusive"
+                let int lo_loc ← st.alloc_local(-1, binary.VAL_I64)
+                let int hi_loc ← st.alloc_local(-1, binary.VAL_I64)
+                self.emit_int_operand(mut st, rks[1])
+                st.local_set(lo_loc)
+                self.emit_int_operand(mut st, rks[2])
+                st.local_set(hi_loc)
+                st.local_get(val_loc)
+                st.local_get(lo_loc)
+                st.op(binary.OP_I64_GE_S)
+                st.local_get(val_loc)
+                st.local_get(hi_loc)
+                st.op(when inclusive then binary.OP_I64_LE_S else binary.OP_I64_LT_S)
+                st.op(binary.OP_I32_AND)
+                return
+            }
+        }
+
+        self.emit_expr(mut st, rhs_node)
+        st.local_get(val_loc)
+        st.call(self.mod.imp_interval_contains)
+    }
+
+    fn emit_range_value(mut FnState st, int range_node) → void {
+        let list<int> rks ← hir.kids_or_empty(self.htree, range_node)
+
+        if rks.length() ≺ 7 {
+            self.set_err("wasm_malformed_range", "range", "expected full (range ...) expression")
+            return
+        }
+
+        if self.is_infinity_literal_expr(rks[1]) or self.is_infinity_literal_expr(rks[2]) {
+            self.set_err("wasm_unsupported_range", "range-infinity", "range values require finite bounds")
+            return
+        }
+
+        let bool has_step ← ¬hir.is_nil(self.htree, rks[3])
+        let bool inclusive ← hir.atom_text(self.htree, rks[6]) ≡ "inclusive"
+        self.emit_int_operand(mut st, rks[1])
+        self.emit_int_operand(mut st, rks[2])
+
+        if has_step {
+            self.emit_int_operand(mut st, rks[3])
+        }
+        else {
+            st.i64_const(1)
+        }
+
+        st.i32_const(when inclusive then 1 else 0)
+        st.i32_const(when has_step then 1 else 0)
+        st.call(self.mod.imp_interval_new)
     }
 
     fn emit_enum_binop(mut FnState st, string op) → void {
@@ -6129,7 +6294,7 @@ fn is_comparison_op(string op) → bool {
 }
 
 fn is_i32_handle_kind(string k) → bool {
-    return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf"
+    return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf"
 }
 
 fn is_set_binary_method(string mname) → bool {

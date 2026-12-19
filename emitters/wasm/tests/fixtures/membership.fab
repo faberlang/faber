@@ -1,0 +1,125 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> li ← [1, 2, 3]
+    console.out ⇇ "li_hit=§\n"(2 ∈ li)
+    console.out ⇇ "li_miss=§\n"(4 ∈ li)
+    console.out ⇇ "li_not_hit=§\n"(4 ∉ li)
+    console.out ⇇ "li_not_miss=§\n"(2 ∉ li)
+
+    let list<string> ls ← ["ab", "cd", "ef"]
+    let string dyn ← "a" + "b"
+    console.out ⇇ "ls_hit=§\n"("cd" ∈ ls)
+    console.out ⇇ "ls_dyn=§\n"(dyn ∈ ls)
+    console.out ⇇ "ls_miss=§\n"("zz" ∈ ls)
+    console.out ⇇ "ls_not_hit=§\n"("zz" ∉ ls)
+    console.out ⇇ "ls_not_miss=§\n"("ab" ∉ ls)
+
+    let list<float> lf ← [0.0, 2.5, 4.0]
+    console.out ⇇ "lf_hit=§\n"(2.5 ∈ lf)
+    console.out ⇇ "lf_neg0=§\n"((-0.0) ∈ lf)
+    console.out ⇇ "lf_miss=§\n"(3.5 ∈ lf)
+    console.out ⇇ "lf_not_hit=§\n"(3.5 ∉ lf)
+    console.out ⇇ "lf_not_miss=§\n"(2.5 ∉ lf)
+    let float nan_v ← 0.0 / 0.0
+    let list<float> lnan ← [nan_v, 1.0]
+    console.out ⇇ "lf_nan=§\n"(nan_v ∈ lnan)
+    console.out ⇇ "lf_not_nan=§\n"(nan_v ∉ lnan)
+
+    let list<bool> lb ← [true]
+    console.out ⇇ "lb_hit=§\n"(true ∈ lb)
+    console.out ⇇ "lb_miss=§\n"(false ∈ lb)
+    console.out ⇇ "lb_not=§\n"(false ∉ lb)
+
+    let set<int> si ← [10, 20, 30]
+    console.out ⇇ "si_hit=§\n"(20 ∈ si)
+    console.out ⇇ "si_miss=§\n"(25 ∈ si)
+    console.out ⇇ "si_not_hit=§\n"(25 ∉ si)
+    console.out ⇇ "si_not_miss=§\n"(10 ∉ si)
+
+    let set<string> ss ← ["ab", "cd"]
+    console.out ⇇ "ss_dyn=§\n"(dyn ∈ ss)
+    console.out ⇇ "ss_miss=§\n"("xy" ∈ ss)
+    console.out ⇇ "ss_not=§\n"("xy" ∉ ss)
+
+    let map<string, int> ms ← { "alpha": 1, "beta": 2 }
+    console.out ⇇ "ms_hit=§\n"("alpha" ∈ ms)
+    console.out ⇇ "ms_miss=§\n"("gamma" ∈ ms)
+    console.out ⇇ "ms_not_hit=§\n"("gamma" ∉ ms)
+    console.out ⇇ "ms_not_miss=§\n"("beta" ∉ ms)
+
+    mut map<int, string> mi ← empty
+    mi[7] ← "seven"
+    mi[14] ← "fourteen"
+    console.out ⇇ "mi_hit=§\n"(7 ∈ mi)
+    console.out ⇇ "mi_miss=§\n"(9 ∈ mi)
+    console.out ⇇ "mi_not_hit=§\n"(9 ∉ mi)
+    console.out ⇇ "mi_not_miss=§\n"(14 ∉ mi)
+
+    let list<int> eli ← []
+    let set<int> esi ← []
+    let map<string, int> ems ← empty
+    console.out ⇇ "empty_list=§\n"(1 ∈ eli)
+    console.out ⇇ "empty_set=§\n"(1 ∈ esi)
+    console.out ⇇ "empty_map=§\n"("a" ∈ ems)
+
+    let int lo ← 2
+    let int hi ← 6
+    console.out ⇇ "re_below=§\n"(1 ∈ 2 ‥ 6)
+    console.out ⇇ "re_lo=§\n"(2 ∈ 2 ‥ 6)
+    console.out ⇇ "re_mid=§\n"(4 ∈ 2 ‥ 6)
+    console.out ⇇ "re_him1=§\n"(5 ∈ 2 ‥ 6)
+    console.out ⇇ "re_hi=§\n"(6 ∈ 2 ‥ 6)
+    console.out ⇇ "re_above=§\n"(7 ∈ 2 ‥ 6)
+    console.out ⇇ "re_not_hi=§\n"(6 ∉ 2 ‥ 6)
+    console.out ⇇ "re_not_lo=§\n"(2 ∉ 2 ‥ 6)
+
+    console.out ⇇ "ri_below=§\n"(1 ∈ 2 … 6)
+    console.out ⇇ "ri_lo=§\n"(2 ∈ 2 … 6)
+    console.out ⇇ "ri_hi=§\n"(6 ∈ 2 … 6)
+    console.out ⇇ "ri_above=§\n"(7 ∈ 2 … 6)
+    console.out ⇇ "ri_not_hi=§\n"(6 ∉ 2 … 6)
+    console.out ⇇ "ri_not_above=§\n"(7 ∉ 2 … 6)
+
+    console.out ⇇ "rdyn_in=§\n"(3 ∈ lo ‥ hi)
+    console.out ⇇ "rdyn_hi=§\n"(6 ∈ lo ‥ hi)
+    console.out ⇇ "rdyn_incl_hi=§\n"(6 ∈ lo … hi)
+
+    console.out ⇇ "rneg_excl=§\n"((-5) ∈ (-10) ‥ (-5))
+    console.out ⇇ "rneg_incl=§\n"((-5) ∈ (-10) … (-5))
+
+    console.out ⇇ "rinv_excl=§\n"(5 ∈ 10 ‥ 0)
+    console.out ⇇ "rinv_incl=§\n"(5 ∈ 10 … 0)
+
+    console.out ⇇ "rstep_hit=§\n"(4 ∈ 0 ‥ 10 step 2)
+    console.out ⇇ "rstep_off=§\n"(5 ∈ 0 ‥ 10 step 2)
+    console.out ⇇ "rstep_excl_hi=§\n"(10 ∈ 0 ‥ 10 step 2)
+    console.out ⇇ "rstep_incl_hi=§\n"(10 ∈ 0 … 10 step 2)
+    console.out ⇇ "rdesc_hit=§\n"(6 ∈ 10 ‥ 0 step 2)
+    console.out ⇇ "rdesc_off=§\n"(5 ∈ 10 ‥ 0 step 2)
+    console.out ⇇ "rdesc_start=§\n"(10 ∈ 10 ‥ 0 step 2)
+    console.out ⇇ "rdesc_excl_end=§\n"(0 ∈ 10 ‥ 0 step 2)
+    console.out ⇇ "rdesc_incl_end=§\n"(0 ∈ 10 … 0 step 2)
+
+    let _ r_excl ← 0 ‥ 10
+    let _ r_incl ← 0 … 10
+    let _ r_step ← 0 ‥ 10 step 2
+    let _ r_desc ← 10 ‥ 0 step 2
+    console.out ⇇ "rv_excl_mid=§\n"(5 ∈ r_excl)
+    console.out ⇇ "rv_excl_hi=§\n"(10 ∈ r_excl)
+    console.out ⇇ "rv_incl_hi=§\n"(10 ∈ r_incl)
+    console.out ⇇ "rv_incl_not=§\n"(10 ∉ r_incl)
+    console.out ⇇ "rv_step_hit=§\n"(4 ∈ r_step)
+    console.out ⇇ "rv_step_off=§\n"(5 ∈ r_step)
+    console.out ⇇ "rv_desc_hit=§\n"(6 ∈ r_desc)
+    console.out ⇇ "rv_desc_end=§\n"(0 ∈ r_desc)
+    console.out ⇇ "rv_desc_not_end=§\n"(0 ∉ r_desc)
+
+    if "cd" ∈ ls and 2 ∈ li and 5 ∈ r_excl {
+        console.out ⇇ "if_ok\n"
+    }
+}
