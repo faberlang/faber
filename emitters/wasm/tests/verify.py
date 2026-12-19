@@ -198,6 +198,7 @@ def test_fixtures_parity():
             "narrowed_option",
             "mut_ref_collections",
             "list_handle_slice",
+            "string_methods_and_iter",
             "wide_when_join",
             "set_methods_and_iter",
             "membership",

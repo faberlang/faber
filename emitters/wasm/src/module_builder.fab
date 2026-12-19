@@ -96,6 +96,12 @@ class WasmModule {
     mut int imp_text_replace
     mut int imp_text_slice
     mut int imp_text_split
+    mut int imp_text_find
+    mut int imp_text_get
+    mut int imp_text_at
+    mut int imp_text_escape
+    mut int imp_text_chars
+    mut int imp_text_char_class
     mut int imp_text_is_empty
     mut int imp_text_parse_integer
     mut int imp_text_parse_float
@@ -237,6 +243,12 @@ class WasmModule {
         self.imp_text_replace ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_replace", [i32, i32, i32], [i32])
         self.imp_text_slice ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_slice", [i32, i64, i64], [i32])
         self.imp_text_split ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_split", [i32, i32], [i32])
+        self.imp_text_find ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_find", [i32, i32, i64], [i32])
+        self.imp_text_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_get", [i32, i64], [i32])
+        self.imp_text_at ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_at", [i32, i64], [i32])
+        self.imp_text_escape ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_escape", [i32], [i32])
+        self.imp_text_chars ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_chars", [i32], [i32])
+        self.imp_text_char_class ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_char_class", [i32, i32], [i32])
         self.imp_text_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_is_empty", [i32], [i32])
         self.imp_text_parse_integer ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_integer", [i32], [i64])
         self.imp_text_parse_float ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_float", [i32], [f64])
@@ -581,6 +593,12 @@ fn new_module() → WasmModule {
         imp_text_replace ← -1,
         imp_text_slice ← -1,
         imp_text_split ← -1,
+        imp_text_find ← -1,
+        imp_text_get ← -1,
+        imp_text_at ← -1,
+        imp_text_escape ← -1,
+        imp_text_chars ← -1,
+        imp_text_char_class ← -1,
         imp_text_is_empty ← -1,
         imp_text_parse_integer ← -1,
         imp_text_parse_float ← -1,

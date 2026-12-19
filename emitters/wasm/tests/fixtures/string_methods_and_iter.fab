@@ -1,0 +1,146 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn join_parts(list<string> xs, string sep) → string {
+    mut string out ← ""
+    mut int i ← 0
+
+    for from xs let x {
+        if i ≻ 0 {
+            out ← «§§»(out, sep)
+        }
+
+        out ← «§§»(out, x)
+        i ← i + 1
+    }
+
+    return out
+}
+
+fn check_at(string s, int i) → string[1] ⇥ string {
+    return s.at(i)
+}
+
+fn iter_from_cursor(string s) → generator<string[1]> {
+    return s.iterator()
+}
+
+main {
+    let string s ← "a🚀b←c🚀d"
+    let string empty ← ""
+
+    # find: hit, miss, offset, non-BMP scalar, empty needle, boundary offsets
+    console.out ⇇ "find1: § § § §\n"(s.find("🚀") ⁇ -1, s.find("←") ⁇ -1, s.find("d") ⁇ -1, s.find("z") ⁇ -1)
+    console.out ⇇ "find2: § § § §\n"(s.find("🚀", 0) ⁇ -1, s.find("🚀", 2) ⁇ -1, s.find("🚀", 6) ⁇ -1, s.find("a", 1) ⁇ -1)
+    console.out ⇇ "find3: § § § § §\n"(s.find("", 0) ⁇ -1, s.find("", 2) ⁇ -1, s.find("", 7) ⁇ -1, s.find("", 8) ⁇ -1, s.find("", -1) ⁇ -1)
+    console.out ⇇ "find4: § § §\n"(empty.find("") ⁇ -1, empty.find("", 0) ⁇ -1, empty.find("x") ⁇ -1)
+    console.out ⇇ "find5: § §\n"("aaaa".find("aa", 1) ⁇ -1, "aaaa".find("aa", 3) ⁇ -1)
+    console.out ⇇ "find6: §\n"(s.find("b", 99) ⁇ -1)
+
+    # get: scalar index returning string[1] ∪ none
+    console.out ⇇ "get: § § § § § §\n"(s.get(0) ⁇ "?", s.get(1) ⁇ "?", s.get(3) ⁇ "?", s.get(7) ⁇ "?", s.get(-1) ⁇ "?", empty.get(0) ⁇ "?")
+
+    # at: valid scalar index + out-of-bounds fallback (including via helper)
+    let string[1] a1 ← s.at(1) ⊥ "?"
+    let string[1] a2 ← s.at(3) ⊥ "?"
+    let string[1] a3 ← s.at(7) ⊥ "?"
+    let string[1] a4 ← s.at(-1) ⊥ "?"
+    let string[1] a5 ← check_at(s, 5) ⊥ "?"
+    let string[1] a6 ← check_at(s, 99) ⊥ "?"
+    console.out ⇇ "at: § § § § § §\n"(a1, a2, a3, a4, a5, a6)
+
+    # escape: all 18 regex metacharacters + non-ASCII + empty
+    console.out ⇇ "esc1: §\n"("a.b*c+d?e(f)[g]{h}^i$j|k\\l".escape())
+    console.out ⇇ "esc2: §\n"("#&-~ é😀 plain".escape())
+    console.out ⇇ "esc3: '§'\n"(empty.escape())
+
+    # iterator(): direct, stored local, returned from fn, empty
+    mut list<string> p1 ← []
+
+    for from s.iterator() let ch {
+        p1.append(ch)
+    }
+
+    console.out ⇇ "iter1: §\n"(join_parts(p1, "|"))
+
+    let _ cur ← s.iterator()
+    mut list<string> p2 ← []
+
+    for from cur let ch {
+        if ch ≡ "←" then continue
+
+        if ch ≡ "d" then break
+
+        p2.append(ch)
+    }
+
+    console.out ⇇ "iter2: §\n"(join_parts(p2, "|"))
+
+    mut list<string> p3 ← []
+
+    for from iter_from_cursor("x😀y") let ch {
+        p3.append(ch)
+    }
+
+    console.out ⇇ "iter3: §\n"(join_parts(p3, "|"))
+
+    mut int ec ← 0
+
+    for from empty.iterator() let ch {
+        ec ← ec + 1
+    }
+
+    console.out ⇇ "iter4: §\n"(ec)
+
+    # for from string directly (including non-BMP scalars, guard, empty)
+    mut list<string> p4 ← []
+
+    for from s let ch {
+        p4.append(ch)
+    }
+
+    console.out ⇇ "for1: §\n"(join_parts(p4, ":"))
+
+    mut list<string> p5 ← []
+
+    for from "a🚀b←c" let ch if ch ≢ "b" {
+        p5.append(ch)
+    }
+
+    console.out ⇇ "for2: §\n"(join_parts(p5, ":"))
+
+    mut int ec2 ← 0
+
+    for from empty let ch {
+        ec2 ← ec2 + 1
+    }
+
+    console.out ⇇ "for3: §\n"(ec2)
+
+    # ascii receiver: find, get, at, iterator, for from
+    let ascii ak ← 'k:v'
+    console.out ⇇ "ascii: § § §\n"(ak.find(':') ⁇ -1, ak.get(1) ⁇ '?', ak.at(2) ⊥ '?')
+    mut list<string> pa ← []
+
+    for from ak let ch {
+        pa.append(ch)
+    }
+
+    console.out ⇇ "ascii_for: §\n"(join_parts(pa, ","))
+
+    # scalar text classification methods (Unicode)
+    let string[1] arabic ← "٣" ↦ string[1] ⊥ "?"
+    let string[1] bold_zero ← "𝟎" ↦ string[1] ⊥ "?"
+    let string[1] super2 ← "²" ↦ string[1] ⊥ "?"
+    let string[1] greek ← "Ω" ↦ string[1] ⊥ "?"
+    let string[1] emspace ← "\u{2003}" ↦ string[1] ⊥ "?"
+    let string[1] lower_e ← "é" ↦ string[1] ⊥ "?"
+    let string[1] ctrl ← "\u{007f}" ↦ string[1] ⊥ "?"
+    let ascii[1] seven ← '7'
+    console.out ⇇ "cls1: § § § §\n"(arabic.digit(), bold_zero.digit(), super2.digit(), greek.letter())
+    console.out ⇇ "cls2: § § § §\n"(emspace.space(), greek.upper(), lower_e.lower(), ctrl.control())
+    console.out ⇇ "cls3: § § § §\n"(ctrl.ascii(), lower_e.ascii(), seven.digit(), seven.letter())
+}
