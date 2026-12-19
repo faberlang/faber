@@ -16,6 +16,8 @@ mod declaration_summary;
 mod digest;
 mod exact_hit;
 mod generation_store;
+#[cfg(feature = "hir-fhir")]
+mod hir_validation;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
@@ -68,6 +70,11 @@ pub use exact_hit::{
     WholePackageEligibility, WholePackageMissReason, WholePackagePublishEligibility,
     WholePackageReuseRequest, compute_exact_package_key, evaluate_exact_hit,
     evaluate_publish_eligibility, evaluate_request_eligibility,
+};
+#[cfg(feature = "hir-fhir")]
+pub use hir_validation::{
+    ExternalDefValidationError, ValidatedExternalDefs, build_external_definition_map,
+    decode_package_hir_sexp, validate_package_hir_artifact,
 };
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,

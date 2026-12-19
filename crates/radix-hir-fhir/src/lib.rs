@@ -32,8 +32,12 @@ pub mod emitter_package;
 pub mod loaded;
 mod step_fact;
 mod validate;
-/// Direct typed validation of in-memory [`HirArtifact`] snapshots matching [`decode_sexp`].
-pub use validate::validate_hir_artifact;
+/// Direct typed validation of in-memory [`HirArtifact`] snapshots matching [`decode_sexp`],
+/// plus package-scoped external-definition validation.
+pub use validate::{
+    ExternalDefExpectation, ExternalDefKind, ExternalDefinitionMap, validate_hir_artifact,
+    validate_hir_artifact_with_external_defs,
+};
 
 #[cfg(test)]
 #[path = "words_test.rs"]
@@ -58,7 +62,7 @@ pub mod package;
 /// Canonical S-expression primitives for portable HIR values.
 pub mod sexp;
 /// Whole-artifact S-expression codec and integrity boundary.
-pub use sexp::{decode_sexp, encode_sexp, encode_sexp_compact};
+pub use sexp::{decode_sexp, decode_sexp_with_external_defs, encode_sexp, encode_sexp_compact};
 mod shape;
 
 #[cfg(test)]
@@ -96,6 +100,8 @@ mod shaped_conversion_test;
 mod test_support;
 #[cfg(test)]
 mod validate_artifact_test;
+#[cfg(test)]
+mod validate_external_defs_test;
 #[cfg(test)]
 mod widen_node_test;
 
