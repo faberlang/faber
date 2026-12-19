@@ -13,6 +13,10 @@ publish = false
 name = "faber_rt_clif"
 crate-type = ["staticlib", "rlib"]
 
+[features]
+# Test-only arena allocation counters; disabled in production builds.
+test-counters = []
+
 [lints]
 workspace = true
 
