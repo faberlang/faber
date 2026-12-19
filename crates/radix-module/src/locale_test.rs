@@ -915,86 +915,35 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
     assert_eq!(pack.keyword_token_kind("入口"), Some(TokenKind::Incipit));
     assert_eq!(pack.keyword_token_kind("函数"), Some(TokenKind::Functio));
     assert_eq!(pack.keyword_token_kind("functio"), None);
-    assert_eq!(pack.keyword_suggestion("函教"), Some("函数".to_string()));
+    assert_eq!(pack.keyword_suggestion("函教"), None);
 }
 
-/// PRP-055: long ordinary identifiers fall outside the pack length window and
-/// return `None` without an edit-distance hit (fast-reject pre-check).
 #[test]
-fn keyword_suggestion_fast_rejects_obvious_non_keywords() {
-    let pack = LocalePack::from_toml_str(
-        r#"
-[pack]
-id = "zh-Hans"
-fallback = ["la"]
-
-[keywords]
-functio = { canonical = "函数", aliases = ["函數"] }
-si = "如果"
-sin = "否则如果"
-secus = "否则"
-
-[llm]
-system_prompt_snippet = "emit Chinese reader-locale Faber"
-exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
-"#,
-    )
-    .expect("pack should validate");
-
-    // Far longer than any keyword spelling ± threshold → pack-level reject.
-    assert_eq!(pack.keyword_suggestion("this_is_a_perfectly_ordinary_identifier_name"), None);
-    // Far shorter / empty-like relative to multi-char keywords still eligible by
-    // length may return None after distance scoring — length gate must not
-    // invent suggestions for unrelated short tokens either.
-    assert_eq!(pack.keyword_suggestion("xyzzy_not_a_keyword_at_all"), None);
-}
-
-/// PRP-055: near-miss typos within the one-edit threshold still suggest the
-/// canonical spelling after the length gate (no semantic change).
-#[test]
-fn keyword_suggestion_preserves_near_miss_and_exact_fold_hits() {
+fn keyword_suggestion_matches_only_folded_spellings() {
     let pack = latin_locale_pack();
-
-    // One-edit miss on a long keyword still suggests.
-    assert_eq!(pack.keyword_suggestion("functiu"), Some("functio".to_string()));
-    // One-edit miss on another long keyword.
-    assert_eq!(pack.keyword_suggestion("ceterom"), Some("ceterum".to_string()));
-    // Distinctive multi-char typo (not shared with other short keywords).
-    assert_eq!(pack.keyword_suggestion("functiio"), Some("functio".to_string()));
-    // Unrelated short token: distance beyond the one-edit threshold stays None.
-    assert_eq!(pack.keyword_suggestion("qq"), None);
-    // Far-too-long identifier: pack-level length gate rejects.
-    assert_eq!(pack.keyword_suggestion("supercalifragilisticexpialidocious_ident"), None);
+    assert_eq!(pack.keyword_suggestion("funct\u{ed}o"), Some("functio".to_string()));
+    for ident in [
+        "functiu",
+        "ceterom",
+        "functiio",
+        "qq",
+        "this_is_a_perfectly_ordinary_identifier_name",
+    ] {
+        assert_eq!(
+            pack.keyword_suggestion(ident),
+            None,
+            "{ident:?} is not a folded keyword spelling"
+        );
+    }
 
     let english = installed_pack("en");
     for ident in ["n", "a", "i", "r", "f", "o", "s"] {
         assert_eq!(
             english.keyword_suggestion(ident),
             None,
-            "one-character identifier {ident:?} must not be suggested as a keyword typo"
+            "one-character identifier {ident:?} must not be suggested as a keyword"
         );
     }
-
-    // Chinese near-miss still works on a localized pack (exact-fold path unchanged).
-    let zh = LocalePack::from_toml_str(
-        r#"
-[pack]
-id = "zh-Hans"
-fallback = ["la"]
-
-[keywords]
-functio = { canonical = "函数", aliases = ["函數"] }
-si = "如果"
-sin = "否则如果"
-secus = "否则"
-
-[llm]
-system_prompt_snippet = "emit Chinese reader-locale Faber"
-exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
-"#,
-    )
-    .expect("pack should validate");
-    assert_eq!(zh.keyword_suggestion("函教"), Some("函数".to_string()));
 }
 
 #[test]
@@ -4224,103 +4173,6 @@ fn every_installed_pack_renders_match_pattern_comma_retired() {
         DiagnosticId::MatchPatternCommaRetired,
         &["casu", "cum"],
     );
-}
-
-fn suggestion_candidate(file: &str, spelling: &str, suggestion: &str, span: Span) -> Diagnostic {
-    Diagnostic::from_locale_suggestion(
-        file,
-        "0123456789012345678901234567890123456789",
-        &LocaleSuggestion {
-            pack_id: "test".to_owned(),
-            spelling: spelling.to_owned(),
-            suggestion: suggestion.to_owned(),
-            span,
-        },
-    )
-}
-
-fn error_at(file: &str, phase: crate::diagnostics::DiagnosticPhase, id: DiagnosticId, span: Span) -> Diagnostic {
-    Diagnostic::from_id_bridged(id)
-        .with_phase(phase)
-        .with_source_context(file, "0123456789012345678901234567890123456789", span)
-}
-
-fn kept_spellings(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<String> {
-    Diagnostic::filter_locale_suggestions(candidates, diagnostics)
-        .iter()
-        .filter_map(|d| {
-            d.args
-                .iter()
-                .find(|arg| arg.name == "spelling")
-                .map(|arg| arg.value.clone())
-        })
-        .collect()
-}
-
-#[test]
-fn locale_suggestion_filter_keeps_accent_matches_and_guesses_at_error_spans_only() {
-    use crate::diagnostics::DiagnosticPhase;
-
-    let guess = suggestion_candidate("a.fab", "clamq", "clamp", Span { start: 10, end: 15 });
-    let accent = suggestion_candidate("a.fab", "ham", "hàm", Span { start: 20, end: 23 });
-    let candidates = vec![guess, accent];
-
-    // No error anywhere: the accent match stays, the edit-distance guess goes.
-    assert_eq!(kept_spellings(candidates.clone(), &[]), vec!["ham"]);
-
-    // A parse error overlapping the span, or a name-lookup failure at it, keeps the guess.
-    for error in [
-        error_at(
-            "a.fab",
-            DiagnosticPhase::Parse,
-            DiagnosticId::ExpectedExpression,
-            Span { start: 12, end: 14 },
-        ),
-        error_at(
-            "a.fab",
-            DiagnosticPhase::Analysis,
-            DiagnosticId::UnknownIdentifier,
-            Span { start: 10, end: 15 },
-        ),
-        error_at(
-            "a.fab",
-            DiagnosticPhase::Analysis,
-            DiagnosticId::UndefinedName,
-            Span { start: 10, end: 15 },
-        ),
-    ] {
-        assert_eq!(kept_spellings(candidates.clone(), &[error]), vec!["clamq", "ham"]);
-    }
-
-    // Errors elsewhere in the file, in another file, or of another kind keep it out.
-    for error in [
-        error_at(
-            "a.fab",
-            DiagnosticPhase::Parse,
-            DiagnosticId::ExpectedExpression,
-            Span { start: 30, end: 33 },
-        ),
-        error_at(
-            "b.fab",
-            DiagnosticPhase::Parse,
-            DiagnosticId::ExpectedExpression,
-            Span { start: 10, end: 15 },
-        ),
-        error_at(
-            "a.fab",
-            DiagnosticPhase::Analysis,
-            DiagnosticId::WriteCallee,
-            Span { start: 10, end: 15 },
-        ),
-        error_at(
-            "a.fab",
-            DiagnosticPhase::Analysis,
-            DiagnosticId::TypeMismatch,
-            Span { start: 10, end: 15 },
-        ),
-    ] {
-        assert_eq!(kept_spellings(candidates.clone(), &[error]), vec!["ham"]);
-    }
 }
 
 // ---------------------------------------------------------------------------

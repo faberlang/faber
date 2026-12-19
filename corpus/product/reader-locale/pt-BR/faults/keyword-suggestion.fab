@@ -2,5 +2,5 @@
 locale = "pt-BR"
 
 +++ faber
-# Fault: misspelled/fullwidth keyword (LOCALE002 suggestion).
-ffunção saudar() { }
+# Fault: keyword written without its accents (LOCALE002 suggestion).
+funcao saudar() { }

@@ -9,7 +9,7 @@
 //! spelling rows and derived caches coherent: direct mutation of public rows does not rebuild
 //! private caches. Missing emit spellings can fall back to Latin without authorizing Latin
 //! source input. Load errors are returned as data; loaders can read files and cache construction
-//! can register shared suggestion memos. Template rendering returns text without emitting it;
+//! rebuilds derived lookup tables. Template rendering returns text without emitting it;
 //! this adapter adds no effects, file writes, or subprocesses. The lexer consumes `KeywordPack`;
 //! semantic analysis and Faber re-emission consume the corresponding identity and spelling
 //! projections.

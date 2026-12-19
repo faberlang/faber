@@ -301,7 +301,7 @@ pub trait KeywordPack {
         false
     }
 
-    /// Suggest an owned canonical reader spelling for a normalized near-miss.
+    /// Suggest an owned canonical reader spelling for an accent/width variant.
     ///
     /// `None` means no suggestion. The scanner calls this only when neither a
     /// keyword nor a type lookup declared the spelling. A suggestion records an

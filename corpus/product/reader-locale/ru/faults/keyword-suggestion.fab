@@ -2,5 +2,5 @@
 locale = "ru"
 
 +++ faber
-# Fault: misspelled keyword (LOCALE002 suggestion).
-ффункция приветствуй() { }
+# Fault: keyword written with a stress mark (LOCALE002 suggestion).
+фу́нкция приветствуй() { }

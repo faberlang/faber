@@ -1,6 +1,0 @@
-+++ toml
-locale = "es"
-
-+++ faber
-# Fault: keyword with a doubled letter (LOCALE002 suggestion).
-funciónn ¡Adiós!() { }

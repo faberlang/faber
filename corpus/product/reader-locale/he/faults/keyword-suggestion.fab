@@ -2,5 +2,5 @@
 locale = "he"
 
 +++ faber
-# Fault: misspelled keyword (LOCALE002 suggestion).
-פפונקציה ברך() { }
+# Fault: keyword written with niqqud (LOCALE002 suggestion).
+פוּנקציה ברך() { }

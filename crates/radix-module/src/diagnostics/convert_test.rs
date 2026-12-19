@@ -456,12 +456,4 @@ fn phase_converters_attach_central_diagnostic_ids() {
     };
     let suggestion_diag = from_locale_suggestion("a.fab", "fnct foo()", &suggestion);
     assert_eq!(suggestion_diag.diagnostic_id(), Some(DiagnosticId::LocaleKeywordSuggestion));
-
-    // Flat DiagnosticId-only name-lookup error authorizes overlapping edit-distance guess.
-    let flat_unknown = Diagnostic::from_id(DiagnosticId::UnknownIdentifier, "E0510")
-        .with_phase(DiagnosticPhase::Analysis)
-        .with_file("a.fab")
-        .with_span(Span::new(0, 4));
-    let kept = Diagnostic::filter_locale_suggestions(vec![suggestion_diag], &[flat_unknown]);
-    assert_eq!(kept.len(), 1);
 }

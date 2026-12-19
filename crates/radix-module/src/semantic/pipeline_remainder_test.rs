@@ -35,19 +35,19 @@ fn th_th_sample_still_checks_without_locale002_advisories() {
             )
         })
         .count();
-    // `ผ่าน` is a valid identifier that only edit distance ties to the keyword
-    // `อ่าน`; with no error at its span (D-2) it draws no advisory.
+    // `ผ่าน` is a valid identifier one edit from the keyword `อ่าน`; it is not
+    // an accent variant of it, so it draws no advisory.
     assert_eq!(
         locale002, 0,
         "th-TH example must draw no LOCALE002 advisory on valid code: {:?}",
         result.diagnostics
     );
-    // The accent/width match (phase 1) stays always on: the same keyword
-    // without its tone mark folds to the keyword and is still suggested.
+    // The same keyword without its tone mark folds to the keyword and is
+    // suggested.
     assert_eq!(
         pack.keyword_suggestion("อาน").as_deref(),
         Some("อ่าน"),
-        "phase-1 accent match must still fire"
+        "the accent match must fire"
     );
 }
 

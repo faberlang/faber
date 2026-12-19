@@ -582,13 +582,11 @@ fn check_diagnostics_for_source_internal(
         }
         return result;
     }
-    // Reader-locale suggestions wait until the check result is known: an
-    // edit-distance guess is shown only where an error sits at its span.
+    // Reader-locale suggestions follow the check diagnostics.
     let mut locale_candidates = Vec::new();
     let mut result =
         check_source_deferring_locale(name, source, options, &mut locale_candidates, capture.as_deref_mut());
-    let kept = crate::diagnostics::Diagnostic::filter_locale_suggestions(locale_candidates, &result.diagnostics);
-    result.diagnostics.extend(kept);
+    result.diagnostics.extend(locale_candidates);
     // WHY: a failed check of a source with no declared locale is the case where
     // a wrong-locale read hides behind unknown-identifier errors. The note is
     // advisory only; it never changes the locale the source was read in. A
@@ -663,11 +661,11 @@ pub fn source_declares_locale(name: &str, source: &str) -> bool {
     })
 }
 
-/// Run the phase pipeline while deferring suggestions until error spans are known.
+/// Run the phase pipeline while deferring locale suggestions to the outer wrapper.
 ///
 /// Lex/load failures stop immediately; recovered parse items can still produce
-/// semantic diagnostics. `locale_candidates` is advisory output to be filtered
-/// by the outer wrapper, not part of the success tally.
+/// semantic diagnostics. `locale_candidates` is advisory output the outer
+/// wrapper appends after the check diagnostics, not part of the success tally.
 fn check_source_deferring_locale(
     name: &str,
     source: &str,
@@ -994,7 +992,7 @@ fn check_source_deferring_locale(
     }
 }
 
-/// Keep speculative locale suggestions separate from unconditional mixed-script advisories.
+/// Keep deferred locale suggestions separate from immediate mixed-script advisories.
 fn collect_locale_diagnostics(
     diagnostics: &mut Vec<crate::diagnostics::Diagnostic>,
     locale_candidates: &mut Vec<crate::diagnostics::Diagnostic>,

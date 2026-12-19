@@ -2,5 +2,5 @@
 locale = "es"
 
 +++ faber
-# Fault: misspelled/fullwidth keyword (LOCALE002 suggestion).
-ffunción ¡Adiós!() { }
+# Fault: keyword written without its accent (LOCALE002 suggestion).
+funcion ¡Adiós!() { }

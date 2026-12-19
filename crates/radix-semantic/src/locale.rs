@@ -29,10 +29,8 @@
 //!
 //! Loaders return structured errors rather than emitting diagnostics or returning
 //! partial packs. Path loaders read pack text and may query exemplar metadata;
-//! string loading, image conversion, and rendering do no file I/O. Cache construction
-//! registers synchronized process-wide suggestion memos, bounded per spelling table
-//! but not in the number of tables. No path here writes files, launches processes,
-//! or executes source programs.
+//! string loading, image conversion, and rendering do no file I/O. No path here
+//! writes files, launches processes, or executes source programs.
 
 use crate::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
 use crate::{
@@ -51,7 +49,7 @@ use radix_lexer::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// Resolve a reader-written conversion policy without validating its conversion.
@@ -216,8 +214,7 @@ pub const LOCALE_PACK_SCHEMA_VERSION: u32 = 2;
 /// Treat `keywords`, `types`, and `intrinsics` as immutable after construction:
 /// their public mutability does not refresh private caches, and validation does
 /// not repair caches. Map keys must agree with each binding's `key`. Cloning
-/// copies rows and caches but shares the suggestion memo for the same spelling
-/// table; equality ignores memo contents.
+/// copies rows and caches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalePack {
     /// Pack identity, schema version, and explicitly declared fallback policy.
@@ -279,23 +276,10 @@ pub struct LocalePack {
     keyword_fallbacks: Vec<&'static str>,
     type_fallbacks: Vec<TypeBindingKind>,
 
-    // Precomputed suggestion-key forms of every keyword canonical + alias.
-    //
-    // WHY: pack-aware lexing used to run Levenshtein over every pack spelling
-    // for every ordinary identifier. Folding and length bounds are fixed at
-    // construction, so the miss path can reject impossible inputs before any
-    // edit-distance work.
-    keyword_folded_spellings: Vec<KeywordFoldedSpelling>,
-    /// Inclusive lower bound on folded input char-length that can match any
-    /// spelling under the edit-distance threshold.
-    suggestion_input_len_min: usize,
-    /// Inclusive upper bound on folded input char-length that can match any
-    /// spelling under the edit-distance threshold.
-    suggestion_input_len_max: usize,
-    /// Memo of [`LocalePack::keyword_suggestion`] results, shared by every pack
-    /// whose folded spelling table is identical. Derived data, set by
-    /// `rebuild_surfaces`.
-    suggestion_memo: SuggestionMemoHandle,
+    /// `suggestion_key` form of every suggestible keyword canonical and alias,
+    /// mapped to its canonical spelling; the first spelling in registry-key/alias
+    /// order owns a shared folded key. Derived data, set by `rebuild_surfaces`.
+    keyword_folded_spellings: HashMap<String, String>,
 
     // Exact spelling → token/type kind maps, paid once at rebuild_surfaces.
     // Canonical spellings and aliases are NFKC-normalized as cache keys, not
@@ -471,64 +455,18 @@ impl LocalePack {
 
     /// Suggest an owned canonical reader keyword spelling for arbitrary text.
     ///
-    /// Exact accent/width-folded matches win in registry-key/alias order, even
-    /// for already accepted spellings. Otherwise one edit is the whole budget:
-    /// an insertion, deletion, substitution, or adjacent transposition; ties
-    /// prefer the lexicographically smaller canonical. Retired declaration
-    /// keywords are never candidates, because the grammar refuses them. These
-    /// are suggestions only and do not authorize source acceptance.
-    ///
-    /// Returns `None` for the reserved `inf` marker, for a non-exact folded
-    /// input of length at most one, or when no candidate meets the threshold.
-    /// Pack-level and per-spelling length bounds avoid impossible distance
-    /// work. Results, including misses, are memoized by original text in a
-    /// synchronized process-wide memo shared by identical spelling tables.
+    /// Only an exact accent/width-folded match is suggested (see
+    /// [`suggestion_key`]), even for an already accepted spelling; a shared
+    /// folded key resolves in registry-key/alias order. There is no
+    /// edit-distance guessing: a typo is left to the ordinary syntax and name
+    /// diagnostics. Retired declaration keywords are never candidates, because
+    /// the grammar refuses them. These are suggestions only and do not
+    /// authorize source acceptance.
     #[must_use]
     pub fn keyword_suggestion(&self, text: &str) -> Option<String> {
-        self.suggestion_memo
-            .0
-            .get_or_compute(text, || self.compute_keyword_suggestion(text))
-    }
-
-    /// Uncached [`Self::keyword_suggestion`]; the memo's reference semantics.
-    fn compute_keyword_suggestion(&self, text: &str) -> Option<String> {
-        // `inf` is a reserved, locale-invariant width marker (the unbounded
-        // integer), one edit from the English `if`; it is never a typo.
-        if text == radix_types::NumericWidth::Inf.faber_marker() {
-            return None;
-        }
-        let folded = suggestion_key(text);
-
-        // Phase 1: exact accent/width match against precomputed folded keys.
-        if let Some(spelling) = self
-            .keyword_folded_spellings
-            .iter()
-            .find(|spelling| spelling.folded == folded)
-        {
-            return Some(spelling.canonical.clone());
-        }
-
-        // Phase 2: edit-distance only when length can still hit a keyword.
-        // One-character identifiers are common parameter and local names; do
-        // not treat them as keyword typos just because they are one edit away
-        // from short keywords like the English `fn`.
-        let input_len = folded.chars().count();
-        if input_len <= 1 {
-            return None;
-        }
-        if input_len < self.suggestion_input_len_min || input_len > self.suggestion_input_len_max {
-            return None;
-        }
-
         self.keyword_folded_spellings
-            .iter()
-            .filter_map(|spelling| keyword_suggestion_candidate(&folded, input_len, spelling))
-            .min_by(|left, right| {
-                left.distance
-                    .cmp(&right.distance)
-                    .then_with(|| left.canonical.cmp(&right.canonical))
-            })
-            .map(|candidate| candidate.canonical)
+            .get(&suggestion_key(text))
+            .cloned()
     }
 
     /// Return the type family bound to a declared canonical or alias spelling.
@@ -1009,11 +947,7 @@ impl LocalePack {
         self.keyword_fallbacks = build_keyword_fallbacks(&self.keywords);
         self.type_surfaces = build_type_surfaces(&self.types);
         self.type_fallbacks = build_type_fallbacks(&self.type_surfaces);
-        let (folded, len_min, len_max) = build_keyword_folded_spellings(&self.keywords);
-        self.keyword_folded_spellings = folded;
-        self.suggestion_input_len_min = len_min;
-        self.suggestion_input_len_max = len_max;
-        self.suggestion_memo = suggestion_memo_for(&self.keyword_folded_spellings);
+        self.keyword_folded_spellings = build_keyword_folded_spellings(&self.keywords);
         self.keyword_latin_key_by_spelling = build_keyword_latin_key_by_spelling(&self.keywords);
         self.type_binding_by_spelling = build_type_binding_by_spelling(&self.types);
         self.intrinsic_surfaces = build_intrinsic_surfaces(&self.intrinsics);
@@ -2597,10 +2531,7 @@ pub fn latin_locale_pack() -> LocalePack {
         type_surfaces: HashMap::new(),
         keyword_fallbacks: Vec::new(),
         type_fallbacks: Vec::new(),
-        keyword_folded_spellings: Vec::new(),
-        suggestion_input_len_min: 0,
-        suggestion_input_len_max: 0,
-        suggestion_memo: SuggestionMemoHandle::default(),
+        keyword_folded_spellings: HashMap::new(),
         keyword_latin_key_by_spelling: HashMap::new(),
         type_binding_by_spelling: HashMap::new(),
         intrinsic_surfaces: HashMap::new(),
@@ -3086,8 +3017,7 @@ pub fn format_locale_pack_load_error(err: &LocalePackLoadError) -> String {
 /// Fold suggestion text by NFKC, canonical decomposition, then removing marks.
 ///
 /// Two spellings with the same key are accent/width-equivalent, which is the
-/// phase-1 match of [`LocalePack::keyword_suggestion`]. Diagnostics layers use
-/// the same fold to tell that match apart from an edit-distance suggestion.
+/// only match [`LocalePack::keyword_suggestion`] makes.
 /// Case is preserved; this is suggestion matching, not exact-source acceptance.
 /// Empty input returns an empty owned string.
 #[must_use]
@@ -3098,122 +3028,14 @@ pub fn suggestion_key(text: &str) -> String {
         .collect()
 }
 
-/// Largest number of distinct identifier texts one memo retains. Past it,
-/// results are computed but not stored, so a long-lived process (a language
-/// server fed unbounded distinct identifiers) cannot grow the memo forever.
-const SUGGESTION_MEMO_CAPACITY: usize = 1 << 16;
-
-/// Process-wide memo of `keyword_suggestion` results for one folded spelling
-/// table. The result is a pure function of (table, text), so packs that carry
-/// the same table share one memo and packs that differ never do.
-#[derive(Default)]
-struct SuggestionMemo {
-    entries: Mutex<HashMap<String, Option<String>>>,
-    /// Number of uncached computations, for the call-count test.
-    #[cfg(test)]
-    computed: std::sync::atomic::AtomicUsize,
-}
-
-impl SuggestionMemo {
-    /// Cache hits and misses without holding the mutex during distance work.
-    ///
-    /// Poisoned locks retain their inner data rather than turning a performance
-    /// cache into a compiler failure. At capacity, existing hits remain usable
-    /// and new texts compute normally without retention; there is no eviction.
-    fn get_or_compute(
-        &self,
-        text: &str,
-        compute: impl FnOnce() -> Option<String>,
-    ) -> Option<String> {
-        if let Some(hit) = self
-            .entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(text)
-        {
-            return hit.clone();
-        }
-        // The lock is released while computing; two threads racing on one
-        // text compute the same pure value and the later insert is identical.
-        let value = compute();
-        #[cfg(test)]
-        self.computed
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if entries.len() < SUGGESTION_MEMO_CAPACITY {
-            entries.insert(text.to_owned(), value.clone());
-        }
-        value
-    }
-}
-
-/// Pack field wrapper: equality ignores the memo (derived data) and cloning
-/// shares it (same table by construction).
-#[derive(Clone, Default)]
-struct SuggestionMemoHandle(Arc<SuggestionMemo>);
-
-impl std::fmt::Debug for SuggestionMemoHandle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SuggestionMemoHandle")
-    }
-}
-
-impl PartialEq for SuggestionMemoHandle {
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for SuggestionMemoHandle {}
-
-/// The shared memo for a folded spelling table: one per distinct
-/// `(canonical, folded)` sequence in the process.
-///
-/// Tables and their memos remain registered for the process lifetime; only the
-/// number of text entries within each memo is bounded, not the number of tables.
-fn suggestion_memo_for(spellings: &[KeywordFoldedSpelling]) -> SuggestionMemoHandle {
-    type TableKey = Vec<(String, String)>;
-    static MEMOS: OnceLock<Mutex<HashMap<TableKey, Arc<SuggestionMemo>>>> = OnceLock::new();
-    let key: TableKey = spellings
-        .iter()
-        .map(|spelling| (spelling.canonical.clone(), spelling.folded.clone()))
-        .collect();
-    let mut memos = MEMOS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    SuggestionMemoHandle(Arc::clone(memos.entry(key).or_default()))
-}
-
-/// One pack spelling folded for suggestion matching.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct KeywordFoldedSpelling {
-    /// Canonical surface returned when this spelling is the nearest hit.
-    canonical: String,
-    /// `suggestion_key` form of a canonical or alias spelling.
-    folded: String,
-    /// Char length of `folded` (cached for the length gate).
-    folded_char_len: usize,
-}
-
-/// Owned suggestion plus its scalar-value edit distance, used for deterministic ranking.
-struct KeywordSuggestionCandidate {
-    canonical: String,
-    distance: usize,
-}
-
-/// Build precomputed folded keyword spellings and the input-length window that
-/// can still produce an edit-distance suggestion under the threshold rules.
+/// Map the folded form of every suggestible keyword spelling to its canonical.
 ///
 /// Retired declaration and membership keywords are left out entirely: their
 /// declaration or operator shape is refused, so a suggestion must never name one.
 fn build_keyword_folded_spellings(
     keywords: &BTreeMap<String, KeywordBinding>,
-) -> (Vec<KeywordFoldedSpelling>, usize, usize) {
-    let mut folded_spellings = Vec::new();
-    let mut input_len_min = usize::MAX;
-    let mut input_len_max = 0usize;
-
+) -> HashMap<String, String> {
+    let mut folded_spellings = HashMap::new();
     for binding in keywords.values() {
         if lookup_keyword_spec(&binding.key).is_some_and(|spec| {
             spec.is_retired_declaration()
@@ -3226,87 +3048,12 @@ fn build_keyword_folded_spellings(
         let surfaces = std::iter::once(binding.canonical.as_str())
             .chain(binding.aliases.iter().map(String::as_str));
         for surface in surfaces {
-            let folded = suggestion_key(surface);
-            let folded_char_len = folded.chars().count();
-            input_len_min =
-                input_len_min.min(folded_char_len.saturating_sub(SUGGESTION_EDIT_THRESHOLD));
-            input_len_max = input_len_max.max(folded_char_len + SUGGESTION_EDIT_THRESHOLD);
-            folded_spellings.push(KeywordFoldedSpelling {
-                canonical: binding.canonical.clone(),
-                folded,
-                folded_char_len,
-            });
+            folded_spellings
+                .entry(suggestion_key(surface))
+                .or_insert_with(|| binding.canonical.clone());
         }
     }
-
-    if folded_spellings.is_empty() {
-        (folded_spellings, 0, 0)
-    } else {
-        (folded_spellings, input_len_min, input_len_max)
-    }
-}
-
-/// Score one precomputed spelling when the pack-level length gate has already
-/// passed. Returns `None` when the per-spelling length gate or distance
-/// threshold rejects the candidate — without calling edit-distance on a length
-/// miss.
-fn keyword_suggestion_candidate(
-    folded_input: &str,
-    input_len: usize,
-    spelling: &KeywordFoldedSpelling,
-) -> Option<KeywordSuggestionCandidate> {
-    let threshold = SUGGESTION_EDIT_THRESHOLD;
-    if input_len.abs_diff(spelling.folded_char_len) > threshold {
-        return None;
-    }
-    let distance = edit_distance(folded_input, &spelling.folded);
-    (distance <= SUGGESTION_EDIT_THRESHOLD).then(|| KeywordSuggestionCandidate {
-        canonical: spelling.canonical.clone(),
-        distance,
-    })
-}
-
-/// The whole edit budget for a spelling suggestion: one edit, short or long.
-///
-/// Two-edit matches are ordinary words as often as typos (`status` against the
-/// English `static`, `suite` against `write`), so only an unambiguous
-/// single-edit miss is suggested.
-const SUGGESTION_EDIT_THRESHOLD: usize = 1;
-
-/// Optimal string alignment distance over Unicode scalar values: Levenshtein
-/// plus adjacent transposition.
-///
-/// Insertion, deletion, and substitution cost one, and a swap of two adjacent
-/// characters also costs one (`whlie` against `while`). Empty strings work
-/// through the initialized boundary row.
-fn edit_distance(left: &str, right: &str) -> usize {
-    let left: Vec<char> = left.chars().collect();
-    let right: Vec<char> = right.chars().collect();
-    let mut two_back = vec![0; right.len() + 1];
-    let mut previous: Vec<usize> = (0..=right.len()).collect();
-    let mut current = vec![0; right.len() + 1];
-
-    for (left_index, left_ch) in left.iter().enumerate() {
-        current[0] = left_index + 1;
-        for (right_index, right_ch) in right.iter().enumerate() {
-            let substitution = previous[right_index] + usize::from(left_ch != right_ch);
-            let insertion = current[right_index] + 1;
-            let deletion = previous[right_index + 1] + 1;
-            let mut best = substitution.min(insertion).min(deletion);
-            if left_index > 0
-                && right_index > 0
-                && *left_ch == right[right_index - 1]
-                && left[left_index - 1] == *right_ch
-            {
-                best = best.min(two_back[right_index - 1] + 1);
-            }
-            current[right_index + 1] = best;
-        }
-        std::mem::swap(&mut two_back, &mut previous);
-        std::mem::swap(&mut previous, &mut current);
-    }
-
-    previous[right.len()]
+    folded_spellings
 }
 
 /// Use filesystem identity when available, otherwise retain the caller's path.
@@ -4577,8 +4324,8 @@ impl LocalePack {
     /// path checks. Successful reconstruction proves revision compatibility
     /// and cache construction, not semantic validity of the rows.
     ///
-    /// Cache construction joins the process-wide suggestion memo for an
-    /// identical folded keyword table, just as TOML pack construction does.
+    /// Cache construction rebuilds the folded keyword suggestion table, just
+    /// as TOML pack construction does.
     ///
     /// # Errors
     ///
@@ -4628,10 +4375,7 @@ impl LocalePack {
             type_surfaces: HashMap::new(),
             keyword_fallbacks: Vec::new(),
             type_fallbacks: Vec::new(),
-            keyword_folded_spellings: Vec::new(),
-            suggestion_input_len_min: 0,
-            suggestion_input_len_max: 0,
-            suggestion_memo: SuggestionMemoHandle::default(),
+            keyword_folded_spellings: HashMap::new(),
             keyword_latin_key_by_spelling: HashMap::new(),
             type_binding_by_spelling: HashMap::new(),
             intrinsic_surfaces: HashMap::new(),
@@ -4758,10 +4502,7 @@ impl ReaderPackToml {
             type_surfaces: HashMap::new(),
             keyword_fallbacks: Vec::new(),
             type_fallbacks: Vec::new(),
-            keyword_folded_spellings: Vec::new(),
-            suggestion_input_len_min: 0,
-            suggestion_input_len_max: 0,
-            suggestion_memo: SuggestionMemoHandle::default(),
+            keyword_folded_spellings: HashMap::new(),
             keyword_latin_key_by_spelling: HashMap::new(),
             type_binding_by_spelling: HashMap::new(),
             intrinsic_surfaces: HashMap::new(),

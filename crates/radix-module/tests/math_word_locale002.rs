@@ -1,5 +1,5 @@
 //! A math prefix word (`sin`, `exp`, …) is a built-in operator spelling, never
-//! a keyword near-miss: a refused shadowed `sin(x)` draws `SEM001` alone, with
+//! a keyword suggestion: a refused shadowed `sin(x)` draws `SEM001` alone, with
 //! no `LOCALE002` guess that `sin` meant `bin`.
 
 use radix_module::diagnostics::DiagnosticId;
@@ -39,6 +39,6 @@ fn shadowed_math_word_call_draws_no_keyword_guess() {
                 Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
             ) && arg(d, "spelling") == Some("sin")
         }),
-        "a math word is never a keyword near-miss: {diagnostics:?}"
+        "a math word is never a keyword suggestion: {diagnostics:?}"
     );
 }

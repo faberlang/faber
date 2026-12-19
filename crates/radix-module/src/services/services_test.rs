@@ -1312,15 +1312,14 @@ fn check_valid_identifier_near_keyword_draws_no_locale002() {
 }
 
 #[test]
-fn check_misspelled_name_at_resolve_error_keeps_locale002() {
-    // The misspelled `clas` is rejected by the resolver at its own span, so its
-    // one-edit guess is shown.
-    let result = check_with_installed_pack("en", "main {\n  let int clamp ← 1\n  print clas\n}\n");
+fn check_misspelled_name_at_resolve_error_draws_no_locale002() {
+    // `clas` is one edit from the English `class` and rejected by the resolver
+    // at its own span; the unknown-name error is the whole report.
+    let result = check_with_installed_pack("en", "main {\n  let int clamp ← 1\n  let int other ← clas\n}\n");
 
     assert!(!result.success);
-    assert_eq!(
-        check_locale002_spellings(&result),
-        vec!["clas".to_string()],
+    assert!(
+        check_locale002_spellings(&result).is_empty(),
         "diagnostics: {:?}",
         result.diagnostics
     );
@@ -1328,10 +1327,10 @@ fn check_misspelled_name_at_resolve_error_keeps_locale002() {
 
 #[test]
 fn check_ordinary_english_names_draw_no_locale002() {
-    // Each name is undeclared, so a resolve error sits at its span: the
-    // error-span filter alone would keep an edit-distance guess.
-    for name in ["status", "suite"] {
-        let source = format!("main {{\n  print {name}\n}}\n");
+    // Each name is undeclared, so an unknown-identifier error sits at its span;
+    // short names one edit from short keywords still draw no keyword guess.
+    for name in ["status", "suite", "id", "sub", "out", "req", "res", "len", "db", "io"] {
+        let source = format!("main {{\n  let int value ← {name}\n}}\n");
         let result = check_with_installed_pack("en", &source);
 
         assert!(!result.success);
@@ -1354,8 +1353,8 @@ fn check_ordinary_english_names_draw_no_locale002() {
 #[test]
 fn check_retired_declaration_word_draws_no_locale002() {
     // `statik` is one edit from the English `static`, whose declaration shape is
-    // refused, so it is never suggested even at an error span.
-    let result = check_with_installed_pack("en", "main {\n  print statik\n}\n");
+    // refused.
+    let result = check_with_installed_pack("en", "main {\n  let int value ← statik\n}\n");
 
     assert!(!result.success);
     assert!(
@@ -1374,9 +1373,9 @@ fn check_retired_declaration_word_draws_no_locale002() {
 }
 
 #[test]
-fn check_misspelled_keyword_at_parse_error_keeps_locale002() {
+fn check_misspelled_keyword_at_parse_error_draws_no_locale002() {
     // `retorn` is one edit from the English `return`; the parser rejects it.
-    let result = check_with_installed_pack("en", "main {\n    print 1 retorn\n}\n");
+    let result = check_with_installed_pack("en", "main {\n    return (1\n    retorn 1\n}\n");
 
     assert!(!result.success);
     assert!(
@@ -1387,9 +1386,22 @@ fn check_misspelled_keyword_at_parse_error_keeps_locale002() {
         "expected a parse error: {:?}",
         result.diagnostics
     );
+    assert!(
+        check_locale002_spellings(&result).is_empty(),
+        "diagnostics: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn check_unaccented_keyword_keeps_locale002() {
+    // `funcao` folds to the pt-BR `função`, so the exact accent match is shown.
+    let result = check_with_installed_pack("pt-BR", "funcao saudar() { }\n");
+
+    assert!(!result.success);
     assert_eq!(
         check_locale002_spellings(&result),
-        vec!["retorn".to_string()],
+        vec!["funcao".to_string()],
         "diagnostics: {:?}",
         result.diagnostics
     );

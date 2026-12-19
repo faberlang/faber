@@ -21,7 +21,7 @@ const WARN_LABEL: &str = "W0046";
 
 /// `branchy` = 13 standalone assigning `if` branches (score 13, over the baked
 /// default 12); `steady` = 12 branches (score 12, exactly at it). Identifiers
-/// avoid pack keyword near-misses so LOCALE002 suggestions stay out of the counts.
+/// avoid accent variants of pack keywords so LOCALE002 suggestions stay out of the counts.
 const MAIN_FAB: &str = r#"+++
 locale = "en"
 +++

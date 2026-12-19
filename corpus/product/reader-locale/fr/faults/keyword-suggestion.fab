@@ -2,5 +2,5 @@
 locale = "fr"
 
 +++ faber
-# Fault: misspelled keyword (LOCALE002 suggestion).
-ffonction saluer() { }
+# Fault: keyword written with a stray accent (LOCALE002 suggestion).
+fônction saluer() { }

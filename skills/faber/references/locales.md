@@ -412,8 +412,8 @@ help = "check for look-alike characters from another alphabet; the name is accep
 
 Templates render structured compiler facts. They do not change parsing or
 semantics. The locale-specific advisories are warnings, never errors:
-`W0001` (a spelling close to a keyword of the active pack; the name stays
-valid) and `W0003` (an identifier mixing scripts; probe: a Cyrillic `а`
+`W0001` (an accent or width variant of a keyword of the active pack, such as
+pt-BR `funcao` for `função`; the name stays valid) and `W0003` (an identifier mixing scripts; probe: a Cyrillic `а`
 inside a Latin name in a `zh-Hans` file).
 
 ### `[llm]`
