@@ -143,8 +143,8 @@ pub mod program {
     /// `emit` for product callbacks, and the other namespaces for discovery and graph policy.
     pub use radix_program::{
         LibraryImportBinding, PYTHON_ENTRY_FILE, PackageFile, analyze, artifact_plan, discovery,
-        emit, file_interface, frontmatter, import_graph, library, lockfile, manifest, member_path,
-        modules, paths, qualify, route_table, source_files, test_source_filter,
+        emit, file_interface, frontmatter, import_graph, ir_cache, library, lockfile, manifest,
+        member_path, modules, paths, qualify, route_table, source_files, test_source_filter,
     };
     /// Analyzed-HIR package writing and device-fragment metadata/sidecar assembly in
     /// `radix_program::fhir` and `radix_program::nucleum`; serialized data is not an execution
