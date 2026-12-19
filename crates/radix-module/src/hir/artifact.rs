@@ -352,6 +352,43 @@ pub fn load_package_unit_sexp(text: &str) -> Result<AnalyzedModule, HirArtifactE
     reconstruct_unit(artifact)
 }
 
+/// Decode and reconstruct a package unit against verified package-scoped external definitions.
+///
+/// Standalone [`radix_hir_fhir::decode_sexp`], [`load_hir_sexp`], and [`load_package_unit_sexp`]
+/// remain strict and reject unowned external `DefId`s. Only references explicitly verified by
+/// `external_defs` are admitted during decoding.
+///
+/// # Errors
+/// Returns `HirArtifactError` for malformed or trailing text, an unsupported schema version or
+/// wire shape, failed package-scoped referential integrity, incomplete executable expressions, or
+/// an invalid type snapshot in the unit or a nested provider. No partially reconstructed module
+/// is returned on any error.
+pub fn load_package_unit_sexp_with_external_defs(
+    text: &str,
+    external_defs: &radix_hir_fhir::ExternalDefinitionMap,
+) -> Result<AnalyzedModule, HirArtifactError> {
+    let artifact = radix_hir_fhir::decode_sexp_with_external_defs(text, external_defs)?;
+    portable_validity::check(&artifact)?;
+    reconstruct_unit(artifact)
+}
+
+/// Validate and reconstruct an in-memory package unit against verified external definitions.
+///
+/// Standalone [`radix_hir_fhir::validate_hir_artifact`] remains strict and unchanged.
+///
+/// # Errors
+/// Returns `HirArtifactError` for failed package-scoped referential integrity, incomplete
+/// executable expressions, or an invalid type snapshot in the unit or a nested provider. No
+/// partially reconstructed module is returned on any error.
+pub fn reconstruct_package_unit_with_external_defs(
+    artifact: radix_hir_fhir::HirArtifact,
+    external_defs: &radix_hir_fhir::ExternalDefinitionMap,
+) -> Result<AnalyzedModule, HirArtifactError> {
+    radix_hir_fhir::validate_hir_artifact_with_external_defs(&artifact, external_defs)?;
+    portable_validity::check(&artifact)?;
+    reconstruct_unit(artifact)
+}
+
 /// Reconstruct a unit already accepted by the FHIR codec's integrity checks.
 ///
 /// Both standalone and package loaders use this adapter so their arenas and side tables are

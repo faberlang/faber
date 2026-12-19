@@ -31,6 +31,8 @@ mod projection;
 mod relocation;
 mod semantic_digest;
 mod standalone_air;
+#[cfg(feature = "hir-fhir")]
+mod unit_reconstruct;
 
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
@@ -170,6 +172,11 @@ pub use standalone_air::{
     StandaloneAirDependencyEvidence, StandaloneAirMissReason, StandaloneAirMode,
     StandaloneAirRoute, StandaloneAirTransformProfile, derive_standalone_air_key,
     emit_or_load_standalone_air, validate_standalone_air_section,
+};
+#[cfg(feature = "hir-fhir")]
+pub use unit_reconstruct::{
+    ReconstructedUnit, UnitReconstructContext, UnitReconstructMissReason, UnitReconstructOutcome,
+    reconstruct_package_unit, reconstruct_package_unit_from_entry,
 };
 
 /// Schema version of the local v1 IR cache store contract.
