@@ -230,7 +230,8 @@ pub mod services {
         PortableHirOutput, PortableHirVerifyFailure, debug_portable_hir_payload,
         emit_executable_hir_document, emit_portable_hir_document,
         emit_portable_hir_document_with_host_float_widen, encode_portable_hir_package_document,
-        refresh_portable_hir_cache, verify_portable_hir_cache,
+        encode_portable_hir_package_document_with_omitted_providers, refresh_portable_hir_cache,
+        verify_portable_hir_cache,
     };
     /// Schema-1 LIR document emission and stamped `--cache` refresh, available with `lir`.
     #[cfg(feature = "lir")]
