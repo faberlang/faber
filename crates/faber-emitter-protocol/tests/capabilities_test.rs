@@ -89,3 +89,69 @@ fn refusal_parsing_and_unsupported_emission_remain_intact() {
             .any(|arg| arg.name == "target" && arg.value == "wasm")
     );
 }
+
+#[test]
+fn package_compact_hir_defaults_false_and_is_independent_of_provider_omission() {
+    let legacy: Capabilities =
+        serde_json::from_str(&descriptor("")).expect("legacy descriptor without field");
+    assert!(!legacy.package_compact_hir);
+    assert!(!legacy.package_omit_local_providers);
+    legacy.validate().expect("legacy descriptor validates");
+
+    let with_unknown: Capabilities = serde_json::from_str(&descriptor(
+        r#","package_compact_hir":true,"future_capability_flag":true,"future_meta":{"v":1}"#,
+    ))
+    .expect("unknown fields must be ignored cleanly");
+    assert!(with_unknown.package_compact_hir);
+    assert!(!with_unknown.package_omit_local_providers);
+    with_unknown
+        .validate()
+        .expect("descriptor with unknown fields validates");
+
+    for omit in [false, true] {
+        for compact in [false, true] {
+            let extra = format!(
+                r#","package_omit_local_providers":{omit},"package_compact_hir":{compact}"#
+            );
+            let caps: Capabilities =
+                serde_json::from_str(&descriptor(&extra)).expect("valid boolean combination");
+            assert_eq!(caps.package_omit_local_providers, omit);
+            assert_eq!(caps.package_compact_hir, compact);
+            caps.validate().expect("combination validates");
+            caps.check_target("wasm").expect("target matches");
+        }
+    }
+}
+
+#[test]
+fn package_compact_hir_rejects_non_boolean_and_preserves_schema_and_target_checks() {
+    let invalid =
+        serde_json::from_str::<Capabilities>(&descriptor(r#","package_compact_hir":"yes""#));
+    assert!(
+        invalid.is_err(),
+        "non-boolean package_compact_hir must fail deserialization"
+    );
+
+    let wrong_schema = format!(
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"package_compact_hir":true,"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        HIR_SCHEMA + 1
+    );
+    let mismatched: Capabilities =
+        serde_json::from_str(&wrong_schema).expect("descriptor with wrong HIR schema parses");
+    assert!(mismatched.package_compact_hir);
+    let err = mismatched
+        .validate()
+        .expect_err("schema mismatch must fail validation");
+    assert!(
+        err.contains("hir") && err.contains("schema version"),
+        "{err}"
+    );
+
+    let compatible: Capabilities =
+        serde_json::from_str(&descriptor(r#","package_compact_hir":true"#))
+            .expect("compatible descriptor");
+    let target_err = compatible
+        .check_target("other")
+        .expect_err("target mismatch must fail closed");
+    assert!(target_err.contains("wasm"), "{target_err}");
+}

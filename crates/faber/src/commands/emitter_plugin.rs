@@ -980,7 +980,12 @@ fn emit_with_artifact(
         } else {
             super::emitter_package::PackageProviderCarriage::Full
         };
-        Some(super::emitter_package::prepare_with_carriage(
+        let hir_layout = if caps.package_compact_hir {
+            super::emitter_package::PackageHirLayout::Compact
+        } else {
+            super::emitter_package::PackageHirLayout::Pretty
+        };
+        Some(super::emitter_package::prepare_with_options(
             input,
             library_home,
             requests(Tier::Hir),
@@ -993,6 +998,7 @@ fn emit_with_artifact(
             target,
             caps.supports_rational,
             carriage,
+            hir_layout,
         )?)
     } else {
         None
