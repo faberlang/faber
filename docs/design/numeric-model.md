@@ -178,6 +178,17 @@ one for a union whose members differ only in policy.
 
 **What does not change.** Ruling 16 (number families), ruling 17 (the cap, every store checked), the range rule, and the recoverable `⊥` narrowing remain. Ruling 24's explicit conversions into words reduce or clamp and cannot fail; an empty witness intersection is different, making every implicit store fail.
 
+**Saturating expressions on the host (operator ruling 2026-12-19).** On the host, an
+expression that reads a `saturating` integer cell computes the exact value and
+clamps only at the store. With `top` at the `u64` maximum, `top + 1 - 5` stored in
+a `saturating<u64>` gives 18446744073709551611. This replaces the decision of
+2026-09-29 that a `saturating` chain traps when an intermediate leaves
+[−2⁶³, 2⁶⁴ − 1]. Kernels are not covered.
+
+Not built yet: the JIT still traps in this example, and
+`corpus/behavior/saturating-word/a-saturating-u64-chain-past-two-to-the-64-overflows`
+still expects the trap.
+
 **Width and range intersect (ruling 2026-11-02).** Each part of a ranged integer
 type adds a restriction; the tighter bound controls at both ends. A runtime size
 end is legal even above the width and is not checked at binding: a size end by
