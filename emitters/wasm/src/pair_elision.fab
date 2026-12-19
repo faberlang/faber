@@ -1,0 +1,1442 @@
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# Emitter-local immutable two-integer pair eligibility analysis (#244).
+#
+# WHY:
+#   Ordinary Faber code such as `let Pair p ← Pair { x ← i, y ← i + 1 }` in
+#   a tight loop currently allocates a host struct handle via `struct_2` and
+#   reads both fields back across the Wasm-JS boundary via `field_i32_to_i64`
+#   (#242). Issue #245 will keep *proven* temporary integer pairs in two Wasm
+#   `i64` locals instead, evaluating the two constructor operand expressions
+#   once in source order and mapping each operand to its canonical `StructMeta`
+#   slot (0 or 1).
+#
+# FALLBACK TO `StructMeta`:
+#   This analysis is strictly **fail-closed**. Any binding that is NOT proven
+#   eligible — including mutable bindings, mutable or const fields, non-`int`
+#   fields (such as `string`, `f64`, `bool`, `i32`, `u8`, `b8`, `i128`, `inf`,
+#   or optionals), structs with != 2 fields, generic structs, union variants,
+#   record updates (`from other`), aliases, reassignments, field mutations
+#   (`p.x ← ...` or `p.x ↑`), closure captures, calls passing `p`, method
+#   calls on `p`, external routes, aggregate returns, display/format/sink
+#   uses, `match` subjects or `match` uncertainty, recovery uncertainty
+#   (`do`/`catch`, `⊥` call-default, `conversion` with fallback, `throw`),
+#   duplicate/shadowed DefIds, container/conditional escapes, or any unknown
+#   HIR statement/expression node — unconditionally falls back to existing
+#   `StructMeta` host-backed struct handling in `emit.fab` (`emit_ascribe`,
+#   `emit_field`, `emit_field_assign`, `emit_field_inc_dec`, and
+#   `emit_optional_chain`).
+#
+#   No IR tier, FHIR schema, host ABI, or emitted `.wasm` bytecode changes in
+#   #244. Issue #245 consumes `PairAnalysis` directly inside `emit.fab`.
+#
+# EDGE:
+#   - Source initializer order is preserved explicitly via `(init_expr_0,
+#     init_slot_0)` and `(init_expr_1, init_slot_1)`. For example,
+#     `Pair { y ← b, x ← a }` where `x` is slot 0 and `y` is slot 1 yields:
+#       field_name_0 = "x", field_name_1 = "y",
+#       init_expr_0 = <b>, init_slot_0 = 1,
+#       init_expr_1 = <a>, init_slot_1 = 0,
+#       slot_for_field("x") == 0, slot_for_field("y") == 1.
+#   - Plain `(primitive int)` is required after following `alias` nodes only
+#     (never unwrapping `ref`, `option`, `union`, `sized-numeric`, `bits`, or
+#     `modular-word`).
+#   - Recovery boundaries (`handled`, `call-default`, `conversion` fallback,
+#     `throw`) conservatively reject any candidate declared inside them, read
+#     inside them, initialized with them, or still live in an active enclosing
+#     block scope when one is encountered.
+#   - Match boundaries reject both direct `match` subjects/patterns and any
+#     candidate declared or used inside a `match` arm (`match_depth > 0`).
+#   - Any unknown HIR statement or expression tag sets `has_unknown_node`,
+#     failing closed for every candidate in that function body.
+# =============================================================================
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+@ public
+class ElidedPair {
+    let int binding_def_id
+    let string binding_name
+    let int decl_stmt_node
+    let int local_node
+    let int ctor_expr_node
+    let int struct_idx
+    let int struct_def_id
+    let string struct_name
+    let string field_name_0
+    let string field_name_1
+    let int init_expr_0
+    let int init_slot_0
+    let int init_expr_1
+    let int init_slot_1
+    let int read_count
+
+    fn slot_for_field(string fname) → int {
+        if fname ≡ self.field_name_0 then return 0
+
+        if fname ≡ self.field_name_1 then return 1
+
+        return -1
+    }
+}
+
+@ public
+class PairRejection {
+    let int binding_def_id
+    let string binding_name
+    let string struct_name
+    let string reason
+}
+
+@ public
+class PairAnalysis {
+    let list<ElidedPair> admitted
+    let list<PairRejection> rejected
+
+    fn find_admitted(int def_id) → int {
+        for range 0 ‥ self.admitted.length() let i {
+            if self.admitted[i].binding_def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+}
+
+class CandidatePair {
+    let int binding_def_id
+    let string binding_name
+    let int decl_stmt_node
+    let int local_node
+    let int ctor_expr_node
+    let int struct_idx
+    let int struct_def_id
+    let string struct_name
+    let string field_name_0
+    let string field_name_1
+    let int init_expr_0
+    let int init_slot_0
+    let int init_expr_1
+    let int init_slot_1
+    let int scope_id
+    mut int read_count
+    mut string reject_reason
+}
+
+class StructPairInfo {
+    let bool ok
+    let int struct_idx
+    let int struct_def_id
+    let string struct_name
+    let string field_name_0
+    let string field_name_1
+    let string reject_reason
+}
+
+class PairAnalyzer {
+    let sexp.Tree htree
+    let list<int> type_nodes
+    let int unit_id
+    let int items_node
+    let list<mb.StructMeta> structs
+
+    mut list<CandidatePair> candidates
+    mut list<PairRejection> rejections
+    mut list<int> seen_defs
+    mut list<int> active_scopes
+    mut int next_scope_id
+    mut int recovery_depth
+    mut int match_depth
+    mut int closure_depth
+    mut bool has_unknown_node
+    mut string unknown_tag
+
+    fn record_rejection(int def_id, string bname, string sname, string reason) → void {
+        self.rejections.append(PairRejection {
+            binding_def_id ← def_id,
+            binding_name ← bname,
+            struct_name ← sname,
+            reason ← reason
+        })
+    }
+
+    fn reject_candidate_idx(int idx, string reason) → void {
+        if idx ≺ 0 or idx ≽ self.candidates.length() then return
+
+        if self.candidates[idx].reject_reason.length() ≡ 0 {
+            self.candidates[idx].reject_reason ← reason
+        }
+    }
+
+    fn reject_candidate_def(int def_id, string reason) → void {
+        let int idx ← self.find_candidate(def_id)
+
+        if idx ≽ 0 {
+            self.reject_candidate_idx(idx, reason)
+        }
+    }
+
+    fn find_candidate(int def_id) → int {
+        for range 0 ‥ self.candidates.length() let i {
+            if self.candidates[i].binding_def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+
+    fn seen_def_contains(int def_id) → bool {
+        for from self.seen_defs let d {
+            if d ≡ def_id then return true
+        }
+
+        return false
+    }
+
+    fn record_def(int def_id) → bool {
+        if def_id ≺ 0 then return true
+
+        if self.seen_def_contains(def_id) {
+            self.reject_candidate_def(def_id, "duplicate_def_id")
+            return false
+        }
+
+        self.seen_defs.append(def_id)
+        return true
+    }
+
+    fn scope_is_active(int sid) → bool {
+        for from self.active_scopes let s {
+            if s ≡ sid then return true
+        }
+
+        return false
+    }
+
+    fn mark_active_scope_recovery() → void {
+        for range 0 ‥ self.candidates.length() let i {
+            if self.scope_is_active(self.candidates[i].scope_id) {
+                self.reject_candidate_idx(i, "recovery_uncertainty")
+            }
+        }
+    }
+
+    fn mark_unknown(string tag) → void {
+        if ¬self.has_unknown_node {
+            self.has_unknown_node ← true
+            self.unknown_tag ← tag
+        }
+    }
+
+    fn resolve_plain_alias_node(int ty_id) → int {
+        return hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+    }
+
+    # Strictly plain `int` only: rejects `sized-numeric` (i32/u8/i64/i128/f64),
+    # `bits` (b8), `modular-word`, `inf`, `bool`, `string`, `option`, `ref`,
+    # `union`, containers, and nested structs.
+    fn is_plain_int_type(int ty_id) → bool {
+        let int nid ← self.resolve_plain_alias_node(ty_id)
+
+        if nid ≺ 0 then return false
+
+        return hir.head_sym(self.htree, nid) ≡ "primitive" and hir.kid_count(self.htree, nid) ≡ 2 and hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)) ≡ "int"
+    }
+
+    # Resolve a type ID to a struct DefId following `alias` only (rejects `ref`,
+    # `option`, `union`, `enum`, etc.).
+    fn direct_struct_def_of_type(int ty_id) → int {
+        let int nid ← self.resolve_plain_alias_node(ty_id)
+
+        if nid ≺ 0 then return -1
+
+        if hir.head_sym(self.htree, nid) ≢ "struct" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+
+        return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
+    }
+
+    fn find_struct_meta(int struct_def_id) → int {
+        for range 0 ‥ self.structs.length() let i {
+            let mb.StructMeta sm ← self.structs[i]
+
+            if sm.unit_id ≡ self.unit_id and sm.def_id ≡ struct_def_id then return i
+        }
+
+        return -1
+    }
+
+    # Look up a plain top-level `(struct ...)` item in the current unit's HIR.
+    # Union variants come from `(enum ...)` items and are never returned here.
+    fn find_plain_struct_payload(int struct_def_id) → int {
+        if self.items_node ≺ 0 then return -1
+
+        let list<int> iks ← hir.kids_or_empty(self.htree, self.items_node)
+
+        for range 1 ‥ iks.length() let i {
+            let list<int> ks ← hir.kids_or_empty(self.htree, iks[i])
+
+            if ks.length() ≺ 5 then continue
+
+            let int def_id ← hir.decode_def_id(self.htree, ks[2])
+
+            if def_id ≡ struct_def_id and hir.head_sym(self.htree, ks[4]) ≡ "struct" then return ks[4]
+        }
+
+        return -1
+    }
+
+    fn bad_struct_info(int sdef, string sname, string reason) → StructPairInfo {
+        return StructPairInfo {
+            ok ← false,
+            struct_idx ← -1,
+            struct_def_id ← sdef,
+            struct_name ← sname,
+            field_name_0 ← "",
+            field_name_1 ← "",
+            reject_reason ← reason
+        }
+    }
+
+    fn check_pair_struct(int struct_def_id) → StructPairInfo {
+        let int payload ← self.find_plain_struct_payload(struct_def_id)
+
+        if payload ≺ 0 then return self.bad_struct_info(struct_def_id, "", "not_plain_struct")
+
+        let list<int> ks ← hir.kids_or_empty(self.htree, payload)
+
+        if ks.length() ≺ 4 then return self.bad_struct_info(struct_def_id, "", "malformed_struct")
+
+        let string sname ← hir.atom_text(self.htree, ks[1])
+
+        if hir.kid_count(self.htree, ks[2]) ≢ 1 then return self.bad_struct_info(struct_def_id, sname, "generic_struct")
+
+        let list<int> fks ← hir.kids_or_empty(self.htree, ks[3])
+
+        if fks.length() ≢ 3 then return self.bad_struct_info(struct_def_id, sname, "not_two_fields")
+
+        mut list<string> fnames ← []
+
+        for range 1 ‥ 3 let i {
+            let list<int> fk ← hir.kids_or_empty(self.htree, fks[i])
+
+            if fk.length() ≺ 6 or hir.head_sym(self.htree, fks[i]) ≢ "field" {
+                return self.bad_struct_info(struct_def_id, sname, "malformed_field")
+            }
+
+            let string fmod ← hir.atom_text(self.htree, fk[4])
+
+            if fmod ≡ "mut" then return self.bad_struct_info(struct_def_id, sname, "mutable_field")
+
+            if fmod ≡ "const" then return self.bad_struct_info(struct_def_id, sname, "const_field")
+
+            if fmod ≢ "let" then return self.bad_struct_info(struct_def_id, sname, "non_immutable_field")
+
+            if hir.parse_bool_atom(self.htree, fk[5]) then return self.bad_struct_info(struct_def_id, sname, "non_plain_field")
+
+            let int fty_id ← hir.parse_int_atom(self.htree, fk[3])
+
+            if ¬self.is_plain_int_type(fty_id) then return self.bad_struct_info(struct_def_id, sname, "non_int_field")
+
+            fnames.append(hir.atom_text(self.htree, fk[2]))
+        }
+
+        if fnames[0] ≡ fnames[1] then return self.bad_struct_info(struct_def_id, sname, "duplicate_field_name")
+
+        let int sidx ← self.find_struct_meta(struct_def_id)
+
+        if sidx ≺ 0 then return self.bad_struct_info(struct_def_id, sname, "missing_struct_meta")
+
+        let mb.StructMeta sm ← self.structs[sidx]
+
+        if sm.field_names.length() ≢ 2 or sm.field_types.length() ≢ 2 or sm.field_opt_codes.length() ≢ 2 {
+            return self.bad_struct_info(struct_def_id, sname, "struct_meta_shape_mismatch")
+        }
+
+        if sm.field_names[0] ≢ fnames[0] or sm.field_names[1] ≢ fnames[1] {
+            return self.bad_struct_info(struct_def_id, sname, "struct_meta_name_mismatch")
+        }
+
+        if sm.field_types[0] ≢ binary.VAL_I64 or sm.field_types[1] ≢ binary.VAL_I64 {
+            return self.bad_struct_info(struct_def_id, sname, "struct_meta_non_i64")
+        }
+
+        if sm.field_opt_codes[0] ≢ 0 or sm.field_opt_codes[1] ≢ 0 {
+            return self.bad_struct_info(struct_def_id, sname, "struct_meta_optional_field")
+        }
+
+        return StructPairInfo {
+            ok ← true,
+            struct_idx ← sidx,
+            struct_def_id ← struct_def_id,
+            struct_name ← sname,
+            field_name_0 ← fnames[0],
+            field_name_1 ← fnames[1],
+            reject_reason ← ""
+        }
+    }
+
+    fn is_empty_tuple_expr(int expr_node) → bool {
+        if hir.kid_count(self.htree, expr_node) ≺ 5 then return false
+
+        let int body ← hir.kid_at(self.htree, expr_node, 4)
+
+        if hir.head_sym(self.htree, body) ≢ "tuple" or hir.kid_count(self.htree, body) ≺ 3 then return false
+
+        let int elems ← hir.kid_at(self.htree, body, 1)
+        return hir.head_sym(self.htree, elems) ≡ "elements" and hir.kid_count(self.htree, elems) ≡ 1 and hir.is_nil(self.htree, hir.kid_at(self.htree, body, 2))
+    }
+
+    # Check whether an initializer sub-expression contains recovery, match,
+    # closure, or unknown HIR constructs (fail closed).
+    fn expr_contains_uncertainty(int expr_node) → string {
+        if hir.is_nil(self.htree, expr_node) or hir.kid_count(self.htree, expr_node) ≺ 5 then return ""
+
+        let int body ← hir.kid_at(self.htree, expr_node, 4)
+        let string kind ← hir.head_sym(self.htree, body)
+        let list<int> ks ← hir.kids_or_empty(self.htree, body)
+
+        switch kind {
+            case "literal", "path", "empty" { return "" }
+            case "binary" {
+                if ks.length() ≺ 4 then return "unknown_hir_node:binary"
+
+                let string r0 ← self.expr_contains_uncertainty(ks[2])
+
+                if r0.length() ≻ 0 then return r0
+
+                return self.expr_contains_uncertainty(ks[3])
+            }
+            case "unary" {
+                if ks.length() ≺ 3 then return "unknown_hir_node:unary"
+
+                return self.expr_contains_uncertainty(ks[2])
+            }
+            case "field" {
+                if ks.length() ≺ 3 then return "unknown_hir_node:field"
+
+                return self.expr_contains_uncertainty(ks[1])
+            }
+            case "index" {
+                if ks.length() ≺ 3 then return "unknown_hir_node:index"
+
+                let string r0 ← self.expr_contains_uncertainty(ks[1])
+
+                if r0.length() ≻ 0 then return r0
+
+                return self.expr_contains_uncertainty(ks[2])
+            }
+            case "conversion" {
+                if ks.length() ≺ 2 then return "unknown_hir_node:conversion"
+
+                if ks.length() ≽ 5 and ¬hir.is_nil(self.htree, ks[4]) then return "recovery_uncertainty"
+
+                return self.expr_contains_uncertainty(ks[1])
+            }
+            case "conversion-assign" {
+                if ks.length() ≺ 3 then return "unknown_hir_node:conversion-assign"
+
+                return self.expr_contains_uncertainty(ks[2])
+            }
+            case "call" {
+                if ks.length() ≺ 4 then return "unknown_hir_node:call"
+
+                let string rc ← self.expr_contains_uncertainty(ks[1])
+
+                if rc.length() ≻ 0 then return rc
+
+                let list<int> aks ← hir.kids_or_empty(self.htree, ks[3])
+
+                for range 1 ‥ aks.length() let i {
+                    let list<int> ag ← hir.kids_or_empty(self.htree, aks[i])
+
+                    if ag.length() ≽ 5 {
+                        let string ra ← self.expr_contains_uncertainty(ag[4])
+
+                        if ra.length() ≻ 0 then return ra
+                    }
+                }
+
+                return ""
+            }
+            case "method-call" {
+                if ks.length() ≺ 5 then return "unknown_hir_node:method-call"
+
+                let string rr ← self.expr_contains_uncertainty(ks[1])
+
+                if rr.length() ≻ 0 then return rr
+
+                let list<int> aks ← hir.kids_or_empty(self.htree, ks[4])
+
+                for range 1 ‥ aks.length() let i {
+                    let list<int> ag ← hir.kids_or_empty(self.htree, aks[i])
+
+                    if ag.length() ≽ 5 {
+                        let string ra ← self.expr_contains_uncertainty(ag[4])
+
+                        if ra.length() ≻ 0 then return ra
+                    }
+                }
+
+                return ""
+            }
+            case "if" {
+                if ks.length() ≺ 3 then return "unknown_hir_node:if"
+
+                let string rc ← self.expr_contains_uncertainty(ks[1])
+
+                if rc.length() ≻ 0 then return rc
+
+                let string rt ← self.block_contains_uncertainty(ks[2])
+
+                if rt.length() ≻ 0 then return rt
+
+                mut int else_node ← -1
+
+                if ks.length() ≽ 5 {
+                    else_node ← ks[4]
+                }
+                elif ks.length() ≽ 4 {
+                    else_node ← ks[3]
+                }
+
+                if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
+                    if hir.head_sym(self.htree, else_node) ≡ "block" {
+                        return self.block_contains_uncertainty(else_node)
+                    }
+
+                    return self.expr_contains_uncertainty(else_node)
+                }
+
+                return ""
+            }
+            case "handled", "call-default", "throw" { return "recovery_uncertainty" }
+            case "match" { return "match_uncertainty" }
+            case "closure" { return "capture" }
+            case "non-null" {
+                if ks.length() ≺ 2 then return "unknown_hir_node:non-null"
+
+                return self.expr_contains_uncertainty(ks[1])
+            }
+            case "route" { return "route_uncertainty" }
+            default { return «unknown_hir_node:§»(kind) }
+        }
+    }
+
+    fn block_contains_uncertainty(int block_node) → string {
+        if hir.is_nil(self.htree, block_node) then return ""
+
+        let int bn ← hir.kid_count(self.htree, block_node)
+
+        if bn ≺ 2 then return ""
+
+        let int stmts_node ← hir.kid_at(self.htree, block_node, 1)
+        let int sn ← hir.kid_count(self.htree, stmts_node)
+
+        for range 1 ‥ sn let i {
+            let int st_node ← hir.kid_at(self.htree, stmts_node, i)
+
+            if hir.kid_count(self.htree, st_node) ≺ 4 then continue
+
+            let int payload ← hir.kid_at(self.htree, st_node, 3)
+
+            if hir.head_sym(self.htree, payload) ≡ "expr" and hir.kid_count(self.htree, payload) ≽ 2 {
+                let string r ← self.expr_contains_uncertainty(hir.kid_at(self.htree, payload, 1))
+
+                if r.length() ≻ 0 then return r
+            }
+            else {
+                return "unknown_hir_node:init_stmt"
+            }
+        }
+
+        if bn ≽ 3 {
+            let int tail ← hir.kid_at(self.htree, block_node, 2)
+
+            if ¬hir.is_nil(self.htree, tail) then return self.expr_contains_uncertainty(tail)
+        }
+
+        return ""
+    }
+
+    # Resolve a type ID through `ref` and `alias` only for rejection labeling
+    # (never used for admission — admission strictly uses `direct_struct_def_of_type`).
+    fn wrapped_struct_def_of_type(int ty_id) → int {
+        let int nid ← self.resolve_plain_alias_node(ty_id)
+
+        if nid ≺ 0 then return -1
+
+        if hir.head_sym(self.htree, nid) ≡ "ref" and hir.kid_count(self.htree, nid) ≽ 3 {
+            return self.wrapped_struct_def_of_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+        }
+
+        if hir.head_sym(self.htree, nid) ≢ "struct" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+
+        return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
+    }
+
+    fn handle_local_stmt(int stmt_node, int local_node) → void {
+        if hir.kid_count(self.htree, local_node) ≺ 5 then return
+
+        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, local_node, 1))
+        let string bname ← hir.atom_text(self.htree, hir.kid_at(self.htree, local_node, 2))
+        let int local_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, local_node, 3))
+        let int init_expr ← hir.kid_at(self.htree, local_node, 4)
+
+        let bool def_unique ← self.record_def(def_id)
+        let int local_sdef ← self.direct_struct_def_of_type(local_ty)
+        let int wrapped_sdef ← when local_sdef ≽ 0 then local_sdef else self.wrapped_struct_def_of_type(local_ty)
+        let bool is_struct_candidate ← local_sdef ≽ 0
+        let bool is_any_struct_local ← wrapped_sdef ≽ 0
+        mut string tracked_sname ← ""
+
+        if is_any_struct_local {
+            let int sidx ← self.find_struct_meta(wrapped_sdef)
+
+            if sidx ≽ 0 {
+                tracked_sname ← self.structs[sidx].name
+            }
+        }
+
+        # Also inspect initializer unconditionally so any reference to an
+        # earlier candidate pair (alias, container, call arg, etc.) is checked.
+        mut bool walked_init ← false
+
+        if ¬is_struct_candidate and is_any_struct_local {
+            self.record_rejection(def_id, bname, tracked_sname, "non_plain_struct_binding")
+        }
+        elif is_struct_candidate {
+            if hir.kid_count(self.htree, local_node) ≺ 10 {
+                self.record_rejection(def_id, bname, tracked_sname, "unexpected_local_shape")
+            }
+            elif ¬def_unique {
+                self.record_rejection(def_id, bname, tracked_sname, "duplicate_def_id")
+            }
+            elif hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, local_node, 5)) {
+                self.record_rejection(def_id, bname, tracked_sname, "mutable_binding")
+            }
+            elif hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, local_node, 6)) or hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, local_node, 7)) {
+                self.record_rejection(def_id, bname, tracked_sname, "non_plain_binding")
+            }
+            elif ¬hir.is_nil(self.htree, hir.kid_at(self.htree, local_node, 8)) or hir.atom_text(self.htree, hir.kid_at(self.htree, local_node, 9)) ≢ "none" {
+                self.record_rejection(def_id, bname, tracked_sname, "non_plain_binding")
+            }
+            elif self.recovery_depth ≻ 0 {
+                self.record_rejection(def_id, bname, tracked_sname, "recovery_uncertainty")
+            }
+            elif self.match_depth ≻ 0 {
+                self.record_rejection(def_id, bname, tracked_sname, "match_uncertainty")
+            }
+            elif self.closure_depth ≻ 0 {
+                self.record_rejection(def_id, bname, tracked_sname, "capture")
+            }
+            elif hir.is_nil(self.htree, init_expr) or hir.kid_count(self.htree, init_expr) ≺ 5 {
+                self.record_rejection(def_id, bname, tracked_sname, "uninitialized_or_malformed")
+            }
+            else {
+                let StructPairInfo sinfo ← self.check_pair_struct(local_sdef)
+
+                if ¬sinfo.ok {
+                    self.record_rejection(def_id, bname, when sinfo.struct_name.length() ≻ 0 then sinfo.struct_name else tracked_sname, sinfo.reject_reason)
+                }
+                else {
+                    let int init_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, init_expr, 3))
+                    let int init_body ← hir.kid_at(self.htree, init_expr, 4)
+
+                    if self.direct_struct_def_of_type(init_ty) ≢ local_sdef {
+                        self.record_rejection(def_id, bname, sinfo.struct_name, "type_mismatch")
+                    }
+                    elif hir.head_sym(self.htree, init_body) ≢ "ascribe" or hir.kid_count(self.htree, init_body) ≺ 4 {
+                        self.record_rejection(def_id, bname, sinfo.struct_name, "non_ctor_init")
+                    }
+                    else {
+                        let int asc_base ← hir.kid_at(self.htree, init_body, 1)
+                        let int asc_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, init_body, 2))
+                        let int entries ← hir.kid_at(self.htree, init_body, 3)
+
+                        if ¬self.is_empty_tuple_expr(asc_base) {
+                            self.record_rejection(def_id, bname, sinfo.struct_name, "update_or_nonempty_base")
+                        }
+                        elif self.direct_struct_def_of_type(asc_ty) ≢ local_sdef {
+                            self.record_rejection(def_id, bname, sinfo.struct_name, "type_mismatch")
+                        }
+                        elif hir.head_sym(self.htree, entries) ≢ "entries" or hir.kid_count(self.htree, entries) ≢ 3 {
+                            self.record_rejection(def_id, bname, sinfo.struct_name, "wrong_init_field_count")
+                        }
+                        else {
+                            let int e0 ← hir.kid_at(self.htree, entries, 1)
+                            let int e1 ← hir.kid_at(self.htree, entries, 2)
+                            let list<int> ek0 ← hir.kids_or_empty(self.htree, e0)
+                            let list<int> ek1 ← hir.kids_or_empty(self.htree, e1)
+
+                            if ek0.length() ≢ 3 or ek1.length() ≢ 3 or hir.head_sym(self.htree, e0) ≢ "object-field" or hir.head_sym(self.htree, e1) ≢ "object-field" {
+                                self.record_rejection(def_id, bname, sinfo.struct_name, "malformed_init_field")
+                            }
+                            elif hir.head_sym(self.htree, ek0[1]) ≢ "ident" or hir.kid_count(self.htree, ek0[1]) ≺ 2 or hir.head_sym(self.htree, ek1[1]) ≢ "ident" or hir.kid_count(self.htree, ek1[1]) ≺ 2 {
+                                self.record_rejection(def_id, bname, sinfo.struct_name, "spread_or_non_ident_field")
+                            }
+                            else {
+                                let string field_n0 ← hir.atom_text(self.htree, hir.kid_at(self.htree, ek0[1], 1))
+                                let string field_n1 ← hir.atom_text(self.htree, hir.kid_at(self.htree, ek1[1], 1))
+                                let int val0 ← ek0[2]
+                                let int val1 ← ek1[2]
+                                mut int slot0 ← -1
+
+                                if field_n0 ≡ sinfo.field_name_0 {
+                                    slot0 ← 0
+                                }
+                                elif field_n0 ≡ sinfo.field_name_1 {
+                                    slot0 ← 1
+                                }
+
+                                mut int slot1 ← -1
+
+                                if field_n1 ≡ sinfo.field_name_0 {
+                                    slot1 ← 0
+                                }
+                                elif field_n1 ≡ sinfo.field_name_1 {
+                                    slot1 ← 1
+                                }
+
+                                if slot0 ≺ 0 or slot1 ≺ 0 or slot0 ≡ slot1 {
+                                    self.record_rejection(def_id, bname, sinfo.struct_name, "duplicate_or_unknown_init_field")
+                                }
+                                elif hir.is_nil(self.htree, val0) or hir.kid_count(self.htree, val0) ≺ 5 or hir.is_nil(self.htree, val1) or hir.kid_count(self.htree, val1) ≺ 5 {
+                                    self.record_rejection(def_id, bname, sinfo.struct_name, "malformed_init_expr")
+                                }
+                                elif ¬self.is_plain_int_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, val0, 3))) or ¬self.is_plain_int_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, val1, 3))) {
+                                    self.record_rejection(def_id, bname, sinfo.struct_name, "non_int_init_expr")
+                                }
+                                else {
+                                    let string u0 ← self.expr_contains_uncertainty(val0)
+                                    let string u1 ← self.expr_contains_uncertainty(val1)
+                                    let string u ← when u0.length() ≻ 0 then u0 else u1
+
+                                    if u.length() ≻ 0 {
+                                        self.record_rejection(def_id, bname, sinfo.struct_name, u)
+                                    }
+                                    else {
+                                        let int sid ← when self.active_scopes.length() ≻ 0 then self.active_scopes[self.active_scopes.length() - 1] else -1
+                                        self.candidates.append(CandidatePair {
+                                            binding_def_id ← def_id,
+                                            binding_name ← bname,
+                                            decl_stmt_node ← stmt_node,
+                                            local_node ← local_node,
+                                            ctor_expr_node ← init_expr,
+                                            struct_idx ← sinfo.struct_idx,
+                                            struct_def_id ← sinfo.struct_def_id,
+                                            struct_name ← sinfo.struct_name,
+                                            field_name_0 ← sinfo.field_name_0,
+                                            field_name_1 ← sinfo.field_name_1,
+                                            init_expr_0 ← val0,
+                                            init_slot_0 ← slot0,
+                                            init_expr_1 ← val1,
+                                            init_slot_1 ← slot1,
+                                            scope_id ← sid,
+                                            read_count ← 0,
+                                            reject_reason ← ""
+                                        })
+                                        self.walk_expr(val0, "init_operand", false)
+                                        self.walk_expr(val1, "init_operand", false)
+                                        walked_init ← true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if ¬walked_init and ¬hir.is_nil(self.htree, init_expr) {
+            let string init_ctx ← when is_any_struct_local then "alias" else "init"
+            self.walk_expr(init_expr, init_ctx, false)
+        }
+    }
+
+    fn walk_block(int block_node, string tail_ctx) → void {
+        if hir.is_nil(self.htree, block_node) then return
+
+        let int bn ← hir.kid_count(self.htree, block_node)
+
+        if bn ≺ 2 then return
+
+        let int sid ← self.next_scope_id
+        self.next_scope_id ← self.next_scope_id + 1
+        self.active_scopes.append(sid)
+
+        let int stmts_node ← hir.kid_at(self.htree, block_node, 1)
+        let int sn ← hir.kid_count(self.htree, stmts_node)
+
+        for range 1 ‥ sn let i {
+            self.walk_stmt(hir.kid_at(self.htree, stmts_node, i))
+        }
+
+        if bn ≽ 3 {
+            let int tail ← hir.kid_at(self.htree, block_node, 2)
+
+            if ¬hir.is_nil(self.htree, tail) {
+                self.walk_expr(tail, tail_ctx, false)
+            }
+        }
+
+        self.pop_scope()
+    }
+
+    fn pop_scope() → void {
+        if self.active_scopes.length() ≡ 0 then return
+
+        mut list<int> next ← []
+
+        for range 0 ‥ self.active_scopes.length() - 1 let i {
+            next.append(self.active_scopes[i])
+        }
+
+        self.active_scopes ← next
+    }
+
+    fn walk_stmt(int stmt_node) → void {
+        if hir.kid_count(self.htree, stmt_node) ≺ 4 then return
+
+        let int payload ← hir.kid_at(self.htree, stmt_node, 3)
+        let string kind ← hir.head_sym(self.htree, payload)
+        let int pn ← hir.kid_count(self.htree, payload)
+
+        if kind ≡ "local-statement" and pn ≽ 2 {
+            self.handle_local_stmt(stmt_node, hir.kid_at(self.htree, payload, 1))
+            return
+        }
+
+        if kind ≡ "return" {
+            if pn ≽ 2 {
+                let int val ← hir.kid_at(self.htree, payload, 1)
+
+                if ¬hir.is_nil(self.htree, val) {
+                    self.walk_expr(val, "return", false)
+                }
+            }
+
+            return
+        }
+
+        if kind ≡ "break" or kind ≡ "continue" then return
+
+        if kind ≡ "inc-dec" and pn ≽ 3 {
+            self.walk_expr(hir.kid_at(self.htree, payload, 1), "field_mutation", true)
+            return
+        }
+
+        if kind ≡ "expr" and pn ≽ 2 {
+            self.walk_expr(hir.kid_at(self.htree, payload, 1), "bare_use", false)
+            return
+        }
+
+        self.mark_unknown(kind)
+    }
+
+    fn walk_pattern_defs(int pat) → void {
+        let string pkind ← hir.head_sym(self.htree, pat)
+        let list<int> pks ← hir.kids_or_empty(self.htree, pat)
+
+        switch pkind {
+            case "wildcard", "literal", "type-test" { return }
+            case "binding" {
+                if pks.length() ≽ 2 {
+                    let bool ? ← self.record_def(hir.decode_def_id(self.htree, pks[1]))
+                }
+            }
+            case "or" {
+                for range 1 ‥ pks.length() let i {
+                    self.walk_pattern_defs(pks[i])
+                }
+            }
+            case "variant" {
+                for range 2 ‥ pks.length() let i {
+                    self.walk_pattern_defs(pks[i])
+                }
+            }
+            default { self.mark_unknown(«pattern:§»(pkind)) }
+        }
+    }
+
+    fn walk_for_binding_defs(int bindings_node) → void {
+        let list<int> bks ← hir.kids_or_empty(self.htree, bindings_node)
+
+        for range 1 ‥ bks.length() let i {
+            let list<int> bk ← hir.kids_or_empty(self.htree, bks[i])
+
+            if bk.length() ≽ 2 {
+                let bool ? ← self.record_def(hir.decode_def_id(self.htree, bk[1]))
+            }
+        }
+    }
+
+    fn walk_arguments(int args_node, string ctx) → void {
+        let list<int> aks ← hir.kids_or_empty(self.htree, args_node)
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> ag ← hir.kids_or_empty(self.htree, aks[i])
+
+            if ag.length() ≽ 5 {
+                self.walk_expr(ag[4], ctx, false)
+            }
+        }
+    }
+
+    fn walk_expr(int expr_node, string ctx, bool in_write_lhs) → void {
+        if hir.is_nil(self.htree, expr_node) then return
+
+        if hir.kid_count(self.htree, expr_node) ≺ 5 {
+            self.mark_unknown("malformed_expr")
+            return
+        }
+
+        let int body ← hir.kid_at(self.htree, expr_node, 4)
+        let string kind ← hir.head_sym(self.htree, body)
+        let list<int> ks ← hir.kids_or_empty(self.htree, body)
+
+        switch kind {
+            case "literal", "empty" { return }
+            case "path" {
+                if ks.length() ≺ 2 then return
+
+                let int def_id ← hir.decode_def_id(self.htree, ks[1])
+                let int cidx ← self.find_candidate(def_id)
+
+                if cidx ≽ 0 {
+                    mut string reason ← ctx
+
+                    if self.closure_depth ≻ 0 {
+                        reason ← "capture"
+                    }
+                    elif in_write_lhs {
+                        reason ← "reassign"
+                    }
+
+                    self.reject_candidate_idx(cidx, reason)
+                }
+            }
+            case "field" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_field_expr")
+                    return
+                }
+
+                let int obj_node ← ks[1]
+                let string fname ← hir.atom_text(self.htree, ks[2])
+
+                if in_write_lhs {
+                    self.walk_expr(obj_node, "field_mutation", false)
+                    return
+                }
+
+                if hir.kid_count(self.htree, obj_node) ≽ 5 {
+                    let int obj_body ← hir.kid_at(self.htree, obj_node, 4)
+
+                    if hir.head_sym(self.htree, obj_body) ≡ "path" and hir.kid_count(self.htree, obj_body) ≽ 2 {
+                        let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, obj_body, 1))
+                        let int cidx ← self.find_candidate(def_id)
+
+                        if cidx ≽ 0 {
+                            if self.closure_depth ≻ 0 {
+                                self.reject_candidate_idx(cidx, "capture")
+                            }
+                            elif self.recovery_depth ≻ 0 {
+                                self.reject_candidate_idx(cidx, "recovery_uncertainty")
+                            }
+                            elif self.match_depth ≻ 0 {
+                                self.reject_candidate_idx(cidx, "match_uncertainty")
+                            }
+                            elif fname ≡ self.candidates[cidx].field_name_0 or fname ≡ self.candidates[cidx].field_name_1 {
+                                self.candidates[cidx].read_count ← self.candidates[cidx].read_count + 1
+                            }
+                            else {
+                                self.reject_candidate_idx(cidx, "unknown_field")
+                            }
+
+                            return
+                        }
+                    }
+                }
+
+                self.walk_expr(obj_node, "field_base", false)
+            }
+            case "binary" {
+                if ks.length() ≺ 4 {
+                    self.mark_unknown("malformed_binary")
+                    return
+                }
+
+                self.walk_expr(ks[2], "binary", false)
+                self.walk_expr(ks[3], "binary", false)
+            }
+            case "unary" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_unary")
+                    return
+                }
+
+                self.walk_expr(ks[2], "unary", false)
+            }
+            case "assign" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_assign")
+                    return
+                }
+
+                self.walk_expr(ks[1], "reassign", true)
+                self.walk_expr(ks[2], "alias", false)
+            }
+            case "call" {
+                if ks.length() ≺ 4 {
+                    self.mark_unknown("malformed_call")
+                    return
+                }
+
+                self.walk_expr(ks[1], "call_target", false)
+                self.walk_arguments(ks[3], "call_arg")
+            }
+            case "method-call" {
+                if ks.length() ≺ 5 {
+                    self.mark_unknown("malformed_method_call")
+                    return
+                }
+
+                self.walk_expr(ks[1], "method_receiver", false)
+                self.walk_arguments(ks[4], "call_arg")
+            }
+            case "format-call" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_format_call")
+                    return
+                }
+
+                let list<int> aks ← hir.kids_or_empty(self.htree, ks[2])
+
+                for range 1 ‥ aks.length() let i {
+                    self.walk_expr(aks[i], "display", false)
+                }
+            }
+            case "sink-into" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_sink_into")
+                    return
+                }
+
+                self.walk_expr(ks[1], "display", false)
+                self.walk_expr(ks[2], "display", false)
+            }
+            case "assert" {
+                if ks.length() ≽ 2 {
+                    self.walk_expr(ks[1], "assert", false)
+                }
+
+                if ks.length() ≽ 3 and ¬hir.is_nil(self.htree, ks[2]) {
+                    self.walk_expr(ks[2], "display", false)
+                }
+            }
+            case "non-null" {
+                if ks.length() ≽ 2 {
+                    self.walk_expr(ks[1], "non_null", false)
+                }
+            }
+            case "marked" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_marked")
+                    return
+                }
+
+                self.walk_expr(ks[2], ctx, in_write_lhs)
+            }
+            case "panic" {
+                if ks.length() ≽ 2 {
+                    self.walk_expr(ks[1], "display", false)
+                }
+            }
+            case "ascribe" {
+                if ks.length() ≺ 4 {
+                    self.mark_unknown("malformed_ascribe")
+                    return
+                }
+
+                self.walk_expr(ks[1], "container", false)
+                let int entries ← ks[3]
+
+                if ¬hir.is_nil(self.htree, entries) {
+                    let list<int> eks ← hir.kids_or_empty(self.htree, entries)
+
+                    for range 1 ‥ eks.length() let i {
+                        let list<int> ofk ← hir.kids_or_empty(self.htree, eks[i])
+
+                        if ofk.length() ≽ 2 and hir.head_sym(self.htree, ofk[1]) ≡ "spread" and hir.kid_count(self.htree, ofk[1]) ≽ 2 {
+                            self.walk_expr(hir.kid_at(self.htree, ofk[1], 1), "container", false)
+                        }
+
+                        if ofk.length() ≽ 3 and ¬hir.is_nil(self.htree, ofk[2]) {
+                            self.walk_expr(ofk[2], "container", false)
+                        }
+                    }
+                }
+            }
+            case "optional-chain" {
+                if ks.length() ≽ 2 {
+                    self.walk_expr(ks[1], "optional_chain", false)
+                }
+            }
+            case "array" {
+                for range 1 ‥ ks.length() let i {
+                    let list<int> elk ← hir.kids_or_empty(self.htree, ks[i])
+
+                    if elk.length() ≽ 2 {
+                        self.walk_expr(elk[1], "container", false)
+                    }
+                }
+            }
+            case "tuple" {
+                if ks.length() ≽ 2 {
+                    let list<int> elks ← hir.kids_or_empty(self.htree, ks[1])
+
+                    for range 1 ‥ elks.length() let i {
+                        self.walk_expr(elks[i], "container", false)
+                    }
+                }
+            }
+            case "index" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_index")
+                    return
+                }
+
+                self.walk_expr(ks[1], "index_base", false)
+                self.walk_expr(ks[2], "index_key", false)
+            }
+            case "conversion-assign" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_conversion_assign")
+                    return
+                }
+
+                self.walk_expr(ks[2], "conversion", false)
+            }
+            case "conversion" {
+                if ks.length() ≺ 2 {
+                    self.mark_unknown("malformed_conversion")
+                    return
+                }
+
+                let bool has_fb ← ks.length() ≽ 5 and ¬hir.is_nil(self.htree, ks[4])
+
+                if has_fb {
+                    self.mark_active_scope_recovery()
+                    self.recovery_depth ← self.recovery_depth + 1
+                    self.walk_expr(ks[1], "recovery_uncertainty", false)
+                    self.walk_expr(ks[4], "recovery_uncertainty", false)
+                    self.recovery_depth ← self.recovery_depth - 1
+                    return
+                }
+
+                let int src_expr ← ks[1]
+                mut string src_ctx ← "conversion"
+
+                if hir.kid_count(self.htree, src_expr) ≽ 5 and hir.head_sym(self.htree, hir.kid_at(self.htree, src_expr, 4)) ≡ "route" {
+                    src_ctx ← "route_arg"
+                }
+
+                self.walk_expr(src_expr, src_ctx, false)
+            }
+            case "route" {
+                if ks.length() ≽ 3 and ¬hir.is_nil(self.htree, ks[2]) {
+                    self.walk_expr(ks[2], "route_arg", false)
+                }
+            }
+            case "if" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_if")
+                    return
+                }
+
+                self.walk_expr(ks[1], "condition", false)
+                self.walk_block(ks[2], "conditional_escape")
+                mut int else_node ← -1
+
+                if ks.length() ≽ 5 {
+                    else_node ← ks[4]
+                }
+                elif ks.length() ≽ 4 {
+                    else_node ← ks[3]
+                }
+
+                if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
+                    if hir.head_sym(self.htree, else_node) ≡ "block" {
+                        self.walk_block(else_node, "conditional_escape")
+                    }
+                    else {
+                        self.walk_expr(else_node, "conditional_escape", false)
+                    }
+                }
+            }
+            case "block" { self.walk_block(body, "conditional_escape") }
+            case "block-expr" {
+                if ks.length() ≽ 2 {
+                    self.walk_block(ks[1], "conditional_escape")
+                }
+            }
+            case "while" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_while")
+                    return
+                }
+
+                self.walk_expr(ks[1], "condition", false)
+                self.walk_block(ks[2], "bare_use")
+            }
+            case "for" {
+                if ks.length() ≺ 12 {
+                    self.mark_unknown("malformed_for")
+                    return
+                }
+
+                let string mode ← hir.atom_text(self.htree, ks[1])
+
+                if mode ≢ "range" and mode ≢ "from" {
+                    self.mark_unknown(«for:§»(mode))
+                    return
+                }
+
+                self.walk_for_binding_defs(ks[2])
+                let bool ? ← self.record_def(hir.decode_def_id(self.htree, ks[4]))
+                let string iter_ctx ← when mode ≡ "from" then "container" else "range"
+                self.walk_expr(ks[7], iter_ctx, false)
+
+                if ¬hir.is_nil(self.htree, ks[9]) and hir.head_sym(self.htree, ks[9]) ≡ "guard" and hir.kid_count(self.htree, ks[9]) ≽ 3 {
+                    self.walk_expr(hir.kid_at(self.htree, ks[9], 2), "condition", false)
+                }
+
+                self.walk_block(ks[11], "bare_use")
+            }
+            case "range" {
+                if ks.length() ≽ 2 {
+                    self.walk_expr(ks[1], "range", false)
+                }
+
+                if ks.length() ≽ 3 {
+                    self.walk_expr(ks[2], "range", false)
+                }
+
+                if ks.length() ≽ 4 and ¬hir.is_nil(self.htree, ks[3]) {
+                    self.walk_expr(ks[3], "range", false)
+                }
+            }
+            case "match" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_match")
+                    return
+                }
+
+                let list<int> subjs ← hir.kids_or_empty(self.htree, ks[1])
+
+                for range 1 ‥ subjs.length() let i {
+                    self.walk_expr(subjs[i], "match_subject", false)
+                }
+
+                self.match_depth ← self.match_depth + 1
+                let list<int> arms ← hir.kids_or_empty(self.htree, ks[2])
+
+                for range 1 ‥ arms.length() let i {
+                    let list<int> aks ← hir.kids_or_empty(self.htree, arms[i])
+
+                    if aks.length() ≺ 3 then continue
+
+                    let list<int> pats ← hir.kids_or_empty(self.htree, aks[1])
+
+                    for range 1 ‥ pats.length() let j {
+                        self.walk_pattern_defs(pats[j])
+                    }
+
+                    self.walk_expr(aks[2], "match_uncertainty", false)
+                }
+
+                self.match_depth ← self.match_depth - 1
+            }
+            case "handled" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_handled")
+                    return
+                }
+
+                self.mark_active_scope_recovery()
+                self.recovery_depth ← self.recovery_depth + 1
+                self.walk_block(ks[1], "recovery_uncertainty")
+                let list<int> cks ← hir.kids_or_empty(self.htree, ks[2])
+
+                if cks.length() ≽ 5 {
+                    let bool ? ← self.record_def(hir.decode_def_id(self.htree, cks[1]))
+                    self.walk_block(cks[4], "recovery_uncertainty")
+                }
+
+                self.recovery_depth ← self.recovery_depth - 1
+            }
+            case "call-default" {
+                if ks.length() ≺ 3 {
+                    self.mark_unknown("malformed_call_default")
+                    return
+                }
+
+                self.mark_active_scope_recovery()
+                self.recovery_depth ← self.recovery_depth + 1
+                self.walk_block(ks[1], "recovery_uncertainty")
+                self.walk_expr(ks[2], "recovery_uncertainty", false)
+                self.recovery_depth ← self.recovery_depth - 1
+            }
+            case "throw" {
+                self.mark_active_scope_recovery()
+
+                if ks.length() ≽ 2 {
+                    self.walk_expr(ks[1], "recovery_uncertainty", false)
+                }
+            }
+            case "closure" {
+                if ks.length() ≺ 5 {
+                    self.mark_unknown("malformed_closure")
+                    return
+                }
+
+                self.closure_depth ← self.closure_depth + 1
+                let list<int> pks ← hir.kids_or_empty(self.htree, ks[1])
+
+                for range 1 ‥ pks.length() let i {
+                    let list<int> pk ← hir.kids_or_empty(self.htree, pks[i])
+
+                    if pk.length() ≽ 2 {
+                        let bool ? ← self.record_def(hir.decode_def_id(self.htree, pk[1]))
+                    }
+                }
+
+                let int cbody ← ks[4]
+
+                if hir.head_sym(self.htree, cbody) ≡ "block" {
+                    self.walk_block(cbody, "capture")
+                }
+                else {
+                    self.walk_expr(cbody, "capture", false)
+                }
+
+                self.closure_depth ← self.closure_depth - 1
+            }
+            case "spread" {
+                if ks.length() ≽ 2 {
+                    self.walk_expr(ks[1], "container", false)
+                }
+            }
+            case "policy-dispatch" {
+                if ks.length() ≺ 4 {
+                    self.mark_unknown("malformed_policy_dispatch")
+                    return
+                }
+
+                let list<int> arms ← hir.kids_or_empty(self.htree, ks[3])
+
+                for range 1 ‥ arms.length() let i {
+                    let list<int> aks ← hir.kids_or_empty(self.htree, arms[i])
+
+                    if aks.length() ≽ 4 {
+                        self.walk_expr(aks[3], "bare_use", false)
+                    }
+                }
+            }
+            default { self.mark_unknown(kind) }
+        }
+    }
+
+    fn finalize() → PairAnalysis {
+        mut list<ElidedPair> admitted ← []
+        mut list<PairRejection> rejected ← self.rejections
+
+        for from self.candidates let c {
+            if self.has_unknown_node {
+                let string reason ← when c.reject_reason.length() ≻ 0 then c.reject_reason else «unknown_hir_node:§»(self.unknown_tag)
+                rejected.append(PairRejection {
+                    binding_def_id ← c.binding_def_id,
+                    binding_name ← c.binding_name,
+                    struct_name ← c.struct_name,
+                    reason ← reason
+                })
+            }
+            elif c.reject_reason.length() ≻ 0 {
+                rejected.append(PairRejection {
+                    binding_def_id ← c.binding_def_id,
+                    binding_name ← c.binding_name,
+                    struct_name ← c.struct_name,
+                    reason ← c.reject_reason
+                })
+            }
+            else {
+                admitted.append(ElidedPair {
+                    binding_def_id ← c.binding_def_id,
+                    binding_name ← c.binding_name,
+                    decl_stmt_node ← c.decl_stmt_node,
+                    local_node ← c.local_node,
+                    ctor_expr_node ← c.ctor_expr_node,
+                    struct_idx ← c.struct_idx,
+                    struct_def_id ← c.struct_def_id,
+                    struct_name ← c.struct_name,
+                    field_name_0 ← c.field_name_0,
+                    field_name_1 ← c.field_name_1,
+                    init_expr_0 ← c.init_expr_0,
+                    init_slot_0 ← c.init_slot_0,
+                    init_expr_1 ← c.init_expr_1,
+                    init_slot_1 ← c.init_slot_1,
+                    read_count ← c.read_count
+                })
+            }
+        }
+
+        return PairAnalysis { admitted ← admitted, rejected ← rejected }
+    }
+}
+
+# Analyze one function body (or `main` entry block) for immutable two-integer
+# local pairs that stay strictly inside the function without identity-observing
+# uses. Everything not in `PairAnalysis.admitted` falls back unconditionally to
+# existing `StructMeta` host-backed struct handling.
+@ public
+fn analyze_function_pairs(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    int unit_id,
+    int items_node,
+    list<mb.StructMeta> structs,
+    list<int> param_defs,
+    int body_node
+) → PairAnalysis {
+    mut PairAnalyzer a ← PairAnalyzer {
+        htree ← htree,
+        type_nodes ← type_nodes,
+        unit_id ← unit_id,
+        items_node ← items_node,
+        structs ← structs,
+        candidates ← [],
+        rejections ← [],
+        seen_defs ← [],
+        active_scopes ← [],
+        next_scope_id ← 1,
+        recovery_depth ← 0,
+        match_depth ← 0,
+        closure_depth ← 0,
+        has_unknown_node ← false,
+        unknown_tag ← ""
+    }
+
+    for from param_defs let pdef {
+        let bool ? ← a.record_def(pdef)
+    }
+
+    a.walk_block(body_node, "return")
+    return a.finalize()
+}

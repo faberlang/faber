@@ -183,6 +183,25 @@ def test_call_answer_routes():
     print(r.stdout.strip())
 
 
+def test_pair_elision():
+    """Verify #244 fail-closed immutable integer pair eligibility analysis."""
+    script = WASM_DIR / "tests" / "pair_elision_test.py"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"pair elision test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_host_counters():
     """Verify host-import counters, static call-site scan, session isolation, and callbacks (#242)."""
     script = WASM_DIR / "tests" / "host_counters_host.mjs"
@@ -1583,6 +1602,7 @@ if __name__ == "__main__":
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
+    test_pair_elision()
     test_host_counters()
     test_display_tokens()
     test_memory_probe_smoke()
