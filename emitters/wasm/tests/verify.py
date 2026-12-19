@@ -203,6 +203,9 @@ def test_fixtures_parity():
             "set_methods_and_iter",
             "membership",
             "closures",
+            "reject_inf_bigint",
+            "reject_inf_arith",
+            "inf_and_float_specials",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -240,8 +243,6 @@ def test_refusal():
         ("reject_interface", "wasm_unsupported_item_not_yet"),
         ("reject_record_eq", "wasm_unsupported_binop_not_yet"),
         ("reject_float_option", "wasm_unsupported_option_not_yet"),
-        ("reject_inf_bigint", "wasm_unsupported_inf_not_yet"),
-        ("reject_inf_arith", "wasm_unsupported_inf_not_yet"),
         ("reject_unsupported_type", "wasm_unsupported_type_not_yet"),
     ]:
         fab = FIX_DIR / f"{name}.fab"

@@ -128,7 +128,16 @@ class WasmModule {
     mut int imp_map_put
     mut int imp_map_get
     mut int imp_inf_int
+    mut int imp_inf_u64
+    mut int imp_inf_from_wide
+    mut int imp_inf_from_text
+    mut int imp_inf_from_f64
+    mut int imp_inf_to_f64
+    mut int imp_inf_to_int
+    mut int imp_inf_to_wide
     mut int imp_inf_neg
+    mut int imp_inf_bitnot
+    mut int imp_inf_binop
     mut int imp_inf_compare
     mut int imp_inf_text
     mut int imp_map_contains
@@ -278,7 +287,16 @@ class WasmModule {
         self.imp_map_put ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_put", [i32, i64, i64], [i32])
         self.imp_map_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_get", [i32, i64], [i64])
         self.imp_inf_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_int", [i64], [i32])
+        self.imp_inf_u64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_u64", [i64], [i32])
+        self.imp_inf_from_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_from_wide", [i64], [i32])
+        self.imp_inf_from_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_from_text", [i32], [i32])
+        self.imp_inf_from_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_from_f64", [f64, i32], [i32])
+        self.imp_inf_to_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_to_f64", [i32], [f64])
+        self.imp_inf_to_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_to_int", [i32, i32, i32], [i64])
+        self.imp_inf_to_wide ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_to_wide", [i32, i32], [i64])
         self.imp_inf_neg ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_neg", [i32], [i32])
+        self.imp_inf_bitnot ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_bitnot", [i32], [i32])
+        self.imp_inf_binop ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_binop", [i32, i32, i32], [i32])
         self.imp_inf_compare ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_compare", [i32, i32], [i32])
         self.imp_inf_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_text", [i32], [i32])
         self.imp_map_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_contains", [i32, i64], [i32])
@@ -676,7 +694,16 @@ fn new_module() → WasmModule {
         imp_map_put ← -1,
         imp_map_get ← -1,
         imp_inf_int ← -1,
+        imp_inf_u64 ← -1,
+        imp_inf_from_wide ← -1,
+        imp_inf_from_text ← -1,
+        imp_inf_from_f64 ← -1,
+        imp_inf_to_f64 ← -1,
+        imp_inf_to_int ← -1,
+        imp_inf_to_wide ← -1,
         imp_inf_neg ← -1,
+        imp_inf_bitnot ← -1,
+        imp_inf_binop ← -1,
         imp_inf_compare ← -1,
         imp_inf_text ← -1,
         imp_map_contains ← -1,

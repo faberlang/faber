@@ -72,6 +72,21 @@ fn parse_int_atom(sexp.Tree htree, int node_id) → int {
 }
 
 @ public
+fn parse_u64_bits_atom(sexp.Tree htree, int node_id) → int {
+    if node_id ≺ 0 or sexp.is_list(htree, node_id) then return 0
+
+    let string raw ← sexp.text(htree, node_id)
+
+    if raw.length() ≽ 19 {
+        let u64 word ← raw ↦ u64 ⊥ 0
+        let int low ← (word ∧ 0x7FFFFFFFFFFFFFFF) ↦ int ⊥ 0
+        return when (word ⇒ 63) ≡ 0 then low else (low ∨ (-9223372036854775807 - 1))
+    }
+
+    return raw ↦ int ⊥ 0
+}
+
+@ public
 fn parse_bool_atom(sexp.Tree htree, int node_id) → bool {
     if node_id ≺ 0 or sexp.is_list(htree, node_id) then return false
 
