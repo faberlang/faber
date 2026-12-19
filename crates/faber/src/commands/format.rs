@@ -1057,6 +1057,7 @@ pub(crate) fn format_single_doc_with_style(
     // read-only refusals.
     session.config.preserve_imported_param_access_markers = true;
     session.config.format_style = style;
+    session.config.format_width = width.map(|width| width.get() as usize);
     if normalize_kernel_heads {
         session
             .config
