@@ -544,12 +544,53 @@ class WasmEmitter {
         return false
     }
 
-    fn emit_display_tokens_init(mut FnState st) → void {
-        self.emit_text_const(mut st, "true")
-        self.emit_text_const(mut st, "false")
-        self.emit_text_const(mut st, "none")
-        self.emit_text_const(mut st, "tuple")
+    fn same_display_tokens(int uid_a, int uid_b) → bool {
+        let ug.UnitInfo a ← self.units[uid_a]
+        let ug.UnitInfo b ← self.units[uid_b]
+        return a.display_true ≡ b.display_true and a.display_false ≡ b.display_false and a.display_none ≡ b.display_none and a.display_tuple ≡ b.display_tuple
+    }
+
+    fn has_mixed_display_tokens() → bool {
+        if self.units.length() ≼ 1 then return false
+
+        for range 1 ‥ self.units.length() let i {
+            if ¬self.same_display_tokens(0, i) then return true
+        }
+
+        return false
+    }
+
+    fn emit_unit_display_tokens_init(mut FnState st, int uid) → void {
+        let ug.UnitInfo u ← self.units[uid]
+        self.emit_text_const(mut st, u.display_true)
+        self.emit_text_const(mut st, u.display_false)
+        self.emit_text_const(mut st, u.display_none)
+        self.emit_text_const(mut st, u.display_tuple)
         st.call(self.mod.imp_set_display_tokens)
+    }
+
+    fn emit_display_tokens_init(mut FnState st) → void {
+        self.emit_unit_display_tokens_init(mut st, self.cur_unit)
+    }
+
+    fn emit_call_fn_decl(mut FnState st, FnDecl fd) → void {
+        if self.same_display_tokens(self.cur_unit, fd.unit_id) {
+            st.call(fd.wasm_fn_idx)
+            return
+        }
+
+        self.emit_unit_display_tokens_init(mut st, fd.unit_id)
+        st.call(fd.wasm_fn_idx)
+
+        if fd.ret_wasm_type ≢ 0 {
+            let int tmp ← st.alloc_local(-1, fd.ret_wasm_type)
+            st.local_set(tmp)
+            self.emit_unit_display_tokens_init(mut st, self.cur_unit)
+            st.local_get(tmp)
+        }
+        else {
+            self.emit_unit_display_tokens_init(mut st, self.cur_unit)
+        }
     }
 
     fn struct_def_of_type(int ty_id) → int {
@@ -1255,6 +1296,14 @@ class WasmEmitter {
             if self.has_err() then return
         }
 
+        for range 0 ‥ self.fn_decls.length() let i {
+            let FnDecl fd ← self.fn_decls[i]
+
+            if fd.is_exported {
+                self.emit_export_wrapper(fd)
+            }
+        }
+
         self.select_unit(0)
 
         self.policy_name ← ""
@@ -1455,6 +1504,11 @@ class WasmEmitter {
             cont_depths ← [],
             catch_depths ← []
         }
+        let bool mixed_display ← self.has_mixed_display_tokens()
+
+        if ¬mixed_display {
+            self.emit_unit_display_tokens_init(mut st, 0)
+        }
 
         for from self.answer_routes let ar {
             let FnDecl fd ← self.fn_decls[ar.fn_decl_idx]
@@ -1471,6 +1525,10 @@ class WasmEmitter {
 
             st.op(binary.OP_IF)
             st.op(binary.BLOCK_VOID)
+
+            if mixed_display {
+                self.emit_unit_display_tokens_init(mut st, fd.unit_id)
+            }
 
             if fd.param_types.length() ≡ 1 {
                 if fd.param_types[0] ≡ binary.VAL_I32 {
@@ -1709,7 +1767,6 @@ class WasmEmitter {
             st.local_ty_ids.append(fd.param_ty_ids[i])
         }
 
-        self.emit_display_tokens_init(mut st)
         let int body_id ← fd.body_node
         self.emit_block(mut st, body_id)
 
@@ -1719,11 +1776,37 @@ class WasmEmitter {
             st.op(binary.OP_UNREACHABLE)
         }
 
-        let int fidx ← self.mod.add_func(fd.type_idx, st.extra_locals, st.code)
+        let int ? ← self.mod.add_func(fd.type_idx, st.extra_locals, st.code)
+    }
 
-        if fd.is_exported {
-            self.mod.add_export(fd.name, binary.KIND_FUNC, fidx)
+    fn emit_export_wrapper(FnDecl fd) → void {
+        self.select_unit(fd.unit_id)
+        mut FnState st ← FnState {
+            code ← [],
+            extra_locals ← [],
+            local_defs ← [],
+            local_indices ← [],
+            local_types ← [],
+            local_ty_ids ← [],
+            param_count ← fd.param_types.length(),
+            ret_wasm_type ← fd.ret_wasm_type,
+            ret_ty_id ← fd.ret_ty_id,
+            ret_opt_code ← 0,
+            is_failable ← fd.is_failable,
+            ctrl_depth ← 0,
+            break_depths ← [],
+            cont_depths ← [],
+            catch_depths ← []
         }
+        self.emit_unit_display_tokens_init(mut st, fd.unit_id)
+
+        for range 0 ‥ fd.param_types.length() let i {
+            st.local_get(i)
+        }
+
+        st.call(fd.wasm_fn_idx)
+        let int fidx ← self.mod.add_func(fd.type_idx, st.extra_locals, st.code)
+        self.mod.add_export(fd.name, binary.KIND_FUNC, fidx)
     }
 
     fn emit_entry_block(int block_node) → void {
@@ -4222,7 +4305,7 @@ class WasmEmitter {
                 self.emit_direct_answer_opener(mut st, opener_node)
             }
 
-            st.call(fd.wasm_fn_idx)
+            self.emit_call_fn_decl(mut st, fd)
             return
         }
 
@@ -4265,6 +4348,19 @@ class WasmEmitter {
         }
         else {
             self.set_err("wasm_unsupported_route_result", tk, «unsupported call route result type: §»(tk))
+            return
+        }
+
+        if self.has_mixed_display_tokens() {
+            if tk ≡ "void" {
+                self.emit_unit_display_tokens_init(mut st, self.cur_unit)
+            }
+            else {
+                let int tmp ← st.alloc_local(-1, self.wasm_val_type(target_ty))
+                st.local_set(tmp)
+                self.emit_unit_display_tokens_init(mut st, self.cur_unit)
+                st.local_get(tmp)
+            }
         }
     }
 
@@ -4467,7 +4563,7 @@ class WasmEmitter {
         }
 
         let FnDecl fd ← self.fn_decls[fi]
-        st.call(fd.wasm_fn_idx)
+        self.emit_call_fn_decl(mut st, fd)
 
         if fd.is_failable {
             self.emit_post_failable_check(mut st, fd.ret_wasm_type)
@@ -4690,7 +4786,7 @@ class WasmEmitter {
         }
 
         let FnDecl fd ← self.fn_decls[fi]
-        st.call(fd.wasm_fn_idx)
+        self.emit_call_fn_decl(mut st, fd)
 
         if fd.is_failable {
             self.emit_post_failable_check(mut st, fd.ret_wasm_type)

@@ -44,6 +44,50 @@ main {
 }
 `;
 
+export const NESTED_CHAIN_DEEP_SOURCE = `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn step_a(int x) → int {
+    return x + 1
+}
+
+fn step_b(int x) → int {
+    return step_a(x * 2)
+}
+
+fn step_c(int x) → int {
+    return step_b(x + 3)
+}
+
+fn step_d(int x) → int {
+    return step_c(x + 1)
+}
+
+fn step_e(int x) → int {
+    return step_d(x * 2)
+}
+
+fn step_f(int x) → int {
+    return step_e(x + 2)
+}
+
+@ public
+fn chain(int x) → int {
+    mut int acc ← 0
+    for exclusive 5 let i {
+        acc ← acc + step_a(i)
+    }
+    return step_f(x) + acc
+}
+
+main {
+    console.write_line(«§»(chain(10)))
+}
+`;
+
 export const ROUTE_CALLBACK_SOURCE = `+++ toml
 locale = "en"
 
@@ -256,11 +300,34 @@ export async function runHostCounterSuite({ pairIterations = 50 } = {}) {
     chainReport.dynamicCategories.textLiteralSetup >= 1,
     "expected text literal setup call in baseline",
   );
-  // Check exact import names are present.
+  // Check exact import names and display-token setup elimination (#243).
   const chainNames = new Set(chainReport.imports.map((r) => r.name));
   assert.ok(chainNames.has("__faber_rt_v1_set_display_tokens"));
   assert.ok(chainNames.has("__faber_rt_v1_text_from_mem"));
+  const chainSetDisplay = chainReport.imports.find((r) => r.name === "__faber_rt_v1_set_display_tokens");
+  const chainTextFromMem = chainReport.imports.find((r) => r.name === "__faber_rt_v1_text_from_mem");
+  // Exactly 1 display setup for main() + 1 for direct export chain(10n); 0 for internal calls.
+  assert.equal(chainSetDisplay.dynamicCalls, 2);
+  // 4 text_from_mem per display setup (2 * 4 = 8) + 1 for the "§" format literal.
+  assert.equal(chainTextFromMem.dynamicCalls, 9);
   reports.push(chainReport);
+
+  // Deeper nested chain + repeated internal calls in a loop must add ZERO display setup calls (#243).
+  const deepWasm = compileFaberToWasm(NESTED_CHAIN_DEEP_SOURCE);
+  const deepDiag = [];
+  const deepInst = instantiateWithCounters(deepWasm, {
+    label: "nested_chain_deep",
+    onDiagnostic: (l) => deepDiag.push(l),
+  });
+  deepInst.exports.main();
+  const expectedDeep = (((((10n + 2n) * 2n) + 1n) + 3n) * 2n) + 1n + 15n;
+  assert.deepEqual(deepDiag, [expectedDeep.toString()]);
+  assert.equal(deepInst.exports.chain(10n), expectedDeep);
+  const deepReport = deepInst.report("nested_chain_deep");
+  const deepSetDisplay = deepReport.imports.find((r) => r.name === "__faber_rt_v1_set_display_tokens");
+  const deepTextFromMem = deepReport.imports.find((r) => r.name === "__faber_rt_v1_text_from_mem");
+  assert.equal(deepSetDisplay.dynamicCalls, chainSetDisplay.dynamicCalls);
+  assert.equal(deepTextFromMem.dynamicCalls, chainTextFromMem.dynamicCalls);
 
   // --- 2. Local `@ answer` isolated measurement ---
   const routeWasm = compileFaberToWasm(ROUTE_CALLBACK_SOURCE);
