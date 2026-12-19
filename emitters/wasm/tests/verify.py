@@ -202,6 +202,25 @@ def test_host_counters():
     print(r.stdout.strip())
 
 
+def test_display_tokens():
+    """Verify display token setup elimination across locales, sessions, and mixed packages (#243)."""
+    script = WASM_DIR / "tests" / "display_tokens_host.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"display tokens test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_memory_probe_smoke():
     """Smoke-test the 1,024-element list memory probe with deterministic (non-GC) checks (#242)."""
     script = WASM_DIR / "tests" / "memory_probe.mjs"
@@ -1264,6 +1283,7 @@ if __name__ == "__main__":
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
     test_host_counters()
+    test_display_tokens()
     test_memory_probe_smoke()
     test_package_and_library_linking()
     test_diamond_import_resolution(strict_reduced_local=strict_reduced_local)
