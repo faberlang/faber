@@ -46,6 +46,24 @@ pub(crate) const CHUNK_DATA: usize = 1 << 16;
 /// Ceiling for geometric chunk growth on allocation-heavy workloads (4 MiB).
 pub(crate) const CHUNK_DATA_MAX: usize = 4 << 20;
 
+/// Smallest recyclable integer-list backing buffer capacity (matches `ArenaBuf::grow`).
+pub(crate) const LIST_BUF_MIN_CAP: usize = 4;
+/// Largest recyclable integer-list backing buffer capacity (4 MiB at 16 B/cell).
+pub(crate) const LIST_BUF_MAX_CAP: usize = CHUNK_DATA_MAX / size_of::<(i32, i64)>();
+/// Power-of-two size classes covering `LIST_BUF_MIN_CAP..=LIST_BUF_MAX_CAP`.
+pub(crate) const LIST_BUF_CLASSES: usize =
+    (LIST_BUF_MAX_CAP.trailing_zeros() - LIST_BUF_MIN_CAP.trailing_zeros() + 1) as usize;
+/// Alignment used for pool-managed integer-list buffers (covers cell and free-list link pointer).
+pub(crate) const LIST_BUF_ALIGN: usize = CHUNK_ALIGN;
+
+/// Map an exact power-of-two integer-list element capacity to its pool class index.
+pub(crate) fn list_buf_class(cap: usize) -> Option<usize> {
+    if cap < LIST_BUF_MIN_CAP || cap > LIST_BUF_MAX_CAP || !cap.is_power_of_two() {
+        return None;
+    }
+    Some((cap.trailing_zeros() - LIST_BUF_MIN_CAP.trailing_zeros()) as usize)
+}
+
 /// End the run when an allocation cannot be satisfied: the C route's trap
 /// text and the program-logic exit class.
 #[cold]
@@ -81,10 +99,23 @@ pub struct ArenaAllocStats {
     pub buf_reallocations: usize,
     /// Total bytes of initial non-empty `ArenaBuf` allocations (capacity `0 -> N`).
     pub buf_initial_bytes: usize,
-    /// Total bytes of superseded `ArenaBuf` backing buffers abandoned on growth.
+    /// Total bytes of superseded `ArenaBuf` backing buffers abandoned on growth
+    /// (excludes displaced integer-list buffers returned to the recycling pool).
     pub buf_superseded_bytes: usize,
     /// Total bytes allocated for replacement `ArenaBuf` buffers on growth.
     pub buf_growth_bytes: usize,
+    /// Number of displaced integer-list buffers returned to the arena free pool.
+    pub list_buf_recycled_count: usize,
+    /// Total bytes of displaced integer-list buffers returned to the arena free pool.
+    pub list_buf_recycled_bytes: usize,
+    /// Number of integer-list buffer requests served from the arena free pool.
+    pub list_buf_reused_count: usize,
+    /// Total bytes of integer-list buffer requests served from the arena free pool.
+    pub list_buf_reused_bytes: usize,
+    /// Number of live pool-tracked final integer-list buffers currently retained.
+    pub list_buf_live_count: usize,
+    /// Total bytes of live pool-tracked final integer-list buffers currently retained.
+    pub list_buf_live_bytes: usize,
 }
 
 #[cfg(any(test, feature = "test-counters"))]
@@ -112,6 +143,24 @@ impl ArenaAllocStats {
             buf_growth_bytes: self
                 .buf_growth_bytes
                 .saturating_sub(before.buf_growth_bytes),
+            list_buf_recycled_count: self
+                .list_buf_recycled_count
+                .saturating_sub(before.list_buf_recycled_count),
+            list_buf_recycled_bytes: self
+                .list_buf_recycled_bytes
+                .saturating_sub(before.list_buf_recycled_bytes),
+            list_buf_reused_count: self
+                .list_buf_reused_count
+                .saturating_sub(before.list_buf_reused_count),
+            list_buf_reused_bytes: self
+                .list_buf_reused_bytes
+                .saturating_sub(before.list_buf_reused_bytes),
+            list_buf_live_count: self
+                .list_buf_live_count
+                .saturating_sub(before.list_buf_live_count),
+            list_buf_live_bytes: self
+                .list_buf_live_bytes
+                .saturating_sub(before.list_buf_live_bytes),
         }
     }
 
@@ -121,11 +170,19 @@ impl ArenaAllocStats {
         self.buf_initial_bytes.saturating_add(self.buf_growth_bytes)
     }
 
-    /// Live `ArenaBuf` backing bytes remaining after subtracting superseded buffers.
+    /// Live `ArenaBuf` backing bytes remaining after subtracting abandoned buffers
+    /// (includes idle recycled integer-list pool bytes when recycling is active).
     #[must_use]
     pub fn buf_live_bytes(self) -> usize {
         self.buf_allocated_bytes()
             .saturating_sub(self.buf_superseded_bytes)
+    }
+
+    /// Net idle bytes sitting in the recyclable integer-list free lists.
+    #[must_use]
+    pub fn list_buf_idle_bytes(self) -> usize {
+        self.list_buf_recycled_bytes
+            .saturating_sub(self.list_buf_reused_bytes)
     }
 
     /// Non-`ArenaBuf` requested bytes (object headers, text payloads, drop nodes, etc.).
@@ -168,6 +225,13 @@ pub struct Arena {
     pub(crate) rational_refs: RefCell<HashMap<usize, u32>>,
     /// Active display tokens (true, false, none, tuple) installed for this arena's run.
     pub(crate) display_tokens: RefCell<Option<DisplayTokens>>,
+    /// Dedicated intrusive free lists for displaced, proven-owned integer-list
+    /// backing buffers (`4 << class` elements, 16 B/cell, `LIST_BUF_ALIGN`).
+    /// Kept strictly separate from `tensor_region` and unrelated `ArenaBuf` owners.
+    list_buf_free: UnsafeCell<[*mut u8; LIST_BUF_CLASSES]>,
+    /// Exact provenance map (`ptr -> elem_cap`) for live integer-list buffers
+    /// issued by this arena's dedicated pool.
+    list_buf_live: RefCell<HashMap<usize, usize>>,
     /// Test-only counters for `alloc_raw` and `ArenaBuf` growth; gated behind
     /// `#[cfg(test)]` or the non-default `test-counters` feature.
     #[cfg(any(test, feature = "test-counters"))]
@@ -182,6 +246,14 @@ pub struct Arena {
     buf_superseded_bytes: Cell<usize>,
     #[cfg(any(test, feature = "test-counters"))]
     buf_growth_bytes: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    list_buf_recycled_count: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    list_buf_recycled_bytes: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    list_buf_reused_count: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    list_buf_reused_bytes: Cell<usize>,
 }
 
 #[cfg(test)]
@@ -209,6 +281,8 @@ impl Arena {
             rational_free: RefCell::new(Vec::new()),
             rational_refs: RefCell::new(HashMap::new()),
             display_tokens: RefCell::new(None),
+            list_buf_free: UnsafeCell::new([std::ptr::null_mut(); LIST_BUF_CLASSES]),
+            list_buf_live: RefCell::new(HashMap::new()),
             #[cfg(any(test, feature = "test-counters"))]
             allocations: Cell::new(0),
             #[cfg(any(test, feature = "test-counters"))]
@@ -221,6 +295,14 @@ impl Arena {
             buf_superseded_bytes: Cell::new(0),
             #[cfg(any(test, feature = "test-counters"))]
             buf_growth_bytes: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            list_buf_recycled_count: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            list_buf_recycled_bytes: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            list_buf_reused_count: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            list_buf_reused_bytes: Cell::new(0),
         }
     }
 
@@ -229,6 +311,14 @@ impl Arena {
     #[must_use]
     pub fn alloc_stats(&self) -> ArenaAllocStats {
         let (chunk_count, committed_bytes, chunk_capacity_bytes) = self.chunk_totals();
+        let (list_buf_live_count, list_buf_live_bytes) = {
+            let live = self.list_buf_live.borrow();
+            let count = live.len();
+            let bytes = live.values().fold(0_usize, |acc, &cap| {
+                acc.saturating_add(cap * size_of::<(i32, i64)>())
+            });
+            (count, bytes)
+        };
         ArenaAllocStats {
             allocations: self.allocations.get(),
             requested_bytes: self.requested_bytes.get(),
@@ -239,6 +329,12 @@ impl Arena {
             buf_initial_bytes: self.buf_initial_bytes.get(),
             buf_superseded_bytes: self.buf_superseded_bytes.get(),
             buf_growth_bytes: self.buf_growth_bytes.get(),
+            list_buf_recycled_count: self.list_buf_recycled_count.get(),
+            list_buf_recycled_bytes: self.list_buf_recycled_bytes.get(),
+            list_buf_reused_count: self.list_buf_reused_count.get(),
+            list_buf_reused_bytes: self.list_buf_reused_bytes.get(),
+            list_buf_live_count,
+            list_buf_live_bytes,
         }
     }
 
@@ -259,7 +355,7 @@ impl Arena {
     }
 
     #[cfg(any(test, feature = "test-counters"))]
-    fn record_buf_initial(&self, bytes: usize) {
+    pub(crate) fn record_buf_initial(&self, bytes: usize) {
         self.buf_initial_bytes
             .set(self.buf_initial_bytes.get().saturating_add(bytes));
     }
@@ -275,6 +371,116 @@ impl Arena {
         );
         self.buf_growth_bytes
             .set(self.buf_growth_bytes.get().saturating_add(growth_bytes));
+    }
+
+    #[cfg(any(test, feature = "test-counters"))]
+    pub(crate) fn record_buf_growth_recycled(&self, growth_bytes: usize) {
+        self.buf_reallocations
+            .set(self.buf_reallocations.get().saturating_add(1));
+        self.buf_growth_bytes
+            .set(self.buf_growth_bytes.get().saturating_add(growth_bytes));
+    }
+
+    #[cfg(any(test, feature = "test-counters"))]
+    pub(crate) fn record_buf_reallocation_only(&self) {
+        self.buf_reallocations
+            .set(self.buf_reallocations.get().saturating_add(1));
+    }
+
+    #[cfg(any(test, feature = "test-counters"))]
+    fn record_list_buf_recycled(&self, bytes: usize) {
+        self.list_buf_recycled_count
+            .set(self.list_buf_recycled_count.get().saturating_add(1));
+        self.list_buf_recycled_bytes
+            .set(self.list_buf_recycled_bytes.get().saturating_add(bytes));
+    }
+
+    #[cfg(any(test, feature = "test-counters"))]
+    fn record_list_buf_reused(&self, bytes: usize) {
+        self.list_buf_reused_count
+            .set(self.list_buf_reused_count.get().saturating_add(1));
+        self.list_buf_reused_bytes
+            .set(self.list_buf_reused_bytes.get().saturating_add(bytes));
+    }
+
+    /// Pop a recycled `List::items` buffer for power-of-two `cap` or bump-allocate
+    /// a fresh slot from this arena. The caller registers provenance only after all
+    /// eligibility checks pass. Returns `(ptr, reused_from_pool)`.
+    pub(crate) fn alloc_list_buf_slot(&self, cap: usize) -> (*mut (i32, i64), bool) {
+        let class = list_buf_class(cap).unwrap_or_else(|| out_of_memory());
+        let bytes = cap
+            .checked_mul(size_of::<(i32, i64)>())
+            .unwrap_or_else(|| out_of_memory());
+        // SAFETY: single-threaded runtime; free lists hold only blocks allocated
+        // by this arena with size `cap * 16 >= 64` and alignment `LIST_BUF_ALIGN`.
+        let block = unsafe {
+            let head = &mut (*self.list_buf_free.get())[class];
+            if head.is_null() {
+                std::ptr::null_mut()
+            } else {
+                let recycled = *head;
+                #[allow(clippy::cast_ptr_alignment)] // LIST_BUF_ALIGN >= align_of::<*mut u8>()
+                let next = recycled.cast::<*mut u8>().read();
+                *head = next;
+                recycled
+            }
+        };
+        if !block.is_null() {
+            #[cfg(any(test, feature = "test-counters"))]
+            self.record_list_buf_reused(bytes);
+            #[allow(clippy::cast_ptr_alignment)] // LIST_BUF_ALIGN >= align_of::<(i32, i64)>()
+            return (block.cast::<(i32, i64)>(), true);
+        }
+        let fresh = self.alloc_raw(bytes, LIST_BUF_ALIGN);
+        #[allow(clippy::cast_ptr_alignment)] // LIST_BUF_ALIGN >= align_of::<(i32, i64)>()
+        (fresh.cast::<(i32, i64)>(), false)
+    }
+
+    /// Record `(ptr, cap)` as a live recyclable integer-list buffer owned by this arena.
+    pub(crate) fn register_list_buf(&self, ptr: *mut u8, cap: usize) {
+        debug_assert!(list_buf_class(cap).is_some());
+        self.list_buf_live.borrow_mut().insert(ptr as usize, cap);
+    }
+
+    /// Consume and return the recorded exact capacity for `ptr` if it was issued
+    /// by this arena's pool and has not been invalidated or recycled.
+    pub(crate) fn take_list_buf_provenance(&self, ptr: *mut u8) -> Option<usize> {
+        if ptr.is_null() {
+            return None;
+        }
+        self.list_buf_live.borrow_mut().remove(&(ptr as usize))
+    }
+
+    /// Remove `ptr` from this arena's live recyclable list-buffer set without
+    /// returning it to a free list. Safe for untracked pointers.
+    pub(crate) fn disqualify_list_buf(&self, ptr: *mut u8) {
+        if !ptr.is_null() {
+            self.list_buf_live.borrow_mut().remove(&(ptr as usize));
+        }
+    }
+
+    /// Return a proven-owned displaced buffer `(old_ptr, old_cap)` to this arena's
+    /// free list for its exact size class.
+    ///
+    /// # Safety
+    ///
+    /// `old_ptr` must have been removed from `self.list_buf_live` with matching
+    /// exact capacity `old_cap`, and no live reference or raw backing pointer may
+    /// access it after this call.
+    pub(crate) unsafe fn push_list_buf_free(&self, old_ptr: *mut u8, old_cap: usize) {
+        let Some(class) = list_buf_class(old_cap) else {
+            return;
+        };
+        // SAFETY: single-threaded runtime; `old_ptr` covers `old_cap * 16 >= 64` bytes
+        // at alignment `LIST_BUF_ALIGN >= align_of::<*mut u8>()`.
+        unsafe {
+            let head = &mut (*self.list_buf_free.get())[class];
+            #[allow(clippy::cast_ptr_alignment)] // LIST_BUF_ALIGN >= align_of::<*mut u8>()
+            old_ptr.cast::<*mut u8>().write(*head);
+            *head = old_ptr;
+        }
+        #[cfg(any(test, feature = "test-counters"))]
+        self.record_list_buf_recycled(old_cap * size_of::<(i32, i64)>());
     }
 
     /// Test-only: how many `alloc_raw` calls this arena has served. A buffer
@@ -788,6 +994,7 @@ impl<T: Copy> ArenaBuf<T> {
     }
 
     /// Append every element of `items`.
+    #[cfg(test)]
     pub(crate) fn extend_from_slice(&mut self, arena: *const Arena, items: &[T]) {
         if items.is_empty() {
             return;
@@ -826,7 +1033,7 @@ impl<T: Copy> ArenaBuf<T> {
     /// small grows need only logarithmically many runs and copy each live
     /// element a bounded number of times. Overflowed doubling falls back to
     /// the exact demand; the run itself is still checked when allocated.
-    fn reserve(&mut self, arena: *const Arena, wanted: usize) {
+    pub(crate) fn reserve(&mut self, arena: *const Arena, wanted: usize) {
         let doubled = match self.capacity.checked_mul(2) {
             Some(doubled) if doubled > wanted => doubled,
             _ => wanted,

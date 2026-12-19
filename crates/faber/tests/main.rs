@@ -16,6 +16,8 @@ mod clif_carrier_chain_pipeline_test;
 mod clif_jit_parity_regression_test;
 mod clif_jit_test;
 #[cfg(feature = "mir-clif")]
+mod clif_list_buffer_recycle_test;
+#[cfg(feature = "mir-clif")]
 mod clif_list_growth_alias_test;
 #[cfg(feature = "mir-clif")]
 mod clif_record_presize_test;

@@ -389,12 +389,20 @@ fn check_stats_invariants(result: &ProbeResult) {
         result.label,
         result.iterations
     );
+    assert!(
+        s.list_buf_live_bytes <= s.buf_live_bytes(),
+        "{} n={}: pool live ({}) > buf live ({})",
+        result.label,
+        result.iterations,
+        s.list_buf_live_bytes,
+        s.buf_live_bytes()
+    );
 }
 
 fn print_header() {
     #[cfg(feature = "clif-test-counters")]
     println!(
-        "{:<22} {:>6} {:>10} {:>10} {:>10} {:>9} {:>10} {:>10} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10}",
+        "{:<22} {:>6} {:>10} {:>10} {:>10} {:>9} {:>10} {:>10} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10}",
         "case",
         "iters",
         "lower_ms",
@@ -409,6 +417,10 @@ fn print_header() {
         "buf_grow",
         "buf_live",
         "non_buf",
+        "recycled",
+        "reused",
+        "pool_live",
+        "pool_idle",
         "req/iter"
     );
     #[cfg(not(feature = "clif-test-counters"))]
@@ -430,7 +442,7 @@ fn print_row(result: &ProbeResult) {
         let s = result.stats;
         let req_per_iter = s.requested_bytes as f64 / result.iterations as f64;
         println!(
-            "{:<22} {:>6} {:>10.2} {:>10.2} {:>10.1} {:>9} {:>10} {:>10} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10.1}",
+            "{:<22} {:>6} {:>10.2} {:>10.2} {:>10.1} {:>9} {:>10} {:>10} {:>7} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10.1}",
             result.label,
             result.iterations,
             lower_ms,
@@ -445,6 +457,10 @@ fn print_row(result: &ProbeResult) {
             s.buf_growth_bytes,
             s.buf_live_bytes(),
             s.non_buf_requested_bytes(),
+            s.list_buf_recycled_bytes,
+            s.list_buf_reused_bytes,
+            s.list_buf_live_bytes,
+            s.list_buf_idle_bytes(),
             req_per_iter,
         );
     }
@@ -531,6 +547,40 @@ fn clif_alloc_probe_list_growth_1024() {
                 escape.stats.allocations > 0,
                 "list_escape_1024 must allocate escaping list storage"
             );
+            // Displaced growth buffers (4..512 = 16,320 B/list) are recycled on every
+            // iteration and reused after warm-up; final 1,024-cell buffers stay retained.
+            let iters = n as usize;
+            let displaced_per_list = 1020 * 16;
+            let final_per_list = 1024 * 16;
+            for probe in [&list, &escape] {
+                assert_eq!(
+                    probe.stats.buf_superseded_bytes, 0,
+                    "{} n={n}: eligible list growth must not abandon displaced buffers",
+                    probe.label
+                );
+                assert_eq!(
+                    probe.stats.list_buf_recycled_count,
+                    iters * 8,
+                    "{} n={n}: expected 8 displaced buffers recycled per list",
+                    probe.label
+                );
+                assert_eq!(
+                    probe.stats.list_buf_recycled_bytes,
+                    iters * displaced_per_list
+                );
+                assert_eq!(probe.stats.list_buf_reused_count, (iters - 1) * 8);
+                assert_eq!(
+                    probe.stats.list_buf_reused_bytes,
+                    (iters - 1) * displaced_per_list
+                );
+                assert_eq!(probe.stats.list_buf_idle_bytes(), displaced_per_list);
+                assert_eq!(probe.stats.list_buf_live_count, iters);
+                assert_eq!(probe.stats.list_buf_live_bytes, iters * final_per_list);
+                assert_eq!(
+                    probe.stats.buf_live_bytes() - probe.stats.list_buf_idle_bytes(),
+                    probe.stats.list_buf_live_bytes
+                );
+            }
         }
     }
 }
