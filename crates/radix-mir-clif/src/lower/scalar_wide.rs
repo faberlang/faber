@@ -31,6 +31,34 @@ fn result_fits(op: MirBinOp, a: (i128, i128), b: (i128, i128), width: NumericWid
     if !(65..=128).contains(&bits) {
         return false;
     }
+    if op == MirBinOp::Mul {
+        // Two unsigned 64-bit maxima can exceed i128 while still fitting u128.
+        if a.0 >= 0 && b.0 >= 0 {
+            let Some(high) = (a.1 as u128).checked_mul(b.1 as u128) else {
+                return false;
+            };
+            return if width.is_signed_int() {
+                high <= (u128::MAX >> (129 - bits))
+            } else {
+                width.is_unsigned_int() && (bits == 128 || high < (1u128 << bits))
+            };
+        }
+        let (Some(aa), Some(ab), Some(ba), Some(bb)) = (
+            a.0.checked_mul(b.0),
+            a.0.checked_mul(b.1),
+            a.1.checked_mul(b.0),
+            a.1.checked_mul(b.1),
+        ) else {
+            return false;
+        };
+        let low = aa.min(ab).min(ba).min(bb);
+        let high = aa.max(ab).max(ba).max(bb);
+        return width.is_signed_int()
+            && (bits == 128 || {
+                let half = 1i128 << (bits - 1);
+                low >= -half && high < half
+            });
+    }
     let (low, high) = match op {
         MirBinOp::Add => (a.0 + b.0, a.1 + b.1),
         MirBinOp::Sub => (a.0 - b.1, a.1 - b.0),
@@ -76,16 +104,16 @@ impl FunctionLower<'_, '_> {
         {
             return false;
         }
-        let Some(a) = self.scalar_fixed_range(lhs) else {
+        let Some(a) = self.scalar_fixed_range(lhs, *op == MirBinOp::Mul) else {
             return false;
         };
-        let Some(b) = self.scalar_fixed_range(rhs) else {
+        let Some(b) = self.scalar_fixed_range(rhs, *op == MirBinOp::Mul) else {
             return false;
         };
         result_fits(*op, a, b, width)
     }
 
-    fn scalar_fixed_range(&self, operand: &MirOperand) -> Option<(i128, i128)> {
+    fn scalar_fixed_range(&self, operand: &MirOperand, product: bool) -> Option<(i128, i128)> {
         // A wide carrier can retain an exact intermediate beyond its semantic
         // slot width. Only ordinary stored scalar slots establish these bounds.
         let slot = match operand {
@@ -99,7 +127,7 @@ impl FunctionLower<'_, '_> {
         let ty = self.operand_type(operand).ok()?;
         match resolve(self.state.input.types, ty.semantic_id()) {
             // The full unsigned 64-bit carrier must be zero-extended by scalar_wide.
-            Type::SizedNumeric(Primitive::Int, NumericWidth::UnsignedBits(64)) => None,
+            Type::SizedNumeric(Primitive::Int, NumericWidth::UnsignedBits(64)) if !product => None,
             Type::SizedNumeric(Primitive::Int, width) => scalar_range(*width),
             _ => None,
         }
@@ -107,7 +135,7 @@ impl FunctionLower<'_, '_> {
 
     /// Compute in the native I128 carrier and write directly into the required
     /// temporary slot. The slot header and masked limbs match the wide ABI.
-    pub(super) fn scalar_wide_add_sub_into(
+    pub(super) fn scalar_wide_into(
         &mut self,
         place: &MirPlace,
         op: MirBinOp,
@@ -122,6 +150,19 @@ impl FunctionLower<'_, '_> {
         let value = match op {
             MirBinOp::Add => self.builder.ins().iadd(a, b),
             MirBinOp::Sub => self.builder.ins().isub(a, b),
+            MirBinOp::Mul => {
+                // Multiply the two sign- or zero-extended scalar patterns modulo
+                // 2^128. The range proof establishes the mathematical result fits.
+                let (a_lo, a_hi) = self.split_wide(a);
+                let (b_lo, b_hi) = self.split_wide(b);
+                let lo = self.builder.ins().imul(a_lo, b_lo);
+                let hi = self.builder.ins().umulhi(a_lo, b_lo);
+                let cross_a = self.builder.ins().imul(a_hi, b_lo);
+                let cross_b = self.builder.ins().imul(b_hi, a_lo);
+                let hi = self.builder.ins().iadd(hi, cross_a);
+                let hi = self.builder.ins().iadd(hi, cross_b);
+                self.builder.ins().iconcat(lo, hi)
+            }
             _ => return Err(super::Decline::new("scalar wide operation")),
         };
         let bits = width
