@@ -67,6 +67,7 @@ mod decimal_methods;
 mod device;
 mod display;
 mod entry_shims;
+mod exact_store;
 pub(crate) mod fast_store;
 mod frame;
 mod jit;
@@ -1596,6 +1597,13 @@ impl FunctionLower<'_, '_> {
             }
             let mut index = 0;
             while index < block.statements.len() {
+                if !self.device.shape_error.is_pending()
+                    && let Some(next_index) =
+                        self.try_lower_trapping_exact_store(&block.statements, index, &temp_uses)?
+                {
+                    index = next_index;
+                    continue;
+                }
                 if let Some(next_index) =
                     self.try_lower_fast_i64_store_chain(&block.statements, index, &temp_uses)?
                 {
