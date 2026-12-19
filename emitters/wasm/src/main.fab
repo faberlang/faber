@@ -36,7 +36,7 @@ fn load_input(list<string> args) → pkg.LoadedPackage {
                 return pkg.load_package_dir(path)
             }
             catch err {
-                protocol.write_refusal("refusal", "package", "wasm_package_error", "package", err)
+                protocol.write_refusal("refusal", "unsupported", "wasm_package_error", "package", err)
                 process.exit_process(65)
             }
         }
@@ -48,7 +48,7 @@ fn load_input(list<string> args) → pkg.LoadedPackage {
         }
         catch err {
             let _ ? ← err
-            protocol.write_refusal("refusal", "io", "wasm_io_error", "io", "failed to read §"(path))
+            protocol.write_refusal("refusal", "unsupported", "wasm_io_error", "io", "failed to read §"(path))
             process.exit_process(66)
         }
 
@@ -56,7 +56,7 @@ fn load_input(list<string> args) → pkg.LoadedPackage {
             return pkg.load_single_document(document)
         }
         catch err {
-            protocol.write_refusal("refusal", "schema", "wasm_schema_error", "hir", err)
+            protocol.write_refusal("refusal", "unsupported", "wasm_schema_error", "hir", err)
             process.exit_process(65)
         }
     }
@@ -67,7 +67,7 @@ fn load_input(list<string> args) → pkg.LoadedPackage {
         return pkg.load_single_document(document)
     }
     catch err {
-        protocol.write_refusal("refusal", "schema", "wasm_schema_error", "hir", err)
+        protocol.write_refusal("refusal", "unsupported", "wasm_schema_error", "hir", err)
         process.exit_process(65)
     }
 }

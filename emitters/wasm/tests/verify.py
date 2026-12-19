@@ -27,6 +27,107 @@ PLUGIN = os.environ.get(
 )
 NODE = os.environ.get("NODE", "node")
 
+# Every Wasm refusal carries exactly one of these categories. An issue code
+# ending `_not_yet` is a feature gap (category `not_yet`); every other code is
+# a permanent target limit or a malformed/unknown/invalid input (category
+# `unsupported`) and must be listed here.
+REFUSAL_CATEGORIES = {"not_yet", "unsupported"}
+UNSUPPORTED_ISSUES = {
+    # Permanent target limits.
+    "wasm_unsupported_kernel",
+    "wasm_unsupported_range",
+    # Handshake: package transport, input read, HIR schema.
+    "wasm_package_error",
+    "wasm_io_error",
+    "wasm_schema_error",
+    # Package unit graph.
+    "wasm_missing_import",
+    "wasm_ambiguous_import",
+    "wasm_ambiguous_unit",
+    # Malformed or invalid HIR.
+    "wasm_missing_module",
+    "wasm_malformed_module",
+    "wasm_malformed_function",
+    "wasm_malformed_for",
+    "wasm_malformed_range",
+    "wasm_malformed_sink",
+    "wasm_invalid_break",
+    "wasm_invalid_continue",
+    "wasm_invalid_literal",
+    # Names the HIR does not resolve.
+    "wasm_unknown_local",
+    "wasm_unknown_struct",
+    "wasm_unknown_field",
+    "wasm_unknown_variant",
+    "wasm_unknown_path",
+    "wasm_unknown_callee",
+}
+
+
+def expected_refusal_category(issue: str) -> str:
+    if issue.endswith("_not_yet"):
+        return "not_yet"
+    assert issue in UNSUPPORTED_ISSUES, (
+        f"refusal issue {issue!r} has no category: end it with `_not_yet` for a feature gap "
+        f"or add it to UNSUPPORTED_ISSUES in verify.py"
+    )
+    return "unsupported"
+
+
+def check_refusal_category(refusal: dict) -> None:
+    assert refusal["category"] in REFUSAL_CATEGORIES, refusal
+    assert refusal["category"] == expected_refusal_category(refusal["issue"]), refusal
+
+
+def test_refusal_categories_source():
+    """Every refusal site in src/ names a literal issue code that maps to exactly one category."""
+    import re
+
+    sources = {p.name: p.read_text(encoding="utf-8") for p in sorted((WASM_DIR / "src").glob("*.fab"))}
+    issues: set[str] = set()
+    problems: list[str] = []
+    call_patterns = [
+        (r"\bset_err\(", r'set_err\(\s*"(wasm_[a-z0-9_]+)"'),
+        (r"\bset_graph_err\(", r'set_graph_err\(\s*mut \w+,\s*"(wasm_[a-z0-9_]+)"'),
+    ]
+    for name, text in sources.items():
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if re.match(r"\s*fn ", line):
+                continue
+            for call_re, literal_re in call_patterns:
+                for _ in re.finditer(call_re, line):
+                    m = re.search(literal_re, line)
+                    if m is None:
+                        problems.append(f"{name}:{line_no}: refusal issue is not a string literal: {line.strip()}")
+                    else:
+                        issues.add(m.group(1))
+            if re.search(r"\bwrite_refusal\(", line):
+                m = re.search(r'write_refusal\(\s*"refusal",\s*"([a-z_]+)",\s*"(wasm_[a-z0-9_]+)"', line)
+                if m is not None:
+                    if m.group(1) != expected_refusal_category(m.group(2)):
+                        problems.append(f"{name}:{line_no}: category {m.group(1)!r} for {m.group(2)}")
+                    issues.add(m.group(2))
+                elif "write_refusal(\"refusal\", cat, em.err_issue," not in line:
+                    problems.append(f"{name}:{line_no}: unrecognized write_refusal call: {line.strip()}")
+
+    derive = 'let string cat ← when em.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"'
+    if derive not in sources["main.fab"]:
+        problems.append("main.fab: emitter refusal category is no longer derived from the `_not_yet` suffix")
+    for issue in sorted(issues):
+        if not issue.endswith("_not_yet") and issue not in UNSUPPORTED_ISSUES:
+            problems.append(f"{issue}: no category (end it with `_not_yet` or add it to UNSUPPORTED_ISSUES)")
+    for issue in sorted(UNSUPPORTED_ISSUES):
+        if issue.endswith("_not_yet"):
+            problems.append(f"{issue}: UNSUPPORTED_ISSUES entry ends with `_not_yet`")
+        if issue not in issues:
+            problems.append(f"{issue}: UNSUPPORTED_ISSUES entry has no refusal site in src/")
+    assert not problems, "refusal category guard:\n" + "\n".join(problems)
+    not_yet = sum(1 for i in issues if i.endswith("_not_yet"))
+    print(
+        f"[PASS] refusal categories: {len(issues)} issue codes "
+        f"({not_yet} not_yet, {len(issues) - not_yet} unsupported)"
+    )
+
 
 def run_node_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path) -> str:
     script = f"""
@@ -131,12 +232,12 @@ def test_fixtures_parity():
 
 def test_refusal():
     for name, expected_issue in [
-        ("reject_interface", "wasm_unsupported_item"),
-        ("reject_record_eq", "wasm_unsupported_binop"),
-        ("reject_float_option", "wasm_unsupported_option"),
-        ("reject_inf_bigint", "wasm_unsupported_inf"),
-        ("reject_inf_arith", "wasm_unsupported_inf"),
-        ("reject_unsupported_type", "wasm_unsupported_type"),
+        ("reject_interface", "wasm_unsupported_item_not_yet"),
+        ("reject_record_eq", "wasm_unsupported_binop_not_yet"),
+        ("reject_float_option", "wasm_unsupported_option_not_yet"),
+        ("reject_inf_bigint", "wasm_unsupported_inf_not_yet"),
+        ("reject_inf_arith", "wasm_unsupported_inf_not_yet"),
+        ("reject_unsupported_type", "wasm_unsupported_type_not_yet"),
     ]:
         fab = FIX_DIR / f"{name}.fab"
         hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
@@ -146,7 +247,12 @@ def test_refusal():
         assert refusal["kind"] == "refusal", refusal
         assert refusal["target"] == "wasm", refusal
         assert refusal["issue"] == expected_issue, refusal
-        print(f"[PASS] {name}.fab refused cleanly (exit 2, issue={refusal['issue']})")
+        assert refusal["category"] == "not_yet", refusal
+        check_refusal_category(refusal)
+        print(
+            f"[PASS] {name}.fab refused cleanly "
+            f"(exit 2, issue={refusal['issue']}, category={refusal['category']})"
+        )
 
 
 def test_browser_seams_and_fail_closed():
@@ -481,6 +587,7 @@ def test_package_and_library_linking():
         assert bad_em.returncode == 65, f"expected exit 65 for traversal package.json, got {bad_em.returncode}"
         refusal = json.loads(bad_em.stderr.decode().strip().splitlines()[-1])
         assert refusal["kind"] == "refusal" and refusal["issue"] == "wasm_package_error", refusal
+        check_refusal_category(refusal)
 
         print(
             f"[PASS] package + library linking: {len(em_pkg.stdout)}B pkg .wasm & "
@@ -1167,6 +1274,7 @@ def test_diamond_import_resolution(strict_reduced_local: bool = False):
         blanket_err = em_blanket.stderr.decode("utf-8", "replace").strip().splitlines()[-1]
         blanket_refusal = json.loads(blanket_err)
         assert blanket_refusal["kind"] == "refusal", blanket_refusal
+        check_refusal_category(blanket_refusal)
         print(
             f"[PASS] diamond reduced_blanket explicit refusal (#230): "
             f"rc={em_blanket.returncode} issue={blanket_refusal['issue']}"
@@ -1208,6 +1316,7 @@ def _expect_refusal(transport_dir: pathlib.Path, expected_rc: int, expected_issu
     line = em.stderr.decode("utf-8", "replace").strip().splitlines()[-1]
     refusal = json.loads(line)
     assert refusal["kind"] == "refusal" and refusal["issue"] == expected_issue, (label, refusal)
+    check_refusal_category(refusal)
 
 
 def test_diamond_exported_answers_and_refusals():
@@ -1597,6 +1706,7 @@ if __name__ == "__main__":
         print("DIAMOND IMPORT RESOLUTION CHECK COMPLETED!")
         sys.exit(0)
     test_host_emit_import_contract()
+    test_refusal_categories_source()
     test_capabilities()
     test_fixtures_parity()
     test_refusal()
