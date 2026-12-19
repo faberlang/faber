@@ -742,12 +742,89 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
         return;
     }
 
+    if matches!(op, 0..=2) {
+        unsafe {
+            wide_add_sub_mul(
+                out, op, ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
+            )
+        };
+        return;
+    }
+
     // Keep the fixed-capacity limb scratch out of the common entry's frame.
     unsafe {
         wide_binop_limbs(
             out, op, ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
         )
     };
+}
+
+// Separate frames keep larger scratch classes off the common arithmetic paths.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn wide_add_sub_mul(
+    out: *mut u8,
+    op: i32,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) {
+    macro_rules! run {
+        ($words:literal) => {
+            unsafe {
+                wide_add_sub_mul_scratch::<$words>(
+                    out, op, ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, dst_signed,
+                )
+            }
+        };
+    }
+    match core_limbs::limb_count(dst_bits) {
+        0..=4 => run!(4),
+        5..=8 => run!(8),
+        9..=16 => run!(16),
+        17..=32 => run!(32),
+        33..=64 => run!(64),
+        65..=128 => run!(128),
+        129..=256 => run!(256),
+        257..=512 => run!(512),
+        _ => run!(1024),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn wide_add_sub_mul_scratch<const WORDS: usize>(
+    out: *mut u8,
+    op: i32,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) {
+    let mut scratch = [0_u64; WORDS];
+    let result = &mut scratch[..core_limbs::limb_count(dst_bits)];
+    match op {
+        0 => {
+            core_limbs::limbs_add_into(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result)
+        }
+        1 => {
+            core_limbs::limbs_sub_into(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result)
+        }
+        2 => {
+            core_limbs::limbs_mul_into(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result)
+        }
+        _ => exact_trap("invalid wide integer arithmetic operator"),
+    }
+    unsafe { write_wide_slot(out, dst_bits, dst_signed, false, result) };
 }
 
 #[allow(clippy::too_many_arguments)]
