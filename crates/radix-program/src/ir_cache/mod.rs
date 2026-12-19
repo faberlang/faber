@@ -5,15 +5,21 @@
 //! independently materialized tier and [`TierProfile`] payloads; a [`GenerationManifest`] pins the
 //! exact set of module artifacts and resolved package links used together for a generation.
 //!
-//! Filesystem I/O, content-addressed blob publication, and atomic generation commits live outside
-//! this contract module.
+//! Content-addressed immutable blob publication and verified reads live in [`blob_store`].
+//! Atomic generation commits and garbage collection live outside this module.
 
 use std::fmt;
 
+mod blob_store;
 mod digest;
 mod identity;
 mod input_fingerprint;
 mod manifest;
+
+pub use blob_store::{
+    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
+    BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
+};
 
 pub use digest::{
     DerivationInputs, DerivationKey, PackageDerivationInputs, PayloadDigest, PayloadEncoding,
