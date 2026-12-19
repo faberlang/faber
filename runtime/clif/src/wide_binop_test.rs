@@ -185,3 +185,27 @@ fn wide_binop_division_by_zero_traps() {
         );
     }
 }
+
+#[test]
+fn wide_division_extends_and_truncates_only_the_result() {
+    for bits in [129, 256, 513, u16::MAX] {
+        for op in [3, 4] {
+            compare(&[u64::MAX - 6], 64, true, &[3], 64, false, bits, true, op);
+            compare(&[7], 64, false, &[u64::MAX - 2], 64, true, bits, true, op);
+        }
+    }
+    // The high operand words remain relevant even when the destination is narrow.
+    for op in [3, 4] {
+        compare(
+            &[7, 0, 0, 0, 1],
+            257,
+            false,
+            &[3, 1],
+            128,
+            false,
+            65,
+            false,
+            op,
+        );
+    }
+}
