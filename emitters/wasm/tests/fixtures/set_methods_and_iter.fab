@@ -1,0 +1,127 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut set<int> a ← empty
+    a.add(1)
+    a.add(2)
+    a.add(3)
+    a.add(2)
+    a.sink(4)
+    console.out ⇇ "init len=§ has2=§ has9=§\n"(a.length(), a.has(2), a.has(9))
+    console.out ⇇ "del4=§ del9=§ len=§\n"(a.delete(4), a.delete(9), a.length())
+
+    mut set<int> b ← empty
+    b.add(2)
+    b.add(4)
+    b.add(6)
+
+    let set<int> u ← a.union(b)
+    let set<int> inter ← a.intersection(b)
+    let set<int> diff_ab ← a.difference(b)
+    let set<int> diff_ba ← b.difference(a)
+    let set<int> sym ← a.difference_symmetric(b)
+    console.out ⇇ "orig=§,§ u=§ i=§ dab=§ dba=§ sym=§\n"(a.length(), b.length(), u.length(), inter.length(), diff_ab.length(), diff_ba.length(), sym.length())
+
+    mut list<int> u_list ← u ↦ list<int>
+    u_list.sort()
+    mut list<int> sym_list ← sym ↦ list<int>
+    sym_list.sort()
+    console.out ⇇ "u_first=§ u_last=§ sym_len=§\n"(u_list[0], u_list[4], sym_list.length())
+
+    # Empty results from intersection / difference / symmetric difference
+    let set<int> empty_int ← empty
+    let set<int> empty_inter ← diff_ab.intersection(diff_ba)
+    let set<int> empty_diff ← a.difference(a)
+    let set<int> empty_sym ← a.difference_symmetric(a)
+    let set<int> u_empty ← a.union(empty_int)
+    console.out ⇇ "empties=§ § § §\n"(empty_inter.is_empty(), empty_diff.is_empty(), empty_sym.is_empty(), u_empty.length())
+
+    # Strict vs non-strict inclusion (methods and glyphs)
+    mut set<int> small ← empty
+    small.add(1)
+    small.add(2)
+    mut set<int> big ← empty
+    big.add(1)
+    big.add(2)
+    big.add(3)
+    mut set<int> same ← empty
+    same.add(2)
+    same.add(1)
+    mut set<int> other ← empty
+    other.add(2)
+    other.add(4)
+
+    console.out ⇇ "m_strict=§ § § §\n"(small.subset(big), small.subseteq(big), big.supset(small), big.supseteq(small))
+    console.out ⇇ "m_equal=§ § § §\n"(small.subset(same), small.subseteq(same), same.supset(small), same.supseteq(small))
+    console.out ⇇ "g_strict=§ § § §\n"(small ⊂ big, small ⊆ big, big ⊃ small, big ⊇ small)
+    console.out ⇇ "g_equal=§ § § §\n"(small ⊂ same, small ⊆ same, same ⊃ small, same ⊇ small)
+    console.out ⇇ "g_empty=§ § § §\n"(empty_int ⊂ small, empty_int ⊆ small, empty_int ⊂ empty_int, empty_int ⊆ empty_int)
+    console.out ⇇ "g_incomp=§ § § §\n"(small ⊂ other, small ⊆ other, small ⊃ other, small ⊇ other)
+    console.out ⇇ "chained=§\n"(small.union(other) ⊇ small)
+
+    # String sets: delete, algebra, inclusion, and iteration
+    mut set<string> s1 ← empty
+    s1.add("alpha")
+    s1.add("beta")
+    s1.sink("gamma")
+    mut set<string> s2 ← empty
+    s2.add("beta")
+    s2.add("delta")
+    console.out ⇇ "s_del=§ s_has=§\n"(s1.delete("gamma"), s1.has("gamma"))
+
+    let set<string> su ← s1.union(s2)
+    let set<string> si ← s1.intersection(s2)
+    let set<string> sd ← s1.difference(s2)
+    let set<string> ss ← s1.difference_symmetric(s2)
+    console.out ⇇ "s_lens=§ § § §\n"(su.length(), si.length(), sd.length(), ss.length())
+    console.out ⇇ "s_inc=§ § § §\n"(si ⊂ su, si ⊆ su, s1 ⊂ s1, s1 ⊆ s1)
+    console.out ⇇ "s_sym_has=§ § §\n"(ss.has("alpha"), ss.has("beta"), ss.has("delta"))
+
+    # Bool sets
+    mut set<bool> flags ← empty
+    flags.add(true)
+    flags.add(false)
+    console.out ⇇ "flags=§ del=§ has=§\n"(flags.length(), flags.delete(true), flags.has(true))
+
+    # for-from iteration over sets (int, string, bool, empty, algebra result)
+    mut int sum ← 0
+
+    for from a let x {
+        sum ← sum + x
+        console.out ⇇ "ai=§\n"(x)
+    }
+
+    console.out ⇇ "sum=§\n"(sum)
+
+    for from ss let w {
+        console.out ⇇ "sw=§\n"(w)
+    }
+
+    mut int empty_count ← 0
+
+    for from empty_int let z {
+        empty_count ← empty_count + z
+    }
+
+    console.out ⇇ "empty_count=§\n"(empty_count)
+
+    for from flags let fl {
+        console.out ⇇ "fl=§\n"(fl)
+    }
+
+    mut int stopped ← 0
+
+    for from u let x {
+        if x ≡ 2 then continue
+
+        if x ≡ 6 then break
+
+        stopped ← stopped + x
+    }
+
+    console.out ⇇ "stopped=§\n"(stopped)
+}

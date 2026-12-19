@@ -130,10 +130,16 @@ class WasmModule {
     mut int imp_map_delete
     mut int imp_set_new
     mut int imp_set_from_array
+    mut int imp_array_from_set
     mut int imp_set_add
     mut int imp_set_contains
+    mut int imp_set_delete
     mut int imp_set_length
     mut int imp_set_is_empty
+    mut int imp_set_union
+    mut int imp_set_intersection
+    mut int imp_set_difference
+    mut int imp_set_symmetric_difference
     mut int imp_array_new
     mut int imp_array_push
     mut int imp_array_push_f64
@@ -262,10 +268,16 @@ class WasmModule {
         self.imp_map_delete ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_delete", [i32, i64], [i32])
         self.imp_set_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_new", [i32], [i32])
         self.imp_set_from_array ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_from_array", [i32], [i32])
+        self.imp_array_from_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_from_set", [i32], [i32])
         self.imp_set_add ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_add", [i32, i64], [i32])
         self.imp_set_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_contains", [i32, i64], [i32])
+        self.imp_set_delete ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_delete", [i32, i64], [i32])
         self.imp_set_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_length", [i32], [i64])
         self.imp_set_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_empty", [i32], [i32])
+        self.imp_set_union ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_union", [i32, i32], [i32])
+        self.imp_set_intersection ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_intersection", [i32, i32], [i32])
+        self.imp_set_difference ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_difference", [i32, i32], [i32])
+        self.imp_set_symmetric_difference ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_symmetric_difference", [i32, i32], [i32])
         self.imp_array_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_new", [i32], [i32])
         self.imp_array_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push", [i32, i64], [i32])
         self.imp_array_push_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push_f64", [i32, f64], [i32])
@@ -597,10 +609,16 @@ fn new_module() → WasmModule {
         imp_map_delete ← -1,
         imp_set_new ← -1,
         imp_set_from_array ← -1,
+        imp_array_from_set ← -1,
         imp_set_add ← -1,
         imp_set_contains ← -1,
+        imp_set_delete ← -1,
         imp_set_length ← -1,
         imp_set_is_empty ← -1,
+        imp_set_union ← -1,
+        imp_set_intersection ← -1,
+        imp_set_difference ← -1,
+        imp_set_symmetric_difference ← -1,
         imp_array_new ← -1,
         imp_array_push ← -1,
         imp_array_push_f64 ← -1,
