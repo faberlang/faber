@@ -77,6 +77,9 @@ mod lift;
 pub(crate) mod matrix;
 mod operand;
 mod option;
+// WHY: #240 defines the private eligibility analyzer before #241 wires it into lowering.
+#[cfg_attr(not(test), allow(dead_code))]
+mod packed_byte_list;
 mod place;
 mod runtime;
 pub(crate) mod shaped_conversion;
