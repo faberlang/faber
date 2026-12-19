@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let tensor<f32, [2]> t ↤ [1.0, 2.0]
+}

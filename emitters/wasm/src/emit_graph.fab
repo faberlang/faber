@@ -860,6 +860,19 @@ class GraphBuilder {
                     self.scan_reachable(hir.kid_at(self.htree, nid, 3))
                 }
             }
+            case "conversion" {
+                if kn ≽ 3 {
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+                }
+
+                self.scan_children_of(nid)
+            }
+            case "type-check" {
+                if kn ≽ 4 {
+                    self.ensure_type_structs(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3)))
+                    self.scan_reachable(hir.kid_at(self.htree, nid, 2))
+                }
+            }
             case "call" {
                 if kn ≽ 4 {
                     let list<string> cargs ← self.call_policy_args(hir.kid_at(self.htree, nid, 2))

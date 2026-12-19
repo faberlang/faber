@@ -613,8 +613,14 @@ fn emit_json_value(
     let string vtag ← hir.head_sym(htree, vnode)
     let list<int> vks ← hir.kids_or_empty(htree, vnode)
 
+    if vtag ≡ "null" or vtag ≡ "nil" {
+        st.i32_const(0)
+        return
+    }
+
     if vtag ≡ "int" and vks.length() ≽ 2 {
-        st.i64_const(hir.parse_int_atom(htree, vks[1]))
+        let string raw ← hir.atom_text(htree, vks[1])
+        st.i64_const(when raw.starts_with("+") then ((raw[1 ‥ raw.length()]) ↦ int ⊥ 0) else (raw ↦ int ⊥ 0))
         return
     }
 
@@ -628,10 +634,15 @@ fn emit_json_value(
         return
     }
 
-    if vtag ≡ "float" and vks.length() ≽ 2 {
-        # Best-effort: float atoms are rare in map fixtures; refuse rather than guess bits.
-        err.set_err("wasm_unsupported_literal_not_yet", "json-float", "float values inside map json literals are not yet supported")
-        return
+    if (vtag ≡ "float" or vtag ≡ "float-text") and vks.length() ≽ 2 {
+        let int fnode ← vks[1]
+
+        if hir.kid_count(htree, fnode) ≽ 2 {
+            let int bits ← hir.parse_u64_bits_atom(htree, hir.kid_at(htree, fnode, 1))
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, bits)
+            return
+        }
     }
 
     err.set_err("wasm_unsupported_literal_not_yet", vtag, «unsupported json map value kind: §»(vtag))
@@ -822,6 +833,12 @@ fn emit_json_map(
         es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, mk[2]))
         st.op(binary.OP_I64_EXTEND_I32_S)
         emit_json_value(htree, mut st, mut mod, mut err, mk[3])
+
+        if vkind ≡ "float" {
+            st.call(mod.imp_map_put_f64)
+            st.op(binary.OP_DROP)
+            continue
+        }
 
         if es.is_i32_handle_kind(vkind) {
             st.op(binary.OP_I64_EXTEND_I32_S)

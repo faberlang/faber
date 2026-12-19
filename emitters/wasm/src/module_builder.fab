@@ -45,6 +45,9 @@ class StructMeta {
     let list<int> field_opt_codes
     let list<int> field_ty_ids
     let int ctor_import_idx
+    mut bool is_json
+    mut list<string> field_wire_keys
+    mut list<bool> field_is_opt
 }
 
 @ public
@@ -264,6 +267,24 @@ class WasmModule {
     mut int imp_match_named
     mut int imp_option_text
     mut int imp_array_text
+    mut int imp_val_null
+    mut int imp_val_bool
+    mut int imp_val_i64
+    mut int imp_val_f64
+    mut int imp_val_text
+    mut int imp_val_array_new
+    mut int imp_val_array_push
+    mut int imp_val_map_new
+    mut int imp_val_map_put
+    mut int imp_val_to_json
+    mut int imp_json_to_val
+    mut int imp_val_is
+    mut int imp_val_from_desc
+    mut int imp_val_to_desc
+    mut int imp_instant_from_text
+    mut int imp_instant_text
+    mut int imp_schema_register
+    mut int imp_display_desc
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -448,6 +469,7 @@ class WasmModule {
         self.register_regex_imports()
         self.register_display_imports()
         self.register_operator_imports()
+        self.register_json_imports()
     }
 
     # Register before assigning function indices, only for programs that
@@ -524,6 +546,32 @@ class WasmModule {
         self.imp_array_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_text", [i32, i32], [i32])
     }
 
+    fn register_json_imports() → void {
+        if self.imp_val_null ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+        self.imp_val_null ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_null", [], [i32])
+        self.imp_val_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_bool", [i32], [i32])
+        self.imp_val_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_i64", [i64], [i32])
+        self.imp_val_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_f64", [f64], [i32])
+        self.imp_val_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_text", [i32], [i32])
+        self.imp_val_array_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_array_new", [], [i32])
+        self.imp_val_array_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_array_push", [i32, i32], [])
+        self.imp_val_map_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_map_new", [], [i32])
+        self.imp_val_map_put ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_map_put", [i32, i32, i32], [])
+        self.imp_val_to_json ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_to_json", [i32], [i32])
+        self.imp_json_to_val ← self.add_import("faber_rt_v1", "__faber_rt_v1_json_to_val", [i32], [i32])
+        self.imp_val_is ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_is", [i32, i32], [i32])
+        self.imp_val_from_desc ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_from_desc", [i64, i32], [i32])
+        self.imp_val_to_desc ← self.add_import("faber_rt_v1", "__faber_rt_v1_val_to_desc", [i32, i32, i32], [i64])
+        self.imp_instant_from_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_instant_from_text", [i32, i32], [i32])
+        self.imp_instant_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_instant_text", [i32], [i32])
+        self.imp_schema_register ← self.add_import("faber_rt_v1", "__faber_rt_v1_schema_register", [i32, i32, i32], [])
+        self.imp_display_desc ← self.add_import("faber_rt_v1", "__faber_rt_v1_display_desc", [i64, i32], [i32])
+    }
+
     fn register_operator_imports() → void {
         if self.imp_format_spec_i64 ≽ 0 then return
 
@@ -572,7 +620,10 @@ class WasmModule {
             field_types ← field_types,
             field_opt_codes ← field_opt_codes,
             field_ty_ids ← field_ty_ids,
-            ctor_import_idx ← ctor_idx
+            ctor_import_idx ← ctor_idx,
+            is_json ← false,
+            field_wire_keys ← field_names,
+            field_is_opt ← []
         })
         return sidx
     }
@@ -970,6 +1021,24 @@ fn new_module() → WasmModule {
         imp_match_group ← -1,
         imp_match_named ← -1,
         imp_option_text ← -1,
-        imp_array_text ← -1
+        imp_array_text ← -1,
+        imp_val_null ← -1,
+        imp_val_bool ← -1,
+        imp_val_i64 ← -1,
+        imp_val_f64 ← -1,
+        imp_val_text ← -1,
+        imp_val_array_new ← -1,
+        imp_val_array_push ← -1,
+        imp_val_map_new ← -1,
+        imp_val_map_put ← -1,
+        imp_val_to_json ← -1,
+        imp_json_to_val ← -1,
+        imp_val_is ← -1,
+        imp_val_from_desc ← -1,
+        imp_val_to_desc ← -1,
+        imp_instant_from_text ← -1,
+        imp_instant_text ← -1,
+        imp_schema_register ← -1,
+        imp_display_desc ← -1
     }
 }
