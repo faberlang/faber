@@ -677,6 +677,7 @@ impl FunctionLower<'_, '_> {
         }
         if (super::wide::is_u64_sized(self.state.input.types, self.return_ty)
             && self.u64_sized_operand(operand))
+            || self.u64_saturating_operand(operand)
             || self.u64_ranged_operand(operand)
         {
             let (value, rep) = self.scalar_wide(operand)?;
