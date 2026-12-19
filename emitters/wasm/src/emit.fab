@@ -26,6 +26,8 @@ import from "./emit_regex" let er
 
 import from "./emit_scalar_ops" let eso
 
+import from "./emit_sort" let esort
+
 import from "./emit_state" let es
 
 import from "./emit_types" let et
@@ -1614,6 +1616,33 @@ class WasmEmitter {
         }
 
         if kind ≡ "return" {
+            if st.sort_ret_depth ≽ 0 {
+                let int s_depth ← st.sort_ret_depth
+                let int s_loc ← st.sort_ret_loc
+                let int s_ty ← st.sort_ret_ty_id
+                let int s_opt ← st.sort_ret_opt_code
+
+                if pn ≽ 2 {
+                    let int val ← hir.kid_at(self.htree, payload, 1)
+
+                    if ¬hir.is_nil(self.htree, val) {
+                        self.emit_expr_opt(mut st, val, s_opt)
+
+                        if s_opt ≼ 0 {
+                            let int pty ← self.produced_ty(st, val)
+                            self.emit_join_wide(mut st, pty, s_ty)
+                        }
+
+                        st.local_set(s_loc)
+                    }
+                }
+
+                self.emit_leave_catches_above(mut st, s_depth)
+                st.op(binary.OP_BR)
+                binary.write_u32(mut st.code, st.ctrl_depth - s_depth)
+                return
+            }
+
             if pn ≽ 2 {
                 let int val ← hir.kid_at(self.htree, payload, 1)
 
@@ -2599,6 +2628,7 @@ class WasmEmitter {
             }
             case "call-default" { self.emit_call_default(mut st, body, ty_id) }
             case "closure" { self.emit_closure_expr(mut st, body, ty_id) }
+            case "sort" { self.emit_sort_expr(mut st, body, ty_id) }
             default { self.set_err("wasm_unsupported_expr_not_yet", kind, «unsupported expression kind: §»(kind)) }
         }
     }
@@ -4298,6 +4328,12 @@ class WasmEmitter {
         if rkind ≡ "array" {
             let list<string> pargs ← self.call_policy_args(hir.kid_at(self.htree, mc_node, 3))
             let string policy ← when pargs.length() ≻ 0 then pargs[0] else ""
+
+            if esort.is_sort_method(mname) {
+                self.emit_array_sort_method(mut st, recv, recv_ty, mname, policy, aks)
+                return
+            }
+
             self.emit_array_method(mut st, recv, recv_ty, mname, aks, res_ty, policy)
             return
         }
@@ -5183,6 +5219,245 @@ class WasmEmitter {
         mut es.EmitErr err ← es.new_emit_err()
         eso.emit_string_method_op(mut st, self.mod, mut err, mname, aks.length())
         self.sync_err(err)
+    }
+
+    fn emit_sort_expr(mut es.FnState st, int sort_node, int res_ty) → void {
+        let int kn ← hir.kid_count(self.htree, sort_node)
+
+        if kn ≺ 4 {
+            self.set_err("wasm_unsupported_sort_not_yet", "sort", "malformed sort expression")
+            return
+        }
+
+        let int dir_node ← hir.kid_at(self.htree, sort_node, 1)
+        let string dir_tag ← hir.head_sym(self.htree, dir_node)
+        mut int desc ← -1
+
+        if dir_tag ≡ "ascending" {
+            desc ← 0
+        }
+        elif dir_tag ≡ "descending" {
+            desc ← 1
+        }
+        else {
+            self.set_err("wasm_unsupported_sort_dir_not_yet", dir_tag, «unsupported sort direction: §»(dir_tag))
+            return
+        }
+
+        let string src_mode ← hir.atom_text(self.htree, hir.kid_at(self.htree, sort_node, 2))
+        let int src_expr ← hir.kid_at(self.htree, sort_node, 3)
+        let int src_ty ← self.expr_type(src_expr)
+        let string src_kind ← self.type_kind(src_ty)
+
+        if src_kind ≢ "array" and src_kind ≢ "set" and src_kind ≢ "map" {
+            self.set_err("wasm_unsupported_sort_src_not_yet", src_kind, «unsupported sort source kind: §»(src_kind))
+            return
+        }
+
+        let int elem_ty ← self.array_elem_type(res_ty)
+        let string elem_kind ← self.array_elem_kind(res_ty)
+        let int elem_wty ← self.wasm_val_type(elem_ty)
+        let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+        mut int in_place ← 0
+        self.emit_expr(mut st, src_expr)
+
+        if src_kind ≡ "set" {
+            st.call(self.mod.imp_array_from_set)
+            in_place ← 1
+        }
+        elif src_kind ≡ "map" {
+            st.call(when src_mode ≡ "keys" then self.mod.imp_map_keys else self.mod.imp_map_values)
+            in_place ← 1
+        }
+
+        st.local_set(arr_loc)
+        let bool is_keyed ← kn ≽ 6 and ¬hir.is_nil(self.htree, hir.kid_at(self.htree, sort_node, 4)) and ¬hir.is_nil(self.htree, hir.kid_at(self.htree, sort_node, 5))
+
+        if ¬is_keyed {
+            let int key_code ← esort.sort_key_kind_code(elem_kind)
+
+            if key_code ≺ 0 {
+                self.set_err("wasm_unsupported_sort_key_not_yet", elem_kind, «unsupported sort element kind: §»(elem_kind))
+                return
+            }
+
+            esort.emit_sort_call_final(mut st, self.mod, arr_loc, arr_loc, desc, key_code, in_place, false)
+            return
+        }
+
+        let int bind_node ← hir.kid_at(self.htree, sort_node, 4)
+        let int body_node ← hir.kid_at(self.htree, sort_node, 5)
+        let int bind_def ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, bind_node, 1))
+        let int key_ty ← esort.find_sort_key_ty_id(self.htree, body_node)
+        let string key_kind ← self.type_kind(key_ty)
+        let int key_code ← esort.sort_key_kind_code(key_kind)
+
+        if key_code ≺ 0 {
+            self.set_err("wasm_unsupported_sort_key_not_yet", key_kind, «unsupported sort key kind: §»(key_kind))
+            return
+        }
+
+        let int key_wty ← self.wasm_val_type(key_ty)
+        let int key_opt ← self.option_target_code(self.cur_unit, key_ty)
+        let bool bind_boxed ← st.is_boxed_def(bind_def)
+        let int bind_loc ← st.alloc_local(bind_def, when bind_boxed then binary.VAL_I32 else elem_wty)
+        st.set_local_ty_id(bind_def, elem_ty)
+        let int keys_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int key_loc ← st.alloc_local(-1, key_wty)
+
+        st.local_get(arr_loc)
+        st.call(self.mod.imp_array_length)
+        st.local_set(len_loc)
+        st.i32_const(self.host_kind_code(key_kind))
+        st.call(self.mod.imp_array_new)
+        st.local_set(keys_loc)
+        st.i64_const(0)
+        st.local_set(i_loc)
+
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        st.op(binary.OP_LOOP)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+
+        st.local_get(i_loc)
+        st.local_get(len_loc)
+        st.op(binary.OP_I64_GE_S)
+        st.op(binary.OP_BR_IF)
+        binary.write_u32(mut st.code, 1)
+
+        if bind_boxed {
+            st.i32_const(ec.box_elem_kind_code(elem_wty))
+            st.call(self.mod.imp_array_new)
+            esort.emit_load_elem(mut st, self.mod, arr_loc, i_loc, elem_kind, elem_wty)
+            self.emit_box_push_value(mut st, elem_wty)
+            st.local_set(bind_loc)
+        }
+        else {
+            esort.emit_load_elem(mut st, self.mod, arr_loc, i_loc, elem_kind, elem_wty)
+            st.local_set(bind_loc)
+        }
+
+        let int saved_depth ← st.sort_ret_depth
+        let int saved_loc ← st.sort_ret_loc
+        let int saved_ty ← st.sort_ret_ty_id
+        let int saved_opt ← st.sort_ret_opt_code
+        st.op(binary.OP_BLOCK)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        st.sort_ret_depth ← st.ctrl_depth
+        st.sort_ret_loc ← key_loc
+        st.sort_ret_ty_id ← key_ty
+        st.sort_ret_opt_code ← key_opt
+
+        let bool has_tail ← hir.kid_count(self.htree, body_node) ≽ 3 and ¬hir.is_nil(self.htree, hir.kid_at(self.htree, body_node, 2))
+
+        if has_tail {
+            self.emit_block_value(mut st, body_node, key_ty)
+            st.local_set(key_loc)
+        }
+        else {
+            self.emit_block(mut st, body_node)
+        }
+
+        st.sort_ret_depth ← saved_depth
+        st.sort_ret_loc ← saved_loc
+        st.sort_ret_ty_id ← saved_ty
+        st.sort_ret_opt_code ← saved_opt
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+
+        if self.has_err() then return
+
+        st.local_get(keys_loc)
+        st.local_get(key_loc)
+        esort.emit_push_key_value(mut st, self.mod, key_kind, key_wty)
+
+        st.local_get(i_loc)
+        st.i64_const(1)
+        st.op(binary.OP_I64_ADD)
+        st.local_set(i_loc)
+        st.op(binary.OP_BR)
+        binary.write_u32(mut st.code, 0)
+
+        st.ctrl_depth ← st.ctrl_depth - 2
+        st.op(binary.OP_END)
+        st.op(binary.OP_END)
+
+        esort.emit_sort_call_final(mut st, self.mod, arr_loc, keys_loc, desc, key_code, in_place, false)
+    }
+
+    fn emit_array_sort_method(mut es.FnState st, int recv, int recv_ty, string mname, string via_dir, list<int> aks) → void {
+        let int desc ← esort.sort_dir_is_desc(via_dir)
+
+        if desc ≺ 0 {
+            self.set_err("wasm_unsupported_sort_dir_not_yet", via_dir, «unsupported sort direction policy: §»(via_dir))
+            return
+        }
+
+        let bool is_copy ← esort.is_sort_copy_method(mname)
+        let int in_place ← when is_copy then 0 else 1
+        let bool drop_result ← ¬is_copy
+        let int elem_ty ← self.array_elem_type(recv_ty)
+        let string elem_kind ← self.array_elem_kind(recv_ty)
+        let int elem_wty ← self.wasm_val_type(elem_ty)
+        let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+
+        if aks.length() ≺ 2 {
+            let int key_code ← esort.sort_key_kind_code(elem_kind)
+
+            if key_code ≺ 0 {
+                self.set_err("wasm_unsupported_sort_key_not_yet", elem_kind, «unsupported sort element kind: §»(elem_kind))
+                return
+            }
+
+            self.emit_expr(mut st, recv)
+            st.local_set(arr_loc)
+            esort.emit_sort_call_final(mut st, self.mod, arr_loc, arr_loc, desc, key_code, in_place, drop_result)
+            return
+        }
+
+        let list<int> arg ← hir.kids_or_empty(self.htree, aks[1])
+
+        if arg.length() ≺ 5 {
+            self.set_err("wasm_unsupported_sort_not_yet", mname, "malformed sort key argument")
+            return
+        }
+
+        let int fn_expr ← arg[4]
+        let int fn_ty_id ← self.expr_type(fn_expr)
+        let int fn_nid ← self.resolve_type_node(fn_ty_id)
+        let ec.ClosureSig sig ← ec.parse_func_type_sig(self.htree, fn_nid)
+
+        if sig.param_ty_ids.length() ≢ 1 or sig.ret_ty_id ≺ 0 {
+            self.set_err("wasm_unsupported_sort_key_not_yet", mname, "sort key must be a 1-argument function returning a sortable key")
+            return
+        }
+
+        let string key_kind ← self.type_kind(sig.ret_ty_id)
+        let int key_code ← esort.sort_key_kind_code(key_kind)
+
+        if key_code ≺ 0 {
+            self.set_err("wasm_unsupported_sort_key_not_yet", key_kind, «unsupported sort key kind: §»(key_kind))
+            return
+        }
+
+        let int key_wty ← self.wasm_val_type(sig.ret_ty_id)
+        self.mod.register_closure_imports()
+        let int tidx ← self.mod.add_type([binary.VAL_I32, elem_wty], [key_wty])
+        let int fn_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int keys_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
+
+        self.emit_expr(mut st, recv)
+        st.local_set(arr_loc)
+        self.emit_expr(mut st, fn_expr)
+        st.local_set(fn_loc)
+        esort.emit_keyed_call_sort(mut st, self.mod, arr_loc, fn_loc, keys_loc, len_loc, i_loc, tidx, elem_kind, elem_wty, key_kind, key_wty, sig.is_failable, desc, key_code, in_place, drop_result)
     }
 
     fn emit_array_method(mut es.FnState st, int recv, int recv_ty, string mname, list<int> aks, int res_ty, string policy) → void {

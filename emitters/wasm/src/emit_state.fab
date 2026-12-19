@@ -104,6 +104,10 @@ class FnState {
     mut list<int> break_depths
     mut list<int> cont_depths
     mut list<int> catch_depths
+    mut int sort_ret_depth
+    mut int sort_ret_loc
+    mut int sort_ret_ty_id
+    mut int sort_ret_opt_code
     mut pe.PairAnalysis pair_analysis
     mut list<int> elided_pair_defs
     mut list<int> elided_pair_loc0
@@ -249,6 +253,10 @@ fn new_fn_state(
         break_depths ← [],
         cont_depths ← [],
         catch_depths ← [],
+        sort_ret_depth ← -1,
+        sort_ret_loc ← -1,
+        sort_ret_ty_id ← -1,
+        sort_ret_opt_code ← 0,
         pair_analysis ← pair_analysis,
         elided_pair_defs ← [],
         elided_pair_loc0 ← [],

@@ -719,6 +719,7 @@ function formatFloat(v) {
   if (Number.isNaN(v)) return "NaN";
   if (v === Infinity) return "inf";
   if (v === -Infinity) return "-inf";
+  if (Object.is(v, -0)) return "-0.0";
   if (Number.isInteger(v)) return v.toFixed(1);
   return String(v);
 }
@@ -1476,6 +1477,65 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const arr = handles.get(h);
       arr.items.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
       return h;
+    },
+    __faber_rt_v1_array_sort_by_keys(arrH, keysH, desc, keyKind, inPlace) {
+      const arr = handles.get(arrH);
+      const keys = handles.get(keysH);
+      if (keys.items.length !== arr.items.length) {
+        throw new Error(`array_sort_by_keys length mismatch: ${arr.items.length} vs ${keys.items.length}`);
+      }
+      const n = arr.items.length;
+      const isDesc = desc !== 0;
+      const order = new Array(n);
+      for (let i = 0; i < n; i++) order[i] = i;
+      const kitems = keys.items;
+      const f64View = keyKind === 1 ? new DataView(new ArrayBuffer(8)) : null;
+      const f64Key = (x) => {
+        f64View.setFloat64(0, x, true);
+        const bits = f64View.getBigInt64(0, true);
+        return bits < 0n ? (bits ^ 0x7fffffffffffffffn) : bits;
+      };
+      const cmpCodePoints = (a, b) => {
+        if (a === b) return 0;
+        let ia = 0;
+        let ib = 0;
+        while (ia < a.length && ib < b.length) {
+          const ca = a.codePointAt(ia);
+          const cb = b.codePointAt(ib);
+          if (ca !== cb) return ca < cb ? -1 : 1;
+          ia += ca > 0xffff ? 2 : 1;
+          ib += cb > 0xffff ? 2 : 1;
+        }
+        return a.length - b.length;
+      };
+      const cmpKey = (i, j) => {
+        const a = kitems[i];
+        const b = kitems[j];
+        let c = 0;
+        if (keyKind === 1) {
+          const ka = f64Key(a);
+          const kb = f64Key(b);
+          c = ka < kb ? -1 : ka > kb ? 1 : 0;
+        } else if (keyKind === 2) {
+          c = cmpCodePoints(texts.read(Number(a)), texts.read(Number(b)));
+        } else if (keyKind === 3) {
+          const wa = unpackWide(a);
+          const wb = unpackWide(b);
+          c = wa < wb ? -1 : wa > wb ? 1 : 0;
+        } else {
+          c = a < b ? -1 : a > b ? 1 : 0;
+        }
+        if (c !== 0) return isDesc ? -c : c;
+        return i - j;
+      };
+      order.sort(cmpKey);
+      const sorted = new Array(n);
+      for (let i = 0; i < n; i++) sorted[i] = arr.items[order[i]];
+      if (inPlace !== 0) {
+        arr.items = sorted;
+        return arrH;
+      }
+      return handles.alloc({ kind: "array", elemKind: arr.elemKind, items: sorted });
     },
     __faber_rt_v1_array_sum_i64(h) {
       return handles.get(h).items.reduce((a, b) => a + b, 0n);

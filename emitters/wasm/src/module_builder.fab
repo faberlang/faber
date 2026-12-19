@@ -176,6 +176,7 @@ class WasmModule {
     mut int imp_interval_contains
     mut int imp_array_reverse
     mut int imp_array_sort
+    mut int imp_array_sort_by_keys
     mut int imp_array_sum_i64
     mut int imp_array_sum_f64
     mut int imp_array_join
@@ -388,6 +389,7 @@ class WasmModule {
         self.imp_interval_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_interval_contains", [i32, i64], [i32])
         self.imp_array_reverse ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_reverse", [i32], [i32])
         self.imp_array_sort ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort", [i32], [i32])
+        self.imp_array_sort_by_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort_by_keys", [i32, i32, i32, i32, i32], [i32])
         self.imp_array_sum_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_i64", [i32], [i64])
         self.imp_array_sum_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_f64", [i32], [f64])
         self.imp_array_join ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_join", [i32, i32], [i32])
@@ -872,6 +874,7 @@ fn new_module() → WasmModule {
         imp_interval_contains ← -1,
         imp_array_reverse ← -1,
         imp_array_sort ← -1,
+        imp_array_sort_by_keys ← -1,
         imp_array_sum_i64 ← -1,
         imp_array_sum_f64 ← -1,
         imp_array_join ← -1,
