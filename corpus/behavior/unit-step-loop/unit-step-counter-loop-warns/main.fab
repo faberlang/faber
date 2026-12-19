@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
+[case.expect]
+stderr_contains = ["W0072", "for range i ‥ end let j", "for exclusive n let k", "for range 1 … n let m"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `for ∞` loop that walks a counter by unit steps from a known start to a
+# known end is a bounded range loop in disguise (#214). The compiler warns
+# and suggests the canonical bounded form; the loop still runs unchanged.
+fn sum_from(int i, int end) → int {
+    mut int total ← 0
+    mut int j ← i
+
+    for ∞ while j ≺ end {
+        total ← total + j
+        j ↑
+    }
+
+    return total
+}
+
+fn count_up(int n) → int {
+    mut int seen ← 0
+    mut int k ← 0
+
+    for ∞ while k ≺ n {
+        seen ← seen + 1
+        k ← k + 1
+    }
+
+    return seen
+}
+
+fn sum_to(int n) → int {
+    mut int total ← 0
+    mut int m ← 1
+
+    for ∞ until m ≻ n {
+        total ← total + m
+        m ↑
+    }
+
+    return total
+}
+
+main {
+    console.out ⇇ "§\n"(sum_from(2, 6))
+    console.out ⇇ "§\n"(count_up(4))
+    console.out ⇇ "§\n"(sum_to(5))
+}
+
++++ text stdout
+14
+4
+15

@@ -7896,6 +7896,10 @@ help = "documenta longiora, rationes, aut mathematicam in sectionem `+++ latex e
 message = "notitia licentiae in commentis ad sectionem `+++ license` pertinet"
 help = "notitiam licentiae in sectionem `+++ license <type>` (e.g. `+++ license mit` aut `+++ license apache-2.0`) supra `+++ faber` transfer"
 
+[diagnostics.W0072]
+message = "haec iteratio `itera ∞` `{counter}` gradibus singulis per intervallum notum ducit"
+help = "scribe `{suggestion}`: intervallum finitum explicari et per vias filorum nuclei distribui potest; `varia {counter}` exterius tum removeri potest, nisi codex post iterationem id legit"
+
 [diagnostics.ERR001]
 message = "tabula non inventa"
 help = "Inspice utrum via exstat et adiri possit."

@@ -389,6 +389,9 @@ pub enum WarningKind {
     LargeHeaderComment,
     /// The top-of-file header comment contains a license or SPDX notice.
     LicenseComment,
+    /// A `for ∞` loop walks a counter by unit steps from a known start to a
+    /// known end, which a bounded `for range` / `for exclusive` loop expresses.
+    UnitStepUnboundedLoop,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

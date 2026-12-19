@@ -8216,6 +8216,10 @@ help = "move extended documentation, rationale, or math to a `+++ latex explain`
 message = "license notice in comments belongs in a `+++ license` section"
 help = "move the license notice to a `+++ license <type>` section (e.g. `+++ license mit` or `+++ license apache-2.0`) above `+++ faber`"
 
+[diagnostics.W0072]
+message = "this `for ∞` loop walks `{counter}` by unit steps over a known range"
+help = "write `{suggestion}`: a bounded range can be unrolled and spread across kernel thread lanes; the outer `mut {counter}` can then be removed unless code after the loop reads it"
+
 [diagnostics.ERR001]
 message = "file not found"
 help = "Verify that the path exists and is accessible."

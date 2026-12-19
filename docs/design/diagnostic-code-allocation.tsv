@@ -1913,6 +1913,7 @@ W0068	BareNumericFamilyTypeParam	Warning	WARN047	bare_numeric_family_type_param	
 W0069	UnindentedPostfixContinuation	Warning	WARN048	unindented_postfix_continuation	active
 W0070	LargeHeaderComment	Warning	WARN049	large_header_comment	active
 W0071	LicenseComment	Warning	WARN050	license_comment	active
+W0072	UnitStepUnboundedLoop	Warning	WARN051	unit_step_unbounded_loop	active
 E1834	WrongLocaleAnnotationField	Error	PARSE052	wrong_locale_annotation_field	active
 E1835	ReductionCarryUnboundedTrace	Error	SEM010	reducta_carry_unbounded_trace	active
 E1836	Dot4OperandsUnsupported	Error	SEM010	dot4_operands_unsupported	active
