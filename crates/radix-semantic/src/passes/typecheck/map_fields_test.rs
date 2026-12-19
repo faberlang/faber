@@ -852,6 +852,6 @@ functio copy(ratio<a: numerus> r) → ratio<a: numerus> {
         .unwrap();
     assert_eq!(
         crate::passes::complexity::function_complexity(function),
-        Some(2)
+        Some(1)
     );
 }

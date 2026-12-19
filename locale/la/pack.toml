@@ -7793,7 +7793,7 @@ message = "methodus `{method}` in `{union}` communis non est: signaturae compone
 help = "signaturas componentes consona aut alteram methodum renoma ut communis maneat"
 
 [diagnostics.W0046]
-complexity_labels = ["rami/custodiae", "ansae/lustrationes", "logica/coalescentia", "receptus conversionum", "tractatores", "nullae"]
+complexity_labels = ["rami/custodiae", "nidificatio", "ansae/lustrationes", "logica", "tractatores", "clausurae", "nullae"]
 message = "functio `{function}` modum complexitatis excedit (complexitas {score} > modus {budget}; praecipua: {top})"
 help = "functionem divide, aut modum auge per `[check] complexity-budget` in `faber.toml` aut `--complexity-budget` in `faber check`; functio `{nucleum}` `[check] kernel-complexity-budget` aut `--kernel-complexity-budget` adhibet"
 

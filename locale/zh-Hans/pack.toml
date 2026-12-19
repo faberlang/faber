@@ -7814,7 +7814,7 @@ message = "方法 `{method}` 在 `{union}` 中不是公共方法：各成员的�
 help = "请统一各成员的签名，或重命名其中一个方法"
 
 [diagnostics.W0046]
-complexity_labels = ["分支/守卫", "循环/扫描", "逻辑/合并", "转换回退", "处理程序", "无"]
+complexity_labels = ["分支/守卫", "嵌套", "循环/扫描", "逻辑", "处理程序", "闭包", "无"]
 message = "函数 `{function}` 超出了复杂度预算（得分 {score} > 预算 {budget}；主要来源：{top}）"
 help = "请拆分该函数，或通过 `faber.toml` 中的 `[check] complexity-budget` 或 `faber check` 的 `--complexity-budget` 提高预算；`{nucleum}` 函数使用 `[check] kernel-complexity-budget` 或 `--kernel-complexity-budget`"
 

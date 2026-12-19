@@ -319,7 +319,7 @@ pub enum WarningKind {
     /// Incompatible same-name method signatures across union constituents
     /// exclude the method from the union's common member set.
     UnionMethodSignatureShadowed,
-    /// A declared function's cyclomatic complexity exceeded the applicable
+    /// A declared function's cognitive complexity exceeded the applicable
     /// budget. Warn-only; promotion is the caller's deny policy.
     ComplexityBudgetExceeded,
     /// A `genus` member carries redundant `@ publica` visibility because members

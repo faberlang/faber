@@ -8108,7 +8108,7 @@ message = "method `{method}` is not common in `{union}`: constituent signatures 
 help = "align the constituent signatures or rename one method to keep it common"
 
 [diagnostics.W0046]
-complexity_labels = ["branches/guards", "loops/scans", "logical/coalesce", "conversion fallbacks", "handlers", "none"]
+complexity_labels = ["branches/guards", "nesting", "loops/scans", "logical", "handlers", "closures", "none"]
 message = "function `{function}` exceeds the complexity budget (score {score} > budget {budget}; top: {top})"
 help = "split the function, or raise the budget with `[check] complexity-budget` in `faber.toml` or `--complexity-budget` on `faber check`; a `{nucleum}` function uses `[check] kernel-complexity-budget` or `--kernel-complexity-budget`"
 

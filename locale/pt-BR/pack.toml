@@ -8015,7 +8015,7 @@ message = "o método `{method}` não é comum em `{union}`: as assinaturas const
 help = "alinhe as assinaturas constituintes ou renomeie um método para mantê-lo comum"
 
 [diagnostics.W0046]
-complexity_labels = ["ramos/guardas", "laços/varreduras", "lógica/coalescência", "alternativas de conversão", "tratadores", "nenhuma"]
+complexity_labels = ["ramos/guardas", "aninhamento", "laços/varreduras", "lógica", "tratadores", "clausuras", "nenhuma"]
 message = "a função `{function}` excede o orçamento de complexidade (pontuação {score} > orçamento {budget}; principais causas: {top})"
 help = "divida a função ou aumente o orçamento com `[check] complexity-budget` em `faber.toml` ou `--complexity-budget` no `faber check`; uma função `{nucleum}` usa `[check] kernel-complexity-budget` ou `--kernel-complexity-budget`"
 

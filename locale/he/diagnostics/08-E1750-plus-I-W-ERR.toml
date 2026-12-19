@@ -1073,7 +1073,7 @@ message = "שיטה `{method}` אינה משותפת ב-`{union}`: חתימות 
 help = "יישרו את חתימות המרכיבים או שנו שם שיטה אחת כדי לשמור עליה משותפת"
 
 [diagnostics.W0046]
-complexity_labels = ["הסתעפויות/תנאים", "לולאות/סריקות", "לוגיקה/מיזוג", "חלופות המרה", "מטפלים", "אין"]
+complexity_labels = ["הסתעפויות/תנאים", "קינון", "לולאות/סריקות", "לוגיקה", "מטפלים", "סגירות", "אין"]
 message = "הפונקציה `{function}` חורגת מתקציב המורכבות (מורכבות {score} > תקציב {budget}; התורמים העיקריים: {top})"
 help = "פצלו את הפונקציה, או העלו את התקציב באמצעות `[check] complexity-budget` ב-`faber.toml` או `--complexity-budget` ב-`faber check`; פונקציית `{nucleum}` משתמשת ב-`[check] kernel-complexity-budget` או ב-`--kernel-complexity-budget`"
 

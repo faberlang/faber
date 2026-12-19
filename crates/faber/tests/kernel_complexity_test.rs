@@ -4,12 +4,12 @@
 //! Identity assertions target the rendered label
 //! `WARN027:complexity_budget_exceeded` (catalog code + issue), never
 //! free-form prose. Warn-count differentials prove which budget reached
-//! the pass: the kernel fixtures `densa` (two `si`, score 3) and `quieta`
-//! (one `si`, score 2) pin the baked kernel default (2 — the census kernel
-//! subset max, a tripwire firing on nothing measured today), while `hosta`
-//! (four `si`, score 5) stays under the regular default 12 and moves only
-//! when the REGULAR budget's layers move. One deny test proves the single
-//! WARN027 code promotes findings from BOTH budgets together.
+//! the pass: the kernel fixtures `densa` (three assigning `if`s, score 3)
+//! and `quieta` (two assigning `if`s, score 2) pin kernel-budget overrides,
+//! while `hosta` (five assigning `if`s, score 5) stays under the regular
+//! default 12 and moves only when the REGULAR budget's layers move. One
+//! deny test proves the single WARN027 code promotes findings from BOTH
+//! budgets together.
 
 use std::fs;
 use std::path::Path;
@@ -31,6 +31,7 @@ fn densa(f32 x) → f32 {
     mut f32 n ← 0.0
     if x ≻ 1.0 { n ← 1.0 }
     if x ≻ 2.0 { n ← 2.0 }
+    if x ≻ 3.0 { n ← 3.0 }
     return n
 }
 
@@ -39,6 +40,7 @@ fn densa(f32 x) → f32 {
 fn quieta(f32 x) → f32 {
     mut f32 n ← 0.0
     if x ≻ 1.0 { n ← 1.0 }
+    if x ≻ 2.0 { n ← 2.0 }
     return n
 }
 
@@ -48,6 +50,7 @@ fn hosta(int seed) → int {
     if seed ≡ 2 { n ← 2 }
     if seed ≡ 3 { n ← 3 }
     if seed ≡ 4 { n ← 4 }
+    if seed ≡ 5 { n ← 5 }
     return n
 }
 
@@ -65,6 +68,7 @@ fn brancha(int seed) → int {
     if seed ≡ 10 { n ← 10 }
     if seed ≡ 11 { n ← 11 }
     if seed ≡ 12 { n ← 12 }
+    if seed ≡ 13 { n ← 13 }
     return n
 }
 

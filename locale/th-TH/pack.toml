@@ -7814,7 +7814,7 @@ message = "เมธอด `{method}` ไม่เป็นสมาชิกร
 help = "ปรับลายเซ็นของสมาชิกให้ตรงกัน หรือเปลี่ยนชื่อเมธอดหนึ่งตัวเพื่อให้ใช้ร่วมกันได้"
 
 [diagnostics.W0046]
-complexity_labels = ["แขนง/เงื่อนไข", "ลูป/การสแกน", "ตรรกะ/การรวม", "ทางเลือกการแปลง", "ตัวจัดการ", "ไม่มี"]
+complexity_labels = ["แขนง/เงื่อนไข", "การซ้อน", "ลูป/การสแกน", "ตรรกะ", "ตัวจัดการ", "โคลเชอร์", "ไม่มี"]
 message = "ฟังก์ชัน `{function}` เกินงบความซับซ้อน (คะแนน {score} > งบ {budget}; ส่วนที่มากที่สุด: {top})"
 help = "แยกฟังก์ชัน หรือเพิ่มงบความซับซ้อนด้วย `[check] complexity-budget` ใน `faber.toml` หรือ `--complexity-budget` บน `faber check`; ฟังก์ชัน `{nucleum}` ใช้ `[check] kernel-complexity-budget` หรือ `--kernel-complexity-budget`"
 

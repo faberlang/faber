@@ -7814,7 +7814,7 @@ message = "विधि `{method}` `{union}` में साझा नहीं
 help = "इसे साझा रखने के लिए घटक हस्ताक्षरों को संरेखित करें या एक विधि का नाम बदलें"
 
 [diagnostics.W0046]
-complexity_labels = ["शाखाएँ/गार्ड", "लूप/स्कैन", "तर्क/सहसंयोजन", "रूपांतरण विकल्प", "हैंडलर", "कोई नहीं"]
+complexity_labels = ["शाखाएँ/गार्ड", "नेस्टिंग", "लूप/स्कैन", "तर्क", "हैंडलर", "क्लोजर", "कोई नहीं"]
 message = "फ़ंक्शन `{function}` जटिलता बजट से अधिक है (स्कोर {score} > बजट {budget}; सबसे बड़े योगदान: {top})"
 help = "फ़ंक्शन को विभाजित करें, या `faber.toml` में `[check] complexity-budget` या `faber check` पर `--complexity-budget` से बजट बढ़ाएँ; `{nucleum}` फ़ंक्शन `[check] kernel-complexity-budget` या `--kernel-complexity-budget` का उपयोग करता है"
 

@@ -404,7 +404,7 @@ pub struct CheckArgs {
     #[arg(long)]
     pub permissive: bool,
 
-    /// Per-function cyclomatic complexity budget for this check (>= 1);
+    /// Per-function cognitive complexity budget for this check (>= 1);
     /// overrides the baked-in default for this run
     #[arg(
         long = "complexity-budget",
@@ -413,7 +413,7 @@ pub struct CheckArgs {
     )]
     pub complexity_budget: Option<u32>,
 
-    /// Per-function cyclomatic complexity budget for `@ kernel` functions in
+    /// Per-function cognitive complexity budget for `@ kernel` functions in
     /// this check (>= 1); advisory-only (never gates kernel admission);
     /// overrides the baked-in kernel default for this run
     #[arg(
