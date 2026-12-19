@@ -18,6 +18,7 @@ fn capabilities_json() → string {
   "supports_build": true,
   "supports_run": false,
   "package_omit_local_providers": true,
+  "package_compact_hir": true,
   "input_tiers": ["hir"],
   "schema_versions": {
     "hir": 168

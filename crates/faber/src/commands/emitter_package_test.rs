@@ -2583,3 +2583,6 @@ fn reduced_capability_preserves_schema_mismatch_refusal_rational_and_standalone_
         "standalone emit must retain embedded local provider even when plugin advertises package_omit_local_providers"
     );
 }
+
+#[path = "emitter_package_compact_test.rs"]
+mod compact_tests;

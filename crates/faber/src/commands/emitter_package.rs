@@ -443,6 +443,16 @@ pub(super) enum PackageProviderCarriage {
     OmitLocalDocuments,
 }
 
+/// S-expression layout policy for package HIR documents.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PackageHirLayout {
+    /// Pretty-printed multi-line S-expression payload (default).
+    #[default]
+    Pretty,
+    /// Compact single-line S-expression payload for plugins advertising `package_compact_hir`.
+    Compact,
+}
+
 #[cfg(feature = "hir-fhir")]
 fn count_carried_provider_snapshots(
     view: &radix::module::driver::ProviderUnitView,
@@ -462,12 +472,32 @@ fn count_carried_provider_snapshots(
 }
 
 #[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn encode_package_module_hir(
     source: &str,
     unit: &radix::module::driver::AnalyzedModule,
     config: &radix::Config,
     host_float_widen: bool,
     selection: Option<&LocalProviderSelection>,
+) -> Result<String, Failure> {
+    encode_package_module_hir_with_layout(
+        source,
+        unit,
+        config,
+        host_float_widen,
+        selection,
+        PackageHirLayout::Pretty,
+    )
+}
+
+#[cfg(feature = "hir-fhir")]
+pub(super) fn encode_package_module_hir_with_layout(
+    source: &str,
+    unit: &radix::module::driver::AnalyzedModule,
+    config: &radix::Config,
+    host_float_widen: bool,
+    selection: Option<&LocalProviderSelection>,
+    layout: PackageHirLayout,
 ) -> Result<String, Failure> {
     match selection {
         None => {
@@ -476,12 +506,22 @@ pub(super) fn encode_package_module_hir(
                     count_carried_provider_snapshots(&unit.provider_units, None);
                 phase_counts::record_hir_snapshot_encoded(provider_snapshots, 0);
             }
-            radix::services::encode_portable_hir_package_document(
-                source,
-                unit,
-                config,
-                host_float_widen,
-            )
+            match layout {
+                PackageHirLayout::Pretty => radix::services::encode_portable_hir_package_document(
+                    source,
+                    unit,
+                    config,
+                    host_float_widen,
+                ),
+                PackageHirLayout::Compact => {
+                    radix::services::encode_portable_hir_package_document_compact(
+                        source,
+                        unit,
+                        config,
+                        host_float_widen,
+                    )
+                }
+            }
         }
         Some(selection) => {
             let omitted: BTreeSet<String> = selection
@@ -493,13 +533,26 @@ pub(super) fn encode_package_module_hir(
                     count_carried_provider_snapshots(&unit.provider_units, Some(&omitted));
                 phase_counts::record_hir_snapshot_encoded(provider_snapshots, omitted.len() as u64);
             }
-            radix::services::encode_portable_hir_package_document_with_omitted_providers(
-                source,
-                unit,
-                config,
-                host_float_widen,
-                &omitted,
-            )
+            match layout {
+                PackageHirLayout::Pretty => {
+                    radix::services::encode_portable_hir_package_document_with_omitted_providers(
+                        source,
+                        unit,
+                        config,
+                        host_float_widen,
+                        &omitted,
+                    )
+                }
+                PackageHirLayout::Compact => {
+                    radix::services::encode_portable_hir_package_document_with_omitted_providers_compact(
+                        source,
+                        unit,
+                        config,
+                        host_float_widen,
+                        &omitted,
+                    )
+                }
+            }
         }
     }
     .map_err(diagnostics)
@@ -537,11 +590,7 @@ pub(super) fn prepare(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(
-    not(any(test, feature = "hir-fhir", feature = "run")),
-    allow(dead_code)
-)]
-#[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prepare_with_carriage(
     input: &str,
     library_home: Option<&Path>,
@@ -555,6 +604,44 @@ pub(super) fn prepare_with_carriage(
     target: &str,
     supports_rational: bool,
     carriage: PackageProviderCarriage,
+) -> Result<tempfile::TempDir, Failure> {
+    prepare_with_options(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        PackageHirLayout::Pretty,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    not(any(test, feature = "hir-fhir", feature = "run")),
+    allow(dead_code)
+)]
+#[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))]
+pub(super) fn prepare_with_options(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
 ) -> Result<tempfile::TempDir, Failure> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     // Analyze in the portable, target-neutral posture; backend qualification can
@@ -658,12 +745,13 @@ pub(super) fn prepare_with_carriage(
         let mut tiers = Vec::new();
         #[cfg(feature = "hir-fhir")]
         if hir || !supports_rational {
-            let text = encode_package_module_hir(
+            let text = encode_package_module_hir_with_layout(
                 &source,
                 &node.analysis,
                 &config,
                 host_float_widen,
                 local_selection.as_ref(),
+                hir_layout,
             )?;
             if !supports_rational {
                 emitter_plugin::reject_document_rational(Tier::Hir, &text, target)?;

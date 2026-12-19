@@ -214,6 +214,7 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
         distinct_build_verb: false,
         package_files_v1: false,
         package_omit_local_providers: false,
+        package_compact_hir: false,
         library_output_extension: None,
         supports_emit_library: false,
         supports_run: false,
@@ -378,6 +379,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         distinct_build_verb: false,
         package_files_v1: false,
         package_omit_local_providers: false,
+        package_compact_hir: false,
         library_output_extension: None,
         supports_emit_library: false,
         supports_run: false,
@@ -1996,16 +1998,18 @@ fn wasm_target_and_legacy_spellings_route_through_external_emitter_plugin() {
 
     let compat_dir = tempfile::tempdir().unwrap();
     let compat_desc = schema_fixture(
-        r#"{"protocol_version":1,"target":"wasm","description":"WebAssembly HIR emitter","output_extension":"wasm","supports_package":true,"supports_build":true,"distinct_build_verb":true,"package_omit_local_providers":true,"input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+        r#"{"protocol_version":1,"target":"wasm","description":"WebAssembly HIR emitter","output_extension":"wasm","supports_package":true,"supports_build":true,"distinct_build_verb":true,"package_omit_local_providers":true,"package_compact_hir":true,"input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
     );
     install_mock_plugin(compat_dir.path(), "wasm", &compat_desc);
     with_mock_env(dir.path(), &received, None, |_| {
         let legacy_caps = capabilities(&dir.path().join("faber-emit-wasm"), "wasm").unwrap();
         assert!(!legacy_caps.package_omit_local_providers);
+        assert!(!legacy_caps.package_compact_hir);
     });
     with_mock_env(compat_dir.path(), &received, None, |_| {
         let compat_caps = capabilities(&compat_dir.path().join("faber-emit-wasm"), "wasm").unwrap();
         assert!(compat_caps.package_omit_local_providers);
+        assert!(compat_caps.package_compact_hir);
     });
 }
 

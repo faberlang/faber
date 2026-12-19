@@ -164,6 +164,7 @@ def test_capabilities():
     assert cap["supports_package"] is True, cap
     assert cap["supports_build"] is True, cap
     assert cap["package_omit_local_providers"] is True, cap
+    assert cap["package_compact_hir"] is True, cap
     assert cap["input_tiers"] == ["hir"], cap
     assert cap["schema_versions"]["hir"] == 168, cap
     print("[PASS] capabilities handshake")
