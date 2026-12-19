@@ -143,6 +143,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::BareNumericFamilyTypeParam,
     WarningKind::LargeHeaderComment,
     WarningKind::LicenseComment,
+    WarningKind::UnitStepUnboundedLoop,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -2145,6 +2146,12 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             code: "WARN050",
             help: Some(
                 "move the license notice to a `+++ license <type>` section (e.g. `+++ license mit` or `+++ license apache-2.0`) above `+++ faber`",
+            ),
+        },
+        WarningKind::UnitStepUnboundedLoop => DiagnosticSpec {
+            code: "WARN051",
+            help: Some(
+                "write the loop as a bounded range over the counter; the outer mutable counter can then be removed unless code after the loop reads it",
             ),
         },
     }

@@ -143,6 +143,12 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
     (DiagnosticId::BareNumericFamilyTypeParam, &["name"]),
     (DiagnosticId::LargeHeaderComment, &["lines", "budget"]),
     (DiagnosticId::LicenseComment, &[]),
+    // radix-semantic passes/unit_step_loop.rs: the counter and the reader-locale
+    // bounded-loop rewrite.
+    (
+        DiagnosticId::UnitStepUnboundedLoop,
+        &["counter", "suggestion"],
+    ),
     // radix-semantic typecheck/intrinsics.rs: check_permute_axis_correspondence
     // supplies the shared moving extent for static-extent E1914; size-identity
     // ambiguity omits the optional `{extent}` fragment.

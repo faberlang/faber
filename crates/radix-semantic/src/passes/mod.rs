@@ -193,6 +193,8 @@ pub use typecheck::integer_range::{const_int_exact, const_int_value, is_const_in
 pub use typecheck::{
     binary_twin_name, in_place_binary_twin_name, in_place_unary_twin_name, unary_twin_name,
 };
+/// Warn when a `for ∞` loop is a bounded unit-step counter walk.
+pub(crate) mod unit_step_loop;
 /// Validate source visibility annotations and extract declaration visibility tiers.
 pub mod visibility_annotation;
 
@@ -435,6 +437,10 @@ mod kernel_namespace_test;
 #[cfg(test)]
 #[path = "lint_test.rs"]
 mod lint_test;
+
+#[cfg(test)]
+#[path = "unit_step_loop_test.rs"]
+mod unit_step_loop_test;
 
 #[cfg(test)]
 #[path = "mutability_baseline_test.rs"]
