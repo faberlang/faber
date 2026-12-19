@@ -90,10 +90,12 @@ fn read_text_file(string path) → string ⇥ string {
     }
 }
 
-fn parse_local_edges(value raw) → list<PackageEdge> {
+fn parse_local_edges(value raw) → list<PackageEdge> ⇥ string {
     mut list<PackageEdge> edges ← []
 
-    if ¬ value.is_list(raw) then return edges
+    if value.is_null(raw) then return edges
+
+    if ¬ value.is_list(raw) then throw "malformed imports list in package.json"
 
     let list<value> rows ↤ raw ⊥ empty
 
@@ -101,11 +103,18 @@ fn parse_local_edges(value raw) → list<PackageEdge> {
         let value bval ← value.get(row, "binding")
         let value sval ← value.get(row, "source")
 
-        if value.is_string(bval) and value.is_string(sval) {
-            let string binding ↤ bval ⊥ ""
-            let string target ↤ sval ⊥ ""
-            edges.append(PackageEdge { binding ← binding, target_source ← target })
+        if ¬ value.is_string(bval) or ¬ value.is_string(sval) {
+            throw "malformed import edge in package.json"
         }
+
+        let string binding ↤ bval ⊥ ""
+        let string target ↤ sval ⊥ ""
+
+        if binding.length() ≡ 0 or target.length() ≡ 0 {
+            throw "empty binding or source in package.json import edge"
+        }
+
+        edges.append(PackageEdge { binding ← binding, target_source ← target })
     }
 
     return edges

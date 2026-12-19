@@ -814,9 +814,54 @@ def _trace_unit_graph(transport_dir: pathlib.Path, pkg: dict) -> tuple[list[dict
                 return i
         return -1
 
-    ui = 0
-    while ui < len(units):
-        u = units[ui]
+    def find_unique_unit(key: str) -> int:
+        if not key:
+            return -1
+        hit = -1
+        for i, u in enumerate(units):
+            if u["canonical_key"] == key:
+                if hit >= 0:
+                    return -2
+                hit = i
+        return hit
+
+    def has_valid_local_edge(u: dict, lookup_key: str) -> bool:
+        if not lookup_key or ":" in lookup_key:
+            return False
+        matched = 0
+        resolved = -1
+        for edge in u["local_edges"]:
+            if edge["binding"] != lookup_key:
+                continue
+            matched += 1
+            ek = _normalize_unit_key("", edge["source"])
+            hit = find_unique_unit(ek)
+            if hit < 0 or hit >= pkg_count:
+                return False
+            if resolved >= 0 and resolved != hit:
+                return False
+            resolved = hit
+        return matched > 0 and resolved >= 0
+
+    def is_satisfied_by_package_edges(raw_key: str) -> bool:
+        if pkg_count == 0 or ":" in raw_key:
+            return False
+        total = 0
+        for pi in range(pkg_count):
+            pu = units[pi]
+            for bname, rpath in pu["ns_imports"]:
+                if rpath == raw_key:
+                    if not has_valid_local_edge(pu, bname):
+                        return False
+                    total += 1
+            for _ename, rpath in pu["sel_imports"]:
+                if rpath == raw_key:
+                    if not has_valid_local_edge(pu, rpath):
+                        return False
+                    total += 1
+        return total > 0
+
+    def index_unit_imports(u: dict) -> None:
         s = u["doc_text"]
         _, kids = _sexp_children(s, u["root_span"][0], u["root_span"][1])
         for cs, ce in kids:
@@ -839,7 +884,26 @@ def _trace_unit_graph(transport_dir: pathlib.Path, pkg: dict) -> tuple[list[dict
                                     bname, _ = _sexp_read_atom(s, ek[1][0])
                                     bucket = "sel_imports" if is_sel else "ns_imports"
                                     u[bucket].append((bname, path))
-            elif kh == "providers":
+
+    is_package = bool(pkg["entry"]) or len(units) > 1
+    initial_count = len(units)
+    pkg_count = initial_count if is_package else 0
+
+    for pi in range(initial_count):
+        index_unit_imports(units[pi])
+
+    ui = 0
+    while ui < len(units):
+        u = units[ui]
+        if ui >= initial_count:
+            index_unit_imports(u)
+        s = u["doc_text"]
+        _, kids = _sexp_children(s, u["root_span"][0], u["root_span"][1])
+        for cs, ce in kids:
+            if s[cs] != "(":
+                continue
+            kh, sub = _sexp_children(s, cs, ce)
+            if kh == "providers":
                 for rs, re_ in sub:
                     _, rkids = _sexp_children(s, rs, re_)
                     if len(rkids) < 2:
@@ -849,6 +913,8 @@ def _trace_unit_graph(transport_dir: pathlib.Path, pkg: dict) -> tuple[list[dict
                         continue
                     ch, _ = _sexp_children(s, rkids[1][0], rkids[1][1])
                     if ch != "unit":
+                        continue
+                    if u["uid"] < pkg_count and is_satisfied_by_package_edges(raw_key):
                         continue
                     canon = _normalize_unit_key(u["canonical_key"], raw_key)
                     if find_unit(canon) >= 0:
@@ -868,16 +934,25 @@ def _trace_unit_graph(transport_dir: pathlib.Path, pkg: dict) -> tuple[list[dict
                     )
         ui += 1
 
-    def resolve_import_target(u: dict, raw_path: str, binding_name: str) -> tuple[int, str]:
-        if binding_name:
+    def resolve_import_target(u: dict, raw_path: str, lookup_key: str) -> tuple[int, str]:
+        if lookup_key and ":" not in lookup_key:
+            matched = 0
+            resolved = -1
             for edge in u["local_edges"]:
-                if edge["binding"] == binding_name:
-                    ek = _normalize_unit_key("", edge["source"])
-                    hit = find_unit(ek)
-                    if hit >= 0:
-                        return hit, "local_edge"
+                if edge["binding"] != lookup_key:
+                    continue
+                matched += 1
+                ek = _normalize_unit_key("", edge["source"])
+                hit = find_unique_unit(ek)
+                if hit < 0:
+                    return -1, f"missing_edge:{ek}"
+                if resolved >= 0 and resolved != hit:
+                    return -1, f"ambiguous_edge:{lookup_key}"
+                resolved = hit
+            if matched > 0:
+                return resolved, "local_edge"
         canon = _normalize_unit_key(u["canonical_key"], raw_path)
-        return find_unit(canon), f"fallback:{canon}"
+        return find_unique_unit(canon), f"fallback:{canon}"
 
     edges: list[dict] = []
     for u in units:
@@ -899,7 +974,7 @@ def _trace_unit_graph(transport_dir: pathlib.Path, pkg: dict) -> tuple[list[dict
                 }
             )
         for ename, rpath in u["sel_imports"]:
-            tgt, via = resolve_import_target(u, rpath, "")
+            tgt, via = resolve_import_target(u, rpath, rpath)
             edges.append(
                 {
                     "unit": u["uid"],
@@ -1015,84 +1090,309 @@ def test_diamond_import_resolution(strict_reduced_local: bool = False):
         assert not any(
             u["source"].startswith("embedded:") for u in blanket_units
         ), "reduced_blanket must omit all embedded provider units recursively"
+        dup_hits = [
+            e
+            for e in full_edges
+            if e["target_source"] and e["target_source"].startswith("embedded:") and ":" not in e["raw_path"]
+        ]
         print(
             f"[INFO] diamond UnitGraph counts: full={len(full_units)} "
             f"reduced_local={len(local_units)} reduced_blanket={len(blanket_units)}"
-        )
-
-        dup_hits = [
-            e for e in full_edges if e["target_source"] and e["target_source"].startswith("embedded:") and ":" not in e["raw_path"]
-        ]
-        first_local_diff = next(
-            (
-                (fe, le)
-                for fe, le in zip(full_edges, local_edges)
-                if fe["target_key"] != le["target_key"] or le["target_unit"] < 0
-            ),
-            None,
-        )
-        first_blanket_diff = next(
-            (
-                (fe, be)
-                for fe, be in zip(full_edges, blanket_edges)
-                if fe["target_key"] != be["target_key"] or be["target_unit"] < 0
-            ),
-            None,
         )
         print(
             f"[INFO] diamond HIR size: full={full_doc_bytes}B reduced_local={local_stripped_bytes}B "
             f"(delta=-{full_doc_bytes - local_stripped_bytes}B)"
         )
-        if dup_hits:
-            print(
-                f"[INFO] full-transport local imports hitting embedded duplicate units: "
-                + ", ".join(
-                    f"{e['source']}:{e['kind']}({e['name']} from {e['raw_path']})->{e['target_source']}"
-                    for e in dup_hits
+        assert not any(
+            u["source"].startswith("embedded:") and ":" not in u["canonical_key"]
+            for u in full_units
+        ), "full transport must skip embedded local duplicate units satisfied by package.json"
+        assert len(full_units) == len(local_units) == 9, (
+            f"expected 9 units in both full and reduced_local, got full={len(full_units)} local={len(local_units)}"
+        )
+        assert not dup_hits, f"unexpected local imports hitting embedded duplicate units: {dup_hits}"
+        assert all(
+            e["via"] == "local_edge" and e["target_unit"] >= 0
+            for e in full_edges
+            if ":" not in e["raw_path"]
+        ), "all local imports must resolve through package.json coordinates"
+        assert all(
+            e["via"] == "local_edge" and e["target_unit"] >= 0
+            for e in local_edges
+            if ":" not in e["raw_path"]
+        ), "all local imports in reduced_local must resolve through package.json coordinates"
+        assert full_edges == local_edges, "full and reduced_local import edge resolutions must match identically"
+
+        # 6. Compare emitted Wasm & runtime behavior strictly for reduced_local, and verify reduced_blanket fails explicitly
+        em_local = subprocess.run([PLUGIN, "emit", str(reduced_local_dir)], capture_output=True)
+        if em_local.returncode != 0:
+            raise AssertionError(
+                f"diamond reduced_local emit failed: rc={em_local.returncode}\n"
+                f"{em_local.stderr.decode('utf-8', 'replace')}"
+            )
+        local_wasm = root / "reduced_local.wasm"
+        local_wasm.write_bytes(em_local.stdout)
+        for host_name in ["host.mjs", "browser.mjs"]:
+            got = run_node_wasm(RUNTIME_DIR / host_name, local_wasm)
+            assert got == expected_out, (
+                f"reduced_local diamond {host_name} returned wrong output: {got!r} != {expected_out!r}"
+            )
+        assert em_local.stdout == em_full.stdout, (
+            f"diamond reduced_local diverged in wasm bytes: "
+            f"full={len(em_full.stdout)}B vs reduced_local={len(em_local.stdout)}B"
+        )
+        print(f"[PASS] diamond reduced_local parity (#230): {len(em_local.stdout)}B exact match with full")
+
+        em_blanket = subprocess.run([PLUGIN, "emit", str(reduced_blanket_dir)], capture_output=True)
+        assert em_blanket.returncode != 0, "reduced_blanket (missing extlib:badge) must fail explicitly"
+        blanket_err = em_blanket.stderr.decode("utf-8", "replace").strip().splitlines()[-1]
+        blanket_refusal = json.loads(blanket_err)
+        assert blanket_refusal["kind"] == "refusal", blanket_refusal
+        print(
+            f"[PASS] diamond reduced_blanket explicit refusal (#230): "
+            f"rc={em_blanket.returncode} issue={blanket_refusal['issue']}"
+        )
+
+
+def _run_node_answers(host_mjs: pathlib.Path, wasm_path: pathlib.Path, routes: list[str]) -> dict:
+    routes_js = json.dumps(routes)
+    script = f"""
+import fs from "node:fs";
+import {{ instantiateFaber }} from {json.dumps(host_mjs.as_uri())};
+const bytes = fs.readFileSync({json.dumps(str(wasm_path))});
+const lines = [];
+const inst = instantiateFaber(bytes, {{ onDiagnostic: (l) => lines.push(l) }});
+(inst.exports.incipit ?? inst.exports.main)();
+const answers = {{}};
+for (const r of {routes_js}) {{
+  answers[r] = inst.answer(r, "0");
+}}
+console.log(JSON.stringify({{ lines, answers }}));
+"""
+    r = subprocess.run(
+        [NODE, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"node answers failed ({host_mjs.name}):\n{r.stderr}\n{r.stdout}")
+    return json.loads(r.stdout)
+
+
+def _expect_refusal(transport_dir: pathlib.Path, expected_rc: int, expected_issue: str, label: str) -> None:
+    em = subprocess.run([PLUGIN, "emit", str(transport_dir)], capture_output=True)
+    assert em.returncode == expected_rc, (
+        f"{label}: expected rc={expected_rc}, got rc={em.returncode}\n"
+        f"{em.stderr.decode('utf-8', 'replace')}"
+    )
+    line = em.stderr.decode("utf-8", "replace").strip().splitlines()[-1]
+    refusal = json.loads(line)
+    assert refusal["kind"] == "refusal" and refusal["issue"] == expected_issue, (label, refusal)
+
+
+def test_diamond_exported_answers_and_refusals():
+    """Verify exported @ answer parity, distinct same-name modules, fallback, and explicit refusals (#230)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        vendor_home, consumer_dir = _build_diamond_fixture(root, fan_out=2, cross_links=0)
+        expected_out = f"{_expected_diamond_checksum(fan_out=2, cross_links=0)}\n"
+
+        # Add [routes] + @ answer handlers across local modules (including distinct same-name modules)
+        (consumer_dir / "faber.toml").write_text(
+            '[package]\nname = "shared-import-diamond"\nversion = "0.1.0"\nedition = "balbus"\n\n'
+            '[routes]\ndia = "@demo/dia"\n\n'
+            '[paths]\nsource = "src"\nentry = "main.fab"\n\n'
+            '[paths.templates]\ncore = "src/core"\nalt = "src/alt"\nmid = "src/mid"\n\n'
+            '[locale]\nlocale = "en"\n',
+            encoding="utf-8",
+        )
+        for rel in ["src/main.fab", "src/mid/branch_0/node.fab", "src/mid/branch_1/node.fab"]:
+            p = consumer_dir / rel
+            txt = p.read_text(encoding="utf-8")
+            txt = txt.replace(
+                '+++ toml\nlocale = "en"\n\n+++ faber\n',
+                '+++ toml\nlocale = "en"\n\n[routes]\ndia = "@demo/dia"\n\n+++ faber\n',
+                1,
+            )
+            p.write_text(txt, encoding="utf-8")
+        main_p = consumer_dir / "src" / "main.fab"
+        main_p.write_text(
+            main_p.read_text(encoding="utf-8")
+            + "\n@ answer 'dia:core_util'\nfn ans_core_util(int x) → int {\n    return core_util.code() + x\n}\n"
+            + "\n@ answer 'dia:alt_util'\nfn ans_alt_util(int x) → int {\n    return alt_util.code() + x\n}\n",
+            encoding="utf-8",
+        )
+        for branch in range(2):
+            np = consumer_dir / "src" / "mid" / f"branch_{branch}" / "node.fab"
+            extra = (
+                f"\n@ answer 'dia:branch_{branch}'\n"
+                f"fn ans_branch_{branch}(int x) → int {{\n    return eval() + x\n}}\n"
+            )
+            if branch == 0:
+                extra += (
+                    "\n@ answer 'dia:leaf_sel'\n"
+                    "fn ans_leaf_sel(int x) → int {\n    return leaf_sel() + x\n}\n"
                 )
+            np.write_text(np.read_text(encoding="utf-8") + extra, encoding="utf-8")
+
+        full_dir = root / "full"
+        pkg = _capture_package_transport(vendor_home, consumer_dir, full_dir)
+        reduced_local_dir = root / "reduced_local"
+        shutil.copytree(full_dir, reduced_local_dir)
+        for m in pkg["modules"]:
+            doc = m["document"]
+            raw = (full_dir / doc).read_text(encoding="utf-8")
+            (reduced_local_dir / doc).write_text(
+                _strip_embedded_providers(raw, lambda k: ":" not in k), encoding="utf-8"
             )
 
-        # 6. Compare emitted Wasm & runtime behavior WITHOUT blessing an incorrect reduced output
-        for label, vdir, first_diff in [
-            ("reduced_local", reduced_local_dir, first_local_diff),
-            ("reduced_blanket", reduced_blanket_dir, first_blanket_diff),
-        ]:
-            em = subprocess.run([PLUGIN, "emit", str(vdir)], capture_output=True)
-            if em.returncode == 0:
-                wpath = root / f"{label}.wasm"
-                wpath.write_bytes(em.stdout)
-                for host_name in ["host.mjs", "browser.mjs"]:
-                    got = run_node_wasm(RUNTIME_DIR / host_name, wpath)
-                    # Never accept wrong runtime output on any transport variant.
-                    assert got == expected_out, (
-                        f"{label} diamond {host_name} returned wrong output: {got!r} != {expected_out!r}"
-                    )
-                if em.stdout == em_full.stdout:
-                    print(f"[PASS] diamond {label} parity (#228): {len(em.stdout)}B exact match with full")
-                else:
-                    msg = (
-                        f"diamond {label} diverged in wasm bytes: "
-                        f"full={len(em_full.stdout)}B vs {label}={len(em.stdout)}B"
-                    )
-                    if strict_reduced_local and label == "reduced_local":
-                        raise AssertionError(msg)
-                    print(f"[DIAG] {msg} (not blessed as expected)")
-            else:
-                err_line = em.stderr.decode("utf-8", "replace").strip().splitlines()[-1]
-                diff_desc = "none"
-                if first_diff is not None:
-                    fe, ve = first_diff
-                    diff_desc = (
-                        f"unit={fe['source']} {fe['kind']}({fe['name']} from {fe['raw_path']}) "
-                        f"full={fe['target_key']}({fe['via']}) vs {label}={ve['target_key']}({ve['via']})"
-                    )
-                msg = (
-                    f"diamond {label} emit failed (pre-#230 gap, not blessed): "
-                    f"rc={em.returncode} first_diff=[{diff_desc}] err={err_line}"
-                )
-                if strict_reduced_local and label == "reduced_local":
-                    raise AssertionError(msg)
-                print(f"[DIAG] {msg}")
+        em_full = subprocess.run([PLUGIN, "emit", str(full_dir)], capture_output=True)
+        assert em_full.returncode == 0, em_full.stderr.decode("utf-8", "replace")
+        em_local = subprocess.run([PLUGIN, "emit", str(reduced_local_dir)], capture_output=True)
+        assert em_local.returncode == 0, em_local.stderr.decode("utf-8", "replace")
+        assert em_local.stdout == em_full.stdout, (
+            f"answers diamond bytes diverged: full={len(em_full.stdout)}B local={len(em_local.stdout)}B"
+        )
+
+        full_wasm = root / "ans_full.wasm"
+        local_wasm = root / "ans_local.wasm"
+        full_wasm.write_bytes(em_full.stdout)
+        local_wasm.write_bytes(em_local.stdout)
+
+        expected_answers = {
+            "dia:core_util": str(201 + 11),
+            "dia:alt_util": str(307 + 11 + 7001),
+            "dia:leaf_sel": "13",
+            "dia:branch_0": str(1000 + 11 + 13 + 212 + 7319 + 511 + 7001),
+            "dia:branch_1": str(1017 + 12 + 13 + 212 + 7319 + 524 + 7001),
+        }
+        assert expected_answers["dia:core_util"] != expected_answers["dia:alt_util"]
+        assert expected_answers["dia:branch_0"] != expected_answers["dia:branch_1"]
+        route_names = list(expected_answers.keys())
+        for label, wpath in [("full", full_wasm), ("reduced_local", local_wasm)]:
+            for host_name in ["host.mjs", "browser.mjs"]:
+                res = _run_node_answers(RUNTIME_DIR / host_name, wpath, route_names)
+                assert res["lines"] == [expected_out.strip()], (label, host_name, res)
+                assert res["answers"] == expected_answers, (label, host_name, res, expected_answers)
+
+        def mutate_pkg(name: str, base_dir: pathlib.Path, fn) -> pathlib.Path:
+            d = root / name
+            shutil.copytree(base_dir, d)
+            meta = json.loads((d / "package.json").read_text(encoding="utf-8"))
+            fn(meta)
+            (d / "package.json").write_text(json.dumps(meta), encoding="utf-8")
+            return d
+
+        # Missing local target (no provider)
+        def set_missing_sel(meta):
+            for m in meta["modules"]:
+                if m["source"] == "src/mid/branch_0/node.fab":
+                    for e in m["imports"]:
+                        if e["binding"] == "§core/leaf":
+                            e["source"] = "src/core/missing.fab"
+
+        _expect_refusal(
+            mutate_pkg("missing_local_reduced", reduced_local_dir, set_missing_sel),
+            2,
+            "wasm_missing_import",
+            "missing local target (reduced_local)",
+        )
+        # Missing local target must refuse even if an embedded provider exists
+        _expect_refusal(
+            mutate_pkg("missing_local_full", full_dir, set_missing_sel),
+            2,
+            "wasm_missing_import",
+            "missing local target (full with embedded provider)",
+        )
+
+        # Ambiguous namespace local_edges
+        def add_ambig_ns(meta):
+            for m in meta["modules"]:
+                if m["source"] == "src/mid/branch_0/node.fab":
+                    m["imports"].append({"binding": "core_leaf", "source": "src/alt/util.fab"})
+
+        _expect_refusal(
+            mutate_pkg("ambig_ns", reduced_local_dir, add_ambig_ns),
+            2,
+            "wasm_ambiguous_import",
+            "ambiguous namespace local_edges",
+        )
+
+        # Ambiguous selective local_edges
+        def add_ambig_sel(meta):
+            for m in meta["modules"]:
+                if m["source"] == "src/mid/branch_0/node.fab":
+                    m["imports"].append({"binding": "§core/leaf", "source": "src/alt/util.fab"})
+
+        _expect_refusal(
+            mutate_pkg("ambig_sel", reduced_local_dir, add_ambig_sel),
+            2,
+            "wasm_ambiguous_import",
+            "ambiguous selective local_edges",
+        )
+
+        # Duplicate package module key (normalized collision)
+        def add_dup_unit(meta):
+            leaf = next(m for m in meta["modules"] if m["source"] == "src/core/leaf.fab")
+            dup = dict(leaf)
+            dup["source"] = "src/core/leaf"
+            meta["modules"].append(dup)
+
+        _expect_refusal(
+            mutate_pkg("dup_unit", reduced_local_dir, add_dup_unit),
+            2,
+            "wasm_ambiguous_unit",
+            "duplicate package module key",
+        )
+
+        # Split-brain: dropping only the selective edge while keeping core_leaf -> src/core/leaf.fab
+        # makes `§core/leaf` resolve to both the package unit and the embedded provider, so refuse.
+        def drop_only_sel_edge(meta):
+            for m in meta["modules"]:
+                if m["source"] == "src/mid/branch_0/node.fab":
+                    m["imports"] = [e for e in m["imports"] if e["binding"] != "§core/leaf"]
+
+        _expect_refusal(
+            mutate_pkg("split_brain_fallback", full_dir, drop_only_sel_edge),
+            2,
+            "wasm_ambiguous_import",
+            "split-brain selective fallback vs namespace local_edge",
+        )
+
+        # Valid existing embedded provider fallback when no local_edge remains for `§core/leaf` in node.fab
+        def drop_all_leaf_edges(meta):
+            for m in meta["modules"]:
+                if m["source"] == "src/mid/branch_0/node.fab":
+                    m["imports"] = [
+                        e for e in m["imports"] if e["binding"] not in ("§core/leaf", "core_leaf")
+                    ]
+
+        fallback_dir = mutate_pkg("provider_fallback", full_dir, drop_all_leaf_edges)
+        em_fb = subprocess.run([PLUGIN, "emit", str(fallback_dir)], capture_output=True)
+        assert em_fb.returncode == 0, em_fb.stderr.decode("utf-8", "replace")
+        fb_wasm = root / "fallback.wasm"
+        fb_wasm.write_bytes(em_fb.stdout)
+        for host_name in ["host.mjs", "browser.mjs"]:
+            res = _run_node_answers(RUNTIME_DIR / host_name, fb_wasm, route_names)
+            assert res["lines"] == [expected_out.strip()], (host_name, res)
+            assert res["answers"] == expected_answers, (host_name, res)
+
+        # Malformed import edge row in package.json
+        def corrupt_edge(meta):
+            meta["modules"][0]["imports"].append({"binding": "bad", "source": 123})
+
+        _expect_refusal(
+            mutate_pkg("corrupt_edge", reduced_local_dir, corrupt_edge),
+            65,
+            "wasm_package_error",
+            "malformed import edge in package.json",
+        )
+
+        print(
+            f"[PASS] diamond exported answers + refusals (#230): "
+            f"{len(em_full.stdout)}B exact match full==reduced_local, 5 routes, 6 refusals, 1 provider fallback"
+        )
 
 
 def test_multifile_sibling_class_export():
@@ -1274,6 +1574,7 @@ if __name__ == "__main__":
     strict_reduced_local = "--strict-reduced-local" in args
     if "--only-diamond" in args:
         test_diamond_import_resolution(strict_reduced_local=strict_reduced_local)
+        test_diamond_exported_answers_and_refusals()
         print("DIAMOND IMPORT RESOLUTION CHECK COMPLETED!")
         sys.exit(0)
     test_host_emit_import_contract()
@@ -1287,6 +1588,7 @@ if __name__ == "__main__":
     test_memory_probe_smoke()
     test_package_and_library_linking()
     test_diamond_import_resolution(strict_reduced_local=strict_reduced_local)
+    test_diamond_exported_answers_and_refusals()
     test_multifile_sibling_class_export()
     test_rss_budget_multifile()
     print("ALL WASM VERIFICATION TESTS PASSED!")
