@@ -6,12 +6,14 @@
 //! exact set of module artifacts and resolved package links used together for a generation.
 //!
 //! Content-addressed immutable blob publication and verified reads live in [`blob_store`].
-//! Atomic generation commits and garbage collection live outside this module.
+//! Atomic generation commits and reader-pinned snapshots live in [`generation_store`].
+//! Garbage collection lives outside this module.
 
 use std::fmt;
 
 mod blob_store;
 mod digest;
+mod generation_store;
 mod identity;
 mod input_fingerprint;
 mod manifest;
@@ -20,6 +22,12 @@ mod policy_fingerprint;
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
     BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
+};
+pub use generation_store::{
+    COMMIT_LOCK_FILE_NAME, CommitOutcome, CommitResult, GENERATION_EXTENSION, GENERATIONS_DIR_NAME,
+    GenerationMissReason, GenerationOpenOutcome, GenerationStore, GenerationStoreError,
+    HEAD_FILE_NAME, HeadPointer, MergeConflictPolicy, PIN_EXTENSION, PINS_DIR_NAME,
+    PinnedGeneration, ReaderPin,
 };
 
 pub use digest::{
