@@ -5,7 +5,7 @@
 //   2. Local `@ answer` dispatch
 //   3. Mock external route returning through `@ answer` (nested sync + resumed async callbacks)
 //      with a single compiled instance reused across two isolated sessions
-//   4. Temporary two-integer record loop (baseline for #244 / #245)
+//   4. Temporary two-integer record loop (elided under #245) + escaping negative record loop (host-backed #242)
 import assert from "node:assert/strict";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -177,6 +177,36 @@ fn sum_pairs(int n) → int {
 
 main {
     console.write_line(«sum=§»(sum_pairs(50)))
+}
+`;
+
+export const ESCAPING_RECORD_LOOP_SOURCE = `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Pair {
+    let int x
+    let int y
+}
+
+fn read_pair(Pair p) → int {
+    return p.x + p.y
+}
+
+@ public
+fn sum_escaping_pairs(int n) → int {
+    mut int acc ← 0
+    for exclusive n let i {
+        let Pair p ← Pair { x ← i, y ← i + 1 }
+        acc ← acc + read_pair(p)
+    }
+    return acc
+}
+
+main {
+    console.write_line(«sum=§»(sum_escaping_pairs(20)))
 }
 `;
 
@@ -408,7 +438,7 @@ export async function runHostCounterSuite({ pairIterations = 50 } = {}) {
   assert.ok(routeSessAReport.texts.retained > 0);
   reports.push(routeRootReport, routeSessAReport, routeSessBReport);
 
-  // --- 4. Temporary two-integer record loop ---
+  // --- 4. Temporary two-integer record loop (admitted & elided #245) ---
   const recWasm = compileFaberToWasm(RECORD_LOOP_SOURCE);
   const recBaseDiag = [];
   const recBase = instantiateFaber(recWasm, { onDiagnostic: (l) => recBaseDiag.push(l) });
@@ -423,23 +453,46 @@ export async function runHostCounterSuite({ pairIterations = 50 } = {}) {
   recInst.exports.main();
   assert.deepEqual(recDiag, recBaseDiag);
   assert.equal(recInst.exports.sum_pairs(BigInt(pairIterations)), expectedPairSum(pairIterations));
+  assert.equal(recInst.exports.sum_pairs(500n), expectedPairSum(500));
 
-  const recReport = recInst.report(`record_loop(50+${pairIterations})`);
-  const expectedStructs = 50 + pairIterations;
-  assert.equal(recReport.dynamicCategories.structCreation, expectedStructs);
-  assert.equal(recReport.dynamicCategories.fieldReads, expectedStructs * 2);
-  assert.equal(recReport.handles.byKind.struct, expectedStructs);
-  assert.equal(recReport.handles.retained, expectedStructs);
-  // Verify static call sites stay constant while dynamic counts scale with iterations.
-  const structRow = recReport.imports.find((r) => r.name.startsWith("struct_") && r.dynamicCalls > 0);
-  const fieldReadRow = recReport.imports.find((r) => r.name.startsWith("field_i32_to_") && r.dynamicCalls > 0);
-  assert.ok(structRow, "expected struct_* import reported by name");
-  assert.ok(fieldReadRow, "expected field_i32_to_* import reported by name");
-  assert.equal(structRow.staticSites, 1);
-  assert.equal(structRow.dynamicCalls, expectedStructs);
-  assert.equal(fieldReadRow.staticSites, 2);
-  assert.equal(fieldReadRow.dynamicCalls, expectedStructs * 2);
+  const recReport = recInst.report(`record_loop(50+${pairIterations}+500)`);
+  assert.equal(recReport.dynamicCategories.structCreation, 0);
+  assert.equal(recReport.dynamicCategories.fieldReads, 0);
+  assert.equal(recReport.handles.byKind.struct ?? 0, 0);
+  assert.equal(recReport.handles.retained, 0);
+  // Verify static call sites for struct construction and field reads are zero.
+  const recStructRow = recReport.imports.find((r) => r.name.startsWith("struct_") && (r.staticSites > 0 || r.dynamicCalls > 0));
+  const recFieldReadRow = recReport.imports.find((r) => r.name.startsWith("field_i32_to_") && (r.staticSites > 0 || r.dynamicCalls > 0));
+  assert.equal(recStructRow, undefined, "expected zero struct_* calls/sites in admitted record_loop");
+  assert.equal(recFieldReadRow, undefined, "expected zero field_i32_to_* calls/sites in admitted record_loop");
   reports.push(recReport);
+
+  // --- 5. Non-admitted (escaping) record loop keeps host-backed struct counters (#242) ---
+  const escWasm = compileFaberToWasm(ESCAPING_RECORD_LOOP_SOURCE);
+  const escDiag = [];
+  const escInst = instantiateWithCounters(escWasm, {
+    label: "escaping_record_loop",
+    onDiagnostic: (l) => escDiag.push(l),
+  });
+  escInst.exports.main();
+  assert.deepEqual(escDiag, [`sum=${expectedPairSum(20)}`]);
+  assert.equal(escInst.exports.sum_escaping_pairs(BigInt(pairIterations)), expectedPairSum(pairIterations));
+
+  const escReport = escInst.report(`escaping_record_loop(20+${pairIterations})`);
+  const expectedStructs = 20 + pairIterations;
+  assert.equal(escReport.dynamicCategories.structCreation, expectedStructs);
+  assert.equal(escReport.dynamicCategories.fieldReads, expectedStructs * 2);
+  assert.equal(escReport.handles.byKind.struct, expectedStructs);
+  assert.equal(escReport.handles.retained, expectedStructs);
+  const escStructRow = escReport.imports.find((r) => r.name.startsWith("struct_") && r.dynamicCalls > 0);
+  const escFieldReadRow = escReport.imports.find((r) => r.name.startsWith("field_i32_to_") && r.dynamicCalls > 0);
+  assert.ok(escStructRow, "expected struct_* import reported by name for escaping pair");
+  assert.ok(escFieldReadRow, "expected field_i32_to_* import reported by name for escaping pair");
+  assert.equal(escStructRow.staticSites, 1);
+  assert.equal(escStructRow.dynamicCalls, expectedStructs);
+  assert.equal(escFieldReadRow.staticSites, 2);
+  assert.equal(escFieldReadRow.dynamicCalls, expectedStructs * 2);
+  reports.push(escReport);
 
   return { reports };
 }
@@ -456,7 +509,7 @@ if (isMain) {
       process.stdout.write(`${formatCounterReport(r)}\n\n`);
     }
     process.stdout.write(
-      `[PASS] host counters: ${reports.length} reports (nested chain, local answer, nested+resumed route callbacks, 2 isolated sessions on shared instance, record loop; static vs dynamic separated; parity verified)\n`,
+      `[PASS] host counters: ${reports.length} reports (nested chain, local answer, nested+resumed route callbacks, 2 isolated sessions on shared instance, elided record loop, escaping record loop; static vs dynamic separated; parity verified)\n`,
     );
   }
 }
