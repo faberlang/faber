@@ -60,6 +60,23 @@ fn reject_provider_rational(
     Ok(())
 }
 
+#[cfg(feature = "hir-fhir")]
+pub(super) fn reject_hir_artifact_rational(
+    artifact: &radix_hir_fhir::HirArtifact,
+    target: &str,
+) -> Result<(), Failure> {
+    phase_counts::record_hir_artifact_validation();
+    radix_hir_fhir::validate_hir_artifact(artifact).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("invalid HIR document: {error:?}"),
+        )
+    })?;
+    reject_snapshot(artifact.types.clone(), target)?;
+    reject_provider_rational(&artifact.provider_units, target)?;
+    Ok(())
+}
+
 pub(super) fn reject_document_rational(
     tier: Tier,
     text: &str,

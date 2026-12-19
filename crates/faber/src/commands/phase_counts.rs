@@ -84,6 +84,8 @@ impl PrepareCounts {
 pub(super) struct DecodeCounts {
     /// `radix_hir_fhir::decode_sexp` calls performed for rational/document verification.
     pub(super) hir_document_decodes: u64,
+    /// `radix_hir_fhir::validate_hir_artifact` calls performed on prepared in-memory HIR snapshots.
+    pub(super) hir_artifact_validations: u64,
     /// `radix_mir::sexp::serde_codec::decode_*` calls performed for rational/arena verification.
     pub(super) mir_document_decodes: u64,
     /// `TypeTable::from_snapshot` calls performed during rational-route rejection.
@@ -277,6 +279,11 @@ pub(super) fn record_mir_package_prepared() {
 
 pub(super) fn record_hir_document_decode() {
     update(|report| report.decodes.hir_document_decodes += 1);
+}
+
+#[cfg_attr(not(any(test, feature = "hir-fhir")), allow(dead_code))]
+pub(super) fn record_hir_artifact_validation() {
+    update(|report| report.decodes.hir_artifact_validations += 1);
 }
 
 pub(super) fn record_mir_document_decode() {

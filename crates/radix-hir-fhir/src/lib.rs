@@ -32,6 +32,8 @@ pub mod emitter_package;
 pub mod loaded;
 mod step_fact;
 mod validate;
+/// Direct typed validation of in-memory [`HirArtifact`] snapshots matching [`decode_sexp`].
+pub use validate::validate_hir_artifact;
 
 #[cfg(test)]
 #[path = "words_test.rs"]
@@ -92,6 +94,8 @@ mod shaped_compare_test;
 mod shaped_conversion_test;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod validate_artifact_test;
 #[cfg(test)]
 mod widen_node_test;
 

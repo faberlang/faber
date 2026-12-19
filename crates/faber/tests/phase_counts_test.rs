@@ -162,9 +162,12 @@ fn diamond_package_phase_counts_twice_and_parity() {
     assert_eq!(run1["cache_target"]["analyses"], 0);
     assert_eq!(run1["cache_target"]["modules_analyzed"], 0);
 
-    // supports_rational defaults to false, so all 4 HIR documents decode and
-    // rational checking walks each module plus its carried provider snapshots (4 + 6 = 10).
-    assert_eq!(run1["decodes"]["hir_document_decodes"], 4);
+    // supports_rational defaults to false, so all 4 prepared HIR snapshots are
+    // validated directly without text decoding (0 hir_document_decodes,
+    // 4 hir_artifact_validations), and rational checking walks each module plus
+    // its carried provider snapshots (4 + 6 = 10).
+    assert_eq!(run1["decodes"]["hir_document_decodes"], 0);
+    assert_eq!(run1["decodes"]["hir_artifact_validations"], 4);
     assert_eq!(run1["decodes"]["mir_document_decodes"], 0);
     assert_eq!(run1["decodes"]["rational_type_table_decodes"], 10);
 
@@ -215,8 +218,10 @@ fn diamond_package_omit_local_providers_reconciles_counts() {
     assert_eq!(counts["prepare"]["hir_provider_snapshots_encoded"], 0);
     // 4 proved direct local edges omitted: left->shared, right->shared, main->left, main->right.
     assert_eq!(counts["prepare"]["hir_omitted_local_edges"], 4);
-    // Only the 4 top-level module type tables are decoded during rational checking.
-    assert_eq!(counts["decodes"]["hir_document_decodes"], 4);
+    // Only the 4 top-level module type tables are checked during rational checking;
+    // prepared in-memory HIR snapshots avoid all 4 text decodes.
+    assert_eq!(counts["decodes"]["hir_document_decodes"], 0);
+    assert_eq!(counts["decodes"]["hir_artifact_validations"], 4);
     assert_eq!(counts["decodes"]["rational_type_table_decodes"], 4);
     assert_eq!(counts["transport"]["document_writes"], 4);
     assert_eq!(counts["plugin"]["launches"], 1);
@@ -262,6 +267,7 @@ fn invalid_input_fails_before_plugin_and_reports_zeros() {
     assert_eq!(counts["prepare"]["hir_snapshots_encoded"], 0);
     assert_eq!(counts["prepare"]["hir_provider_snapshots_encoded"], 0);
     assert_eq!(counts["decodes"]["hir_document_decodes"], 0);
+    assert_eq!(counts["decodes"]["hir_artifact_validations"], 0);
     assert_eq!(counts["decodes"]["mir_document_decodes"], 0);
     assert_eq!(counts["decodes"]["rational_type_table_decodes"], 0);
     assert_eq!(counts["transport"]["document_writes"], 0);
@@ -294,4 +300,90 @@ fn empty_env_disables_instrumentation_and_preserves_output() {
         .unwrap();
     assert_output_parity(&empty_env, &baseline);
     assert!(!sentinel_counts.exists());
+}
+
+#[test]
+fn omitted_local_module_with_rational_is_rejected_before_plugin_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"ratpkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("shared.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational { return 0.1 }\n@ public\nfn value() → int { return 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" shared\nmain { let int x ← 1 }\n",
+    )
+    .unwrap();
+    let sentinel = dir.path().join("plugin-ran");
+    write_plugin(
+        dir.path(),
+        "ratomit",
+        r#","package_omit_local_providers":true"#,
+        Some(&sentinel),
+    );
+    let counts_path = dir.path().join("ratomit.json");
+    let output = faber_cmd(dir.path())
+        .env(PHASE_COUNTS_ENV, &counts_path)
+        .args(["emit", "--target", "ratomit", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("rational"), "{stderr}");
+    assert!(
+        !sentinel.exists(),
+        "plugin must not run on rational refusal"
+    );
+    let counts: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&counts_path).unwrap()).unwrap();
+    assert_eq!(counts["decodes"]["hir_document_decodes"], 0);
+    assert_eq!(counts["plugin"]["launches"], 0);
+}
+
+#[test]
+fn root_module_with_rational_is_rejected_before_plugin_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"rootrat\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nmain { let rational x ← 0.1 }\n",
+    )
+    .unwrap();
+    let sentinel = dir.path().join("plugin-ran");
+    write_plugin(dir.path(), "rootrat", "", Some(&sentinel));
+    let counts_path = dir.path().join("rootrat.json");
+    let output = faber_cmd(dir.path())
+        .env(PHASE_COUNTS_ENV, &counts_path)
+        .args(["emit", "--target", "rootrat", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("rational"), "{stderr}");
+    assert!(
+        !sentinel.exists(),
+        "plugin must not run on rational refusal"
+    );
+    let counts: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&counts_path).unwrap()).unwrap();
+    assert_eq!(counts["decodes"]["hir_document_decodes"], 0);
+    assert_eq!(counts["plugin"]["launches"], 0);
 }

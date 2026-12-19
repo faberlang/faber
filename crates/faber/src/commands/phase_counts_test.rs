@@ -7,6 +7,7 @@ fn disabled_collector_records_nothing_and_leaves_status_untouched() {
     assert!(!is_active());
     record_hir_snapshot_encoded(3, 2);
     record_hir_document_decode();
+    record_hir_artifact_validation();
     record_document_write(128);
     record_manifest_write(64);
     record_persisted_write();
@@ -24,6 +25,7 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
         let prepare_val = measure_prepare(|| 22);
         record_hir_snapshot_encoded(6, 0);
         record_hir_document_decode();
+        record_hir_artifact_validation();
         record_rational_type_table_decode();
         record_document_write(100);
         record_manifest_write(50);
@@ -44,6 +46,7 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(report.prepare.hir_provider_snapshots_encoded, 6);
     assert_eq!(report.prepare.hir_omitted_local_edges, 0);
     assert_eq!(report.decodes.hir_document_decodes, 1);
+    assert_eq!(report.decodes.hir_artifact_validations, 1);
     assert_eq!(report.decodes.mir_document_decodes, 0);
     assert_eq!(report.decodes.rational_type_table_decodes, 1);
     assert_eq!(report.transport.bundle_builds, 0);
@@ -58,6 +61,7 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     // Measured zeros must be serialized explicitly, never omitted or null.
     assert_eq!(json["cache_target"]["analyses"], 0);
     assert_eq!(json["decodes"]["mir_document_decodes"], 0);
+    assert_eq!(json["decodes"]["hir_artifact_validations"], 1);
     assert_eq!(json["transport"]["bundle_builds"], 0);
     assert_eq!(json["prepare"]["hir_omitted_local_edges"], 0);
     assert!(!is_active());
