@@ -1,6 +1,6 @@
 //! Corpus regressions for exact-range integer overflow traps on the clif-JIT target.
 //!
-//! The five overflow cases must end in an integer-overflow trap; the final
+//! The four overflow cases must end in an integer-overflow trap; the final
 //! boundary case must complete. The installed production runtime ends the
 //! process on a trap, so each case runs in a child of this test binary.
 
@@ -9,7 +9,6 @@ const CASES: &[&str] = &[
     "corpus/behavior/numerus-faults/runner-shifts-numerus-by-exact-width-past-range/main.fab",
     "corpus/behavior/numerus-faults/runner-traps-numerus-shift-beyond-exact-range-instead-of-masking/main.fab",
     "corpus/behavior/unsigned-integer/upper-half-left-shift-traps-past-the-range/main.fab",
-    "corpus/behavior/saturating-word/a-saturating-u64-chain-past-two-to-the-64-overflows/main.fab",
     "corpus/behavior/lista/runner-sums-modular-word-u64-lista-exact-total-traps/main.fab",
     "corpus/behavior/numerus-faults/exact-integer-boundaries-remain-in-range/main.fab",
 ];

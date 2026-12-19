@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Meter {
+    mut saturating<u64> level
+}
+
+fn add(saturating<u64> value, int step) → saturating<u64> {
+    return value + step
+}
+
+fn middle(saturating<u64> a, saturating<u64> b) → u64 {
+    return (a + b) / 2
+}
+
+main {
+    # A counter at its maximum stays there.
+    mut saturating<u64> count ← 18446744073709551615
+    count ← count + 1
+    console.out ⇇ "§\n"(count)
+
+    # A field clamps at both ends.
+    mut Meter meter ← Meter { level ← 18446744073709551610 }
+    meter.level ← meter.level + 10
+    console.out ⇇ "§\n"(meter.level)
+    meter.level ← 0 - meter.level
+    console.out ⇇ "§\n"(meter.level)
+
+    # So does a returned value, which is otherwise exact above the i64 range.
+    console.out ⇇ "§\n"(add(18446744073709551615, 7))
+    console.out ⇇ "§\n"(add(3, -7))
+    console.out ⇇ "§\n"(add(9223372036854775808, 1))
+
+    # An expression that is not stored in a saturating cell does not clamp.
+    console.out ⇇ "§\n"(middle(18446744073709551615, 18446744073709551613))
+    console.out ⇇ "§\n"(count + 1 ≻ count)
+}
+
++++ text stdout
+18446744073709551615
+18446744073709551615
+0
+18446744073709551615
+0
+9223372036854775809
+18446744073709551614
+true

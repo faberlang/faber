@@ -185,9 +185,10 @@ a `saturating<u64>` gives 18446744073709551611. This replaces the decision of
 2026-09-29 that a `saturating` chain traps when an intermediate leaves
 [−2⁶³, 2⁶⁴ − 1]. Kernels are not covered.
 
-Not built yet: the JIT still traps in this example, and
-`corpus/behavior/saturating-word/a-saturating-u64-chain-past-two-to-the-64-overflows`
-still expects the trap.
+Evidence:
+`corpus/behavior/saturating-word/a-saturating-u64-chain-past-two-to-the-64-is-exact-until-the-store`
+and `corpus/behavior/saturating-word/saturating-u64-past-its-bounds-clamps-at-every-store`.
+The TypeScript backend does not follow this yet and still traps.
 
 **Width and range intersect (ruling 2026-11-02).** Each part of a ranged integer
 type adds a restriction; the tighter bound controls at both ends. A runtime size
