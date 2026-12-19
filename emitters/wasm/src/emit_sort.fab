@@ -229,3 +229,125 @@ fn emit_keyed_call_sort(
 
     emit_sort_call_final(mut st, mod, arr_loc, keys_loc, desc, key_kind_code, in_place, drop_result)
 }
+
+@ public
+fn parse_sort_dir(string dir_tag) → int {
+    if dir_tag ≡ "ascending" then return 0
+
+    if dir_tag ≡ "descending" then return 1
+
+    return -1
+}
+
+@ public
+fn emit_sort_src_convert(mut es.FnState st, mb.WasmModule mod, string src_kind, string src_mode) → int {
+    if src_kind ≡ "set" {
+        st.call(mod.imp_array_from_set)
+        return 1
+    }
+
+    if src_kind ≡ "map" {
+        st.call(when src_mode ≡ "keys" then mod.imp_map_keys else mod.imp_map_values)
+        return 1
+    }
+
+    return 0
+}
+
+@ public
+fn emit_sort_key_loop_open(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int keys_loc,
+    int len_loc,
+    int i_loc,
+    string key_kind
+) → void {
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    st.i32_const(es.host_kind_code(key_kind))
+    st.call(mod.imp_array_new)
+    st.local_set(keys_loc)
+    st.i64_const(0)
+    st.local_set(i_loc)
+
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+
+    st.local_get(i_loc)
+    st.local_get(len_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+}
+
+@ public
+fn emit_sort_bind_elem(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int i_loc,
+    int bind_loc,
+    string elem_kind,
+    int elem_wty,
+    bool bind_boxed
+) → void {
+    if bind_boxed {
+        mut int box_code ← 1
+
+        if elem_wty ≡ 0x7C {
+            box_code ← 2
+        }
+        elif elem_wty ≡ 0x7F {
+            box_code ← 3
+        }
+
+        st.i32_const(box_code)
+        st.call(mod.imp_array_new)
+        emit_load_elem(mut st, mod, arr_loc, i_loc, elem_kind, elem_wty)
+        es.emit_box_push_value(mut st, mod, elem_wty)
+        st.local_set(bind_loc)
+    }
+    else {
+        emit_load_elem(mut st, mod, arr_loc, i_loc, elem_kind, elem_wty)
+        st.local_set(bind_loc)
+    }
+}
+
+@ public
+fn emit_sort_key_loop_close(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int keys_loc,
+    int key_loc,
+    int i_loc,
+    string key_kind,
+    int key_wty,
+    int desc,
+    int key_code,
+    int in_place
+) → void {
+    st.local_get(keys_loc)
+    st.local_get(key_loc)
+    emit_push_key_value(mut st, mod, key_kind, key_wty)
+
+    st.local_get(i_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(i_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+
+    emit_sort_call_final(mut st, mod, arr_loc, keys_loc, desc, key_code, in_place, false)
+}

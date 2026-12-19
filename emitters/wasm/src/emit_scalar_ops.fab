@@ -15,6 +15,8 @@ import from "./emit_operators" let eo
 
 import from "./emit_state" let es
 
+import from "./emit_types" let et
+
 import from "./hir"
 
 import from "./module_builder" let mb
@@ -1266,4 +1268,393 @@ fn emit_unary_tail(mut es.FnState st, mb.WasmModule mod, string op, string tk, i
         st.op(binary.OP_I64_XOR)
         es.mask_word(mut st, word_w)
     }
+}
+
+@ public
+fn emit_fn_param_boxing(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    list<int> pdefs,
+    list<int> ptypes,
+    list<int> pty_ids,
+    int param_offset
+) → void {
+    for range 0 ‥ pdefs.length() let i {
+        let int pdef ← pdefs[i]
+        let int pwty ← ptypes[i + param_offset]
+        st.local_defs.append(pdef)
+        st.local_types.append(pwty)
+        st.local_ty_ids.append(pty_ids[i])
+
+        if st.is_boxed_def(pdef) {
+            let int cell_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.i32_const(ec.box_elem_kind_code(pwty))
+            st.call(mod.imp_array_new)
+            st.local_get(i + param_offset)
+            es.emit_box_push_value(mut st, mod, pwty)
+            st.local_set(cell_loc)
+            st.local_indices.append(cell_loc)
+        }
+        else {
+            st.local_indices.append(i + param_offset)
+        }
+    }
+}
+
+@ public
+fn emit_closure_capture_loads(
+    mut es.FnState cst,
+    mb.WasmModule mod,
+    ec.PendingClosure pc
+) → void {
+    for range 0 ‥ pc.capture_defs.length() let i {
+        let int cdef ← pc.capture_defs[i]
+        let int cwty ← pc.capture_wtypes[i]
+        let int cty ← pc.capture_ty_ids[i]
+        let bool cbox ← pc.capture_boxed[i]
+        let int cloc ← cst.alloc_local(-1, when cbox then binary.VAL_I32 else cwty)
+        cst.local_get(0)
+        cst.i64_const(i)
+        es.emit_box_load_value(mut cst, mod, when cbox then binary.VAL_I32 else cwty)
+        cst.local_set(cloc)
+        cst.local_defs.append(cdef)
+        cst.local_indices.append(cloc)
+        cst.local_types.append(cwty)
+        cst.local_ty_ids.append(cty)
+    }
+}
+
+@ public
+fn emit_option_unwrap_kind(mut es.FnState st, mb.WasmModule mod, string kind) → void {
+    if kind ≡ "float" {
+        st.call(mod.imp_option_get_f64)
+        return
+    }
+
+    st.call(mod.imp_option_get)
+
+    if es.is_i32_handle_kind(kind) {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+}
+
+@ public
+fn emit_field_load_op(mut es.FnState st, mb.WasmModule mod, int fty) → string {
+    if fty ≡ binary.VAL_I64 {
+        st.call(mod.imp_field_get_i64)
+        return "int"
+    }
+
+    if fty ≡ binary.VAL_F64 {
+        st.call(mod.imp_field_get_f64)
+        return "float"
+    }
+
+    st.call(mod.imp_field_get_i32)
+    return "string"
+}
+
+@ public
+fn emit_optional_chain_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int opt_loc,
+    int slot,
+    int fty,
+    int kcode
+) → void {
+    st.local_set(opt_loc)
+    st.local_get(opt_loc)
+    st.call(mod.imp_option_is_present)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I32)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(opt_loc)
+    st.call(mod.imp_option_get)
+    st.op(binary.OP_I32_WRAP_I64)
+    st.i32_const(slot)
+
+    if fty ≡ binary.VAL_F64 {
+        st.call(mod.imp_field_get_f64)
+        st.i32_const(kcode)
+        st.call(mod.imp_option_some_f64)
+    }
+    elif fty ≡ binary.VAL_I64 {
+        st.call(mod.imp_field_get_i64)
+        st.i32_const(kcode)
+        st.call(mod.imp_option_some)
+    }
+    else {
+        st.call(mod.imp_field_get_i32)
+        st.op(binary.OP_I64_EXTEND_I32_S)
+        st.i32_const(kcode)
+        st.call(mod.imp_option_some)
+    }
+
+    st.op(binary.OP_ELSE)
+    st.i32_const(kcode)
+    st.call(mod.imp_option_none)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_option_payload_op(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    string lkind,
+    list<int> iks
+) → bool {
+    if lkind ≡ "int" and iks.length() ≽ 2 {
+        st.i64_const(hir.parse_int_atom(htree, iks[1]))
+        return true
+    }
+
+    if lkind ≡ "bool" and iks.length() ≽ 2 {
+        st.i32_const(when hir.parse_bool_atom(htree, iks[1]) then 1 else 0)
+        st.op(binary.OP_I64_EXTEND_I32_S)
+        return true
+    }
+
+    if (lkind ≡ "string" or lkind ≡ "ascii" or lkind ≡ "char") and iks.length() ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, iks[1]))
+        st.op(binary.OP_I64_EXTEND_I32_S)
+        return true
+    }
+
+    err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported option literal kind: §»(lkind))
+    return false
+}
+
+@ public
+fn emit_option_some_literal_op(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    string ekind,
+    string lkind,
+    list<int> iks
+) → void {
+    if ekind ≡ "float" {
+        if lkind ≡ "float-text" and iks.length() ≽ 2 and hir.kid_count(htree, iks[1]) ≽ 2 {
+            let int bits ← hir.parse_int_atom(htree, hir.kid_at(htree, iks[1], 1))
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, bits)
+        }
+        elif lkind ≡ "int" and iks.length() ≽ 2 {
+            st.i64_const(hir.parse_int_atom(htree, iks[1]))
+            st.op(binary.OP_F64_CONVERT_I64_S)
+        }
+        else {
+            err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported option literal kind: §»(lkind))
+            return
+        }
+
+        st.i32_const(es.host_kind_code(ekind))
+        st.call(mod.imp_option_some_f64)
+        return
+    }
+
+    if ¬emit_option_payload_op(htree, mut st, mut mod, mut err, lkind, iks) then return
+
+    st.i32_const(es.host_kind_code(ekind))
+    st.call(mod.imp_option_some)
+}
+
+@ public
+fn collect_ascribe_field_exprs(
+    sexp.Tree htree,
+    mb.StructMeta sm,
+    int fields_node
+) → list<int> {
+    let int ekn ← hir.kid_count(htree, fields_node)
+    mut list<int> ordered_exprs ← []
+
+    for range 0 ‥ sm.field_names.length() let ? {
+        ordered_exprs.append(-1)
+    }
+
+    for range 1 ‥ ekn let i {
+        let int of_node ← hir.kid_at(htree, fields_node, i)
+
+        if hir.kid_count(htree, of_node) ≺ 3 then continue
+
+        let int id_node ← hir.kid_at(htree, of_node, 1)
+        let string fname ← when hir.kid_count(htree, id_node) ≽ 2 then hir.atom_text(htree, hir.kid_at(htree, id_node, 1)) else ""
+        let int slot ← es.find_string_idx(sm.field_names, fname)
+
+        if slot ≽ 0 {
+            ordered_exprs[slot] ← hir.kid_at(htree, of_node, 2)
+        }
+    }
+
+    return ordered_exprs
+}
+
+@ public
+fn emit_path_local_value(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int def_id,
+    int lidx
+) → void {
+    if st.is_boxed_def(def_id) {
+        let int vwty ← st.find_local_type(def_id)
+        st.local_get(lidx)
+        st.i64_const(0)
+        es.emit_box_load_value(mut st, mod, vwty)
+    }
+    else {
+        st.local_get(lidx)
+    }
+}
+
+@ public
+fn emit_iface_dispatch_branch_open(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int recv_loc,
+    int gid,
+    int btype,
+    list<int> arg_locs
+) → void {
+    st.local_get(recv_loc)
+    st.call(mod.imp_genus_id)
+    st.i32_const(gid)
+    st.op(binary.OP_I32_EQ)
+    st.op(binary.OP_IF)
+    st.op(btype)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(recv_loc)
+
+    for from arg_locs let aloc {
+        st.local_get(aloc)
+    }
+}
+
+@ public
+fn emit_iface_dispatch_close(mut es.FnState st, int count) → void {
+    st.op(binary.OP_UNREACHABLE)
+
+    for range 0 ‥ count {
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+    }
+}
+
+@ public
+fn build_indirect_sig_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int fn_nid,
+    ec.ClosureSig sig
+) → int {
+    if sig.ret_ty_id ≺ 0 and hir.head_sym(htree, fn_nid) ≢ "func" {
+        err.set_err("wasm_unsupported_call_not_yet", "call", "indirect call on non-function type")
+        return -1
+    }
+
+    mod.register_closure_imports()
+    mut list<int> wasm_params ← [binary.VAL_I32]
+
+    for from sig.param_ty_ids let pty {
+        let string pk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, pty)
+
+        if pk ≡ "unsupported" {
+            err.set_err("wasm_unsupported_type_not_yet", «indirect param ty §»(pty), «unsupported type kind for faber-emit-wasm: indirect param ty §»(pty))
+            return -1
+        }
+
+        wasm_params.append(et.wasm_val_type_of_kind(pk))
+    }
+
+    let string ret_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, sig.ret_ty_id)
+
+    if ret_kind ≡ "unsupported" {
+        err.set_err("wasm_unsupported_type_not_yet", «indirect return ty §»(sig.ret_ty_id), «unsupported type kind for faber-emit-wasm: indirect return ty §»(sig.ret_ty_id))
+        return -1
+    }
+
+    let int ret_wty ← et.wasm_val_type_of_kind(ret_kind)
+    mut list<int> wasm_results ← []
+
+    if ret_wty ≢ 0 {
+        wasm_results.append(ret_wty)
+    }
+
+    return mod.add_type(wasm_params, wasm_results)
+}
+
+@ public
+fn emit_call_indirect_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int fn_loc,
+    int tidx,
+    bool is_failable,
+    int ret_wty
+) → void {
+    st.local_get(fn_loc)
+    st.call(mod.imp_closure_fn)
+    st.op(binary.OP_CALL_INDIRECT)
+    binary.write_u32(mut st.code, tidx)
+    binary.write_u32(mut st.code, 0)
+
+    if is_failable {
+        es.emit_post_failable_check(mut st, mod, ret_wty)
+    }
+}
+
+@ public
+fn emit_conversion_cast_full(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    int src_ty,
+    int target_ty,
+    int conv_node,
+    string dst_opt_ek
+) → void {
+    let string sk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_ty)
+    let string tk ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, target_ty)
+    let int dst_ww ← when sk ≡ "int" and tk ≡ "int" then et.word_width(htree, type_nodes, mut resolved_types, target_ty) else 0
+    let int src_ww ← when sk ≡ "int" and (tk ≡ "int" or tk ≡ "inf") then et.word_width(htree, type_nodes, mut resolved_types, src_ty) else 0
+    let string dhead ← when sk ≡ "int" and tk ≡ "int" then hir.head_sym(htree, et.resolve_type_node(htree, type_nodes, mut resolved_types, target_ty)) else ""
+    let int dst_wide ← when tk ≡ "wide" and (sk ≡ "wide" or sk ≡ "inf") then et.wide_width(htree, type_nodes, mut resolved_types, target_ty) else 0
+    mut int src_ew ← 0
+
+    if sk ≡ "array" and tk ≡ "string" {
+        let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, src_ty)
+        src_ew ← et.word_width(htree, type_nodes, mut resolved_types, aet)
+    }
+
+    mut int dst_ew ← 0
+
+    if sk ≡ "string" and tk ≡ "array" {
+        let int aet ← et.array_elem_type(htree, type_nodes, mut resolved_types, target_ty)
+        dst_ew ← et.word_width(htree, type_nodes, mut resolved_types, aet)
+    }
+
+    mut int dst_int_w ← 64
+    mut int dst_int_sign ← 0
+
+    if sk ≡ "inf" and tk ≡ "int" {
+        let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, target_ty)
+        dst_int_w ← ws[0]
+        dst_int_sign ← ws[1]
+    }
+
+    let int round_mode ← when sk ≡ "float" and tk ≡ "inf" then et.conv_round_mode(htree, conv_node) else 0
+    emit_conversion_cast_op(mut st, mod, mut err, sk, tk, dst_wide, src_ww, dst_ww, dhead, src_ew, dst_ew, dst_opt_ek, dst_int_w, dst_int_sign, round_mode)
 }

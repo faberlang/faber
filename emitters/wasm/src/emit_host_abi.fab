@@ -14,6 +14,8 @@ import from "./emit_closures" let ec
 
 import from "./emit_state" let es
 
+import from "./emit_types" let et
+
 import from "./hir"
 
 import from "./module_builder" let mb
@@ -489,4 +491,127 @@ fn format_pair_analysis_json(sexp.Tree htree, string fn_name, pe.PairAnalysis pa
         adm_rows.join(","),
         rej_rows.join(",")
     )
+}
+
+@ public
+fn route_value_literal_kind_code(string lkind) → int {
+    if lkind ≡ "integer" then return 1
+
+    if lkind ≡ "float" then return 2
+
+    if lkind ≡ "boolean" then return 3
+
+    return 4
+}
+
+@ public
+fn validate_console_sink(
+    sexp.Tree htree,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.EmitErr err,
+    int sink_node
+) → int {
+    let list<int> sks ← hir.kids_or_empty(htree, sink_node)
+
+    if sks.length() ≺ 3 {
+        err.set_err("wasm_malformed_sink", "sink-into", "malformed sink-into expression in HIR")
+        return -1
+    }
+
+    let list<int> tks ← hir.kids_or_empty(htree, sks[1])
+
+    if tks.length() ≺ 5 {
+        err.set_err("wasm_unsupported_sink_not_yet", "sink-into", "only console sink fields are supported by faber-emit-wasm")
+        return -1
+    }
+
+    let int target_body ← tks[4]
+    let list<int> fks ← hir.kids_or_empty(htree, target_body)
+
+    if fks.length() ≺ 3 or hir.head_sym(htree, target_body) ≢ "field" {
+        err.set_err("wasm_unsupported_sink_not_yet", "sink-into", "only console sink fields are supported by faber-emit-wasm")
+        return -1
+    }
+
+    let string sink_name ← hir.atom_text(htree, fks[2])
+
+    if sink_name ≢ "out" and sink_name ≢ "err" {
+        err.set_err("wasm_unsupported_sink_not_yet", sink_name, «unsupported console sink: §»(sink_name))
+        return -1
+    }
+
+    let list<int> rks ← hir.kids_or_empty(htree, fks[1])
+
+    if rks.length() ≺ 5 or hir.head_sym(htree, rks[4]) ≢ "path" {
+        err.set_err("wasm_unsupported_sink_not_yet", sink_name, "console sink receiver is not a namespace binding")
+        return -1
+    }
+
+    let list<int> pks ← hir.kids_or_empty(htree, rks[4])
+    let int rdef ← when pks.length() ≽ 2 then hir.decode_def_id(htree, pks[1]) else -1
+    mut bool is_console ← false
+
+    for from units[cur_unit].console_defs let d {
+        if d ≡ rdef {
+            is_console ← true
+            break
+        }
+    }
+
+    if ¬is_console {
+        err.set_err("wasm_unsupported_sink_not_yet", sink_name, "sink target is not norma:console")
+        return -1
+    }
+
+    return sks[2]
+}
+
+@ public
+fn infer_array_elem_kind(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int arr_node
+) → string {
+    let list<int> ks ← hir.kids_or_empty(htree, arr_node)
+
+    if ks.length() ≺ 2 then return "string"
+
+    let list<int> elk ← hir.kids_or_empty(htree, ks[1])
+
+    if elk.length() ≺ 2 then return "string"
+
+    let list<int> eks ← hir.kids_or_empty(htree, elk[1])
+    let int ety ← when eks.length() ≽ 4 then hir.parse_int_atom(htree, eks[3]) else -1
+    return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ety)
+}
+
+@ public
+fn format_arg_kinds(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    list<int> aks
+) → list<string> {
+    mut list<string> kinds ← []
+
+    for range 1 ‥ aks.length() let i {
+        let list<int> aeks ← hir.kids_or_empty(htree, aks[i])
+        let int aty ← when aeks.length() ≽ 4 then hir.parse_int_atom(htree, aeks[3]) else -1
+
+        if hir.head_sym(htree, et.resolve_type_node(htree, type_nodes, mut resolved_types, aty)) ≡ "bits" {
+            kinds.append("b8")
+        }
+        elif et.word_width(htree, type_nodes, mut resolved_types, aty) ≡ 64 {
+            kinds.append("u64")
+        }
+        else {
+            kinds.append(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, aty))
+        }
+    }
+
+    return kinds
 }

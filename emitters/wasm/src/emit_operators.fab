@@ -633,3 +633,188 @@ fn emit_format_spec_op(
         }
     }
 }
+
+@ public
+fn inf_arith_code(string op) → int {
+    switch op {
+        case "add" { return 0 }
+        case "sub" { return 1 }
+        case "mul" { return 2 }
+        case "div", "floor-div" { return 3 }
+        case "mod", "rem" { return 4 }
+        case "bit-and" { return 5 }
+        case "bit-or" { return 6 }
+        case "bit-xor" { return 7 }
+        case "shl" { return 8 }
+        case "shr" { return 9 }
+        default { return -1 }
+    }
+}
+
+@ public
+fn inf_arith_failable(string op) → bool {
+    return op ≡ "div" or op ≡ "floor-div" or op ≡ "mod" or op ≡ "rem" or op ≡ "shl" or op ≡ "shr"
+}
+
+@ public
+fn emit_inf_arith_tail(mut es.FnState st, mb.WasmModule mod, string op) → void {
+    st.i32_const(inf_arith_code(op))
+    st.call(mod.imp_inf_binop)
+
+    if inf_arith_failable(op) {
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+    }
+}
+
+@ public
+fn emit_inf_fuzzy_tail(mut es.FnState st, mb.WasmModule mod, bool negated) → void {
+    st.call(mod.imp_inf_fuzzy_eq)
+
+    if negated {
+        st.op(binary.OP_I32_EQZ)
+    }
+}
+
+@ public
+fn emit_fuzzy_eq_i64_tail(mut es.FnState st, mb.WasmModule mod, bool l_uns, bool r_uns, bool negated) → void {
+    st.i32_const(when l_uns then 1 else 0)
+    st.i32_const(when r_uns then 1 else 0)
+    st.call(mod.imp_fuzzy_eq_i64)
+
+    if negated {
+        st.op(binary.OP_I32_EQZ)
+    }
+}
+
+@ public
+fn emit_true_div_int_tail(mut es.FnState st, int lhs_loc, int rhs_loc, bool l_uns, bool r_uns) → void {
+    emit_int_true_div_trap(mut st, rhs_loc)
+    st.local_get(lhs_loc)
+    emit_i64_to_f64(mut st, l_uns)
+    st.local_get(rhs_loc)
+    emit_i64_to_f64(mut st, r_uns)
+    st.op(binary.OP_F64_DIV)
+}
+
+@ public
+fn emit_range_membership_bounds(mut es.FnState st, int val_loc, int lo_loc, int hi_loc, bool inclusive) → void {
+    st.local_get(val_loc)
+    st.local_get(lo_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.local_get(val_loc)
+    st.local_get(hi_loc)
+    st.op(when inclusive then binary.OP_I64_LE_S else binary.OP_I64_LT_S)
+    st.op(binary.OP_I32_AND)
+}
+
+@ public
+fn emit_format_arg_text_tail(mut es.FnState st, mb.WasmModule mod, string akind, int elem_code) → void {
+    switch akind {
+        case "int" { st.call(mod.imp_text_from_i64) }
+        case "float" { st.call(mod.imp_text_from_f64) }
+        case "bool" { st.call(mod.imp_text_from_bool) }
+        case "inf" { st.call(mod.imp_inf_text) }
+        case "wide" { st.call(mod.imp_wide_text) }
+        case "regex" { st.call(mod.imp_regex_text) }
+        case "match" { st.call(mod.imp_match_text) }
+        case "option" {
+            if elem_code ≽ 0 {
+                st.i32_const(elem_code)
+                st.call(mod.imp_option_text)
+            }
+        }
+        case "array" {
+            if elem_code ≽ 0 {
+                st.i32_const(elem_code)
+                st.call(mod.imp_array_text)
+            }
+        }
+        case "b8", "u64" {
+            st.i32_const(when akind ≡ "b8" then 8 else 64)
+            st.call(mod.imp_word_text)
+        }
+        default {}
+    }
+}
+
+@ public
+fn emit_type_check_option_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    bool positive,
+    bool is_none_target,
+    string tk
+) → void {
+    st.call(mod.imp_option_is_present)
+
+    if is_none_target {
+        if positive {
+            st.op(binary.OP_I32_EQZ)
+        }
+    }
+    elif tk ≡ "option" {
+        st.op(binary.OP_DROP)
+        st.i32_const(when positive then 1 else 0)
+    }
+    elif ¬positive {
+        st.op(binary.OP_I32_EQZ)
+    }
+}
+
+@ public
+fn emit_type_check_genus_tail(mut es.FnState st, mb.WasmModule mod, int genus_id, bool positive) → void {
+    st.call(mod.imp_genus_id)
+    st.i32_const(genus_id)
+    st.op(when positive then binary.OP_I32_EQ else binary.OP_I32_NE)
+}
+
+@ public
+fn emit_type_check_inf_tail(mut es.FnState st, mut es.EmitErr err, string tk, bool positive) → bool {
+    st.op(binary.OP_DROP)
+
+    if tk ≡ "inf" {
+        st.i32_const(when positive then 1 else 0)
+        return true
+    }
+
+    if tk ≡ "int" {
+        st.i32_const(when positive then 0 else 1)
+        return true
+    }
+
+    err.set_err("wasm_unsupported_expr_not_yet", "type-check", «unsupported inf type-check against `§`»(tk))
+    return false
+}
+
+@ public
+fn emit_range_value_call(mut es.FnState st, mb.WasmModule mod, bool has_step, bool inclusive) → void {
+    if ¬has_step {
+        st.i64_const(1)
+    }
+
+    st.i32_const(when inclusive then 1 else 0)
+    st.i32_const(when has_step then 1 else 0)
+    st.call(mod.imp_interval_new)
+}
+
+@ public
+fn emit_sort_entry_check(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int len_loc,
+    int idx_loc
+) → void {
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    st.i64_const(0)
+    st.local_set(idx_loc)
+}
+
+@ public
+fn emit_type_check_const_bool(mut es.FnState st, bool positive, bool truthy) → void {
+    st.op(binary.OP_DROP)
+    let bool out ← when positive then truthy else ¬truthy
+    st.i32_const(when out then 1 else 0)
+}
