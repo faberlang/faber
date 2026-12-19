@@ -180,11 +180,12 @@ pub use ai_workbench_stage5::{
     AiWorkbenchStage5Facet, AiWorkbenchStage5Row, AiWorkbenchStage5Status,
     ai_workbench_stage5_native_status, ai_workbench_stage5_rows,
 };
-// Static cost classification of MIR conversions (feeds the `cost` command).
+// Static cost classification of MIR conversions and integer operations.
 pub use cost_analysis::{
     COST_BASIS, CostBasisRow, CostClass, CostFamily, CostFunctionRollup, CostSite, CostSiteKind,
-    CostTag, amplify_class, basis_tag, classify_conversion, conversion_family, cost_rollups,
-    cost_sites, foldable_tag, uncosted_tag,
+    CostTag, IntegerOperation, IntegerOperationSite, IntegerPrecision, IntegerWidth, amplify_class,
+    basis_tag, classify_conversion, conversion_family, cost_rollups, cost_sites, foldable_tag,
+    integer_operation_sites, uncosted_tag,
 };
 // Program-level display-token table and per-function ids into it.
 pub use display_tokens::{DisplayTokensId, MirDisplayTokens};
