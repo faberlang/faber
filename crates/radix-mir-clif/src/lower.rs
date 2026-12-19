@@ -86,6 +86,7 @@ mod pair_scalar;
 #[path = "lower/pair_scalar_test.rs"]
 mod pair_scalar_test;
 mod place;
+mod policy_store;
 mod runtime;
 mod scalar_wide;
 pub(crate) mod shaped_conversion;
@@ -1600,6 +1601,12 @@ impl FunctionLower<'_, '_> {
                 if !self.device.shape_error.is_pending()
                     && let Some(next_index) =
                         self.try_lower_trapping_exact_store(&block.statements, index, &temp_uses)?
+                {
+                    index = next_index;
+                    continue;
+                }
+                if let Some(next_index) =
+                    self.try_lower_policy_exact_store(&block.statements, index, &temp_uses)?
                 {
                     index = next_index;
                     continue;
