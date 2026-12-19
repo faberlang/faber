@@ -7896,6 +7896,10 @@ help = "documenta longiora, rationes, aut mathematicam in sectionem `+++ latex e
 message = "notitia licentiae in commentis ad sectionem `+++ license` pertinet"
 help = "notitiam licentiae in sectionem `+++ license <type>` (e.g. `+++ license mit` aut `+++ license apache-2.0`) supra `+++ faber` transfer"
 
+[diagnostics.W0072]
+message = "comparationes iteratae contra eundem valorem `{operator}` uti possunt"
+help = "substitue per `{suggestion}`"
+
 [diagnostics.ERR001]
 message = "tabula non inventa"
 help = "Inspice utrum via exstat et adiri possit."

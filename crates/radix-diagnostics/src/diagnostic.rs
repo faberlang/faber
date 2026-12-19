@@ -389,6 +389,9 @@ pub enum WarningKind {
     LargeHeaderComment,
     /// The top-of-file header comment contains a license or SPDX notice.
     LicenseComment,
+    /// Repeated equality/inequality comparisons against the same stable operand
+    /// can be expressed with collection membership (`∈` / `∉`).
+    PreferMembership,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.
