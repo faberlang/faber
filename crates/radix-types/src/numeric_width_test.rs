@@ -13,7 +13,7 @@ use crate::{Primitive, TypeTable};
 fn unsigned_integer_range_includes_the_127_bit_maximum() {
     for bits in 1..=127 {
         let width = NumericWidth::unsigned_int(bits).unwrap();
-        let maximum = i128::MAX >> (127 - bits);
+        let maximum = i128::try_from((1u128 << bits) - 1).unwrap();
         assert_eq!(width.integer_range(), Some((0, maximum)), "{bits} bits");
     }
     assert_eq!(

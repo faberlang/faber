@@ -1,5 +1,16 @@
 # Integer width benchmarks
 
+The [#399 report](report-399.md) includes integrated measurements, native
+code inspection and the remaining limitations. To interleave two compiler
+builds in the same timing session, run
+
+```sh
+python3 scripta/bench-integer-compare.py \
+  --before "$BEFORE" --before-revision "$BEFORE_REVISION" \
+  --after "$AFTER" --after-revision "$AFTER_REVISION"
+python3 scripta/bench-integer-compare-test.py
+```
+
 The assertion and print pairs reproduce the inferred-width cliff in #399.
 Each original runs one million calls. The print cases emit `1000006` and
 the assertion cases check that value. The controls sum every result and print
