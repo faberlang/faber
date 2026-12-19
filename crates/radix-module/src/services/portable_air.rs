@@ -33,6 +33,55 @@ pub struct PortableAirOutput {
     pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
 }
 
+/// Standalone AIR document output paired with cache freshness evidence.
+#[derive(Debug, Clone)]
+pub struct StandaloneAirEmission {
+    /// Full standalone `+++ sexp air` document text.
+    pub text: String,
+    /// Inner canonical schema-N S-expression payload (validated by `air_validation::validate`).
+    pub payload: String,
+    /// AIR codec schema version used to encode [`Self::payload`].
+    pub schema_version: u32,
+    /// Sorted direct imported-interface digests proved by analysis; `None` when an import lies
+    /// outside the portable contract and no complete digest list can be proven.
+    pub imported_interface_digests: Option<Vec<String>>,
+    /// Soft diagnostics retained from analysis.
+    pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
+}
+
+/// Ordered transform names applied by standalone AIR projection.
+///
+/// Strict standalone modules include `standalone_source_boundary_check`; library standalone
+/// projections omit the whole-module boundary check while keeping AIR-lane lowering and record
+/// projection identical.
+#[must_use]
+pub const fn standalone_air_transform_sequence(library: bool) -> &'static [&'static str] {
+    if library {
+        &[
+            "lower_air_with_origins",
+            "validate_primal_air",
+            "synthesize_backward_companions",
+            "validate_companion_air",
+            "standalone_record_to_tuple_projection",
+            "dense_type_id_remap",
+            "project_air_types",
+            "assemble_validate_sexp_document",
+        ]
+    } else {
+        &[
+            "standalone_source_boundary_check",
+            "lower_air_with_origins",
+            "validate_primal_air",
+            "synthesize_backward_companions",
+            "validate_companion_air",
+            "standalone_record_to_tuple_projection",
+            "dense_type_id_remap",
+            "project_air_types",
+            "assemble_validate_sexp_document",
+        ]
+    }
+}
+
 /// Encoded AIR payload plus the freshness facts retained from analysis.
 struct EncodedAirPayload {
     /// Canonical schema-1 document text.
@@ -101,6 +150,32 @@ pub fn emit_standalone_air_library_document(
     emit_document(name, raw_source, config, true, true)
 }
 
+/// Emit a closed AIR module for plugins requiring all functions and no host entry,
+/// retaining freshness evidence for profile-keyed caching.
+///
+/// # Errors
+/// Rejects host code, empty programs and values without a schema-1 representation.
+pub fn emit_standalone_air_document_with_evidence(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+) -> Result<StandaloneAirEmission, Vec<String>> {
+    emit_document_with_evidence(name, raw_source, config, true, false)
+}
+
+/// Emit only AIR-lane functions as a standalone library, retaining freshness evidence
+/// for profile-keyed caching.
+///
+/// # Errors
+/// Returns diagnostics if analysis or AIR projection fails, or no concrete AIR function exists.
+pub fn emit_standalone_air_library_document_with_evidence(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+) -> Result<StandaloneAirEmission, Vec<String>> {
+    emit_document_with_evidence(name, raw_source, config, true, true)
+}
+
 fn emit_document(
     name: &str,
     raw_source: &str,
@@ -108,14 +183,36 @@ fn emit_document(
     standalone: bool,
     library: bool,
 ) -> Result<PortableAirOutput, Vec<String>> {
+    let emitted = emit_document_with_evidence(name, raw_source, config, standalone, library)?;
+    Ok(PortableAirOutput { text: emitted.text, diagnostics: emitted.diagnostics })
+}
+
+fn emit_document_with_evidence(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+    standalone: bool,
+    library: bool,
+) -> Result<StandaloneAirEmission, Vec<String>> {
     let encoded = encode_air_payload(name, raw_source, config, standalone, library)?;
-    let mut text = String::with_capacity(encoded.payload.len() + 32);
-    text.push_str("+++ sexp air\n");
-    text.push_str(&encoded.payload);
-    if !encoded.payload.ends_with('\n') {
-        text.push('\n');
+    let mut payload = encoded.payload;
+    if !payload.ends_with('\n') {
+        payload.push('\n');
     }
-    Ok(PortableAirOutput { text, diagnostics: encoded.diagnostics })
+    let mut text = String::with_capacity(payload.len() + 16);
+    text.push_str("+++ sexp air\n");
+    text.push_str(&payload);
+    let imported_interface_digests = encoded.imported_interface_digests.map(|mut digests| {
+        digests.sort_unstable();
+        digests
+    });
+    Ok(StandaloneAirEmission {
+        text,
+        payload,
+        schema_version: crate::services::air_validation::SCHEMA,
+        imported_interface_digests,
+        diagnostics: encoded.diagnostics,
+    })
 }
 
 /// Force fresh analysis and splice or append a stamped `+++ sexp air` section.
