@@ -5,6 +5,7 @@
 //! read-only `--verify-hir` checks, and `faber debug hir` payloads share one
 //! driver-owned contract without CLI-local hashing or source selection.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::codegen::Target;
@@ -148,6 +149,7 @@ pub fn encode_portable_hir_document(
         content_hash,
         &portable_relative_path(name),
         ProviderCarriageMode::IncludeCarried,
+        None,
     )?;
     Ok(format_ir_only_document(edition, &payload))
 }
@@ -174,6 +176,58 @@ pub fn encode_portable_hir_package_document(
         crate::driver::widen_portable_host_floats(&mut unit, config);
     }
     encode_portable_hir_document(name, &unit, "", None)
+}
+
+/// Encode a package-analyzed module while omitting proved top-level local
+/// provider entries before validation, host-float cloning, or wire snapshotting.
+///
+/// `omitted_providers` contains exact top-level `ProviderUnitView` keys (raw
+/// `import_path` spellings) for local modules emitted as separate package
+/// documents. It is never applied recursively into nested provider graphs and
+/// never omits `CarriedProviderUnit::Failed` markers. The shared `unit` and
+/// its provider arenas are never mutated.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or any retained provider is invalid.
+pub fn encode_portable_hir_package_document_with_omitted_providers(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: &BTreeSet<String>,
+) -> Result<String, Vec<Diagnostic>> {
+    let mut unit = unit.clone();
+    if !omitted_providers.is_empty() {
+        unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted_providers);
+    }
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    if host_float_widen {
+        unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
+        crate::driver::widen_portable_host_floats(&mut unit, config);
+    }
+    let payload = encode_canonical_payload(
+        name,
+        &unit,
+        "",
+        &portable_relative_path(name),
+        ProviderCarriageMode::IncludeCarried,
+        Some(omitted_providers),
+    )?;
+    Ok(format_ir_only_document(None, &payload))
+}
+
+fn retain_non_omitted_top_level_providers(
+    view: &ProviderUnitView,
+    omitted_providers: &BTreeSet<String>,
+) -> ProviderUnitView {
+    let mut retained = ProviderUnitView::default();
+    for (import_path, carried) in &view.units {
+        if matches!(carried, CarriedProviderUnit::Unit(_)) && omitted_providers.contains(import_path) {
+            continue;
+        }
+        retained.insert(import_path, carried.clone());
+    }
+    retained
 }
 
 fn clone_provider_graph(
@@ -267,7 +321,7 @@ pub fn debug_portable_hir_payload(
     } else {
         ProviderCarriageMode::IncludeCarried
     };
-    let text = encode_canonical_payload(name, &unit, &content_hash, &relative_path, carriage)?;
+    let text = encode_canonical_payload(name, &unit, &content_hash, &relative_path, carriage, None)?;
     Ok(PortableHirOutput { text, diagnostics: unit.diagnostics })
 }
 
@@ -302,7 +356,8 @@ pub fn refresh_portable_hir_cache(
     validate_analyzed_for_portable_hir(&name, &unit)?;
     let stamp = compute_required_freshness_stamp(&name, &effective_body, &unit, &contract)?;
     let relative_path = portable_relative_path(&name);
-    let payload = encode_canonical_payload(&name, &unit, &stamp, &relative_path, ProviderCarriageMode::OmitCarried)?;
+    let payload =
+        encode_canonical_payload(&name, &unit, &stamp, &relative_path, ProviderCarriageMode::OmitCarried, None)?;
     let text = splice_hir_section(source, &stamp, &payload).map_err(|error| {
         vec![source_load_diagnostic(
             &name,
@@ -361,9 +416,15 @@ pub fn verify_portable_hir_cache(
         return Err(PortableHirVerifyFailure::StaleStamp { stored: stored_stamp.to_owned(), expected: expected_stamp });
     }
     let relative_path = portable_relative_path(&name);
-    let expected_payload =
-        encode_canonical_payload(&name, &unit, &expected_stamp, &relative_path, ProviderCarriageMode::OmitCarried)
-            .map_err(PortableHirVerifyFailure::AnalysisFailed)?;
+    let expected_payload = encode_canonical_payload(
+        &name,
+        &unit,
+        &expected_stamp,
+        &relative_path,
+        ProviderCarriageMode::OmitCarried,
+        None,
+    )
+    .map_err(PortableHirVerifyFailure::AnalysisFailed)?;
     if hir_section.content.as_bytes() != expected_payload.as_bytes() {
         return Err(PortableHirVerifyFailure::PayloadMismatch);
     }
@@ -462,8 +523,14 @@ fn encode_canonical_payload(
     content_hash: &str,
     relative_path: &str,
     carriage: ProviderCarriageMode,
+    omitted_providers: Option<&BTreeSet<String>>,
 ) -> Result<String, Vec<Diagnostic>> {
-    let mut artifact = crate::hir::serialize::from_analyzed(unit, content_hash, relative_path);
+    let mut artifact = match omitted_providers {
+        Some(omitted) => {
+            crate::hir::serialize::from_analyzed_with_omitted_providers(unit, content_hash, relative_path, omitted)
+        }
+        None => crate::hir::serialize::from_analyzed(unit, content_hash, relative_path),
+    };
     // Live-process atomic counters are not content identity; zeroing keeps
     // canonical payloads byte-identical across processes and repeated refreshes.
     artifact.analysis_stamp = 0;

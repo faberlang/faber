@@ -32,7 +32,7 @@ use radix_hir_fhir::{
     TensorEdgePolicyCallWire, TensorEdgePolicyFunctionRequirementsWire, TensorEdgePolicyProviderImplWire,
     TensorEdgePolicyRequirementWire, TensorEdgePolicyTableWire, TensorShiftContextWire, WordRouteWire,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 #[path = "serialize_test.rs"]
@@ -63,6 +63,37 @@ mod serialize_test;
 /// Panics if a type ID followed during witness or named-size reconciliation is outside the
 /// module's arena.
 pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &str) -> HirArtifact {
+    from_analyzed_inner(unit, content_hash, relative_path, None)
+}
+
+/// Build an owned [`HirArtifact`] snapshot while omitting specified top-level
+/// local provider `CarriedProviderUnit::Unit` entries before locking or
+/// recursing into nested provider snapshots.
+///
+/// EDGE: Omission applies strictly to top-level keys of `unit.provider_units`.
+/// Retained providers keep their complete `nested` graphs (even when a nested
+/// raw import spelling matches an omitted top-level key), and
+/// `CarriedProviderUnit::Failed` entries are never omitted.
+///
+/// # Panics
+///
+/// Panics if a type ID followed during witness or named-size reconciliation is outside the
+/// module's arena.
+pub fn from_analyzed_with_omitted_providers(
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    relative_path: &str,
+    omitted_providers: &BTreeSet<String>,
+) -> HirArtifact {
+    from_analyzed_inner(unit, content_hash, relative_path, Some(omitted_providers))
+}
+
+fn from_analyzed_inner(
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    relative_path: &str,
+    omitted_providers: Option<&BTreeSet<String>>,
+) -> HirArtifact {
     // HIR finalization can change type witnesses without rewriting presentation. Reconcile first,
     // then restore named size arguments against those final witnesses, so the validator and the
     // source re-emitter see the same types without losing the authored child forms.
@@ -104,7 +135,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
             .map(|(def_id, builtin)| (*def_id, gpu_builtin_to_wire(*builtin)))
             .collect(),
         capability_provenance: provenance_table_to_wire(&unit.provenance),
-        provider_units: provider_units_wire(&unit.provider_units),
+        provider_units: provider_units_wire_filtered(&unit.provider_units, omitted_providers),
         local_constant_facts: local_constant_facts_wire(&unit.local_constant_facts),
         shape_obligations: shape_obligations_wire(&unit.shape_obligations),
         contract_roles: contract_roles_wire(&unit.types),
@@ -703,14 +734,24 @@ fn radix_lanes_wire(lanes: &crate::semantic::RadixLaneMetadata) -> Vec<RadixLane
 fn provider_units_wire(
     view: &crate::driver::ProviderUnitView,
 ) -> BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire> {
+    provider_units_wire_filtered(view, None)
+}
+
+fn provider_units_wire_filtered(
+    view: &crate::driver::ProviderUnitView,
+    omitted_top_level: Option<&BTreeSet<String>>,
+) -> BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire> {
     view.units
         .iter()
-        .map(|(import_path, carried)| {
+        .filter_map(|(import_path, carried)| {
             let entry = match carried {
                 crate::driver::CarriedProviderUnit::Failed { message } => {
                     radix_hir_fhir::ProviderCarriageEntryWire::Failed { message: message.clone() }
                 }
                 crate::driver::CarriedProviderUnit::Unit(unit) => {
+                    if omitted_top_level.is_some_and(|omitted| omitted.contains(import_path)) {
+                        return None;
+                    }
                     let provider = unit
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -730,12 +771,15 @@ fn provider_units_wire(
                         shape_obligations: shape_obligations_wire(&provider.shape_obligations),
                         radix_lanes: radix_lanes_wire(&provider.radix_lanes),
                         kernel_eligibility: kernel_eligibility_wire(&provider.kernel_eligibility),
+                        // EDGE: Omission applies strictly to the importer's top-level carried
+                        // entries; retained providers keep their full nested graph even when a
+                        // nested raw spelling matches an omitted top-level key.
                         nested: provider_units_wire(&provider.nested),
                         local_constant_facts: local_constant_facts_wire(&provider.local_constant_facts),
                     }))
                 }
             };
-            (import_path.clone(), entry)
+            Some((import_path.clone(), entry))
         })
         .collect()
 }
