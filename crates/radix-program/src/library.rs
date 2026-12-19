@@ -380,6 +380,34 @@ impl LibraryResolver {
         self.norma_fallback_home.as_deref()
     }
 
+    /// Authoritative locked library packages configured on this resolver.
+    #[must_use]
+    pub(crate) fn locked_packages(&self) -> &BTreeMap<String, LockedLibraryPackage> {
+        &self.locked
+    }
+
+    /// Declared dependency pins from `faber.toml`.
+    #[must_use]
+    pub(crate) fn declared_dependencies(&self) -> &BTreeMap<String, String> {
+        &self.declared
+    }
+
+    /// Package-local `[dependencies]` aliases (`alias -> "@<owner>/<pkg>"`).
+    #[must_use]
+    pub(crate) fn dependency_aliases(&self) -> &BTreeMap<String, String> {
+        &self.aliases
+    }
+
+    /// Active in-tree library fallback home, honoring test overrides.
+    #[must_use]
+    pub(crate) fn effective_in_tree_home(&self) -> Option<PathBuf> {
+        #[cfg(test)]
+        if self.omit_in_tree_home {
+            return None;
+        }
+        in_tree_library_home()
+    }
+
     /// Record an embedded-library cache extraction failure to surface if home resolution fails.
     ///
     /// When set, `norma` resolution does not fall back to the build-time source tree so an
