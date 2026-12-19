@@ -1,0 +1,1973 @@
+{
+  "spec": "docs/design/bfab-v1-spec.md",
+  "format_version": 1,
+  "limits": {
+    "max_file_bytes": 268435456,
+    "max_sections": 64,
+    "max_strings": 4194304,
+    "max_string_bytes": 134217728,
+    "max_list_arity": 1048576,
+    "max_depth": 1024,
+    "max_nodes": 33554432
+  },
+  "vectors": [
+    {
+      "name": "valid-minimal-nil",
+      "file": "valid-minimal-nil.bfab",
+      "expect": "valid",
+      "byte_len": 149,
+      "sha256": "5bb35be9e4219d8f10b4fb7c71183fb307c34a5850d8799a641036de4cabf1e1",
+      "sections": [
+        {
+          "name": "hir",
+          "tier_schema_version": 168,
+          "encoding_flags": 0,
+          "string_table": [],
+          "item_index": [],
+          "root": {
+            "kind": "nil"
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid-all-atoms",
+      "file": "valid-all-atoms.bfab",
+      "expect": "valid",
+      "byte_len": 1737,
+      "sha256": "1d1603dfa6b43339532fb728702abd122ca27adb05886ad13cb0cf31b3e00267",
+      "sections": [
+        {
+          "name": "hir",
+          "tier_schema_version": 168,
+          "encoding_flags": 0,
+          "string_table": [
+            "all-atoms",
+            "s000",
+            "s001",
+            "s002",
+            "s003",
+            "s004",
+            "s005",
+            "s006",
+            "s007",
+            "s008",
+            "s009",
+            "s010",
+            "s011",
+            "s012",
+            "s013",
+            "s014",
+            "s015",
+            "s016",
+            "s017",
+            "s018",
+            "s019",
+            "s020",
+            "s021",
+            "s022",
+            "s023",
+            "s024",
+            "s025",
+            "s026",
+            "s027",
+            "s028",
+            "s029",
+            "s030",
+            "s031",
+            "s032",
+            "s033",
+            "s034",
+            "s035",
+            "s036",
+            "s037",
+            "s038",
+            "s039",
+            "s040",
+            "s041",
+            "s042",
+            "s043",
+            "s044",
+            "s045",
+            "s046",
+            "s047",
+            "s048",
+            "s049",
+            "s050",
+            "s051",
+            "s052",
+            "s053",
+            "s054",
+            "s055",
+            "s056",
+            "s057",
+            "s058",
+            "s059",
+            "s060",
+            "s061",
+            "s062",
+            "s063",
+            "s064",
+            "s065",
+            "s066",
+            "s067",
+            "s068",
+            "s069",
+            "s070",
+            "s071",
+            "s072",
+            "s073",
+            "s074",
+            "s075",
+            "s076",
+            "s077",
+            "s078",
+            "s079",
+            "s080",
+            "s081",
+            "s082",
+            "s083",
+            "s084",
+            "s085",
+            "s086",
+            "s087",
+            "s088",
+            "s089",
+            "s090",
+            "s091",
+            "s092",
+            "s093",
+            "s094",
+            "s095",
+            "s096",
+            "s097",
+            "s098",
+            "s099",
+            "s100",
+            "s101",
+            "s102",
+            "s103",
+            "s104",
+            "s105",
+            "s106",
+            "s107",
+            "s108",
+            "s109",
+            "s110",
+            "s111",
+            "s112",
+            "s113",
+            "s114",
+            "s115",
+            "s116",
+            "s117",
+            "s118",
+            "s119",
+            "s120",
+            "s121",
+            "s122",
+            "s123",
+            "s124",
+            "s125",
+            "s126",
+            "s127",
+            "s128",
+            "s129",
+            "",
+            "+++",
+            "+1",
+            "1",
+            "a\nb\u0000c",
+            "hello",
+            "lambda-λ",
+            "line1\nline2\r\t\"\\\u0000",
+            "utf8-λ🚀",
+            "with space"
+          ],
+          "item_index": [],
+          "root": {
+            "kind": "list",
+            "items": [
+              {
+                "kind": "sym",
+                "value": "all-atoms"
+              },
+              {
+                "kind": "list",
+                "items": []
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "uint",
+                    "value": "0"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "1"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "2"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "3"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "4"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "5"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "6"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "7"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "8"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "9"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "10"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "11"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "12"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "13"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "14"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "15"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "16"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "17"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "18"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "19"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "20"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "21"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "22"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "23"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "24"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "25"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "26"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "27"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "28"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "29"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "30"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "31"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "uint",
+                    "value": "1"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "1"
+                  },
+                  {
+                    "kind": "qsym",
+                    "value": "1"
+                  },
+                  {
+                    "kind": "qsym",
+                    "value": "+1"
+                  },
+                  {
+                    "kind": "str",
+                    "value": "1"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "uint",
+                    "value": "0"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "0"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "bool",
+                    "value": true
+                  },
+                  {
+                    "kind": "bool",
+                    "value": false
+                  },
+                  {
+                    "kind": "sbool",
+                    "value": true
+                  },
+                  {
+                    "kind": "sbool",
+                    "value": false
+                  },
+                  {
+                    "kind": "nil"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "qsym",
+                    "value": ""
+                  },
+                  {
+                    "kind": "qsym",
+                    "value": "+++"
+                  },
+                  {
+                    "kind": "qsym",
+                    "value": "with space"
+                  },
+                  {
+                    "kind": "qsym",
+                    "value": "a\nb\u0000c"
+                  },
+                  {
+                    "kind": "qsym",
+                    "value": "lambda-λ"
+                  },
+                  {
+                    "kind": "str",
+                    "value": ""
+                  },
+                  {
+                    "kind": "str",
+                    "value": "hello"
+                  },
+                  {
+                    "kind": "str",
+                    "value": "line1\nline2\r\t\"\\\u0000"
+                  },
+                  {
+                    "kind": "str",
+                    "value": "utf8-λ🚀"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "uint",
+                    "value": "0"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "15"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "16"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "128"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "16383"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "16384"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "4294967295"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "18446744073709551615"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "int",
+                    "value": "0"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "1"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "-1"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "63"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "64"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "-64"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "-65"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "18446744073709551616"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "-9223372036854775808"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "170141183460469231731687303715884105727"
+                  },
+                  {
+                    "kind": "int",
+                    "value": "-170141183460469231731687303715884105728"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "float",
+                    "bits_hex": "0x0000000000000000"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0x8000000000000000"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0x3ff8000000000000"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0x0000000000000001"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0x7ff0000000000000"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0xfff0000000000000"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0x7ff8000000000000"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0xfff80123456789ab"
+                  },
+                  {
+                    "kind": "float",
+                    "bits_hex": "0x7ff0000000000042"
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "sym",
+                    "value": "s000"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s001"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s002"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s003"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s004"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s005"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s006"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s007"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s008"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s009"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s010"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s011"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s012"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s013"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s014"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s015"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s016"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s017"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s018"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s019"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s020"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s021"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s022"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s023"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s024"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s025"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s026"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s027"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s028"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s029"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s030"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s031"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s032"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s033"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s034"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s035"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s036"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s037"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s038"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s039"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s040"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s041"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s042"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s043"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s044"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s045"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s046"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s047"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s048"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s049"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s050"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s051"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s052"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s053"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s054"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s055"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s056"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s057"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s058"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s059"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s060"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s061"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s062"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s063"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s064"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s065"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s066"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s067"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s068"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s069"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s070"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s071"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s072"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s073"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s074"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s075"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s076"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s077"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s078"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s079"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s080"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s081"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s082"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s083"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s084"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s085"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s086"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s087"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s088"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s089"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s090"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s091"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s092"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s093"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s094"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s095"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s096"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s097"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s098"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s099"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s100"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s101"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s102"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s103"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s104"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s105"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s106"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s107"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s108"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s109"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s110"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s111"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s112"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s113"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s114"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s115"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s116"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s117"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s118"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s119"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s120"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s121"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s122"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s123"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s124"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s125"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s126"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s127"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s128"
+                  },
+                  {
+                    "kind": "sym",
+                    "value": "s129"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid-multisection-index",
+      "file": "valid-multisection-index.bfab",
+      "expect": "valid",
+      "byte_len": 464,
+      "sha256": "474bcd8eb4e0c59b417e2c9ae46ec79a77f0b8874db5a6f648b6a7564c05c6d9",
+      "sections": [
+        {
+          "name": "air",
+          "tier_schema_version": 1,
+          "encoding_flags": 0,
+          "string_table": [
+            "air",
+            "span"
+          ],
+          "item_index": [],
+          "root": {
+            "kind": "list",
+            "items": [
+              {
+                "kind": "sym",
+                "value": "air"
+              },
+              {
+                "kind": "sym",
+                "value": "span"
+              },
+              {
+                "kind": "uint",
+                "value": "10"
+              }
+            ]
+          }
+        },
+        {
+          "name": "hir",
+          "tier_schema_version": 168,
+          "encoding_flags": 1,
+          "string_table": [
+            "span",
+            "fn",
+            "hir",
+            "main"
+          ],
+          "item_index": [
+            1,
+            2,
+            3,
+            4,
+            6,
+            11,
+            12,
+            13,
+            14,
+            16
+          ],
+          "root": {
+            "kind": "list",
+            "items": [
+              {
+                "kind": "sym",
+                "value": "hir"
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "sym",
+                    "value": "fn"
+                  },
+                  {
+                    "kind": "str",
+                    "value": "main"
+                  },
+                  {
+                    "kind": "list",
+                    "items": [
+                      {
+                        "kind": "sym",
+                        "value": "span"
+                      },
+                      {
+                        "kind": "uint",
+                        "value": "1"
+                      },
+                      {
+                        "kind": "uint",
+                        "value": "42"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": "list",
+                "items": [
+                  {
+                    "kind": "sym",
+                    "value": "span"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "2"
+                  },
+                  {
+                    "kind": "uint",
+                    "value": "300"
+                  }
+                ]
+              },
+              {
+                "kind": "nil"
+              }
+            ]
+          }
+        },
+        {
+          "name": "lir",
+          "tier_schema_version": 1,
+          "encoding_flags": 0,
+          "string_table": [
+            "lir",
+            "ret",
+            "span"
+          ],
+          "item_index": [],
+          "root": {
+            "kind": "list",
+            "items": [
+              {
+                "kind": "sym",
+                "value": "lir"
+              },
+              {
+                "kind": "uint",
+                "value": "7"
+              },
+              {
+                "kind": "sym",
+                "value": "span"
+              },
+              {
+                "kind": "sym",
+                "value": "ret"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid-intern-order",
+      "file": "valid-intern-order.bfab",
+      "expect": "valid",
+      "byte_len": 227,
+      "sha256": "b969dd5dd8f6029cc912d565d2ecdddf2afa941896b35be0b2eab7918d513a76",
+      "sections": [
+        {
+          "name": "hir",
+          "tier_schema_version": 168,
+          "encoding_flags": 0,
+          "string_table": [
+            "hot",
+            "alpha",
+            "beta",
+            "zeta",
+            "a-qsym",
+            "m-str",
+            "z-str"
+          ],
+          "item_index": [],
+          "root": {
+            "kind": "list",
+            "items": [
+              {
+                "kind": "sym",
+                "value": "zeta"
+              },
+              {
+                "kind": "sym",
+                "value": "beta"
+              },
+              {
+                "kind": "sym",
+                "value": "alpha"
+              },
+              {
+                "kind": "sym",
+                "value": "beta"
+              },
+              {
+                "kind": "sym",
+                "value": "alpha"
+              },
+              {
+                "kind": "sym",
+                "value": "hot"
+              },
+              {
+                "kind": "sym",
+                "value": "hot"
+              },
+              {
+                "kind": "sym",
+                "value": "hot"
+              },
+              {
+                "kind": "qsym",
+                "value": "alpha"
+              },
+              {
+                "kind": "str",
+                "value": "hot"
+              },
+              {
+                "kind": "str",
+                "value": "z-str"
+              },
+              {
+                "kind": "qsym",
+                "value": "a-qsym"
+              },
+              {
+                "kind": "str",
+                "value": "m-str"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid-depth-1024-atom",
+      "file": "valid-depth-1024-atom.bfab",
+      "expect": "valid",
+      "byte_len": 1173,
+      "sha256": "49a0f54b3ae220d7f70157e4273a4f3e961ffdf7b866d4c3be7019a178e4cf6e",
+      "sections": [
+        {
+          "name": "hir",
+          "tier_schema_version": 168,
+          "encoding_flags": 0,
+          "string_table": [],
+          "item_index": [],
+          "root_shape": {
+            "kind": "nested_unary",
+            "depth": 1024,
+            "leaf": {
+              "kind": "nil"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid-atom-with-empty-item-index",
+      "file": "valid-atom-with-empty-item-index.bfab",
+      "expect": "valid",
+      "byte_len": 149,
+      "sha256": "43af9552caab2e9244e1bf6b641fb5b7cd9d91d04fbe25d9937f2636f7f6e727",
+      "sections": [
+        {
+          "name": "hir",
+          "tier_schema_version": 168,
+          "encoding_flags": 1,
+          "string_table": [],
+          "item_index": [],
+          "root": {
+            "kind": "nil"
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid-raw-control-and-utf8",
+      "file": "valid-raw-control-and-utf8.bfab",
+      "expect": "valid",
+      "byte_len": 213,
+      "sha256": "a9e7227ce54bb14fcdb0e8be64263c0ecfa1502a6877557b3b607b4dc73239e0",
+      "sections": [
+        {
+          "name": "hir",
+          "tier_schema_version": 168,
+          "encoding_flags": 0,
+          "string_table": [
+            "",
+            "\u0000\n\r\t",
+            "߿ࠀ퟿￿𐀀􏿿",
+            "𐀀􏿿"
+          ],
+          "item_index": [],
+          "root": {
+            "kind": "list",
+            "items": [
+              {
+                "kind": "str",
+                "value": ""
+              },
+              {
+                "kind": "str",
+                "value": "\u0000\n\r\t"
+              },
+              {
+                "kind": "str",
+                "value": "߿ࠀ퟿￿𐀀􏿿"
+              },
+              {
+                "kind": "qsym",
+                "value": "\u0000\n\r\t"
+              },
+              {
+                "kind": "qsym",
+                "value": "𐀀􏿿"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "invalid-bad-magic",
+      "file": "invalid-bad-magic.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "bad_magic",
+      "byte_len": 149,
+      "sha256": "f63d6a5916f9b5908a3e54aafb7521f3d83fb6a1f9eef175915547487086a6db",
+      "description": "header magic is not BFAB"
+    },
+    {
+      "name": "invalid-unsupported-format-version",
+      "file": "invalid-unsupported-format-version.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "unsupported_format_version",
+      "byte_len": 149,
+      "sha256": "c360b70ee210faa293cc05232a175dc7813acd37c69a581c1dc239a56fa5b96c",
+      "description": "format_version is 2 instead of 1"
+    },
+    {
+      "name": "invalid-unsupported-header-flags",
+      "file": "invalid-unsupported-header-flags.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "unsupported_flags",
+      "byte_len": 149,
+      "sha256": "b9cc4c083f0c6527f8e4146b8502007de948039f8221a1a79805c6d26899e872",
+      "description": "reserved header flags bit set"
+    },
+    {
+      "name": "invalid-unsupported-section-flags",
+      "file": "invalid-unsupported-section-flags.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "unsupported_flags",
+      "byte_len": 149,
+      "sha256": "ddbb934ea65a71f34d09eb4b8450f7020db6523f025d1d85f169aaee32a71afc",
+      "description": "reserved TOC encoding_flags bit set"
+    },
+    {
+      "name": "invalid-header-nonzero-reserved",
+      "file": "invalid-header-nonzero-reserved.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_header",
+      "byte_len": 149,
+      "sha256": "e65c673a42f20fdd3dc756bbf3435d565d540cb5600faa79eca06a46687222eb",
+      "description": "non-zero header reserved field"
+    },
+    {
+      "name": "invalid-header-zero-sections",
+      "file": "invalid-header-zero-sections.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_header",
+      "byte_len": 56,
+      "sha256": "0feed1f50f1834dc7bbd318bf73459366314f21bf52c00515b930e2c61eff1f2",
+      "description": "section_count is 0"
+    },
+    {
+      "name": "invalid-section-name-bad-chars",
+      "file": "invalid-section-name-bad-chars.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_header",
+      "byte_len": 149,
+      "sha256": "48604aa7bb196ddd64e7e6ca9339f0b212ec8a5acebbe135e7049f4adeacb7a0",
+      "description": "uppercase ASCII characters in section name"
+    },
+    {
+      "name": "invalid-section-name-nonzero-pad",
+      "file": "invalid-section-name-nonzero-pad.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_header",
+      "byte_len": 149,
+      "sha256": "54995654a6bea17f3692a41c09f3d52a1efe6c400f35c03dede87a694364d0ce",
+      "description": "non-zero trailing padding byte in section name"
+    },
+    {
+      "name": "invalid-unexpected-item-index-count",
+      "file": "invalid-unexpected-item-index-count.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_header",
+      "byte_len": 153,
+      "sha256": "f9eb37d24bde1313f30108ce01bce4a10be68a5bd344bad80ed9977ed911b2b7",
+      "description": "item_index_count is 1 while SECTION_FLAG_ITEM_INDEX is clear"
+    },
+    {
+      "name": "invalid-truncated-header",
+      "file": "invalid-truncated-header.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "truncated_input",
+      "byte_len": 55,
+      "sha256": "172cfe36d78529dc20216debe312340c4a8f0021cb85df74c05fadd5d7e9a950",
+      "description": "input truncated to 55 bytes (shorter than 56-byte header)"
+    },
+    {
+      "name": "invalid-truncated-file-length",
+      "file": "invalid-truncated-file-length.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "truncated_input",
+      "byte_len": 148,
+      "sha256": "5a231a9421e9cdae855ea2ed969f9862d723b77c79ecb81939e667d335358888",
+      "description": "input shorter than header file_length"
+    },
+    {
+      "name": "invalid-truncated-section-header",
+      "file": "invalid-truncated-section-header.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "truncated_input",
+      "byte_len": 147,
+      "sha256": "1c969a2969ee0c0f8bbd29619c2fdcdfd37f62ee0f29e681ec39bf3648ae19d5",
+      "description": "section payload length is 19 (< 20-byte minimum)"
+    },
+    {
+      "name": "invalid-truncated-empty-token-stream",
+      "file": "invalid-truncated-empty-token-stream.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "truncated_input",
+      "byte_len": 148,
+      "sha256": "d44f3542a1bfaedcc4fe595b36a54916869eab47c0bce1e8026dd360ccfab74f",
+      "description": "section token_stream_len is 0"
+    },
+    {
+      "name": "invalid-truncated-unclosed-list",
+      "file": "invalid-truncated-unclosed-list.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "truncated_input",
+      "byte_len": 158,
+      "sha256": "fb67586ddab5598f39b94af784298ed38afbc8bbf22c6278b45a4d60252b41e7",
+      "description": "ListSmall(2) passing child-bounds check (9 remaining bytes >= 2) with only one Float64 child before EOF"
+    },
+    {
+      "name": "invalid-truncated-varint",
+      "file": "invalid-truncated-varint.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "truncated_input",
+      "byte_len": 150,
+      "sha256": "721f34544fdaf60cae9d6d8c86d9c5058ff372f36b83ea47d4cebb4644453d79",
+      "description": "ULEB128 continuation bit set at EOF"
+    },
+    {
+      "name": "invalid-truncated-float64",
+      "file": "invalid-truncated-float64.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "truncated_input",
+      "byte_len": 154,
+      "sha256": "6604283df875b0e4ba64e96065efdd8b7decc6fc7ccf62bf12e9561d5644dd59",
+      "description": "Float64 opcode with only 5 operand bytes"
+    },
+    {
+      "name": "invalid-trailing-file-bytes",
+      "file": "invalid-trailing-file-bytes.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "trailing_bytes",
+      "byte_len": 150,
+      "sha256": "307a9dd4105e8a143380906a6cb9a0b638435c572baff5b99f4af61dee769b7e",
+      "description": "one extra byte past header file_length"
+    },
+    {
+      "name": "invalid-trailing-section-gap",
+      "file": "invalid-trailing-section-gap.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "trailing_bytes",
+      "byte_len": 150,
+      "sha256": "40204a14fe72b7858e01a2a67499531567c37f636f70b561a212b02fc813e6fc",
+      "description": "1-byte gap between TOC end and section 0"
+    },
+    {
+      "name": "invalid-trailing-section-payload",
+      "file": "invalid-trailing-section-payload.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "trailing_bytes",
+      "byte_len": 150,
+      "sha256": "8d59d4e6b014b0bf7a39a20998434195f255506eafba83736b14df1b5422580e",
+      "description": "one extra byte after expected section payload length"
+    },
+    {
+      "name": "invalid-trailing-token-bytes",
+      "file": "invalid-trailing-token-bytes.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "trailing_bytes",
+      "byte_len": 150,
+      "sha256": "047f68830a0078d9df856f462006d64e6e22b84cf1e3102128747ecc313a7e53",
+      "description": "second root atom after complete root S-expression"
+    },
+    {
+      "name": "invalid-checksum-header-toc",
+      "file": "invalid-checksum-header-toc.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "checksum_mismatch",
+      "byte_len": 149,
+      "sha256": "34890073b505c74d1e1f328c30031695c01a2e242125e866a624162e6354a411",
+      "description": "1-bit flip in header_toc_sha256"
+    },
+    {
+      "name": "invalid-checksum-section-payload",
+      "file": "invalid-checksum-section-payload.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "checksum_mismatch",
+      "byte_len": 149,
+      "sha256": "d815fd2a3520d3c1431e49ed1f2821854124cb8c0e03ef53fb27f80b66e0f262",
+      "description": "1-bit flip in section payload"
+    },
+    {
+      "name": "invalid-duplicate-section",
+      "file": "invalid-duplicate-section.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "duplicate_section",
+      "byte_len": 242,
+      "sha256": "46cadefbac7db72baff55778759e64e7de6fb38d4aadd257372258dff4b5e43d",
+      "description": "two TOC entries named hir"
+    },
+    {
+      "name": "invalid-unsorted-toc",
+      "file": "invalid-unsorted-toc.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "unsorted_toc",
+      "byte_len": 242,
+      "sha256": "161237e8f93718b454dc10901ece6073fdac1ec9be96d492c11553289217922e",
+      "description": "TOC entries ordered lir before hir"
+    },
+    {
+      "name": "invalid-overlapping-sections",
+      "file": "invalid-overlapping-sections.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "overlapping_sections",
+      "byte_len": 231,
+      "sha256": "3d4327c4109b23e5facfe23d11fbfb3317d7f775d0705e37a467d730582a671a",
+      "description": "sections air and hir share overlapping byte ranges"
+    },
+    {
+      "name": "invalid-offset-before-toc-end",
+      "file": "invalid-offset-before-toc-end.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "out_of_bounds_offset",
+      "byte_len": 149,
+      "sha256": "4e064b525ae7445e3f39c809437cfc65d66d18b667a88856ae986138089b9d80",
+      "description": "section byte_offset < toc_end"
+    },
+    {
+      "name": "invalid-offset-u64-overflow",
+      "file": "invalid-offset-u64-overflow.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "out_of_bounds_offset",
+      "byte_len": 149,
+      "sha256": "56cf43d0384c6ae6fac6ec66f518ee76d7dbe8d316ed1684b5c51a39248ce7c7",
+      "description": "section byte_offset + byte_len overflows u64"
+    },
+    {
+      "name": "invalid-offset-past-file-length",
+      "file": "invalid-offset-past-file-length.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "out_of_bounds_offset",
+      "byte_len": 149,
+      "sha256": "9d0ba68f18c6821663933943511793c02241ae7774e8d6fa3e0ec77428915c79",
+      "description": "section byte_offset + byte_len exceeds file_length"
+    },
+    {
+      "name": "invalid-limit-file-bytes",
+      "file": "invalid-limit-file-bytes.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "limit_exceeded",
+      "byte_len": 149,
+      "sha256": "8a672ba10775fabe8623ae7b11644d3aff2fdcd2725bf8d117ed2baf11937e09",
+      "description": "header file_length exceeds default max_file_bytes (256 MiB)"
+    },
+    {
+      "name": "invalid-limit-sections",
+      "file": "invalid-limit-sections.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "limit_exceeded",
+      "byte_len": 56,
+      "sha256": "0863aacf0e669d5f0eaa5c3d78d0ada50ba124f509a8a8bca94ee3b7a370e47d",
+      "description": "section_count is 65 (exceeds default max_sections 64)"
+    },
+    {
+      "name": "invalid-limit-strings",
+      "file": "invalid-limit-strings.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "limit_exceeded",
+      "byte_len": 148,
+      "sha256": "5dd0fb13d37a13210de126c5f9f67dea64d09ea133dc41be6489315cb6092368",
+      "description": "section string_count exceeds default max_strings"
+    },
+    {
+      "name": "invalid-limit-string-bytes",
+      "file": "invalid-limit-string-bytes.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "limit_exceeded",
+      "byte_len": 148,
+      "sha256": "616c5a221ce2890a4718f6ce8ef30c772708cc49442a5fa51ea4eeb527b34c2b",
+      "description": "section string_bytes_len exceeds default max_string_bytes"
+    },
+    {
+      "name": "invalid-limit-list-arity",
+      "file": "invalid-limit-list-arity.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "limit_exceeded",
+      "byte_len": 152,
+      "sha256": "85afcab9af4d54c2edd453cbb498ecd92b597534b4e3ca5df4b1edfc85593794",
+      "description": "ListVarint arity exceeds default max_list_arity"
+    },
+    {
+      "name": "invalid-string-table-nonzero-start",
+      "file": "invalid-string-table-nonzero-start.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_string_table",
+      "byte_len": 149,
+      "sha256": "b4c4c5b85c47fab19a1718a733a9c13e5c3cc1d197465f4755dd612ab434de27",
+      "description": "str_offsets[0] != 0"
+    },
+    {
+      "name": "invalid-string-table-nonmonotonic",
+      "file": "invalid-string-table-nonmonotonic.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_string_table",
+      "byte_len": 159,
+      "sha256": "ff2edf9d8ee502bcf682d5847ac22ee993d449bd9b8e7016faf0b73ac7721839",
+      "description": "str_offsets[1] > str_offsets[2]"
+    },
+    {
+      "name": "invalid-string-table-bad-end",
+      "file": "invalid-string-table-bad-end.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_string_table",
+      "byte_len": 155,
+      "sha256": "abbab1af531a19c69543f3b4a281de3131a84407bec8a75caefcb19198978899",
+      "description": "str_offsets[S] != string_bytes_len"
+    },
+    {
+      "name": "invalid-utf8-overlong",
+      "file": "invalid-utf8-overlong.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_utf8",
+      "byte_len": 155,
+      "sha256": "7f5de6ffef1b9ffd5819ea1613ba9836c4826bd467e0d4b5170f81aebd62ea95",
+      "description": "overlong UTF-8 encoding C0 AF"
+    },
+    {
+      "name": "invalid-utf8-surrogate",
+      "file": "invalid-utf8-surrogate.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_utf8",
+      "byte_len": 156,
+      "sha256": "e12e00148511a8393808f082f16e59ff4dee9db388030d2918b767faeb77df49",
+      "description": "UTF-16 surrogate ED A0 80 in string table"
+    },
+    {
+      "name": "invalid-utf8-split-across-entries",
+      "file": "invalid-utf8-split-across-entries.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_utf8",
+      "byte_len": 159,
+      "sha256": "683fb8595bddf6d7c1ee33fa18ab84db86c31c969412a4a1ceeaa4cbebc6a703",
+      "description": "valid arena UTF-8 split mid-codepoint between entry 0 and entry 1"
+    },
+    {
+      "name": "invalid-string-index-oob",
+      "file": "invalid-string-index-oob.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "string_index_out_of_bounds",
+      "byte_len": 149,
+      "sha256": "70cde316dbbd6a6975af4d7b7a3a06b4c5ebda13bb1530be52c462d9f9e04672",
+      "description": "SymInline(0) with empty string table"
+    },
+    {
+      "name": "invalid-uleb128-overflow",
+      "file": "invalid-uleb128-overflow.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "integer_overflow",
+      "byte_len": 159,
+      "sha256": "6c940625385a6d8450359078a022359d91779cecf14d8b9b1ff32c2e6d4fed12",
+      "description": "10-byte ULEB128 with final byte 0x02 overflows u64"
+    },
+    {
+      "name": "invalid-str-id-u32-overflow",
+      "file": "invalid-str-id-u32-overflow.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "integer_overflow",
+      "byte_len": 154,
+      "sha256": "b185be087a5c58448449e58e6b4d4dc2d11fc08b981c0b247a24b748c5d0c928",
+      "description": "Str operand 2^32 overflows u32 string index"
+    },
+    {
+      "name": "invalid-sleb128-overflow",
+      "file": "invalid-sleb128-overflow.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "integer_overflow",
+      "byte_len": 168,
+      "sha256": "46a6bde4082de78048b51a323b282edcffe3af6bc85033b934a37e6f51f197f0",
+      "description": "19-byte SLEB128 with final byte 0x02 overflows i128"
+    },
+    {
+      "name": "invalid-sleb128-negative-overflow",
+      "file": "invalid-sleb128-negative-overflow.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "integer_overflow",
+      "byte_len": 168,
+      "sha256": "31a1fec3f2b3455d524857fb2f87da57c09d5f7a3657db54e8bd119fb1a0ba3a",
+      "description": "19-byte SLEB128 with final byte 0x7D underflows i128::MIN"
+    },
+    {
+      "name": "invalid-non-canonical-uleb128",
+      "file": "invalid-non-canonical-uleb128.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "non_canonical_varint",
+      "byte_len": 151,
+      "sha256": "5b578886a74614399afebf7adbbca20608f84a1f0de97d634b5165c9d19b65da",
+      "description": "overlong ULEB128 encoding 1 as 81 00"
+    },
+    {
+      "name": "invalid-non-canonical-sleb128-pos",
+      "file": "invalid-non-canonical-sleb128-pos.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "non_canonical_varint",
+      "byte_len": 151,
+      "sha256": "e3774e3d30ae1cfc5182e6765af0ed1266b1436cc7afac60c17089d8ccd8f545",
+      "description": "overlong positive SLEB128 encoding 0 as 80 00"
+    },
+    {
+      "name": "invalid-non-canonical-sleb128-neg",
+      "file": "invalid-non-canonical-sleb128-neg.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "non_canonical_varint",
+      "byte_len": 151,
+      "sha256": "88d0fce61263b9b72a25de781850c947468222fd27e31a637811f591d575e2cd",
+      "description": "overlong negative SLEB128 encoding -1 as FF 7F"
+    },
+    {
+      "name": "invalid-reserved-opcode",
+      "file": "invalid-reserved-opcode.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_opcode",
+      "byte_len": 149,
+      "sha256": "01db57ea249e3a9460d0275c39e7a2d755cb30c7eadc18d7ddb04e3bea71ea86",
+      "description": "reserved opcode 0xFC"
+    },
+    {
+      "name": "invalid-child-bounds-bomb",
+      "file": "invalid-child-bounds-bomb.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "child_bounds_exceeded",
+      "byte_len": 151,
+      "sha256": "303f20dacdb07f50f8b79eefc8bb0cf18b0d1b90a25e864cc3909e98a45d90f7",
+      "description": "ListVarint(1000) with zero remaining bytes"
+    },
+    {
+      "name": "invalid-child-bounds-nested",
+      "file": "invalid-child-bounds-nested.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "child_bounds_exceeded",
+      "byte_len": 152,
+      "sha256": "22677f47b6c92c9609ecdcff8b257854c37881948781a773a68f89c3c9a00479",
+      "description": "cumulative pending_children (3) exceeds remaining bytes (2)"
+    },
+    {
+      "name": "invalid-depth-1025",
+      "file": "invalid-depth-1025.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "excessive_depth",
+      "byte_len": 1174,
+      "sha256": "ed8246cdbfcf804f5d74daa2e26236c578d900caea74a20ba93c1e050cb96fc1",
+      "description": "1025 nested unary lists wrapping #nil"
+    },
+    {
+      "name": "invalid-depth-1024-empty-list",
+      "file": "invalid-depth-1024-empty-list.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "excessive_depth",
+      "byte_len": 1173,
+      "sha256": "830fee59568d9f6686bd920b715f9a2db78e8bca665b0a5c898dea08374b9b2e",
+      "description": "1024 nested unary lists wrapping empty list ()"
+    },
+    {
+      "name": "invalid-item-index-oob",
+      "file": "invalid-item-index-oob.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_item_index",
+      "byte_len": 156,
+      "sha256": "5b965234adab45875e4f5fa110e416f9a8f1130de7cd2af00e7f8dc01e3d3bc0",
+      "description": "ITEM_INDEX offset >= token_stream_len"
+    },
+    {
+      "name": "invalid-item-index-unsorted",
+      "file": "invalid-item-index-unsorted.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_item_index",
+      "byte_len": 160,
+      "sha256": "d974846ad29f907baa92f20a55f7ac8e57432c803a88d06114786310a9dcd002",
+      "description": "ITEM_INDEX contains duplicate non-increasing offset"
+    },
+    {
+      "name": "invalid-item-index-mismatch",
+      "file": "invalid-item-index-mismatch.bfab",
+      "expect": "error",
+      "scope": "container",
+      "error_kind": "invalid_item_index",
+      "byte_len": 160,
+      "sha256": "091fd06c7412821ef1287553249e0edbc19922c54590ad2edf19bcd231814cd3",
+      "description": "ITEM_INDEX omits depth-2 child offset 2"
+    },
+    {
+      "name": "invalid-signed-binary-trailer",
+      "file": "invalid-signed-binary-trailer.bfab",
+      "expect": "error",
+      "scope": "signing",
+      "error_kind": "signed_binary_forbidden",
+      "byte_len": 264,
+      "sha256": "192c17e7c9c7e9198a68b98e78e2388775a220cc7cc2dc9c791ecef310bbfeda",
+      "description": "BFAB bytes with appended text v1 +++ signature trailer refused at signing layer",
+      "container_error_kind": "trailing_bytes"
+    }
+  ]
+}
