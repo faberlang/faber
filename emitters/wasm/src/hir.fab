@@ -99,6 +99,89 @@ fn decode_escape_byte(int b) → int {
     }
 }
 
+fn hex_digit_value(int b) → int {
+    if b ≽ 48 and b ≼ 57 then return b - 48
+
+    if b ≽ 65 and b ≼ 70 then return b - 55
+
+    if b ≽ 97 and b ≼ 102 then return b - 87
+
+    return -1
+}
+
+fn append_utf8_scalar(mut list<b8> out, int cp) → void {
+    if cp ≼ 0x7F {
+        let u8 b0 ← cp ↦ u8 ⊥ 0
+        out.append(b0 ↦ b8)
+        return
+    }
+
+    if cp ≼ 0x7FF {
+        let u8 b0 ← (0xC0 ∨ (cp ⇒ 6)) ↦ u8 ⊥ 0
+        let u8 b1 ← (0x80 ∨ (cp ∧ 0x3F)) ↦ u8 ⊥ 0
+        out.append(b0 ↦ b8)
+        out.append(b1 ↦ b8)
+        return
+    }
+
+    if cp ≼ 0xFFFF {
+        let u8 b0 ← (0xE0 ∨ (cp ⇒ 12)) ↦ u8 ⊥ 0
+        let u8 b1 ← (0x80 ∨ ((cp ⇒ 6) ∧ 0x3F)) ↦ u8 ⊥ 0
+        let u8 b2 ← (0x80 ∨ (cp ∧ 0x3F)) ↦ u8 ⊥ 0
+        out.append(b0 ↦ b8)
+        out.append(b1 ↦ b8)
+        out.append(b2 ↦ b8)
+        return
+    }
+
+    let u8 b0 ← (0xF0 ∨ (cp ⇒ 18)) ↦ u8 ⊥ 0
+    let u8 b1 ← (0x80 ∨ ((cp ⇒ 12) ∧ 0x3F)) ↦ u8 ⊥ 0
+    let u8 b2 ← (0x80 ∨ ((cp ⇒ 6) ∧ 0x3F)) ↦ u8 ⊥ 0
+    let u8 b3 ← (0x80 ∨ (cp ∧ 0x3F)) ↦ u8 ⊥ 0
+    out.append(b0 ↦ b8)
+    out.append(b1 ↦ b8)
+    out.append(b2 ↦ b8)
+    out.append(b3 ↦ b8)
+}
+
+fn try_decode_unicode_escape(ref list<b8> bs, int slash_i, mut list<b8> out) → int {
+    let int n ← bs.length()
+
+    if slash_i + 3 ≽ n then return -1
+
+    let int i1 ← slash_i + 1
+    let int i2 ← slash_i + 2
+    let int b1 ← (bs[i1] ↦ u8) ↦ int
+    let int b2 ← (bs[i2] ↦ u8) ↦ int
+
+    if b1 ≢ 117 or b2 ≢ 123 then return -1
+
+    mut int j ← slash_i + 3
+    mut int cp ← 0
+    mut int digits ← 0
+
+    for ∞ while j ≺ n {
+        let int ch ← (bs[j] ↦ u8) ↦ int
+
+        if ch ≡ 125 {
+            if digits ≡ 0 or cp ≻ 0x10FFFF or (cp ≽ 0xD800 and cp ≼ 0xDFFF) then return -1
+
+            append_utf8_scalar(mut out, cp)
+            return j + 1
+        }
+
+        let int dv ← hex_digit_value(ch)
+
+        if dv ≺ 0 or digits ≽ 6 then return -1
+
+        cp ← cp * 16 + dv
+        digits ← digits + 1
+        j ← j + 1
+    }
+
+    return -1
+}
+
 fn unescape_hir_bytes(ref list<b8> bs, string fallback) → string {
     let int n ← bs.length()
     mut list<b8> out ← []
@@ -116,6 +199,13 @@ fn unescape_hir_bytes(ref list<b8> bs, string fallback) → string {
                 let u8 ch ← dec ↦ u8 ⊥ 0
                 out.append(ch ↦ b8)
                 i ← i + 2
+                continue
+            }
+
+            let int after_u ← try_decode_unicode_escape(bs, i, mut out)
+
+            if after_u ≽ 0 {
+                i ← after_u
                 continue
             }
         }

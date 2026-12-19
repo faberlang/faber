@@ -337,6 +337,12 @@ class WasmEmitter {
 
         if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "string"
 
+        if head ≡ "cursor" and kn ≽ 2 {
+            let string ik ← self.type_kind(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 1)))
+
+            if ik ≡ "string" then return "cursor-string"
+        }
+
         if head ≡ "struct" then return "struct"
 
         if head ≡ "enum" then return "enum"
@@ -522,7 +528,7 @@ class WasmEmitter {
 
         if k ≡ "float" then return binary.VAL_F64
 
-        if k ≡ "bool" or k ≡ "string" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" {
+        if k ≡ "bool" or k ≡ "string" or k ≡ "cursor-string" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" {
             return binary.VAL_I32
         }
 
@@ -556,7 +562,7 @@ class WasmEmitter {
     fn host_kind_code(string k) → int {
         if k ≡ "float" then return 2
 
-        if k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" {
+        if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" {
             return 3
         }
 
@@ -1226,7 +1232,7 @@ class WasmEmitter {
                     self.policy_value ← self.call_policy(hir.kid_at(self.htree, nid, 3))
                     let string method ← hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2))
 
-                    if method ≡ "accipe" or method ≡ "get" or method ≡ "extende" or method ≡ "extend" then self.mod.register_word_imports()
+                    if method ≡ "accipe" or method ≡ "get" or method ≡ "extende" or method ≡ "extend" or method ≡ "prospectus_octetorum" or method ≡ "bytes" or method ≡ "octeti" then self.mod.register_word_imports()
 
                     let int recv ← hir.kid_at(self.htree, nid, 1)
                     self.scan_ns_method_target(recv, method)
@@ -2443,6 +2449,7 @@ class WasmEmitter {
         st.op(binary.BLOCK_VOID)
         st.ctrl_depth ← st.ctrl_depth + 1
         let int cont_d ← st.ctrl_depth
+        self.emit_for_filter(mut st, ks[10])
         st.break_depths.append(break_d)
         st.cont_depths.append(cont_d)
         self.emit_block(mut st, body_block)
@@ -2482,8 +2489,11 @@ class WasmEmitter {
             return
         }
 
-        if ikind ≢ "array" and ikind ≢ "set" {
-            self.set_err("wasm_unsupported_for_not_yet", "for-from", "for-from iteration is currently supported on lists, maps, and sets only")
+        let bool is_str ← ikind ≡ "string"
+        let bool is_str_cur ← ikind ≡ "cursor-string"
+
+        if ikind ≢ "array" and ikind ≢ "set" and ¬is_str and ¬is_str_cur {
+            self.set_err("wasm_unsupported_for_not_yet", "for-from", "for-from iteration is currently supported on lists, maps, sets, and strings only")
             return
         }
 
@@ -2506,6 +2516,9 @@ class WasmEmitter {
 
         if ikind ≡ "set" {
             st.call(self.mod.imp_array_from_set)
+        }
+        elif is_str {
+            st.call(self.mod.imp_text_chars)
         }
 
         st.local_set(arr_loc)
@@ -2550,6 +2563,7 @@ class WasmEmitter {
         st.op(binary.BLOCK_VOID)
         st.ctrl_depth ← st.ctrl_depth + 1
         let int cont_d ← st.ctrl_depth
+        self.emit_for_filter(mut st, ks[10])
         st.break_depths.append(break_d)
         st.cont_depths.append(cont_d)
         self.emit_block(mut st, body_block)
@@ -2657,6 +2671,7 @@ class WasmEmitter {
         st.op(binary.BLOCK_VOID)
         st.ctrl_depth ← st.ctrl_depth + 1
         let int cont_d ← st.ctrl_depth
+        self.emit_for_filter(mut st, ks[10])
         st.break_depths.append(break_d)
         st.cont_depths.append(cont_d)
         self.emit_block(mut st, ks[11])
@@ -2701,6 +2716,15 @@ class WasmEmitter {
 
         st.op(binary.OP_BR_IF)
         binary.write_u32(mut st.code, 1)
+    }
+
+    fn emit_for_filter(mut FnState st, int filter_node) → void {
+        if hir.is_nil(self.htree, filter_node) then return
+
+        self.emit_expr(mut st, filter_node)
+        st.op(binary.OP_I32_EQZ)
+        st.op(binary.OP_BR_IF)
+        binary.write_u32(mut st.code, 0)
     }
 
     fn emit_range_step_and_dir(mut FnState st, list<int> rks, bool descending, int step_loc, int asc_loc) → void {
@@ -5429,6 +5453,49 @@ class WasmEmitter {
             }
             case "divide" { st.call(self.mod.imp_text_split) }
             case "split" { st.call(self.mod.imp_text_split) }
+            case "reperi", "find" {
+                if aks.length() ≺ 3 {
+                    st.i64_const(0)
+                }
+
+                st.call(self.mod.imp_text_find)
+            }
+            case "accipe", "get" { st.call(self.mod.imp_text_get) }
+            case "apud", "at" {
+                st.call(self.mod.imp_text_at)
+                self.emit_post_failable_check(mut st, binary.VAL_I32)
+            }
+            case "munita", "escape" { st.call(self.mod.imp_text_escape) }
+            case "cursor", "iterator" { st.call(self.mod.imp_text_chars) }
+            case "prospectus_octetorum", "bytes", "octeti" { st.call(self.mod.imp_text_bytes) }
+            case "digit" {
+                st.i32_const(0)
+                st.call(self.mod.imp_text_char_class)
+            }
+            case "letter" {
+                st.i32_const(1)
+                st.call(self.mod.imp_text_char_class)
+            }
+            case "space" {
+                st.i32_const(2)
+                st.call(self.mod.imp_text_char_class)
+            }
+            case "upper" {
+                st.i32_const(3)
+                st.call(self.mod.imp_text_char_class)
+            }
+            case "lower" {
+                st.i32_const(4)
+                st.call(self.mod.imp_text_char_class)
+            }
+            case "control" {
+                st.i32_const(5)
+                st.call(self.mod.imp_text_char_class)
+            }
+            case "ascii" {
+                st.i32_const(6)
+                st.call(self.mod.imp_text_char_class)
+            }
             case "parse_integer", "ad_integerum" {
                 st.call(self.mod.imp_text_parse_integer)
                 self.emit_post_failable_check(mut st, binary.VAL_I64)
@@ -6294,7 +6361,7 @@ fn is_comparison_op(string op) → bool {
 }
 
 fn is_i32_handle_kind(string k) → bool {
-    return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf"
+    return k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf"
 }
 
 fn is_set_binary_method(string mname) → bool {

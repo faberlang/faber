@@ -5,6 +5,74 @@ const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 const BYTE_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const UTF8_ENCODER = new TextEncoder();
 const SURROGATE_RE = /[\uD800-\uDFFF]/;
+const REGEX_META_RE = /[\\.+*?()|[\]{}^$#&\-~]/g;
+const CHAR_DIGIT_RE = /^\p{Nd}$/u;
+const CHAR_LETTER_RE = /^\p{Alphabetic}$/u;
+const CHAR_SPACE_RE = /^\p{White_Space}$/u;
+const CHAR_UPPER_RE = /^\p{Uppercase}$/u;
+const CHAR_LOWER_RE = /^\p{Lowercase}$/u;
+const CHAR_CONTROL_RE = /^\p{Cc}$/u;
+
+function textFindScalar(str, needle, offset) {
+  if (offset < 0n) return -1n;
+  const off = Number(offset);
+  if (!Number.isSafeInteger(off)) return -1n;
+  if (!SURROGATE_RE.test(str) && !SURROGATE_RE.test(needle)) {
+    if (off > str.length) return -1n;
+    const idx = str.indexOf(needle, off);
+    return idx < 0 ? -1n : BigInt(idx);
+  }
+  let u16 = 0;
+  let seen = 0;
+  while (seen < off && u16 < str.length) {
+    const cp = str.codePointAt(u16);
+    u16 += cp > 0xffff ? 2 : 1;
+    seen += 1;
+  }
+  if (seen < off) return -1n;
+  const hit = str.indexOf(needle, u16);
+  if (hit < 0) return -1n;
+  let pos = off;
+  let i = u16;
+  while (i < hit) {
+    const cp = str.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    pos += 1;
+  }
+  return BigInt(pos);
+}
+
+function textCharAtScalar(str, index) {
+  if (index < 0n) return null;
+  const target = Number(index);
+  if (!Number.isSafeInteger(target)) return null;
+  if (!SURROGATE_RE.test(str)) {
+    return target < str.length ? str[target] : null;
+  }
+  let u16 = 0;
+  let seen = 0;
+  while (u16 < str.length) {
+    const cp = str.codePointAt(u16);
+    const step = cp > 0xffff ? 2 : 1;
+    if (seen === target) return str.slice(u16, u16 + step);
+    u16 += step;
+    seen += 1;
+  }
+  return null;
+}
+
+function textCharClass(str, kind) {
+  switch (kind) {
+    case 0: return CHAR_DIGIT_RE.test(str) ? 1 : 0;
+    case 1: return CHAR_LETTER_RE.test(str) ? 1 : 0;
+    case 2: return CHAR_SPACE_RE.test(str) ? 1 : 0;
+    case 3: return CHAR_UPPER_RE.test(str) ? 1 : 0;
+    case 4: return CHAR_LOWER_RE.test(str) ? 1 : 0;
+    case 5: return CHAR_CONTROL_RE.test(str) ? 1 : 0;
+    case 6: return str.length === 1 && str.charCodeAt(0) <= 0x7f ? 1 : 0;
+    default: return 0;
+  }
+}
 
 function createTextStore(getMemory, decodedMemCache = new Map()) {
   const strings = [""]; // handle 0 = ""
@@ -399,6 +467,32 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_text_split(h, sepH) {
       const parts = texts.read(h).split(texts.read(sepH)).map((p) => BigInt(texts.intern(p)));
       return handles.alloc({ kind: "array", elemKind: 3, items: parts });
+    },
+    __faber_rt_v1_text_find(h, needleH, offset) {
+      const pos = textFindScalar(texts.read(h), texts.read(needleH), offset);
+      return handles.alloc({ kind: "option", elemKind: 1, present: pos >= 0n, value: pos >= 0n ? pos : 0n });
+    },
+    __faber_rt_v1_text_get(h, idx) {
+      const ch = textCharAtScalar(texts.read(h), idx);
+      return handles.alloc({ kind: "option", elemKind: 3, present: ch !== null, value: ch !== null ? BigInt(texts.intern(ch)) : 0n });
+    },
+    __faber_rt_v1_text_at(h, idx) {
+      const ch = textCharAtScalar(texts.read(h), idx);
+      if (ch !== null) return texts.intern(ch);
+      if (raiseHostError("string index out of bounds")) return 0;
+      throw new Error(`string index out of bounds: ${idx}`);
+    },
+    __faber_rt_v1_text_escape(h) {
+      return texts.intern(texts.read(h).replace(REGEX_META_RE, "\\$&"));
+    },
+    __faber_rt_v1_text_chars(h) {
+      const str = texts.read(h);
+      const items = [];
+      for (const ch of str) items.push(BigInt(texts.intern(ch)));
+      return handles.alloc({ kind: "array", elemKind: 3, items });
+    },
+    __faber_rt_v1_text_char_class(h, kind) {
+      return textCharClass(texts.read(h), kind);
     },
     __faber_rt_v1_text_parse_integer(h) {
       const s = texts.read(h).trim();
