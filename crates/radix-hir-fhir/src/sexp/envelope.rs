@@ -248,6 +248,11 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
     Ok(artifact)
 }
 
+fn build_artifact_sexp(artifact: &HirArtifact) -> Result<Sexp, HirArtifactError> {
+    let interner = Interner::from_string_table(artifact.interner.clone());
+    encode_artifact(artifact, &interner)
+}
+
 /// Serialize one unit snapshot as a canonical pretty-printed S-expression document.
 ///
 /// Field order is fixed and every section is tagged; the interner section precedes the HIR so a
@@ -260,9 +265,23 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
 /// Returns [`HirArtifactError::MalformedSnapshot`] when a component codec rejects a value, for
 /// example an invalid definition identity.
 pub fn encode_sexp(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
-    let interner = Interner::from_string_table(artifact.interner.clone());
-    let document = encode_artifact(artifact, &interner)?;
-    Ok(document.to_string_pretty())
+    Ok(build_artifact_sexp(artifact)?.to_string_pretty())
+}
+
+/// Serialize one unit snapshot as a single-line compact S-expression document.
+///
+/// Uses the same encoded S-expression tree, interner, header, schema version, and wire-shape hash
+/// as [`encode_sexp`], printed via [`handroll::sexp::Sexp::to_string_compact`] without
+/// pretty-print indentation or line breaks. The output has no internal newlines and no trailing
+/// newline; callers writing a `.fab` section must terminate the payload with a newline.
+/// No validation, sorting, or canonicalization is performed: successful serialization does not
+/// prove the loader will accept the document.
+///
+/// # Errors
+/// Returns [`HirArtifactError::MalformedSnapshot`] when a component codec rejects a value, for
+/// example an invalid definition identity.
+pub fn encode_sexp_compact(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
+    Ok(build_artifact_sexp(artifact)?.to_string_compact())
 }
 
 /// Decode one S-expression document into a unit snapshot and check its integrity.
@@ -284,3 +303,7 @@ pub fn decode_sexp(text: &str) -> Result<HirArtifact, HirArtifactError> {
 #[cfg(test)]
 #[path = "envelope/arity_test.rs"]
 mod arity_tests;
+
+#[cfg(test)]
+#[path = "envelope/compact_test.rs"]
+mod compact_tests;

@@ -56,7 +56,7 @@ pub mod package;
 /// Canonical S-expression primitives for portable HIR values.
 pub mod sexp;
 /// Whole-artifact S-expression codec and integrity boundary.
-pub use sexp::{decode_sexp, encode_sexp};
+pub use sexp::{decode_sexp, encode_sexp, encode_sexp_compact};
 mod shape;
 
 #[cfg(test)]
