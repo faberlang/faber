@@ -246,6 +246,7 @@ fn reemit_faber_inner(
         .with_deprecations(&analysis.deprecations)
         .with_normalizers(session.config.normalize.clone())
         .with_format_style(session.config.format_style)
+        .with_format_width(session.config.format_width)
         .generate(
             &analysis.hir,
             &analysis.presentation,

@@ -3250,11 +3250,9 @@ fn demo(string name, string role, string extra) → list<string> {
         res.output.expect("formatted output").code
     };
 
-    // Preserve and Common must NOT rewrite string `+` chains into templates.
-    for style in [
-        radix::module::driver::FormatStyle::Preserve,
-        radix::module::driver::FormatStyle::Common,
-    ] {
+    // Preserve must NOT rewrite string `+` chains into templates.
+    {
+        let style = radix::module::driver::FormatStyle::Preserve;
         let once = format_once(source, style);
         assert!(
             once.contains("\"Hello, \" + name + \" (\" + role + \")\""),
@@ -3269,12 +3267,13 @@ fn demo(string name, string role, string extra) → list<string> {
         );
     }
 
-    // Canonical and Compact MUST rewrite eligible 3+ string `+` chains into templates,
+    // Canonical, Compact, and Common MUST rewrite eligible 3+ string `+` chains into templates,
     // keep short/no-literal/all-literal chains as `+`, guard `{` and digit suffixes after `§`,
     // and be strictly idempotent.
     for style in [
         radix::module::driver::FormatStyle::Canonical,
         radix::module::driver::FormatStyle::Compact,
+        radix::module::driver::FormatStyle::Common,
     ] {
         let once = format_once(source, style);
         assert!(

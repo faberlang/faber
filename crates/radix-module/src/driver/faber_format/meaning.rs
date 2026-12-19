@@ -466,7 +466,7 @@ fn is_int_literal_one(expr: &HirExpression) -> bool {
 
 /// Normalize eligible string `+` concatenation chains (3+ operands with at least one
 /// foldable string literal and at least one remaining argument) to `FormatCall` so
-/// `Canonical` and `Compact` template rewrites compare semantically equal to authored
+/// `Canonical`, `Compact`, and `Common` template rewrites compare semantically equal to authored
 /// `+` chains.
 struct StringConcatTemplateCanonicalizer<'a> {
     types: &'a TypeTable,

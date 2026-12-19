@@ -156,8 +156,8 @@ fn loop_exits(list<int> xs) → int {
     );
     assert!(output.contains("if stop then return\n"), "got:\n{output}");
     assert!(
-        output.contains("if skip then depth ↓\n"),
-        "standalone if collapses single stmt with `then` + `↓`:\n{output}"
+        output.contains("if skip {\n        depth ↓\n    }\n"),
+        "mutating single-statement if stays braced in --common:\n{output}"
     );
     assert!(
         output.contains("if depth ≺ 0 {}\n"),
@@ -377,4 +377,199 @@ functio incrementa(varia numerus n, bivalens siste) → vacuum {
 }
 "#;
     assert_eq!(format_common_idempotent(source, "la"), expected);
+}
+
+#[test]
+fn common_rewrites_string_concat_chains_to_template_sugar() {
+    let source = r#"fn quoted(string escaped) → string {
+    return «"» + escaped + «"»
+}
+
+fn csv_field(string field) → string {
+    return «"» + field.replace(«"», «""») + «"»
+}
+
+fn identity(string name, string extra) → string {
+    return "§:"(name.length()) + ":" + name + extra
+}
+"#;
+    let output = format_common_idempotent(source, "en");
+    assert!(
+        output.contains("return «\"§\"»(escaped)"),
+        "common must rewrite quote-wrap concat to template sugar:\n{output}"
+    );
+    assert!(
+        output.contains("return «\"§\"»(field.replace(«\"», «\"\"»))"),
+        "common must rewrite csv quote-wrap concat to template sugar:\n{output}"
+    );
+    assert!(
+        output.contains("return \"§:§§\"(\"§:\"(name.length()), name, extra)"),
+        "common must rewrite 3+ operand concat chains:\n{output}"
+    );
+    assert!(
+        !output.contains(" + "),
+        "eligible concat chains must not remain as `+` under --common:\n{output}"
+    );
+}
+
+#[test]
+fn common_restricts_inline_if_then_to_simple_exits() {
+    let source = r#"fn early(int limit, list<int> empty) → list<int> {
+    if limit ≼ 0 then return empty
+    return empty
+}
+
+fn mutate(mut int meta_start, int doc_len) → void {
+    if meta_start ≺ doc_len and meta_start ≢ 0 then meta_start ↑
+}
+
+fn assign_one(mut int depth, bool skip) → void {
+    if skip then depth ← depth - 1
+}
+
+fn compound_throw(int pads, int remainder) → void ⇥ string {
+    if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) then throw "bad padding"
+}
+
+fn simple_throw(int n) → void ⇥ string {
+    if n ≺ 0 then throw "neg"
+}
+
+fn loop_exits(list<int> xs) → int {
+    mut int total ← 0
+    for from xs let x {
+        if x ≺ 0 then break
+        if x ≡ 0 then continue
+        total ← total + x
+    }
+    return total
+}
+"#;
+    let output = format_common_idempotent(source, "en");
+    assert!(
+        output.contains("if limit ≼ 0 then return empty\n"),
+        "short simple early-exit guards stay inline:\n{output}"
+    );
+    assert!(
+        output.contains("if meta_start ≺ doc_len and meta_start ≢ 0 {\n        meta_start ↑\n    }\n"),
+        "compound mutating ifs must brace:\n{output}"
+    );
+    assert!(
+        output.contains("if skip {\n        depth ↓\n    }\n"),
+        "assignment/update bodies must brace:\n{output}"
+    );
+    assert!(
+        output.contains(
+            "if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) {\n        throw \"bad padding\"\n    }\n"
+        ),
+        "compound-condition throws must brace:\n{output}"
+    );
+    assert!(
+        output.contains("if n ≺ 0 then throw \"neg\"\n"),
+        "simple throw exits stay inline:\n{output}"
+    );
+    assert!(output.contains("if x ≺ 0 then break\n"), "got:\n{output}");
+    assert!(output.contains("if x ≡ 0 then continue\n"), "got:\n{output}");
+}
+
+#[test]
+fn common_braces_inline_if_when_wrap_width_is_exceeded() {
+    let source = r#"fn early(int very_long_limit_name, list<int> empty_result_value) → list<int> {
+    if very_long_limit_name ≼ 0 then return empty_result_value
+    return empty_result_value
+}
+"#;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load locale pack");
+    let unbounded = format_common_idempotent(source, "en");
+    assert!(
+        unbounded.contains("if very_long_limit_name ≼ 0 then return empty_result_value\n"),
+        "without wrap width, a fitting simple exit stays inline:\n{unbounded}"
+    );
+
+    let config = Config::default()
+        .with_resolved_locale_pack(pack.clone())
+        .with_format_style(FormatStyle::Common)
+        .with_format_width(Some(40));
+    let session = Session::new(config);
+    let once = reemit_faber(&session, &pack, "common-style-probe.fab", source);
+    assert!(
+        once.success(),
+        "width-limited common format failed: {:?}\n{source}",
+        once.diagnostics
+    );
+    let once = once.output.expect("formatted output").code;
+    let twice = reemit_faber(&session, &pack, "common-style-probe.fab", &once);
+    assert!(
+        twice.success(),
+        "width-limited common re-format failed: {:?}",
+        twice.diagnostics
+    );
+    let twice = twice.output.expect("formatted output").code;
+    assert_eq!(once, twice, "width-limited common format must be idempotent\n{once}\n{twice}");
+    assert!(
+        once.contains("if very_long_limit_name ≼ 0 {\n        return empty_result_value\n    }\n"),
+        "common must brace an inline if that exceeds the wrap width:\n{once}"
+    );
+    assert!(
+        !once.contains("then return empty_result_value"),
+        "overflowing inline if must not stay on one line:\n{once}"
+    );
+}
+
+#[test]
+fn common_clears_norma_w0033_concat_chains() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("repo root")
+        .to_path_buf();
+    let files = [
+        "lib/norma/src/csv.fab",
+        "lib/norma/src/sexp.fab",
+        "lib/norma/src/emitter.fab",
+        "lib/norma/src/http/sse.fab",
+        "lib/norma/src/ir/package.fab",
+    ];
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load locale pack");
+    for rel in files {
+        let source = std::fs::read_to_string(root.join(rel)).expect(rel);
+        let config = Config::default()
+            .with_resolved_locale_pack(pack.clone())
+            .with_format_style(FormatStyle::Common);
+        let session = Session::new(config);
+        let name = root.join(rel).to_string_lossy().into_owned();
+        let once = reemit_faber(&session, &pack, &name, &source);
+        assert!(
+            once.success(),
+            "{rel} common format failed: {:?}",
+            once.diagnostics
+                .iter()
+                .filter(|d| d.is_error())
+                .map(|d| (d.code, &d.message))
+                .collect::<Vec<_>>()
+        );
+        let once = once.output.expect("formatted output").code;
+        let twice = reemit_faber(&session, &pack, &name, &once);
+        assert!(twice.success(), "{rel} common re-format failed: {:?}", twice.diagnostics);
+        assert_eq!(
+            once,
+            twice.output.expect("formatted output").code,
+            "{rel} common format must be idempotent"
+        );
+        for leftover in [
+            "«\"» + escaped + «\"»",
+            "«\"» + field.replace(«\"», «\"\"») + «\"»",
+            "«\"» + s.replace(",
+            "\"id: a\" + nul + \"b\\ndata: hello\\n\\n\"",
+            "\"§:\"(part.length()) + \":\" + part",
+            "\"§:\"(name.length()) + \":\" + name + identity_key(identity)",
+            "\"(error (code \" + code + \") (detail \" + quoted(detail) + \"))\\n\"",
+        ] {
+            assert!(
+                !once.contains(leftover),
+                "{rel} still has W0033 concat `{leftover}` under --common:\n{once}"
+            );
+        }
+    }
 }
