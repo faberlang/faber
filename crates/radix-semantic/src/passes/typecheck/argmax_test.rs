@@ -1,8 +1,9 @@
 //! LSR-W0-SEMANTIC typecheck pins for the argmaxima/argminima method twins:
 //! the `numerus ∪ nihil` index shape on numeric list receivers, the `vel`
 //! composition that shape buys, and the numeric-element gate. The
-//! tie/NaN/empty execution laws are pinned by the owning runner tests
-//! (`radix-mir-interpreter/src/arg_extremum_test.rs`).
+//! tie/NaN/empty execution laws are pinned by the CLIF runtime and kernel tests
+//! (`runtime/clif/src/list_test.rs`, `radix-mir-clif/src/kernel/arg_extremum_test.rs`)
+//! and the `corpus/behavior/argmaxima/` cases.
 
 use crate::Type;
 use crate::test_support::{analyze_ok_la, entry_local_tys};

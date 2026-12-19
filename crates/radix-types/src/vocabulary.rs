@@ -299,8 +299,7 @@ pub enum FloatClassification {
 /// `radix-mir/src/validate/intrinsic.rs` checks arity and selected type/shape requirements;
 /// semantic analysis and the device ABI contracts supply further restrictions. Dynamic bounds,
 /// lengths, and arithmetic failures remain the consumer's responsibility. In particular, a
-/// discriminant does not prove that every backend, or even the interpreter, implements it:
-/// `radix-mir-interpreter/src/runtime.rs` explicitly refuses several device-oriented categories.
+/// discriminant does not prove that any backend implements it.
 ///
 /// New variants are appended so the postcard discriminants of existing variants, which are
 /// live wire data in FMIR artifacts, never move.
@@ -1260,9 +1259,9 @@ impl MirCollectionOp {
 
 /// Owned explanation of a target-classification rejection or an observed runner failure.
 ///
-/// Structural classifiers in `radix-mir-interpreter` and `radix-mir-clif` distinguish unsupported
-/// operations, missing facts, and policy refusals. The runner's execution classifier also
-/// uses this carrier for errors, limits, and caught unexpected panics. A gap therefore needs
+/// Structural classifiers in `radix-mir-clif` distinguish unsupported operations, missing facts,
+/// and policy refusals. Runner execution classifiers may also use this carrier for errors,
+/// limits, and caught unexpected panics. A gap therefore needs
 /// its producer's context: it is not necessarily proof that emission is impossible.
 ///
 /// Every variant has two public fields: `shape` owns the human-readable construct or outcome

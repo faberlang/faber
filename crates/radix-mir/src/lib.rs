@@ -10,9 +10,9 @@
 //! (cost, parity, readiness) that record what each target supports.
 //!
 //! It deliberately does not own HIR→MIR lowering (`radix-mir-lower`),
-//! execution (`radix-mir-interpreter`), portable images (`radix-mir-fmir`), or
-//! target text emission (`radix-mir-wgsl`, `radix-mir-clif`); those crates
-//! consume the model defined here. The `radix` façade package re-exports part of this surface for library
+//! portable images (`radix-mir-fmir`), native execution (`radix-mir-clif`), or
+//! the lowerings to LIR and KIR (`radix-lir-lower`, `radix-kir-lower`); those
+//! crates consume the model defined here. The `radix` façade package re-exports part of this surface for library
 //! consumers.
 //!
 //! Boundary and effects: the crate reads `radix-types` type tables and

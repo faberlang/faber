@@ -14,8 +14,8 @@
 //! errors, and neither outcome rolls back earlier statements or temps.
 //! This module does not execute async work or perform file/process I/O.
 //! `lower.rs` assembles and validates the function; `Cede` typing lives in
-//! `radix-mir/src/validate/intrinsic.rs`, and execution in a MIR consumer such
-//! as `radix-mir-interpreter`. This lowering shape is not a scheduling guarantee.
+//! `radix-mir/src/validate/intrinsic.rs`, and execution in the MIR consumers.
+//! This lowering shape is not a scheduling guarantee.
 
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering

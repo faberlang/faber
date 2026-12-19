@@ -2599,9 +2599,8 @@ pub struct MirCursorStream {
     pub callee: DefId,
     /// `true` when the only consumer is a stepped `itera ex` walk that
     /// re-reads `length` before each index read, preserving lazy execution.
-    /// The oracle (`radix-mir-interpreter`, `eval_cursor_stream`) materializes
-    /// only unstepped streams — a `stepped` stream stays lazy, and a backend
-    /// that cannot suspend the generator must decline by name (for example
+    /// Only unstepped streams may be materialized — a `stepped` stream stays
+    /// lazy, and a backend that cannot suspend the generator must decline by name (for example
     /// `stepped cursor stream`) rather than materialize: an eager lowering
     /// changes what the program prints (generator-side output interleaves
     /// with the loop body) and hangs on an unbounded generator under `break`.

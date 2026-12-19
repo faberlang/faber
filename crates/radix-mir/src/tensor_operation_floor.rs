@@ -8,7 +8,7 @@
 //! The families are a reporting taxonomy, not an exhaustive inventory of tensor intrinsics:
 //! operations such as expansion and transpose are not classified by `mir_ops()` here.
 //! Operation-specific well-formedness checks live in `crate::validate`, and execution dispatch
-//! lives in `radix-mir-interpreter`; neither is derived from these records.
+//! lives in the backends; neither is derived from these records.
 //!
 //! Accessors return immutable static slices with no I/O or diagnostics. The table is sparse:
 //! not every family has a row for every target, and a missing row supplies no support claim.

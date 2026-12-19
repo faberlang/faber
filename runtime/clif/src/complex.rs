@@ -1,7 +1,7 @@
 //! First-class complex number runtime helpers for CLIF-compiled binaries.
 //!
-//! Bit-exact mirror of `radix_types::complex_math` and `radix-mir-interpreter`'s
-//! `conversio/complex.rs` with zero external crate dependencies.
+//! Bit-exact mirror of `radix_types::complex_math` with zero external crate
+//! dependencies.
 //!
 //! Each live `complex<T>` value is an immutable arena-allocated [`ComplexCell`]
 //! holding `(re, im)` in `f64` carriers rounded to the component format, plus a

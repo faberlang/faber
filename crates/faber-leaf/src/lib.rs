@@ -1,9 +1,10 @@
-//! Native effect implementations shared by the MIR interpreter and generated Rust runtime.
+//! Native effect implementations shared by the runner value model, the CLIF runtime, and
+//! generated Rust runtimes.
 //!
 //! This crate accepts route strings and positional [`Arg`] values, and returns owned [`Reply`]
 //! values or structured [`LeafError`] failures. No HIR/MIR nodes, arenas, or analysis tables cross
-//! this boundary. The interpreter adapter in `radix-mir-interpreter/src/routes.rs`, generated Rust
-//! adapter in `runtime/rust/src/leaf.rs`, and native conversation adapter in
+//! this boundary. The runner-value adapter in `radix-mir-values/src/routes.rs`, the generated Rust
+//! adapter in the Rust emitter plugin's runtime, and the native conversation adapter in
 //! `runtime/clif/src/sermo.rs` own conversion to runtime values and conversation-frame delivery.
 //! Scheduling and cancellation policy belong to those hosts; the leaf modules own host resources.
 //! This is an execution boundary, not a compiler analysis or code-generation phase.
