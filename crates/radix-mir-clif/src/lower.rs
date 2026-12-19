@@ -86,6 +86,7 @@ mod pair_scalar;
 mod pair_scalar_test;
 mod place;
 mod runtime;
+mod scalar_wide;
 pub(crate) mod shaped_conversion;
 mod slots;
 mod state;
@@ -1602,6 +1603,14 @@ impl FunctionLower<'_, '_> {
                     continue;
                 }
                 let statement = &block.statements[index];
+                if !self.device.shape_error.is_pending()
+                    && self.scalar_wide_eligible(statement, &temp_uses)
+                    && let MirStatementKind::Assign { place, value } = &statement.kind
+                {
+                    self.assign(place, value, true)?;
+                    index += 1;
+                    continue;
+                }
                 // MIR inserts result temps even for fill statements. Use the same exhaustive
                 // result-use query as the interpreter before choosing mutation versus copy.
                 if radix_mir::result_use::tensor_fill_result_is_dropped(
@@ -1623,7 +1632,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Record before fitting storage; copy register aggregates, unbox proven union reads.
-    fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
+    fn assign(&mut self, place: &MirPlace, value: &MirValue, scalar_wide: bool) -> Lowered<()> {
         let target_ty = self.place_type(place)?;
         let target_rep = if place.projections.is_empty() {
             self.place_slot(place)?.1
@@ -1722,6 +1731,10 @@ impl FunctionLower<'_, '_> {
                     "constant fill into a complex cell"
                 ));
             }
+            (MirValueKind::Binary { op, lhs, rhs }, Rep::WideInt(width)) if scalar_wide => (
+                Some(self.scalar_wide_add_sub_into(place, *op, lhs, rhs, width)?),
+                target_rep,
+            ),
             _ => match self.checked_wrapping_product(place, value, target_rep)? {
                 Some((computed, rep)) => (Some(computed), rep),
                 None => self.value(value)?,
@@ -1925,7 +1938,11 @@ impl FunctionLower<'_, '_> {
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };
-            let computed = self.copy_wide_into_place(place, computed, slot_rep)?;
+            let computed = if scalar_wide {
+                computed
+            } else {
+                self.copy_wide_into_place(place, computed, slot_rep)?
+            };
             if let Some(local_id) = self.inf_release_on_overwrite(place, value) {
                 // The right-hand side is in `computed`: release the old handle only
                 // now, after every read of it, then store the new handle and retain
@@ -1987,7 +2004,7 @@ impl FunctionLower<'_, '_> {
             self.trap_pending_shape_error()?;
         }
         match &statement.kind {
-            MirStatementKind::Assign { place, value } => self.assign(place, value),
+            MirStatementKind::Assign { place, value } => self.assign(place, value, false),
             MirStatementKind::Call {
                 destination: Some(destination),
                 ..

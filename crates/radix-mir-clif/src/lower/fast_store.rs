@@ -100,7 +100,7 @@ impl TempUses {
         self.writes.get(&temp).copied().unwrap_or(0)
     }
 
-    fn value_is_read(&self, id: MirValueId) -> bool {
+    pub(crate) fn value_is_read(&self, id: MirValueId) -> bool {
         self.value_reads.contains(&id)
     }
 }
