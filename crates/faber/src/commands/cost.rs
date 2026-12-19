@@ -32,8 +32,9 @@ use faber_cli::package;
 use radix::module::codegen::Target;
 use radix::module::diagnostics::Diagnostic;
 use radix_mir::{
-    CostClass, CostFamily, CostFunctionRollup, CostSite, CostSiteKind, CostTag, cost_rollups,
-    cost_sites,
+    CostClass, CostFamily, CostFunctionRollup, CostSite, CostSiteKind, CostTag, IntegerOperation,
+    IntegerOperationSite, IntegerPrecision, IntegerWidth, MirBinOp, MirUnOp, cost_rollups,
+    cost_sites, integer_operation_sites,
 };
 use serde::Serialize;
 use serde::ser::Serializer;
@@ -70,6 +71,25 @@ pub(crate) struct CostReport {
     pub functions: Vec<CostFunctionJson>,
     /// Visible sites in report order; empty means no sites survived selection.
     pub sites: Vec<CostSiteJson>,
+    /// Integer operations are reported separately from conversion costs and thresholds.
+    /// Omitted when empty to retain the conversion-only JSON shape.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub arithmetic: Vec<IntegerOperationJson>,
+}
+
+/// Semantic widths and possible native CLIF routes for one integer operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct IntegerOperationJson {
+    pub function: u32,
+    pub name: Option<String>,
+    pub block: u32,
+    pub span: CostSpanJson,
+    pub operation: &'static str,
+    pub operands: [Option<String>; 2],
+    pub result: String,
+    pub precision: &'static str,
+    pub native_route: &'static str,
+    pub hot: bool,
 }
 
 /// Package-level roll-up.
@@ -288,26 +308,33 @@ fn cost_report_for_input_with_policy(
     let config = config.with_diagnostic_policy(effective_policy);
     // The callback's interner and MIR share an identity scope. Resolve names while both are
     // borrowed, so the returned report needs neither the lowering arenas nor a live proof token.
-    let (sites, names) = package::with_lowered_package_mir(&config, &input_path, |lowered| {
-        let sites = cost_sites(&lowered.validated);
-        let mut names = BTreeMap::new();
-        for function in &lowered.validated.program().functions {
-            if let Some(sym) = function.name {
-                names.insert(function.id.0, lowered.interner.resolve(sym).to_owned());
+    let (sites, arithmetic, names) =
+        package::with_lowered_package_mir(&config, &input_path, |lowered| {
+            let sites = cost_sites(&lowered.validated);
+            let arithmetic = integer_operation_sites(&lowered.validated);
+            let mut names = BTreeMap::new();
+            for function in &lowered.validated.program().functions {
+                if let Some(sym) = function.name {
+                    names.insert(function.id.0, lowered.interner.resolve(sym).to_owned());
+                }
             }
-        }
-        (sites, names)
-    })
-    .map_err(|diagnostics| (diagnostics, locale_pack))?;
+            (sites, arithmetic, names)
+        })
+        .map_err(|diagnostics| (diagnostics, locale_pack))?;
     let (entry_file, entry_source) = entry_source_context(&input_path);
-    Ok(build_report(
+    let mut report = build_report(
         &input_path,
         sites,
         &names,
         min_class,
         entry_file.as_deref(),
         entry_source.as_deref(),
-    ))
+    );
+    report.arithmetic = arithmetic
+        .iter()
+        .map(|site| integer_json(site, &names))
+        .collect();
+    Ok(report)
 }
 
 /// Build an owned report from sites and names belonging to the same lowered program.
@@ -356,6 +383,7 @@ pub(crate) fn build_report(
         package,
         functions,
         sites: site_views,
+        arithmetic: Vec::new(),
     }
 }
 
@@ -377,6 +405,33 @@ pub(crate) fn render_human(report: &CostReport) -> String {
             out.push_str("  ");
             out.push_str(&render_site_line(site));
             out.push('\n');
+        }
+    }
+    if !report.arithmetic.is_empty() {
+        out.push_str("\narithmetic (native CLIF candidates):\n");
+        for site in &report.arithmetic {
+            let operands = site
+                .operands
+                .iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let name = site
+                .name
+                .as_deref()
+                .map(strip_controls)
+                .unwrap_or_else(|| format!("fn={}", site.function));
+            let hot = if site.hot { " hot" } else { "" };
+            out.push_str(&format!(
+                "  {name}{hot} {} ({operands}) -> {} precision={} route={} span={}..{}\n",
+                site.operation,
+                site.result,
+                site.precision,
+                site.native_route,
+                site.span.start,
+                site.span.end
+            ));
         }
     }
     out.push('\n');
@@ -572,6 +627,86 @@ fn site_json(
         element_count: site.element_count,
         file,
         source_line,
+    }
+}
+
+fn integer_width_name(width: IntegerWidth) -> String {
+    match width {
+        IntegerWidth::Fixed(bits) => format!("{bits} bits"),
+        IntegerWidth::Unbounded => "inf".to_owned(),
+        IntegerWidth::Unknown => "unknown".to_owned(),
+    }
+}
+
+fn integer_operation_name(operation: IntegerOperation) -> &'static str {
+    match operation {
+        IntegerOperation::Unary(MirUnOp::Neg) => "neg",
+        IntegerOperation::Unary(MirUnOp::BitNot) => "bit-not",
+        IntegerOperation::Unary(_) => "unknown",
+        IntegerOperation::Binary(op) => match op {
+            MirBinOp::Add => "add",
+            MirBinOp::Sub => "sub",
+            MirBinOp::Mul => "mul",
+            MirBinOp::Div => "div",
+            MirBinOp::Mod => "mod",
+            MirBinOp::DivWord(_) => "div-word",
+            MirBinOp::ModWord(_) => "mod-word",
+            MirBinOp::BitAnd => "bit-and",
+            MirBinOp::BitOr => "bit-or",
+            MirBinOp::BitXor => "bit-xor",
+            MirBinOp::Shl => "shl",
+            MirBinOp::Shr => "shr",
+            _ => "unknown",
+        },
+    }
+}
+
+/// Describe possible CLIF routes, using semantic widths as evidence. The backend also
+/// considers carrier proofs, operation-specific lowering and store fusion. These labels
+/// cannot establish which instructions survive optimization.
+fn native_integer_route(site: &IntegerOperationSite) -> &'static str {
+    let widths = || site.operands.iter().flatten().copied().chain([site.result]);
+    if widths().any(|width| width == IntegerWidth::Unbounded) {
+        return "runtime-helper";
+    }
+    if widths().any(|width| width == IntegerWidth::Unknown) {
+        return "unknown";
+    }
+    if widths().any(|width| matches!(width, IntegerWidth::Fixed(bits) if bits > 64)) {
+        // Fixed wide integer values have a wide-limb representation in CLIF. Some
+        // lowering and fusion paths can bypass the general runtime helper.
+        return "fixed-multiword/runtime-helper (conditional)";
+    }
+    if widths().any(|width| matches!(width, IntegerWidth::Fixed(64))) {
+        // Exact intermediates can use a two-word carrier even when the final
+        // destination is a scalar. Carrier proofs and store fusion affect this.
+        return "scalar/fixed-multiword (conditional)";
+    }
+    "scalar (conditional)"
+}
+
+fn integer_json(
+    site: &IntegerOperationSite,
+    names: &BTreeMap<u32, String>,
+) -> IntegerOperationJson {
+    IntegerOperationJson {
+        function: site.function.0,
+        name: names.get(&site.function.0).cloned(),
+        block: site.block.0,
+        span: CostSpanJson {
+            start: site.span.start,
+            end: site.span.end,
+        },
+        operation: integer_operation_name(site.operation),
+        operands: site.operands.map(|width| width.map(integer_width_name)),
+        result: integer_width_name(site.result),
+        precision: match site.precision {
+            IntegerPrecision::Static => "static",
+            IntegerPrecision::Unbounded => "unbounded",
+            IntegerPrecision::Unknown => "unknown",
+        },
+        native_route: native_integer_route(site),
+        hot: site.hot,
     }
 }
 
