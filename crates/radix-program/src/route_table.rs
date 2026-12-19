@@ -263,28 +263,8 @@ pub(crate) fn unknown_call_diagnostics(
                     && !radix_module::semantic::passes::routes::ad_route_is_reserved(name)
                     && !faber_leaf::is_route(name)
                 {
-                    let diagnostic = Diagnostic::from_id_bridged_with_message(
-                        radix_module::diagnostics::DiagnosticId::UnknownCallRoute,
-                        format!("unknown call route `{name}`"),
-                    )
-                    .with_phase(DiagnosticPhase::Resolve)
-                    .with_arg("route", name);
-                    let file = self.path.display().to_string();
-                    let diagnostic = match read_source(self.path) {
-                        Some((raw, offset)) => match (
-                            offset.checked_add(expr.span.start),
-                            offset.checked_add(expr.span.end),
-                        ) {
-                            (Some(start), Some(end)) => diagnostic.with_source_context(
-                                &file,
-                                &raw,
-                                radix_module::lexer::Span::new(start, end),
-                            ),
-                            _ => diagnostic.with_file(file),
-                        },
-                        None => diagnostic.with_file(file),
-                    };
-                    self.errors.push(diagnostic);
+                    self.errors
+                        .push(unknown_route_diagnostic(self.path, name, expr.span));
                 }
             }
             walk_expr(self, expr);
@@ -324,6 +304,33 @@ pub(crate) fn unknown_call_diagnostics(
         }
     }
     errors
+}
+
+/// Build an `UnknownCallRoute` diagnostic with best-effort source context matching fresh analysis.
+pub(crate) fn unknown_route_diagnostic(
+    path: &Path,
+    name: &str,
+    span: radix_module::lexer::Span,
+) -> Diagnostic {
+    let diagnostic = Diagnostic::from_id_bridged_with_message(
+        radix_module::diagnostics::DiagnosticId::UnknownCallRoute,
+        format!("unknown call route `{name}`"),
+    )
+    .with_phase(DiagnosticPhase::Resolve)
+    .with_arg("route", name);
+    let file = path.display().to_string();
+    match read_source(path) {
+        Some((raw, offset)) => match (offset.checked_add(span.start), offset.checked_add(span.end))
+        {
+            (Some(start), Some(end)) => diagnostic.with_source_context(
+                &file,
+                &raw,
+                radix_module::lexer::Span::new(start, end),
+            ),
+            _ => diagnostic.with_file(file),
+        },
+        None => diagnostic.with_file(file),
+    }
 }
 
 fn same_route_signature(a: &RouteExport, b: &RouteExport) -> bool {

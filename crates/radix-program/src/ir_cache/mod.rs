@@ -21,6 +21,7 @@ mod import_contract;
 mod input_fingerprint;
 mod maintenance;
 mod manifest;
+mod package_checks;
 mod package_record;
 mod policy_fingerprint;
 mod projection;
@@ -97,6 +98,11 @@ pub use maintenance::{
 pub use manifest::{
     EntryMetadata, GenerationId, GenerationManifest, ModuleArtifactRecord, PackageLinkKind,
     PackageLinkRecord,
+};
+pub use package_checks::{
+    ModuleRouteFacts, ModuleUnsupportedFlags, PackageCheckFallbackReason, PackageCheckSummary,
+    RouteDefinitionFact, RouteHandlerVisibility, RouteModuleOrigin, RouteSpan, RouteUseSiteFact,
+    SummaryPackageCheckOutcome, SummaryPackageCheckResult, check_package_routes_from_summaries,
 };
 pub use package_record::{
     ADMISSION_RECORD_DISPLAY_NAME, ADMISSION_RECORD_SOURCE_PATH, BlobPublishStats,

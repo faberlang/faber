@@ -717,6 +717,23 @@ pub struct SummaryRouteExport {
     pub external: bool,
 }
 
+impl SummaryRouteExport {
+    /// Rebuild a portable [`RouteExport`] carrying the supplied body-relative `span`.
+    pub(crate) fn to_route_export_with_span(&self, span: Span) -> RouteExport {
+        RouteExport {
+            route: self.route.clone(),
+            handler: self.handler.clone(),
+            opener: self.opener.as_ref().map(rebuild_type),
+            reply: self.reply.as_ref().map(rebuild_type),
+            error: self.error.as_ref().map(rebuild_type),
+            kind: self.kind.into(),
+            failable: self.failable,
+            external: self.external,
+            span,
+        }
+    }
+}
+
 /// Folded compile-time constant value.
 ///
 /// Floats store IEEE-754 bit patterns so `-0.0`, precision, and `Eq` round-trip exactly through
