@@ -446,7 +446,7 @@ class WasmEmitter {
         }
 
         if sk ≡ "float" {
-            self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+            self.set_err("wasm_unsupported_option_not_yet", "float", "float option is not supported by the i64 option ABI")
             return
         }
 
@@ -563,7 +563,7 @@ class WasmEmitter {
 
     fn refuse_unsupported_kind(string k, string shape) → bool {
         if k ≡ "unsupported" {
-            self.set_err("wasm_unsupported_type", shape, «unsupported type kind for faber-emit-wasm: §»(shape))
+            self.set_err("wasm_unsupported_type_not_yet", shape, «unsupported type kind for faber-emit-wasm: §»(shape))
             return true
         }
 
@@ -1152,7 +1152,7 @@ class WasmEmitter {
 
             if ¬arg.starts_with("via ") then continue
 
-            if result ≢ "" then self.set_err("wasm_unsupported_policy", arg, "multiple policy parameters are unsupported")
+            if result ≢ "" then self.set_err("wasm_unsupported_policy_not_yet", arg, "multiple policy parameters are unsupported")
 
             let string member ← arg[4 ‥ arg.length()]
             result ← when member ≡ self.policy_name then self.policy_value else member
@@ -1174,7 +1174,7 @@ class WasmEmitter {
             }
         }
 
-        self.set_err("wasm_unsupported_policy", self.policy_value, "unresolved policy dispatch")
+        self.set_err("wasm_unsupported_policy_not_yet", self.policy_value, "unresolved policy dispatch")
         return -1
     }
 
@@ -1545,7 +1545,7 @@ class WasmEmitter {
                 if self.policy_parameter(payload) ≡ "" then self.collect_function_item(def_id, annots, payload, true)
             }
             else {
-                self.set_err("wasm_unsupported_item", kind, «unsupported top-level item kind: §»(kind))
+                self.set_err("wasm_unsupported_item_not_yet", kind, «unsupported top-level item kind: §»(kind))
                 return
             }
 
@@ -1830,7 +1830,7 @@ class WasmEmitter {
         let string disc ← hir.atom_text(self.htree, ks[8])
 
         if disc.starts_with("async") {
-            self.set_err("wasm_unsupported_async", "async-function", «async function '§' is not supported by faber-emit-wasm»(name))
+            self.set_err("wasm_unsupported_async_not_yet", "async-function", «async function '§' is not supported by faber-emit-wasm»(name))
             return
         }
 
@@ -2173,7 +2173,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_stmt", kind, «unsupported statement kind: §»(kind))
+        self.set_err("wasm_unsupported_stmt_not_yet", kind, «unsupported statement kind: §»(kind))
     }
 
     fn emit_local_decl(mut FnState st, int local_node) → void {
@@ -2344,7 +2344,7 @@ class WasmEmitter {
         let list<int> ks ← hir.kids_or_empty(self.htree, for_node)
 
         if ks.length() ≺ 12 {
-            self.set_err("wasm_unsupported_for", "for", "malformed for loop node in HIR")
+            self.set_err("wasm_malformed_for", "for", "malformed for loop node in HIR")
             return
         }
 
@@ -2356,7 +2356,7 @@ class WasmEmitter {
         }
 
         if mode ≢ "range" {
-            self.set_err("wasm_unsupported_for", "for", "only `for range` and `for from` loops are currently supported by faber-emit-wasm")
+            self.set_err("wasm_unsupported_for_not_yet", "for", "only `for range` and `for from` loops are currently supported by faber-emit-wasm")
             return
         }
 
@@ -2481,7 +2481,7 @@ class WasmEmitter {
         }
 
         if ikind ≢ "array" {
-            self.set_err("wasm_unsupported_for", "for-from", "for-from iteration is currently supported on lists and maps only")
+            self.set_err("wasm_unsupported_for_not_yet", "for-from", "for-from iteration is currently supported on lists and maps only")
             return
         }
 
@@ -2831,7 +2831,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_assign", lkind, «unsupported assignment target: §»(lkind))
+        self.set_err("wasm_unsupported_assign_not_yet", lkind, «unsupported assignment target: §»(lkind))
     }
 
     fn emit_inc_dec(mut FnState st, int target_expr, string op) → void {
@@ -2847,7 +2847,7 @@ class WasmEmitter {
         }
 
         if lkind ≢ "path" {
-            self.set_err("wasm_unsupported_stmt", "inc-dec", «unsupported inc-dec target: §»(lkind))
+            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported inc-dec target: §»(lkind))
             return
         }
 
@@ -2887,7 +2887,7 @@ class WasmEmitter {
         }
 
         if sm.field_types[slot] ≢ binary.VAL_I64 {
-            self.set_err("wasm_unsupported_stmt", "inc-dec", «unsupported non-integer field inc-dec: §»(fname))
+            self.set_err("wasm_unsupported_stmt_not_yet", "inc-dec", «unsupported non-integer field inc-dec: §»(fname))
             return
         }
 
@@ -3036,7 +3036,7 @@ class WasmEmitter {
             case "throw" { self.emit_throw(mut st, body) }
             case "handled" { self.emit_handled(mut st, body) }
             case "call-default" { self.emit_call_default(mut st, body, ty_id) }
-            default { self.set_err("wasm_unsupported_expr", kind, «unsupported expression kind: §»(kind)) }
+            default { self.set_err("wasm_unsupported_expr_not_yet", kind, «unsupported expression kind: §»(kind)) }
         }
     }
 
@@ -3346,7 +3346,7 @@ class WasmEmitter {
             case "variant" { self.emit_variant_pattern_cond(mut st, pks, subj_loc) }
             case "type-test" { self.emit_type_test_pattern_cond(mut st, pks, subj_loc, subj_kind) }
             default {
-                self.set_err("wasm_unsupported_pattern", pkind, «unsupported match pattern: §»(pkind))
+                self.set_err("wasm_unsupported_pattern_not_yet", pkind, «unsupported match pattern: §»(pkind))
             }
         }
     }
@@ -3361,7 +3361,7 @@ class WasmEmitter {
             case "bool" { st.op(binary.OP_I32_EQ) }
             case "string" { st.call(self.mod.imp_text_eq) }
             default {
-                self.set_err("wasm_unsupported_pattern", subj_kind, «unsupported switch literal pattern on §»(subj_kind))
+                self.set_err("wasm_unsupported_pattern_not_yet", subj_kind, «unsupported switch literal pattern on §»(subj_kind))
             }
         }
     }
@@ -3397,12 +3397,12 @@ class WasmEmitter {
 
     fn emit_type_test_pattern_cond(mut FnState st, list<int> pks, int subj_loc, string subj_kind) → void {
         if pks.length() ≺ 2 or subj_kind ≢ "option" {
-            self.set_err("wasm_unsupported_pattern", "type-test", «unsupported type-test pattern on §»(subj_kind))
+            self.set_err("wasm_unsupported_pattern_not_yet", "type-test", «unsupported type-test pattern on §»(subj_kind))
             return
         }
 
         if pks.length() ≽ 3 and ¬hir.is_nil(self.htree, pks[2]) {
-            self.set_err("wasm_unsupported_pattern", "type-test", "nested type-test sub-patterns are not supported")
+            self.set_err("wasm_unsupported_pattern_not_yet", "type-test", "nested type-test sub-patterns are not supported")
             return
         }
 
@@ -3556,7 +3556,7 @@ class WasmEmitter {
 
     fn option_elem_supported(string ekind) → bool {
         if ekind ≡ "float" {
-            self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+            self.set_err("wasm_unsupported_option_not_yet", "float", "float option is not supported by the i64 option ABI")
             return false
         }
 
@@ -3610,7 +3610,7 @@ class WasmEmitter {
                 let int octet ← pair ↦ int via hex ⊥ (-1)
 
                 if octet ≺ 0 or octet ≻ 255 {
-                    self.set_err("wasm_unsupported_literal", "bytes", "invalid byte literal")
+                    self.set_err("wasm_invalid_literal", "bytes", "invalid byte literal")
                     return
                 }
 
@@ -3629,7 +3629,7 @@ class WasmEmitter {
         }
 
         if lkind ≡ "big-int" {
-            self.set_err("wasm_unsupported_inf", "big-int", "big-int literals beyond the i64 host ABI are not supported by faber-emit-wasm")
+            self.set_err("wasm_unsupported_inf_not_yet", "big-int", "big-int literals beyond the i64 host ABI are not supported by faber-emit-wasm")
             return
         }
 
@@ -3674,7 +3674,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_literal", lkind, «unsupported literal kind: §»(lkind))
+        self.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported literal kind: §»(lkind))
     }
 
     fn emit_nil_literal(mut FnState st, int ty_id) → void {
@@ -3716,7 +3716,7 @@ class WasmEmitter {
             return true
         }
 
-        self.set_err("wasm_unsupported_literal", lkind, «unsupported option literal kind: §»(lkind))
+        self.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported option literal kind: §»(lkind))
         return false
     }
 
@@ -3848,7 +3848,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_unary", op, «unsupported unary op: §»(op))
+        self.set_err("wasm_unsupported_unary_not_yet", op, «unsupported unary op: §»(op))
     }
 
     fn emit_short_circuit_bool(mut FnState st, string op, int lhs_node, int rhs_node) → void {
@@ -3899,7 +3899,7 @@ class WasmEmitter {
                 st.op(binary.OP_I32_GE_S)
             }
             default {
-                self.set_err("wasm_unsupported_binop", op, «unsupported string binary op: §»(op))
+                self.set_err("wasm_unsupported_binop_not_yet", op, «unsupported string binary op: §»(op))
             }
         }
     }
@@ -3945,7 +3945,7 @@ class WasmEmitter {
             case "shl" { st.i32_const(binary.OP_I64_SHL) }
             case "shr" { st.i32_const(binary.OP_I64_SHR_S) }
             default {
-                self.set_err("wasm_unsupported_binop", op, "unsupported wide integer operation")
+                self.set_err("wasm_unsupported_binop_not_yet", op, "unsupported wide integer operation")
                 return
             }
         }
@@ -4022,7 +4022,7 @@ class WasmEmitter {
             }
             case "enum", "option" { self.emit_enum_binop(mut st, op) }
             default {
-                self.set_err("wasm_unsupported_binop", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
+                self.set_err("wasm_unsupported_binop_not_yet", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
                 return
             }
         }
@@ -4040,7 +4040,7 @@ class WasmEmitter {
             st.op(binary.OP_I32_EQZ)
         }
         else {
-            self.set_err("wasm_unsupported_binop", op, «unsupported enum binary op: §»(op))
+            self.set_err("wasm_unsupported_binop_not_yet", op, «unsupported enum binary op: §»(op))
         }
     }
 
@@ -4077,7 +4077,7 @@ class WasmEmitter {
                 }
             }
             default {
-                self.set_err("wasm_unsupported_inf", op, «inf arithmetic op `§` is not supported by faber-emit-wasm»(op))
+                self.set_err("wasm_unsupported_inf_not_yet", op, «inf arithmetic op `§` is not supported by faber-emit-wasm»(op))
             }
         }
     }
@@ -4189,7 +4189,7 @@ class WasmEmitter {
             case "gt" { st.op(binary.OP_I64_GT_S) }
             case "gt-eq" { st.op(binary.OP_I64_GE_S) }
             case "ge" { st.op(binary.OP_I64_GE_S) }
-            default { self.set_err("wasm_unsupported_binop", op, «unsupported i64 binary op: §»(op)) }
+            default { self.set_err("wasm_unsupported_binop_not_yet", op, «unsupported i64 binary op: §»(op)) }
         }
     }
 
@@ -4208,7 +4208,7 @@ class WasmEmitter {
             case "gt" { st.op(binary.OP_F64_GT) }
             case "gt-eq" { st.op(binary.OP_F64_GE) }
             case "ge" { st.op(binary.OP_F64_GE) }
-            default { self.set_err("wasm_unsupported_binop", op, «unsupported f64 binary op: §»(op)) }
+            default { self.set_err("wasm_unsupported_binop_not_yet", op, «unsupported f64 binary op: §»(op)) }
         }
     }
 
@@ -4219,7 +4219,7 @@ class WasmEmitter {
             case "eq" { st.op(binary.OP_I32_EQ) }
             case "not-eq" { st.op(binary.OP_I32_NE) }
             case "ne" { st.op(binary.OP_I32_NE) }
-            default { self.set_err("wasm_unsupported_binop", op, «unsupported bool binary op: §»(op)) }
+            default { self.set_err("wasm_unsupported_binop_not_yet", op, «unsupported bool binary op: §»(op)) }
         }
     }
 
@@ -4368,7 +4368,7 @@ class WasmEmitter {
             st.op(binary.OP_I64_EXTEND_I32_S)
         }
         else {
-            self.set_err("wasm_unsupported_route_opener", bkind, «unsupported call route opener expression: §»(bkind))
+            self.set_err("wasm_unsupported_route_opener_not_yet", bkind, «unsupported call route opener expression: §»(bkind))
         }
     }
 
@@ -4555,7 +4555,7 @@ class WasmEmitter {
             }
         }
         else {
-            self.set_err("wasm_unsupported_route_result", tk, «unsupported call route result type: §»(tk))
+            self.set_err("wasm_unsupported_route_result_not_yet", tk, «unsupported call route result type: §»(tk))
             return
         }
 
@@ -4676,7 +4676,7 @@ class WasmEmitter {
         }
 
         if sk ≡ "inf" or tk ≡ "inf" {
-            self.set_err("wasm_unsupported_inf", «§→§»(sk, tk), «inf conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
+            self.set_err("wasm_unsupported_inf_not_yet", «§→§»(sk, tk), «inf conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
             return
         }
 
@@ -4707,7 +4707,7 @@ class WasmEmitter {
         }
 
         if sk ≢ tk {
-            self.set_err("wasm_unsupported_conversion", «§→§»(sk, tk), «conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
+            self.set_err("wasm_unsupported_conversion_not_yet", «§→§»(sk, tk), «conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
         }
     }
 
@@ -4717,14 +4717,14 @@ class WasmEmitter {
         let int callee_expr ← hir.kid_at(self.htree, call_node, 1)
 
         if hir.kid_count(self.htree, callee_expr) ≺ 5 {
-            self.set_err("wasm_unsupported_call", "call", "indirect calls are not supported by faber-emit-wasm")
+            self.set_err("wasm_unsupported_call_not_yet", "call", "indirect calls are not supported by faber-emit-wasm")
             return
         }
 
         let int callee_body ← hir.kid_at(self.htree, callee_expr, 4)
 
         if hir.head_sym(self.htree, callee_body) ≢ "path" {
-            self.set_err("wasm_unsupported_call", "call", "indirect calls are not supported by faber-emit-wasm")
+            self.set_err("wasm_unsupported_call_not_yet", "call", "indirect calls are not supported by faber-emit-wasm")
             return
         }
 
@@ -4878,7 +4878,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on §»(mname, rkind))
+        self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on §»(mname, rkind))
     }
 
     fn emit_float_method(mut FnState st, int recv, string mname, list<int> aks, int res_ty) → void {
@@ -4905,7 +4905,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_method", mname, «unsupported method '§' on float»(mname))
+        self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported method '§' on float»(mname))
     }
 
     fn try_emit_float_unary_hw(mut FnState st, int recv, string mname, int res_ty) → bool {
@@ -5005,7 +5005,7 @@ class WasmEmitter {
 
     fn emit_console_call_node(mut FnState st, string mname, int args_node) → void {
         if mname ≢ "write_line" and mname ≢ "print" and mname ≢ "warn_line" and mname ≢ "debug_line" {
-            self.set_err("wasm_unsupported_console", mname, «unsupported console method: §»(mname))
+            self.set_err("wasm_unsupported_console_not_yet", mname, «unsupported console method: §»(mname))
             return
         }
 
@@ -5030,7 +5030,7 @@ class WasmEmitter {
         let list<int> tks ← hir.kids_or_empty(self.htree, target)
 
         if tks.length() ≺ 5 {
-            self.set_err("wasm_unsupported_sink", "sink-into", "only console sink fields are supported by faber-emit-wasm")
+            self.set_err("wasm_unsupported_sink_not_yet", "sink-into", "only console sink fields are supported by faber-emit-wasm")
             return
         }
 
@@ -5038,7 +5038,7 @@ class WasmEmitter {
         let list<int> fks ← hir.kids_or_empty(self.htree, target_body)
 
         if fks.length() ≺ 3 or hir.head_sym(self.htree, target_body) ≢ "field" {
-            self.set_err("wasm_unsupported_sink", "sink-into", "only console sink fields are supported by faber-emit-wasm")
+            self.set_err("wasm_unsupported_sink_not_yet", "sink-into", "only console sink fields are supported by faber-emit-wasm")
             return
         }
 
@@ -5047,12 +5047,12 @@ class WasmEmitter {
         let list<int> rks ← hir.kids_or_empty(self.htree, receiver)
 
         if sink_name ≢ "out" and sink_name ≢ "err" {
-            self.set_err("wasm_unsupported_sink", sink_name, «unsupported console sink: §»(sink_name))
+            self.set_err("wasm_unsupported_sink_not_yet", sink_name, «unsupported console sink: §»(sink_name))
             return
         }
 
         if rks.length() ≺ 5 or hir.head_sym(self.htree, rks[4]) ≢ "path" {
-            self.set_err("wasm_unsupported_sink", sink_name, "console sink receiver is not a namespace binding")
+            self.set_err("wasm_unsupported_sink_not_yet", sink_name, "console sink receiver is not a namespace binding")
             return
         }
 
@@ -5060,7 +5060,7 @@ class WasmEmitter {
         let int rdef ← when pks.length() ≽ 2 then hir.decode_def_id(self.htree, pks[1]) else -1
 
         if ¬self.is_console_def(rdef) {
-            self.set_err("wasm_unsupported_sink", sink_name, "sink target is not norma:console")
+            self.set_err("wasm_unsupported_sink_not_yet", sink_name, "sink target is not norma:console")
             return
         }
 
@@ -5068,7 +5068,7 @@ class WasmEmitter {
         let int vty ← when veks.length() ≽ 4 then hir.parse_int_atom(self.htree, veks[3]) else -1
 
         if self.type_kind(vty) ≢ "string" {
-            self.set_err("wasm_unsupported_sink", sink_name, "console sinks currently require string values")
+            self.set_err("wasm_unsupported_sink_not_yet", sink_name, "console sinks currently require string values")
             return
         }
 
@@ -5163,7 +5163,7 @@ class WasmEmitter {
                 st.call(self.mod.imp_text_parse_float)
                 self.emit_post_failable_check(mut st, binary.VAL_F64)
             }
-            default { self.set_err("wasm_unsupported_string_method", mname, «unsupported string method: §»(mname)) }
+            default { self.set_err("wasm_unsupported_string_method_not_yet", mname, «unsupported string method: §»(mname)) }
         }
     }
 
@@ -5212,7 +5212,7 @@ class WasmEmitter {
             case "inanis", "vacua", "is_empty" { st.call(self.mod.imp_array_is_empty) }
             case "continet", "contains" {
                 if is_f64 {
-                    self.set_err("wasm_unsupported_array_method", mname, "contains on list<float> is not yet supported")
+                    self.set_err("wasm_unsupported_array_method_not_yet", mname, "contains on list<float> is not yet supported")
                     return
                 }
 
@@ -5228,7 +5228,7 @@ class WasmEmitter {
             }
             case "summa", "sum" {
                 if is_f64 {
-                    self.set_err("wasm_unsupported_array_method", mname, "sum on list<float> is not yet supported")
+                    self.set_err("wasm_unsupported_array_method_not_yet", mname, "sum on list<float> is not yet supported")
                     return
                 }
 
@@ -5237,7 +5237,7 @@ class WasmEmitter {
             case "prima", "primus", "first" {
                 if is_f64 {
                     if wrap_opt {
-                        self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+                        self.set_err("wasm_unsupported_option_not_yet", "float", "float option is not supported by the i64 option ABI")
                         return
                     }
 
@@ -5258,7 +5258,7 @@ class WasmEmitter {
             case "ultima", "ultimus", "last" {
                 if is_f64 {
                     if wrap_opt {
-                        self.set_err("wasm_unsupported_option", "float", "float option is not supported by the i64 option ABI")
+                        self.set_err("wasm_unsupported_option_not_yet", "float", "float option is not supported by the i64 option ABI")
                         return
                     }
 
@@ -5280,7 +5280,7 @@ class WasmEmitter {
                 st.call(self.mod.imp_array_slice)
                 self.emit_post_failable_check(mut st, binary.VAL_I32)
             }
-            default { self.set_err("wasm_unsupported_array_method", mname, «unsupported list method: §»(mname)) }
+            default { self.set_err("wasm_unsupported_array_method_not_yet", mname, «unsupported list method: §»(mname)) }
         }
     }
 
@@ -5382,12 +5382,12 @@ class WasmEmitter {
                 return
             }
 
-            self.set_err("wasm_unsupported_ascribe", "ascribe", "ascribe on unsupported type is not supported")
+            self.set_err("wasm_unsupported_ascribe_not_yet", "ascribe", "ascribe on unsupported type is not supported")
             return
         }
 
         if sidx ≺ 0 {
-            self.set_err("wasm_unsupported_ascribe", "ascribe", "ascribe on non-struct type is not supported")
+            self.set_err("wasm_unsupported_ascribe_not_yet", "ascribe", "ascribe on non-struct type is not supported")
             return
         }
 
@@ -5535,7 +5535,7 @@ class WasmEmitter {
         let int step ← ks[2]
 
         if hir.head_sym(self.htree, step) ≢ "member" {
-            self.set_err("wasm_unsupported_expr", "optional-chain", "unsupported optional-chain step")
+            self.set_err("wasm_unsupported_expr_not_yet", "optional-chain", "unsupported optional-chain step")
             return
         }
 
@@ -5630,7 +5630,7 @@ class WasmEmitter {
             return
         }
 
-        self.set_err("wasm_unsupported_empty", k, «empty is not supported for type kind `§`»(k))
+        self.set_err("wasm_unsupported_empty_not_yet", k, «empty is not supported for type kind `§`»(k))
     }
 
     fn emit_json_map(mut FnState st, int json_node, int ty_id) → void {
@@ -5641,7 +5641,7 @@ class WasmEmitter {
         let int obj ← jks[1]
 
         if hir.head_sym(self.htree, obj) ≢ "object" {
-            self.set_err("wasm_unsupported_literal", "json", "map json literal must be an object")
+            self.set_err("wasm_invalid_literal", "json", "map json literal must be an object")
             return
         }
 
@@ -5697,11 +5697,11 @@ class WasmEmitter {
 
         if vtag ≡ "float" and vks.length() ≽ 2 {
             # Best-effort: float atoms are rare in map fixtures; refuse rather than guess bits.
-            self.set_err("wasm_unsupported_literal", "json-float", "float values inside map json literals are not yet supported")
+            self.set_err("wasm_unsupported_literal_not_yet", "json-float", "float values inside map json literals are not yet supported")
             return
         }
 
-        self.set_err("wasm_unsupported_literal", vtag, «unsupported json map value kind: §»(vtag))
+        self.set_err("wasm_unsupported_literal_not_yet", vtag, «unsupported json map value kind: §»(vtag))
     }
 
     fn emit_map_get_option(mut FnState st, int recv, int recv_ty, list<int> aks) → void {
@@ -5774,7 +5774,7 @@ class WasmEmitter {
             case "dele", "delete", "remove" { st.call(self.mod.imp_map_delete) }
             case "claves", "keys" { st.call(self.mod.imp_map_keys) }
             case "valores", "values" { st.call(self.mod.imp_map_values) }
-            default { self.set_err("wasm_unsupported_map_method", mname, «unsupported map method: §»(mname)) }
+            default { self.set_err("wasm_unsupported_map_method_not_yet", mname, «unsupported map method: §»(mname)) }
         }
     }
 
@@ -5804,7 +5804,7 @@ class WasmEmitter {
             case "continet", "contains" { st.call(self.mod.imp_set_contains) }
             case "is_subset", "subset" { st.call(self.mod.imp_set_is_subset) }
             case "is_superset", "superset" { st.call(self.mod.imp_set_is_superset) }
-            default { self.set_err("wasm_unsupported_set_method", mname, «unsupported set method: §»(mname)) }
+            default { self.set_err("wasm_unsupported_set_method_not_yet", mname, «unsupported set method: §»(mname)) }
         }
     }
 
