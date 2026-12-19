@@ -9,11 +9,11 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<ascii[3]> la ← ['abc', 'de']
+    sit lista<ascii[3]> la ← ['abc', 'def']
     console.out ⇇ "§\n"(la)
     console.out ⇇ "§\n"(la[1])
 }
 
 +++ text stdout
-["abc", "de"]
-de
+["abc", "def"]
+def

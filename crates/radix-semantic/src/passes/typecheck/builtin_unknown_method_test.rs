@@ -39,7 +39,7 @@ fn accepts(source: &str) {
 #[test]
 fn char_classification_methods_are_boolean_receiver_methods() {
     accepts(
-        "incipit {\n    sit littera c ← 'A'\n    nota c.digit()\n    nota c.letter()\n    nota c.space()\n    nota c.upper()\n    nota c.lower()\n    nota c.control()\n    nota c.ascii()\n}",
+        "incipit {\n    sit ascii[1] c ← 'A'\n    nota c.digit()\n    nota c.letter()\n    nota c.space()\n    nota c.upper()\n    nota c.lower()\n    nota c.control()\n    nota c.ascii()\n}",
     );
 }
 
@@ -52,17 +52,17 @@ fn char_classification_rejects_wrong_receivers_and_arguments() {
             DiagnosticId::UnknownMethod,
         ),
         (
-            "sit littera c ← 'A'\n    nota c.digit(1)",
+            "sit ascii[1] c ← 'A'\n    nota c.digit(1)",
             "SEM004",
             DiagnosticId::UnknownMethod,
         ),
         (
-            "sit littera c ← 'A'\n    nota c.digit<textus>()",
+            "sit ascii[1] c ← 'A'\n    nota c.digit<textus>()",
             "SEM011",
             DiagnosticId::IntrinsicMethodTypeArgs,
         ),
         (
-            "sit littera c ← 'A'\n    nota c.upper(1)",
+            "sit ascii[1] c ← 'A'\n    nota c.upper(1)",
             "SEM004",
             DiagnosticId::UnknownMethod,
         ),
@@ -137,10 +137,10 @@ fn analyze_en_clif(source: &str) -> crate::test_support::AnalyzedFixture {
 
 #[test]
 fn char_classification_resolves_on_the_clif_route_in_english() {
-    // Every method resolves on a variable receiver, including a char built by
-    // the fallible text conversion and one widened from an ASCII literal.
+    // Every method resolves on a 1-scalar variable receiver, including string[1]
+    // built by fallible conversion and ascii[1] from a 1-byte literal.
     let result = analyze_en_clif(
-        "main {\n    let char converted ← \"٣\" ↦ char ⊥ '?'\n    let char widened ← '7'\n    print converted.digit()\n    print converted.letter()\n    print converted.space()\n    print converted.upper()\n    print converted.lower()\n    print converted.control()\n    print converted.ascii()\n    print widened.digit()\n    print widened.letter()\n    print widened.space()\n    print widened.upper()\n    print widened.lower()\n    print widened.control()\n    print widened.ascii()\n}",
+        "main {\n    let string[1] converted ← \"٣\" ↦ string[1] ⊥ \"?\"\n    let ascii[1] widened ← '7'\n    print converted.digit()\n    print converted.letter()\n    print converted.space()\n    print converted.upper()\n    print converted.lower()\n    print converted.control()\n    print converted.ascii()\n    print widened.digit()\n    print widened.letter()\n    print widened.space()\n    print widened.upper()\n    print widened.lower()\n    print widened.control()\n    print widened.ascii()\n}",
     );
     assert!(
         result.is_ok(),
@@ -150,17 +150,21 @@ fn char_classification_resolves_on_the_clif_route_in_english() {
 }
 
 #[test]
-fn char_classification_literal_receiver_stays_ascii_on_the_clif_route() {
-    // A bare `'7'` receiver is an ASCII scalar, not `char`: the widening that
-    // makes `widened.letter()` legal happens at the binding, never at the
-    // literal itself. Keep the refusal named rather than inferred.
-    let result = analyze_en_clif("main {\n    print '7'.letter()\n}");
-    assert!(
-        result.diagnostics.iter().any(|d| {
-            crate::semantic_spec(d.kind).code == "SEM004"
-                && d.diagnostic_id == Some(DiagnosticId::UnknownMethod)
-        }),
-        "expected SEM004:unknown_method, got: {:?}",
-        result.diagnostics
-    );
+fn char_classification_multi_scalar_literal_receiver_is_rejected_on_the_clif_route() {
+    // A multi-scalar literal receiver ('77' is ascii[2], "77" is string[2]) is not
+    // a single scalar, so scalar classification methods are rejected.
+    for source in [
+        "main {\n    print '77'.letter()\n}",
+        "main {\n    print \"77\".letter()\n}",
+    ] {
+        let result = analyze_en_clif(source);
+        assert!(
+            result.diagnostics.iter().any(|d| {
+                crate::semantic_spec(d.kind).code == "SEM004"
+                    && d.diagnostic_id == Some(DiagnosticId::UnknownMethod)
+            }),
+            "expected SEM004:unknown_method for {source}, got: {:?}",
+            result.diagnostics
+        );
+    }
 }

@@ -3805,7 +3805,8 @@ fn json_struct_decode_validates_ascii_and_character_fields() {
     let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let json = MirType::semantic(types.primitive(Primitive::Json));
     let ascii = MirType::semantic(types.primitive(Primitive::Ascii));
-    let character = MirType::semantic(types.primitive(Primitive::Char));
+    let one = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let character = MirType::semantic(types.intern(Type::BoundedString { capacity: one }));
     let definition = DefId(73);
     let record = MirType::semantic(types.intern(Type::Struct(definition)));
     let mut interner = Interner::new();

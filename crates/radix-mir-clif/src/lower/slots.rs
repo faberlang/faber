@@ -125,7 +125,6 @@ impl FunctionLower<'_, '_> {
             Rep::Bool => Some(self.builder.ins().iconst(types::I8, 0)),
             Rep::Int
             | Rep::Text
-            | Rep::Char
             | Rep::Regex
             | Rep::Match
             | Rep::Dec
@@ -778,7 +777,6 @@ impl FunctionLower<'_, '_> {
             Rep::Float => abi::TAG_FLOAT,
             Rep::Bool => abi::TAG_BOOL,
             Rep::Text => abi::TAG_TEXT,
-            Rep::Char => abi::TAG_CHAR,
             Rep::Regex => abi::TAG_REGEX,
             Rep::Match => abi::TAG_MATCH,
             Rep::Dec => abi::TAG_DEC,

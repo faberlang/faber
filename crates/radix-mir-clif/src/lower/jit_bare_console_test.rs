@@ -244,6 +244,7 @@ fn bare_int_unsigned_store_and_print_preserve_exact_high_values() {
         (crate::abi::SERMO_OPEN.name, console_open as *const u8),
         (crate::abi::SERMO_SEND.name, console_send as *const u8),
         (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::TRAP_TEXT.name, trap_value as *const u8),
         (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
         (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
         (
@@ -357,6 +358,7 @@ fn bare_int_signed_store_preserves_negative_value_and_prints() {
             (crate::abi::SERMO_OPEN.name, console_open as *const u8),
             (crate::abi::SERMO_SEND.name, console_send as *const u8),
             (crate::abi::TRAP.name, trap_value as *const u8),
+            (crate::abi::TRAP_TEXT.name, trap_value as *const u8),
             (crate::abi::TRAP_FAULT.name, trap_fault_value as *const u8),
             (crate::abi::TRAP_STORE.name, trap_store_value as *const u8),
         ];

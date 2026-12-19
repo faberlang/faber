@@ -1094,12 +1094,11 @@ fn conversion_via_clause_round_trips() {
 
 #[test]
 fn char_code_via_clause_round_trips() {
-    // design note `n ↦ littera via code`: the target stays the plain scalar head,
-    // never a float-family width wrap.
-    let code = assert_idempotent("incipit {\n    sit littera c ← 65 ↦ littera via code ⊥ '?'\n    scribe c\n}\n");
+    // design note `n ↦ textus[1] via code`: the target stays the bounded scalar head.
+    let code = assert_idempotent("incipit {\n    sit textus[1] c ← 65 ↦ textus[1] via code ⊥ \"?\"\n    scribe c\n}\n");
     assert!(
-        code.contains("↦ littera via code ⊥ '?'"),
-        "the code hint must re-emit as a via clause on the littera head:\n{code}"
+        code.contains("↦ textus[1] via code ⊥ \"?\""),
+        "the code hint must re-emit as a via clause on the textus[1] head:\n{code}"
     );
 }
 

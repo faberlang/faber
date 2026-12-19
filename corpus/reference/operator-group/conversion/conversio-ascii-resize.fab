@@ -5,7 +5,7 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "expression", "literal", "nota_stmt"]
 category = "conversion"
 canonical = false
-summary = "ascii[N] ↔ ascii[M] D7 resize: grow, shrink, and identity copies with ↦."
+summary = "ascii[N] ↔ ascii[M] exact-length conversion with ↦ and fallback recovery."
 syntax = "ascii[N] ↦ ascii[M]"
 related = ["↦", "ascii"]
 locale = "en"
@@ -45,17 +45,17 @@ import from "norma:console"
 # golden is pinned.
 
 main {
-    let ascii[4] a ← 'ab'
-    let ascii[8] grown ← a ↦ ascii[8]
-    let ascii[8] b ← 'abcd'
-    let ascii[4] shrunk ← b ↦ ascii[4]
-    let ascii[8] same ← a ↦ ascii[8]
-    console.out ⇇ "§\n"(grown)
-    console.out ⇇ "§\n"(shrunk)
+    let ascii[4] a ← 'abcd'
+    let ascii raw ← 'abcd'
+    let ascii[4] same ← a ↦ ascii[4]
+    let ascii[4] exact ← raw ↦ ascii[4]
+    let ascii[8] mismatch ← a ↦ ascii[8] ⊥ 'fallback'
     console.out ⇇ "§\n"(same)
+    console.out ⇇ "§\n"(exact)
+    console.out ⇇ "§\n"(mismatch)
 }
 
 +++ text stdout
-ab
 abcd
-ab
+abcd
+fallback

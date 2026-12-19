@@ -265,7 +265,6 @@ intervallum = "intervalle"
 involuta = "cyclique"
 json = "json"
 lista = "liste"
-littera = "caractère"
 matrix = "matrice"
 meus = "envoi"
 modulus = "modulo"
@@ -505,7 +504,6 @@ subtrahe = "soustraire"
 summa = "somme"
 supset = "supset"
 supseteq = "supseteq"
-swizzle = "swizzle"
 symmetrica = "symétrique"
 tan = "tan"
 tanh = "tanh"
@@ -2071,7 +2069,7 @@ help = "écrivez l'indice sous forme de clause via après la cible : `{lista}<b8
 
 [diagnostics.E0390]
 message = "un indice de conversion n'est pas un argument de type"
-help = "écrivez l'indice sous forme de clause via après la cible : `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "écrivez l'indice sous forme de clause via après la cible : `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "utilisez ⊥ pour une valeur par défaut de conversion"
@@ -5867,8 +5865,8 @@ message = "une conversion vers {bivalens} ne peut pas échouer et n'accepte donc
 help = "supprimez la branche de récupération ; utilisez directement le résultat booléen"
 
 [diagnostics.E1351]
-message = "l'indicateur code ne convertit que `{littera} ↦ u32 {via} {code}` (lire un point de code) et `{numerus} ↦ {littera} {via} {code}` (en construire un)"
-help = "utilisez `{littera} ↦ u32 {via} {code}` ou `{numerus} ↦ {littera} {via} {code}` ; sans code, un nombre est converti en ses chiffres"
+message = "l'indicateur code ne convertit que `textus[1] ↦ u32 {via} {code}` (lire un point de code) et `{numerus} ↦ textus[1] {via} {code}` (en construire un)"
+help = "utilisez `textus[1] ↦ u32 {via} {code}` ou `{numerus} ↦ textus[1] {via} {code}` ; sans code, un nombre est converti en ses chiffres"
 
 [diagnostics.E1352]
 message = "la conversion entre des valeurs complexes et `{lista}<b8>` nécessite un ordre des octets explicite"

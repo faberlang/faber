@@ -284,9 +284,23 @@ pub const LIST_SLICE: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// A new text of the half-open Unicode-scalar range: (text, start, end).
-/// Bounds are clamped as for [`LIST_SLICE`], not interpreted as byte offsets.
+/// Bounds are checked against `0..=char_len` and trap on out of bounds.
 pub const TEXT_SLICE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_slice",
+    params: &[Ptr, I64, I64],
+    ret: Some(Ptr),
+};
+/// A suffix slice `start..char_len` of a text: (text, start) -> new text handle.
+/// Bounds are checked against `0..=char_len` and trap on out of bounds.
+pub const TEXT_SLICE_FROM: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_slice_from",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
+/// Pure byte-offset slice `start..end` for statically-known ASCII receivers:
+/// (text, start, end) -> new text handle. Traps if out of `0..=byte_len`.
+pub const TEXT_SLICE_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_slice_bytes",
     params: &[Ptr, I64, I64],
     ret: Some(Ptr),
 };
@@ -902,6 +916,12 @@ pub const TEXT_LEN: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(I64),
 };
+/// Text length in UTF-8 bytes in O(1), used for statically-known ASCII receivers.
+pub const TEXT_BYTE_LEN: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_byte_len",
+    params: &[Ptr],
+    ret: Some(I64),
+};
 /// Narrow a text to ASCII: (text) -> the same handle when every byte is below 0x80, null when
 /// any byte is not. Success is the identity because the ascii carrier is a text handle; a null
 /// result is the conversion failure the caller reports, not an allocation failure.
@@ -938,6 +958,12 @@ pub const TRAP: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: None,
 };
+/// Trap with a runtime text handle (inline or view): (text). Never returns.
+pub const TRAP_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_text",
+    params: &[Ptr],
+    ret: None,
+};
 /// Trap with a record value (`error: <display>` on stderr). A registered fault
 /// variant leads with its stable code and exits with its class. Never returns.
 pub const TRAP_RECORD: RuntimeSymbol = RuntimeSymbol {
@@ -958,6 +984,13 @@ pub const TRAP_FAULT: RuntimeSymbol = RuntimeSymbol {
 pub const TRAP_CONVERSION: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_trap_conversion",
     params: &[Ptr, I64],
+    ret: None,
+};
+/// Trap with a conversion failure text handle (inline or view): (text). Never returns;
+/// the exit status is the conversion class.
+pub const TRAP_CONVERSION_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_conversion_text",
+    params: &[Ptr],
     ret: None,
 };
 /// Trap on a conversion failure rebuilt from its compile-time site labels:
@@ -4288,6 +4321,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_APPENDED,
     LIST_SLICE,
     TEXT_SLICE,
+    TEXT_SLICE_FROM,
+    TEXT_SLICE_BYTES,
     LIST_WINDOW,
     LIST_REMOVE_FIRST,
     LIST_REMOVE_LAST,
@@ -4334,15 +4369,18 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_EQ,
     TEXT_CMP,
     TEXT_LEN,
+    TEXT_BYTE_LEN,
     TEXT_ASCII,
     TEXT_PARSE_BOOL,
     TEXT_INDEX,
     ABORT_TEXT,
     ABORT_RECORD,
     TRAP,
+    TRAP_TEXT,
     TRAP_RECORD,
     TRAP_FAULT,
     TRAP_CONVERSION,
+    TRAP_CONVERSION_TEXT,
     TRAP_CONVERSION_FAULT,
     TRAP_CONVERSION_STATUS,
     TRAP_STORE,

@@ -9,10 +9,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<char> cs ← ['x']
+    let list<ascii[1]> cs ← ['x']
     let list<ascii> us ← ['q']
     console.out ⇇ "§\n"("§ §"(cs, us))
 }
 
 +++ text stdout
-['x'] ["q"]
+["x"] ["q"]

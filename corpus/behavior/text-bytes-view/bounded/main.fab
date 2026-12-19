@@ -5,8 +5,8 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let string<size 8> text ← "Aé" ↦ string<size 8>
-    let ascii<size 8> plain ← 'abc'
+    let string<size 2> text ← "Aé" ↦ string<size 2>
+    let ascii<size 3> plain ← 'abc'
     let ref list<b8> a ← text.bytes()
     let ref list<b8> b ← plain.bytes()
     console.out ⇇ "§\n"(a.length())

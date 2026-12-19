@@ -24,19 +24,41 @@ use radix_types::{
 
 #[test]
 fn char_classification_receiver_is_isolated_and_methods_are_zero_arity_booleans() {
-    let char_type = Type::Primitive(Primitive::Char);
-    assert_eq!(receivers_for_type(&char_type), &[IntrinsicReceiver::Char]);
-    assert_ne!(
-        receivers_for_type(&Type::Primitive(Primitive::Ascii)),
-        &[IntrinsicReceiver::Char]
+    let mut types = radix_types::TypeTable::new();
+    let one = types.intern_index(IndexExpr::Literal(1));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let string_one = types.bounded_textus(one);
+    let ascii_one = types.bounded_ascii(one);
+    let string_two = types.bounded_textus(two);
+    let ascii_two = types.bounded_ascii(two);
+    let bare_string = types.primitive(Primitive::String);
+    let bare_ascii = types.primitive(Primitive::Ascii);
+
+    assert_eq!(
+        receivers_for_type_id(string_one, &types),
+        &[IntrinsicReceiver::ScalarText, IntrinsicReceiver::String]
     );
+    assert_eq!(
+        receivers_for_type_id(ascii_one, &types),
+        &[
+            IntrinsicReceiver::ScalarText,
+            IntrinsicReceiver::Ascii,
+            IntrinsicReceiver::String
+        ]
+    );
+    assert!(!receivers_for_type_id(bare_string, &types).contains(&IntrinsicReceiver::ScalarText));
+    assert!(!receivers_for_type_id(bare_ascii, &types).contains(&IntrinsicReceiver::ScalarText));
+    assert!(!receivers_for_type_id(string_two, &types).contains(&IntrinsicReceiver::ScalarText));
+    assert!(!receivers_for_type_id(ascii_two, &types).contains(&IntrinsicReceiver::ScalarText));
+
     for name in [
         "digit", "letter", "space", "upper", "lower", "control", "ascii",
     ] {
-        let entry = lookup_method(IntrinsicReceiver::Char, name, 0).expect(name);
+        let entry = lookup_method(IntrinsicReceiver::ScalarText, name, 0).expect(name);
         assert_eq!(entry.return_kind, super::IntrinsicReturnKind::Bool);
-        assert!(lookup_method(IntrinsicReceiver::Char, name, 1).is_none());
+        assert!(lookup_method(IntrinsicReceiver::ScalarText, name, 1).is_none());
         assert!(lookup_method(IntrinsicReceiver::Ascii, name, 0).is_none());
+        assert!(lookup_method(IntrinsicReceiver::String, name, 0).is_none());
     }
 }
 
@@ -124,6 +146,7 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::List, "insere", 2),
         (IntrinsicReceiver::List, "commuta", 2),
         (IntrinsicReceiver::Map, "apud", 1),
+        (IntrinsicReceiver::Ascii, "apud", 1),
         (IntrinsicReceiver::String, "apud", 1),
         (IntrinsicReceiver::String, "sectio", 2),
         // prior work: Fractus rounding methods report NaN, ±∞, and out-of-i64-range on `⇥ textus`.
@@ -1377,7 +1400,7 @@ fn tensor_slice_rows_are_failable_and_keep_the_tensor_slice_operation() {
 }
 
 /// Text `sectio` is failable (`⇥ E`), matching `List.sectio`, and `accipe` /
-/// `apud` read `OptionChar` / `Char`.
+/// `apud` read `OptionStringOne`/`StringOne` on `String` and `OptionAsciiOne`/`AsciiOne` on `Ascii`.
 #[test]
 fn text_slice_and_element_read_rows_match_ruling_5673() {
     let slice = lookup_method(IntrinsicReceiver::String, "sectio", 2).expect("textus sectio");
@@ -1386,13 +1409,23 @@ fn text_slice_and_element_read_rows_match_ruling_5673() {
 
     let get = lookup_method(IntrinsicReceiver::String, "accipe", 1).expect("textus accipe");
     assert!(!get.failable);
-    assert_eq!(get.return_kind, IntrinsicReturnKind::OptionChar);
+    assert_eq!(get.return_kind, IntrinsicReturnKind::OptionStringOne);
     assert_eq!(mir_collection_op(get), Some(MirCollectionOp::Index));
 
     let at = lookup_method(IntrinsicReceiver::String, "apud", 1).expect("textus apud");
     assert!(at.failable);
-    assert_eq!(at.return_kind, IntrinsicReturnKind::Char);
+    assert_eq!(at.return_kind, IntrinsicReturnKind::StringOne);
     assert_eq!(mir_collection_op(at), Some(MirCollectionOp::Index));
+
+    let ascii_get = lookup_method(IntrinsicReceiver::Ascii, "accipe", 1).expect("ascii accipe");
+    assert!(!ascii_get.failable);
+    assert_eq!(ascii_get.return_kind, IntrinsicReturnKind::OptionAsciiOne);
+    assert_eq!(mir_collection_op(ascii_get), Some(MirCollectionOp::Index));
+
+    let ascii_at = lookup_method(IntrinsicReceiver::Ascii, "apud", 1).expect("ascii apud");
+    assert!(ascii_at.failable);
+    assert_eq!(ascii_at.return_kind, IntrinsicReturnKind::AsciiOne);
+    assert_eq!(mir_collection_op(ascii_at), Some(MirCollectionOp::Index));
 }
 
 #[test]

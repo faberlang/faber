@@ -968,7 +968,7 @@ fn validate_module_node(sexp.Tree tree) → int {
     let int header ← hir.find_child_by_tag(tree, root, "header")
     let list<int> hks ← hir.kids_or_empty(tree, header)
 
-    if hks.length() ≺ 3 or hir.parse_int_atom(tree, hks[1]) ≢ protocol.HIR_SCHEMA or hir.parse_int_atom(tree, hks[2]) ≢ protocol.HIR_SHAPE_HASH {
+    if hks.length() ≺ 3 or hir.parse_int_atom(tree, hks[1]) ≢ protocol.HIR_SCHEMA or hir.atom_text(tree, hks[2]) ≢ protocol.HIR_SHAPE_HASH {
         return -3
     }
 
@@ -1038,7 +1038,7 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
 
     if mod_node ≡ -1 then return emit_err("wgsl_schema_error", "artifact", "expected top-level (artifact ...) form")
 
-    if mod_node ≡ -3 then return emit_err("wgsl_schema_error", "hir schema", "unsupported HIR schema or wire shape; expected schema 167")
+    if mod_node ≡ -3 then return emit_err("wgsl_schema_error", "hir schema", "unsupported HIR schema or wire shape; expected schema 168")
 
     if mod_node ≺ 0 then return emit_err("wgsl_schema_error", "module", "missing (module ...) section in artifact")
 

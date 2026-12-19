@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit littera c ← 'a'
+    sit ascii[1] c ← 'a'
 
     elige c {
         casu 'a' {

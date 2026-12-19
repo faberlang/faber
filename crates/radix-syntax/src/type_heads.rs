@@ -43,8 +43,6 @@ pub enum SyntaxBuiltinTypeHead {
     DynamicValue,
     /// `instans` — absolute point in time.
     Instant,
-    /// `littera` — Unicode scalar value.
-    Char,
 
     // Collections
     /// `lista` — growable list.

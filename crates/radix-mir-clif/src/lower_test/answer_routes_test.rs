@@ -182,6 +182,9 @@ unsafe extern "C" fn trap(_: *const c_void, msg: *const u8, len: i64) -> ! {
     };
     panic!("unexpected runtime trap: {text}");
 }
+unsafe extern "C" fn trap_text(_: *const c_void, handle: *const u8) -> ! {
+    panic!("unexpected runtime trap_text: {handle:?}");
+}
 unsafe extern "C" fn trap_conversion_status(_: *const c_void, status: i32) -> ! {
     panic!("unexpected conversion trap status: {status}");
 }
@@ -651,6 +654,7 @@ fn run_jit(
         (abi::CALL_ENTER.name, call_enter as *const u8),
         (abi::CALL_LEAVE.name, call_leave as *const u8),
         (abi::TRAP.name, trap as *const u8),
+        (abi::TRAP_TEXT.name, trap_text as *const u8),
         (
             abi::TRAP_CONVERSION_STATUS.name,
             trap_conversion_status as *const u8,

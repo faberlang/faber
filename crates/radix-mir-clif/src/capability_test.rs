@@ -191,11 +191,12 @@ fn text_local_is_capable() {
 }
 
 #[test]
-fn letter_is_capable_and_a_map_of_letters_names_gap() {
+fn scalar_text_one_and_map_of_scalar_text_one_are_capable() {
     let mut types = TypeTable::new();
-    let littera = types.primitive(Primitive::Char);
+    let one = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let string_one = types.intern(Type::BoundedString { capacity: one });
     let number = types.primitive(Primitive::Int);
-    let map = MirType::semantic(types.map(number, littera));
+    let map = MirType::semantic(types.map(number, string_one));
     let vacuum = ty(&types, Primitive::Void);
     let shape = |local_ty: MirType| {
         single_function(FunctionShape {
@@ -210,15 +211,14 @@ fn letter_is_capable_and_a_map_of_letters_names_gap() {
             is_generator: false,
         })
     };
-    let program = shape(MirType::semantic(littera));
+    let program = shape(MirType::semantic(string_one));
     assert!(classify_with_types(&program, &types).is_capable());
 
     let program = shape(map);
-    let verdict = classify_with_types(&program, &types);
-    let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
-    assert_eq!(gaps[0].shape(), "character in a map");
-    assert_eq!(gaps[0].slug(), "clif_character_in_map_not_yet");
+    assert!(
+        classify_with_types(&program, &types).is_capable(),
+        "map of string[1] uses Rep::Text and is capable"
+    );
 }
 
 /// A pre-pass not-yet refusal names its construct, while a device value stays a policy refusal.

@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let char c ← '7'
+    let ascii[1] c ← '7'
     console.out ⇇ "§\n"( c ↦ int)
     console.out ⇇ "§\n"( '0' ↦ int)
     console.out ⇇ "§\n"( 'x' ↦ int ⊥ (-1))
-    let char letter ← 'A'
+    let ascii[1] letter ← 'A'
     console.out ⇇ "§\n"( letter ↦ u32 via code)
-    let char unicode ← "é" ↦ char ⊥ '?'
+    let string[1] unicode ← "é" ↦ string[1] ⊥ "?"
     console.out ⇇ "§\n"( unicode ↦ u32 via code)
 }
 

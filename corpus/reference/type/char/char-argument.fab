@@ -57,19 +57,19 @@ code point.
 import from "norma:console"
 
 class Cell {
-    let char glyph
-    mut char alt
+    let ascii[1] glyph
+    mut ascii[1] alt
 }
 
-fn echo(char c) → char {
+fn echo(ascii[1] c) → ascii[1] {
     return c
 }
 
-fn dash() → char {
+fn dash() → ascii[1] {
     return '-'
 }
 
-fn is_vowel(char c) → bool {
+fn is_vowel(ascii[1] c) → bool {
     return c ≡ 'a' or c ≡ 'e' or c ≡ 'i' or c ≡ 'o' or c ≡ 'u'
 }
 

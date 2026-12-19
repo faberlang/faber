@@ -25,7 +25,8 @@ use radix_types::KernelLowering;
 
 use crate::LibraryImportBinding;
 use crate::library::{
-    LibraryInterfaceCache, LibraryResolver, library_cached_analysis, library_mir_import_contract,
+    LibraryInterfaceCache, LibraryResolver, library_cached_analysis,
+    library_mir_import_contract_result,
 };
 
 /// Summary of one build-time Norma precompilation pass.
@@ -153,8 +154,8 @@ pub fn precompile_norma_sources(
             module: resolved,
         };
 
-        let contract = library_mir_import_contract(&import, &resolver, &mut cache)
-            .ok_or_else(|| format!("rebuild import contract for {specifier}"))?;
+        let contract = library_mir_import_contract_result(&import, &resolver, &mut cache)
+            .map_err(|diag| format!("rebuild import contract for {specifier}: {diag:?}"))?;
         let analysis = library_cached_analysis(&import, &resolver, &mut cache)
             .map_err(|diag| format!("analyze {specifier}: {diag:?}"))?;
 

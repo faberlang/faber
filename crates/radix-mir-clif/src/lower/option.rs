@@ -25,12 +25,7 @@ impl FunctionLower<'_, '_> {
             let picked = self.builder.ins().select(none, fallback, lhs.0);
             return Ok((picked, Rep::Opt));
         }
-        if rhs.1 != result
-            && !matches!(
-                (rhs.1, result),
-                (Rep::Text, Rep::Char) | (Rep::Char, Rep::Text)
-            )
-        {
+        if rhs.1 != result {
             return Err(Decline::new("coalesce fallback representation"));
         }
         let fallback = self.element_bits_unpinned(rhs.0, result)?;
@@ -536,12 +531,7 @@ impl FunctionLower<'_, '_> {
         if have == Rep::ByteRef || want == Rep::ByteRef {
             return Err(Decline::new("byte-list carrier in scalar coercion"));
         }
-        if have == want
-            || matches!(
-                (have, want),
-                (Rep::Text, Rep::Char) | (Rep::Char, Rep::Text)
-            )
-        {
+        if have == want {
             Ok(value)
         } else if have == Rep::Int && want == Rep::Float {
             Ok(self.builder.ins().fcvt_from_sint(types::F64, value))

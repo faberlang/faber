@@ -549,7 +549,7 @@ impl FunctionLower<'_, '_> {
             let succeeded = self.builder.create_block();
             self.builder.ins().brif(status, failed, &[], succeeded, &[]);
             self.builder.switch_to_block(failed);
-            if matches!(err_rep, Rep::Text | Rep::Char | Rep::Opt) {
+            if matches!(err_rep, Rep::Text | Rep::Opt) {
                 let error = self.element_value(payload, err_rep);
                 self.trap_with_text(error)?;
             } else {
@@ -586,7 +586,7 @@ impl FunctionLower<'_, '_> {
                 .ins()
                 .brif(failed, error_branch, &[], call_block, &[]);
             self.builder.switch_to_block(error_branch);
-            if matches!(expected_error_rep, Rep::Text | Rep::Char | Rep::Opt) {
+            if matches!(expected_error_rep, Rep::Text | Rep::Opt) {
                 let (variable, slot_rep) = self.place_slot(error_place)?;
                 let error = self.coerce(shape_error, Rep::Text, expected_error_rep)?;
                 let error = self.coerce(error, expected_error_rep, slot_rep)?;
@@ -1347,7 +1347,7 @@ impl FunctionLower<'_, '_> {
                 .brif(failed, error_branch, &[], call_block, &[]);
 
             self.builder.switch_to_block(error_branch);
-            if matches!(error_rep, Rep::Text | Rep::Char | Rep::Opt) {
+            if matches!(error_rep, Rep::Text | Rep::Opt) {
                 let (variable, slot_rep) = self.place_slot(error_place)?;
                 let error = self.coerce(shape_error, Rep::Text, error_rep)?;
                 let error = self.coerce(error, error_rep, slot_rep)?;
@@ -1636,7 +1636,7 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("cord cursor shape"));
                 };
                 let (text, rep) = self.scalar(text)?;
-                if !matches!(rep, Rep::Text | Rep::Char) {
+                if rep != Rep::Text {
                     return Err(Decline::new("cord cursor over a non-text"));
                 }
                 let letters = self.call_runtime(&abi::TEXT_CHARS, &[text])?;
@@ -1998,7 +1998,7 @@ impl FunctionLower<'_, '_> {
                 let ([receiver], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("character classification shape"));
                 };
-                let (Some(character), Rep::Char) = self.operand(receiver)? else {
+                let (Some(character), Rep::Text) = self.operand(receiver)? else {
                     return Err(Decline::new("character classification receiver"));
                 };
                 let result = self
@@ -2733,7 +2733,7 @@ impl FunctionLower<'_, '_> {
         self.read_back_arguments(&args, &returns)?;
         if let Some(error_ty) = error_ty {
             let error_rep = rep_of(self.state.input.types, error_ty)?;
-            if !matches!(error_rep, Rep::Text | Rep::Char) {
+            if error_rep != Rep::Text {
                 return Err(crate::lower::decline_not_yet!(
                     "answer_handler_error_representation",
                     "answer handler error representation is not yet supported"

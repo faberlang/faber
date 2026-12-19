@@ -37,7 +37,7 @@ import from "norma:console"
 
 main {
     let string raw ← " Héllo "
-    let string[16] s ← raw ↦ string[16]
+    let string[7] s ← raw ↦ string[7]
     console.out ⇇ "§ §\n"(s.length(), s.is_empty())
     console.out ⇇ "§\n"(s.slice(1, 4))
     console.out ⇇ "§\n"(s.uppercase())

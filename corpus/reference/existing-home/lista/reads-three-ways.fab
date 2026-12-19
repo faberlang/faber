@@ -56,8 +56,8 @@ main {
     # at: the element, or a report that a default or a handler takes
     console.out ⇇ "§\n"(xs.at(1) ⊥ 0)
     console.out ⇇ "§\n"(xs.at(far) ⊥ 0)
-    console.out ⇇ "§\n"(s.at(1) ⊥ '?')
-    console.out ⇇ "§\n"(s.at(far) ⊥ '?')
+    console.out ⇇ "§\n"(s.at(1) ⊥ "?")
+    console.out ⇇ "§\n"(s.at(far) ⊥ "?")
 
     do {
         console.out ⇇ "§\n"(xs.at(far))

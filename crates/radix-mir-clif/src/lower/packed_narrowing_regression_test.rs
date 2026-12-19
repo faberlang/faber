@@ -121,11 +121,18 @@ fn packed_narrowing_object_imports_checked_bridge() {
 
 unsafe extern "C" fn exit_with_conversion_message(
     _arena: *const std::ffi::c_void,
-    text: *const u8,
-    length: i64,
+    handle: *const u8,
 ) {
-    // SAFETY: the lowering passes the bytes and length of the runtime failure text.
-    let message = unsafe { std::slice::from_raw_parts(text, usize::try_from(length).unwrap()) };
+    // SAFETY: `handle` points to a runtime text handle (inline `[i64 len][bytes]` or `TextView`).
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    let message = if word0 < 0 {
+        let len = usize::try_from(word0 & ((1_i64 << 62) - 1)).unwrap();
+        let ptr = unsafe { *handle.add(8).cast::<*const u8>() };
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    } else {
+        let len = usize::try_from(word0).unwrap();
+        unsafe { std::slice::from_raw_parts(handle.add(8), len) }
+    };
     eprintln!("{}", String::from_utf8_lossy(message));
     std::process::exit(70);
 }

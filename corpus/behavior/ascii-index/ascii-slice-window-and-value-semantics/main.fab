@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn slice_unit_step(ascii a, int i) → ascii[1] {
+    return a.slice(i, i + 1) ⊥ '?'
+}
+
+main {
+    let ascii raw ← 'abcdefgh'
+    let ascii[6] prefix ← raw.slice(0, 6) ⊥ '------'
+    let ascii[3] mid ← raw[2 ‥ 5]
+    let ascii[3] incl ← raw[2 … 4]
+
+    let int n ← 5
+    let ascii dyn_slice ← raw.slice(1, n) ⊥ ''
+    let ascii dyn_win ← raw[1 ‥ n]
+    let ascii[1] unit ← slice_unit_step(raw, 3)
+
+    let string[6] s6 ← "abcdef"
+    let string[6] s_copy ← s6
+    let ascii[6] a_copy ← prefix
+    let ascii[1] c1 ← 'z'
+    let ascii[1] c2 ← c1
+
+    let () capture → int cap ← fn () capture → int ∴ s6.length() + prefix.length()
+
+    console.out ⇇ "§ § §\n"(prefix, mid, incl)
+    console.out ⇇ "§ § §\n"(dyn_slice, dyn_win, unit)
+    console.out ⇇ "§ § § §\n"(s_copy, a_copy, c2, cap())
+}
+
++++ text stdout
+abcdef cde cde
+bcde bcde d
+abcdef abcdef z 12

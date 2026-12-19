@@ -1196,11 +1196,11 @@ incipit {
 "#,
             Some("be"),
         ),
-        // `code` hint: `littera ↦ u32` is infallible; `u32 ↦ littera` is fallible and needs handler/recovery.
+        // `code` hint: `ascii[1] ↦ u32` is infallible; `u32 ↦ ascii[1]` is fallible and needs handler/recovery.
         (
             "code_infallible_char_to_u32_accepts",
             r#"
-functio to_cp<via C>(littera ch) → u32 {
+functio to_cp<via C>(ascii[1] ch) → u32 {
     redde ch ↦ u32 via C
 }
 incipit {
@@ -1212,8 +1212,8 @@ incipit {
         (
             "code_unhandled_u32_to_char_rejects",
             r#"
-functio from_cp<via C>(u32 n) → littera {
-    redde n ↦ littera via C
+functio from_cp<via C>(u32 n) → ascii[1] {
+    redde n ↦ ascii[1] via C
 }
 incipit {
     nota from_cp<via code>(65 ↦ u32)

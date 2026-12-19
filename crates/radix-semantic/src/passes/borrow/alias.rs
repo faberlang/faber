@@ -1071,6 +1071,7 @@ impl BorrowChecker<'_> {
                 && kind == BorrowKind::Shared
                 && expr.ty.is_some_and(|ty| {
                     self.types.is_bounded_buffer(ty)
+                        || (self.types.is_ref_view(ty) && self.types.is_bounded_text(ty))
                         || super::super::borrow_region::unbounded_byte_ref(self.types, ty)
                 })
                 && let Some(places) = self

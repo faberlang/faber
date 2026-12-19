@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn tail_literal(string[6] s) → string[3] {
+    return s.slice(3, 6)
+}
+
+fn tail_length(string[6] s) → string[3] {
+    return s.slice(3, s.length())
+}
+
+fn widen_string(string s) → int {
+    return s.length()
+}
+
+fn widen_ascii(ascii a) → int {
+    return a.length()
+}
+
+main {
+    let string[_] s6 ← "abcdef"
+    let ascii[_] a6 ← 'abcdef'
+    let string[3] t1 ← tail_literal(s6)
+    let string[3] t2 ← tail_length(s6)
+    let string w_s ← s6
+    let ascii w_a ← a6
+
+    let string src ← "hello world"
+    let string[6] fixed ← src.slice(0, 6) ⊥ "------"
+    let string short_fallback ← src.slice(0, 6) ⊥ ""
+    let string too_short ← "hi"
+    let string[6] exact_ok ← ("abcdef" ↦ string) ↦ string[6] ⊥ "------"
+    let string[6] exact_trap ← too_short ↦ string[6] ⊥ "------"
+    let ascii a_short ← 'hi'
+    let ascii[6] a_exact_trap ← a_short ↦ ascii[6] ⊥ '------'
+
+    console.out ⇇ "§ §\n"(t1, t2)
+    console.out ⇇ "§ §\n"(widen_string(s6), widen_ascii(a6))
+    console.out ⇇ "§ §\n"(w_s, w_a)
+    console.out ⇇ "§\n"(fixed)
+    console.out ⇇ "§\n"(short_fallback)
+    console.out ⇇ "§ § §\n"(exact_ok, exact_trap, a_exact_trap)
+}
+
++++ text stdout
+def def
+6 6
+abcdef abcdef
+hello 
+hello 
+abcdef ------ ------

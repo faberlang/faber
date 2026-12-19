@@ -98,7 +98,7 @@ impl FunctionLower<'_, '_> {
         dynamic: bool,
     ) -> Lowered<Value> {
         let rendered = match rep {
-            Rep::Text | Rep::Char => return Ok(value),
+            Rep::Text => return Ok(value),
             Rep::Regex => self.call_runtime(&abi::REGEX_TEXT, &[value])?,
             Rep::Match => self.call_runtime(&abi::MATCH_TEXT, &[value])?,
             Rep::Dec => self.call_runtime(&abi::DEC_TEXT, &[value])?,
@@ -407,7 +407,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 value
             };
-            let rendered = if matches!(rep, Rep::Text | Rep::Char) {
+            let rendered = if rep == Rep::Text {
                 self.call_runtime(&abi::TEXT_DEBUG, &[value])?
                     .ok_or_else(|| Decline::new("tuple text element"))?
             } else if rep == Rep::Tuple

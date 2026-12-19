@@ -304,6 +304,11 @@ impl TypeChecker<'_> {
             self.check_expr(&mut const_item.value)
         };
 
+        if !const_item.mutable
+            && let Some(len) = self.decoded_text_literal_len(&const_item.value)
+        {
+            self.const_values.const_text_lengths.insert(def_id, len);
+        }
         const_item.ty = Some(ty);
         self.const_values.consts.insert(def_id, ty);
     }

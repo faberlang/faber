@@ -383,6 +383,15 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Length, Rep::Text) => {
                 self.collection_length_text(destination, handle)
             }
+            (MirCollectionOp::TextByteLen, Rep::Text) => {
+                self.collection_byte_len_text(destination, handle)
+            }
+            (MirCollectionOp::SliceFrom, Rep::Text) => {
+                self.collection_slice_from_text(destination, args, handle)
+            }
+            (MirCollectionOp::TextSliceBytes, Rep::Text) => {
+                self.collection_slice_bytes_text(destination, args, handle)
+            }
             (MirCollectionOp::TextEscape, Rep::Text) => {
                 self.collection_escape_text(destination, handle)
             }

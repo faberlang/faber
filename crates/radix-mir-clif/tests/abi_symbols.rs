@@ -232,3 +232,33 @@ fn rational_handle_signatures_match_runtime() {
         );
     }
 }
+
+#[test]
+fn model_a_text_and_text_trap_signatures_match_runtime() {
+    use AbiTy::{I64, Ptr};
+    for (symbol, params, ret) in [
+        (
+            &radix_mir_clif::abi::TEXT_SLICE_FROM,
+            &[Ptr, I64][..],
+            Some(Ptr),
+        ),
+        (
+            &radix_mir_clif::abi::TEXT_SLICE_BYTES,
+            &[Ptr, I64, I64][..],
+            Some(Ptr),
+        ),
+        (&radix_mir_clif::abi::TEXT_BYTE_LEN, &[Ptr][..], Some(I64)),
+        (&radix_mir_clif::abi::TRAP_TEXT, &[Ptr][..], None),
+        (&radix_mir_clif::abi::TRAP_CONVERSION_TEXT, &[Ptr][..], None),
+    ] {
+        assert_eq!(symbol.params, params, "{}", symbol.name);
+        assert_eq!(symbol.ret, ret, "{}", symbol.name);
+        assert!(
+            RUNTIME_SYMBOLS
+                .iter()
+                .any(|entry| entry.name == symbol.name),
+            "{} missing from RUNTIME_SYMBOLS",
+            symbol.name
+        );
+    }
+}

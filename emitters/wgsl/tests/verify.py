@@ -38,7 +38,7 @@ def main() -> int:
     assert meta["target"] == "wgsl"
     assert meta["output_extension"] == "wgsl"
     assert meta["input_tiers"] == ["hir"]
-    assert meta["schema_versions"] == {"hir": 167}
+    assert meta["schema_versions"] == {"hir": 168}
     print("PASS capabilities handshake")
 
     # 1b. Host-to-plugin dispatch via `faber emit --target wgsl`

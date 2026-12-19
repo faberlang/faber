@@ -534,6 +534,9 @@ pub fn map_shape_obligations(
             .map(|entry| (entry.function, map_bindings(entry.bindings)))
             .collect(),
         proven_indexes: wire.proven_indexes.into_iter().collect(),
+        proven_slices: wire.proven_slices.into_iter().collect(),
+        proven_ats: wire.proven_ats.into_iter().collect(),
+        suffix_slices: wire.suffix_slices.into_iter().collect(),
     }
 }
 

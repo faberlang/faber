@@ -3661,6 +3661,12 @@ pub(in crate::lower) struct ShapeLoweringFacts {
     /// Index accesses the checker proved in range: lowered as [`MirProjection::ProvenIndex`].
     /// Absent means checked.
     pub(in crate::lower) proven_indexes: FxHashSet<radix_hir::HirId>,
+    /// `sectio`/`slice` calls the checker proved in range: lowered directly without a checked helper.
+    pub(in crate::lower) proven_slices: FxHashSet<radix_hir::HirId>,
+    /// `apud`/`at` calls the checker proved in range: lowered directly without a checked helper.
+    pub(in crate::lower) proven_ats: FxHashSet<radix_hir::HirId>,
+    /// Text `sectio`/`slice` calls whose end argument is `s.length()` on the same unmodified binding.
+    pub(in crate::lower) suffix_slices: FxHashSet<radix_hir::HirId>,
     pub(in crate::lower) function_size_bindings: FxHashMap<DefId, Vec<RuntimeSizeBinding>>,
 }
 
@@ -3672,6 +3678,9 @@ impl ShapeLoweringFacts {
             call_size_bindings: obligations.call_size_bindings.clone(),
             stores: obligations.stores.clone(),
             proven_indexes: obligations.proven_indexes.clone(),
+            proven_slices: obligations.proven_slices.clone(),
+            proven_ats: obligations.proven_ats.clone(),
+            suffix_slices: obligations.suffix_slices.clone(),
             function_size_bindings: obligations.function_size_bindings.clone(),
         }
     }
@@ -4619,3 +4628,7 @@ mod optional_mut_pipeline_test;
 #[cfg(test)]
 #[path = "lower/generic_method_pipeline_test.rs"]
 mod generic_method_pipeline_test;
+
+#[cfg(test)]
+#[path = "lower/slice_lowering_test.rs"]
+mod slice_lowering_test;

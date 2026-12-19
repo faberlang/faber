@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 functio f(textus s) → vacuum {
-    sit littera c ← exemplum s[0]
+    sit textus[1] c ← exemplum s[0]
     console.out ⇇ "§\n"(c)
 }

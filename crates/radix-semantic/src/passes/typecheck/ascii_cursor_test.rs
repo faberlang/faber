@@ -1,7 +1,7 @@
 //! Typecheck pins for `ascii.cursor()` → `cursor<littera>` (CC-1).
 
 use super::TypeChecker;
-use crate::{Primitive, Resolver, Type, TypeTable};
+use crate::{IndexExpr, Resolver, Type, TypeTable};
 use radix_intrinsics::{
     IntrinsicReceiver, IntrinsicReturnKind, lookup_method_for_type, receivers_for_type,
 };
@@ -22,8 +22,8 @@ fn ascii_cursor_type_is_cursor_of_character() {
         &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String]
     );
     let entry = lookup_method_for_type(&ascii_ty, "cursor", 0).expect("ascii.cursor");
-    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorChar);
-    let element = checker.text_element_type();
+    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorAsciiOne);
+    let element = checker.ascii_one_type();
     let cursor_ty = checker.types.cursor(element);
     let Type::Cursor(inner) = checker.types.get(cursor_ty).clone() else {
         panic!(
@@ -32,8 +32,12 @@ fn ascii_cursor_type_is_cursor_of_character() {
         );
     };
     assert!(
-        matches!(checker.types.get(inner), Type::Primitive(Primitive::Char)),
-        "ascii.cursor() element is littera (D10.1), got {:?}",
+        matches!(
+            checker.types.get(inner),
+            Type::BoundedAscii { capacity }
+                if matches!(checker.types.get_index(*capacity), IndexExpr::Literal(1))
+        ),
+        "ascii.cursor() element is ascii[1], got {:?}",
         checker.types.get(inner)
     );
 }

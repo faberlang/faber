@@ -16,17 +16,6 @@ functio grow_lista() → vacuum ⇥ textus {
     xs.appende(1)
 }
 
-functio grow_textus() → vacuum ⇥ textus {
-    varia textus raw ← "ab"
-    varia textus[8] t ← raw ↦ textus[8]
-    t.appende('c')
-}
-
-functio grow_ascii() → vacuum ⇥ textus {
-    varia ascii[8] a ← 'ab'
-    a.appende('c')
-}
-
 functio grow_octeti() → vacuum ⇥ textus {
     varia lista<b8> raw ← |61|
     varia lista<b8, [8]> o ← raw ↦ lista<b8, [8]>

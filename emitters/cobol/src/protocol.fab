@@ -13,7 +13,7 @@ const string TARGET = "cobol"
 const string OUTPUT_EXT = "cob"
 
 @ public
-const int HIR_SCHEMA = 167
+const int HIR_SCHEMA = 168
 
 @ public
 const string ISSUE_SCHEMA = "cobol_schema_error"
@@ -45,7 +45,7 @@ fn capabilities_json() → string {
   "supports_run": false,
   "input_tiers": ["hir"],
   "schema_versions": {
-    "hir": 167
+    "hir": 168
   }
 }»
 }

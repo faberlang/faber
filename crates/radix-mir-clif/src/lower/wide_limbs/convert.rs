@@ -174,7 +174,7 @@ impl FunctionLower<'_, '_> {
             let bits_v = self.builder.ins().iconst(types::I32, i64::from(dst_bits));
             let signed_v = self.builder.ins().iconst(types::I32, i64::from(dst_signed));
             let failable = match rep {
-                Rep::Text | Rep::Char => {
+                Rep::Text => {
                     let radix = self.wide_radix_hint(&conversion.params);
                     let radix_v = self.builder.ins().iconst(types::I32, radix);
                     self.call_unrooted(

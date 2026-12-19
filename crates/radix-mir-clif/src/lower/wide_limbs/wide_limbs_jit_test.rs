@@ -2924,12 +2924,7 @@ unsafe extern "C" fn agg_union_is_struct(
     0
 }
 
-unsafe extern "C" fn agg_trap_conversion(
-    _arena: *mut std::ffi::c_void,
-    _text: *const u8,
-    _len: i64,
-) {
-}
+unsafe extern "C" fn agg_trap_conversion_text(_arena: *mut std::ffi::c_void, _text: *const u8) {}
 
 #[test]
 fn wide_valor_struct_conversion_and_repeated_replacement_execute_without_boxing() {
@@ -3325,8 +3320,8 @@ fn wide_valor_struct_conversion_and_repeated_replacement_execute_without_boxing(
         ),
         (crate::abi::TRAP.name, trap_value as *const u8),
         (
-            crate::abi::TRAP_CONVERSION.name,
-            agg_trap_conversion as *const u8,
+            crate::abi::TRAP_CONVERSION_TEXT.name,
+            agg_trap_conversion_text as *const u8,
         ),
         (crate::abi::WIDE_LIMBS_COPY.name, agg_wide_copy as *const u8),
         (
@@ -3487,6 +3482,21 @@ unsafe extern "C" fn narrow_overflow_trap(
 ) {
     // SAFETY: The JIT passes a live static diagnostic and its byte length.
     let bytes = unsafe { std::slice::from_raw_parts(text, usize::try_from(len).unwrap()) };
+    eprintln!("{}", std::str::from_utf8(bytes).unwrap());
+    std::process::exit(86);
+}
+
+unsafe extern "C" fn narrow_overflow_trap_text(_arena: *mut std::ffi::c_void, handle: *const u8) {
+    // SAFETY: The JIT passes a live text handle (inline `[i64 len][bytes]` or `TextView`).
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    let bytes = if word0 < 0 {
+        let len = usize::try_from(word0 & ((1_i64 << 62) - 1)).unwrap();
+        let ptr = unsafe { *handle.add(8).cast::<*const u8>() };
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    } else {
+        let len = usize::try_from(word0).unwrap();
+        unsafe { std::slice::from_raw_parts(handle.add(8), len) }
+    };
     eprintln!("{}", std::str::from_utf8(bytes).unwrap());
     std::process::exit(86);
 }
@@ -4048,6 +4058,7 @@ fn run_limb_promotion_image(
         ),
         (crate::abi::TRAP.name, trap),
         (crate::abi::TRAP_CONVERSION.name, trap),
+        (crate::abi::TRAP_CONVERSION_TEXT.name, trap),
         (crate::abi::TRAP_CONVERSION_FAULT.name, trap),
         (
             crate::abi::WIDE_LIMBS_FROM_I128.name,
@@ -4117,7 +4128,7 @@ fn limb_promotion_checked_narrowing_refuses_a_result_above_u64() {
             &program,
             &types,
             &interner,
-            narrow_overflow_trap as *const u8,
+            narrow_overflow_trap_text as *const u8,
         );
         panic!("out-of-range widened result returned");
     }

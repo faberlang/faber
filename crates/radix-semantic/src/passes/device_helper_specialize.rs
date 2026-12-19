@@ -1007,6 +1007,9 @@ fn copy_shape_obligations(
     let mut new_call_size_bindings = Vec::new();
     let mut new_stores = Vec::new();
     let mut new_proven_indexes = Vec::new();
+    let mut new_proven_slices = Vec::new();
+    let mut new_proven_ats = Vec::new();
+    let mut new_suffix_slices = Vec::new();
     for (&old_id, &new_id) in expr_id_map {
         if let Some(relations) = obligations.calls.get(&old_id).cloned() {
             new_calls.push((new_id, relations));
@@ -1020,6 +1023,15 @@ fn copy_shape_obligations(
         if obligations.proven_indexes.contains(&old_id) {
             new_proven_indexes.push(new_id);
         }
+        if obligations.proven_slices.contains(&old_id) {
+            new_proven_slices.push(new_id);
+        }
+        if obligations.proven_ats.contains(&old_id) {
+            new_proven_ats.push(new_id);
+        }
+        if obligations.suffix_slices.contains(&old_id) {
+            new_suffix_slices.push(new_id);
+        }
     }
     obligations.calls.extend(new_calls);
     obligations
@@ -1027,6 +1039,9 @@ fn copy_shape_obligations(
         .extend(new_call_size_bindings);
     obligations.stores.extend(new_stores);
     obligations.proven_indexes.extend(new_proven_indexes);
+    obligations.proven_slices.extend(new_proven_slices);
+    obligations.proven_ats.extend(new_proven_ats);
+    obligations.suffix_slices.extend(new_suffix_slices);
 }
 
 fn copy_tensor_edge_policies(

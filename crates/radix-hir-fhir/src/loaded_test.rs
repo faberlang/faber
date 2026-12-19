@@ -421,7 +421,6 @@ fn lean_consumer_fixture_tables_load() {
         Primitive::Json,
         Primitive::Value,
         Primitive::Ascii,
-        Primitive::Char,
         Primitive::Instant,
         Primitive::Signed,
         Primitive::Unsigned,

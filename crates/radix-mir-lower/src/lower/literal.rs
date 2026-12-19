@@ -137,14 +137,9 @@ impl FunctionBuilder<'_> {
             }
             HirLiteral::Ascii(value) => {
                 let operand = MirOperand::Constant(MirConstant::Ascii(*value));
-                // A bare ASCII constant cannot satisfy bounded ASCII or a scalar letter slot; a
+                // A bare ASCII constant cannot satisfy a bounded ASCII slot; a
                 // typed temp preserves the analyzed literal type.
-                match ty.filter(|ty| {
-                    matches!(
-                        self.normalized_type(*ty),
-                        Type::BoundedAscii { .. } | Type::Primitive(Primitive::Char)
-                    )
-                }) {
+                match ty.filter(|ty| matches!(self.normalized_type(*ty), Type::BoundedAscii { .. })) {
                     Some(ty) => Some(self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(ty), span)),
                     None => Some(operand),
                 }

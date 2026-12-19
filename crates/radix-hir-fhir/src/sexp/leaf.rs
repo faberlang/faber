@@ -26,7 +26,7 @@ leaf_codec!(encode_primitive, decode_primitive, radix_types::Primitive, {
     Ascii => "ascii", String => "string", Int => "int", Float => "float",
     Bool => "bool", None => "none", Void => "void", Never => "never",
     Unknown => "unknown", Bytes => "bytes", Regex => "regex", Match => "match",
-    Json => "json", Value => "value", Instant => "instant", Char => "char",
+    Json => "json", Value => "value", Instant => "instant",
     Signed => "signed", Unsigned => "unsigned", Decimal => "decimal"
 });
 leaf_codec!(encode_int_policy, decode_int_policy, radix_types::IntPolicy, {

@@ -1,0 +1,98 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn tail_after_triple_slash(string s) → string {
+    if s.starts_with("///") {
+        return s.slice(3, s.length()) ⊥ ""
+    }
+
+    return s
+}
+
+fn after_arrow(string s) → string {
+    let int ∪ none pos ← s.find("←")
+
+    if pos ≢ null {
+        return s.slice(pos + 1, s.length()) ⊥ ""
+    }
+
+    return ""
+}
+
+fn ascii_after_colon(ascii a) → ascii {
+    let int ∪ none pos ← a.find(':')
+
+    if pos ≢ null {
+        return a.slice(pos + 1, a.length()) ⊥ ''
+    }
+
+    return ''
+}
+
+main {
+    let string doc ← "///hello ← ≡ ⊥ 🚀"
+    let string trimmed ← tail_after_triple_slash(doc)
+    console.out ⇇ "§\n"(trimmed)
+    console.out ⇇ "§\n"(after_arrow(doc))
+
+    let ascii kv ← 'key:val'
+    console.out ⇇ "§\n"(ascii_after_colon(kv))
+
+    # Build a > 2048-scalar Unicode string spanning multiple chunks.
+    mut list<string> parts ← ["///"]
+    mut int i ← 0
+
+    for ∞ while i ≺ 1100 {
+        parts.append("←≡")
+        i ← i + 1
+    }
+
+    parts.append("🚀end")
+    let string big ← parts.join("")
+    let string big_tail ← tail_after_triple_slash(big)
+    let int big_len ← big.length()
+    let int big_tail_len ← big_tail.length()
+    console.out ⇇ "§ §\n"(big_len, big_tail_len)
+
+    let int ∪ none rocket_pos ← big.find("🚀")
+    let int rp ← rocket_pos ⁇ 0
+    console.out ⇇ "§\n"(rp)
+    console.out ⇇ "§\n"(big.slice(rp, big.length()) ⊥ "")
+    console.out ⇇ "§\n"((big.slice(rp, rp + 1) ⊥ "") ≡ (big.at(rp) ⊥ ""))
+
+    # Exact-length scalar reads and lossless coalesce widening.
+    let string[1] s_at ← doc.at(9) ⊥ "?"
+    let string s_at_wide ← doc.at(9) ⊥ ""
+    let string s_get_wide ← doc.get(9) ⁇ ""
+    let string s_get_oob ← doc.get(999) ⁇ ""
+    let string[1] s_get_same ← doc.get(999) ⁇ "?"
+    console.out ⇇ "§ § § '§' §\n"(s_at, s_at_wide, s_get_wide, s_get_oob, s_get_same)
+
+    let ascii[1] a_at ← kv.at(3) ⊥ '?'
+    let ascii a_get_wide ← kv.get(3) ⁇ ''
+    let ascii a_get_oob ← kv.get(99) ⁇ ''
+    let ascii[1] a_get_same ← kv.get(99) ⁇ '?'
+    console.out ⇇ "§ § '§' §\n"(a_at, a_get_wide, a_get_oob, a_get_same)
+
+    console.out ⇇ "§\n"((doc.slice(9, 10) ⊥ "") ≡ s_at_wide)
+    console.out ⇇ "§\n"((kv.slice(3, 4) ⊥ '') ≡ a_get_wide)
+}
+
++++ text stdout
+hello ← ≡ ⊥ 🚀
+ ≡ ⊥ 🚀
+val
+2207 2204
+2203
+🚀end
+true
+← ← ← '' ?
+: : '' ?
+true
+true

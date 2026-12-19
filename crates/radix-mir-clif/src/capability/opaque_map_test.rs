@@ -9,9 +9,12 @@ fn opaque_intersection_map_keeps_key_and_nested_type_guards() {
     let b = types.intern(Type::Interface(DefId(2)));
     let intersection = types.intern(Type::Intersection(vec![a, b]));
     let text = types.primitive(Primitive::String);
-    let char_ty = types.primitive(Primitive::Char);
+    let bad_key_ty = types.intern(Type::SizedNumeric(
+        Primitive::Float,
+        radix_types::NumericWidth::D64,
+    ));
     let map = types.intern(Type::Map(text, intersection));
-    let bad_key = types.intern(Type::Map(char_ty, intersection));
+    let bad_key = types.intern(Type::Map(bad_key_ty, intersection));
     let nested = types.intern(Type::Array(map));
     let ledger = types.intern(Type::Ledger(text, intersection));
     let parameter = types.intern(Type::Param(radix_lexer::Symbol(99)));
@@ -27,7 +30,7 @@ fn opaque_intersection_map_keeps_key_and_nested_type_guards() {
     capability.check_slot_type(MirType::semantic(nested));
     capability.check_slot_type(MirType::semantic(ledger));
     capability.check_slot_type(MirType::semantic(generic_map));
-    assert_eq!(capability.gaps[0].slug(), "clif_character_in_map_not_yet");
+    assert_eq!(capability.gaps[0].slug(), "clif_sized_numeric_not_yet");
     for gap in &capability.gaps[1..] {
         assert_eq!(gap.slug(), "clif_union_not_yet");
     }

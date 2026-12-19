@@ -13,10 +13,10 @@ const string TARGET = "wgsl"
 const string OUTPUT_EXT = "wgsl"
 
 @ public
-const int HIR_SCHEMA = 167
+const int HIR_SCHEMA = 168
 
 @ public
-const int HIR_SHAPE_HASH = 6882482212974391966
+const string HIR_SHAPE_HASH = "12781715962893059267"
 
 @ public
 const string ISSUE_UNSUPPORTED = "wgsl_target_unsupported"
@@ -39,7 +39,7 @@ fn capabilities_json() → string {
   "supports_run": false,
   "input_tiers": ["hir"],
   "schema_versions": {
-    "hir": 167
+    "hir": 168
   }
 }»
 }

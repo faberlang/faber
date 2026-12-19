@@ -28,7 +28,7 @@ import from "norma:console"
 #
 # Common mistakes:
 #   • Expecting `≈` to compare text — `≈` is numeric only.
-#   • Expecting a capacity to matter — `string[8]` holding "hi" equals "hi".
+#   • Expecting a different length to match — `string[N]` / `ascii[N]` hold exact length N.
 #
 # See also: ≡, ≢, string, ascii
 # =============================================================================
@@ -36,8 +36,8 @@ import from "norma:console"
 main {
     let string s ← "hi"
     let ascii a ← 'hi'
-    let string[8] sized ← s ↦ string[8]
-    let ascii[4] code ← a ↦ ascii[4]
+    let string[2] sized ← s ↦ string[2]
+    let ascii[2] code ← a ↦ ascii[2]
     console.out ⇇ "§\n"(s ≅ a)
     console.out ⇇ "§\n"(a ≅ sized)
     console.out ⇇ "§\n"(sized ≅ code)
