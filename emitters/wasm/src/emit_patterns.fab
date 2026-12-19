@@ -72,6 +72,8 @@ fn emit_variant_pattern_cond(
 fn emit_type_test_pattern_cond(
     sexp.Tree htree,
     list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
     mb.WasmModule mod,
     mut es.FnState st,
     mut es.EmitErr err,
@@ -79,7 +81,7 @@ fn emit_type_test_pattern_cond(
     int subj_loc,
     string subj_kind
 ) → void {
-    if pks.length() ≺ 2 or subj_kind ≢ "option" {
+    if pks.length() ≺ 2 {
         err.set_err("wasm_unsupported_pattern_not_yet", "type-test", «unsupported type-test pattern on §»(subj_kind))
         return
     }
@@ -90,6 +92,19 @@ fn emit_type_test_pattern_cond(
     }
 
     let int test_ty ← hir.parse_int_atom(htree, pks[1])
+
+    if subj_kind ≢ "option" {
+        let string test_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, test_ty)
+
+        if subj_kind ≡ "unsupported" or subj_kind ≡ "interface" or test_kind ≡ "unsupported" {
+            err.set_err("wasm_unsupported_pattern_not_yet", "type-test", «unsupported type-test pattern on §»(subj_kind))
+            return
+        }
+
+        st.i32_const(when subj_kind ≡ test_kind then 1 else 0)
+        return
+    }
+
     st.local_get(subj_loc)
     st.call(mod.imp_option_is_present)
 
@@ -112,12 +127,8 @@ fn emit_type_test_pattern_bindings(
 ) → void {
     if pks.length() ≺ 4 or hir.is_nil(htree, pks[3]) then return
 
-    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty) ≢ "option" then return
-
+    let string subj_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty)
     let int test_ty ← hir.parse_int_atom(htree, pks[1])
-
-    if et.is_none_type(htree, type_nodes, test_ty) then return
-
     let int bnode ← pks[3]
 
     if hir.head_sym(htree, bnode) ≢ "binding" then return
@@ -127,9 +138,23 @@ fn emit_type_test_pattern_bindings(
     if bks.length() ≺ 2 then return
 
     let int bdef ← hir.decode_def_id(htree, bks[1])
-    let int bwty ← et.wasm_val_type_of_kind(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, test_ty))
+    let string test_kind ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, test_ty)
+    let int bwty ← et.wasm_val_type_of_kind(test_kind)
 
     if bwty ≡ 0 then return
+
+    if subj_kind ≢ "option" {
+        if subj_kind ≡ test_kind {
+            let int bloc ← st.alloc_local(bdef, bwty)
+            st.set_local_ty_id(bdef, test_ty)
+            st.local_get(subj_loc)
+            st.local_set(bloc)
+        }
+
+        return
+    }
+
+    if et.is_none_type(htree, type_nodes, test_ty) then return
 
     let int bloc ← st.alloc_local(bdef, bwty)
     st.set_local_ty_id(bdef, test_ty)

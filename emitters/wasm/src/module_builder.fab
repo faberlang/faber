@@ -43,6 +43,7 @@ class StructMeta {
     let list<string> field_names
     let list<int> field_types
     let list<int> field_opt_codes
+    let list<int> field_ty_ids
     let int ctor_import_idx
 }
 
@@ -174,6 +175,10 @@ class WasmModule {
     mut int imp_array_contains_f64
     mut int imp_interval_new
     mut int imp_interval_contains
+    mut int imp_interval_start
+    mut int imp_interval_end
+    mut int imp_interval_step
+    mut int imp_interval_inclusive
     mut int imp_array_reverse
     mut int imp_array_sort
     mut int imp_array_sort_by_keys
@@ -387,6 +392,10 @@ class WasmModule {
         self.imp_array_contains_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_contains_f64", [i32, f64], [i32])
         self.imp_interval_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_interval_new", [i64, i64, i64, i32, i32], [i32])
         self.imp_interval_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_interval_contains", [i32, i64], [i32])
+        self.imp_interval_start ← self.add_import("faber_rt_v1", "__faber_rt_v1_interval_start", [i32], [i64])
+        self.imp_interval_end ← self.add_import("faber_rt_v1", "__faber_rt_v1_interval_end", [i32], [i64])
+        self.imp_interval_step ← self.add_import("faber_rt_v1", "__faber_rt_v1_interval_step", [i32], [i64])
+        self.imp_interval_inclusive ← self.add_import("faber_rt_v1", "__faber_rt_v1_interval_inclusive", [i32], [i32])
         self.imp_array_reverse ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_reverse", [i32], [i32])
         self.imp_array_sort ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort", [i32], [i32])
         self.imp_array_sort_by_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort_by_keys", [i32, i32, i32, i32, i32], [i32])
@@ -543,7 +552,7 @@ class WasmModule {
         self.table_funcs[slot] ← fidx
     }
 
-    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes, string field_eq_kinds) → int {
+    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes, string field_eq_kinds, list<int> field_ty_ids) → int {
         let int sidx ← self.structs.length()
         let int genus_id ← sidx + 1
         mut list<int> params ← [binary.VAL_I32]
@@ -562,6 +571,7 @@ class WasmModule {
             field_names ← field_names,
             field_types ← field_types,
             field_opt_codes ← field_opt_codes,
+            field_ty_ids ← field_ty_ids,
             ctor_import_idx ← ctor_idx
         })
         return sidx
@@ -872,6 +882,10 @@ fn new_module() → WasmModule {
         imp_array_contains_f64 ← -1,
         imp_interval_new ← -1,
         imp_interval_contains ← -1,
+        imp_interval_start ← -1,
+        imp_interval_end ← -1,
+        imp_interval_step ← -1,
+        imp_interval_inclusive ← -1,
         imp_array_reverse ← -1,
         imp_array_sort ← -1,
         imp_array_sort_by_keys ← -1,

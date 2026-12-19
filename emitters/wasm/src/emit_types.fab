@@ -169,7 +169,7 @@ fn compute_type_kind(
         if ik ≡ "string" then return "cursor-string"
     }
 
-    if head ≡ "struct" then return "struct"
+    if head ≡ "struct" or head ≡ "record" then return "struct"
 
     if head ≡ "interface" then return "interface"
 
@@ -305,7 +305,11 @@ fn struct_def_of_type(
 
     if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" then return struct_def_of_type(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
 
-    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "struct" or kn ≺ 2 then return -1
+    if nid ≺ 0 then return -1
+
+    if hir.head_sym(htree, nid) ≡ "record" then return -1000000 - nid
+
+    if hir.head_sym(htree, nid) ≢ "struct" or kn ≺ 2 then return -1
 
     return hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
 }

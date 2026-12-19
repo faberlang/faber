@@ -70,7 +70,7 @@ fn opt_target_code_in(
 
 @ public
 fn resolve_struct_idx(mb.WasmModule mod, list<ug.UnitInfo> units, int uid, int local_def_id) → int {
-    if local_def_id ≺ 0 then return -1
+    if local_def_id ≡ -1 then return -1
 
     let int direct ← mod.find_struct(uid, local_def_id)
 
@@ -175,7 +175,7 @@ fn collect_struct(
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds)
+    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
 
     for range 0 ‥ fty_ids.length() let fi {
         let int fty_id ← fty_ids[fi]
@@ -252,7 +252,7 @@ fn collect_interface_struct(
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds)
+    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
 
     for range 0 ‥ fty_ids.length() let fi {
         let int fty_id ← fty_ids[fi]
@@ -334,7 +334,7 @@ fn collect_enum_variant(
 
     units[uid].resolved_types ← rtypes
     units[uid].type_kinds ← tkinds
-    let int ? ← mod.register_struct(uid, vdef, vname, fnames, ftypes, fopt_codes, feq_kinds)
+    let int ? ← mod.register_struct(uid, vdef, vname, fnames, ftypes, fopt_codes, feq_kinds, fty_ids)
 
     for from fty_ids let fty_id {
         ensure_type_structs(
@@ -492,7 +492,7 @@ fn ensure_struct_registered(
     int uid,
     int local_def_id
 ) → int {
-    if local_def_id ≺ 0 then return -1
+    if local_def_id ≡ -1 then return -1
 
     let int existing ← resolve_struct_idx(mod, units, uid, local_def_id)
 
@@ -689,6 +689,27 @@ fn ensure_type_structs(
     let list<int> ks ← hir.kids_or_empty(htree, nid)
 
     switch head {
+        case "record" {
+            let int rec_def ← -1000000 - nid
+
+            if mod.find_struct(uid, rec_def) ≺ 0 {
+                let int ? ← collect_interface_struct(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    rec_def,
+                    «__record_§»(ty_id),
+                    nid
+                )
+            }
+        }
         case "struct" {
             if ks.length() ≽ 2 {
                 let int ? ← ensure_struct_registered(
