@@ -11,7 +11,10 @@ fn scalar_wide_bounds_prove_exact_results() {
     assert!(!result_fits(MirBinOp::Sub, unsigned, unsigned, u128_width));
     assert!(result_fits(MirBinOp::Add, signed, signed, i128_width));
     assert!(result_fits(MirBinOp::Sub, signed, unsigned, i128_width));
-    assert!(!result_fits(MirBinOp::Mul, signed, signed, i128_width));
+    assert!(result_fits(MirBinOp::Mul, signed, signed, i128_width));
+    assert!(result_fits(MirBinOp::Mul, unsigned, unsigned, u128_width));
+    assert!(!result_fits(MirBinOp::Mul, unsigned, unsigned, i128_width));
+    assert!(result_fits(MirBinOp::Mul, signed, unsigned, i128_width));
     assert!(!result_fits(
         MirBinOp::Add,
         unsigned,
@@ -355,4 +358,47 @@ fn scalar_wide_escaping_value_keeps_limb_path() {
         true,
     );
     assert!(ir.contains(WIDE_BINOP_SIGNATURE), "{ir}");
+}
+
+#[test]
+fn scalar_wide_native_products_execute_without_limb_binary() {
+    let cases = [
+        (
+            NumericWidth::U64,
+            NumericWidth::U64,
+            NumericWidth::UnsignedBits(128),
+            MirConstant::UInt(u64::MAX),
+            MirConstant::UInt(u64::MAX),
+            (1, u64::MAX - 1),
+        ),
+        (
+            NumericWidth::I64,
+            NumericWidth::I64,
+            NumericWidth::SignedBits(128),
+            MirConstant::Int(i64::MIN),
+            MirConstant::Int(i64::MIN),
+            (0, 1 << 62),
+        ),
+        (
+            NumericWidth::I64,
+            NumericWidth::U64,
+            NumericWidth::SignedBits(128),
+            MirConstant::Int(-2),
+            MirConstant::UInt(u64::MAX),
+            (2, u64::MAX - 1),
+        ),
+        (
+            NumericWidth::U64,
+            NumericWidth::I64,
+            NumericWidth::SignedBits(128),
+            MirConstant::UInt(u64::MAX),
+            MirConstant::Int(-1),
+            (1, u64::MAX),
+        ),
+    ];
+    for (a, b, width, left, right, expected) in cases {
+        let (slot, ir) = run_case(MirBinOp::Mul, a, b, width, left, right, false);
+        assert_eq!((slot[1], slot[2]), expected);
+        assert!(!ir.contains(WIDE_BINOP_SIGNATURE), "{ir}");
+    }
 }

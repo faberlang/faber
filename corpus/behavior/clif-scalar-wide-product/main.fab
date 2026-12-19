@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn uu(u64 a, u64 b) → u128 ∴ a * b
+fn ss(i64 a, i64 b) → i128 ∴ a * b
+fn su(i64 a, u64 b) → i128 ∴ a * b
+fn back(u64 a, u64 b, u64 c) → u128 ∴ (a * b * c) / a
+
+main {
+    let u64 max ← 18446744073709551615
+    let i64 min ← -9223372036854775808
+    console.out ⇇ "§\n"(uu(max, max))
+    console.out ⇇ "§\n"(ss(min, min))
+    console.out ⇇ "§\n"(su(-2, max))
+    console.out ⇇ "§\n"(back(max, max, max))
+}
+
++++ text stdout
+340282366920938463426481119284349108225
+85070591730234615865843651857942052864
+-36893488147419103230
+340282366920938463426481119284349108225

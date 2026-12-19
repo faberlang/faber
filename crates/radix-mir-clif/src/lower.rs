@@ -1732,7 +1732,7 @@ impl FunctionLower<'_, '_> {
                 ));
             }
             (MirValueKind::Binary { op, lhs, rhs }, Rep::WideInt(width)) if scalar_wide => (
-                Some(self.scalar_wide_add_sub_into(place, *op, lhs, rhs, width)?),
+                Some(self.scalar_wide_into(place, *op, lhs, rhs, width)?),
                 target_rep,
             ),
             _ => match self.checked_wrapping_product(place, value, target_rep)? {
