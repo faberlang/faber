@@ -48,10 +48,10 @@ main {
     let int taken ← take_bounded("héll")
     let string[4] made ← make_bounded()
 
-    let char c0 ← accented[1]
-    let char c1 ← accented.get(1) coalesce '?'
-    let char c2 ← accented.at(1) ⊥ '?'
-    let char c3 ← accented.at(99) ⊥ '?'
+    let string[1] c0 ← accented[1]
+    let string[1] c1 ← accented.get(1) coalesce "?"
+    let string[1] c2 ← accented.at(1) ⊥ "?"
+    let string[1] c3 ← accented.at(99) ⊥ "?"
 
     console.out ⇇ "§\n"(greeting)
     console.out ⇇ "§\n"(accented)

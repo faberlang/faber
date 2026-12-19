@@ -13,6 +13,6 @@ importa ex "norma:console"
 
 incipit {
     sit textus s ← "ab"
-    sit lista<littera> xs ← s.cursor() ↦ lista<littera>
+    sit lista<textus[1]> xs ← s.cursor() ↦ lista<textus[1]>
     console.out ⇇ "§\n"(xs)
 }

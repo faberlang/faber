@@ -1869,7 +1869,7 @@ help = "請將提示以 {via} 子句形式寫在目標型別之後：`{lista}<b8
 
 [diagnostics.E0390]
 message = "轉換提示不是型別引數"
-help = "請將提示以 {via} 子句形式寫在目標型別之後：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`、`{littera} {via} {code}`"
+help = "請將提示以 {via} 子句形式寫在目標型別之後：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "請使用 ⊥ 作為轉換的預設值"
@@ -5665,8 +5665,8 @@ message = "轉換為 {bivalens} 不會失敗，因此不接受 `⊥` 預設值"
 help = "請移除復原分支；直接使用真值結果即可"
 
 [diagnostics.E1351]
-message = "{code} 提示僅支援 `{littera} ↦ u32 {via} {code}`（讀取碼位）以及 `{numerus} ↦ {littera} {via} {code}`（建構字元）"
-help = "請使用 `{littera} ↦ u32 {via} {code}` 或 `{numerus} ↦ {littera} {via} {code}`；不使用 {code} 時，數值會轉換為其數字字元"
+message = "{code} 提示僅支援 `textus[1] ↦ u32 {via} {code}`（讀取碼位）以及 `{numerus} ↦ textus[1] {via} {code}`（建構字元）"
+help = "請使用 `textus[1] ↦ u32 {via} {code}` 或 `{numerus} ↦ textus[1] {via} {code}`；不使用 {code} 時，數值會轉換為其數字字元"
 
 [diagnostics.E1352]
 message = "在複數值與 `{lista}<b8>` 之間轉換需要明確指定位元組序"

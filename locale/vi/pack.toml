@@ -1869,7 +1869,7 @@ help = "hãy viết gợi ý dưới dạng mệnh đề {via} sau kiểu đích
 
 [diagnostics.E0390]
 message = "gợi ý chuyển đổi không phải là đối số kiểu"
-help = "hãy viết gợi ý dưới dạng mệnh đề {via} sau kiểu đích: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "hãy viết gợi ý dưới dạng mệnh đề {via} sau kiểu đích: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "hãy dùng ⊥ cho giá trị mặc định của phép chuyển đổi"
@@ -5665,8 +5665,8 @@ message = "phép chuyển đổi sang {bivalens} không thể thất bại nên 
 help = "hãy bỏ nhánh phục hồi; dùng trực tiếp kết quả đúng/sai"
 
 [diagnostics.E1351]
-message = "gợi ý {code} chỉ chuyển đổi `{littera} ↦ u32 {via} {code}` (đọc mã điểm) và `{numerus} ↦ {littera} {via} {code}` (tạo ký tự)"
-help = "hãy dùng `{littera} ↦ u32 {via} {code}` hoặc `{numerus} ↦ {littera} {via} {code}`; không có {code} thì số sẽ chuyển đổi thành các chữ số của nó"
+message = "gợi ý {code} chỉ chuyển đổi `textus[1] ↦ u32 {via} {code}` (đọc mã điểm) và `{numerus} ↦ textus[1] {via} {code}` (tạo ký tự)"
+help = "hãy dùng `textus[1] ↦ u32 {via} {code}` hoặc `{numerus} ↦ textus[1] {via} {code}`; không có {code} thì số sẽ chuyển đổi thành các chữ số của nó"
 
 [diagnostics.E1352]
 message = "việc chuyển đổi giữa giá trị phức và `{lista}<b8>` yêu cầu thứ tự byte tường minh"

@@ -254,14 +254,14 @@ fn ascii_snapshot(ascii initial) async → int ⇥ string {
     return value
 }
 
-fn fetch_char(char value) async → int ⇥ string {
+fn fetch_char(ascii[1] value) async → int ⇥ string {
     if value ≡ 'a' { throw "bad-char" }
 
     return 14
 }
 
-fn char_snapshot(char initial) async → int ⇥ string {
-    mut char value ← initial
+fn char_snapshot(ascii[1] initial) async → int ⇥ string {
+    mut ascii[1] value ← initial
     let _ pending ← fetch_char(value)
     value ← 'b'
     let int result ↢ pending

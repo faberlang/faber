@@ -5086,6 +5086,14 @@ impl TypeChecker<'_> {
                 source.span,
                 radix_diagnostics::DiagnosticId::RegexConversionOperandTypeMismatch,
             );
+        } else if matches!(self.types.get(source_resolved), Type::BoundedString { .. }) {
+            let text = self.text_type();
+            self.unify_assign_issue(
+                source_ty,
+                text,
+                source.span,
+                radix_diagnostics::DiagnosticId::RegexConversionOperandTypeMismatch,
+            );
         } else if !self.is_text(source_resolved) {
             self.invalid_conversion(
                 radix_diagnostics::DiagnosticId::RegexOperandUnsupported,

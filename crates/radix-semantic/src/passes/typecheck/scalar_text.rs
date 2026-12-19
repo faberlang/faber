@@ -437,8 +437,11 @@ impl TypeChecker<'_> {
         rhs_ty: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
+        let lhs_is_string = self.is_string_one(lhs_ty);
+        let rhs_is_string = self.is_string_one(rhs_ty);
         if self.is_char_order_type(lhs_ty)
             && self.is_char_order_type(rhs_ty)
+            && lhs_is_string == rhs_is_string
             && self.char_order_operand_ok(lhs, lhs_ty)
             && self.char_order_operand_ok(rhs, rhs_ty)
         {

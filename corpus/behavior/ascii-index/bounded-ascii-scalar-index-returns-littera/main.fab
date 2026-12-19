@@ -13,6 +13,6 @@ importa ex "norma:console"
 
 incipit {
     sit ascii[8] source ← 'abcdefgh'
-    sit littera c ← source[1]
+    sit ascii[1] c ← source[1]
     console.out ⇇ "§\n"(c)
 }

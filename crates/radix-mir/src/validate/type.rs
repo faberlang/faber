@@ -1378,7 +1378,7 @@ impl Validator<'_, '_> {
             return;
         }
         if self.integer_constant_fits(operand, expected)
-            || self.littera_constant_fits(operand, expected)
+            || self.bounded_text_constant_fits(operand, expected)
             || self.policy_float_constant_fits(operand, expected)
         {
             return;
@@ -1386,16 +1386,24 @@ impl Validator<'_, '_> {
         self.error(span, message);
     }
 
-    /// Admit an ASCII constant in a character slot despite its default ASCII type.
-    /// Only the constant and destination kinds are checked; this helper relies
-    /// on the producer for the single-scalar payload requirement.
-    fn littera_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
-        matches!(operand, MirOperand::Constant(MirConstant::Ascii(_)))
-            && matches!(
-                self.type_kind(expected),
-                Type::BoundedAscii { capacity }
-                    if matches!(self.context.types.get_index(*capacity), IndexExpr::Literal(1))
-            )
+    /// Admit a string or ASCII constant in an exact-length text slot (including
+    /// inside a union slot such as `int ∪ string[1]`). Only the constant family
+    /// and destination family are checked; exact length is enforced by semantic
+    /// analysis.
+    fn bounded_text_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
+        let is_ascii = match operand {
+            MirOperand::Constant(MirConstant::Ascii(_)) => true,
+            MirOperand::Constant(MirConstant::String(_)) => false,
+            _ => return false,
+        };
+        match self.type_kind(expected) {
+            Type::BoundedAscii { .. } => is_ascii,
+            Type::BoundedString { .. } => !is_ascii,
+            Type::Union(members) => members
+                .iter()
+                .any(|&member| self.bounded_text_constant_fits(operand, MirType::semantic(member))),
+            _ => false,
+        }
     }
 
     /// Admit a default-typed float literal in a policy-float slot.

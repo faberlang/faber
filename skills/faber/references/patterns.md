@@ -812,7 +812,7 @@ A genuinely open predicate (shrinking search, data-dependent stride) stays `for 
 
 **Text surgery states the operation: `s.replace(from, to)`, `s.starts_with(prefix)`, `s.ends_with(suffix)`, `s.slice(a, b)`. A per-character walk that appends to a list, joins, and rebuilds the text is the anti form.**
 
-non-preferred · Evidence: `lib/norma/src/emitter.fab` escapes in one `replace` chain and tests suffixes with `ends_with`; `lib/norma/src/toml/solve.fab` slices UTF-8 byte ranges once per token via `text_range`. A scalar text read returns `char`, so a 1-character window is the substring `x[i ‥ i + 1]` or `x.slice(i, i + 1)` — allocating one per character of a long text is the cliff.
+non-preferred · Evidence: `lib/norma/src/emitter.fab` escapes in one `replace` chain and tests suffixes with `ends_with`; `lib/norma/src/toml/solve.fab` slices UTF-8 byte ranges once per token via `text_range`. A scalar text read returns `string[1]` or `ascii[1]` (same representation as a 1-scalar slice `x[i ‥ i + 1]` / `x.slice(i, i + 1)`); iterating or slicing scalar-by-scalar to rebuild text is slower than `replace` / `starts_with` / `slice`.
 
 ```text
 # ✗ per-character scan and rebuild

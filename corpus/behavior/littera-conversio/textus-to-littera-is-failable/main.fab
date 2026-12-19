@@ -1,7 +1,9 @@
 +++ toml
 origin = "crates/radix-semantic/src/passes/typecheck/littera_conversio_test.rs::textus_to_littera_is_failable"
 locale = "la"
-diagnostics = ["E1956"]
+
+[case.expect]
+check_only = true
 
 +++ faber
-functio f(textus s) → littera ⇥ numerus { redde s ↦ littera }
+functio f(textus s) → textus[1] ⇥ numerus { redde s ↦ textus[1] }

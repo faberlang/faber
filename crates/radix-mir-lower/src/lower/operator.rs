@@ -594,7 +594,20 @@ impl FunctionBuilder<'_> {
         operand: MirOperand,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let source_ty = self.expr_ty(expr)?;
+        // Range-index text windows project to the unbounded family (`string` / `ascii`)
+        // in MIR place validation even when HIR proves an exact length `N`.
+        if let MirOperand::Place(place) = &operand
+            && let Some(radix_mir::MirProjection::Index(index_op) | radix_mir::MirProjection::ProvenIndex(index_op)) =
+                place.projections.last()
+            && self
+                .operand_carrier_ty(index_op)
+                .is_some_and(|ty| matches!(self.normalized_type(ty.semantic_id()), Type::Range(..)))
+        {
+            return Some(operand);
+        }
+        let source_ty = self
+            .operand_carrier_ty(&operand)
+            .or_else(|| self.expr_ty(expr))?;
         if !matches!(
             self.normalized_type(source_ty.semantic_id()),
             Type::BoundedString { .. } | Type::BoundedAscii { .. }

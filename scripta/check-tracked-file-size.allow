@@ -1170,7 +1170,7 @@
 # Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
 # Raised for exact wrapping of large rounded float stores.
 # Raised for packed tensor byte image conversion plans and lowering.
-293101 crates/radix-mir-clif/src/lower/convert.rs
+294171 crates/radix-mir-clif/src/lower/convert.rs
 
 # CLIF lowering regressions include packed image conversion and byte-order refusal.
 # Registers indexed tensor row bridge regression tests.

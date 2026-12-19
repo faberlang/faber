@@ -13,7 +13,7 @@ importa ex "norma:console"
 
 functio f(textus s) → vacuum {
     itera ex s sit c {
-        sit littera x ← c
+        sit textus[1] x ← c
         console.out ⇇ "§\n"(x)
     }
 }

@@ -1869,7 +1869,7 @@ help = "اكتب التلميح كجملة `{via}` بعد الهدف: `{lista}<b
 
 [diagnostics.E0390]
 message = "تلميح التحويل ليس وسيط نوع"
-help = "اكتب التلميح كجملة `{via}` بعد الهدف: `u32 {via} {le}`، `{ascii}<{magnitudo} 8> {via} {hex}`، `{littera} {via} {code}`"
+help = "اكتب التلميح كجملة `{via}` بعد الهدف: `u32 {via} {le}`، `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "استخدم `⊥` للقيمة الافتراضية في التحويل"
@@ -5665,8 +5665,8 @@ message = "التحويل إلى `{bivalens}` لا يمكن أن يفشل، لذ
 help = "أزل ذراع الاسترداد؛ واستخدم نتيجة الصواب مباشرة"
 
 [diagnostics.E1351]
-message = "تلميح `{code}` يحوّل فقط `{littera} ↦ u32 {via} {code}` (لقراءة نقطة ترميز) و`{numerus} ↦ {littera} {via} {code}` (لبناء محرف)"
-help = "استخدم `{littera} ↦ u32 {via} {code}` أو `{numerus} ↦ {littera} {via} {code}`؛ فبدون `{code}` يتحول الرقم إلى أرقامه"
+message = "تلميح `{code}` يحوّل فقط `textus[1] ↦ u32 {via} {code}` (لقراءة نقطة ترميز) و`{numerus} ↦ textus[1] {via} {code}` (لبناء محرف)"
+help = "استخدم `textus[1] ↦ u32 {via} {code}` أو `{numerus} ↦ textus[1] {via} {code}`؛ فبدون `{code}` يتحول الرقم إلى أرقامه"
 
 [diagnostics.E1352]
 message = "التحويل بين القيم المركبة و`{lista}<b8>` يتطلب ترتيب بايتات صريحًا"

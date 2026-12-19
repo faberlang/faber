@@ -1,7 +1,9 @@
 +++ toml
 origin = "crates/radix-semantic/src/passes/typecheck/littera_conversio_test.rs::fractus_to_littera_rejects"
 locale = "la"
-diagnostics = ["E1430"]
+
+[case.expect]
+check_only = true
 
 +++ faber
-functio f(fractus x) → littera { redde x ↦ littera ⊥ '?' }
+functio f(fractus x) → ascii[1] { redde x ↦ ascii[1] ⊥ '?' }

@@ -2069,7 +2069,7 @@ help = "Den Hinweis als {via}-Klausel nach dem Ziel schreiben: `{lista}<b8, {mag
 
 [diagnostics.E0390]
 message = "Ein Konvertierungshinweis ist kein Typargument"
-help = "Den Hinweis als {via}-Klausel nach dem Ziel schreiben: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "Den Hinweis als {via}-Klausel nach dem Ziel schreiben: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "⊥ für einen Konvertierungs-Standardwert verwenden"
@@ -5865,8 +5865,8 @@ message = "Eine Umwandlung nach {bivalens} kann nicht fehlschlagen und nimmt dah
 help = "Entferne den Wiederherstellungszweig; verwende das Wahrheitswert-Ergebnis direkt"
 
 [diagnostics.E1351]
-message = "Der Hinweis {code} wandelt nur `{littera} ↦ u32 {via} {code}` (Codepunkt lesen) und `{numerus} ↦ {littera} {via} {code}` (Codepunkt erzeugen) um"
-help = "Verwende `{littera} ↦ u32 {via} {code}` oder `{numerus} ↦ {littera} {via} {code}`; ohne {code} wird eine Zahl in ihre Ziffern umgewandelt"
+message = "Der Hinweis {code} wandelt nur `textus[1] ↦ u32 {via} {code}` (Codepunkt lesen) und `{numerus} ↦ textus[1] {via} {code}` (Codepunkt erzeugen) um"
+help = "Verwende `textus[1] ↦ u32 {via} {code}` oder `{numerus} ↦ textus[1] {via} {code}`; ohne {code} wird eine Zahl in ihre Ziffern umgewandelt"
 
 [diagnostics.E1352]
 message = "Die Umwandlung zwischen komplexen Werten und `{lista}<b8>` erfordert eine explizite Byte-Reihenfolge"

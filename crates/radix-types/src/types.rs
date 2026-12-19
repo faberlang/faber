@@ -1908,11 +1908,21 @@ impl TypeTable {
 
     /// Allocate a `textus<N>` bounded Unicode buffer.
     pub fn bounded_textus(&mut self, capacity: IndexId) -> TypeId {
+        let capacity = if matches!(self.get_index(capacity), IndexExpr::Literal(1)) {
+            self.interval_step_one()
+        } else {
+            capacity
+        };
         self.intern(Type::BoundedString { capacity })
     }
 
     /// Allocate an `ascii<N>` bounded ASCII buffer.
     pub fn bounded_ascii(&mut self, capacity: IndexId) -> TypeId {
+        let capacity = if matches!(self.get_index(capacity), IndexExpr::Literal(1)) {
+            self.interval_step_one()
+        } else {
+            capacity
+        };
         self.intern(Type::BoundedAscii { capacity })
     }
 
@@ -3243,6 +3253,11 @@ impl TypeTable {
             (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Value)) => true,
             // The internal byte-buffer carrier widens to `valor` like any list.
             (Type::Primitive(Primitive::Bytes), Type::Primitive(Primitive::Value)) => true,
+            // Exact-length text/ASCII carriers widen to `valor` like `string` / `ascii`.
+            (
+                Type::BoundedString { .. } | Type::BoundedAscii { .. },
+                Type::Primitive(Primitive::Value),
+            ) => true,
 
             (
                 Type::SymbolicFloat {

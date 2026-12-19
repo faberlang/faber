@@ -13,6 +13,6 @@ importa ex "norma:console"
 
 incipit {
     sit textus s ← "ab"
-    sit littera c ← exemplum s[0]
+    sit textus[1] c ← exemplum s[0]
     console.out ⇇ "§\n"(c)
 }

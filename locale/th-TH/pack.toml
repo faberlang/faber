@@ -1869,7 +1869,7 @@ help = "เขียน hint เป็นอนุประโยค `{via}` ห
 
 [diagnostics.E0390]
 message = "convert hint ไม่ใช่อาร์กิวเมนต์ชนิด"
-help = "เขียน hint เป็นอนุประโยค `{via}` หลังเป้าหมาย: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "เขียน hint เป็นอนุประโยค `{via}` หลังเป้าหมาย: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "ใช้ `⊥` สำหรับค่าเริ่มต้นของการแปลง"
@@ -5665,8 +5665,8 @@ message = "การแปลงเป็น `{bivalens}` ไม่สามา�
 help = "ลบส่วนกู้คืนออก และใช้ผลลัพธ์ค่าความจริงโดยตรง"
 
 [diagnostics.E1351]
-message = "คำใบ้ `{code}` แปลงได้เฉพาะ `{littera} ↦ u32 {via} {code}` (อ่านโค้ดพอยต์) และ `{numerus} ↦ {littera} {via} {code}` (สร้างอักขระ)"
-help = "ใช้ `{littera} ↦ u32 {via} {code}` หรือ `{numerus} ↦ {littera} {via} {code}`; หากไม่ระบุ `{code}` ตัวเลขจะแปลงเป็นหลักตัวเลข"
+message = "คำใบ้ `{code}` แปลงได้เฉพาะ `textus[1] ↦ u32 {via} {code}` (อ่านโค้ดพอยต์) และ `{numerus} ↦ textus[1] {via} {code}` (สร้างอักขระ)"
+help = "ใช้ `textus[1] ↦ u32 {via} {code}` หรือ `{numerus} ↦ textus[1] {via} {code}`; หากไม่ระบุ `{code}` ตัวเลขจะแปลงเป็นหลักตัวเลข"
 
 [diagnostics.E1352]
 message = "การแปลงระหว่างค่าเชิงซ้อนและ `{lista}<b8>` ต้องระบุลำดับไบต์อย่างชัดเจน"

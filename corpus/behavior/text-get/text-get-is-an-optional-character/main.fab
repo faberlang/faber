@@ -14,14 +14,14 @@ incipit {
     i ← i + 7
     varia numerus neg ← 0
     neg ← neg - 1
-    sit littera ∪ nihil a ← s.accipe(1)
-    sit littera ∪ nihil b ← s.accipe(i)
-    sit littera ∪ nihil c ← s.accipe(neg)
+    sit textus[1] ∪ nihil a ← s.accipe(1)
+    sit textus[1] ∪ nihil b ← s.accipe(i)
+    sit textus[1] ∪ nihil c ← s.accipe(neg)
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
     console.out ⇇ "§\n"(c)
-    console.out ⇇ "§\n"(s.accipe(1) vel '?')
-    console.out ⇇ "§\n"(s.accipe(i) vel '?')
+    console.out ⇇ "§\n"(s.accipe(1) vel "?")
+    console.out ⇇ "§\n"(s.accipe(i) vel "?")
 }
 
 +++ text stdout

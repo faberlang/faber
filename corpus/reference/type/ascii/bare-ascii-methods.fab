@@ -30,15 +30,15 @@ import from "norma:console"
 # See also: ascii-methods, textus, slice-window
 # =============================================================================
 
-fn proven_ops(ascii a, int lo, int hi) → string {
+fn proven_ops(ascii a, int lo, int hi) → ascii {
     if lo ≽ 0 and lo ≼ hi and hi ≼ a.length() {
         return a.slice(lo, hi)
     }
 
-    return ""
+    return ''
 }
 
-fn proven_char(ascii a, int i) → char {
+fn proven_char(ascii a, int i) → ascii[1] {
     if i ≽ 0 and i ≺ a.length() {
         return a.at(i)
     }
@@ -48,10 +48,10 @@ fn proven_char(ascii a, int i) → char {
 
 main {
     let ascii a ← ' Hello '
-    let char c0 ← a[1]
-    let char c1 ← a.get(1) coalesce '?'
-    let char c2 ← a.at(1) ⊥ '?'
-    let char c3 ← a.at(99) ⊥ '?'
+    let ascii[1] c0 ← a[1]
+    let ascii[1] c1 ← a.get(1) coalesce '?'
+    let ascii[1] c2 ← a.at(1) ⊥ '?'
+    let ascii[1] c3 ← a.at(99) ⊥ '?'
 
     console.out ⇇ "§ §\n"(a.length(), a.is_empty())
     console.out ⇇ "§\n"(c0)

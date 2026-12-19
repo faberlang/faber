@@ -7084,18 +7084,19 @@ main {
 }
 
 #[test]
-fn char_classification_unicode_compiles_for_clif() {
-    let source = r#"
-main {
-    let string[1] three ← "٣"
-    let ascii[1] a ← 'A'
-    print three.digit()
-    print three.letter()
-    print a.upper()
-    print a.ascii()
-}
-"#;
-    // The fixture declares English surfaces, so its method surfaces come from
+fn char_classification_unicode_corpus_compiles_for_clif() {
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/behavior/littera/char-classification-unicode/main.fab"
+    ));
+    let source = fixture
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("\n+++ text stdout")
+        .next()
+        .unwrap();
+    // The fixture declares `locale = "en"`, so its method surfaces come from
     // that pack; the la default would not exercise the English reader rows.
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
         .expect("installed en pack should load");

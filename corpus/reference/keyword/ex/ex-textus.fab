@@ -45,11 +45,11 @@ main {
     mut int vocales ← 0
 
     for from verbum let c {
-        if c ≡ 'o' {
+        if c ≡ "o" {
             vocales ← vocales + 1
         }
 
-        if c ≡ 'a' {
+        if c ≡ "a" {
             vocales ← vocales + 1
         }
     }
