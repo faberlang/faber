@@ -1,0 +1,492 @@
++++ toml
+locale = "en"
+
++++ faber
+# Host ABI helpers: display-token switching, answer-route metadata and
+# dispatcher, export wrappers, host route calls, format imports, closure
+# trampolines, final function index assignment, and pair-analysis JSON output.
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_closures" let ec
+
+import from "./emit_state" let es
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+import from "./pair_elision" let pe
+
+import from "./protocol"
+
+import from "./units" let ug
+
+@ public
+fn same_display_tokens(list<ug.UnitInfo> units, int uid_a, int uid_b) → bool {
+    let ug.UnitInfo a ← units[uid_a]
+    let ug.UnitInfo b ← units[uid_b]
+    return a.display_true ≡ b.display_true and a.display_false ≡ b.display_false and a.display_none ≡ b.display_none and a.display_tuple ≡ b.display_tuple
+}
+
+@ public
+fn has_mixed_display_tokens(list<ug.UnitInfo> units) → bool {
+    if units.length() ≼ 1 then return false
+
+    for range 1 ‥ units.length() let i {
+        if ¬same_display_tokens(units, 0, i) then return true
+    }
+
+    return false
+}
+
+@ public
+fn emit_unit_display_tokens_init(
+    list<ug.UnitInfo> units,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int uid
+) → void {
+    let ug.UnitInfo u ← units[uid]
+    es.emit_text_const(mut st, mut mod, u.display_true)
+    es.emit_text_const(mut st, mut mod, u.display_false)
+    es.emit_text_const(mut st, mut mod, u.display_none)
+    es.emit_text_const(mut st, mut mod, u.display_tuple)
+    st.call(mod.imp_set_display_tokens)
+}
+
+@ public
+fn emit_call_fn_decl(
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    es.FnDecl fd
+) → void {
+    if same_display_tokens(units, cur_unit, fd.unit_id) {
+        st.call(fd.wasm_fn_idx)
+        return
+    }
+
+    emit_unit_display_tokens_init(units, mut st, mut mod, fd.unit_id)
+    st.call(fd.wasm_fn_idx)
+
+    if fd.ret_wasm_type ≢ 0 {
+        let int tmp ← st.alloc_local(-1, fd.ret_wasm_type)
+        st.local_set(tmp)
+        emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
+        st.local_get(tmp)
+    }
+    else {
+        emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
+    }
+}
+
+@ public
+fn has_annotation(sexp.Tree htree, int annots_node, string target_name) → bool {
+    let list<int> ks ← hir.kids_or_empty(htree, annots_node)
+
+    for range 1 ‥ ks.length() let i {
+        let list<int> aks ← hir.kids_or_empty(htree, ks[i])
+
+        if aks.length() ≽ 2 and hir.atom_text(htree, aks[1]) ≡ target_name then return true
+    }
+
+    return false
+}
+
+@ public
+fn extract_ad_field(sexp.Tree htree, int annots_node, string field_name) → string {
+    let list<int> ks ← hir.kids_or_empty(htree, annots_node)
+
+    for range 1 ‥ ks.length() let i {
+        let list<int> aks ← hir.kids_or_empty(htree, ks[i])
+
+        if aks.length() ≽ 3 and hir.atom_text(htree, aks[1]) ≡ "ad" {
+            let list<int> fks ← hir.kids_or_empty(htree, aks[2])
+
+            for range 1 ‥ fks.length() let j {
+                let list<int> fk ← hir.kids_or_empty(htree, fks[j])
+
+                if fk.length() ≽ 3 and hir.atom_text(htree, fk[1]) ≡ field_name {
+                    let list<int> vks ← hir.kids_or_empty(htree, fk[2])
+
+                    if vks.length() ≽ 2 {
+                        return hir.string_atom_text(htree, vks[1])
+                    }
+                }
+            }
+        }
+    }
+
+    return ""
+}
+
+@ public
+fn extract_ad_route(sexp.Tree htree, int annots_node) → string {
+    let string authored ← extract_ad_field(htree, annots_node, "authored_route")
+    return when authored.length() ≻ 0 then authored else extract_ad_field(htree, annots_node, "route")
+}
+
+@ public
+fn extract_ad_canonical_route(sexp.Tree htree, int annots_node) → string {
+    let string canonical ← extract_ad_field(htree, annots_node, "route")
+    return when canonical.length() ≻ 0 then canonical else extract_ad_route(htree, annots_node)
+}
+
+@ public
+fn find_answer_fn(list<es.AnswerRoute> answer_routes, string route_name) → int {
+    for from answer_routes let ar {
+        if ar.route ≡ route_name or ar.canonical_route ≡ route_name then return ar.fn_decl_idx
+    }
+
+    return -1
+}
+
+@ public
+fn assign_final_fn_indices(mb.WasmModule mod, mut list<es.FnDecl> fn_decls) → void {
+    let int base_idx ← mod.imports.length()
+
+    for range 0 ‥ fn_decls.length() let i {
+        let es.FnDecl fd ← fn_decls[i]
+        fn_decls[i] ← es.FnDecl {
+            policy_names ← fd.policy_names,
+            policy_values ← fd.policy_values,
+            policy_key ← fd.policy_key,
+            unit_id ← fd.unit_id,
+            def_id ← fd.def_id,
+            name ← fd.name,
+            param_defs ← fd.param_defs,
+            param_types ← fd.param_types,
+            param_ty_ids ← fd.param_ty_ids,
+            ret_wasm_type ← fd.ret_wasm_type,
+            ret_ty_id ← fd.ret_ty_id,
+            ret_kind ← fd.ret_kind,
+            is_failable ← fd.is_failable,
+            body_node ← fd.body_node,
+            type_idx ← fd.type_idx,
+            wasm_fn_idx ← base_idx + i,
+            is_exported ← fd.is_exported
+        }
+    }
+}
+
+@ public
+fn emit_answer_dispatcher(
+    list<ug.UnitInfo> units,
+    list<es.AnswerRoute> answer_routes,
+    list<es.FnDecl> fn_decls,
+    mut mb.WasmModule mod
+) → void {
+    let int tidx ← mod.add_type([binary.VAL_I32, binary.VAL_I32], [binary.VAL_I32])
+    mut es.FnState st ← es.new_fn_state([], 2, binary.VAL_I32, -1, 0, false, es.empty_pair_analysis())
+    let bool mixed_display ← has_mixed_display_tokens(units)
+
+    if ¬mixed_display {
+        emit_unit_display_tokens_init(units, mut st, mut mod, 0)
+    }
+
+    for from answer_routes let ar {
+        let es.FnDecl fd ← fn_decls[ar.fn_decl_idx]
+        st.local_get(0)
+        es.emit_text_const(mut st, mut mod, ar.route)
+        st.call(mod.imp_text_eq)
+
+        if ar.canonical_route ≢ ar.route {
+            st.local_get(0)
+            es.emit_text_const(mut st, mut mod, ar.canonical_route)
+            st.call(mod.imp_text_eq)
+            st.op(binary.OP_I32_OR)
+        }
+
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+
+        if mixed_display {
+            emit_unit_display_tokens_init(units, mut st, mut mod, fd.unit_id)
+        }
+
+        if fd.param_types.length() ≡ 1 {
+            if fd.param_types[0] ≡ binary.VAL_I32 {
+                st.local_get(1)
+            }
+            elif fd.param_types[0] ≡ binary.VAL_I64 {
+                st.local_get(1)
+                st.call(mod.imp_text_parse_integer)
+            }
+            elif fd.param_types[0] ≡ binary.VAL_F64 {
+                st.local_get(1)
+                st.call(mod.imp_text_parse_float)
+            }
+            else {
+                st.i32_const(0)
+            }
+        }
+
+        st.call(fd.wasm_fn_idx)
+        let string rk ← fd.ret_kind
+
+        if rk ≡ "string" {
+            st.op(binary.OP_RETURN)
+        }
+        elif rk ≡ "int" {
+            st.call(mod.imp_text_from_i64)
+            st.op(binary.OP_RETURN)
+        }
+        elif rk ≡ "float" {
+            st.call(mod.imp_text_from_f64)
+            st.op(binary.OP_RETURN)
+        }
+        elif rk ≡ "bool" {
+            st.call(mod.imp_text_from_bool)
+            st.op(binary.OP_RETURN)
+        }
+        else {
+            es.emit_text_const(mut st, mut mod, "")
+            st.op(binary.OP_RETURN)
+        }
+
+        st.op(binary.OP_END)
+    }
+
+    st.i32_const(-1)
+    let int fidx ← mod.add_func(tidx, st.extra_locals, st.code)
+    mod.add_export("__faber_answer", binary.KIND_FUNC, fidx)
+}
+
+@ public
+fn emit_export_wrapper(list<ug.UnitInfo> units, mut mb.WasmModule mod, es.FnDecl fd) → void {
+    mut es.FnState st ← es.new_fn_state(
+        [],
+        fd.param_types.length(),
+        fd.ret_wasm_type,
+        fd.ret_ty_id,
+        0,
+        fd.is_failable,
+        es.empty_pair_analysis()
+    )
+    emit_unit_display_tokens_init(units, mut st, mut mod, fd.unit_id)
+
+    for range 0 ‥ fd.param_types.length() let i {
+        st.local_get(i)
+    }
+
+    st.call(fd.wasm_fn_idx)
+    let int fidx ← mod.add_func(fd.type_idx, st.extra_locals, st.code)
+    mod.add_export(fd.name, binary.KIND_FUNC, fidx)
+}
+
+@ public
+fn route_opener_kind_code(string ok, string elem_kind) → int {
+    if ok ≡ "int" then return 1
+
+    if ok ≡ "float" then return 2
+
+    if ok ≡ "bool" then return 3
+
+    if ok ≡ "string" then return 4
+
+    if ok ≡ "array" {
+        if elem_kind ≡ "string" then return 5
+
+        if elem_kind ≡ "int" then return 6
+
+        if elem_kind ≡ "float" then return 9
+
+        return 7
+    }
+
+    return 8
+}
+
+@ public
+fn emit_route_opener_bits_cast(mut es.FnState st, int kind_code) → void {
+    if kind_code ≡ 2 {
+        st.op(binary.OP_I64_REINTERPRET_F64)
+    }
+    elif kind_code ≢ 1 {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+}
+
+@ public
+fn emit_host_route_call_op(
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    string tk,
+    string elem_kind,
+    int res_wty
+) → void {
+    if tk ≡ "void" {
+        st.call(mod.imp_route_call_void)
+    }
+    elif tk ≡ "int" {
+        st.call(mod.imp_route_call_i64)
+    }
+    elif tk ≡ "float" {
+        st.call(mod.imp_route_call_f64)
+    }
+    elif tk ≡ "bool" {
+        st.call(mod.imp_route_call_bool)
+    }
+    elif tk ≡ "string" {
+        st.call(mod.imp_route_call_text)
+    }
+    elif tk ≡ "array" {
+        if elem_kind ≡ "string" {
+            st.call(mod.imp_route_call_list_text)
+        }
+        elif elem_kind ≡ "float" {
+            st.call(mod.imp_route_call_list_f64)
+        }
+        else {
+            st.call(mod.imp_route_call_list_i64)
+        }
+    }
+    else {
+        err.set_err("wasm_unsupported_route_result_not_yet", tk, «unsupported call route result type: §»(tk))
+        return
+    }
+
+    if has_mixed_display_tokens(units) {
+        if tk ≡ "void" {
+            emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
+        }
+        else {
+            let int tmp ← st.alloc_local(-1, res_wty)
+            st.local_set(tmp)
+            emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
+            st.local_get(tmp)
+        }
+    }
+}
+
+@ public
+fn host_format_import(mb.WasmModule mod, list<string> kinds) → int {
+    let int n ← kinds.length()
+
+    if n ≡ 1 and kinds[0] ≡ "int" then return mod.imp_format_i64
+
+    if n ≡ 2 and kinds[0] ≡ "int" and kinds[1] ≡ "int" then return mod.imp_format_i64_i64
+
+    if n ≡ 1 and kinds[0] ≡ "float" then return mod.imp_format_f64
+
+    if n ≡ 1 and kinds[0] ≡ "string" then return mod.imp_format_1_ptr_to_ptr
+
+    if n ≡ 2 and kinds[0] ≡ "string" and kinds[1] ≡ "string" then return mod.imp_format_text_text
+
+    if n ≡ 3 and kinds[0] ≡ "string" and kinds[1] ≡ "string" and kinds[2] ≡ "string" {
+        return mod.imp_format_text_text_text
+    }
+
+    return -1
+}
+
+@ public
+fn emit_pending_trampoline(
+    mut mb.WasmModule mod,
+    list<ec.PendingTrampoline> pending_trampolines,
+    list<es.FnDecl> fn_decls,
+    int ti
+) → void {
+    let ec.PendingTrampoline pt ← pending_trampolines[ti]
+    let es.FnDecl fd ← fn_decls[pt.fn_decl_idx]
+    mut list<int> params ← [binary.VAL_I32]
+
+    for from fd.param_types let pty {
+        params.append(pty)
+    }
+
+    mut list<int> results ← []
+
+    if fd.ret_wasm_type ≢ 0 {
+        results.append(fd.ret_wasm_type)
+    }
+
+    let int tidx ← mod.add_type(params, results)
+    mut list<int> code ← []
+
+    for range 0 ‥ fd.param_types.length() let i {
+        code.append(binary.OP_LOCAL_GET)
+        binary.write_u32(mut code, i + 1)
+    }
+
+    code.append(binary.OP_CALL)
+    binary.write_u32(mut code, fd.wasm_fn_idx)
+    let int fidx ← mod.add_func(tidx, [], code)
+    mod.set_table_slot(pt.table_idx, fidx)
+}
+
+@ public
+fn describe_pair_init_expr(sexp.Tree htree, int expr_node) → string {
+    if hir.kid_count(htree, expr_node) ≺ 5 then return "malformed"
+
+    let int body ← hir.kid_at(htree, expr_node, 4)
+    let string head ← hir.head_sym(htree, body)
+
+    if head ≡ "path" and hir.kid_count(htree, body) ≽ 2 {
+        return «path:§»(hir.decode_def_id(htree, hir.kid_at(htree, body, 1)))
+    }
+
+    if head ≡ "literal" and hir.kid_count(htree, body) ≽ 2 {
+        let int inner ← hir.kid_at(htree, body, 1)
+
+        if hir.kid_count(htree, inner) ≽ 2 {
+            return «literal:§:§»(hir.head_sym(htree, inner), hir.atom_text(htree, hir.kid_at(htree, inner, 1)))
+        }
+    }
+
+    return head
+}
+
+@ public
+fn format_pair_analysis_json(sexp.Tree htree, string fn_name, pe.PairAnalysis pa) → string {
+    mut list<string> adm_rows ← []
+
+    for from pa.admitted let ep {
+        adm_rows.append(
+            «{"binding_def_id":§,"binding_name":§,"struct_idx":§,"struct_def_id":§,"struct_name":§,"field_name_0":§,"field_name_1":§,"init_slot_0":§,"init_slot_1":§,"init_expr_0_node":§,"init_expr_1_node":§,"init_expr_0_desc":§,"init_expr_1_desc":§,"slot_for_0":§,"slot_for_1":§,"read_count":§}»(
+                ep.binding_def_id,
+                protocol.json_escape(ep.binding_name),
+                ep.struct_idx,
+                ep.struct_def_id,
+                protocol.json_escape(ep.struct_name),
+                protocol.json_escape(ep.field_name_0),
+                protocol.json_escape(ep.field_name_1),
+                ep.init_slot_0,
+                ep.init_slot_1,
+                ep.init_expr_0,
+                ep.init_expr_1,
+                protocol.json_escape(describe_pair_init_expr(htree, ep.init_expr_0)),
+                protocol.json_escape(describe_pair_init_expr(htree, ep.init_expr_1)),
+                ep.slot_for_field(ep.field_name_0),
+                ep.slot_for_field(ep.field_name_1),
+                ep.read_count
+            )
+        )
+    }
+
+    mut list<string> rej_rows ← []
+
+    for from pa.rejected let r {
+        rej_rows.append(
+            «{"binding_def_id":§,"binding_name":§,"struct_name":§,"reason":§}»(
+                r.binding_def_id,
+                protocol.json_escape(r.binding_name),
+                protocol.json_escape(r.struct_name),
+                protocol.json_escape(r.reason)
+            )
+        )
+    }
+
+    return «{"name":§,"admitted":[§],"rejected":[§]}»(
+        protocol.json_escape(fn_name),
+        adm_rows.join(","),
+        rej_rows.join(",")
+    )
+}

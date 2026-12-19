@@ -74,6 +74,576 @@ function textCharClass(str, kind) {
   }
 }
 
+const JS_SYNTAX_CHARS = new Set(["^", "$", "\\", ".", "*", "+", "?", "(", ")", "[", "]", "{", "}", "|", "/"]);
+const RE2_CLASS_KEEP_ESCAPES = new Set(["\\", "-", "]", "^", "[", "d", "D", "s", "S", "w", "W", "p", "P", "n", "r", "t", "f", "v", "x"]);
+const RE2_VALID_OUTSIDE_ESCAPES = new Set(["d", "D", "s", "S", "w", "W", "p", "P", "n", "r", "t", "f", "v", "x", "a", "b", "B", "A", "z"]);
+const RE2_WORD_CHAR = "[\\p{Alphabetic}\\p{Mark}\\p{Decimal_Number}\\p{Connector_Punctuation}\\u200C\\u200D]";
+const RE2_WORD_BOUNDARY = `(?:(?<=${RE2_WORD_CHAR})(?!${RE2_WORD_CHAR})|(?<!${RE2_WORD_CHAR})(?=${RE2_WORD_CHAR}))`;
+const RE2_NOT_WORD_BOUNDARY = `(?:(?<=${RE2_WORD_CHAR})(?=${RE2_WORD_CHAR})|(?<!${RE2_WORD_CHAR})(?!${RE2_WORD_CHAR}))`;
+const RE2_MAX_REPEAT = 1000;
+
+function countCodePoints(str, fromU16, toU16) {
+  let n = 0;
+  for (let i = fromU16; i < toU16;) {
+    const cp = str.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    n += 1;
+  }
+  return n;
+}
+
+function isRe2Whitespace(ch) {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v" || /\p{White_Space}/u.test(ch);
+}
+
+function re2Reject(id, detail) {
+  return { ok: false, error: `${id}: ${detail}` };
+}
+
+function re2ParseFlagSet(str, start) {
+  let i = start;
+  let neg = false;
+  let add = "";
+  let rem = "";
+  while (i < str.length && str[i] !== ")" && str[i] !== ":") {
+    const ch = str[i];
+    if (ch === "-") {
+      if (neg) return { err: re2Reject("syntax", "duplicate '-' in flag group") };
+      neg = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "i" || ch === "m" || ch === "s" || ch === "x") {
+      if (neg) {
+        if (!rem.includes(ch)) rem += ch;
+      } else {
+        if (!add.includes(ch)) add += ch;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "R") return { err: re2Reject("recursion", "recursion is not supported") };
+    if (ch === "U" || ch === "u" || /^[A-Za-z]$/.test(ch)) {
+      return { err: re2Reject("unsupported_flag", `flag ${ch} is not supported`) };
+    }
+    return { err: re2Reject("syntax", `unexpected character '${ch}' in flag group`) };
+  }
+  if (i >= str.length) return { err: re2Reject("syntax", "unclosed flag group") };
+  return { add, rem, term: str[i], end: i };
+}
+
+function re2FilterJsFlags(flags) {
+  let out = "";
+  for (const ch of flags) {
+    if (ch === "i" || ch === "m" || ch === "s") out += ch;
+  }
+  return out;
+}
+
+function re2ValidateRepeat(pattern, openIdx) {
+  let i = openIdx + 1;
+  let mStr = "";
+  while (i < pattern.length && /[0-9]/.test(pattern[i])) {
+    mStr += pattern[i];
+    i += 1;
+  }
+  if (mStr.length === 0) return { isRepeat: false };
+  const m = Number(mStr);
+  let n = m;
+  let hasComma = false;
+  if (pattern[i] === ",") {
+    hasComma = true;
+    i += 1;
+    let nStr = "";
+    while (i < pattern.length && /[0-9]/.test(pattern[i])) {
+      nStr += pattern[i];
+      i += 1;
+    }
+    if (nStr.length > 0) n = Number(nStr);
+  }
+  if (pattern[i] !== "}") return { isRepeat: false };
+  if (m > RE2_MAX_REPEAT || (hasComma && n > RE2_MAX_REPEAT)) {
+    return { isRepeat: true, err: re2Reject("syntax", `repetition count exceeds ${RE2_MAX_REPEAT}`) };
+  }
+  if (hasComma && n < m) {
+    return { isRepeat: true, err: re2Reject("syntax", "invalid repetition range") };
+  }
+  return { isRepeat: true, end: i };
+}
+
+function re2Compile(pattern) {
+  let out = "";
+  let i = 0;
+  let inClass = false;
+  let classFirst = false;
+  let lastWasQuant = false;
+  let afterQuantBase = false;
+  let groupCount = 0;
+  const groupNames = [];
+  const stack = [{ xMode: false, sMode: false, extraCloses: 0 }];
+  const top = () => stack[stack.length - 1];
+
+  const skipXTrivia = () => {
+    while (i < pattern.length) {
+      const ch = pattern[i];
+      if (isRe2Whitespace(ch)) {
+        i += 1;
+        continue;
+      }
+      if (ch === "#") {
+        while (i < pattern.length && pattern[i] !== "\n") i += 1;
+        continue;
+      }
+      break;
+    }
+  };
+
+  while (i < pattern.length) {
+    if (top().xMode) {
+      const ch0 = pattern[i];
+      if (isRe2Whitespace(ch0) || ch0 === "#") {
+        skipXTrivia();
+        continue;
+      }
+    }
+
+    const ch = pattern[i];
+
+    if (inClass) {
+      if (ch === "\\") {
+        if (i + 1 >= pattern.length) return re2Reject("syntax", "dangling backslash");
+        const next = pattern[i + 1];
+        if (next === "u" || next === "U") return re2Reject("syntax", "\\u and \\U escapes are not supported");
+        if (next === "x" && pattern[i + 2] === "{") {
+          const close = pattern.indexOf("}", i + 3);
+          if (close < 0) return re2Reject("syntax", "unclosed hex escape");
+          out += `\\u{${pattern.slice(i + 3, close)}}`;
+          i = close + 1;
+          classFirst = false;
+          continue;
+        }
+        if (next === "a") {
+          out += "\\x07";
+          i += 2;
+          classFirst = false;
+          continue;
+        }
+        if (next === "b") {
+          out += "\\x08";
+          i += 2;
+          classFirst = false;
+          continue;
+        }
+        if (next === "z" || next === "A") {
+          return re2Reject("syntax", `invalid escape \\${next} in character class`);
+        }
+        if (next === "0" || (next >= "1" && next <= "9")) {
+          return re2Reject("syntax", `invalid escape \\${next} in character class`);
+        }
+        if (/^[A-Za-z]$/.test(next) && !RE2_CLASS_KEEP_ESCAPES.has(next)) {
+          return re2Reject("syntax", `unrecognized escape \\${next}`);
+        }
+        if (RE2_CLASS_KEEP_ESCAPES.has(next)) {
+          out += `\\${next}`;
+        } else {
+          out += next;
+        }
+        i += 2;
+        classFirst = false;
+        continue;
+      }
+      if (ch === "[" && !classFirst) {
+        if (pattern[i + 1] === ":") {
+          const close = pattern.indexOf(":]", i + 2);
+          if (close < 0) return re2Reject("syntax", "unclosed POSIX class");
+          const rawName = pattern.slice(i + 2, close);
+          const neg = rawName.startsWith("^");
+          const name = neg ? rawName.slice(1) : rawName;
+          const posixMap = {
+            alnum: "A-Za-z0-9",
+            alpha: "A-Za-z",
+            ascii: "\\x00-\\x7F",
+            blank: " \\t",
+            cntrl: "\\x00-\\x1F\\x7F",
+            digit: "0-9",
+            graph: "!-~",
+            lower: "a-z",
+            print: " -~",
+            punct: "!-/:-@\\[-`{-~",
+            space: "\\t\\n\\v\\f\\r ",
+            upper: "A-Z",
+            word: "0-9A-Za-z_",
+            xdigit: "0-9A-Fa-f",
+          };
+          const expanded = posixMap[name];
+          if (!expanded || neg) return re2Reject("syntax", `unsupported POSIX class [:${rawName}:]`);
+          out += expanded;
+          i = close + 2;
+          classFirst = false;
+          continue;
+        }
+        return re2Reject("syntax", "nested character class");
+      }
+      if ((ch === "&" && pattern[i + 1] === "&") || (ch === "-" && pattern[i + 1] === "-") || (ch === "~" && pattern[i + 1] === "~")) {
+        return re2Reject("syntax", "character class set operation");
+      }
+      if (ch === "]" && !classFirst) {
+        out += "]";
+        inClass = false;
+        i += 1;
+        lastWasQuant = false;
+        afterQuantBase = true;
+        continue;
+      }
+      if (ch === "^" && classFirst) {
+        out += "^";
+        i += 1;
+        continue;
+      }
+      if (ch === ".") {
+      out += top().sMode ? "[\\s\\S]" : "[^\\n]";
+      i += 1;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    out += ch;
+      classFirst = false;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "\\") {
+      if (i + 1 >= pattern.length) return re2Reject("syntax", "dangling backslash");
+      const next = pattern[i + 1];
+      if (next === "0" || (next >= "1" && next <= "9")) {
+        return re2Reject("backreference", "backreferences are not supported");
+      }
+      if (next === "k") {
+        return re2Reject("backreference", "named backreferences are not supported");
+      }
+      if (next === "u" || next === "U") {
+        return re2Reject("syntax", "\\u and \\U escapes are not supported");
+      }
+      if (next === "A") {
+        out += "(?-m:^)";
+        i += 2;
+        lastWasQuant = false;
+        afterQuantBase = false;
+        continue;
+      }
+      if (next === "z") {
+        out += "(?-m:$)";
+        i += 2;
+        lastWasQuant = false;
+        afterQuantBase = false;
+        continue;
+      }
+      if (next === "a") {
+        out += "\\x07";
+        i += 2;
+        lastWasQuant = false;
+        afterQuantBase = true;
+        continue;
+      }
+      if (next === "x" && pattern[i + 2] === "{") {
+        const close = pattern.indexOf("}", i + 3);
+        if (close < 0) return re2Reject("syntax", "unclosed hex escape");
+        out += `\\u{${pattern.slice(i + 3, close)}}`;
+        i = close + 1;
+        lastWasQuant = false;
+        afterQuantBase = true;
+        continue;
+      }
+      if (next === "b") {
+        if (pattern[i + 2] === "{") return re2Reject("syntax", "word boundary variant is not supported");
+        out += RE2_WORD_BOUNDARY;
+        i += 2;
+        lastWasQuant = false;
+        afterQuantBase = false;
+        continue;
+      }
+      if (next === "B") {
+        out += RE2_NOT_WORD_BOUNDARY;
+        i += 2;
+        lastWasQuant = false;
+        afterQuantBase = false;
+        continue;
+      }
+      if (/^[A-Za-z]$/.test(next) && !RE2_VALID_OUTSIDE_ESCAPES.has(next)) {
+        return re2Reject("syntax", `unrecognized escape \\${next}`);
+      }
+      if (JS_SYNTAX_CHARS.has(next) || "dDsSwWpPnrtfvxbB".includes(next)) {
+        out += `\\${next}`;
+      } else {
+        out += next;
+      }
+      i += 2;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    if (ch === "[") {
+      inClass = true;
+      classFirst = true;
+      out += "[";
+      i += 1;
+      continue;
+    }
+
+    if (ch === "(") {
+      lastWasQuant = false;
+      afterQuantBase = false;
+      if (pattern[i + 1] === "?") {
+        const c2 = pattern[i + 2];
+        if (c2 === "=" || c2 === "!") return re2Reject("lookahead", "lookahead is not supported");
+        if (c2 === "<" && (pattern[i + 3] === "=" || pattern[i + 3] === "!")) {
+          return re2Reject("lookbehind", "lookbehind is not supported");
+        }
+        if (c2 === ">") return re2Reject("atomic_group", "atomic groups are not supported");
+        if (c2 === "(") return re2Reject("conditional", "conditionals are not supported");
+        if (c2 === "0" || (c2 >= "1" && c2 <= "9") || c2 === "&" || c2 === "+") {
+          return re2Reject("recursion", "recursion is not supported");
+        }
+        if (c2 === ":") {
+          out += "(?:";
+          stack.push({ xMode: top().xMode, sMode: top().sMode, extraCloses: 0 });
+          i += 3;
+          continue;
+        }
+        if (c2 === "P") {
+          const c3 = pattern[i + 3];
+          if (c3 === "=") return re2Reject("backreference", "named backreferences are not supported");
+          if (c3 === ">") return re2Reject("recursion", "recursion is not supported");
+          if (c3 === "<") {
+            const close = pattern.indexOf(">", i + 4);
+            if (close < 0) return re2Reject("syntax", "unclosed named capture group");
+            const name = pattern.slice(i + 4, close);
+            if (!name) return re2Reject("syntax", "empty capture group name");
+            groupCount += 1;
+            groupNames.push([name, groupCount]);
+            out += `(?<${name}>`;
+            stack.push({ xMode: top().xMode, sMode: top().sMode, extraCloses: 0 });
+            i = close + 1;
+            continue;
+          }
+          return re2Reject("syntax", "invalid (?P...) construct");
+        }
+        if (c2 === "<") {
+          const close = pattern.indexOf(">", i + 3);
+          if (close < 0) return re2Reject("syntax", "unclosed named capture group");
+          const name = pattern.slice(i + 3, close);
+          if (!name) return re2Reject("syntax", "empty capture group name");
+          groupCount += 1;
+          groupNames.push([name, groupCount]);
+          out += `(?<${name}>`;
+          stack.push({ xMode: top().xMode, sMode: top().sMode, extraCloses: 0 });
+          i = close + 1;
+          continue;
+        }
+        const parsed = re2ParseFlagSet(pattern, i + 2);
+        if (parsed.err) return parsed.err;
+        const jsAdd = re2FilterJsFlags(parsed.add);
+        const jsRem = re2FilterJsFlags(parsed.rem).replace(new RegExp(`[${jsAdd || "^"}]`, "g"), "");
+        const modSpec = jsAdd + (jsRem ? `-${jsRem}` : "");
+        const nextX = parsed.add.includes("x") ? true : parsed.rem.includes("x") ? false : top().xMode;
+        const nextS = parsed.add.includes("s") ? true : parsed.rem.includes("s") ? false : top().sMode;
+        if (parsed.term === ":") {
+          out += modSpec ? `(?${modSpec}:` : "(?:";
+          stack.push({ xMode: nextX, sMode: nextS, extraCloses: 0 });
+          i = parsed.end + 1;
+          continue;
+        }
+        top().xMode = nextX;
+        top().sMode = nextS;
+        if (modSpec) {
+          out += `(?${modSpec}:`;
+          top().extraCloses += 1;
+        }
+        i = parsed.end + 1;
+        continue;
+      }
+      groupCount += 1;
+      out += "(";
+      stack.push({ xMode: top().xMode, sMode: top().sMode, extraCloses: 0 });
+      i += 1;
+      continue;
+    }
+
+    if (ch === ")") {
+      if (stack.length <= 1) return re2Reject("syntax", "unmatched ')'");
+      const frame = stack.pop();
+      out += ")".repeat(frame.extraCloses + 1);
+      i += 1;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    if (ch === "*" || ch === "+" || ch === "?") {
+      if (lastWasQuant) {
+        if (ch === "+") return re2Reject("possessive", "possessive quantifiers are not supported");
+        if (ch !== "?") return re2Reject("syntax", "repetition of a repetition");
+        if (ch === ".") {
+      out += top().sMode ? "[\\s\\S]" : "[^\\n]";
+      i += 1;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    out += ch;
+        i += 1;
+        lastWasQuant = false;
+        afterQuantBase = false;
+        continue;
+      }
+      if (!afterQuantBase) return re2Reject("syntax", "missing repetition target");
+      if (ch === ".") {
+      out += top().sMode ? "[\\s\\S]" : "[^\\n]";
+      i += 1;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    out += ch;
+      i += 1;
+      lastWasQuant = true;
+      afterQuantBase = false;
+      continue;
+    }
+
+    if (ch === "{") {
+      const rep = re2ValidateRepeat(pattern, i);
+      if (rep.err) return rep.err;
+      if (rep.isRepeat) {
+        if (lastWasQuant) return re2Reject("syntax", "repetition of a repetition");
+        if (!afterQuantBase) return re2Reject("syntax", "missing repetition target");
+        out += pattern.slice(i, rep.end + 1);
+        i = rep.end + 1;
+        lastWasQuant = true;
+        afterQuantBase = false;
+        continue;
+      }
+      out += "\\{";
+      i += 1;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    if (ch === "}") {
+      out += "\\}";
+      i += 1;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    if (ch === ".") {
+      out += top().sMode ? "[\\s\\S]" : "[^\\n]";
+      i += 1;
+      lastWasQuant = false;
+      afterQuantBase = true;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+    lastWasQuant = false;
+    afterQuantBase = ch !== "^" && ch !== "$" && ch !== "|";
+  }
+
+  if (inClass) return re2Reject("syntax", "unclosed character class");
+  if (stack.length > 1) return re2Reject("syntax", "unclosed group");
+  if (stack[0].extraCloses > 0) out += ")".repeat(stack[0].extraCloses);
+
+  try {
+    const re = new RegExp(out, "u");
+    return { ok: true, pattern, re, groupNames };
+  } catch (err) {
+    return re2Reject("syntax", err?.message ?? String(err));
+  }
+}
+
+function iterRegexMatches(prog, str) {
+  const g = new RegExp(prog.re.source, prog.re.flags + "g");
+  const results = [];
+  let lastEnd = -1;
+  let m;
+  while ((m = g.exec(str)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (m[0].length === 0) {
+      if (start === lastEnd) {
+        if (start >= str.length) break;
+        const cp = str.codePointAt(start);
+        g.lastIndex = start + (cp > 0xffff ? 2 : 1);
+        continue;
+      }
+      results.push({ m, start, end });
+      lastEnd = end;
+      if (start >= str.length) break;
+      const cp = str.codePointAt(start);
+      g.lastIndex = start + (cp > 0xffff ? 2 : 1);
+    } else {
+      results.push({ m, start, end });
+      lastEnd = end;
+    }
+  }
+  return results;
+}
+
+function buildMatchRecord(prog, m, startCp) {
+  const text = m[0];
+  const groups = new Array(m.length);
+  for (let k = 0; k < m.length; k += 1) {
+    groups[k] = m[k] === undefined ? null : m[k];
+  }
+  return {
+    kind: "match",
+    text,
+    start: startCp,
+    end: startCp + countCodePoints(text, 0, text.length),
+    groups,
+    names: prog.groupNames,
+  };
+}
+
+function matchEqual(a, b) {
+  if (a.text !== b.text || a.start !== b.start || a.end !== b.end) return false;
+  if (a.groups.length !== b.groups.length || a.names.length !== b.names.length) return false;
+  for (let i = 0; i < a.groups.length; i += 1) {
+    if (a.groups[i] !== b.groups[i]) return false;
+  }
+  for (let i = 0; i < a.names.length; i += 1) {
+    if (a.names[i][0] !== b.names[i][0] || a.names[i][1] !== b.names[i][1]) return false;
+  }
+  return true;
+}
+
+function formatDisplayElem(kind, bits, texts, handles, displayTokens, quoteStrings) {
+  switch (kind) {
+    case 0: return BigInt(bits).toString();
+    case 1: {
+      const buf = new ArrayBuffer(8);
+      new DataView(buf).setBigInt64(0, BigInt(bits), true);
+      return formatFloat(new DataView(buf).getFloat64(0, true));
+    }
+    case 2: return Number(bits) !== 0 ? displayTokens.true : displayTokens.false;
+    case 3: {
+      const s = texts.read(Number(bits));
+      return quoteStrings ? JSON.stringify(s) : s;
+    }
+    case 4: return handles.get(Number(bits)).pattern;
+    case 5: return handles.get(Number(bits)).text;
+    default: return "";
+  }
+}
+
 function createTextStore(getMemory, decodedMemCache = new Map()) {
   const strings = [""]; // handle 0 = ""
   const byValue = new Map([["", 0]]);
@@ -205,6 +775,8 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       }
       return 0;
     }
+    if (a?.kind === "regex" && b?.kind === "regex") return a.pattern === b.pattern ? 1 : 0;
+    if (a?.kind === "match" && b?.kind === "match") return matchEqual(a, b) ? 1 : 0;
     if (!a || !b || a.kind !== "struct" || b.kind !== "struct") return 0;
     if (a.genusId !== b.genusId || a.fields.length !== b.fields.length) return 0;
     for (let i = 0; i < a.fields.length; i += 1) {
@@ -1024,6 +1596,143 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
         case 2: return Math.hypot(a, b);
         default: throw new Error(`unknown f64 binary math op: ${op}`);
       }
+    },
+
+    // --- Regex & Match ---
+    __faber_rt_v1_regex_compile(patH) {
+      const res = re2Compile(texts.read(patH));
+      if (res.ok) return handles.alloc({ kind: "regex", pattern: res.pattern, re: res.re, groupNames: res.groupNames });
+      if (raiseHostError(res.error)) return 0;
+      throw new Error(res.error);
+    },
+    __faber_rt_v1_regex_literal(patH) {
+      const res = re2Compile(texts.read(patH));
+      if (res.ok) return handles.alloc({ kind: "regex", pattern: res.pattern, re: res.re, groupNames: res.groupNames });
+      throw new Error(`invalid regex literal: ${res.error}`);
+    },
+    __faber_rt_v1_regex_text(reH) {
+      return texts.intern(handles.get(reH).pattern);
+    },
+    __faber_rt_v1_regex_matches(reH, textH) {
+      return handles.get(reH).re.test(texts.read(textH)) ? 1 : 0;
+    },
+    __faber_rt_v1_regex_find(reH, textH) {
+      const prog = handles.get(reH);
+      const str = texts.read(textH);
+      const m = prog.re.exec(str);
+      if (!m) return handles.alloc({ kind: "option", elemKind: 3, present: false, value: 0n });
+      const rec = buildMatchRecord(prog, m, countCodePoints(str, 0, m.index));
+      return handles.alloc({ kind: "option", elemKind: 3, present: true, value: BigInt(handles.alloc(rec)) });
+    },
+    __faber_rt_v1_regex_find_all(reH, textH) {
+      const prog = handles.get(reH);
+      const str = texts.read(textH);
+      const hits = iterRegexMatches(prog, str);
+      const items = [];
+      let countedU16 = 0;
+      let countedCp = 0;
+      for (let i = 0; i < hits.length; i += 1) {
+        const hit = hits[i];
+        const startCp = countedCp + countCodePoints(str, countedU16, hit.start);
+        const rec = buildMatchRecord(prog, hit.m, startCp);
+        countedCp = rec.end;
+        countedU16 = hit.end;
+        items.push(BigInt(handles.alloc(rec)));
+      }
+      return handles.alloc({ kind: "array", elemKind: 3, items });
+    },
+    __faber_rt_v1_regex_split(reH, textH) {
+      const prog = handles.get(reH);
+      const str = texts.read(textH);
+      const hits = iterRegexMatches(prog, str);
+      const items = [];
+      let pos = 0;
+      for (let i = 0; i < hits.length; i += 1) {
+        items.push(BigInt(texts.intern(str.slice(pos, hits[i].start))));
+        pos = hits[i].end;
+      }
+      items.push(BigInt(texts.intern(str.slice(pos))));
+      return handles.alloc({ kind: "array", elemKind: 3, items });
+    },
+    __faber_rt_v1_regex_replace(reH, textH, replH) {
+      const prog = handles.get(reH);
+      const str = texts.read(textH);
+      const repl = texts.read(replH);
+      const hits = iterRegexMatches(prog, str);
+      let out = "";
+      let pos = 0;
+      for (let i = 0; i < hits.length; i += 1) {
+        out += str.slice(pos, hits[i].start) + repl;
+        pos = hits[i].end;
+      }
+      out += str.slice(pos);
+      return texts.intern(out);
+    },
+    __faber_rt_v1_regex_replace_each(reH, textH, replsH) {
+      const prog = handles.get(reH);
+      const str = texts.read(textH);
+      const replItems = handles.get(replsH).items;
+      const hits = iterRegexMatches(prog, str);
+      if (hits.length !== replItems.length) {
+        throw new Error("replace_each replacement count mismatch");
+      }
+      let out = "";
+      let pos = 0;
+      for (let i = 0; i < hits.length; i += 1) {
+        out += str.slice(pos, hits[i].start) + texts.read(Number(replItems[i]));
+        pos = hits[i].end;
+      }
+      out += str.slice(pos);
+      return texts.intern(out);
+    },
+    __faber_rt_v1_match_text(mH) {
+      return texts.intern(handles.get(mH).text);
+    },
+    __faber_rt_v1_match_start(mH) {
+      return BigInt(handles.get(mH).start);
+    },
+    __faber_rt_v1_match_end(mH) {
+      return BigInt(handles.get(mH).end);
+    },
+    __faber_rt_v1_match_group(mH, idx) {
+      const rec = handles.get(mH);
+      const i = Number(idx);
+      const val = i >= 0 && i < rec.groups.length ? rec.groups[i] : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 3,
+        present: val !== null,
+        value: val !== null ? BigInt(texts.intern(val)) : 0n,
+      });
+    },
+    __faber_rt_v1_match_named(mH, nameH) {
+      const rec = handles.get(mH);
+      const target = texts.read(nameH);
+      let idx = -1;
+      for (let i = 0; i < rec.names.length; i += 1) {
+        if (rec.names[i][0] === target) {
+          idx = rec.names[i][1];
+          break;
+        }
+      }
+      const val = idx >= 0 && idx < rec.groups.length ? rec.groups[idx] : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 3,
+        present: val !== null,
+        value: val !== null ? BigInt(texts.intern(val)) : 0n,
+      });
+    },
+    __faber_rt_v1_option_text(optH, elemDisplayKind) {
+      if (optH === 0) return texts.intern(displayTokens.none);
+      const opt = handles.get(optH);
+      if (!opt.present) return texts.intern(displayTokens.none);
+      return texts.intern(formatDisplayElem(elemDisplayKind, opt.value, texts, handles, displayTokens, false));
+    },
+    __faber_rt_v1_array_text(arrH, elemDisplayKind) {
+      const arr = handles.get(arrH);
+      const parts = arr.items.map((x) => formatDisplayElem(elemDisplayKind, x, texts, handles, displayTokens, true));
+      return texts.intern("[" + parts.join(", ") + "]");
     },
   };
 

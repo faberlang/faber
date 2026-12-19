@@ -205,6 +205,22 @@ class WasmModule {
     mut int imp_closure_new
     mut int imp_closure_fn
     mut int imp_closure_env
+    mut int imp_regex_compile
+    mut int imp_regex_literal
+    mut int imp_regex_text
+    mut int imp_regex_matches
+    mut int imp_regex_find
+    mut int imp_regex_find_all
+    mut int imp_regex_split
+    mut int imp_regex_replace
+    mut int imp_regex_replace_each
+    mut int imp_match_text
+    mut int imp_match_start
+    mut int imp_match_end
+    mut int imp_match_group
+    mut int imp_match_named
+    mut int imp_option_text
+    mut int imp_array_text
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -354,6 +370,8 @@ class WasmModule {
         self.imp_map_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_keys", [i32], [i32])
         self.imp_map_values ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_values", [i32], [i32])
         self.imp_aggregate_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_aggregate_eq", [i32, i32], [i32])
+        self.register_regex_imports()
+        self.register_display_imports()
     }
 
     # Register before assigning function indices, only for programs that
@@ -399,6 +417,35 @@ class WasmModule {
         self.imp_closure_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_new", [i32, i32], [i32])
         self.imp_closure_fn ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_fn", [i32], [i32])
         self.imp_closure_env ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_env", [i32], [i32])
+    }
+
+    fn register_regex_imports() → void {
+        if self.imp_regex_compile ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        self.imp_regex_compile ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_compile", [i32], [i32])
+        self.imp_regex_literal ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_literal", [i32], [i32])
+        self.imp_regex_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_text", [i32], [i32])
+        self.imp_regex_matches ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_matches", [i32, i32], [i32])
+        self.imp_regex_find ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_find", [i32, i32], [i32])
+        self.imp_regex_find_all ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_find_all", [i32, i32], [i32])
+        self.imp_regex_split ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_split", [i32, i32], [i32])
+        self.imp_regex_replace ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_replace", [i32, i32, i32], [i32])
+        self.imp_regex_replace_each ← self.add_import("faber_rt_v1", "__faber_rt_v1_regex_replace_each", [i32, i32, i32], [i32])
+        self.imp_match_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_match_text", [i32], [i32])
+        self.imp_match_start ← self.add_import("faber_rt_v1", "__faber_rt_v1_match_start", [i32], [i64])
+        self.imp_match_end ← self.add_import("faber_rt_v1", "__faber_rt_v1_match_end", [i32], [i64])
+        self.imp_match_group ← self.add_import("faber_rt_v1", "__faber_rt_v1_match_group", [i32, i64], [i32])
+        self.imp_match_named ← self.add_import("faber_rt_v1", "__faber_rt_v1_match_named", [i32, i32], [i32])
+    }
+
+    fn register_display_imports() → void {
+        if self.imp_option_text ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        self.imp_option_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_text", [i32, i32], [i32])
+        self.imp_array_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_text", [i32, i32], [i32])
     }
 
     fn reserve_table_slot() → int {
@@ -770,6 +817,22 @@ fn new_module() → WasmModule {
         imp_field_set_i32 ← -1,
         imp_closure_new ← -1,
         imp_closure_fn ← -1,
-        imp_closure_env ← -1
+        imp_closure_env ← -1,
+        imp_regex_compile ← -1,
+        imp_regex_literal ← -1,
+        imp_regex_text ← -1,
+        imp_regex_matches ← -1,
+        imp_regex_find ← -1,
+        imp_regex_find_all ← -1,
+        imp_regex_split ← -1,
+        imp_regex_replace ← -1,
+        imp_regex_replace_each ← -1,
+        imp_match_text ← -1,
+        imp_match_start ← -1,
+        imp_match_end ← -1,
+        imp_match_group ← -1,
+        imp_match_named ← -1,
+        imp_option_text ← -1,
+        imp_array_text ← -1
     }
 }

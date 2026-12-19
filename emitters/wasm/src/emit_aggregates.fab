@@ -1,0 +1,803 @@
++++ toml
+locale = "en"
+
++++ faber
+# Struct, interface-struct, enum, and enum-variant registration and cross-unit
+# alias linking helpers for `faber-emit-wasm`.
+
+import from "norma:sexp"
+
+import from "./emit_state" let es
+
+import from "./emit_types" let et
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+import from "./units" let ug
+
+fn refuse_unsupported_kind(mut es.EmitErr err, string k, string shape) → bool {
+    if k ≡ "unsupported" {
+        err.set_err("wasm_unsupported_type_not_yet", shape, «unsupported type kind for faber-emit-wasm: §»(shape))
+        return true
+    }
+
+    return false
+}
+
+fn opt_target_code_in(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → int {
+    if ty_id ≺ 0 then return 0
+
+    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id) ≢ "option" then return 0
+
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return es.host_kind_code("int")
+
+    let string head ← hir.head_sym(htree, nid)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if head ≡ "option" and kn ≽ 2 {
+        let int ety ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+        return es.host_kind_code(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ety))
+    }
+
+    if head ≡ "union" {
+        for range 1 ‥ kn let i {
+            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+            let int mid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, mty)
+
+            if mid ≺ 0 then continue
+
+            if hir.head_sym(htree, mid) ≡ "primitive" and hir.kid_count(htree, mid) ≽ 2 {
+                if hir.atom_text(htree, hir.kid_at(htree, mid, 1)) ≡ "none" then continue
+            }
+
+            return es.host_kind_code(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, mty))
+        }
+    }
+
+    return es.host_kind_code("int")
+}
+
+@ public
+fn resolve_struct_idx(mb.WasmModule mod, list<ug.UnitInfo> units, int uid, int local_def_id) → int {
+    if local_def_id ≺ 0 then return -1
+
+    let int direct ← mod.find_struct(uid, local_def_id)
+
+    if direct ≽ 0 then return direct
+
+    let ug.UnitInfo u ← units[uid]
+
+    for from u.struct_aliases let al {
+        if al.local_def_id ≡ local_def_id and al.canonical_sidx ≽ 0 then return al.canonical_sidx
+    }
+
+    return -1
+}
+
+@ public
+fn has_registered_enum(list<int> enum_units, list<int> enum_defs, int uid, int def_id) → bool {
+    for range 0 ‥ enum_units.length() let i {
+        if enum_units[i] ≡ uid and enum_defs[i] ≡ def_id then return true
+    }
+
+    return false
+}
+
+@ public
+fn find_struct_by_unit_name(mb.WasmModule mod, int uid, string name) → int {
+    for range 0 ‥ mod.structs.length() let i {
+        if mod.structs[i].unit_id ≡ uid and mod.structs[i].name ≡ name then return i
+    }
+
+    return -1
+}
+
+@ public
+fn link_aliased_enum_variants(mb.WasmModule mod, mut list<ug.UnitInfo> units, int uid, int target_unit, string ename) → void {
+    let string prefix ← «§::»(ename)
+
+    for range 0 ‥ units[uid].struct_aliases.length() let ai {
+        let ug.UnitStructAlias al ← units[uid].struct_aliases[ai]
+
+        if al.target_unit ≡ target_unit and al.struct_name.starts_with(prefix) and al.canonical_sidx ≺ 0 {
+            let int sidx ← find_struct_by_unit_name(mod, target_unit, al.struct_name)
+
+            if sidx ≽ 0 {
+                units[uid].struct_aliases[ai].canonical_sidx ← sidx
+            }
+        }
+    }
+}
+
+@ public
+fn collect_struct(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int def_id,
+    int payload
+) → int {
+    let int existing ← mod.find_struct(uid, def_id)
+
+    if existing ≽ 0 then return existing
+
+    let int tree_idx ← units[uid].tree_idx
+    let list<int> tnodes ← units[uid].type_nodes
+    let sexp.Tree htree ← trees[tree_idx]
+    mut list<int> rtypes ← copy units[uid].resolved_types
+    mut list<string> tkinds ← copy units[uid].type_kinds
+    let list<int> ks ← hir.kids_or_empty(htree, payload)
+
+    if ks.length() ≺ 4 then return -1
+
+    let string name ← hir.atom_text(htree, ks[1])
+    let list<int> fks ← hir.kids_or_empty(htree, ks[3])
+    mut list<string> fnames ← []
+    mut list<int> ftypes ← []
+    mut list<int> fopt_codes ← []
+    mut list<int> fty_ids ← []
+
+    for range 1 ‥ fks.length() let i {
+        let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+
+        if fk.length() ≺ 4 then continue
+
+        let int fty_id ← hir.parse_int_atom(htree, fk[3])
+        let string fkind ← et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id)
+
+        if refuse_unsupported_kind(mut err, fkind, «struct field ty §»(fty_id)) then return -1
+
+        fnames.append(hir.atom_text(htree, fk[2]))
+        ftypes.append(et.wasm_val_type_of_kind(fkind))
+        fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
+        fty_ids.append(fty_id)
+    }
+
+    units[uid].resolved_types ← rtypes
+    units[uid].type_kinds ← tkinds
+    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes)
+
+    for range 0 ‥ fty_ids.length() let fi {
+        let int fty_id ← fty_ids[fi]
+
+        if et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id) ≡ "fn" {
+            mod.register_closure_imports()
+            struct_fn_sidx.append(sidx)
+            struct_fn_slot.append(fi)
+            struct_fn_ty_id.append(fty_id)
+        }
+
+        ensure_type_structs(
+            trees,
+            mut units,
+            mut mod,
+            mut enum_units,
+            mut enum_defs,
+            mut struct_fn_sidx,
+            mut struct_fn_slot,
+            mut struct_fn_ty_id,
+            mut err,
+            uid,
+            fty_id
+        )
+    }
+
+    return sidx
+}
+
+@ public
+fn collect_interface_struct(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int def_id,
+    string name,
+    int fields_node
+) → int {
+    let int tree_idx ← units[uid].tree_idx
+    let list<int> tnodes ← units[uid].type_nodes
+    let sexp.Tree htree ← trees[tree_idx]
+    mut list<int> rtypes ← copy units[uid].resolved_types
+    mut list<string> tkinds ← copy units[uid].type_kinds
+    let list<int> fks ← hir.kids_or_empty(htree, fields_node)
+    mut list<string> fnames ← []
+    mut list<int> ftypes ← []
+    mut list<int> fopt_codes ← []
+    mut list<int> fty_ids ← []
+
+    for range 1 ‥ fks.length() let i {
+        let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+
+        if fk.length() ≺ 3 then continue
+
+        let int fty_id ← hir.parse_int_atom(htree, fk[2])
+        let string fkind ← et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id)
+
+        if refuse_unsupported_kind(mut err, fkind, «struct field ty §»(fty_id)) then return -1
+
+        fnames.append(hir.string_atom_text(htree, fk[1]))
+        ftypes.append(et.wasm_val_type_of_kind(fkind))
+        fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
+        fty_ids.append(fty_id)
+    }
+
+    units[uid].resolved_types ← rtypes
+    units[uid].type_kinds ← tkinds
+    let int sidx ← mod.register_struct(uid, def_id, name, fnames, ftypes, fopt_codes)
+
+    for range 0 ‥ fty_ids.length() let fi {
+        let int fty_id ← fty_ids[fi]
+
+        if et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id) ≡ "fn" {
+            mod.register_closure_imports()
+            struct_fn_sidx.append(sidx)
+            struct_fn_slot.append(fi)
+            struct_fn_ty_id.append(fty_id)
+        }
+
+        ensure_type_structs(
+            trees,
+            mut units,
+            mut mod,
+            mut enum_units,
+            mut enum_defs,
+            mut struct_fn_sidx,
+            mut struct_fn_slot,
+            mut struct_fn_ty_id,
+            mut err,
+            uid,
+            fty_id
+        )
+    }
+
+    return sidx
+}
+
+@ public
+fn collect_enum_variant(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    string ename,
+    int vnode
+) → void {
+    let int tree_idx ← units[uid].tree_idx
+    let list<int> tnodes ← units[uid].type_nodes
+    let sexp.Tree htree ← trees[tree_idx]
+    mut list<int> rtypes ← copy units[uid].resolved_types
+    mut list<string> tkinds ← copy units[uid].type_kinds
+    let list<int> vks ← hir.kids_or_empty(htree, vnode)
+
+    if vks.length() ≺ 4 then return
+
+    let int vdef ← hir.decode_def_id(htree, vks[1])
+    let string vname ← «§::§»(ename, hir.string_atom_text(htree, vks[2]))
+    let list<int> fks ← hir.kids_or_empty(htree, vks[3])
+    mut list<string> fnames ← []
+    mut list<int> ftypes ← []
+    mut list<int> fopt_codes ← []
+    mut list<int> fty_ids ← []
+
+    for range 1 ‥ fks.length() let i {
+        let list<int> fk ← hir.kids_or_empty(htree, fks[i])
+
+        if fk.length() ≺ 3 then continue
+
+        let int fty_id ← hir.parse_int_atom(htree, fk[2])
+        let string fkind ← et.type_kind(htree, tnodes, mut rtypes, mut tkinds, fty_id)
+
+        if refuse_unsupported_kind(mut err, fkind, «variant field ty §»(fty_id)) then return
+
+        fnames.append(hir.string_atom_text(htree, fk[1]))
+        ftypes.append(et.wasm_val_type_of_kind(fkind))
+        fopt_codes.append(opt_target_code_in(htree, tnodes, mut rtypes, mut tkinds, fty_id))
+        fty_ids.append(fty_id)
+    }
+
+    units[uid].resolved_types ← rtypes
+    units[uid].type_kinds ← tkinds
+    let int ? ← mod.register_struct(uid, vdef, vname, fnames, ftypes, fopt_codes)
+
+    for from fty_ids let fty_id {
+        ensure_type_structs(
+            trees,
+            mut units,
+            mut mod,
+            mut enum_units,
+            mut enum_defs,
+            mut struct_fn_sidx,
+            mut struct_fn_slot,
+            mut struct_fn_ty_id,
+            mut err,
+            uid,
+            fty_id
+        )
+    }
+}
+
+@ public
+fn collect_enum(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int enum_def_id,
+    int payload
+) → void {
+    if has_registered_enum(enum_units, enum_defs, uid, enum_def_id) then return
+
+    enum_units.append(uid)
+    enum_defs.append(enum_def_id)
+    let ug.UnitInfo u ← units[uid]
+    let sexp.Tree htree ← trees[u.tree_idx]
+    let list<int> pks ← hir.kids_or_empty(htree, payload)
+    let string ename ← when pks.length() ≽ 2 then hir.string_atom_text(htree, pks[1]) else ""
+    let int variants_node ← hir.find_child_by_tag(htree, payload, "variants")
+
+    if variants_node ≺ 0 then return
+
+    mod.register_aggregate_imports()
+    let list<int> vks ← hir.kids_or_empty(htree, variants_node)
+
+    for range 1 ‥ vks.length() let i {
+        collect_enum_variant(
+            trees,
+            mut units,
+            mut mod,
+            mut enum_units,
+            mut enum_defs,
+            mut struct_fn_sidx,
+            mut struct_fn_slot,
+            mut struct_fn_ty_id,
+            mut err,
+            uid,
+            ename,
+            vks[i]
+        )
+
+        if err.has_err() then return
+    }
+}
+
+@ public
+fn register_aliased_struct(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int local_def_id
+) → int {
+    let ug.UnitInfo u ← units[uid]
+
+    for range 0 ‥ u.struct_aliases.length() let ai {
+        let ug.UnitStructAlias al ← u.struct_aliases[ai]
+
+        if al.local_def_id ≢ local_def_id then continue
+
+        mut int sidx ← -1
+
+        if al.target_unit ≽ 0 {
+            let ug.UnitInfo tu ← units[al.target_unit]
+
+            for from tu.struct_items let sref {
+                if sref.name ≡ al.struct_name {
+                    sidx ← ensure_struct_registered(
+                        trees,
+                        mut units,
+                        mut mod,
+                        mut enum_units,
+                        mut enum_defs,
+                        mut struct_fn_sidx,
+                        mut struct_fn_slot,
+                        mut struct_fn_ty_id,
+                        mut err,
+                        al.target_unit,
+                        sref.def_id
+                    )
+                    break
+                }
+            }
+        }
+
+        if sidx ≺ 0 and al.fields_node ≽ 0 {
+            mod.register_aggregate_imports()
+            sidx ← collect_interface_struct(
+                trees,
+                mut units,
+                mut mod,
+                mut enum_units,
+                mut enum_defs,
+                mut struct_fn_sidx,
+                mut struct_fn_slot,
+                mut struct_fn_ty_id,
+                mut err,
+                uid,
+                local_def_id,
+                al.struct_name,
+                al.fields_node
+            )
+        }
+
+        if sidx ≽ 0 {
+            units[uid].struct_aliases[ai].canonical_sidx ← sidx
+        }
+
+        return sidx
+    }
+
+    return -1
+}
+
+@ public
+fn ensure_struct_registered(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int local_def_id
+) → int {
+    if local_def_id ≺ 0 then return -1
+
+    let int existing ← resolve_struct_idx(mod, units, uid, local_def_id)
+
+    if existing ≽ 0 then return existing
+
+    let ug.UnitInfo u ← units[uid]
+
+    for from u.struct_items let ref {
+        if ref.def_id ≡ local_def_id {
+            mod.register_aggregate_imports()
+            return collect_struct(
+                trees,
+                mut units,
+                mut mod,
+                mut enum_units,
+                mut enum_defs,
+                mut struct_fn_sidx,
+                mut struct_fn_slot,
+                mut struct_fn_ty_id,
+                mut err,
+                uid,
+                ref.def_id,
+                ref.payload_node
+            )
+        }
+    }
+
+    return register_aliased_struct(
+        trees,
+        mut units,
+        mut mod,
+        mut enum_units,
+        mut enum_defs,
+        mut struct_fn_sidx,
+        mut struct_fn_slot,
+        mut struct_fn_ty_id,
+        mut err,
+        uid,
+        local_def_id
+    )
+}
+
+@ public
+fn register_aliased_enum(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int enum_def_id
+) → void {
+    let ug.UnitInfo u ← units[uid]
+    let sexp.Tree htree ← trees[u.tree_idx]
+
+    for from u.enum_aliases let al {
+        if al.local_def_id ≢ enum_def_id then continue
+
+        enum_units.append(uid)
+        enum_defs.append(enum_def_id)
+
+        if al.target_unit ≽ 0 {
+            let ug.UnitInfo tu ← units[al.target_unit]
+
+            for from tu.enum_items let eref {
+                if eref.name ≡ al.enum_name {
+                    ensure_enum_registered(
+                        trees,
+                        mut units,
+                        mut mod,
+                        mut enum_units,
+                        mut enum_defs,
+                        mut struct_fn_sidx,
+                        mut struct_fn_slot,
+                        mut struct_fn_ty_id,
+                        mut err,
+                        al.target_unit,
+                        eref.def_id
+                    )
+                    link_aliased_enum_variants(mod, mut units, uid, al.target_unit, al.enum_name)
+                    return
+                }
+            }
+        }
+
+        if al.variants_node ≽ 0 {
+            mod.register_aggregate_imports()
+            let list<int> vks ← hir.kids_or_empty(htree, al.variants_node)
+
+            for range 1 ‥ vks.length() let vi {
+                collect_enum_variant(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    al.enum_name,
+                    vks[vi]
+                )
+
+                if err.has_err() then break
+            }
+        }
+
+        return
+    }
+}
+
+@ public
+fn ensure_enum_registered(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int enum_def_id
+) → void {
+    if enum_def_id ≺ 0 or has_registered_enum(enum_units, enum_defs, uid, enum_def_id) then return
+
+    let ug.UnitInfo u ← units[uid]
+
+    for from u.enum_items let ref {
+        if ref.def_id ≡ enum_def_id {
+            collect_enum(
+                trees,
+                mut units,
+                mut mod,
+                mut enum_units,
+                mut enum_defs,
+                mut struct_fn_sidx,
+                mut struct_fn_slot,
+                mut struct_fn_ty_id,
+                mut err,
+                uid,
+                enum_def_id,
+                ref.payload_node
+            )
+            return
+        }
+    }
+
+    register_aliased_enum(
+        trees,
+        mut units,
+        mut mod,
+        mut enum_units,
+        mut enum_defs,
+        mut struct_fn_sidx,
+        mut struct_fn_slot,
+        mut struct_fn_ty_id,
+        mut err,
+        uid,
+        enum_def_id
+    )
+}
+
+@ public
+fn ensure_type_structs(
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    mut mb.WasmModule mod,
+    mut list<int> enum_units,
+    mut list<int> enum_defs,
+    mut list<int> struct_fn_sidx,
+    mut list<int> struct_fn_slot,
+    mut list<int> struct_fn_ty_id,
+    mut es.EmitErr err,
+    int uid,
+    int ty_id
+) → void {
+    if ty_id ≺ 0 then return
+
+    let ug.UnitInfo u ← units[uid]
+    let sexp.Tree htree ← trees[u.tree_idx]
+    let int nid ← hir.resolve_alias_node(htree, u.type_nodes, ty_id)
+
+    if nid ≺ 0 then return
+
+    let string head ← hir.head_sym(htree, nid)
+    let list<int> ks ← hir.kids_or_empty(htree, nid)
+
+    switch head {
+        case "struct" {
+            if ks.length() ≽ 2 {
+                let int ? ← ensure_struct_registered(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    hir.decode_def_id(htree, ks[1])
+                )
+            }
+        }
+        case "enum" {
+            if ks.length() ≽ 2 {
+                ensure_enum_registered(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    hir.decode_def_id(htree, ks[1])
+                )
+            }
+        }
+        case "array", "set", "option" {
+            if ks.length() ≽ 2 {
+                ensure_type_structs(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    hir.parse_int_atom(htree, ks[1])
+                )
+            }
+        }
+        case "ref" {
+            if ks.length() ≽ 3 {
+                ensure_type_structs(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    hir.parse_int_atom(htree, ks[2])
+                )
+            }
+        }
+        case "map" {
+            if ks.length() ≽ 3 {
+                ensure_type_structs(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    hir.parse_int_atom(htree, ks[1])
+                )
+                ensure_type_structs(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    hir.parse_int_atom(htree, ks[2])
+                )
+            }
+        }
+        case "union" {
+            for range 1 ‥ ks.length() let i {
+                ensure_type_structs(
+                    trees,
+                    mut units,
+                    mut mod,
+                    mut enum_units,
+                    mut enum_defs,
+                    mut struct_fn_sidx,
+                    mut struct_fn_slot,
+                    mut struct_fn_ty_id,
+                    mut err,
+                    uid,
+                    hir.parse_int_atom(htree, ks[i])
+                )
+            }
+        }
+        default {}
+    }
+}

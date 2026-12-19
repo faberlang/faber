@@ -20,8 +20,9 @@ class ClosureSig {
 class PendingClosure {
     let int table_idx
     let int unit_id
-    let string policy_name
-    let string policy_value
+    let list<string> policy_names
+    let list<string> policy_values
+    let string policy_key
     let int closure_node
     let int fn_ty_id
     let list<int> capture_defs

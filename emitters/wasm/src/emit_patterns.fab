@@ -1,0 +1,210 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pattern-matching condition and binding bytecode emitters for `faber-emit-wasm`.
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_aggregates" let ea
+
+import from "./emit_scalar_ops" let eso
+
+import from "./emit_state" let es
+
+import from "./emit_types" let et
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+import from "./units" let ug
+
+@ public
+fn emit_literal_pattern_cmp(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string subj_kind
+) → void {
+    switch subj_kind {
+        case "int" { st.op(binary.OP_I64_EQ) }
+        case "float" { st.op(binary.OP_F64_EQ) }
+        case "bool" { st.op(binary.OP_I32_EQ) }
+        case "string" { st.call(mod.imp_text_eq) }
+        default {
+            err.set_err("wasm_unsupported_pattern_not_yet", subj_kind, «unsupported switch literal pattern on §»(subj_kind))
+        }
+    }
+}
+
+@ public
+fn emit_variant_pattern_cond(
+    sexp.Tree htree,
+    mb.WasmModule mod,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    mut es.EmitErr err,
+    list<int> pks,
+    int subj_loc
+) → void {
+    if pks.length() ≺ 2 then return
+
+    let int vdef ← hir.decode_def_id(htree, pks[1])
+    let int sidx ← ea.resolve_struct_idx(mod, units, cur_unit, vdef)
+
+    if sidx ≺ 0 {
+        err.set_err("wasm_unknown_variant", "variant", "match on unknown enum/union variant")
+        return
+    }
+
+    let mb.StructMeta sm ← mod.structs[sidx]
+    st.local_get(subj_loc)
+    st.call(mod.imp_genus_id)
+    st.i32_const(sm.genus_id)
+    st.op(binary.OP_I32_EQ)
+}
+
+@ public
+fn emit_type_test_pattern_cond(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mb.WasmModule mod,
+    mut es.FnState st,
+    mut es.EmitErr err,
+    list<int> pks,
+    int subj_loc,
+    string subj_kind
+) → void {
+    if pks.length() ≺ 2 or subj_kind ≢ "option" {
+        err.set_err("wasm_unsupported_pattern_not_yet", "type-test", «unsupported type-test pattern on §»(subj_kind))
+        return
+    }
+
+    if pks.length() ≽ 3 and ¬hir.is_nil(htree, pks[2]) {
+        err.set_err("wasm_unsupported_pattern_not_yet", "type-test", "nested type-test sub-patterns are not supported")
+        return
+    }
+
+    let int test_ty ← hir.parse_int_atom(htree, pks[1])
+    st.local_get(subj_loc)
+    st.call(mod.imp_option_is_present)
+
+    if et.is_none_type(htree, type_nodes, test_ty) {
+        st.op(binary.OP_I32_EQZ)
+    }
+}
+
+@ public
+fn emit_type_test_pattern_bindings(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mb.WasmModule mod,
+    mut es.FnState st,
+    list<int> pks,
+    int subj_loc,
+    int subj_ty
+) → void {
+    if pks.length() ≺ 4 or hir.is_nil(htree, pks[3]) then return
+
+    if et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty) ≢ "option" then return
+
+    let int test_ty ← hir.parse_int_atom(htree, pks[1])
+
+    if et.is_none_type(htree, type_nodes, test_ty) then return
+
+    let int bnode ← pks[3]
+
+    if hir.head_sym(htree, bnode) ≢ "binding" then return
+
+    let list<int> bks ← hir.kids_or_empty(htree, bnode)
+
+    if bks.length() ≺ 2 then return
+
+    let int bdef ← hir.decode_def_id(htree, bks[1])
+    let int bwty ← et.wasm_val_type_of_kind(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, test_ty))
+
+    if bwty ≡ 0 then return
+
+    let int bloc ← st.alloc_local(bdef, bwty)
+    st.set_local_ty_id(bdef, test_ty)
+    st.local_get(subj_loc)
+    st.call(mod.imp_option_get)
+
+    if bwty ≡ binary.VAL_I32 {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+    elif bwty ≡ binary.VAL_F64 {
+        st.op(binary.OP_F64_REINTERPRET_I64)
+    }
+
+    st.local_set(bloc)
+}
+
+@ public
+fn emit_variant_pattern_bindings(
+    sexp.Tree htree,
+    mb.WasmModule mod,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    list<int> pks,
+    int subj_loc
+) → void {
+    let int vdef ← hir.decode_def_id(htree, pks[1])
+    let int sidx ← ea.resolve_struct_idx(mod, units, cur_unit, vdef)
+
+    if sidx ≺ 0 then return
+
+    let mb.StructMeta sm ← mod.structs[sidx]
+
+    for range 2 ‥ pks.length() let i {
+        eso.emit_variant_slot_binding(htree, mut st, mod, sm, subj_loc, i - 2, pks[i])
+    }
+}
+
+@ public
+fn emit_pattern_bindings(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    mb.WasmModule mod,
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    int pat,
+    int subj_loc,
+    int subj_ty
+) → void {
+    let string pkind ← hir.head_sym(htree, pat)
+    let list<int> pks ← hir.kids_or_empty(htree, pat)
+
+    if pkind ≡ "binding" and pks.length() ≽ 2 {
+        let int bdef ← hir.decode_def_id(htree, pks[1])
+        let int bwty ← et.wasm_val_type_of_kind(et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, subj_ty))
+
+        if bwty ≢ 0 {
+            let int bloc ← st.alloc_local(bdef, bwty)
+            st.set_local_ty_id(bdef, subj_ty)
+            st.local_get(subj_loc)
+            st.local_set(bloc)
+        }
+
+        return
+    }
+
+    if pkind ≡ "variant" and pks.length() ≽ 3 {
+        emit_variant_pattern_bindings(htree, mod, units, cur_unit, mut st, pks, subj_loc)
+        return
+    }
+
+    if pkind ≡ "type-test" {
+        emit_type_test_pattern_bindings(htree, type_nodes, mut resolved_types, mut type_kinds, mod, mut st, pks, subj_loc, subj_ty)
+    }
+}

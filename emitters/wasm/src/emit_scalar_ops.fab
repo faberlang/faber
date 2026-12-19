@@ -1,0 +1,1230 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure bytecode-emitting scalar, wide, string, float, set, range, conversion,
+# and variant-slot helpers for `faber-emit-wasm` (no recursive `emit_expr`).
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_closures" let ec
+
+import from "./emit_state" let es
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+@ public
+fn emit_string_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op) → void {
+    switch op {
+        case "add" { st.call(mod.imp_text_concat) }
+        case "eq" { st.call(mod.imp_text_eq) }
+        case "not-eq", "ne" {
+            st.call(mod.imp_text_eq)
+            st.op(binary.OP_I32_EQZ)
+        }
+        case "lt" {
+            st.call(mod.imp_text_cmp)
+            st.i32_const(0)
+            st.op(binary.OP_I32_LT_S)
+        }
+        case "lt-eq", "le" {
+            st.call(mod.imp_text_cmp)
+            st.i32_const(0)
+            st.op(binary.OP_I32_LE_S)
+        }
+        case "gt" {
+            st.call(mod.imp_text_cmp)
+            st.i32_const(0)
+            st.op(binary.OP_I32_GT_S)
+        }
+        case "gt-eq", "ge" {
+            st.call(mod.imp_text_cmp)
+            st.i32_const(0)
+            st.op(binary.OP_I32_GE_S)
+        }
+        default {
+            err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported string binary op: §»(op))
+        }
+    }
+}
+
+@ public
+fn emit_enum_binop(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op) → void {
+    if op ≡ "eq" {
+        st.call(mod.imp_aggregate_eq)
+    }
+    elif op ≡ "not-eq" or op ≡ "ne" {
+        st.call(mod.imp_aggregate_eq)
+        st.op(binary.OP_I32_EQZ)
+    }
+    else {
+        err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported enum binary op: §»(op))
+    }
+}
+
+@ public
+fn emit_i64_floor_div(mut es.FnState st) → void {
+    let int rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int lhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int q_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int r_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(rhs_loc)
+    st.local_set(lhs_loc)
+    st.local_get(lhs_loc)
+    st.local_get(rhs_loc)
+    st.op(binary.OP_I64_DIV_S)
+    st.local_set(q_loc)
+    st.local_get(lhs_loc)
+    st.local_get(rhs_loc)
+    st.op(binary.OP_I64_REM_S)
+    st.local_set(r_loc)
+    st.local_get(r_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_NE)
+    st.local_get(r_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.local_get(rhs_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_I32_NE)
+    st.op(binary.OP_I32_AND)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(q_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_SUB)
+    st.local_set(q_loc)
+    st.op(binary.OP_END)
+    st.local_get(q_loc)
+}
+
+@ public
+fn emit_i64_floor_mod(mut es.FnState st) → void {
+    let int rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int lhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let int r_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_set(rhs_loc)
+    st.local_set(lhs_loc)
+    st.local_get(lhs_loc)
+    st.local_get(rhs_loc)
+    st.op(binary.OP_I64_REM_S)
+    st.local_set(r_loc)
+    st.local_get(r_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_NE)
+    st.local_get(r_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.local_get(rhs_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_I32_NE)
+    st.op(binary.OP_I32_AND)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(r_loc)
+    st.local_get(rhs_loc)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(r_loc)
+    st.op(binary.OP_END)
+    st.local_get(r_loc)
+}
+
+@ public
+fn emit_i64_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
+    switch op {
+        case "add" { st.op(binary.OP_I64_ADD) }
+        case "sub" { st.op(binary.OP_I64_SUB) }
+        case "mul" { st.op(binary.OP_I64_MUL) }
+        case "div", "floor-div" { emit_i64_floor_div(mut st) }
+        case "mod", "rem" { emit_i64_floor_mod(mut st) }
+        case "bit-and" { st.op(binary.OP_I64_AND) }
+        case "bit-or" { st.op(binary.OP_I64_OR) }
+        case "bit-xor" { st.op(binary.OP_I64_XOR) }
+        case "shl" { st.op(binary.OP_I64_SHL) }
+        case "shr" { st.op(binary.OP_I64_SHR_S) }
+        case "eq" { st.op(binary.OP_I64_EQ) }
+        case "not-eq" { st.op(binary.OP_I64_NE) }
+        case "ne" { st.op(binary.OP_I64_NE) }
+        case "lt" { st.op(binary.OP_I64_LT_S) }
+        case "lt-eq" { st.op(binary.OP_I64_LE_S) }
+        case "le" { st.op(binary.OP_I64_LE_S) }
+        case "gt" { st.op(binary.OP_I64_GT_S) }
+        case "gt-eq" { st.op(binary.OP_I64_GE_S) }
+        case "ge" { st.op(binary.OP_I64_GE_S) }
+        default { err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported i64 binary op: §»(op)) }
+    }
+}
+
+@ public
+fn emit_f64_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
+    switch op {
+        case "add" { st.op(binary.OP_F64_ADD) }
+        case "sub" { st.op(binary.OP_F64_SUB) }
+        case "mul" { st.op(binary.OP_F64_MUL) }
+        case "div" { st.op(binary.OP_F64_DIV) }
+        case "eq" { st.op(binary.OP_F64_EQ) }
+        case "not-eq" { st.op(binary.OP_F64_NE) }
+        case "ne" { st.op(binary.OP_F64_NE) }
+        case "lt" { st.op(binary.OP_F64_LT) }
+        case "lt-eq" { st.op(binary.OP_F64_LE) }
+        case "le" { st.op(binary.OP_F64_LE) }
+        case "gt" { st.op(binary.OP_F64_GT) }
+        case "gt-eq" { st.op(binary.OP_F64_GE) }
+        case "ge" { st.op(binary.OP_F64_GE) }
+        default { err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported f64 binary op: §»(op)) }
+    }
+}
+
+@ public
+fn emit_bool_binop(mut es.FnState st, mut es.EmitErr err, string op) → void {
+    switch op {
+        case "and" { st.op(binary.OP_I32_AND) }
+        case "or" { st.op(binary.OP_I32_OR) }
+        case "eq" { st.op(binary.OP_I32_EQ) }
+        case "not-eq" { st.op(binary.OP_I32_NE) }
+        case "ne" { st.op(binary.OP_I32_NE) }
+        default { err.set_err("wasm_unsupported_binop_not_yet", op, «unsupported bool binary op: §»(op)) }
+    }
+}
+
+@ public
+fn emit_wide_binary_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string op, int width) → void {
+    if es.is_comparison_op(op) {
+        st.i32_const(0x50)
+        st.i32_const(0)
+        st.call(mod.imp_wide_op)
+        st.i64_const(0)
+        emit_i64_binop(mut st, mut err, op)
+        return
+    }
+
+    switch op {
+        case "add" { st.i32_const(binary.OP_I64_ADD) }
+        case "sub" { st.i32_const(binary.OP_I64_SUB) }
+        case "mul" { st.i32_const(binary.OP_I64_MUL) }
+        case "div", "floor-div" { st.i32_const(binary.OP_I64_DIV_S) }
+        case "mod", "rem" { st.i32_const(binary.OP_I64_REM_S) }
+        case "bit-and" { st.i32_const(binary.OP_I64_AND) }
+        case "bit-or" { st.i32_const(binary.OP_I64_OR) }
+        case "bit-xor" { st.i32_const(binary.OP_I64_XOR) }
+        case "shl" { st.i32_const(binary.OP_I64_SHL) }
+        case "shr" { st.i32_const(binary.OP_I64_SHR_S) }
+        default {
+            err.set_err("wasm_unsupported_binop_not_yet", op, "unsupported wide integer operation")
+            return
+        }
+    }
+
+    st.i32_const(width)
+    st.call(mod.imp_wide_op)
+}
+
+@ public
+fn emit_inf_compare_tail(mut es.FnState st, mb.WasmModule mod, string op) → void {
+    st.call(mod.imp_inf_compare)
+
+    if op ≡ "eq" {
+        st.i32_const(0)
+        st.op(binary.OP_I32_EQ)
+    }
+    elif op ≡ "not-eq" or op ≡ "ne" {
+        st.i32_const(0)
+        st.op(binary.OP_I32_NE)
+    }
+    elif op ≡ "lt" {
+        st.i32_const(0)
+        st.op(binary.OP_I32_LT_S)
+    }
+    elif op ≡ "lt-eq" or op ≡ "le" {
+        st.i32_const(0)
+        st.op(binary.OP_I32_LE_S)
+    }
+    elif op ≡ "gt" {
+        st.i32_const(0)
+        st.op(binary.OP_I32_GT_S)
+    }
+    else {
+        st.i32_const(0)
+        st.op(binary.OP_I32_GE_S)
+    }
+}
+
+@ public
+fn emit_checked_i64_overflow_test(mut es.FnState st, string op, int lhs_loc, int rhs_loc, int res_loc) → void {
+    # Signed 64-bit overflow predicate:
+    #   add: ((lhs ^ res) & (rhs ^ res)) < 0
+    #   sub: ((lhs ^ rhs) & (lhs ^ res)) < 0
+    if op ≡ "add" {
+        st.local_get(lhs_loc)
+        st.local_get(res_loc)
+        st.op(binary.OP_I64_XOR)
+        st.local_get(rhs_loc)
+        st.local_get(res_loc)
+        st.op(binary.OP_I64_XOR)
+    }
+    else {
+        st.local_get(lhs_loc)
+        st.local_get(rhs_loc)
+        st.op(binary.OP_I64_XOR)
+        st.local_get(lhs_loc)
+        st.local_get(res_loc)
+        st.op(binary.OP_I64_XOR)
+    }
+
+    st.op(binary.OP_I64_AND)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+}
+
+@ public
+fn emit_checked_i64_narrow_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    string op,
+    int width,
+    int lhs_loc,
+    int rhs_loc,
+    int res_loc
+) → void {
+    st.local_get(lhs_loc)
+    st.local_get(rhs_loc)
+    let int wasm_op ← when op ≡ "add" then binary.OP_I64_ADD else binary.OP_I64_SUB
+    st.op(wasm_op)
+    st.local_set(res_loc)
+    emit_checked_i64_overflow_test(mut st, op, lhs_loc, rhs_loc, res_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(lhs_loc)
+    st.call(mod.imp_wide_int)
+    st.local_get(rhs_loc)
+    st.call(mod.imp_wide_int)
+    st.i32_const(wasm_op)
+    st.i32_const(width)
+    st.call(mod.imp_wide_op)
+    st.i32_const(64)
+    st.call(mod.imp_wide_narrow)
+    es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+    st.local_set(res_loc)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_get(res_loc)
+}
+
+@ public
+fn try_emit_text_conversion_cast(mut es.FnState st, mb.WasmModule mod, string sk, string tk) → bool {
+    if sk ≡ "string" and tk ≡ "int" {
+        st.call(mod.imp_text_parse_integer)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        return true
+    }
+
+    if sk ≡ "string" and tk ≡ "float" {
+        st.call(mod.imp_text_parse_float)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_F64)
+        return true
+    }
+
+    if tk ≡ "string" {
+        switch sk {
+            case "int" {
+                st.call(mod.imp_text_from_i64)
+                return true
+            }
+            case "float" {
+                st.call(mod.imp_text_from_f64)
+                return true
+            }
+            case "bool" {
+                st.call(mod.imp_text_from_bool)
+                return true
+            }
+            default {}
+        }
+    }
+
+    return false
+}
+
+@ public
+fn emit_string_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname, int arg_count) → void {
+    switch mname {
+        case "longitudo" { st.call(mod.imp_text_length) }
+        case "length" { st.call(mod.imp_text_length) }
+        case "inanis", "vacua", "is_empty" { st.call(mod.imp_text_is_empty) }
+        case "maiuscula" { st.call(mod.imp_text_uppercase) }
+        case "uppercase" { st.call(mod.imp_text_uppercase) }
+        case "minuscula" { st.call(mod.imp_text_lowercase) }
+        case "lowercase" { st.call(mod.imp_text_lowercase) }
+        case "recide" { st.call(mod.imp_text_trim) }
+        case "trim" { st.call(mod.imp_text_trim) }
+        case "continet" { st.call(mod.imp_text_contains) }
+        case "contains" { st.call(mod.imp_text_contains) }
+        case "initium" { st.call(mod.imp_text_starts_with) }
+        case "starts_with" { st.call(mod.imp_text_starts_with) }
+        case "finis" { st.call(mod.imp_text_ends_with) }
+        case "ends_with" { st.call(mod.imp_text_ends_with) }
+        case "muta" { st.call(mod.imp_text_replace) }
+        case "replace" { st.call(mod.imp_text_replace) }
+        case "sectio", "slice" {
+            st.call(mod.imp_text_slice)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        }
+        case "divide" { st.call(mod.imp_text_split) }
+        case "split" { st.call(mod.imp_text_split) }
+        case "reperi", "find" {
+            if arg_count ≺ 3 {
+                st.i64_const(0)
+            }
+
+            st.call(mod.imp_text_find)
+        }
+        case "accipe", "get" { st.call(mod.imp_text_get) }
+        case "apud", "at" {
+            st.call(mod.imp_text_at)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        }
+        case "munita", "escape" { st.call(mod.imp_text_escape) }
+        case "cursor", "iterator" { st.call(mod.imp_text_chars) }
+        case "prospectus_octetorum", "bytes", "octeti" { st.call(mod.imp_text_bytes) }
+        case "digit" {
+            st.i32_const(0)
+            st.call(mod.imp_text_char_class)
+        }
+        case "letter" {
+            st.i32_const(1)
+            st.call(mod.imp_text_char_class)
+        }
+        case "space" {
+            st.i32_const(2)
+            st.call(mod.imp_text_char_class)
+        }
+        case "upper" {
+            st.i32_const(3)
+            st.call(mod.imp_text_char_class)
+        }
+        case "lower" {
+            st.i32_const(4)
+            st.call(mod.imp_text_char_class)
+        }
+        case "control" {
+            st.i32_const(5)
+            st.call(mod.imp_text_char_class)
+        }
+        case "ascii" {
+            st.i32_const(6)
+            st.call(mod.imp_text_char_class)
+        }
+        case "parse_integer", "ad_integerum" {
+            st.call(mod.imp_text_parse_integer)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        }
+        case "parse_float", "ad_fractum" {
+            st.call(mod.imp_text_parse_float)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_F64)
+        }
+        default { err.set_err("wasm_unsupported_string_method_not_yet", mname, «unsupported string method: §»(mname)) }
+    }
+}
+
+@ public
+fn emit_set_method_op(mut es.FnState st, mb.WasmModule mod, mut es.EmitErr err, string mname) → void {
+    switch mname {
+        case "appende", "append", "adde", "add", "push", "immerge", "sink" {
+            st.call(mod.imp_set_add)
+            st.op(binary.OP_DROP)
+        }
+        case "dele", "delete", "remove" { st.call(mod.imp_set_delete) }
+        case "longitudo", "length" { st.call(mod.imp_set_length) }
+        case "inanis", "vacua", "is_empty" { st.call(mod.imp_set_is_empty) }
+        case "continet", "contains", "habet", "has" { st.call(mod.imp_set_contains) }
+        case "unio", "union" { st.call(mod.imp_set_union) }
+        case "intersectio", "intersection" { st.call(mod.imp_set_intersection) }
+        case "differentia", "difference" { st.call(mod.imp_set_difference) }
+        case "symmetrica", "difference_symmetric" { st.call(mod.imp_set_symmetric_difference) }
+        case "is_subset", "subseteq" { st.call(mod.imp_set_is_subset) }
+        case "is_superset", "supseteq" { st.call(mod.imp_set_is_superset) }
+        case "subset" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I32)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.call(mod.imp_set_is_subset)
+            st.local_get(a_loc)
+            st.call(mod.imp_set_length)
+            st.local_get(b_loc)
+            st.call(mod.imp_set_length)
+            st.op(binary.OP_I64_LT_S)
+            st.op(binary.OP_I32_AND)
+        }
+        case "supset" {
+            let int b_loc ← st.alloc_local(-1, binary.VAL_I32)
+            let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(b_loc)
+            st.local_set(a_loc)
+            st.local_get(a_loc)
+            st.local_get(b_loc)
+            st.call(mod.imp_set_is_superset)
+            st.local_get(a_loc)
+            st.call(mod.imp_set_length)
+            st.local_get(b_loc)
+            st.call(mod.imp_set_length)
+            st.op(binary.OP_I64_GT_S)
+            st.op(binary.OP_I32_AND)
+        }
+        default { err.set_err("wasm_unsupported_set_method_not_yet", mname, «unsupported set method: §»(mname)) }
+    }
+}
+
+@ public
+fn emit_array_elem_into(mut es.FnState st, mb.WasmModule mod, int arr_loc, int idx_loc, int dst_loc, string kind) → void {
+    st.local_get(arr_loc)
+    st.local_get(idx_loc)
+
+    if kind ≡ "float" {
+        st.call(mod.imp_array_get_f64)
+    }
+    else {
+        st.call(mod.imp_array_get)
+
+        if es.is_i32_handle_kind(kind) {
+            st.op(binary.OP_I32_WRAP_I64)
+        }
+    }
+
+    st.local_set(dst_loc)
+}
+
+@ public
+fn emit_range_exit_check(mut es.FnState st, bool inclusive, int idx_loc, int lower_loc, int end_loc, int asc_loc) → void {
+    st.local_get(asc_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I32)
+    st.local_get(idx_loc)
+    st.local_get(end_loc)
+    st.op(when inclusive then binary.OP_I64_GT_S else binary.OP_I64_GE_S)
+    st.op(binary.OP_ELSE)
+    st.local_get(idx_loc)
+    st.local_get(lower_loc)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_END)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+}
+
+@ public
+fn emit_range_advance(mut es.FnState st, int idx_loc, int step_loc, int asc_loc) → void {
+    st.local_get(asc_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(idx_loc)
+    st.local_get(step_loc)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(idx_loc)
+    st.op(binary.OP_ELSE)
+    st.local_get(idx_loc)
+    st.local_get(step_loc)
+    st.op(binary.OP_I64_SUB)
+    st.local_set(idx_loc)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_variant_slot_binding(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mb.StructMeta sm,
+    int subj_loc,
+    int slot,
+    int bnode
+) → void {
+    if hir.head_sym(htree, bnode) ≢ "binding" or slot ≽ sm.field_types.length() then return
+
+    let list<int> bks ← hir.kids_or_empty(htree, bnode)
+
+    if bks.length() ≺ 2 then return
+
+    let int bdef ← hir.decode_def_id(htree, bks[1])
+    let int fty ← sm.field_types[slot]
+    let int bloc ← st.alloc_local(bdef, fty)
+    st.local_get(subj_loc)
+    st.i32_const(slot)
+
+    if fty ≡ binary.VAL_I64 {
+        st.call(mod.imp_field_get_i64)
+    }
+    elif fty ≡ binary.VAL_F64 {
+        st.call(mod.imp_field_get_f64)
+    }
+    else {
+        st.call(mod.imp_field_get_i32)
+    }
+
+    st.local_set(bloc)
+}
+
+@ public
+fn emit_json_value(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int vnode
+) → void {
+    let string vtag ← hir.head_sym(htree, vnode)
+    let list<int> vks ← hir.kids_or_empty(htree, vnode)
+
+    if vtag ≡ "int" and vks.length() ≽ 2 {
+        st.i64_const(hir.parse_int_atom(htree, vks[1]))
+        return
+    }
+
+    if vtag ≡ "bool" and vks.length() ≽ 2 {
+        st.i32_const(when hir.parse_bool_atom(htree, vks[1]) then 1 else 0)
+        return
+    }
+
+    if vtag ≡ "string" and vks.length() ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, vks[1]))
+        return
+    }
+
+    if vtag ≡ "float" and vks.length() ≽ 2 {
+        # Best-effort: float atoms are rare in map fixtures; refuse rather than guess bits.
+        err.set_err("wasm_unsupported_literal_not_yet", "json-float", "float values inside map json literals are not yet supported")
+        return
+    }
+
+    err.set_err("wasm_unsupported_literal_not_yet", vtag, «unsupported json map value kind: §»(vtag))
+}
+
+@ public
+fn emit_empty_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string k,
+    int elem_kcode,
+    int val_kcode
+) → void {
+    if k ≡ "map" {
+        st.i32_const(elem_kcode)
+        st.i32_const(val_kcode)
+        st.call(mod.imp_map_new)
+        return
+    }
+
+    if k ≡ "set" {
+        st.i32_const(elem_kcode)
+        st.call(mod.imp_set_new)
+        return
+    }
+
+    if k ≡ "array" {
+        st.i32_const(elem_kcode)
+        st.call(mod.imp_array_new)
+        return
+    }
+
+    if k ≡ "option" {
+        st.i32_const(elem_kcode)
+        st.call(mod.imp_option_none)
+        return
+    }
+
+    err.set_err("wasm_unsupported_empty_not_yet", k, «empty is not supported for type kind `§`»(k))
+}
+
+@ public
+fn emit_inc_dec_local(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int def_id,
+    int lidx,
+    int word_w,
+    string op
+) → void {
+    if st.is_boxed_def(def_id) {
+        st.local_get(lidx)
+        st.i64_const(0)
+        st.local_get(lidx)
+        st.i64_const(0)
+        st.call(mod.imp_array_get)
+        st.i64_const(1)
+        st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+        es.mask_word(mut st, word_w)
+        st.call(mod.imp_array_set)
+        return
+    }
+
+    st.local_get(lidx)
+    st.i64_const(1)
+    st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+    es.mask_word(mut st, word_w)
+    st.local_set(lidx)
+}
+
+@ public
+fn emit_field_inc_dec_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int obj_tmp,
+    int slot,
+    int word_w,
+    string op
+) → void {
+    st.local_set(obj_tmp)
+    st.local_get(obj_tmp)
+    st.i32_const(slot)
+    st.local_get(obj_tmp)
+    st.i32_const(slot)
+    st.call(mod.imp_field_get_i64)
+    st.i64_const(1)
+    st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+    es.mask_word(mut st, word_w)
+    st.call(mod.imp_field_set_i64)
+}
+
+@ public
+fn emit_sink_into_tail(mut es.FnState st, mut mb.WasmModule mod) → void {
+    let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.local_set(text_loc)
+    st.local_get(text_loc)
+    st.call(mod.imp_text_is_empty)
+    st.op(binary.OP_I32_EQZ)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(text_loc)
+    es.emit_text_const(mut st, mut mod, "\n")
+    st.call(mod.imp_text_ends_with)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.local_get(text_loc)
+    st.i64_const(0)
+    st.local_get(text_loc)
+    st.call(mod.imp_text_length)
+    st.i64_const(1)
+    st.op(binary.OP_I64_SUB)
+    st.call(mod.imp_text_slice)
+    st.local_set(text_loc)
+    st.op(binary.OP_END)
+    st.local_get(text_loc)
+    st.call(mod.imp_diagnostic_nota_ptr)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_console_value_tail(mut es.FnState st, mb.WasmModule mod, string akind) → void {
+    if akind ≡ "int" {
+        st.call(mod.imp_diagnostic_nota_i64)
+    }
+    elif akind ≡ "float" {
+        st.call(mod.imp_diagnostic_nota_f64)
+    }
+    elif akind ≡ "bool" {
+        st.call(mod.imp_diagnostic_nota_i1)
+    }
+    elif akind ≡ "wide" {
+        st.call(mod.imp_wide_text)
+        st.call(mod.imp_diagnostic_nota_ptr)
+    }
+    elif akind ≡ "inf" {
+        st.call(mod.imp_inf_text)
+        st.call(mod.imp_diagnostic_nota_ptr)
+    }
+    elif akind ≡ "regex" {
+        st.call(mod.imp_regex_text)
+        st.call(mod.imp_diagnostic_nota_ptr)
+    }
+    elif akind ≡ "match" {
+        st.call(mod.imp_match_text)
+        st.call(mod.imp_diagnostic_nota_ptr)
+    }
+    else {
+        st.call(mod.imp_diagnostic_nota_ptr)
+    }
+}
+
+@ public
+fn emit_json_map(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int json_node,
+    string kkind,
+    string vkind
+) → void {
+    let list<int> jks ← hir.kids_or_empty(htree, json_node)
+
+    if jks.length() ≺ 2 then return
+
+    let int obj ← jks[1]
+
+    if hir.head_sym(htree, obj) ≢ "object" {
+        err.set_err("wasm_invalid_literal", "json", "map json literal must be an object")
+        return
+    }
+
+    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+    st.i32_const(es.host_kind_code(kkind))
+    st.i32_const(es.host_kind_code(vkind))
+    st.call(mod.imp_map_new)
+    st.local_set(h_loc)
+
+    let list<int> members ← hir.kids_or_empty(htree, obj)
+
+    for range 1 ‥ members.length() let i {
+        let list<int> mk ← hir.kids_or_empty(htree, members[i])
+
+        if hir.head_sym(htree, members[i]) ≢ "member" or mk.length() ≺ 4 then continue
+
+        st.local_get(h_loc)
+        es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, mk[2]))
+        st.op(binary.OP_I64_EXTEND_I32_S)
+        emit_json_value(htree, mut st, mut mod, mut err, mk[3])
+
+        if es.is_i32_handle_kind(vkind) {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+
+        st.call(mod.imp_map_put)
+        st.op(binary.OP_DROP)
+    }
+
+    st.local_get(h_loc)
+}
+
+@ public
+fn emit_conversion_cast_op(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mut es.EmitErr err,
+    string sk,
+    string tk,
+    int dst_wide_w,
+    int src_word_w,
+    int dst_word_w,
+    string dst_head,
+    int src_elem_w,
+    int dst_elem_w,
+    string dst_opt_ekind,
+    int dst_int_w,
+    int dst_int_sign,
+    int round_mode
+) → void {
+    if sk ≡ "wide" and (tk ≡ "int" or tk ≡ "wide") {
+        st.i32_const(when tk ≡ "wide" then dst_wide_w else 64)
+        st.call(mod.imp_wide_narrow)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        return
+    }
+
+    if sk ≡ "int" and tk ≡ "wide" {
+        st.call(mod.imp_wide_int)
+        return
+    }
+
+    if sk ≡ "wide" and tk ≡ "string" {
+        st.call(mod.imp_wide_text)
+        return
+    }
+
+    if sk ≡ "int" and tk ≡ "int" {
+        if dst_word_w ≻ 0 and dst_head ≡ "sized-numeric" and (src_word_w ≡ 0 or src_word_w ≻ dst_word_w) {
+            st.i32_const(dst_word_w)
+            st.call(mod.imp_checked_unsigned)
+            es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        }
+        else {
+            es.mask_word(mut st, dst_word_w)
+        }
+
+        return
+    }
+
+    if sk ≡ "string" and tk ≡ "array" and dst_elem_w ≡ 8 {
+        st.call(mod.imp_text_bytes)
+        return
+    }
+
+    if sk ≡ "array" and tk ≡ "string" and src_elem_w ≡ 8 {
+        st.call(mod.imp_bytes_text)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return
+    }
+
+    if try_emit_text_conversion_cast(mut st, mod, sk, tk) then return
+
+    if sk ≡ "int" and tk ≡ "float" {
+        st.op(binary.OP_F64_CONVERT_I64_S)
+        return
+    }
+
+    if sk ≡ "float" and tk ≡ "int" {
+        st.op(binary.OP_I64_TRUNC_F64_S)
+        return
+    }
+
+    if sk ≡ "array" and tk ≡ "set" {
+        st.call(mod.imp_set_from_array)
+        return
+    }
+
+    if sk ≡ "set" and tk ≡ "array" {
+        st.call(mod.imp_array_from_set)
+        return
+    }
+
+    if sk ≡ "int" and tk ≡ "inf" {
+        st.call(when src_word_w ≡ 64 then mod.imp_inf_u64 else mod.imp_inf_int)
+        return
+    }
+
+    if sk ≡ "wide" and tk ≡ "inf" {
+        st.call(mod.imp_inf_from_wide)
+        return
+    }
+
+    if sk ≡ "inf" and tk ≡ "wide" {
+        st.i32_const(dst_wide_w)
+        st.call(mod.imp_inf_to_wide)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        return
+    }
+
+    if sk ≡ "inf" and tk ≡ "int" {
+        st.i32_const(dst_int_w)
+        st.i32_const(dst_int_sign)
+        st.call(mod.imp_inf_to_int)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I64)
+        return
+    }
+
+    if sk ≡ "inf" and tk ≡ "string" {
+        st.call(mod.imp_inf_text)
+        return
+    }
+
+    if sk ≡ "string" and tk ≡ "inf" {
+        st.call(mod.imp_inf_from_text)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return
+    }
+
+    if sk ≡ "inf" and tk ≡ "float" {
+        st.call(mod.imp_inf_to_f64)
+        return
+    }
+
+    if sk ≡ "float" and tk ≡ "inf" {
+        st.i32_const(round_mode)
+        st.call(mod.imp_inf_from_f64)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return
+    }
+
+    if sk ≡ "string" and tk ≡ "regex" {
+        st.call(mod.imp_regex_compile)
+        es.emit_post_failable_check(mut st, mod, binary.VAL_I32)
+        return
+    }
+
+    if sk ≡ "regex" and tk ≡ "string" {
+        st.call(mod.imp_regex_text)
+        return
+    }
+
+    if sk ≡ "inf" or tk ≡ "inf" {
+        err.set_err("wasm_unsupported_inf_not_yet", «§→§»(sk, tk), «inf conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
+        return
+    }
+
+    if tk ≡ "option" and sk ≢ "option" {
+        if es.is_i32_handle_kind(sk) {
+            st.op(binary.OP_I64_EXTEND_I32_S)
+        }
+
+        st.i32_const(es.host_kind_code(dst_opt_ekind))
+        st.call(mod.imp_option_some)
+        return
+    }
+
+    if sk ≡ "option" and tk ≢ "option" {
+        st.call(mod.imp_option_get)
+
+        if es.is_i32_handle_kind(tk) {
+            st.op(binary.OP_I32_WRAP_I64)
+        }
+
+        return
+    }
+
+    if sk ≢ tk {
+        err.set_err("wasm_unsupported_conversion_not_yet", «§→§»(sk, tk), «conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
+    }
+}
+
+@ public
+fn emit_literal_scalar_op(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut es.EmitErr err,
+    int inner,
+    string lkind,
+    int ikn,
+    string tkind,
+    int wide_w,
+    int word_w
+) → void {
+    if lkind ≡ "bytes" {
+        st.i32_const(1)
+        st.call(mod.imp_array_new)
+
+        for from hir.string_atom_text(htree, hir.kid_at(htree, inner, 1)).split(" ") let pair {
+            if pair.length() ≡ 0 then continue
+
+            let int octet ← pair ↦ int via hex ⊥ (-1)
+
+            if octet ≺ 0 or octet ≻ 255 {
+                err.set_err("wasm_invalid_literal", "bytes", "invalid byte literal")
+                return
+            }
+
+            st.i64_const(octet)
+            st.call(mod.imp_array_push)
+        }
+
+        return
+    }
+
+    if (lkind ≡ "big-int" or lkind ≡ "int") and tkind ≡ "wide" {
+        es.emit_text_const(mut st, mut mod, hir.atom_text(htree, hir.kid_at(htree, inner, 1)))
+        st.i32_const(wide_w)
+        st.call(mod.imp_wide_parse)
+        return
+    }
+
+    if lkind ≡ "big-int" {
+        es.emit_text_const(mut st, mut mod, hir.atom_text(htree, hir.kid_at(htree, inner, 1)))
+        st.call(mod.imp_inf_from_text)
+        return
+    }
+
+    if lkind ≡ "int" and ikn ≽ 2 {
+        let int val_node ← hir.kid_at(htree, inner, 1)
+        let string raw ← hir.atom_text(htree, val_node)
+
+        if tkind ≡ "inf" {
+            if raw.length() ≽ 19 {
+                es.emit_text_const(mut st, mut mod, raw)
+                st.call(mod.imp_inf_from_text)
+            }
+            else {
+                st.i64_const(hir.parse_int_atom(htree, val_node))
+                st.call(mod.imp_inf_int)
+            }
+
+            return
+        }
+
+        if word_w ≡ 64 and raw.length() ≽ 19 {
+            st.i64_const(hir.parse_u64_bits_atom(htree, val_node))
+        }
+        else {
+            st.i64_const(hir.parse_int_atom(htree, val_node))
+        }
+
+        return
+    }
+
+    if lkind ≡ "bool" and ikn ≽ 2 {
+        st.i32_const(when hir.parse_bool_atom(htree, hir.kid_at(htree, inner, 1)) then 1 else 0)
+        return
+    }
+
+    if lkind ≡ "nan" {
+        st.op(binary.OP_F64_CONST)
+        binary.write_f64_bits(mut st.code, 9221120237041090560)
+        return
+    }
+
+    if lkind ≡ "infinity" {
+        st.op(binary.OP_F64_CONST)
+        binary.write_f64_bits(mut st.code, 9218868437227405312)
+        return
+    }
+
+    if (lkind ≡ "float" or lkind ≡ "float-text" or lkind ≡ "math-atom") and ikn ≽ 2 {
+        let int fnode ← hir.kid_at(htree, inner, 1)
+
+        if hir.kid_count(htree, fnode) ≽ 2 {
+            let int bits ← hir.parse_u64_bits_atom(htree, hir.kid_at(htree, fnode, 1))
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, bits)
+            return
+        }
+    }
+
+    if (lkind ≡ "string" or lkind ≡ "ascii" or lkind ≡ "char") and ikn ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, hir.kid_at(htree, inner, 1)))
+        return
+    }
+
+    if lkind ≡ "regex" and ikn ≽ 2 {
+        es.emit_text_const(mut st, mut mod, hir.string_atom_text(htree, hir.kid_at(htree, inner, 1)))
+        st.call(mod.imp_regex_literal)
+        return
+    }
+
+    err.set_err("wasm_unsupported_literal_not_yet", lkind, «unsupported literal kind: §»(lkind))
+}
+
+@ public
+fn emit_closure_expr_build(
+    sexp.Tree htree,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    mut list<ec.PendingClosure> pending_closures,
+    int cur_unit,
+    list<string> policy_names,
+    list<string> policy_values,
+    string policy_key,
+    int closure_node,
+    int ty_id
+) → void {
+    mod.register_closure_imports()
+    let list<int> caps ← ec.collect_closure_captures(htree, closure_node, st.local_defs)
+    mut list<int> cap_wtypes ← []
+    mut list<int> cap_ty_ids ← []
+    mut list<bool> cap_boxed ← []
+    mut int env_loc ← -1
+
+    if caps.length() ≻ 0 {
+        env_loc ← st.alloc_local(-1, binary.VAL_I32)
+        st.i32_const(0)
+        st.call(mod.imp_array_new)
+        st.local_set(env_loc)
+    }
+
+    for from caps let cdef {
+        let int cloc ← st.find_local(cdef)
+        let int cwty ← st.find_local_type(cdef)
+        let int cty ← st.find_local_ty_id(cdef)
+        let bool cbox ← st.is_boxed_def(cdef)
+        cap_wtypes.append(cwty)
+        cap_ty_ids.append(cty)
+        cap_boxed.append(cbox)
+        st.local_get(env_loc)
+        st.local_get(cloc)
+
+        if cbox {
+            es.emit_box_push_value(mut st, mod, binary.VAL_I32)
+        }
+        else {
+            es.emit_box_push_value(mut st, mod, cwty)
+        }
+
+        st.op(binary.OP_DROP)
+    }
+
+    let int table_idx ← mod.reserve_table_slot()
+    pending_closures.append(ec.PendingClosure {
+        table_idx ← table_idx,
+        unit_id ← cur_unit,
+        policy_names ← policy_names,
+        policy_values ← policy_values,
+        policy_key ← policy_key,
+        closure_node ← closure_node,
+        fn_ty_id ← ty_id,
+        capture_defs ← caps,
+        capture_wtypes ← cap_wtypes,
+        capture_ty_ids ← cap_ty_ids,
+        capture_boxed ← cap_boxed
+    })
+    st.i32_const(table_idx)
+
+    if env_loc ≽ 0 {
+        st.local_get(env_loc)
+    }
+    else {
+        st.i32_const(0)
+    }
+
+    st.call(mod.imp_closure_new)
+}
+
+@ public
+fn emit_collection_contains_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    string rkind,
+    string ekind
+) → void {
+    switch rkind {
+        case "array" {
+            if ekind ≡ "float" {
+                st.call(mod.imp_array_contains_f64)
+            }
+            else {
+                if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+
+                st.call(mod.imp_array_contains)
+            }
+        }
+        case "set" {
+            if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+
+            st.call(mod.imp_set_contains)
+        }
+        case "map" {
+            if es.is_i32_handle_kind(ekind) then st.op(binary.OP_I64_EXTEND_I32_S)
+
+            st.call(mod.imp_map_contains)
+        }
+        default {}
+    }
+}
+
+@ public
+fn emit_unary_tail(mut es.FnState st, mb.WasmModule mod, string op, string tk, int word_w) → void {
+    if op ≡ "neg" {
+        if tk ≡ "float" {
+            st.op(binary.OP_F64_NEG)
+        }
+        elif tk ≡ "inf" {
+            st.call(mod.imp_inf_neg)
+        }
+        else {
+            st.op(binary.OP_I64_SUB)
+        }
+
+        return
+    }
+
+    if op ≡ "not" {
+        st.op(binary.OP_I32_EQZ)
+        return
+    }
+
+    if op ≡ "bit-not" {
+        if tk ≡ "inf" {
+            st.call(mod.imp_inf_bitnot)
+            return
+        }
+
+        st.i64_const(-1)
+        st.op(binary.OP_I64_XOR)
+        es.mask_word(mut st, word_w)
+    }
+}
