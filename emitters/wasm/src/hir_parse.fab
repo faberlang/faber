@@ -67,6 +67,16 @@ fn is_delim(int c) → bool {
     return c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
 }
 
+fn hex_nibble(int c) → int ⇥ string {
+    if c ≽ 48 and c ≼ 57 then return c - 48
+
+    if c ≽ 65 and c ≼ 70 then return c - 55
+
+    if c ≽ 97 and c ≼ 102 then return c - 87
+
+    throw "invalid hex escape"
+}
+
 fn decode_sexp_escape(int e) → int ⇥ string {
     switch e {
         case 110 { return 10 }
@@ -293,7 +303,23 @@ fn parse_string(mut ByteSexpParser p, ref list<b8> bs) → int ⇥ string {
 
             if next_pos ≽ end then throw "escape at end of input"
 
-            let int rep ← decode_sexp_escape((bs[next_pos] ↦ u8) ↦ int)
+            let int ec ← (bs[next_pos] ↦ u8) ↦ int
+            mut int rep ← 0
+            mut int step ← 2
+
+            if ec ≡ 120 {
+                if pos + 3 ≽ end then throw "truncated hex escape"
+
+                let int i2 ← pos + 2
+                let int i3 ← pos + 3
+                let int hi ← hex_nibble((bs[i2] ↦ u8) ↦ int)
+                let int lo ← hex_nibble((bs[i3] ↦ u8) ↦ int)
+                rep ← hi * 16 + lo
+                step ← 4
+            }
+            else {
+                rep ← decode_sexp_escape(ec)
+            }
 
             if ¬ has_escape {
                 clear_bytes(mut p.tok_buf)
@@ -302,7 +328,7 @@ fn parse_string(mut ByteSexpParser p, ref list<b8> bs) → int ⇥ string {
 
             append_ref_range(mut p.tok_buf, bs, chunk_start, pos)
             p.tok_buf.append((rep ↦ u8 ⊥ 0) ↦ b8)
-            pos ← pos + 2
+            pos ← pos + step
             chunk_start ← pos
         }
         elif c ≡ 10 or c ≡ 13 {

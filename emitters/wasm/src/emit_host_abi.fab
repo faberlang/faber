@@ -152,8 +152,9 @@ fn assign_final_fn_indices(mb.WasmModule mod, mut list<es.FnDecl> fn_decls) → 
     for range 0 ‥ fn_decls.length() let i {
         let es.FnDecl fd ← fn_decls[i]
         fn_decls[i] ← es.FnDecl {
-            policy_name ← fd.policy_name,
-            policy_value ← fd.policy_value,
+            policy_names ← fd.policy_names,
+            policy_values ← fd.policy_values,
+            policy_key ← fd.policy_key,
             unit_id ← fd.unit_id,
             def_id ← fd.def_id,
             name ← fd.name,

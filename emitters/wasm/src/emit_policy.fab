@@ -1,0 +1,282 @@
++++ toml
+locale = "en"
+
++++ faber
+# Multi-parameter `via` policy specialization and compile-time dispatch helpers.
+
+import from "norma:sexp"
+
+import from "./hir"
+
+# Encode a string list as a comma-separated string for flat worklist storage.
+@ public
+fn encode_csv(list<string> items) → string {
+    if items.length() ≡ 0 then return ""
+
+    mut string out ← items[0]
+
+    for range 1 ‥ items.length() let i {
+        out ← «§,§»(out, items[i])
+    }
+
+    return out
+}
+
+# Decode a comma-separated string back into a string list.
+@ public
+fn decode_csv(string s) → list<string> {
+    if s.length() ≡ 0 then return []
+
+    return s.split(",")
+}
+
+# Build a canonical specialization key for a callee's policy bindings.
+@ public
+fn encode_policy_key(list<string> names, list<string> values) → string {
+    if names.length() ≡ 0 then return ""
+
+    mut string out ← ""
+
+    for range 0 ‥ names.length() let i {
+        let string val ← when i ≺ values.length() then values[i] else ""
+        let string pair ← «§=§»(names[i], val)
+        out ← when i ≡ 0 then pair else «§;§»(out, pair)
+    }
+
+    return out
+}
+
+# Look up a policy parameter name in the active binding list.
+@ public
+fn lookup_policy_value(list<string> names, list<string> values, string name) → string {
+    for range 0 ‥ names.length() let i {
+        if names[i] ≡ name and i ≺ values.length() then return values[i]
+    }
+
+    return ""
+}
+
+# Extract declared `via` policy parameter names from a function HIR payload.
+@ public
+fn policy_param_names(sexp.Tree htree, int payload) → list<string> {
+    mut list<string> names ← []
+
+    if payload ≺ 0 or hir.kid_count(htree, payload) ≺ 3 then return names
+
+    let int params_node ← hir.kid_at(htree, payload, 2)
+    let int pn ← hir.kid_count(htree, params_node)
+
+    for range 1 ‥ pn let i {
+        let int param_node ← hir.kid_at(htree, params_node, i)
+
+        if hir.kid_count(htree, param_node) ≺ 4 then continue
+
+        let int gen_node ← hir.kid_at(htree, param_node, 3)
+
+        if hir.kid_count(htree, gen_node) ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, gen_node, 2)) ≡ "policy" {
+            names.append(hir.atom_text(htree, hir.kid_at(htree, gen_node, 1)))
+        }
+    }
+
+    return names
+}
+
+fn policy_param_default(sexp.Tree htree, int gen_node) → string {
+    if hir.kid_count(htree, gen_node) ≺ 5 then return ""
+
+    let int dnode ← hir.kid_at(htree, gen_node, 4)
+
+    if hir.is_nil(htree, dnode) or hir.head_sym(htree, dnode) ≢ "policy-name" or hir.kid_count(htree, dnode) ≺ 2 then return ""
+
+    return hir.atom_text(htree, hir.kid_at(htree, dnode, 1))
+}
+
+# Extract declared default policy member names (empty string if no default).
+@ public
+fn policy_param_defaults(sexp.Tree htree, int payload) → list<string> {
+    mut list<string> defaults ← []
+
+    if payload ≺ 0 or hir.kid_count(htree, payload) ≺ 3 then return defaults
+
+    let int params_node ← hir.kid_at(htree, payload, 2)
+    let int pn ← hir.kid_count(htree, params_node)
+
+    for range 1 ‥ pn let i {
+        let int param_node ← hir.kid_at(htree, params_node, i)
+
+        if hir.kid_count(htree, param_node) ≺ 4 then continue
+
+        let int gen_node ← hir.kid_at(htree, param_node, 3)
+
+        if hir.kid_count(htree, gen_node) ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, gen_node, 2)) ≡ "policy" {
+            defaults.append(policy_param_default(htree, gen_node))
+        }
+    }
+
+    return defaults
+}
+
+# Extract concrete `via` policy arguments from a call's `(types ...)` node,
+# substituting any forwarded policy parameters from the caller's bindings.
+@ public
+fn extract_call_policy_args(sexp.Tree htree, list<int> type_nodes, int types_node, list<string> cur_names, list<string> cur_values) → list<string> {
+    mut list<string> args ← []
+    let int tn ← hir.kid_count(htree, types_node)
+
+    for range 1 ‥ tn let i {
+        let int tid ← hir.parse_int_atom(htree, hir.kid_at(htree, types_node, i))
+        let int node ← hir.resolve_alias_node(htree, type_nodes, tid)
+
+        if node ≺ 0 or hir.head_sym(htree, node) ≢ "param" then continue
+
+        let string arg ← hir.atom_text(htree, hir.kid_at(htree, node, 1))
+
+        if ¬arg.starts_with("via ") then continue
+
+        let string member ← arg[4 ‥ arg.length()]
+        let string bound ← lookup_policy_value(cur_names, cur_values, member)
+        args.append(when bound.length() ≻ 0 then bound else member)
+    }
+
+    return args
+}
+
+# Combine explicit call policy arguments with callee defaults.
+@ public
+fn merge_call_policy(sexp.Tree htree, int payload, list<string> call_args) → list<string> {
+    let list<string> defaults ← policy_param_defaults(htree, payload)
+    mut list<string> values ← []
+
+    for range 0 ‥ defaults.length() let i {
+        if i ≺ call_args.length() and call_args[i].length() ≻ 0 {
+            values.append(call_args[i])
+        }
+        else {
+            values.append(defaults[i])
+        }
+    }
+
+    return values
+}
+
+# Test whether a `(member ...)`, `(wildcard)`, or `(or ...)` policy pattern matches `value`.
+@ public
+fn policy_pattern_matches(sexp.Tree htree, int pat_node, string value) → bool {
+    if pat_node ≺ 0 or ¬sexp.is_list(htree, pat_node) then return false
+
+    let string tag ← hir.head_sym(htree, pat_node)
+
+    if tag ≡ "wildcard" then return true
+
+    if tag ≡ "member" and hir.kid_count(htree, pat_node) ≽ 2 {
+        return hir.atom_text(htree, hir.kid_at(htree, pat_node, 1)) ≡ value
+    }
+
+    if tag ≡ "or" {
+        let int kn ← hir.kid_count(htree, pat_node)
+
+        for range 1 ‥ kn let i {
+            if policy_pattern_matches(htree, hir.kid_at(htree, pat_node, i), value) then return true
+        }
+    }
+
+    return false
+}
+
+# Select the matching arm body expression node from a `(policy-dispatch ...)`.
+# Returns -1 if the policy parameter or member is unresolved.
+@ public
+fn select_policy_arm(sexp.Tree htree, int dispatch_node, list<string> names, list<string> values) → int {
+    if hir.kid_count(htree, dispatch_node) ≺ 4 then return -1
+
+    let string pname ← hir.atom_text(htree, hir.kid_at(htree, dispatch_node, 1))
+    let string pval ← lookup_policy_value(names, values, pname)
+
+    if pval.length() ≡ 0 then return -1
+
+    let int arms_node ← hir.kid_at(htree, dispatch_node, 3)
+    let int an ← hir.kid_count(htree, arms_node)
+
+    for range 1 ‥ an let i {
+        let int arm_node ← hir.kid_at(htree, arms_node, i)
+
+        if hir.kid_count(htree, arm_node) ≺ 4 then continue
+
+        let int pat_node ← hir.kid_at(htree, arm_node, 1)
+        let bool is_default ← hir.parse_bool_atom(htree, hir.kid_at(htree, arm_node, 2))
+
+        if is_default or policy_pattern_matches(htree, pat_node, pval) {
+            return hir.kid_at(htree, arm_node, 3)
+        }
+    }
+
+    return -1
+}
+
+# Evaluate a `(policy-test param member negated span)` node.
+# Returns 1 (true), 0 (false), or -1 (unresolved).
+@ public
+fn eval_policy_test(sexp.Tree htree, int test_node, list<string> names, list<string> values) → int {
+    if hir.kid_count(htree, test_node) ≺ 4 then return -1
+
+    let string pname ← hir.atom_text(htree, hir.kid_at(htree, test_node, 1))
+    let string member ← hir.atom_text(htree, hir.kid_at(htree, test_node, 2))
+    let bool negated ← hir.parse_bool_atom(htree, hir.kid_at(htree, test_node, 3))
+    let string bound ← lookup_policy_value(names, values, pname)
+
+    if bound.length() ≡ 0 then return -1
+
+    let bool matched ← bound ≡ member
+    let bool result ← when negated then ¬matched else matched
+    return when result then 1 else 0
+}
+
+fn eval_policy_binary(sexp.Tree htree, int body, list<string> names, list<string> values) → int {
+    let string op ← hir.atom_text(htree, hir.kid_at(htree, body, 1))
+
+    if op ≢ "and" and op ≢ "or" then return -1
+
+    let int lhs ← eval_policy_predicate(htree, hir.kid_at(htree, body, 2), names, values)
+
+    if op ≡ "and" {
+        if lhs ≡ 0 then return 0
+
+        if lhs ≡ 1 then return eval_policy_predicate(htree, hir.kid_at(htree, body, 3), names, values)
+
+        return -1
+    }
+
+    if lhs ≡ 1 then return 1
+
+    if lhs ≡ 0 then return eval_policy_predicate(htree, hir.kid_at(htree, body, 3), names, values)
+
+    return -1
+}
+
+# Evaluate a pure compile-time boolean predicate over `policy-test`, `not`, `and`, `or`.
+# Returns 1 (true), 0 (false), or -1 (runtime / not purely static).
+@ public
+fn eval_policy_predicate(sexp.Tree htree, int expr_node, list<string> names, list<string> values) → int {
+    if expr_node ≺ 0 or hir.kid_count(htree, expr_node) ≺ 5 then return -1
+
+    let int body ← hir.kid_at(htree, expr_node, 4)
+    let string tag ← hir.head_sym(htree, body)
+
+    if tag ≡ "policy-test" then return eval_policy_test(htree, body, names, values)
+
+    if tag ≡ "unary" and hir.kid_count(htree, body) ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, body, 1)) ≡ "not" {
+        let int inner ← eval_policy_predicate(htree, hir.kid_at(htree, body, 2), names, values)
+
+        if inner ≡ 1 then return 0
+
+        if inner ≡ 0 then return 1
+
+        return -1
+    }
+
+    if tag ≡ "binary" and hir.kid_count(htree, body) ≽ 4 {
+        return eval_policy_binary(htree, body, names, values)
+    }
+
+    return -1
+}
