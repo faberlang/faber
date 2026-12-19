@@ -732,125 +732,151 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
     let l_signed = lh.signed != 0 && lh.is_bits == 0;
     let r_signed = rh.signed != 0 && rh.is_bits == 0;
 
-    // Fast path: native 128-bit integer ops when destination fits in 128 bits.
-    if dst_bits <= 128 {
-        if !dst_signed
-            && let (Some(a), Some(b)) = (
-                core_limbs::try_to_u128(ll, lh.bits, l_signed),
-                core_limbs::try_to_u128(rl, rh.bits, r_signed),
+    if dst_bits <= 128
+        && unsafe {
+            try_native_binop(
+                out, op, ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
             )
-        {
-            let native = match op {
-                0 => a.checked_add(b),
-                1 => a.checked_sub(b),
-                2 => a.checked_mul(b),
-                3 => {
-                    if b == 0 {
-                        exact_trap(trap_text::NUMERUS_DIVISION_FAILED);
-                    }
-                    Some(a / b)
-                }
-                4 => {
-                    if b == 0 {
-                        exact_trap(trap_text::NUMERUS_DIVISION_FAILED);
-                    }
-                    Some(a % b)
-                }
-                5 => Some(a & b),
-                6 => Some(a | b),
-                7 => Some(a ^ b),
-                _ => None,
-            };
-            if let Some(res) = native {
-                let limbs = core_limbs::limbs_from_u128_buf(res, dst_bits);
-                unsafe { write_wide_slot(out, dst_bits, false, false, &limbs) };
-                return;
-            }
-        } else if dst_signed
-            && let (Some(a), Some(b)) = (
-                core_limbs::try_to_i128(ll, lh.bits, l_signed),
-                core_limbs::try_to_i128(rl, rh.bits, r_signed),
-            )
-        {
-            let native = match op {
-                0 => a.checked_add(b),
-                1 => a.checked_sub(b),
-                2 => a.checked_mul(b),
-                3 => {
-                    if b == 0 {
-                        exact_trap(trap_text::NUMERUS_DIVISION_FAILED);
-                    }
-                    floor_div_i128(a, b)
-                }
-                4 => {
-                    if b == 0 {
-                        exact_trap(trap_text::NUMERUS_DIVISION_FAILED);
-                    }
-                    floor_rem_i128(a, b)
-                }
-                5 => Some(a & b),
-                6 => Some(a | b),
-                7 => Some(a ^ b),
-                _ => None,
-            };
-            if let Some(res) = native {
-                let limbs = core_limbs::limbs_from_i128_buf(res, dst_bits);
-                unsafe { write_wide_slot(out, dst_bits, true, false, &limbs) };
-                return;
-            }
         }
+    {
+        return;
     }
 
+    // Keep the fixed-capacity limb scratch out of the common entry's frame.
+    unsafe {
+        wide_binop_limbs(
+            out, op, ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
+        )
+    };
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn try_native_binop(
+    out: *mut u8,
+    op: i32,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) -> bool {
+    let raw = if dst_signed {
+        let (Some(a), Some(b)) = (
+            core_limbs::try_to_i128(ll, l_bits, l_signed),
+            core_limbs::try_to_i128(rl, r_bits, r_signed),
+        ) else {
+            return false;
+        };
+        let result = match op {
+            0 => a.checked_add(b),
+            1 => a.checked_sub(b),
+            2 => a.checked_mul(b),
+            3 | 4 if b == 0 => exact_trap(trap_text::NUMERUS_DIVISION_FAILED),
+            3 => floor_div_i128(a, b),
+            4 => floor_rem_i128(a, b),
+            5 => Some(a & b),
+            6 => Some(a | b),
+            7 => Some(a ^ b),
+            _ => None,
+        };
+        let Some(result) = result else { return false };
+        result.cast_unsigned()
+    } else {
+        let (Some(a), Some(b)) = (
+            core_limbs::try_to_u128(ll, l_bits, l_signed),
+            core_limbs::try_to_u128(rl, r_bits, r_signed),
+        ) else {
+            return false;
+        };
+        let result = match op {
+            0 => a.checked_add(b),
+            1 => a.checked_sub(b),
+            2 => a.checked_mul(b),
+            3 | 4 if b == 0 => exact_trap(trap_text::NUMERUS_DIVISION_FAILED),
+            3 => Some(a / b),
+            4 => Some(a % b),
+            5 => Some(a & b),
+            6 => Some(a | b),
+            7 => Some(a ^ b),
+            _ => None,
+        };
+        let Some(result) = result else { return false };
+        result
+    };
+    // The destination is at most two words. write_wide_slot masks the final word.
+    #[allow(clippy::cast_possible_truncation)]
+    let words = [raw as u64, (raw >> 64) as u64];
+    unsafe { write_wide_slot(out, dst_bits, dst_signed, false, &words) };
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn wide_binop_limbs(
+    out: *mut u8,
+    op: i32,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) {
     // Pure fixed-count `[u64]` limb arithmetic (stack-allocated inline up to 512 bits).
     let result = match op {
-        0 => core_limbs::limbs_add(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits),
-        1 => core_limbs::limbs_sub(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits),
-        2 => core_limbs::limbs_mul(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits),
-        3 => core_limbs::limbs_div_floor(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits)
+        0 => core_limbs::limbs_add(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
+        1 => core_limbs::limbs_sub(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
+        2 => core_limbs::limbs_mul(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
+        3 => core_limbs::limbs_div_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
             .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
-        4 => core_limbs::limbs_rem_floor(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits)
+        4 => core_limbs::limbs_rem_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
             .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
         5 => core_limbs::limbs_int_bitwise(
             BitwiseOp::And,
             ll,
-            lh.bits,
+            l_bits,
             l_signed,
             rl,
-            rh.bits,
+            r_bits,
             r_signed,
             dst_bits,
         ),
         6 => core_limbs::limbs_int_bitwise(
             BitwiseOp::Or,
             ll,
-            lh.bits,
+            l_bits,
             l_signed,
             rl,
-            rh.bits,
+            r_bits,
             r_signed,
             dst_bits,
         ),
         7 => core_limbs::limbs_int_bitwise(
             BitwiseOp::Xor,
             ll,
-            lh.bits,
+            l_bits,
             l_signed,
             rl,
-            rh.bits,
+            r_bits,
             r_signed,
             dst_bits,
         ),
         8 => {
-            match core_limbs::limbs_int_shl(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits)
-            {
+            match core_limbs::limbs_int_shl(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits) {
                 Ok(limbs) => {
                     // A count smaller than the destination width can still discard
                     // high bits (or change the sign). Exact shifts must round-trip.
                     let back = core_limbs::limbs_int_shr(
-                        &limbs, dst_bits, dst_signed, rl, rh.bits, r_signed, dst_bits,
+                        &limbs, dst_bits, dst_signed, rl, r_bits, r_signed, dst_bits,
                     )
                     .unwrap_or_else(|_| exact_trap(trap_text::NEGATIVE_SHIFT_COUNT));
-                    if core_limbs::limbs_cmp_int(&back, dst_bits, dst_signed, ll, lh.bits, l_signed)
+                    if core_limbs::limbs_cmp_int(&back, dst_bits, dst_signed, ll, l_bits, l_signed)
                         != std::cmp::Ordering::Equal
                     {
                         exact_trap(trap_text::NUMERUS_OVERFLOW);
@@ -862,8 +888,7 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
             }
         }
         9 => {
-            match core_limbs::limbs_int_shr(ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits)
-            {
+            match core_limbs::limbs_int_shr(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits) {
                 Ok(limbs) => limbs,
                 Err(ShiftError::NegativeCount) => exact_trap(trap_text::NEGATIVE_SHIFT_COUNT),
                 Err(ShiftError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
@@ -871,7 +896,7 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
         }
         10 => {
             match core_limbs::limbs_int_pow(
-                ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
+                ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, dst_signed,
             ) {
                 Ok(limbs) => limbs,
                 Err(PowError::NegativeExponent) => exact_trap("negative exponent in integer power"),
@@ -1361,3 +1386,7 @@ mod wide_conversion_test;
 #[cfg(test)]
 #[path = "wide_pow_test.rs"]
 mod wide_pow_test;
+
+#[cfg(test)]
+#[path = "wide_binop_test.rs"]
+mod wide_binop_test;
