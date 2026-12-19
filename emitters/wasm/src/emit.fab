@@ -1321,6 +1321,8 @@ class WasmEmitter {
     }
 
     fn emit_package() → list<int> {
+        if self.has_err() then return []
+
         self.select_unit(0)
         let ug.UnitInfo u0 ← self.units[0]
 
@@ -5724,9 +5726,9 @@ fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
         wl_values ← [],
         policy_name ← "",
         policy_value ← "",
-        err_issue ← "",
-        err_shape ← "",
-        err_msg ← ""
+        err_issue ← graph.err_issue,
+        err_shape ← graph.err_shape,
+        err_msg ← graph.err_msg
     }
 }
 
