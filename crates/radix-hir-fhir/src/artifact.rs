@@ -1153,6 +1153,15 @@ pub struct ShapeObligationTableWire {
     /// Sorted index-expression HIR IDs whose components analysis proved in bounds. Unlisted
     /// accesses retain runtime bounds checking.
     pub proven_indexes: Vec<radix_hir::HirId>,
+    /// Sorted `sectio`/`slice` call HIR IDs whose bounds analysis proved in range.
+    #[serde(default)]
+    pub proven_slices: Vec<radix_hir::HirId>,
+    /// Sorted `apud`/`at` call HIR IDs whose index analysis proved in range.
+    #[serde(default)]
+    pub proven_ats: Vec<radix_hir::HirId>,
+    /// Sorted text `sectio`/`slice` call HIR IDs whose end argument is `s.length()`.
+    #[serde(default)]
+    pub suffix_slices: Vec<radix_hir::HirId>,
 }
 
 /// Device target identity in a persisted semantic admission report.

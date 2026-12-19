@@ -642,7 +642,23 @@ fn shape_obligations_wire(
     function_size_bindings.sort_by_key(|entry| entry.function.0);
     let mut proven_indexes: Vec<_> = obligations.proven_indexes.iter().copied().collect();
     proven_indexes.sort_by_key(|access| access.0);
-    ShapeObligationTableWire { calls, call_size_bindings, functions, stores, function_size_bindings, proven_indexes }
+    let mut proven_slices: Vec<_> = obligations.proven_slices.iter().copied().collect();
+    proven_slices.sort_by_key(|access| access.0);
+    let mut proven_ats: Vec<_> = obligations.proven_ats.iter().copied().collect();
+    proven_ats.sort_by_key(|access| access.0);
+    let mut suffix_slices: Vec<_> = obligations.suffix_slices.iter().copied().collect();
+    suffix_slices.sort_by_key(|access| access.0);
+    ShapeObligationTableWire {
+        calls,
+        call_size_bindings,
+        functions,
+        stores,
+        function_size_bindings,
+        proven_indexes,
+        proven_slices,
+        proven_ats,
+        suffix_slices,
+    }
 }
 
 // ── Provider snapshots retain nested import carriage ──────────────────────

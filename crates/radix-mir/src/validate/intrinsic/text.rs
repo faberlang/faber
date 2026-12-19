@@ -18,6 +18,85 @@ impl Validator<'_, '_> {
         )
     }
 
+    pub(super) fn validate_text_byte_len(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text byte length receiver is not textus or ascii");
+        }
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Int),
+            span,
+            "text byte length result is not numerus",
+        );
+    }
+
+    pub(super) fn validate_text_slice_from(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text slice_from receiver is not textus or ascii");
+        }
+        if let Some(arg) = call.args.get(1)
+            && let Some(arg_ty) = self.validate_operand(scope, arg, span)
+        {
+            self.require_exact(
+                arg_ty,
+                self.primitive(Primitive::Int),
+                span,
+                "text slice_from index is not numerus",
+            );
+        }
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::String),
+            span,
+            "text slice_from result is not textus",
+        );
+    }
+
+    pub(super) fn validate_text_slice_bytes(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text slice_bytes receiver is not textus or ascii");
+        }
+        for arg in call.args.iter().skip(1).take(2) {
+            if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
+                self.require_exact(
+                    arg_ty,
+                    self.primitive(Primitive::Int),
+                    span,
+                    "text slice_bytes index is not numerus",
+                );
+            }
+        }
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::String),
+            span,
+            "text slice_bytes result is not textus",
+        );
+    }
+
     pub(super) fn validate_text_bytes_view(
         &mut self,
         scope: &FunctionScope<'_, '_>,

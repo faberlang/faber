@@ -1009,18 +1009,20 @@ impl FunctionBuilder<'_> {
         let ok = nested.fresh_block(span);
         let fail = nested.fresh_block(span);
         nested.switch_to(entry);
-        let length = nested.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::Length),
-            vec![receiver.clone()],
-            numerus,
-            span,
-        );
+        let len_op = if op == MirCollectionOp::TextSliceBytes {
+            MirCollectionOp::TextByteLen
+        } else {
+            MirCollectionOp::Length
+        };
+        let length = nested.runtime_call_value(MirIntrinsic::Collection(len_op), vec![receiver.clone()], numerus, span);
         let zero = MirOperand::Constant(MirConstant::Int(0));
         let count_window = matches!(
             op,
             MirCollectionOp::Take | MirCollectionOp::TakeLast | MirCollectionOp::DropFirst
         );
-        let checks = if count_window {
+        let suffix_window =
+            op == MirCollectionOp::SliceFrom || (op == MirCollectionOp::TextSliceBytes && bounds.len() == 1);
+        let checks = if count_window || suffix_window {
             vec![
                 (bounds[0].clone(), MirBinOp::Lt, zero),
                 (bounds[0].clone(), MirBinOp::Gt, length.clone()),
@@ -1049,6 +1051,9 @@ impl FunctionBuilder<'_> {
         nested.switch_to(ok);
         let mut call_args = vec![receiver];
         call_args.extend(bounds.iter().cloned());
+        if op == MirCollectionOp::TextSliceBytes && suffix_window {
+            call_args.push(length.clone());
+        }
         let trimmed = nested.runtime_call_value(MirIntrinsic::Collection(op), call_args, return_ty, span);
         nested.terminate_current(MirTerminatorKind::Return(Some(trimmed)), span);
 
@@ -1067,7 +1072,9 @@ impl FunctionBuilder<'_> {
         let window_variant = match self.types.get(param_tys[0].semantic_id()) {
             // Bare `ascii` is text (ASCII-only string with `littera`
             // elements), so it raises the text variant like `textus`.
-            Type::Primitive(Primitive::String | Primitive::Ascii) => "TextWindowOutOfBounds",
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. } => "TextWindowOutOfBounds",
             _ => "ListWindowOutOfBounds",
         };
         let failure = nested
@@ -1075,6 +1082,9 @@ impl FunctionBuilder<'_> {
             .unwrap_or_else(|| {
                 let textus = MirType::semantic(self.types.primitive(Primitive::String));
                 let mut payload = bounds;
+                if suffix_window {
+                    payload.push(length.clone());
+                }
                 payload.push(length);
                 nested.runtime_call_value(MirIntrinsic::FormatString { template }, payload, textus, span)
             });

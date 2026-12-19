@@ -32,14 +32,14 @@
 //! responsibility, using `release_range_binders` and `control`.
 
 use radix_hir::{
-    HirArgMarker, HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirOptionalChainKind,
-    HirRangeKind,
+    HirArgMarker, HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirLiteral,
+    HirOptionalChainKind, HirRangeKind,
 };
-use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
+use radix_intrinsics::{IntrinsicId, IntrinsicMirKind, IntrinsicReceiver, IntrinsicReturnKind};
 
-use super::control::{FactKey, LeafRefinement};
+use super::control::{FactKey, LeafRefinement, expr_assigns_binding};
 use super::flow_range::{
-    AxisIdentity, BoundKey, Endpoint, FactValue, IntRange, axis_bound, witness_endpoint,
+    AxisIdentity, BoundKey, Endpoint, FactValue, FindOrigin, IntRange, axis_bound, witness_endpoint,
 };
 use super::tensor_index::PartialBind;
 
@@ -375,6 +375,59 @@ impl TypeChecker<'_> {
         ) || self.is_text_family(peeled)
     }
 
+    /// Peel `Widen` and typed implicit-conversion wrappers introduced at store boundaries.
+    pub(super) fn peel_store_wrappers<'a>(mut expr: &'a HirExpression) -> &'a HirExpression {
+        loop {
+            match &expr.kind {
+                HirExpressionKind::Widen { operand, .. } => expr = operand,
+                HirExpressionKind::Conversion {
+                    source,
+                    target: radix_hir::HirConversionTarget::Type(_),
+                    implicit: Some(_),
+                    ..
+                } => expr = source,
+                _ => return expr,
+            }
+        }
+    }
+
+    /// Return the decoded Unicode scalar count of a string or ASCII literal, if `expr` is one.
+    pub(super) fn decoded_text_literal_len(&self, expr: &HirExpression) -> Option<i128> {
+        let interner = self.interner?;
+        match &Self::peel_store_wrappers(expr).kind {
+            HirExpressionKind::Literal(HirLiteral::String(sym)) => {
+                let count =
+                    radix_lexer::string_literal::decode_textus_literal(interner.resolve(*sym))
+                        .chars()
+                        .count();
+                i128::try_from(count).ok()
+            }
+            HirExpressionKind::Literal(HirLiteral::Ascii(sym)) => {
+                let decoded =
+                    radix_lexer::ascii_literal::decode_ascii_literal(interner.resolve(*sym))
+                        .ok()?;
+                i128::try_from(decoded.len()).ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// Proven lower bound (`≽ 0`) on `source`'s length across flow facts and module constants.
+    pub(super) fn min_length_of(&self, source: DefId) -> i128 {
+        if let Some(&len) = self.const_values.const_text_lengths.get(&source) {
+            return len;
+        }
+        self.flow.range_flow.min_length(source)
+    }
+
+    /// Exact proven length of `source` across flow facts and module constants.
+    pub(super) fn exact_length_of(&self, source: DefId) -> Option<i128> {
+        if let Some(&len) = self.const_values.const_text_lengths.get(&source) {
+            return Some(len);
+        }
+        self.flow.range_flow.exact_length(source)
+    }
+
     /// Return the direct binding path of a recognized live-length source.
     /// `None` covers projections, wrappers, unknown bindings, and other types. Callers that
     /// accept store wrappers must peel them before this query; arbitrary aliases are not traced.
@@ -382,8 +435,13 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return None;
         };
-        let binding = self.lookup_binding(*def_id)?;
-        self.has_live_length(binding.ty).then_some(*def_id)
+        if let Some(binding) = self.lookup_binding(*def_id) {
+            return self.has_live_length(binding.ty).then_some(*def_id);
+        }
+        self.const_values
+            .const_text_lengths
+            .contains_key(def_id)
+            .then_some(*def_id)
     }
 
     /// Recognize a zero-argument registry collection-length call on a typed receiver.
@@ -1166,6 +1224,117 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Recognize a `sectio` (`slice`) call on a list or text/ASCII receiver.
+    fn is_slice_method_call(
+        &self,
+        receiver: &HirExpression,
+        name: Symbol,
+        args: &[HirCallArg],
+    ) -> bool {
+        let (Some(receiver_ty), Some(interner), true) =
+            (receiver.ty, self.interner, args.len() == 2)
+        else {
+            return false;
+        };
+        radix_intrinsics::lookup_method_for_type_id(
+            receiver_ty,
+            self.types,
+            interner.resolve(name),
+            2,
+        )
+        .is_some_and(|entry| {
+            matches!(
+                entry.receiver,
+                IntrinsicReceiver::List | IntrinsicReceiver::String
+            ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Slice)
+        })
+    }
+
+    /// Recognize a `reperi` (`find`) call on a text/ASCII receiver.
+    fn is_text_find_call(
+        &self,
+        receiver: &HirExpression,
+        name: Symbol,
+        args: &[HirCallArg],
+    ) -> bool {
+        let (Some(receiver_ty), Some(interner)) = (receiver.ty, self.interner) else {
+            return false;
+        };
+        if !(args.len() == 1 || args.len() == 2) {
+            return false;
+        }
+        radix_intrinsics::lookup_method_for_type_id(
+            receiver_ty,
+            self.types,
+            interner.resolve(name),
+            args.len(),
+        )
+        .is_some_and(|entry| {
+            entry.receiver == IntrinsicReceiver::String
+                && entry.mir_kind
+                    == IntrinsicMirKind::Collection(radix_types::MirCollectionOp::Find)
+        })
+    }
+
+    /// Compute the nonnegative span interval `end - start` of a successful `slice(start, end)`.
+    fn slice_span_range(&self, start: &HirExpression, end: &HirExpression) -> IntRange {
+        if let (Some((s_def, s_off)), Some((e_def, e_off))) = (
+            self.peel_offset_integer_subject(start),
+            self.peel_offset_integer_subject(end),
+        ) && s_def == e_def
+            && let Some(diff) = e_off.checked_sub(s_off)
+            && diff >= 0
+        {
+            return IntRange::exact(BoundKey::Const(diff));
+        }
+        if let (Some((s_def, s_off)), Some((e_def, e_off))) = (
+            self.peel_length_offset_source(start),
+            self.peel_length_offset_source(end),
+        ) && s_def == e_def
+            && let Some(diff) = e_off.checked_sub(s_off)
+            && diff >= 0
+        {
+            return IntRange::exact(BoundKey::Const(diff));
+        }
+        let start_range = self.range_of_expr(start).normalized();
+        let end_range = self.range_of_expr(end).normalized();
+        let lo = match (lo_const(&end_range), hi_const(&start_range)) {
+            (Some(e_lo), Some(s_hi)) => e_lo.checked_sub(s_hi).map_or(0, |d| d.max(0)),
+            _ => 0,
+        };
+        let hi = match (hi_const(&end_range), lo_const(&start_range)) {
+            (Some(e_hi), Some(s_lo)) => e_hi
+                .checked_sub(s_lo)
+                .and_then(finite)
+                .map(|d| Endpoint::new(BoundKey::Const(d.max(0)), false)),
+            _ => None,
+        };
+        IntRange {
+            lo: Some(Endpoint::new(BoundKey::Const(lo), false)),
+            hi,
+            extra_hi: Vec::new(),
+        }
+    }
+
+    /// Best-known nonnegative lower bound on the scalar length of a text expression.
+    fn expr_min_text_len(&self, expr: &HirExpression) -> i128 {
+        if let Some(len) = self.decoded_text_literal_len(expr) {
+            return len.max(0);
+        }
+        let peeled = Self::peel_store_wrappers(expr);
+        if let Some(def_id) = self.length_source(peeled) {
+            return self.min_length_of(def_id);
+        }
+        if let HirExpressionKind::MethodCall(recv, name, _, args, _) = &peeled.kind
+            && self.is_slice_method_call(recv, *name, args)
+        {
+            return lo_const(&self.slice_span_range(&args[0].expr, &args[1].expr))
+                .unwrap_or(0)
+                .max(0);
+        }
+        0
+    }
+
     /// Produce nonnegative named lengths or integer min/max intervals from registry methods.
     /// Unknown receiver/registry metadata and all other methods yield no constraints.
     /// These are value queries: purity/effect invalidation is decided separately by the caller.
@@ -1190,18 +1359,33 @@ impl TypeChecker<'_> {
             return IntRange::default();
         };
         if self.is_pure_length_call(receiver, name, args) {
-            let Some(source) = self.length_source(self.peel_value_preserving(receiver)) else {
-                return IntRange::default();
-            };
-            let min_len = self.flow.range_flow.min_length(source);
-            return IntRange {
-                lo: Some(Endpoint::new(BoundKey::Const(min_len), false)),
-                hi: Some(Endpoint::new(
-                    self.flow.range_flow.live_length(source),
-                    false,
-                )),
-                extra_hi: Vec::new(),
-            };
+            let peeled = Self::peel_store_wrappers(receiver);
+            if let Some(source) = self.length_source(peeled) {
+                if let Some(exact) = self.exact_length_of(source) {
+                    return IntRange::exact(BoundKey::Const(exact));
+                }
+                let min_len = self.min_length_of(source);
+                let live = Endpoint::new(self.flow.range_flow.live_length(source), false);
+                if let Some(max_len) = self.flow.range_flow.max_length(source) {
+                    return IntRange {
+                        lo: Some(Endpoint::new(BoundKey::Const(min_len), false)),
+                        hi: Some(Endpoint::new(BoundKey::Const(max_len), false)),
+                        extra_hi: vec![live],
+                    };
+                }
+                return IntRange {
+                    lo: Some(Endpoint::new(BoundKey::Const(min_len), false)),
+                    hi: Some(live),
+                    extra_hi: Vec::new(),
+                };
+            }
+            if let HirExpressionKind::MethodCall(slice_recv, slice_name, _, slice_args, _) =
+                &peeled.kind
+                && self.is_slice_method_call(slice_recv, *slice_name, slice_args)
+            {
+                return self.slice_span_range(&slice_args[0].expr, &slice_args[1].expr);
+            }
+            return IntRange::default();
         }
         let numeric = matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric);
         let [arg] = args else {
@@ -1329,6 +1513,130 @@ impl TypeChecker<'_> {
         }
         if let Some((source, offset)) = rhs_len {
             collect(source, offset, lhs, flipped(*op));
+        }
+        (then_facts, else_facts)
+    }
+
+    /// Derive length lower bounds and symbolic length-ordering facts from string
+    /// predicates (`starts_with`, `ends_with`, `contains`) and non-null probes on
+    /// `find`-origin bindings.
+    pub(super) fn string_guard_facts(
+        &self,
+        cond: &HirExpression,
+    ) -> (Vec<(FactKey, FactValue)>, Vec<(FactKey, FactValue)>) {
+        let mut then_facts = Vec::new();
+        let mut else_facts = Vec::new();
+        match &cond.kind {
+            HirExpressionKind::MethodCall(recv, name, _, args, _)
+                if args.len() == 1 && recv.ty.is_some() =>
+            {
+                let Some(interner) = self.interner else {
+                    return (then_facts, else_facts);
+                };
+                let Some(recv_ty) = recv.ty else {
+                    return (then_facts, else_facts);
+                };
+                let is_string_pred = radix_intrinsics::lookup_method_for_type_id(
+                    recv_ty,
+                    self.types,
+                    interner.resolve(*name),
+                    1,
+                )
+                .is_some_and(|entry| {
+                    entry.receiver == IntrinsicReceiver::String
+                        && matches!(
+                            entry.mir_kind,
+                            IntrinsicMirKind::Collection(
+                                radix_types::MirCollectionOp::StartsWith
+                                    | radix_types::MirCollectionOp::EndsWith
+                                    | radix_types::MirCollectionOp::Contains
+                            )
+                        )
+                });
+                if !is_string_pred {
+                    return (then_facts, else_facts);
+                }
+                let Some(source) = self.length_source(Self::peel_store_wrappers(recv)) else {
+                    return (then_facts, else_facts);
+                };
+                if self.lookup_binding(source).is_none() {
+                    return (then_facts, else_facts);
+                }
+                let min_len = self.expr_min_text_len(&args[0].expr);
+                if min_len > 0 {
+                    then_facts.push((FactKey::MinLength { source, min_len }, FactValue::default()));
+                }
+                if let Some(floor) = self.length_source(Self::peel_store_wrappers(&args[0].expr))
+                    && floor != source
+                    && self.lookup_binding(floor).is_some()
+                {
+                    then_facts.push((
+                        FactKey::LengthAtLeast { source, floor },
+                        FactValue::default(),
+                    ));
+                }
+            }
+            HirExpressionKind::TypeCheck {
+                positive, expr, ty, ..
+            } if matches!(
+                self.types.get(self.resolve_inferred_type(*ty)),
+                Type::Primitive(Primitive::None)
+            ) =>
+            {
+                if let HirExpressionKind::Path(def_id) = &expr.kind
+                    && let Some(origin) = self.flow.range_flow.find_origin(*def_id)
+                    && origin.needle_min_len > 0
+                    && self.lookup_binding(origin.haystack).is_some()
+                {
+                    let fact = (
+                        FactKey::MinLength {
+                            source: origin.haystack,
+                            min_len: origin.needle_min_len,
+                        },
+                        FactValue::default(),
+                    );
+                    if *positive {
+                        else_facts.push(fact);
+                    } else {
+                        then_facts.push(fact);
+                    }
+                }
+            }
+            HirExpressionKind::Binary(op, lhs, rhs)
+                if matches!(
+                    op,
+                    HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq
+                ) =>
+            {
+                let is_nil = |e: &HirExpression| {
+                    matches!(e.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+                };
+                let operand = match (is_nil(lhs), is_nil(rhs)) {
+                    (false, true) => lhs,
+                    (true, false) => rhs,
+                    _ => return (then_facts, else_facts),
+                };
+                let equals = matches!(op, HirBinOp::Eq | HirBinOp::StrictEq);
+                if let HirExpressionKind::Path(def_id) = &operand.kind
+                    && let Some(origin) = self.flow.range_flow.find_origin(*def_id)
+                    && origin.needle_min_len > 0
+                    && self.lookup_binding(origin.haystack).is_some()
+                {
+                    let fact = (
+                        FactKey::MinLength {
+                            source: origin.haystack,
+                            min_len: origin.needle_min_len,
+                        },
+                        FactValue::default(),
+                    );
+                    if equals {
+                        else_facts.push(fact);
+                    } else {
+                        then_facts.push(fact);
+                    }
+                }
+            }
+            _ => {}
         }
         (then_facts, else_facts)
     }
@@ -1649,17 +1957,69 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Seed text/ASCII literal lengths, `slice` span lengths, and `find` provenance
+    /// when a binding is initialized or reassigned from a recognized expression.
+    pub(super) fn seed_text_binding_facts(&mut self, def_id: DefId, init: &HirExpression) {
+        let peeled = Self::peel_store_wrappers(init);
+        if let Some(len) = self.decoded_text_literal_len(peeled) {
+            if len > 0 {
+                self.flow.range_flow.assume_min_length(def_id, len);
+            }
+            self.flow.range_flow.assume_max_length(def_id, len);
+            return;
+        }
+        let HirExpressionKind::MethodCall(recv, name, _, args, _) = &peeled.kind else {
+            return;
+        };
+        if self.is_slice_method_call(recv, *name, args) {
+            let span = self.slice_span_range(&args[0].expr, &args[1].expr);
+            if let Some(lo) = lo_const(&span).filter(|&v| v > 0) {
+                self.flow.range_flow.assume_min_length(def_id, lo);
+            }
+            if let Some(hi) = hi_const(&span).filter(|&v| v >= 0) {
+                self.flow.range_flow.assume_max_length(def_id, hi);
+            }
+            return;
+        }
+        if self.is_text_find_call(recv, *name, args)
+            && let Some(haystack) = self.length_source(Self::peel_store_wrappers(recv))
+            && haystack != def_id
+            && !expr_assigns_binding(init, haystack)
+        {
+            let needle_min_len = self.expr_min_text_len(&args[0].expr);
+            let needle_source = self
+                .length_source(Self::peel_store_wrappers(&args[0].expr))
+                .map(|needle_def| (needle_def, self.flow.range_flow.version_of(needle_def)));
+            let min_offset = args
+                .get(1)
+                .and_then(|off| lo_const(&self.range_of_expr(&off.expr)))
+                .unwrap_or(0)
+                .max(0);
+            let haystack_version = self.flow.range_flow.version_of(haystack);
+            self.flow.range_flow.set_find_origin(
+                def_id,
+                FindOrigin {
+                    haystack,
+                    haystack_version,
+                    needle_min_len,
+                    needle_source,
+                    min_offset,
+                },
+            );
+        }
+    }
+
     /// An immutable integer `let` holds its initializer's interval. A `wrapping`
     /// or `saturating` destination reduces at the store, so only a plain
     /// destination qualifies. Call after the local has been registered and its initializer
     /// checked. Missing initializer/binding metadata and mutable or non-plain slots are no-ops;
     /// ranged cells obtain their bounds from declared types rather than this seed path.
     pub(super) fn seed_let_range(&mut self, local: &radix_hir::HirLocal) {
-        let (false, Some(init), Some(binding)) = (
-            local.mutable,
-            local.init.as_ref(),
-            self.lookup_binding(local.def_id),
-        ) else {
+        let Some(init) = local.init.as_ref() else {
+            return;
+        };
+        self.seed_text_binding_facts(local.def_id, init);
+        let (false, Some(binding)) = (local.mutable, self.lookup_binding(local.def_id)) else {
             return;
         };
         if self.is_plain_integer(binding.ty) {

@@ -653,3 +653,204 @@ fn pure_readonly_interface_method_preserves_and_pure_non_readonly_invalidates() 
          }",
     );
 }
+
+#[test]
+fn string_and_ascii_literals_and_consts_seed_exact_length() {
+    accepted(
+        "fixum textus K = \"hello\"\n\
+         functio f() → textus {\n\
+             sit textus s ← \"hello\"\n\
+             sit ascii a ← 'hello'\n\
+             sit littera ch ← s.apud(4)\n\
+             sit littera ach ← a.apud(4)\n\
+             sit textus p1 ← s.sectio(2, 5)\n\
+             sit textus p2 ← s.sectio(2, s.longitudo())\n\
+             sit textus p3 ← a.sectio(1, 5)\n\
+             sit textus p4 ← a.sectio(1, a.longitudo())\n\
+             sit textus p5 ← K.sectio(0, 5)\n\
+             sit textus p6 ← K.sectio(2, K.longitudo())\n\
+             si ch ≡ ach {\n\
+                 redde p1 + p2 + p3 + p4 + p5 + p6\n\
+             }\n\
+             redde p1\n\
+         }",
+    );
+    rejected(
+        "functio bad() → textus {\n\
+             sit textus s ← \"hi\"\n\
+             redde s.sectio(0, 3)\n\
+         }",
+    );
+    rejected(
+        "functio bad_at() → littera {\n\
+             sit ascii a ← 'hi'\n\
+             redde a.apud(2)\n\
+         }",
+    );
+}
+
+#[test]
+fn slice_output_length_seeding_proves_nested_slice_and_length_call() {
+    accepted(
+        "functio f(textus s, numerus i) → textus {\n\
+             si s.longitudo() ≽ 5 {\n\
+                 sit textus sub ← s.sectio(0, 3)\n\
+                 sit textus inner ← sub.sectio(0, 3)\n\
+                 sit littera ch ← sub.apud(2)\n\
+                 sit numerus n ← s.sectio(0, 3).longitudo()\n\
+                 sit textus exact ← s.sectio(0, n)\n\
+                 si i ≽ 0 et i + 2 ≼ s.longitudo() {\n\
+                     sit textus win ← s.sectio(i, i + 2)\n\
+                     si ch ≡ 'x' {\n\
+                         redde inner + exact + win.sectio(0, 2)\n\
+                     }\n\
+                     redde inner + exact + win.sectio(0, 2)\n\
+                 }\n\
+                 redde inner + exact\n\
+             }\n\
+             redde \"\"\n\
+         }",
+    );
+    rejected(
+        "functio bad(textus s) → textus {\n\
+             si s.longitudo() ≽ 5 {\n\
+                 sit textus sub ← s.sectio(0, 3)\n\
+                 redde sub.sectio(0, 4)\n\
+             }\n\
+             redde \"\"\n\
+         }",
+    );
+}
+
+#[test]
+fn string_predicate_guards_discharge_literal_and_binding_slices() {
+    accepted_in_en(
+        "fn strip_lit(string line) → string {\n\
+             if line.starts_with(\"::\") {\n\
+                 return line.slice(2, line.length())\n\
+             }\n\
+             return line\n\
+         }\n\
+         fn strip_negated(string line) → string {\n\
+             if ¬line.starts_with(\"::\") {\n\
+                 return line\n\
+             }\n\
+             return line.slice(2, line.length())\n\
+         }\n\
+         fn strip_suffix(string line) → string {\n\
+             if line.ends_with(\".fab\") {\n\
+                 return line.slice(0, line.length() - 4)\n\
+             }\n\
+             return line\n\
+         }\n\
+         fn take_prefix_after_contains(string line) → string {\n\
+             if line.contains(\"abc\") {\n\
+                 return line.slice(0, 3)\n\
+             }\n\
+             return \"\"\n\
+         }\n\
+         fn strip_binding_prefix(string line, string prefix) → string {\n\
+             if line.starts_with(prefix) {\n\
+                 return line.slice(prefix.length(), line.length())\n\
+             }\n\
+             return line\n\
+         }",
+    );
+    rejected(
+        "functio mutated_after_guard(varia textus line, textus prefix) → textus {\n\
+             si line.initium(prefix) {\n\
+                 line ← \"\"\n\
+                 redde line.sectio(prefix.longitudo(), line.longitudo())\n\
+             }\n\
+             redde line\n\
+         }",
+    );
+}
+
+#[test]
+fn find_non_null_guard_proves_before_and_after_slices() {
+    accepted_in_en(
+        "fn split_once(string s) → string {\n\
+             let _ idx ← s.find(\"::\")\n\
+             if idx ≢ null {\n\
+                 let _ before ← s.slice(0, idx)\n\
+                 let _ after ← s.slice(idx + 2, s.length())\n\
+                 return before + after\n\
+             }\n\
+             return s\n\
+         }\n\
+         fn split_early_return(string s) → string {\n\
+             let _ idx ← s.find(\"::\")\n\
+             if idx ≡ null {\n\
+                 return s\n\
+             }\n\
+             return s.slice(0, idx) + s.slice(idx + 2, s.length())\n\
+         }\n\
+         fn split_from(string s, int off) → string {\n\
+             let _ idx ← s.find(\"::\", off)\n\
+             if idx ≢ null {\n\
+                 return s.slice(0, idx) + s.slice(idx + 2, s.length())\n\
+             }\n\
+             return s\n\
+         }",
+    );
+    rejected(
+        "functio invalidated_haystack(varia textus s) → textus {\n\
+             sit _ idx ← s.reperi(\"::\")\n\
+             s ← \"\"\n\
+             si idx ≢ nulla {\n\
+                 redde s.sectio(0, idx)\n\
+             }\n\
+             redde s\n\
+         }",
+    );
+    rejected(
+        "functio invalidated_idx(textus s) → textus {\n\
+             varia _ idx ← s.reperi(\"::\")\n\
+             idx ← 0\n\
+             si idx ≢ nulla {\n\
+                 redde s.sectio(0, idx)\n\
+             }\n\
+             redde s\n\
+         }",
+    );
+}
+
+#[test]
+fn shape_obligations_record_proven_slices_ats_and_suffix_slices() {
+    let source = "functio f(textus s, numerus k) → textus {\n\
+                      si s.initium(\"::\") {\n\
+                          sit textus head ← s.sectio(0, 2)\n\
+                          sit textus tail ← s.sectio(2, s.longitudo())\n\
+                          sit littera ch ← s.apud(0)\n\
+                          sit textus fallback_tail ← s.sectio(k, s.longitudo()) ⊥ \"\"\n\
+                          sit textus fallback_mid ← s.sectio(k, k + 2) ⊥ \"\"\n\
+                          sit littera fallback_ch ← s.apud(k) ⊥ ' '\n\
+                          si ch ≡ fallback_ch {\n\
+                              redde head + tail + fallback_tail + fallback_mid\n\
+                          }\n\
+                          redde head + tail + fallback_tail + fallback_mid\n\
+                      }\n\
+                      redde \"\"\n\
+                  }";
+    let result = analyze_source_la(source);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert_eq!(
+        result.shape_obligations.proven_slices.len(),
+        2,
+        "proven_slices should record proven head and tail slices: {:?}",
+        result.shape_obligations.proven_slices
+    );
+    assert_eq!(
+        result.shape_obligations.proven_ats.len(),
+        1,
+        "proven_ats should record proven s.apud(0): {:?}",
+        result.shape_obligations.proven_ats
+    );
+    assert_eq!(
+        result.shape_obligations.suffix_slices.len(),
+        2,
+        "suffix_slices should record both proven and fallback s.sectio(_, s.longitudo()): {:?}",
+        result.shape_obligations.suffix_slices
+    );
+}

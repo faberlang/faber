@@ -2509,6 +2509,22 @@ fn check_registered_intrinsic(
             }
         }
         let access_proven = checker.list_text_access_proven(entry, receiver, args);
+        if let Some(expr_id) = checker.shape_site.call {
+            if access_proven {
+                match IntrinsicId::from_canonical_key(entry.faber_name) {
+                    Some(IntrinsicId::Slice) => {
+                        checker.shape_obligations.proven_slices.insert(expr_id);
+                    }
+                    Some(IntrinsicId::At) => {
+                        checker.shape_obligations.proven_ats.insert(expr_id);
+                    }
+                    _ => {}
+                }
+            }
+            if checker.is_suffix_slice_call(entry, receiver, args) {
+                checker.shape_obligations.suffix_slices.insert(expr_id);
+            }
+        }
         if !access_proven || checker.has_local_error_sink() {
             if access_proven {
                 checker.failable_calls.record_proven_call();

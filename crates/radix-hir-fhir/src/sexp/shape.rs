@@ -113,54 +113,63 @@ pub fn encode_shape_obligations(
     function_sizes.sort_by_key(|r| r.function.0);
     let mut proven = value.proven_indexes.clone();
     proven.sort_by_key(|id| id.0);
-    Ok(node(
-        "shape-obligations",
-        [
-            node(
-                "calls",
-                calls
-                    .iter()
-                    .map(|r| node("call", [number(r.call.0), relations(&r.relations)])),
-            ),
-            node(
-                "call-size-bindings",
-                call_sizes
-                    .iter()
-                    .map(|r| node("call", [number(r.call.0), bindings(&r.bindings)])),
-            ),
-            node(
-                "functions",
-                functions
-                    .iter()
-                    .map(|r| {
-                        Ok(node(
-                            "function",
-                            [encode_def_id(r.function)?, relations(&r.relations)],
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, HirArtifactError>>()?,
-            ),
-            node(
-                "stores",
-                stores
-                    .iter()
-                    .map(|r| node("store", [number(r.initializer.0), relations(&r.relations)])),
-            ),
-            node(
-                "function-size-bindings",
-                function_sizes
-                    .iter()
-                    .map(|r| {
-                        Ok(node(
-                            "function",
-                            [encode_def_id(r.function)?, bindings(&r.bindings)],
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, HirArtifactError>>()?,
-            ),
-            node("proven-indexes", proven.iter().map(|id| number(id.0))),
-        ],
-    ))
+    let mut sections = vec![
+        node(
+            "calls",
+            calls
+                .iter()
+                .map(|r| node("call", [number(r.call.0), relations(&r.relations)])),
+        ),
+        node(
+            "call-size-bindings",
+            call_sizes
+                .iter()
+                .map(|r| node("call", [number(r.call.0), bindings(&r.bindings)])),
+        ),
+        node(
+            "functions",
+            functions
+                .iter()
+                .map(|r| {
+                    Ok(node(
+                        "function",
+                        [encode_def_id(r.function)?, relations(&r.relations)],
+                    ))
+                })
+                .collect::<Result<Vec<_>, HirArtifactError>>()?,
+        ),
+        node(
+            "stores",
+            stores
+                .iter()
+                .map(|r| node("store", [number(r.initializer.0), relations(&r.relations)])),
+        ),
+        node(
+            "function-size-bindings",
+            function_sizes
+                .iter()
+                .map(|r| {
+                    Ok(node(
+                        "function",
+                        [encode_def_id(r.function)?, bindings(&r.bindings)],
+                    ))
+                })
+                .collect::<Result<Vec<_>, HirArtifactError>>()?,
+        ),
+        node("proven-indexes", proven.iter().map(|id| number(id.0))),
+    ];
+    for (tag, ids) in [
+        ("proven-slices", &value.proven_slices),
+        ("proven-ats", &value.proven_ats),
+        ("suffix-slices", &value.suffix_slices),
+    ] {
+        if !ids.is_empty() {
+            let mut sorted = ids.clone();
+            sorted.sort_by_key(|id| id.0);
+            sections.push(node(tag, sorted.iter().map(|id| number(id.0))));
+        }
+    }
+    Ok(node("shape-obligations", sections))
 }
 
 /// Decode shape facts; enclosing artifact validation checks references and uniqueness.
@@ -170,7 +179,32 @@ pub fn encode_shape_obligations(
 pub fn decode_shape_obligations(
     value: &Sexp,
 ) -> Result<ShapeObligationTableWire, HirArtifactError> {
-    let a = children(value, "shape-obligations", 6)?;
+    let (tag, a) = index_tag(value)?;
+    if tag != "shape-obligations" || a.len() < 6 {
+        return Err(invalid("unexpected shape-obligations node"));
+    }
+    let mut proven_slices = None;
+    let mut proven_ats = None;
+    let mut suffix_slices = None;
+    let decode_id_list = |entries: &[Sexp]| -> Result<Vec<HirId>, HirArtifactError> {
+        entries
+            .iter()
+            .map(|r| Ok(HirId(index_number(r)?)))
+            .collect()
+    };
+    for extra in &a[6..] {
+        let (extra_tag, entries) = index_tag(extra)?;
+        let slot = match extra_tag {
+            "proven-slices" => &mut proven_slices,
+            "proven-ats" => &mut proven_ats,
+            "suffix-slices" => &mut suffix_slices,
+            _ => return Err(invalid("unexpected shape section")),
+        };
+        if slot.is_some() {
+            return Err(invalid("duplicate shape section"));
+        }
+        *slot = Some(decode_id_list(entries)?);
+    }
     Ok(ShapeObligationTableWire {
         calls: rows(&a[0], "calls")?
             .iter()
@@ -222,10 +256,10 @@ pub fn decode_shape_obligations(
                 })
             })
             .collect::<Result<_, HirArtifactError>>()?,
-        proven_indexes: rows(&a[5], "proven-indexes")?
-            .iter()
-            .map(|r| Ok(HirId(index_number(r)?)))
-            .collect::<Result<_, HirArtifactError>>()?,
+        proven_indexes: decode_id_list(rows(&a[5], "proven-indexes")?)?,
+        proven_slices: proven_slices.unwrap_or_default(),
+        proven_ats: proven_ats.unwrap_or_default(),
+        suffix_slices: suffix_slices.unwrap_or_default(),
     })
 }
 

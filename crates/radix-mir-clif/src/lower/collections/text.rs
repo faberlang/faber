@@ -25,6 +25,53 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, (length, Rep::Int))
     }
 
+    /// Byte length in O(1) for statically-known ASCII receivers.
+    pub(super) fn collection_byte_len_text(
+        &mut self,
+        destination: Option<&MirPlace>,
+        handle: Value,
+    ) -> Lowered<()> {
+        let length = self.call_runtime(&abi::TEXT_BYTE_LEN, &[handle])?;
+        self.finish_collection(destination, (length, Rep::Int))
+    }
+
+    /// Suffix slice `start..len` of a text/ASCII receiver.
+    pub(super) fn collection_slice_from_text(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, start] = args else {
+            return Err(Decline::new("slice_from arity"));
+        };
+        let (start, start_rep) = self.scalar(start)?;
+        if start_rep != Rep::Int {
+            return Err(Decline::new("slice_from bound representation"));
+        }
+        let sliced = self.call_runtime(&abi::TEXT_SLICE_FROM, &[handle, start])?;
+        self.finish_collection(destination, (sliced, Rep::Text))
+    }
+
+    /// Byte-offset slice `start..end` for statically-known ASCII receivers.
+    pub(super) fn collection_slice_bytes_text(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, start, end] = args else {
+            return Err(Decline::new("text_slice_bytes arity"));
+        };
+        let (start, start_rep) = self.scalar(start)?;
+        let (end, end_rep) = self.scalar(end)?;
+        if start_rep != Rep::Int || end_rep != Rep::Int {
+            return Err(Decline::new("text_slice_bytes bound representation"));
+        }
+        let sliced = self.call_runtime(&abi::TEXT_SLICE_BYTES, &[handle, start, end])?;
+        self.finish_collection(destination, (sliced, Rep::Text))
+    }
+
     /// Delegate escaping to the text runtime.
     pub(super) fn collection_escape_text(
         &mut self,

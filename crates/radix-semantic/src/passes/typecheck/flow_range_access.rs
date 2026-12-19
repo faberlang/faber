@@ -105,7 +105,14 @@ impl TypeChecker<'_> {
             (Some(radix_intrinsics::IntrinsicId::At), [index]) => {
                 let index = self.range_of_expr(&index.expr);
                 index.proves_at_least(&zero, false)
-                    && self.flow.range_flow.proves_at_most(&index, &len, true)
+                    && (self.flow.range_flow.proves_at_most(&index, &len, true)
+                        || self
+                            .const_values
+                            .const_text_lengths
+                            .get(&source)
+                            .is_some_and(|&len_val| {
+                                self.range_proves_at_most(&index, &BoundKey::Const(len_val), true)
+                            }))
             }
             (Some(radix_intrinsics::IntrinsicId::Slice), [start, end]) => {
                 let (start_range, end_range) = (
@@ -139,8 +146,48 @@ impl TypeChecker<'_> {
         if self.range_proves_at_most(range, len, false) {
             return true;
         }
-        let min_len = self.flow.range_flow.min_length(source);
+        let min_len = self.min_length_of(source);
         self.range_proves_at_most(range, &BoundKey::Const(min_len), false)
+    }
+
+    /// Whether `receiver.sectio(start, end)` is a text/ASCII slice whose `end`
+    /// is a pure `.length()` call on the same unmodified named binding as `receiver`.
+    pub(super) fn is_suffix_slice_call(
+        &self,
+        entry: &MethodIntrinsic,
+        receiver: &HirExpression,
+        args: &[HirCallArg],
+    ) -> bool {
+        if entry.receiver != IntrinsicReceiver::String
+            || radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                != Some(radix_intrinsics::IntrinsicId::Slice)
+        {
+            return false;
+        }
+        let [start, end] = args else {
+            return false;
+        };
+        let Some(recv_def) = self.length_source(Self::peel_store_wrappers(receiver)) else {
+            return false;
+        };
+        let HirExpressionKind::MethodCall(len_recv, len_name, _, len_args, _) =
+            &Self::peel_store_wrappers(&end.expr).kind
+        else {
+            return false;
+        };
+        if !self.is_pure_length_call(len_recv, *len_name, len_args) {
+            return false;
+        }
+        if self.length_source(Self::peel_store_wrappers(len_recv)) != Some(recv_def) {
+            return false;
+        }
+        let mutable = self
+            .lookup_binding(recv_def)
+            .is_some_and(|binding| binding.mutable);
+        if mutable && super::control::expr_assigns_binding(&start.expr, recv_def) {
+            return false;
+        }
+        true
     }
 
     /// Whether the current error context is a local default or handler, rather than a

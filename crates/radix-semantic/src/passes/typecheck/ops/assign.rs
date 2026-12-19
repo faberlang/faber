@@ -162,6 +162,9 @@ impl TypeChecker<'_> {
         // against the facts that survive it.
         self.record_store_index_proof(target);
         self.invalidate_assignment_target(target);
+        if let HirExpressionKind::Path(def_id) = &target.kind {
+            self.seed_text_binding_facts(*def_id, value);
+        }
         if !self.update_assigned_edge_view_facts(target, value) {
             return self.error_type;
         }

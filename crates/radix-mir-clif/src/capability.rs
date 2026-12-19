@@ -1866,6 +1866,9 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::Join
                 | MirCollectionOp::Replace
                 | MirCollectionOp::Slice
+                | MirCollectionOp::SliceFrom
+                | MirCollectionOp::TextSliceBytes
+                | MirCollectionOp::TextByteLen
                 | MirCollectionOp::ByteViewChecked
                 | MirCollectionOp::Take
                 | MirCollectionOp::TakeLast

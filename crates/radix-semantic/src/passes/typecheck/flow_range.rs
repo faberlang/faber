@@ -649,6 +649,16 @@ impl FactValue {
     }
 }
 
+/// Provenance of a binding initialized from `haystack.find(needle[, off])`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FindOrigin {
+    pub(super) haystack: DefId,
+    pub(super) haystack_version: u32,
+    pub(super) needle_min_len: i128,
+    pub(super) needle_source: Option<(DefId, u32)>,
+    pub(super) min_offset: i128,
+}
+
 /// Owned interval and version state for one control-flow edge.
 /// Restore only into the originating flow engine; the fresh-version allocator is not captured.
 /// A default snapshot has no facts and implicit version zero for every source. It carries no
@@ -661,8 +671,14 @@ pub(super) struct RangeSnapshot {
     versions: FxHashMap<DefId, u32>,
     /// Pairwise equalities between live collection lengths at these source versions.
     equal_lengths: FxHashSet<((DefId, u32), (DefId, u32))>,
+    /// Directional length inequalities `(source, floor)` meaning `source.length() ≽ floor.length()`.
+    length_at_least: FxHashSet<((DefId, u32), (DefId, u32))>,
     /// Proven constant lower bounds on live collection lengths at these source versions (`len ≽ bound`).
     min_lengths: FxHashMap<(DefId, u32), i128>,
+    /// Proven constant upper bounds on live collection lengths at these source versions (`len ≼ bound`).
+    max_lengths: FxHashMap<(DefId, u32), i128>,
+    /// Bindings initialized from `haystack.find(...)` at a live version of `haystack`.
+    find_origins: FxHashMap<DefId, FindOrigin>,
     /// Equal products of immutable size parameters, in canonical orientation.
     equal_counts: FxHashSet<(CountTerm, CountTerm)>,
 }
@@ -692,8 +708,17 @@ impl RangeSnapshot {
             pair.0.1 == versions.get(&pair.0.0).copied().unwrap_or(0)
                 && pair.1.1 == versions.get(&pair.1.0).copied().unwrap_or(0)
         });
+        self.length_at_least.retain(|pair| {
+            pair.0.1 == versions.get(&pair.0.0).copied().unwrap_or(0)
+                && pair.1.1 == versions.get(&pair.1.0).copied().unwrap_or(0)
+        });
         self.min_lengths
             .retain(|(source, version), _| *version == versions.get(source).copied().unwrap_or(0));
+        self.max_lengths
+            .retain(|(source, version), _| *version == versions.get(source).copied().unwrap_or(0));
+        self.find_origins.retain(|_, origin| {
+            origin.haystack_version == versions.get(&origin.haystack).copied().unwrap_or(0)
+        });
     }
 }
 
@@ -752,7 +777,7 @@ impl RangeFlow {
     }
 
     /// Unmodified sources use the implicit initial version zero.
-    fn version_of(&self, source: DefId) -> u32 {
+    pub(super) fn version_of(&self, source: DefId) -> u32 {
         self.now.versions.get(&source).copied().unwrap_or(0)
     }
 
@@ -789,6 +814,79 @@ impl RangeFlow {
     /// Take back a prior `assume_equal_length` insertion using the exact versioned pair.
     pub(super) fn retract_equal_length(&mut self, pair: ((DefId, u32), (DefId, u32))) {
         self.now.equal_lengths.remove(&pair);
+    }
+
+    /// Record that `source.length() ≽ floor.length()` at their current versions.
+    /// Returns the versioned pair if newly inserted.
+    pub(super) fn assume_length_at_least(
+        &mut self,
+        source: DefId,
+        floor: DefId,
+    ) -> Option<((DefId, u32), (DefId, u32))> {
+        if source == floor {
+            return None;
+        }
+        let pair = (
+            (source, self.version_of(source)),
+            (floor, self.version_of(floor)),
+        );
+        self.now.length_at_least.insert(pair).then_some(pair)
+    }
+
+    /// Take back a prior `assume_length_at_least` insertion using the exact versioned pair.
+    pub(super) fn retract_length_at_least(&mut self, pair: ((DefId, u32), (DefId, u32))) {
+        self.now.length_at_least.remove(&pair);
+    }
+
+    /// Whether this edge proves `source.length() ≽ floor.length()` at current versions.
+    pub(super) fn proves_length_at_least(&self, source: DefId, floor: DefId) -> bool {
+        if source == floor || self.proves_equal_length(source, floor) {
+            return true;
+        }
+        if self.now.length_at_least.is_empty() {
+            return false;
+        }
+        let source_v = (source, self.version_of(source));
+        let floor_v = (floor, self.version_of(floor));
+        if self.now.length_at_least.contains(&(source_v, floor_v)) {
+            return true;
+        }
+        let mut visited: FxHashSet<(DefId, u32)> = FxHashSet::default();
+        let mut queue = std::collections::VecDeque::new();
+        visited.insert(source_v);
+        queue.push_back(source_v);
+        while let Some(cur) = queue.pop_front() {
+            for &(src, flr) in &self.now.length_at_least {
+                if src != cur || flr.1 != self.version_of(flr.0) {
+                    continue;
+                }
+                if flr == floor_v {
+                    return true;
+                }
+                if visited.insert(flr) {
+                    queue.push_back(flr);
+                }
+            }
+            for &(a, b) in &self.now.equal_lengths {
+                let next = if a == cur {
+                    b
+                } else if b == cur {
+                    a
+                } else {
+                    continue;
+                };
+                if next.1 != self.version_of(next.0) {
+                    continue;
+                }
+                if next == floor_v {
+                    return true;
+                }
+                if visited.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        false
     }
 
     /// Whether this edge carries an equality proof for the two current source lengths.
@@ -892,7 +990,7 @@ impl RangeFlow {
                     version: hi_ver,
                     offset: hi_off,
                 } if self.version_of(*hi_src) == *hi_ver
-                    && self.proves_equal_length(*hi_src, *req_src) =>
+                    && self.proves_length_at_least(*req_src, *hi_src) =>
                 {
                     if let (Some((_, _, hi_eff)), Some(req_eff)) = (
                         hi.live_length_inclusive(-1),
@@ -986,6 +1084,46 @@ impl RangeFlow {
             .get(&(source, version))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Record a non-negative constant upper bound (`source.length() ≼ max_len`) on this edge.
+    pub(super) fn assume_max_length(&mut self, source: DefId, max_len: i128) {
+        if max_len < 0 {
+            return;
+        }
+        let key = (source, self.version_of(source));
+        match self.now.max_lengths.get_mut(&key) {
+            Some(existing) if *existing <= max_len => {}
+            Some(existing) => *existing = max_len,
+            None => {
+                self.now.max_lengths.insert(key, max_len);
+            }
+        }
+    }
+
+    /// Current proven upper bound on `source`'s live length, if any.
+    pub(super) fn max_length(&self, source: DefId) -> Option<i128> {
+        let version = self.version_of(source);
+        self.now.max_lengths.get(&(source, version)).copied()
+    }
+
+    /// Exact proven length of `source` when both lower and upper bounds coincide.
+    pub(super) fn exact_length(&self, source: DefId) -> Option<i128> {
+        let max_len = self.max_length(source)?;
+        (self.min_length(source) == max_len).then_some(max_len)
+    }
+
+    /// Record `FindOrigin` metadata for a binding initialized from `haystack.find(...)`.
+    pub(super) fn set_find_origin(&mut self, subject: DefId, origin: FindOrigin) {
+        if self.version_of(origin.haystack) == origin.haystack_version {
+            self.now.find_origins.insert(subject, origin);
+        }
+    }
+
+    /// Lookup `FindOrigin` for `subject` if `haystack` is still at its recorded version.
+    pub(super) fn find_origin(&self, subject: DefId) -> Option<&FindOrigin> {
+        let origin = self.now.find_origins.get(&subject)?;
+        (self.version_of(origin.haystack) == origin.haystack_version).then_some(origin)
     }
 
     /// Record a nonzero normalized count equality; return an undo token only for a new fact.
@@ -1218,6 +1356,9 @@ impl RangeFlow {
         self.now
             .equal_lengths
             .retain(|pair| pair.0.0 != subject && pair.1.0 != subject);
+        self.now
+            .length_at_least
+            .retain(|pair| pair.0.0 != subject && pair.1.0 != subject);
         let had_min_length = self
             .now
             .min_lengths
@@ -1226,7 +1367,26 @@ impl RangeFlow {
         self.now
             .min_lengths
             .retain(|(source, _), _| *source != subject);
+        let had_max_length = self
+            .now
+            .max_lengths
+            .keys()
+            .any(|(source, _)| *source == subject);
+        self.now
+            .max_lengths
+            .retain(|(source, _), _| *source != subject);
+        self.now.find_origins.remove(&subject);
+        let had_find_origin = self
+            .now
+            .find_origins
+            .values()
+            .any(|origin| origin.haystack == subject);
+        self.now
+            .find_origins
+            .retain(|_, origin| origin.haystack != subject);
         if had_min_length
+            || had_max_length
+            || had_find_origin
             || self.now.facts.values().any(|range| {
                 range
                     .live_length_sources()
@@ -1254,7 +1414,15 @@ impl RangeFlow {
                     .iter()
                     .flat_map(|pair| [pair.0.0, pair.1.0]),
             )
+            .chain(
+                self.now
+                    .length_at_least
+                    .iter()
+                    .flat_map(|pair| [pair.0.0, pair.1.0]),
+            )
             .chain(self.now.min_lengths.keys().map(|(source, _)| *source))
+            .chain(self.now.max_lengths.keys().map(|(source, _)| *source))
+            .chain(self.now.find_origins.values().map(|origin| origin.haystack))
             .collect();
         sources.sort_by_key(|def| def.0);
         sources.dedup();
@@ -1292,12 +1460,41 @@ impl RangeFlow {
             }
             !left_changes && !right_changes
         });
+        self.now.length_at_least.retain(|pair| {
+            let left_changes = is_mutable(pair.0.0) || is_aliased(pair.0.0);
+            let right_changes = is_mutable(pair.1.0) || is_aliased(pair.1.0);
+            if left_changes {
+                moved.push(pair.0.0);
+            }
+            if right_changes {
+                moved.push(pair.1.0);
+            }
+            !left_changes && !right_changes
+        });
         self.now.min_lengths.retain(|(source, _), _| {
             let changes = is_mutable(*source) || is_aliased(*source);
             if changes {
                 moved.push(*source);
             }
             !changes
+        });
+        self.now.max_lengths.retain(|(source, _), _| {
+            let changes = is_mutable(*source) || is_aliased(*source);
+            if changes {
+                moved.push(*source);
+            }
+            !changes
+        });
+        self.now.find_origins.retain(|subject, origin| {
+            if is_mutable(*subject) {
+                moved.push(*subject);
+                return false;
+            }
+            if is_mutable(origin.haystack) || is_aliased(origin.haystack) {
+                moved.push(origin.haystack);
+                return false;
+            }
+            true
         });
         self.now.facts.retain(|subject, range| {
             if is_mutable(*subject) {
@@ -1405,16 +1602,40 @@ impl RangeFlow {
                 min_lengths.insert(*key, joined_min);
             }
         }
+        let mut max_lengths = FxHashMap::default();
+        for (key, &bound) in &first.max_lengths {
+            let joined_max = rest.iter().try_fold(bound, |acc, edge| {
+                edge.max_lengths.get(key).map(|&other| acc.max(other))
+            });
+            if let Some(joined_max) = joined_max.filter(|&value| value >= 0) {
+                max_lengths.insert(*key, joined_max);
+            }
+        }
+        let mut find_origins = FxHashMap::default();
+        for (subject, origin) in &first.find_origins {
+            if rest
+                .iter()
+                .all(|edge| edge.find_origins.get(subject) == Some(origin))
+            {
+                find_origins.insert(*subject, origin.clone());
+            }
+        }
         let mut joined = RangeSnapshot {
             facts,
             versions,
             equal_lengths: first.equal_lengths.clone(),
+            length_at_least: first.length_at_least.clone(),
             min_lengths,
+            max_lengths,
+            find_origins,
             equal_counts: first.equal_counts.clone(),
         };
         joined
             .equal_lengths
             .retain(|pair| rest.iter().all(|edge| edge.equal_lengths.contains(pair)));
+        joined
+            .length_at_least
+            .retain(|pair| rest.iter().all(|edge| edge.length_at_least.contains(pair)));
         joined
             .equal_counts
             .retain(|pair| rest.iter().all(|edge| edge.equal_counts.contains(pair)));

@@ -23,6 +23,7 @@ enum CollectionArity {
 const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
     match op {
         MirCollectionOp::Length
+        | MirCollectionOp::TextByteLen
         | MirCollectionOp::IsEmpty
         | MirCollectionOp::HeapPop
         | MirCollectionOp::HeapPeek
@@ -74,7 +75,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::MatchStart
         | MirCollectionOp::MatchEnd
         | MirCollectionOp::TensorCausalMaskedSoftmax => CollectionArity::Exact(1),
-        MirCollectionOp::Argsort => CollectionArity::Exact(2),
+        MirCollectionOp::Argsort | MirCollectionOp::SliceFrom => CollectionArity::Exact(2),
         MirCollectionOp::ArrayAdd
         | MirCollectionOp::ArraySub
         | MirCollectionOp::ArrayMul
@@ -151,6 +152,7 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         MirCollectionOp::AppendEncodedBytes { .. } => CollectionArity::Exact(2),
         MirCollectionOp::Put
         | MirCollectionOp::Slice
+        | MirCollectionOp::TextSliceBytes
         | MirCollectionOp::Replace
         | MirCollectionOp::RegexReplace
         | MirCollectionOp::RegexReplaceEach
@@ -344,6 +346,15 @@ impl Validator<'_, '_> {
             }
             MirCollectionOp::Slice => {
                 self.validate_collection_slice(scope, first_arg_ty, call, span);
+            }
+            MirCollectionOp::SliceFrom => {
+                self.validate_text_slice_from(scope, first_arg_ty, call, span);
+            }
+            MirCollectionOp::TextSliceBytes => {
+                self.validate_text_slice_bytes(scope, first_arg_ty, call, span);
+            }
+            MirCollectionOp::TextByteLen => {
+                self.validate_text_byte_len(first_arg_ty, call, span);
             }
             MirCollectionOp::ByteView | MirCollectionOp::ByteViewChecked => {
                 self.validate_collection_byte_view(scope, first_arg_ty, call, span);

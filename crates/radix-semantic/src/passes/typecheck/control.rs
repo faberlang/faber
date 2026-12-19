@@ -101,6 +101,8 @@ pub(super) enum FactKey {
     Field { base: DefId, path: Vec<Symbol> },
     /// The live lengths of two collection bindings are equal.
     EqualLengths { left: DefId, right: DefId },
+    /// A named collection's live length is at least another's (`source.length() ≽ floor.length()`).
+    LengthAtLeast { source: DefId, floor: DefId },
     /// A named collection's live length is at least `min_len` (`min_len > 0`).
     MinLength { source: DefId, min_len: i128 },
     /// Two normalized element-count products of immutable size parameters are
@@ -1183,6 +1185,9 @@ impl TypeChecker<'_> {
                 let (then_min, else_min) = self.live_length_min_guard(cond);
                 then_facts.extend(then_min);
                 else_facts.extend(else_min);
+                let (then_str, else_str) = self.string_guard_facts(cond);
+                then_facts.extend(then_str);
+                else_facts.extend(else_str);
                 // An effect inside the leaf itself (`i ≺ f(mut xs)`) runs
                 // after the operands the fact was read from.
                 self.drop_facts_killed_by(&mut then_facts, cond);
@@ -1358,6 +1363,7 @@ impl TypeChecker<'_> {
                     field_saved.push((*base, path.clone(), prev));
                 }
                 FactKey::EqualLengths { .. }
+                | FactKey::LengthAtLeast { .. }
                 | FactKey::MinLength { .. }
                 | FactKey::EqualCounts { .. } => {}
             }
@@ -1407,12 +1413,18 @@ impl TypeChecker<'_> {
             return;
         }
         if kills_ranges {
-            facts.retain(|(key, _)| !matches!(key, FactKey::EqualLengths { .. }));
+            facts.retain(|(key, _)| {
+                !matches!(
+                    key,
+                    FactKey::EqualLengths { .. } | FactKey::LengthAtLeast { .. }
+                )
+            });
         }
         let mut sources: Vec<DefId> = facts
             .iter()
             .flat_map(|(key, _)| match key {
                 FactKey::EqualLengths { left, right } => vec![*left, *right],
+                FactKey::LengthAtLeast { source, floor } => vec![*source, *floor],
                 FactKey::MinLength { source, .. } => vec![*source],
                 // Length sources exist only for live-length facts: binding
                 // and field facts have no live-length identity, and count
@@ -1431,6 +1443,7 @@ impl TypeChecker<'_> {
             {
                 facts.retain(|(key, _)| match key {
                     FactKey::EqualLengths { left, right } => *left != source && *right != source,
+                    FactKey::LengthAtLeast { source: s, floor } => *s != source && *floor != source,
                     FactKey::MinLength { source: s, .. } => *s != source,
                     _ => true,
                 });
@@ -1491,6 +1504,7 @@ impl TypeChecker<'_> {
                     }
                 }
                 FactKey::EqualLengths { .. }
+                | FactKey::LengthAtLeast { .. }
                 | FactKey::MinLength { .. }
                 | FactKey::EqualCounts { .. } => {}
             }
@@ -1499,6 +1513,7 @@ impl TypeChecker<'_> {
             matches!(
                 key,
                 FactKey::EqualLengths { .. }
+                    | FactKey::LengthAtLeast { .. }
                     | FactKey::MinLength { .. }
                     | FactKey::EqualCounts { .. }
             ) || value.ty.is_some()
@@ -1618,7 +1633,8 @@ impl TypeChecker<'_> {
             Some(marker) => self.types.access_marker(marker, refined_payload),
             None => refined_payload,
         };
-        let key = if path.is_empty() {
+        let is_bare_path = path.is_empty();
+        let key = if is_bare_path {
             FactKey::Binding(base)
         } else {
             FactKey::Field { base, path }
@@ -1632,10 +1648,36 @@ impl TypeChecker<'_> {
         } else {
             None
         };
-        if positive {
-            (absent, Some((key, FactValue::ty(refined))))
+        let find_range = if is_bare_path
+            && let Some(origin) = self.flow.range_flow.find_origin(base)
+            && let Some(neg_min) = origin.needle_min_len.checked_neg()
+        {
+            Some(IntRange {
+                lo: Some(Endpoint::new(
+                    super::flow_range::BoundKey::Const(origin.min_offset.max(0)),
+                    false,
+                )),
+                hi: Some(Endpoint::new(
+                    super::flow_range::BoundKey::LiveLength {
+                        source: origin.haystack,
+                        version: origin.haystack_version,
+                        offset: neg_min,
+                    },
+                    false,
+                )),
+                extra_hi: Vec::new(),
+            })
         } else {
-            (Some((key, FactValue::ty(refined))), absent)
+            None
+        };
+        let refined_fact = FactValue {
+            ty: Some(refined),
+            range: find_range,
+        };
+        if positive {
+            (absent, Some((key, refined_fact)))
+        } else {
+            (Some((key, refined_fact)), absent)
         }
     }
 
@@ -2075,6 +2117,7 @@ impl TypeChecker<'_> {
                     self.flow.field_facts.insert((base, path), ty);
                 }
                 FactKey::EqualLengths { .. }
+                | FactKey::LengthAtLeast { .. }
                 | FactKey::MinLength { .. }
                 | FactKey::EqualCounts { .. } => {}
             }
@@ -2205,6 +2248,7 @@ impl TypeChecker<'_> {
                             tc.flow.field_facts.insert((base, path), ty);
                         }
                         FactKey::EqualLengths { .. }
+                        | FactKey::LengthAtLeast { .. }
                         | FactKey::MinLength { .. }
                         | FactKey::EqualCounts { .. } => {}
                     }
@@ -2224,6 +2268,7 @@ impl TypeChecker<'_> {
                             tc.flow.field_facts.insert((base, path), ty);
                         }
                         FactKey::EqualLengths { .. }
+                        | FactKey::LengthAtLeast { .. }
                         | FactKey::MinLength { .. }
                         | FactKey::EqualCounts { .. } => {}
                     }
@@ -2493,6 +2538,7 @@ impl TypeChecker<'_> {
         let mut field_saved: Vec<(DefId, Vec<Symbol>, Option<TypeId>, TypeId)> = Vec::new();
         let mut range_undo = Vec::new();
         let mut equal_length_undo = Vec::new();
+        let mut length_at_least_undo = Vec::new();
         let mut equal_counts_undo = Vec::new();
         let mut min_length_undo = Vec::new();
         for (key, value) in facts {
@@ -2500,6 +2546,11 @@ impl TypeChecker<'_> {
                 FactKey::EqualLengths { left, right } => {
                     if let Some(pair) = self.flow.range_flow.assume_equal_length(left, right) {
                         equal_length_undo.push(pair);
+                    }
+                }
+                FactKey::LengthAtLeast { source, floor } => {
+                    if let Some(pair) = self.flow.range_flow.assume_length_at_least(source, floor) {
+                        length_at_least_undo.push(pair);
                     }
                 }
                 FactKey::MinLength { source, min_len } => {
@@ -2553,6 +2604,9 @@ impl TypeChecker<'_> {
         for pair in equal_length_undo.into_iter().rev() {
             self.flow.range_flow.retract_equal_length(pair);
         }
+        for pair in length_at_least_undo.into_iter().rev() {
+            self.flow.range_flow.retract_length_at_least(pair);
+        }
         for pair in equal_counts_undo.into_iter().rev() {
             self.flow.range_flow.retract_equal_counts(&pair);
         }
@@ -2591,6 +2645,9 @@ impl TypeChecker<'_> {
         self.flow
             .assert_stack
             .retain_equal_lengths(|pair| pair.0.0 != def_id && pair.1.0 != def_id);
+        self.flow
+            .assert_stack
+            .retain_length_at_least(|pair| pair.0.0 != def_id && pair.1.0 != def_id);
         self.flow
             .assert_stack
             .retain_min_lengths(|undo| undo.source() != def_id);
@@ -2696,9 +2753,11 @@ impl TypeChecker<'_> {
         let shadow = self.scopes.shadow();
         let size_params = self.fn_scope.size_params.defs();
         let resolver = &self.resolver;
+        let const_texts = &self.const_values.const_text_lengths;
         self.flow.range_flow.kill_mutable_sources(
             |def_id| {
                 !size_params.contains(&def_id)
+                    && !const_texts.contains_key(&def_id)
                     && !resolver
                         .get_symbol(def_id)
                         .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam)
@@ -2715,6 +2774,9 @@ impl TypeChecker<'_> {
     /// because its contents are not changed in place. Resolution and access
     /// marker peeling happen before the text-family predicate.
     fn is_list_source(&self, def_id: DefId) -> bool {
+        if self.const_values.const_text_lengths.contains_key(&def_id) {
+            return false;
+        }
         let Some(binding) = self.lookup_binding(def_id) else {
             return true;
         };
@@ -2779,6 +2841,10 @@ impl TypeChecker<'_> {
     ) -> Option<(DefId, super::flow_range::RangeUndo)> {
         if let FactKey::EqualLengths { left, right } = key {
             self.flow.range_flow.assume_equal_length(*left, *right);
+            return None;
+        }
+        if let FactKey::LengthAtLeast { source, floor } = key {
+            self.flow.range_flow.assume_length_at_least(*source, *floor);
             return None;
         }
         if let FactKey::MinLength { source, min_len } = key {
@@ -2853,6 +2919,9 @@ impl TypeChecker<'_> {
             for pair in frame.equal_lengths.into_iter().rev() {
                 self.flow.range_flow.retract_equal_length(pair);
             }
+            for pair in frame.length_at_least.into_iter().rev() {
+                self.flow.range_flow.retract_length_at_least(pair);
+            }
             for undo in frame.min_lengths.into_iter().rev() {
                 self.flow.range_flow.retract_min_length(undo);
             }
@@ -2921,6 +2990,12 @@ impl TypeChecker<'_> {
                 FactKey::EqualLengths { left, right } => {
                     if let Some(pair) = self.flow.range_flow.assume_equal_length(*left, *right) {
                         self.flow.assert_stack.record_equal_length_undo(pair);
+                    }
+                }
+                FactKey::LengthAtLeast { source, floor } => {
+                    if let Some(pair) = self.flow.range_flow.assume_length_at_least(*source, *floor)
+                    {
+                        self.flow.assert_stack.record_length_at_least_undo(pair);
                     }
                 }
                 FactKey::MinLength { source, min_len } => {
@@ -3009,6 +3084,11 @@ fn assignment_targets_in_expr(expr: &HirExpression) -> AssignmentTargetCollector
     let mut collector = AssignmentTargetCollector::default();
     collector.visit_expr(expr);
     collector
+}
+
+/// Whether `expr` contains a syntactic assignment to bare binding `target`.
+pub(super) fn expr_assigns_binding(expr: &HirExpression, target: DefId) -> bool {
+    assignment_targets_in_expr(expr).targets.contains(&target)
 }
 
 /// A caller-supplied read-only exemption for a direct or indirect call's callee
