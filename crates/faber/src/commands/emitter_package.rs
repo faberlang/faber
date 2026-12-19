@@ -47,7 +47,7 @@
 use super::emitter_plugin::{self, Failure, Tier};
 use super::phase_counts;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn relative_package_source(root: &Path, path: &Path) -> Result<String, Failure> {
     let path = path
@@ -673,11 +673,237 @@ pub(super) fn prepare_with_carriage(
     )
 }
 
+/// Provenance of [`radix::module::Config::locale_pack_loader`] for preflight reuse checks.
+///
+/// Only the embedded product loader produced by `faber_cli::package::product_locale_base`
+/// is eligible for reuse because opaque closures cannot be compared for behavioral equality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LocaleLoaderKind {
+    EmbeddedProduct,
+    #[cfg_attr(not(test), allow(dead_code))]
+    Other,
+}
+
+/// Exact effective configuration key proving an [`AnalyzedPreflightPackage`] matches
+/// a subsequent package-preparation request.
+///
+/// `allow_entryless` is intentionally excluded because it is enforced on `package.entry`
+/// after package analysis completes rather than changing analysis output.
+#[allow(clippy::struct_excessive_bools)] // WHY: mirrors every independent policy field on `radix::module::Config`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PreflightPackageConfigKey {
+    input: PathBuf,
+    forced_source: bool,
+    locale_loader: LocaleLoaderKind,
+    has_locale_pack: bool,
+    target: radix::module::codegen::Target,
+    target_explicit: bool,
+    edition: radix::module::Edition,
+    edition_explicit: bool,
+    faber_version: Option<radix::module::driver::FaberVersion>,
+    emit_comments: bool,
+    locale_root: Option<PathBuf>,
+    library_home: Option<PathBuf>,
+    library_home_managed: bool,
+    norma_fallback_home: Option<PathBuf>,
+    diagnostic_policy: radix::module::driver::DiagnosticPolicy,
+    locale_pack_explicit: bool,
+    identity_library_member_surfaces: bool,
+    allow_bodyless_functions: bool,
+    output_mode: radix::module::codegen::OutputMode,
+    module_name: Option<String>,
+    no_fuse: bool,
+    kernel_lowering: radix::module::driver::KernelLowering,
+    device_mode: radix::module::driver::DeviceMode,
+    import_path_templates: Option<BTreeMap<String, String>>,
+    complexity_budget: Option<u32>,
+    kernel_complexity_budget: Option<u32>,
+    header_comment_budget: Option<u32>,
+    deny_kernel_tiers: bool,
+    deterministic_kernels: bool,
+    providers_none: bool,
+    stream_chunk_bytes: Option<std::num::NonZeroU64>,
+    normalize: BTreeSet<radix::module::diagnostics::MigrationId>,
+    format_style: radix_codegen_shared::FormatStyle,
+    format_width: Option<usize>,
+    keep_authored_constants: bool,
+    preserve_imported_param_access_markers: bool,
+    defer_imported_praefixum: bool,
+    cross_module_numeric_specialize: radix::module::driver::CrossModuleNumericSpecializePolicy,
+    target_bindings: radix::module::driver::TargetBindings,
+    target_bindings_explicit: bool,
+    lint_annotation_bindings: BTreeMap<String, BTreeSet<String>>,
+    host_worker_count: Option<radix::module::codegen::HostWorkerCount>,
+    host_environment: radix::module::codegen::HostEnvironment,
+    import_base_override: Option<(PathBuf, PathBuf)>,
+    source_overlay: BTreeMap<PathBuf, String>,
+    route_aliases: BTreeMap<String, String>,
+    #[cfg(feature = "mir-clif")]
+    clif_engine_is_object: bool,
+}
+
+impl PreflightPackageConfigKey {
+    pub(super) fn from_config(
+        input: &Path,
+        config: &radix::module::Config,
+        locale_loader: LocaleLoaderKind,
+        forced_source: bool,
+    ) -> Self {
+        Self {
+            input: input.to_path_buf(),
+            forced_source,
+            locale_loader,
+            has_locale_pack: config.locale_pack.is_some(),
+            target: config.target,
+            target_explicit: config.target_explicit,
+            edition: config.edition,
+            edition_explicit: config.edition_explicit,
+            faber_version: config.faber_version,
+            emit_comments: config.emit_comments,
+            locale_root: config.locale_root.clone(),
+            library_home: config.library_home.clone(),
+            library_home_managed: config.library_home_managed,
+            norma_fallback_home: config.norma_fallback_home.clone(),
+            diagnostic_policy: config.diagnostic_policy.clone(),
+            locale_pack_explicit: config.locale_pack_explicit,
+            identity_library_member_surfaces: config.identity_library_member_surfaces,
+            allow_bodyless_functions: config.allow_bodyless_functions,
+            output_mode: config.output_mode,
+            module_name: config.module_name.clone(),
+            no_fuse: config.no_fuse,
+            kernel_lowering: config.kernel_lowering,
+            device_mode: config.device_mode,
+            import_path_templates: config.import_path_templates.clone(),
+            complexity_budget: config.complexity_budget,
+            kernel_complexity_budget: config.kernel_complexity_budget,
+            header_comment_budget: config.header_comment_budget,
+            deny_kernel_tiers: config.deny_kernel_tiers,
+            deterministic_kernels: config.deterministic_kernels,
+            providers_none: config.providers_none,
+            stream_chunk_bytes: config.stream_chunk_bytes,
+            normalize: config.normalize.clone(),
+            format_style: config.format_style,
+            format_width: config.format_width,
+            keep_authored_constants: config.keep_authored_constants,
+            preserve_imported_param_access_markers: config.preserve_imported_param_access_markers,
+            defer_imported_praefixum: config.defer_imported_praefixum,
+            cross_module_numeric_specialize: config.cross_module_numeric_specialize,
+            target_bindings: config.target_bindings.clone(),
+            target_bindings_explicit: config.target_bindings_explicit,
+            lint_annotation_bindings: config.lint_annotation_bindings.clone(),
+            host_worker_count: config.host_worker_count,
+            host_environment: config.host_environment,
+            import_base_override: config.import_base_override.clone(),
+            source_overlay: config.source_overlay.clone(),
+            route_aliases: config.route_aliases.clone(),
+            #[cfg(feature = "mir-clif")]
+            clif_engine_is_object: matches!(config.clif_engine, radix::module::ClifEngine::Object),
+        }
+    }
+
+    #[cfg_attr(
+        not(any(test, feature = "hir-fhir", feature = "run")),
+        allow(dead_code)
+    )]
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        if self.forced_source || other.forced_source {
+            return false;
+        }
+        if self.locale_loader != LocaleLoaderKind::EmbeddedProduct
+            || other.locale_loader != LocaleLoaderKind::EmbeddedProduct
+        {
+            return false;
+        }
+        if self.has_locale_pack || other.has_locale_pack {
+            return false;
+        }
+        #[cfg(feature = "mir-clif")]
+        if !self.clif_engine_is_object || !other.clif_engine_is_object {
+            return false;
+        }
+        self == other
+    }
+}
+
+/// Analyzed package graph and retained library cache carried forward from external
+/// preflight so package preparation can skip a second full package analysis when
+/// effective configurations match.
+pub(super) struct AnalyzedPreflightPackage {
+    #[cfg_attr(
+        not(any(test, feature = "hir-fhir", feature = "run")),
+        allow(dead_code)
+    )]
+    config_key: PreflightPackageConfigKey,
+    #[cfg_attr(
+        not(any(test, feature = "hir-fhir", feature = "run")),
+        allow(dead_code)
+    )]
+    package: radix::program::analyze::AnalyzedProgram,
+    #[cfg_attr(
+        not(any(test, feature = "hir-fhir", feature = "run")),
+        allow(dead_code)
+    )]
+    library_cache: radix::program::library::LibraryInterfaceCache,
+}
+
+impl AnalyzedPreflightPackage {
+    pub(super) fn new(
+        config_key: PreflightPackageConfigKey,
+        package: radix::program::analyze::AnalyzedProgram,
+        library_cache: radix::program::library::LibraryInterfaceCache,
+    ) -> Self {
+        Self {
+            config_key,
+            package,
+            library_cache,
+        }
+    }
+
+    #[cfg_attr(
+        not(any(test, feature = "hir-fhir", feature = "run")),
+        allow(dead_code)
+    )]
+    pub(super) fn matches_key(&self, expected: &PreflightPackageConfigKey) -> bool {
+        self.config_key.matches(expected)
+    }
+
+    #[cfg_attr(
+        not(any(test, feature = "hir-fhir", feature = "run")),
+        allow(dead_code)
+    )]
+    pub(super) fn into_parts(
+        self,
+    ) -> (
+        radix::program::analyze::AnalyzedProgram,
+        radix::program::library::LibraryInterfaceCache,
+    ) {
+        (self.package, self.library_cache)
+    }
+}
+
+/// Build the portable, target-neutral package analysis config shared by external
+/// preflight and package preparation. `input` must already be absolutized.
+pub(super) fn package_analysis_config(
+    input: &Path,
+    library_home: Option<&Path>,
+) -> radix::module::Config {
+    // Analyze in the portable, target-neutral posture; backend qualification can
+    // otherwise specialize or prune the HIR before it reaches the plugin.
+    let mut config = faber_cli::package::apply_manifest_check_budgets(
+        faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir),
+        input,
+        None,
+        None,
+    );
+    if let Some(home) = library_home {
+        config = config.with_library_home(faber_cli::package::absolutize_path(home));
+    }
+    config
+}
+
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(
-    not(any(test, feature = "hir-fhir", feature = "run")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prepare_with_options(
     input: &str,
     library_home: Option<&Path>,
@@ -692,6 +918,45 @@ pub(super) fn prepare_with_options(
     supports_rational: bool,
     carriage: PackageProviderCarriage,
     hir_layout: PackageHirLayout,
+) -> Result<tempfile::TempDir, Failure> {
+    prepare_with_options_and_preflight(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    not(any(test, feature = "hir-fhir", feature = "run")),
+    allow(dead_code)
+)]
+pub(super) fn prepare_with_options_and_preflight(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    preflight_package: Option<AnalyzedPreflightPackage>,
 ) -> Result<tempfile::TempDir, Failure> {
     let stream_hir_only =
         cfg!(feature = "hir-fhir") && hir && mir_omit_edge_guard.is_none() && kir.is_none();
@@ -710,6 +975,7 @@ pub(super) fn prepare_with_options(
         carriage,
         hir_layout,
         stream_hir_only,
+        preflight_package,
         &mut write_document,
     )
 }
@@ -748,6 +1014,7 @@ pub(super) fn prepare_with_strategy_and_writer(
         carriage,
         hir_layout,
         stream_hir_only,
+        None,
         write_doc,
     )
 }
@@ -769,21 +1036,17 @@ fn prepare_with_options_inner(
     carriage: PackageProviderCarriage,
     hir_layout: PackageHirLayout,
     stream_hir_only: bool,
+    preflight_package: Option<AnalyzedPreflightPackage>,
     write_doc: &mut dyn FnMut(&Path, &str, &[(Tier, String)]) -> Result<(), Failure>,
 ) -> Result<tempfile::TempDir, Failure> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
-    // Analyze in the portable, target-neutral posture; backend qualification can
-    // otherwise specialize or prune the HIR before it reaches the plugin.
-    let mut config = faber_cli::package::apply_manifest_check_budgets(
-        faber_cli::package::product_locale_base()
-            .with_target(radix::module::codegen::Target::HirFhir),
+    let config = package_analysis_config(&input, library_home);
+    let prepare_key = PreflightPackageConfigKey::from_config(
         &input,
-        None,
-        None,
+        &config,
+        LocaleLoaderKind::EmbeddedProduct,
+        false,
     );
-    if let Some(home) = library_home {
-        config = config.with_library_home(faber_cli::package::absolutize_path(home));
-    }
     faber_cli::package::discover_package(&input).map_err(|diagnostic| {
         let status = if diagnostic.issue() == Some("package_path_missing") {
             faber_cli::exit_status::NO_INPUT
@@ -795,14 +1058,17 @@ fn prepare_with_options_inner(
             radix::module::diagnostics::render_plain(&diagnostic),
         )
     })?;
-    let (mut package, library_cache) = phase_counts::measure_prepare(|| {
-        radix::program::analyze::analyze_package_retaining_library_cache(
-            &config,
-            &input,
-            &faber_cli::package::faber_analysis_seams(),
-        )
-    })
-    .map_err(diagnostics)?;
+    let (mut package, library_cache) = match preflight_package {
+        Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
+        Some(_) | None => phase_counts::measure_prepare(|| {
+            radix::program::analyze::analyze_package_retaining_library_cache(
+                &config,
+                &input,
+                &faber_cli::package::faber_analysis_seams(),
+            )
+        })
+        .map_err(diagnostics)?,
+    };
     #[cfg(feature = "mir-clif")]
     if target == "rust" {
         radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)

@@ -139,6 +139,8 @@ fn diamond_package_phase_counts_twice_and_parity() {
     assert_eq!(run1["exit_status"], 0);
 
     // 4-module diamond: shared, left, right, main.
+    // B4 reuses the preflight analysis and retained library cache when configs match,
+    // eliminating the redundant second package analysis in prepare.
     assert_eq!(run1["preflight"]["analyses"], 1);
     assert_eq!(run1["preflight"]["modules_analyzed"], 4);
     assert_eq!(run1["preflight"]["modules_reused_portable"], 0);
@@ -146,10 +148,10 @@ fn diamond_package_phase_counts_twice_and_parity() {
     assert_eq!(run1["preflight"]["library_interfaces_analyzed"], 0);
     assert_eq!(run1["preflight"]["library_interfaces_reused_portable"], 0);
 
-    assert_eq!(run1["prepare"]["analyses"], 1);
-    assert_eq!(run1["prepare"]["modules_analyzed"], 4);
+    assert_eq!(run1["prepare"]["analyses"], 0);
+    assert_eq!(run1["prepare"]["modules_analyzed"], 0);
     assert_eq!(run1["prepare"]["modules_reused_portable"], 0);
-    assert_eq!(run1["prepare"]["provider_units_minted"], 3);
+    assert_eq!(run1["prepare"]["provider_units_minted"], 0);
     assert_eq!(run1["prepare"]["library_interfaces_analyzed"], 0);
     assert_eq!(run1["prepare"]["library_interfaces_reused_portable"], 0);
     assert_eq!(run1["prepare"]["hir_snapshots_encoded"], 4);
@@ -385,5 +387,179 @@ fn root_module_with_rational_is_rejected_before_plugin_launch() {
     let counts: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&counts_path).unwrap()).unwrap();
     assert_eq!(counts["decodes"]["hir_document_decodes"], 0);
+    assert_eq!(counts["plugin"]["launches"], 0);
+}
+
+#[test]
+fn diamond_package_build_reuses_preflight_analysis_and_keeps_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let out_baseline = dir.path().join("out-baseline");
+    let out_measured = dir.path().join("out-measured");
+    std::fs::create_dir_all(&out_baseline).unwrap();
+    std::fs::create_dir_all(&out_measured).unwrap();
+    write_diamond_package(&pkg);
+    write_plugin(
+        dir.path(),
+        "diamondbuild",
+        r#","supports_build":true,"output_extension":"bin""#,
+        None,
+    );
+
+    let baseline = faber_cmd(dir.path())
+        .args(["build", "--target", "diamondbuild", "--out-dir"])
+        .arg(&out_baseline)
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        baseline.status.success(),
+        "baseline build failed: {}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+
+    let counts_path = dir.path().join("build.json");
+    let measured = faber_cmd(dir.path())
+        .env(PHASE_COUNTS_ENV, &counts_path)
+        .args(["build", "--target", "diamondbuild", "--out-dir"])
+        .arg(&out_measured)
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        measured.status.success(),
+        "measured build failed: {}",
+        String::from_utf8_lossy(&measured.stderr)
+    );
+    assert_eq!(measured.stderr, baseline.stderr, "stderr mismatch");
+    let baseline_bytes = std::fs::read(out_baseline.join("pkg.bin")).unwrap();
+    let measured_bytes = std::fs::read(out_measured.join("pkg.bin")).unwrap();
+    assert_eq!(measured_bytes, baseline_bytes, "artifact byte mismatch");
+
+    let counts: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&counts_path).unwrap()).unwrap();
+    assert_eq!(counts["command"], "build");
+    assert_eq!(counts["target"], "diamondbuild");
+    assert_eq!(counts["package_mode"], true);
+    assert_eq!(counts["preflight"]["analyses"], 1);
+    assert_eq!(counts["preflight"]["modules_analyzed"], 4);
+    assert_eq!(counts["prepare"]["analyses"], 0);
+    assert_eq!(counts["prepare"]["modules_analyzed"], 0);
+    assert_eq!(counts["prepare"]["hir_snapshots_encoded"], 4);
+    assert_eq!(counts["transport"]["persisted_writes"], 1);
+    assert_eq!(counts["plugin"]["launches"], 1);
+}
+
+#[test]
+fn manifest_budget_warning_is_emitted_once_when_reusing_preflight() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"warnpkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nfn first_branchy(int x) → int {\n  if x ≻ 0 {\n    return 1\n  }\n  return 0\n}\nfn second_branchy(int x) → int {\n  if x ≺ 0 {\n    return -1\n  }\n  return 1\n}\nmain { let int y ← first_branchy(1) + second_branchy(-1) }\n",
+    )
+    .unwrap();
+    write_plugin(dir.path(), "warnpkg", "", None);
+
+    let counts_path = dir.path().join("warn.json");
+    let output = faber_cmd(dir.path())
+        .env(PHASE_COUNTS_ENV, &counts_path)
+        .args(["emit", "--target", "warnpkg", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "emit failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr.matches("warning[W0046]").count(),
+        2,
+        "expected exactly two complexity warnings (one per function), got stderr:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("fn first_branchy").count(),
+        1,
+        "expected exactly one warning for `fn first_branchy`, got stderr:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("fn second_branchy").count(),
+        1,
+        "expected exactly one warning for `fn second_branchy`, got stderr:\n{stderr}"
+    );
+    let unused_pos = stderr.find("warning[W0010]").unwrap();
+    let first_pos = stderr.find("fn first_branchy").unwrap();
+    let second_pos = stderr.find("fn second_branchy").unwrap();
+    assert!(
+        unused_pos < first_pos && first_pos < second_pos,
+        "expected W0010, then `first_branchy`, then `second_branchy`, got stderr:\n{stderr}"
+    );
+    let counts: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&counts_path).unwrap()).unwrap();
+    assert_eq!(counts["preflight"]["analyses"], 1);
+    assert_eq!(counts["preflight"]["modules_analyzed"], 1);
+    assert_eq!(counts["prepare"]["analyses"], 0);
+    assert_eq!(counts["prepare"]["modules_analyzed"], 0);
+}
+
+#[test]
+fn package_build_collision_with_non_entry_module_refuses_before_plugin_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"collidepkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("pkg.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → int { return 7 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./pkg\" p\nmain { let int x ← p.value() }\n",
+    )
+    .unwrap();
+    let sentinel = dir.path().join("plugin-ran");
+    write_plugin(
+        dir.path(),
+        "collidepkg",
+        r#","supports_build":true,"output_extension":"fab""#,
+        Some(&sentinel),
+    );
+
+    let counts_path = dir.path().join("collide.json");
+    let output = faber_cmd(dir.path())
+        .env(PHASE_COUNTS_ENV, &counts_path)
+        .args(["build", "--target", "collidepkg", "--out-dir"])
+        .arg(&src)
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "collision must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("would overwrite") || stderr.contains("overwrite"),
+        "unexpected collision stderr:\n{stderr}"
+    );
+    assert!(!sentinel.exists(), "plugin must not run on collision");
+    let counts: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&counts_path).unwrap()).unwrap();
+    assert_eq!(counts["preflight"]["analyses"], 1);
+    assert_eq!(counts["preflight"]["modules_analyzed"], 2);
+    assert_eq!(counts["prepare"]["analyses"], 0);
+    assert_eq!(counts["prepare"]["modules_analyzed"], 0);
     assert_eq!(counts["plugin"]["launches"], 0);
 }

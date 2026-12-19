@@ -375,7 +375,15 @@ pub(crate) fn emit(
 ) -> Result<(), Failure> {
     let canonical = canonical_external_target(target);
     let air_library = emit_library && canonical == "stablehlo" && !package;
-    let rational = preflight_external_input(canonical, input, stdin, library_home, air_library)?;
+    let retain_package = package || (canonical == "sexp" && input != "-");
+    let preflight = preflight_external_input(
+        canonical,
+        input,
+        stdin,
+        library_home,
+        air_library,
+        retain_package,
+    )?;
     emit_with_options(
         EmitRequest {
             target,
@@ -387,7 +395,8 @@ pub(crate) fn emit(
             package,
             emit_library,
             library_home,
-            rational,
+            rational: preflight.rational,
+            preflight_package: preflight.package,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -424,11 +433,12 @@ pub(crate) fn emit_cache(
     input: &str,
     library_home: Option<&Path>,
 ) -> Result<(), Failure> {
-    let rational = preflight_external_input(
+    let preflight = preflight_external_input(
         canonical_external_target(target),
         input,
         None,
         library_home,
+        false,
         false,
     )?;
     emit_with_options(
@@ -442,7 +452,8 @@ pub(crate) fn emit_cache(
             package: false,
             emit_library: false,
             library_home,
-            rational,
+            rational: preflight.rational,
+            preflight_package: None,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -468,6 +479,7 @@ pub(crate) fn emit_cache_with(
             emit_library: false,
             library_home: None,
             rational: None,
+            preflight_package: None,
         },
         |_| true,
         prepare,
@@ -485,6 +497,7 @@ struct EmitRequest<'a> {
     emit_library: bool,
     library_home: Option<&'a Path>,
     rational: Option<radix_codegen_shared::CodegenError>,
+    preflight_package: Option<super::emitter_package::AnalyzedPreflightPackage>,
 }
 
 struct PreparedCacheTarget {
@@ -718,10 +731,16 @@ fn emit_with_mode_checked(
             emit_library: false,
             library_home,
             rational,
+            preflight_package: None,
         },
         tier_available,
         prepare,
     )
+}
+
+struct PreflightResult {
+    rational: Option<radix_codegen_shared::CodegenError>,
+    package: Option<super::emitter_package::AnalyzedPreflightPackage>,
 }
 
 fn preflight_external_input(
@@ -730,12 +749,8 @@ fn preflight_external_input(
     stdin: Option<&[u8]>,
     library_home: Option<&Path>,
     air_library: bool,
-) -> Result<Option<radix_codegen_shared::CodegenError>, Failure> {
-    let mut config = faber_cli::package::product_locale_base()
-        .with_target(radix::module::codegen::Target::HirFhir);
-    if let Some(home) = library_home {
-        config = config.with_library_home(faber_cli::package::absolutize_path(home));
-    }
+    retain_package: bool,
+) -> Result<PreflightResult, Failure> {
     let staged = if let Some(bytes) = stdin {
         use std::io::Write as _;
         let mut file = tempfile::Builder::new()
@@ -744,9 +759,6 @@ fn preflight_external_input(
             .map_err(|e| Failure::new(faber_cli::exit_status::DATA_ERROR, e.to_string()))?;
         file.write_all(bytes)
             .map_err(|e| Failure::new(faber_cli::exit_status::DATA_ERROR, e.to_string()))?;
-        let cwd = std::env::current_dir()
-            .map_err(|e| Failure::new(faber_cli::exit_status::DATA_ERROR, e.to_string()))?;
-        config.import_base_override = Some((file.path().to_path_buf(), cwd));
         Some(file)
     } else {
         None
@@ -755,9 +767,33 @@ fn preflight_external_input(
         || faber_cli::package::absolutize_path(Path::new(input)),
         |file| file.path().to_path_buf(),
     );
+    let reuse_eligible = retain_package && staged.is_none() && !air_library;
+    let config = if reuse_eligible {
+        super::emitter_package::package_analysis_config(&path, library_home)
+    } else {
+        let mut config = faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir);
+        if let Some(home) = library_home {
+            config = config.with_library_home(faber_cli::package::absolutize_path(home));
+        }
+        if staged.is_some() {
+            let cwd = std::env::current_dir()
+                .map_err(|e| Failure::new(faber_cli::exit_status::DATA_ERROR, e.to_string()))?;
+            config.import_base_override = Some((path.clone(), cwd));
+        }
+        config
+    };
+    let config_key = reuse_eligible.then(|| {
+        super::emitter_package::PreflightPackageConfigKey::from_config(
+            &path,
+            &config,
+            super::emitter_package::LocaleLoaderKind::EmbeddedProduct,
+            false,
+        )
+    });
     // Without a typed arena admission cannot be established; never invoke a plugin.
-    let package = phase_counts::measure_preflight(|| {
-        radix::program::analyze::analyze_package(
+    let (package, library_cache) = phase_counts::measure_preflight(|| {
+        radix::program::analyze::analyze_package_retaining_library_cache(
             &config,
             &path,
             &faber_cli::package::faber_analysis_seams(),
@@ -776,7 +812,10 @@ fn preflight_external_input(
     // The standalone AIR library projection checks its dense exported type table.
     // Whole-package arena gates would also reject types used only by omitted host code.
     if air_library {
-        return Ok(None);
+        return Ok(PreflightResult {
+            rational: None,
+            package: None,
+        });
     }
     let plugin = format!("faber-emit-{target}");
     let canonical = radix::module::codegen::Target::ALL
@@ -792,10 +831,17 @@ fn preflight_external_input(
         },
     )?;
     use radix::module::codegen::input::CodegenAnalysis;
-    Ok(package
+    let rational = package
         .nodes
         .values()
-        .find_map(|node| node.analysis.reject_rational_route(target, false).err()))
+        .find_map(|node| node.analysis.reject_rational_route(target, false).err());
+    let reusable = config_key.map(|key| {
+        super::emitter_package::AnalyzedPreflightPackage::new(key, package, library_cache)
+    });
+    Ok(PreflightResult {
+        rational,
+        package: reusable,
+    })
 }
 
 fn emit_with_options(
@@ -832,6 +878,7 @@ fn emit_with_artifact(
         emit_library,
         library_home,
         rational,
+        preflight_package,
     } = request;
     let target = canonical_external_target(target);
     let path = discover(target)
@@ -1002,7 +1049,7 @@ fn emit_with_artifact(
         } else {
             super::emitter_package::PackageHirLayout::Pretty
         };
-        Some(super::emitter_package::prepare_with_options(
+        Some(super::emitter_package::prepare_with_options_and_preflight(
             input,
             library_home,
             requests(Tier::Hir),
@@ -1016,6 +1063,7 @@ fn emit_with_artifact(
             caps.supports_rational,
             carriage,
             hir_layout,
+            preflight_package,
         )?)
     } else {
         None
@@ -1558,13 +1606,10 @@ fn external_build(
     library_home: Option<&Path>,
     runnable: bool,
 ) -> Result<PathBuf, Failure> {
-    let rational = preflight_external_input(
-        canonical_external_target(target),
-        input,
-        None,
-        library_home,
-        false,
-    )?;
+    let canonical = canonical_external_target(target);
+    let retain_package = package || (canonical == "sexp" && input != "-");
+    let preflight =
+        preflight_external_input(canonical, input, None, library_home, false, retain_package)?;
     let mut browser_source = None;
     let browser = if package && canonical_external_target(target) == "wasm" {
         let spec = faber_cli::package::discover_package(Path::new(input))
@@ -1599,7 +1644,8 @@ fn external_build(
             package,
             emit_library: false,
             library_home,
-            rational,
+            rational: preflight.rational,
+            preflight_package: preflight.package,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),

@@ -1592,6 +1592,7 @@ fn lean_plugin_requesting_hir_and_air_caches_lean_model() {
                 emit_library: false,
                 library_home: None,
                 rational: None,
+                preflight_package: None,
             },
             Tier::preparation_available,
             &canned_prepare,

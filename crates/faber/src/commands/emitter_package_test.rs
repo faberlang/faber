@@ -2589,3 +2589,6 @@ mod compact_tests;
 
 #[path = "emitter_package_streaming_test.rs"]
 mod streaming_tests;
+
+#[path = "emitter_package_preflight_reuse_test.rs"]
+mod preflight_reuse_tests;
