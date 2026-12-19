@@ -74,6 +74,10 @@ pub struct FaberCodegen<'a> {
     /// Output surface style policy (`Preserve`, `Canonical`, `Compact`, or `Common`).
     /// Retained across [`Self::generate`] calls.
     pub(crate) format_style: FormatStyle,
+    /// Optional wrap width in display columns, matching `--width` / `[format] width`.
+    /// `None` leaves emission width-unlimited. Used by `Common` to brace inline
+    /// `if … then` lines that would not fit this existing wrap width.
+    pub(crate) format_width: Option<usize>,
     /// Per-call presentation witnesses and trivia; replaced wholesale on installation.
     pub(crate) presentation: PresentationIndex,
     /// Per-call module definition roles (self, static fields, local/imported variants).
@@ -95,6 +99,7 @@ impl std::fmt::Debug for FaberCodegen<'_> {
             .field("imported", &self.imported)
             .field("normalizers", &self.normalizers)
             .field("format_style", &self.format_style)
+            .field("format_width", &self.format_width)
             .field("render_state", &self.render_state)
             .finish_non_exhaustive()
     }
@@ -115,6 +120,7 @@ impl<'a> FaberCodegen<'a> {
             imported_library: radix_semantic::scope::ImportedLibraryMembers::default(),
             normalizers: NormalizerSet::default(),
             format_style: FormatStyle::Preserve,
+            format_width: None,
             presentation: PresentationIndex::default(),
             module_defs: ModuleDefIndex::default(),
             runtime_value_names: FxHashMap::default(),
@@ -187,6 +193,14 @@ impl<'a> FaberCodegen<'a> {
     #[must_use]
     pub fn with_format_style(mut self, style: FormatStyle) -> Self {
         self.format_style = style;
+        self
+    }
+
+    /// Select the optional wrap width used when deciding whether a `Common`
+    /// inline `if … then` line fits. `None` keeps emission width-unlimited.
+    #[must_use]
+    pub fn with_format_width(mut self, width: Option<usize>) -> Self {
+        self.format_width = width.filter(|width| *width > 0);
         self
     }
 }

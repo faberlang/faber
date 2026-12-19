@@ -453,10 +453,12 @@ exclusive and override `[format] style` in `faber.toml`, which accepts
   `b8`, `d64`), bare valueless marker annotations (`@ public`, `@ shared`) with
   braced key-value annotations when carrying values (`@ faber deprecated { since = "1.0", note = "msg" }`),
   empty and `pass`-only blocks collapsed to same-line `{}`, inline comments kept
-  inline, keyword `then <stmt>` (la `ergo <stmt>`) on standalone `if` guards and
-  `switch`/`match`/`guard` arms (no `∴`), braced functions/methods and
-  multi-branch `if`/`elif`/`else` chains, `∴ expr` on expression closures and
-  single-return reductions, integer `↑`/`↓` updates,
+  inline, `"…"(x)` template sugar for eligible string-concat chains, keyword
+  `then <stmt>` (la `ergo <stmt>`) on standalone `if` guards and `guard` clauses
+  only when the statement is a simple-condition `return`/`throw`/`break`/`continue`
+  that fits the wrap width, `then <stmt>` on `switch`/`match` arms (no `∴`),
+  braced functions/methods and multi-branch `if`/`elif`/`else` chains, `∴ expr`
+  on expression closures and single-return reductions, integer `↑`/`↓` updates,
   shared non-preserve glyphs (`√`, `⌊⌋`, `⊔`/`⊓`, `⊺`, `⊂`/`⊏`, `∑`/`∏`, `↤`,
   `«…»`, `kernel` heads, `"…"(x)` template sugar), and author-preserved await
   (`← await`/`↢`) and math-prefix (`sin x`/`x.sin()`) spellings.

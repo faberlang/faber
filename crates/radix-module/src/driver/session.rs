@@ -714,6 +714,13 @@ pub struct Config {
     /// and `faber convert` retain authored syntax choices.
     pub format_style: radix_codegen_shared::FormatStyle,
 
+    /// Optional wrap width in display columns for Faber re-emission.
+    ///
+    /// Matches `--width` / `[format] width`. `None` leaves emission width-unlimited.
+    /// `Common` uses this existing wrap width to brace inline `if … then` lines that
+    /// would not fit; it does not invent a separate column limit.
+    pub format_width: Option<usize>,
+
     /// Skip literal-only float folding during target qualification.
     /// The Faber re-emitter requests this to retain authored expressions. Defaults to `false`;
     /// this does not undo prior folds, disable other constant folding, or independently disable
@@ -848,6 +855,7 @@ impl Default for Config {
             stream_chunk_bytes: None,
             normalize: BTreeSet::new(),
             format_style: radix_codegen_shared::FormatStyle::Preserve,
+            format_width: None,
             keep_authored_constants: false,
             preserve_imported_param_access_markers: true,
             defer_imported_praefixum: false,
@@ -988,6 +996,13 @@ impl Config {
     #[must_use]
     pub fn with_format_style(mut self, style: radix_codegen_shared::FormatStyle) -> Self {
         self.format_style = style;
+        self
+    }
+
+    /// Select the optional wrap width used by Faber re-emission.
+    #[must_use]
+    pub fn with_format_width(mut self, width: Option<usize>) -> Self {
+        self.format_width = width.filter(|width| *width > 0);
         self
     }
 
