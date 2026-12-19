@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn put_score(mut map<string, int> scores, string name, int value) → void {
+    scores[name] ← value
+}
+
+fn read_score(mut map<string, int> scores, string name) → int {
+    scores["touch"] ← 0
+    scores.delete("touch")
+    return scores[name]
+}
+
+fn put_label(mut map<string, string> labels, string key, string value) → void {
+    labels[key] ← value
+}
+
+fn read_label(mut map<string, string> labels, string key) → string {
+    labels["touch"] ← "x"
+    labels.delete("touch")
+    return labels[key]
+}
+
+fn add_name(mut set<string> names, string name) → void {
+    names.add(name)
+}
+
+main {
+    mut map<string, int> scores ← empty
+    put_score(mut scores, "alice", 10)
+    put_score(mut scores, "bob", 20)
+    console.write_line("map_len=§"(scores.length()))
+    console.write_line("alice=§"(read_score(mut scores, "alice")))
+    console.write_line("bob=§"(read_score(mut scores, "bob")))
+
+    mut map<string, string> labels ← empty
+    put_label(mut labels, "lang", "faber")
+    console.write_line("label=§"(read_label(mut labels, "lang")))
+
+    mut set<string> names ← empty
+    add_name(mut names, "ada")
+    add_name(mut names, "grace")
+    console.write_line("set_len=§"(names.length()))
+    console.write_line("set_empty=§"(names.is_empty()))
+}
