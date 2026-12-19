@@ -610,11 +610,47 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_set_contains(h, val) {
       return handles.get(h).items.has(val) ? 1 : 0;
     },
+    __faber_rt_v1_set_delete(h, val) {
+      return handles.get(h).items.delete(val) ? 1 : 0;
+    },
     __faber_rt_v1_set_length(h) {
       return BigInt(handles.get(h).items.size);
     },
     __faber_rt_v1_set_is_empty(h) {
       return handles.get(h).items.size === 0 ? 1 : 0;
+    },
+    __faber_rt_v1_array_from_set(h) {
+      const s = handles.get(h);
+      return handles.alloc({ kind: "array", elemKind: s.elemKind, items: Array.from(s.items) });
+    },
+    __faber_rt_v1_set_union(aH, bH) {
+      const a = handles.get(aH);
+      const b = handles.get(bH);
+      const items = new Set(a.items);
+      for (const x of b.items) items.add(x);
+      return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
+    },
+    __faber_rt_v1_set_intersection(aH, bH) {
+      const a = handles.get(aH);
+      const b = handles.get(bH);
+      const items = new Set();
+      for (const x of a.items) if (b.items.has(x)) items.add(x);
+      return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
+    },
+    __faber_rt_v1_set_difference(aH, bH) {
+      const a = handles.get(aH);
+      const b = handles.get(bH);
+      const items = new Set();
+      for (const x of a.items) if (!b.items.has(x)) items.add(x);
+      return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
+    },
+    __faber_rt_v1_set_symmetric_difference(aH, bH) {
+      const a = handles.get(aH);
+      const b = handles.get(bH);
+      const items = new Set();
+      for (const x of a.items) if (!b.items.has(x)) items.add(x);
+      for (const x of b.items) if (!a.items.has(x)) items.add(x);
+      return handles.alloc({ kind: "set", elemKind: a.elemKind, items });
     },
     __faber_rt_v1_set_is_subset(aH, bH) {
       const a = handles.get(aH).items;

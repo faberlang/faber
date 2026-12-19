@@ -2480,8 +2480,8 @@ class WasmEmitter {
             return
         }
 
-        if ikind ≢ "array" {
-            self.set_err("wasm_unsupported_for_not_yet", "for-from", "for-from iteration is currently supported on lists and maps only")
+        if ikind ≢ "array" and ikind ≢ "set" {
+            self.set_err("wasm_unsupported_for_not_yet", "for-from", "for-from iteration is currently supported on lists, maps, and sets only")
             return
         }
 
@@ -2501,6 +2501,11 @@ class WasmEmitter {
         st.set_local_ty_id(var_def, elem_ty)
 
         self.emit_expr(mut st, iter_expr)
+
+        if ikind ≡ "set" {
+            st.call(self.mod.imp_array_from_set)
+        }
+
         st.local_set(arr_loc)
         st.local_get(arr_loc)
         st.call(self.mod.imp_array_length)
@@ -4769,6 +4774,11 @@ class WasmEmitter {
             return
         }
 
+        if sk ≡ "set" and tk ≡ "array" {
+            st.call(self.mod.imp_array_from_set)
+            return
+        }
+
         if sk ≡ "int" and tk ≡ "inf" {
             st.call(self.mod.imp_inf_int)
             return
@@ -5879,6 +5889,7 @@ class WasmEmitter {
 
     fn emit_set_method(mut FnState st, int recv, int recv_ty, string mname, list<int> aks) → void {
         let string ekind ← self.set_elem_kind(recv_ty)
+        let bool set_arg ← is_set_binary_method(mname)
         self.emit_expr(mut st, recv)
 
         for range 1 ‥ aks.length() let i {
@@ -5887,22 +5898,57 @@ class WasmEmitter {
             if arg.length() ≽ 5 {
                 self.emit_expr(mut st, arg[4])
 
-                if is_i32_handle_kind(ekind) and mname ≢ "is_subset" and mname ≢ "is_superset" and mname ≢ "subset" and mname ≢ "superset" {
+                if is_i32_handle_kind(ekind) and ¬set_arg {
                     st.op(binary.OP_I64_EXTEND_I32_S)
                 }
             }
         }
 
         switch mname {
-            case "appende", "append", "adde", "add", "push" {
+            case "appende", "append", "adde", "add", "push", "immerge", "sink" {
                 st.call(self.mod.imp_set_add)
                 st.op(binary.OP_DROP)
             }
+            case "dele", "delete", "remove" { st.call(self.mod.imp_set_delete) }
             case "longitudo", "length" { st.call(self.mod.imp_set_length) }
             case "inanis", "vacua", "is_empty" { st.call(self.mod.imp_set_is_empty) }
-            case "continet", "contains" { st.call(self.mod.imp_set_contains) }
-            case "is_subset", "subset" { st.call(self.mod.imp_set_is_subset) }
-            case "is_superset", "superset" { st.call(self.mod.imp_set_is_superset) }
+            case "continet", "contains", "habet", "has" { st.call(self.mod.imp_set_contains) }
+            case "unio", "union" { st.call(self.mod.imp_set_union) }
+            case "intersectio", "intersection" { st.call(self.mod.imp_set_intersection) }
+            case "differentia", "difference" { st.call(self.mod.imp_set_difference) }
+            case "symmetrica", "difference_symmetric" { st.call(self.mod.imp_set_symmetric_difference) }
+            case "is_subset", "subseteq" { st.call(self.mod.imp_set_is_subset) }
+            case "is_superset", "supseteq" { st.call(self.mod.imp_set_is_superset) }
+            case "subset" {
+                let int b_loc ← st.alloc_local(-1, binary.VAL_I32)
+                let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+                st.local_set(b_loc)
+                st.local_set(a_loc)
+                st.local_get(a_loc)
+                st.local_get(b_loc)
+                st.call(self.mod.imp_set_is_subset)
+                st.local_get(a_loc)
+                st.call(self.mod.imp_set_length)
+                st.local_get(b_loc)
+                st.call(self.mod.imp_set_length)
+                st.op(binary.OP_I64_LT_S)
+                st.op(binary.OP_I32_AND)
+            }
+            case "supset" {
+                let int b_loc ← st.alloc_local(-1, binary.VAL_I32)
+                let int a_loc ← st.alloc_local(-1, binary.VAL_I32)
+                st.local_set(b_loc)
+                st.local_set(a_loc)
+                st.local_get(a_loc)
+                st.local_get(b_loc)
+                st.call(self.mod.imp_set_is_superset)
+                st.local_get(a_loc)
+                st.call(self.mod.imp_set_length)
+                st.local_get(b_loc)
+                st.call(self.mod.imp_set_length)
+                st.op(binary.OP_I64_GT_S)
+                st.op(binary.OP_I32_AND)
+            }
             default { self.set_err("wasm_unsupported_set_method_not_yet", mname, «unsupported set method: §»(mname)) }
         }
     }
@@ -6084,6 +6130,15 @@ fn is_comparison_op(string op) → bool {
 
 fn is_i32_handle_kind(string k) → bool {
     return k ≡ "string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "option" or k ≡ "inf"
+}
+
+fn is_set_binary_method(string mname) → bool {
+    switch mname {
+        case "is_subset", "subset", "subseteq", "is_superset", "superset", "supseteq", "unio", "union", "intersectio", "intersection", "differentia", "difference", "symmetrica", "difference_symmetric" {
+            return true
+        }
+        default { return false }
+    }
 }
 
 fn float_unary_hw_opcode(string name) → int {
