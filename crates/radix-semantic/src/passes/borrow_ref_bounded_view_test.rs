@@ -67,7 +67,7 @@ const KINDS: [Kind; 7] = [
     Kind {
         label: "bounded string",
         ty: "string<size 8>",
-        init: "\"abc\" ↦ string<size 8>",
+        init: "\"abcdefgh\" ↦ string<size 8>",
         read_b: "print b.length()",
         write_a: "a[0] ← 'x'",
         write_b: "b[0] ← 'x'",
@@ -76,7 +76,7 @@ const KINDS: [Kind; 7] = [
     Kind {
         label: "bounded ascii",
         ty: "ascii<size 8>",
-        init: "'abc'",
+        init: "'abcdefgh'",
         read_b: "print b.length()",
         write_a: "a[0] ← 'x'",
         write_b: "b[0] ← 'x'",
@@ -1838,11 +1838,11 @@ fn mixed_bounded_conditional_freezes_text_and_queue_sources() {
     for (ty, init, alternative, write) in [
         (
             "string<size 8>",
-            "\"abc\" ↦ string<size 8>",
-            "\"def\" ↦ string<size 8>",
+            "\"abcdefgh\" ↦ string<size 8>",
+            "\"ijklmnop\" ↦ string<size 8>",
             "a[0] ← 'x'",
         ),
-        ("ascii<size 8>", "'abc'", "'def'", "a[0] ← 'x'"),
+        ("ascii<size 8>", "'abcdefgh'", "'ijklmnop'", "a[0] ← 'x'"),
         ("queue<int, size 2>", "empty", "empty", "a.append(1)"),
     ] {
         let prefix = format!(
@@ -2784,7 +2784,7 @@ fn bounded_view_cannot_outlive_a_match_binding() {
 
 #[test]
 fn bounded_view_cannot_outlive_a_caught_value() {
-    let prefix = "fn fail() → void ⇥ string[4] { throw \"err\" ↦ string[4] }\nmain {\n let string[4] initial ← \"init\"\n ref string[4] view ← initial\n do { fail() } catch caught {\n";
+    let prefix = "fn fail() → void ⇥ string[4] { throw \"errs\" ↦ string[4] }\nmain {\n let string[4] initial ← \"init\"\n ref string[4] view ← initial\n do { fail() } catch caught {\n";
     let suffix = " }\n print view.length()\n}";
     let found = error_diagnostics(&format!("{prefix}  view ← caught\n{suffix}"));
     assert_eq!(found, [("SEM054", Some(DiagnosticId::RefViewEscapeStore))]);

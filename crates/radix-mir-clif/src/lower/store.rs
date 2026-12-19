@@ -571,7 +571,9 @@ impl FunctionLower<'_, '_> {
             self.state.input.types,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
-        ) {
+        ) && (!matches!(plan, super::convert::Seq::Pack { .. })
+            || self.has_radix_hint(&conversion.params))
+        {
             let (mut value, rep) = self.scalar_wide(argument)?;
             if matches!(plan, super::convert::Seq::WriteScalar { .. })
                 && rep == Rep::Int
@@ -1068,7 +1070,9 @@ impl FunctionLower<'_, '_> {
             self.state.input.types,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
-        ) {
+        ) && (!matches!(plan, super::convert::Seq::Pack { .. })
+            || self.has_radix_hint(&conversion.params))
+        {
             return self.sequence_convert(plan, conversion, value, variable, rep);
         }
         if let Some(plan) = numeric_conversion(

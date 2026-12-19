@@ -151,7 +151,7 @@ fn symbol_text(string name) → string {
     mut list<string> pieces ← []
 
     for from name let ch {
-        if ch ≽ ' ' and ch ≼ '~' and ch ≢ '"' and ch ≢ '\\' {
+        if ch ≽ " " and ch ≼ "~" and ch ≢ «"» and ch ≢ "\\" {
             pieces.append(ch ↦ string)
         }
         else {
@@ -492,8 +492,10 @@ class Writer {
 
             let u64 pattern
 
+            let string hex ← raw[3 ‥ 19]
+
             do {
-                pattern ↤ raw[3 ‥ 19] via hex
+                pattern ↤ hex via hex
             }
             catch err {
                 let _ ? ← err

@@ -8,18 +8,18 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let char arabic ← "٣" ↦ char ⊥ '?'
-    let char fullwidth ← "５" ↦ char ⊥ '?'
-    let char superscript ← "²" ↦ char ⊥ '?'
-    let char roman ← "Ⅻ" ↦ char ⊥ '?'
-    let char greek ← "Ω" ↦ char ⊥ '?'
-    let char nbsp ← "\u{00a0}" ↦ char ⊥ '?'
-    let char emspace ← "\u{2003}" ↦ char ⊥ '?'
-    let char upper ← "A" ↦ char ⊥ '?'
-    let char lower ← "é" ↦ char ⊥ '?'
-    let char control ← "\u{007f}" ↦ char ⊥ '?'
-    let char nonascii ← "é" ↦ char ⊥ '?'
-    let char seven ← '7'
+    let string[1] arabic ← "٣" ↦ string[1] ⊥ "?"
+    let string[1] fullwidth ← "５" ↦ string[1] ⊥ "?"
+    let string[1] superscript ← "²" ↦ string[1] ⊥ "?"
+    let string[1] roman ← "Ⅻ" ↦ string[1] ⊥ "?"
+    let string[1] greek ← "Ω" ↦ string[1] ⊥ "?"
+    let string[1] nbsp ← "\u{00a0}" ↦ string[1] ⊥ "?"
+    let string[1] emspace ← "\u{2003}" ↦ string[1] ⊥ "?"
+    let string[1] upper ← "A" ↦ string[1] ⊥ "?"
+    let string[1] lower ← "é" ↦ string[1] ⊥ "?"
+    let string[1] control ← "\u{007f}" ↦ string[1] ⊥ "?"
+    let string[1] nonascii ← "é" ↦ string[1] ⊥ "?"
+    let ascii[1] seven ← '7'
     console.out ⇇ "§\n"(arabic.digit())
     console.out ⇇ "§\n"(fullwidth.digit())
     console.out ⇇ "§\n"(superscript.digit())

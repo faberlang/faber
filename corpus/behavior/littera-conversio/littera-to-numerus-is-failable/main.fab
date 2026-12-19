@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1956"]
 
 +++ faber
-functio f(littera c) → numerus ⇥ numerus { redde c ↦ numerus }
+functio f(ascii[1] c) → numerus ⇥ numerus { redde c ↦ numerus }

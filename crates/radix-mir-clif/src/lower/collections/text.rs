@@ -25,6 +25,53 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, (length, Rep::Int))
     }
 
+    /// Byte length in O(1) for statically-known ASCII receivers.
+    pub(super) fn collection_byte_len_text(
+        &mut self,
+        destination: Option<&MirPlace>,
+        handle: Value,
+    ) -> Lowered<()> {
+        let length = self.call_runtime(&abi::TEXT_BYTE_LEN, &[handle])?;
+        self.finish_collection(destination, (length, Rep::Int))
+    }
+
+    /// Suffix slice `start..len` of a text/ASCII receiver.
+    pub(super) fn collection_slice_from_text(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, start] = args else {
+            return Err(Decline::new("slice_from arity"));
+        };
+        let (start, start_rep) = self.scalar(start)?;
+        if start_rep != Rep::Int {
+            return Err(Decline::new("slice_from bound representation"));
+        }
+        let sliced = self.call_runtime(&abi::TEXT_SLICE_FROM, &[handle, start])?;
+        self.finish_collection(destination, (sliced, Rep::Text))
+    }
+
+    /// Byte-offset slice `start..end` for statically-known ASCII receivers.
+    pub(super) fn collection_slice_bytes_text(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, start, end] = args else {
+            return Err(Decline::new("text_slice_bytes arity"));
+        };
+        let (start, start_rep) = self.scalar(start)?;
+        let (end, end_rep) = self.scalar(end)?;
+        if start_rep != Rep::Int || end_rep != Rep::Int {
+            return Err(Decline::new("text_slice_bytes bound representation"));
+        }
+        let sliced = self.call_runtime(&abi::TEXT_SLICE_BYTES, &[handle, start, end])?;
+        self.finish_collection(destination, (sliced, Rep::Text))
+    }
+
     /// Delegate escaping to the text runtime.
     pub(super) fn collection_escape_text(
         &mut self,
@@ -66,7 +113,7 @@ impl FunctionLower<'_, '_> {
             let character = self
                 .call_runtime(&abi::TEXT_INDEX, &[handle, index])?
                 .ok_or_else(|| Decline::new("text index result"))?;
-            (Some(character), Rep::Char)
+            (Some(character), Rep::Text)
         };
         self.finish_collection(destination, result)
     }
@@ -206,7 +253,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("regex operation arity"));
         };
         let (text, text_rep) = self.scalar(text)?;
-        if !matches!(text_rep, Rep::Text | Rep::Char) {
+        if text_rep != Rep::Text {
             return Err(Decline::new("regex operation on a non-text"));
         }
         let (symbol, result) = match op {
@@ -237,9 +284,7 @@ impl FunctionLower<'_, '_> {
         } else {
             Rep::List
         };
-        if !matches!(text_rep, Rep::Text | Rep::Char)
-            || (replacement_rep != wanted && !(wanted == Rep::Text && replacement_rep == Rep::Char))
-        {
+        if text_rep != Rep::Text || replacement_rep != wanted {
             return Err(Decline::new("regex replace operands"));
         }
         let symbol = if op == MirCollectionOp::RegexReplace {
@@ -281,7 +326,7 @@ impl FunctionLower<'_, '_> {
         let (selector, selector_rep) = self.scalar(selector)?;
         let symbol = match (op, selector_rep) {
             (MirCollectionOp::MatchGroup, Rep::Int) => &abi::MATCH_GROUP,
-            (MirCollectionOp::MatchNamed, Rep::Text | Rep::Char) => &abi::MATCH_NAMED,
+            (MirCollectionOp::MatchNamed, Rep::Text) => &abi::MATCH_NAMED,
             _ => {
                 return Err(crate::lower::decline_not_yet!(
                     "match_group_selector",

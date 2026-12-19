@@ -265,7 +265,6 @@ intervallum = "intervalo"
 involuta = "envoltório"
 json = "json"
 lista = "lista"
-littera = "caractere"
 matrix = "matriz"
 meus = "envio"
 modulus = "modular"
@@ -505,7 +504,6 @@ subtrahe = "subtraia"
 summa = "soma"
 supset = "supset"
 supseteq = "supseteq"
-swizzle = "swizzle"
 symmetrica = "simétrica"
 tan = "tan"
 tanh = "tanh"
@@ -2071,7 +2069,7 @@ help = "escreva a dica como uma cláusula via após o alvo: `{lista}<b8, {magnit
 
 [diagnostics.E0390]
 message = "uma dica de conversão não é um argumento de tipo"
-help = "escreva a dica como uma cláusula via após o alvo: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "escreva a dica como uma cláusula via após o alvo: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "use ⊥ para um padrão de conversão"
@@ -5867,8 +5865,8 @@ message = "uma conversão para {bivalens} não pode falhar, portanto não aceita
 help = "remova o ramo de recuperação; use o resultado lógico diretamente"
 
 [diagnostics.E1351]
-message = "a dica {code} converte apenas `{littera} ↦ u32 {via} {code}` (ler um ponto de código) e `{numerus} ↦ {littera} {via} {code}` (construir um)"
-help = "use `{littera} ↦ u32 {via} {code}` ou `{numerus} ↦ {littera} {via} {code}`; sem {code}, um número é convertido em seus dígitos"
+message = "a dica {code} converte apenas `textus[1] ↦ u32 {via} {code}` (ler um ponto de código) e `{numerus} ↦ textus[1] {via} {code}` (construir um)"
+help = "use `textus[1] ↦ u32 {via} {code}` ou `{numerus} ↦ textus[1] {via} {code}`; sem {code}, um número é convertido em seus dígitos"
 
 [diagnostics.E1352]
 message = "a conversão entre valores complexos e `{lista}<b8>` requer uma ordem de bytes explícita"
@@ -8015,7 +8013,7 @@ message = "o método `{method}` não é comum em `{union}`: as assinaturas const
 help = "alinhe as assinaturas constituintes ou renomeie um método para mantê-lo comum"
 
 [diagnostics.W0046]
-complexity_labels = ["ramos/guardas", "laços/varreduras", "lógica/coalescência", "alternativas de conversão", "tratadores", "nenhuma"]
+complexity_labels = ["ramos/guardas", "aninhamento", "laços/varreduras", "lógica", "tratadores", "clausuras", "nenhuma"]
 message = "a função `{function}` excede o orçamento de complexidade (pontuação {score} > orçamento {budget}; principais causas: {top})"
 help = "divida a função ou aumente o orçamento com `[check] complexity-budget` em `faber.toml` ou `--complexity-budget` no `faber check`; uma função `{nucleum}` usa `[check] kernel-complexity-budget` ou `--kernel-complexity-budget`"
 

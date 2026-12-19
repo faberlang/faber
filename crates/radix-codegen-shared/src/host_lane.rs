@@ -225,7 +225,7 @@ pub fn host_lane_copy_candidate(
     if *element != *binding_ty
         || !matches!(
             resolved_type(types, *element),
-            Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool | Primitive::Char)
+            Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
         )
     {
         return None;
@@ -617,8 +617,7 @@ fn is_scalar(ty: Option<TypeId>, types: &TypeTable) -> bool {
                     | Primitive::Float
                     | Primitive::Bool
                     | Primitive::None
-                    | Primitive::Instant
-                    | Primitive::Char,
+                    | Primitive::Instant,
             )
         )
     })

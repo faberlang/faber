@@ -248,7 +248,7 @@ impl FunctionLower<'_, '_> {
                 current = self
                     .call_runtime(&abi::TEXT_INDEX, &[current, index])?
                     .ok_or_else(|| Decline::new("text index result"))?;
-                current_rep = Rep::Char;
+                current_rep = Rep::Text;
                 continue;
             }
             if let (MirProjection::ComplexPart(part), Rep::Complex) = (projection, current_rep) {

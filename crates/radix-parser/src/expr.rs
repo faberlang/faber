@@ -2574,7 +2574,7 @@ impl Parser {
     /// A conversion hint belongs in a `via` clause, not a type argument. Two
     /// retired spellings get a specific diagnostic pointing at the
     /// clause: the hint as a further type argument of the scalar head
-    /// (`ascii<N, hex>`, `littera<code>`) and the hint as a bracketed tail
+    /// (`ascii<N, hex>`) and the hint as a bracketed tail
     /// after the target (`list<b8, magnitudo 16><le>`). The wrapped numeric spelling
     /// (`int<u32, Bits>`) is rejected earlier, in type position, as a whole.
     ///
@@ -2615,21 +2615,18 @@ impl Parser {
     /// Find the first retired hint argument of a supported scalar target head.
     ///
     /// `None` means no recognized hint at the checked slots, including a target
-    /// other than a named `ascii` or `littera`. This is not general type validation.
+    /// other than a named `ascii`. This is not general type validation.
     fn retired_type_argument_hint(&self, ty: &TypeExpr) -> Option<Span> {
         let TypeExprKind::Named(head, args) = &ty.kind else {
             return None;
         };
-        // Slot 1 of `ascii` is the capacity; `littera` has no other argument,
-        // so its slot 0 is the hint. The numeric heads never carry arguments
+        // Slot 1 of `ascii` is the capacity. The numeric heads never carry arguments
         // here: the wrapped numeric spelling is rejected in type position.
         let first_hint_slot = match ty.builtin_head {
             Some(radix_syntax::SyntaxBuiltinTypeHead::Ascii) => 1,
-            Some(radix_syntax::SyntaxBuiltinTypeHead::Char) => 0,
             Some(_) => return None,
             None => match radix_types::Primitive::from_name(self.interner.resolve(head.name))? {
                 radix_types::Primitive::Ascii => 1,
-                radix_types::Primitive::Char => 0,
                 _ => return None,
             },
         };

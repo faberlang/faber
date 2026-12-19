@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 main {
-    let list<char> letters ← ['a']
-    let char first ← copy letters[0]
+    let list<int> nums ← [1]
+    let int first ← copy nums[0]
 }

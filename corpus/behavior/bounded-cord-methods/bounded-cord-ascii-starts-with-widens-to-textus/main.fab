@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit ascii[8] a ← 'abc'
+    sit ascii[8] a ← 'ab234567'
     console.out ⇇ "§\n"(a.initium("ab"))
 }
 

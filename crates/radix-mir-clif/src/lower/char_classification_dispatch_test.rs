@@ -100,8 +100,10 @@ fn char_classification_dispatches_and_executes_unicode_cases() {
         (C::Ascii, "A", 'A', true),
         (C::Ascii, "é", 'é', false),
     ];
-    let types = TypeTable::new();
-    let character = MirType::semantic(types.primitive(Primitive::Char));
+    let mut types = TypeTable::new();
+    let one = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let character =
+        MirType::semantic(types.intern(radix_types::Type::BoundedString { capacity: one }));
     let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();

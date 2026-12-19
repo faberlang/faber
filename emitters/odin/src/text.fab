@@ -52,16 +52,16 @@ fn format_unicode_escape(int cp) → string {
 # Odin string literals need escaped quotes, slashes, and common controls. Other
 # ASCII controls use byte escapes; printable non-ASCII characters become Unicode
 # escapes after UTF-8 scalar decoding. `«…»` quotes literal text.
-fn format_odin_char(char ch) → string {
-    if ch ≡ '"' then return «\"»
+fn format_odin_char(string[1] ch) → string {
+    if ch ≡ «"» then return «\"»
 
-    if ch ≡ '\\' then return "\\\\"
+    if ch ≡ "\\" then return "\\\\"
 
-    if ch ≡ '\n' then return "\\n"
+    if ch ≡ "\n" then return "\\n"
 
-    if ch ≡ '\r' then return "\\r"
+    if ch ≡ "\r" then return "\\r"
 
-    if ch ≡ '\t' then return "\\t"
+    if ch ≡ "\t" then return "\\t"
 
     let string s ← ch ↦ string
 
@@ -118,22 +118,22 @@ fn decode_hex_codepoint(string raw_hex) → int {
 # and a Unicode scalar. A malformed escape reports failure to the caller, which
 # preserves the backslash-u text rather than consuming it as a valid escape.
 # `for ∞ while` repeats until its condition fails.
-fn parse_unicode_brace(list<char> chars, int start) → list<int> {
+fn parse_unicode_brace(list<string[1]> chars, int start) → list<int> {
     let int n ← chars.length()
 
-    if start ≽ n or chars[start] ≢ '{' then return [-1, 0]
+    if start ≽ n or chars[start] ≢ "{" then return [-1, 0]
 
     mut list<string> digits ← []
     mut int j ← start + 1
 
     for ∞ while j ≺ n and digits.length() ≼ 6 {
-        if chars[j] ≡ '}' then break
+        if chars[j] ≡ "}" then break
 
         digits.append(chars[j] ↦ string)
         j ← j + 1
     }
 
-    if j ≽ n or chars[j] ≢ '}' or digits.length() ≡ 0 or digits.length() ≻ 6 {
+    if j ≽ n or chars[j] ≢ "}" or digits.length() ≡ 0 or digits.length() ≻ 6 {
         return [-1, 0]
     }
 
@@ -146,7 +146,7 @@ fn parse_unicode_brace(list<char> chars, int start) → list<int> {
 
 # Recognize standard escapes and Unicode braces; unknown escapes retain their
 # slash and format the following character normally.
-fn decode_escape(list<char> chars, int i, mut list<string> parts) → int {
+fn decode_escape(list<string[1]> chars, int i, mut list<string> parts) → int {
     let int n ← chars.length()
 
     if i + 1 ≽ n {
@@ -154,34 +154,34 @@ fn decode_escape(list<char> chars, int i, mut list<string> parts) → int {
         return i + 1
     }
 
-    let char next ← chars[i + 1]
+    let string[1] next ← chars[i + 1]
 
-    if next ≡ '\\' {
+    if next ≡ "\\" {
         parts.append("\\\\")
         return i + 2
     }
 
-    if next ≡ '"' {
+    if next ≡ «"» {
         parts.append(«\"»)
         return i + 2
     }
 
-    if next ≡ '\'' or next ≡ '`' {
+    if next ≡ "'" or next ≡ "`" {
         parts.append(next ↦ string)
         return i + 2
     }
 
-    if next ≡ 'n' {
+    if next ≡ "n" {
         parts.append("\\n")
         return i + 2
     }
 
-    if next ≡ 't' {
+    if next ≡ "t" {
         parts.append("\\t")
         return i + 2
     }
 
-    if next ≡ 'r' {
+    if next ≡ "r" {
         parts.append("\\r")
         return i + 2
     }
@@ -193,7 +193,7 @@ fn decode_escape(list<char> chars, int i, mut list<string> parts) → int {
         return i + 2
     }
 
-    if next ≡ 'u' {
+    if next ≡ "u" {
         let list<int> parsed ← parse_unicode_brace(chars, i + 2)
 
         if parsed[0] ≽ 0 {
@@ -214,7 +214,7 @@ fn decode_escape(list<char> chars, int i, mut list<string> parts) → int {
 # escaping ordinary characters before surrounding the joined pieces with quotes.
 @ public
 fn odin_string(string raw) → string {
-    mut list<char> chars ← []
+    mut list<string[1]> chars ← []
 
     for from raw let ch {
         chars.append(ch)
@@ -225,7 +225,7 @@ fn odin_string(string raw) → string {
     let int n ← chars.length()
 
     for ∞ while i ≺ n {
-        if chars[i] ≡ '\\' {
+        if chars[i] ≡ "\\" {
             i ← decode_escape(chars, i, mut parts)
         }
         else {
@@ -255,7 +255,7 @@ fn sanitize_ident(string raw, string fallback) → string {
 
         first ← false
 
-        if ch.ascii() and (ch.letter() or ch.digit() or ch ≡ '_') {
+        if ch.ascii() and (ch.letter() or ch.digit() or ch ≡ "_") {
             parts.append(ch ↦ string)
         }
         else {

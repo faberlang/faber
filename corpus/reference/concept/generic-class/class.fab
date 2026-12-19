@@ -94,7 +94,7 @@ main {
     console.out ⇇ "§\n"(n.v.v)
     let Box<int> m ← mk(4)
     console.out ⇇ "§\n"(m.v)
-    let Box<string> u ← mk("q")
+    let Box<string> u ← mk<string>("q")
     console.out ⇇ "§\n"(u.v)
     let Box<int> c ← Box { v = 6 }
     console.out ⇇ "§\n"(c.v)

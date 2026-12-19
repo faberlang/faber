@@ -296,7 +296,6 @@ ignotum = "unknown"
 clampa = "clamp"
 reflexa = "reflect"
 involuta = "wrap"
-littera = "char"
 regex = "regex"
 json = "json"
 valor = "value"
@@ -388,7 +387,7 @@ exchange = "exchange"
 load = "load"
 store = "store"
 
-# littera scalar classifications — zero-argument bool predicates; canonical English identities.
+# scalar text classifications — zero-argument bool predicates; canonical English identities.
 digit = "digit"
 letter = "letter"
 space = "space"
@@ -2207,7 +2206,7 @@ help = "write the hint as a via clause after the target: `{lista}<b8, {magnitudo
 
 [diagnostics.E0390]
 message = "a convert hint is not a type argument"
-help = "write the hint as a via clause after the target: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `{littera} via code`"
+help = "write the hint as a via clause after the target: `u32 via le`, `ascii<{magnitudo} 8> via hex`"
 
 [diagnostics.E0391]
 message = "use ⊥ for a conversion default"
@@ -6027,8 +6026,8 @@ message = "a conversion to {bivalens} cannot fail, so it takes no `⊥` default"
 help = "remove the recovery arm; use the truthiness result directly"
 
 [diagnostics.E1351]
-message = "the code hint converts only char ↦ u32 via code (read a code point) and int ↦ char via code (build one)"
-help = "use char ↦ u32 via code or int ↦ char via code; without code a number converts to its digits"
+message = "the code hint converts only string[1] or ascii[1] ↦ u32 via code (read a code point) and int ↦ string[1] or ascii[1] via code (build one)"
+help = "use string[1] ↦ u32 via code, ascii[1] ↦ u32 via code, or int ↦ string[1] via code; without code a number converts to its digits"
 
 [diagnostics.E1352]
 message = "converting between complex values and `list<b8>` requires an explicit byte order"
@@ -8108,7 +8107,7 @@ message = "method `{method}` is not common in `{union}`: constituent signatures 
 help = "align the constituent signatures or rename one method to keep it common"
 
 [diagnostics.W0046]
-complexity_labels = ["branches/guards", "loops/scans", "logical/coalesce", "conversion fallbacks", "handlers", "none"]
+complexity_labels = ["branches/guards", "nesting", "loops/scans", "logical", "handlers", "closures", "none"]
 message = "function `{function}` exceeds the complexity budget (score {score} > budget {budget}; top: {top})"
 help = "split the function, or raise the budget with `[check] complexity-budget` in `faber.toml` or `--complexity-budget` on `faber check`; a `{nucleum}` function uses `[check] kernel-complexity-budget` or `--kernel-complexity-budget`"
 

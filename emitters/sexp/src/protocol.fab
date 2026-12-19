@@ -9,7 +9,7 @@ import from "norma:console"
 
 @ public
 fn capabilities_json() → string {
-    return «{"protocol_version":1,"target":"sexp","description":"Racket validation emitter","output_extension":"rkt","supports_package":true,"supports_build":true,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":167,"mir":4}}»
+    return «{"protocol_version":1,"target":"sexp","description":"Racket validation emitter","output_extension":"rkt","supports_package":true,"supports_build":true,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":168,"mir":4}}»
 }
 
 @ public

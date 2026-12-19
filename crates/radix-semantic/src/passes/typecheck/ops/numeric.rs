@@ -989,6 +989,20 @@ impl TypeChecker<'_> {
         if let Some(joined) = self.common_type_assignable_fast_path(left, right) {
             return joined;
         }
+        // Distinct exact-length text/ASCII carriers join to their unbounded family
+        // carrier (or solve capacity inference holes via unify_join).
+        if matches!(
+            (self.types.get(left), self.types.get(right)),
+            (Type::BoundedString { .. }, Type::BoundedString { .. })
+                | (Type::BoundedAscii { .. }, Type::BoundedAscii { .. })
+        ) {
+            return self.unify_join(
+                a,
+                b,
+                span,
+                radix_diagnostics::DiagnosticId::CommonTypeMismatch,
+            );
+        }
         // Two tensors whose shapes are equal but interned apart (each branch
         // of `c ✓ a.transpose() ✗ a.transpose()` carries its own derived
         // shape index) are not assignable by id; they join by the same

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0872"]
 
 +++ faber
-functio f(littera c, textus t) → bivalens {
+functio f(textus[1] c, textus t) → bivalens {
     redde c ≡ t
 }

@@ -1090,14 +1090,15 @@ impl LocalePack {
                     predicate.value.clone_from(&binding.canonical);
                 }
                 if flat_code == radix_diagnostics::DiagnosticId::ComplexityBudgetExceeded.code()
-                    && template.complexity_labels.len() == 6
+                    && template.complexity_labels.len() == 7
                 {
                     let keys = [
                         "complexity_branches",
+                        "complexity_nesting",
                         "complexity_loops",
                         "complexity_logical",
-                        "complexity_conversions",
                         "complexity_handlers",
+                        "complexity_closures",
                     ];
                     let counts: Option<Vec<u32>> = keys
                         .iter()
@@ -1111,7 +1112,7 @@ impl LocalePack {
                             .collect();
                         ranked.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
                         let top = if ranked.is_empty() {
-                            template.complexity_labels[5].clone()
+                            template.complexity_labels[6].clone()
                         } else {
                             ranked
                                 .iter()
@@ -2156,7 +2157,7 @@ pub struct DiagnosticTemplate {
     /// Optional help template. `None` means no help for this row.
     /// `Some("")` renders an empty help string.
     pub help: Option<String>,
-    /// W0046 labels in order: branches, loops, logical, conversions, handlers, empty.
+    /// W0046 labels in order: branches, nesting, loops, logical, handlers, closures, empty.
     #[serde(default)]
     pub complexity_labels: Vec<String>,
 }

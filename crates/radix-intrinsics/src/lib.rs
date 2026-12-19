@@ -262,7 +262,6 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Heap { .. } => &[IntrinsicReceiver::Heap],
         Type::Map(_, _) => &[IntrinsicReceiver::Map],
         Type::Set(_) => &[IntrinsicReceiver::Set],
-        Type::Primitive(Primitive::Char) => &[IntrinsicReceiver::Char],
         Type::Primitive(Primitive::String) | Type::BoundedString { .. } => {
             &[IntrinsicReceiver::String]
         }
@@ -329,7 +328,29 @@ fn receiver_payload_id(mut type_id: TypeId, types: &TypeTable) -> TypeId {
 /// Panics through [`TypeTable::get`] if a traversed ID is out of range.
 #[must_use]
 pub fn receivers_for_type_id(type_id: TypeId, types: &TypeTable) -> &'static [IntrinsicReceiver] {
-    receivers_for_type(types.get(receiver_payload_id(type_id, types)))
+    match types.get(receiver_payload_id(type_id, types)) {
+        Type::BoundedString { capacity }
+            if matches!(
+                types.get_index(*capacity),
+                radix_types::IndexExpr::Literal(1)
+            ) =>
+        {
+            &[IntrinsicReceiver::ScalarText, IntrinsicReceiver::String]
+        }
+        Type::BoundedAscii { capacity }
+            if matches!(
+                types.get_index(*capacity),
+                radix_types::IndexExpr::Literal(1)
+            ) =>
+        {
+            &[
+                IntrinsicReceiver::ScalarText,
+                IntrinsicReceiver::Ascii,
+                IntrinsicReceiver::String,
+            ]
+        }
+        ty => receivers_for_type(ty),
+    }
 }
 
 /// Find a method recipe for a resolved, access-marker-free semantic receiver type.

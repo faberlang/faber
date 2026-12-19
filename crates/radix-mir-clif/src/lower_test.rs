@@ -1897,6 +1897,7 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
         1
     }
     unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {}
+    unsafe extern "C" fn trap_text(_: *const c_void, _: *const u8) {}
 
     ECHO_OPENED.store(false, Ordering::Relaxed);
     RECEIVE_CALLS.store(0, Ordering::Relaxed);
@@ -2057,6 +2058,7 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
         (crate::abi::RECORD_NEW.name, record_new as *const u8),
         (crate::abi::OPT_SOME.name, opt_some as *const u8),
         (crate::abi::TRAP.name, trap as *const u8),
+        (crate::abi::TRAP_TEXT.name, trap_text as *const u8),
     ];
     let jit = crate::lower::lower_program_jit(&input, &runtime).expect("echo cursor MIR lowers");
     // SAFETY: every runtime entry used here is a local stub with the declared ABI, and it only
@@ -6616,6 +6618,9 @@ fn packed_tensor_jit_passes_kind_and_cell_carriers_to_bridge() {
     unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {
         std::process::abort()
     }
+    unsafe extern "C" fn trap_text(_: *const c_void, _: *const u8) {
+        std::process::abort()
+    }
     unsafe extern "C" fn create(
         _: *const c_void,
         tag: i32,
@@ -6638,6 +6643,7 @@ fn packed_tensor_jit_passes_kind_and_cell_carriers_to_bridge() {
         (crate::abi::CALL_ENTER.name, boundary as *const u8),
         (crate::abi::CALL_LEAVE.name, boundary as *const u8),
         (crate::abi::TRAP.name, trap as *const u8),
+        (crate::abi::TRAP_TEXT.name, trap_text as *const u8),
         (
             crate::abi::device::FRAME_ENTER.name,
             frame_enter as *const u8,

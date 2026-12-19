@@ -341,7 +341,14 @@ impl TypeChecker<'_> {
                 );
             }
             if self.is_range_index(idx_ty) {
-                return self.types.primitive(Primitive::String);
+                return if matches!(
+                    resolved_kind,
+                    Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+                ) {
+                    self.types.primitive(Primitive::Ascii)
+                } else {
+                    self.types.primitive(Primitive::String)
+                };
             }
             if valid_index && matches!(&resolved_kind, Type::Primitive(Primitive::String)) {
                 // Potentially expensive unbounded scalar access is a warning,
@@ -352,9 +359,16 @@ impl TypeChecker<'_> {
                     index_span,
                 ));
             }
-            // Scalar indexing on text and ASCII uniformly yields one Unicode
-            // scalar (`char` / `littera`). This phase selects types, not runtime traps.
-            return self.text_element_type();
+            // Scalar indexing on text yields `string[1]` and on ASCII yields `ascii[1]`.
+            // This phase selects types, not runtime traps.
+            return if matches!(
+                resolved_kind,
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            ) {
+                self.ascii_one_type()
+            } else {
+                self.string_one_type()
+            };
         }
         // WHY: bytes[i] is one byte (`numerus<u8>`), O(1). bytes[lo‥hi] is a
         // half-open window that stays `octeti`. Do not reuse the text return
@@ -1469,9 +1483,27 @@ impl TypeChecker<'_> {
             }
             None => self.check_expr_allowing_direct_intervallum_step(index),
         };
-        let result = self
+        let mut result = self
             .check_leading_axis_window(payload, idx_ty)
             .unwrap_or_else(|| self.check_index_from_type(obj_ty, idx_ty, object.span, index.span));
+        if matches!(
+            self.types.get(payload),
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+        ) && let HirExpressionKind::Range {
+            start,
+            end,
+            step,
+            kind,
+            ..
+        } = &index.kind
+            && step
+                .as_deref()
+                .is_none_or(|s| super::integer_range::const_int_value(s) == Some(1))
+        {
+            result = self.text_range_result_type(payload, object, start, end, *kind);
+        }
         super::tensor_index::reject_static_bounded_index_oob(self, obj_ty, index);
         super::tensor_index::reject_tensor_leading_index_oob(self, obj_ty, index);
         super::tensor_index::warn_unproven_kernel_index(self, obj_ty, index);

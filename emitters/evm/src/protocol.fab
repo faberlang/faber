@@ -19,7 +19,7 @@ fn capabilities_json() → string {
   "supports_run": false,
   "input_tiers": ["hir", "mir"],
   "schema_versions": {
-    "hir": 167,
+    "hir": 168,
     "mir": 2
   }
 }»

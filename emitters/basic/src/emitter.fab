@@ -99,24 +99,24 @@ fn is_atom_text(string text) → bool {
     mut int idx ← 0
 
     for from text let ch {
-        if ch ≡ '"' {
+        if ch ≡ «"» {
             quoted ← ¬quoted
         }
 
         if ¬quoted {
-            if ch ≡ '(' {
+            if ch ≡ "(" {
                 depth ← depth + 1
             }
-            elif ch ≡ ')' {
+            elif ch ≡ ")" {
                 if depth ≻ 0 {
                     depth ← depth - 1
                 }
             }
-            elif depth ≡ 0 and (ch ≡ '+' or ch ≡ '-' or ch ≡ '*' or ch ≡ '/' or ch ≡ '<' or ch ≡ '>' or ch ≡ '=' or ch ≡ ' ') {
+            elif depth ≡ 0 and (ch ≡ "+" or ch ≡ "-" or ch ≡ "*" or ch ≡ "/" or ch ≡ "<" or ch ≡ ">" or ch ≡ "=" or ch ≡ " ") {
                 # Allow signed exponent `1E-5` inside a numeric literal.
                 mut bool is_exp ← false
 
-                if (ch ≡ '+' or ch ≡ '-') and idx ≻ 1 {
+                if (ch ≡ "+" or ch ≡ "-") and idx ≻ 1 {
                     let string prefix ← text.slice(0, idx) ⊥ ""
 
                     if prefix.ends_with("E") {
@@ -124,7 +124,7 @@ fn is_atom_text(string text) → bool {
                         let string mant ← text.slice(0, idx - 1) ⊥ ""
 
                         for from mant let mc {
-                            if ¬(mc ≽ '0' and mc ≼ '9' or mc ≡ '.') {
+                            if ¬(mc ≽ "0" and mc ≼ "9" or mc ≡ ".") {
                                 is_exp ← false
                                 break
                             }
@@ -217,9 +217,9 @@ fn is_comparison_op(string op) → bool {
 
 fn first_ascii_letter_upper(string s) → string {
     for from s let ch {
-        if ch ≽ 'A' and ch ≼ 'Z' then return ch ↦ string
+        if ch ≽ "A" and ch ≼ "Z" then return ch ↦ string
 
-        if ch ≽ 'a' and ch ≼ 'z' then return (ch ↦ string).uppercase()
+        if ch ≽ "a" and ch ≼ "z" then return (ch ↦ string).uppercase()
 
         return ""
     }
@@ -229,7 +229,7 @@ fn first_ascii_letter_upper(string s) → string {
 
 fn is_printable_basic_ascii(string text) → bool {
     for from text let ch {
-        if ¬ch.ascii() or ch.control() or ch ≡ '"' then return false
+        if ¬ch.ascii() or ch.control() or ch ≡ «"» then return false
     }
 
     return true
@@ -880,7 +880,7 @@ class BasicEmitter {
         mut int idx ← 0
 
         for from mag let ch {
-            if ch ≢ '0' and first_nz ≺ 0 {
+            if ch ≢ "0" and first_nz ≺ 0 {
                 first_nz ← idx
             }
 
@@ -2419,7 +2419,7 @@ class BasicEmitter {
             return
         }
 
-        mut list<char> chars ← []
+        mut list<string[1]> chars ← []
 
         for from tmpl let ch {
             chars.append(ch)
@@ -2440,7 +2440,7 @@ class BasicEmitter {
             i ← i + 1
             mut list<string> digits ← []
 
-            for ∞ while i ≺ chars.length() and chars[i] ≽ '0' and chars[i] ≼ '9' {
+            for ∞ while i ≺ chars.length() and chars[i] ≽ "0" and chars[i] ≼ "9" {
                 digits.append(chars[i] ↦ string)
                 i ← i + 1
             }

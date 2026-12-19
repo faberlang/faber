@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit littera c ← '7'
+    sit ascii[1] c ← '7'
     console.out ⇇ "§\n"(c.digit())
     console.out ⇇ "§\n"(c.ascii())
 }

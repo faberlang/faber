@@ -279,7 +279,6 @@ ignotum = "ไม่รู้"
 clampa = "ตรึงขอบ"
 reflexa = "สะท้อนขอบ"
 involuta = "วนขอบ"
-littera = "อักขระ"
 regex = "regex"
 json = "json"
 valor = "ค่า"
@@ -1870,7 +1869,7 @@ help = "เขียน hint เป็นอนุประโยค `{via}` ห
 
 [diagnostics.E0390]
 message = "convert hint ไม่ใช่อาร์กิวเมนต์ชนิด"
-help = "เขียน hint เป็นอนุประโยค `{via}` หลังเป้าหมาย: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "เขียน hint เป็นอนุประโยค `{via}` หลังเป้าหมาย: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "ใช้ `⊥` สำหรับค่าเริ่มต้นของการแปลง"
@@ -5666,8 +5665,8 @@ message = "การแปลงเป็น `{bivalens}` ไม่สามา�
 help = "ลบส่วนกู้คืนออก และใช้ผลลัพธ์ค่าความจริงโดยตรง"
 
 [diagnostics.E1351]
-message = "คำใบ้ `{code}` แปลงได้เฉพาะ `{littera} ↦ u32 {via} {code}` (อ่านโค้ดพอยต์) และ `{numerus} ↦ {littera} {via} {code}` (สร้างอักขระ)"
-help = "ใช้ `{littera} ↦ u32 {via} {code}` หรือ `{numerus} ↦ {littera} {via} {code}`; หากไม่ระบุ `{code}` ตัวเลขจะแปลงเป็นหลักตัวเลข"
+message = "คำใบ้ `{code}` แปลงได้เฉพาะ `textus[1] ↦ u32 {via} {code}` (อ่านโค้ดพอยต์) และ `{numerus} ↦ textus[1] {via} {code}` (สร้างอักขระ)"
+help = "ใช้ `textus[1] ↦ u32 {via} {code}` หรือ `{numerus} ↦ textus[1] {via} {code}`; หากไม่ระบุ `{code}` ตัวเลขจะแปลงเป็นหลักตัวเลข"
 
 [diagnostics.E1352]
 message = "การแปลงระหว่างค่าเชิงซ้อนและ `{lista}<b8>` ต้องระบุลำดับไบต์อย่างชัดเจน"
@@ -7814,7 +7813,7 @@ message = "เมธอด `{method}` ไม่เป็นสมาชิกร
 help = "ปรับลายเซ็นของสมาชิกให้ตรงกัน หรือเปลี่ยนชื่อเมธอดหนึ่งตัวเพื่อให้ใช้ร่วมกันได้"
 
 [diagnostics.W0046]
-complexity_labels = ["แขนง/เงื่อนไข", "ลูป/การสแกน", "ตรรกะ/การรวม", "ทางเลือกการแปลง", "ตัวจัดการ", "ไม่มี"]
+complexity_labels = ["แขนง/เงื่อนไข", "การซ้อน", "ลูป/การสแกน", "ตรรกะ", "ตัวจัดการ", "โคลเชอร์", "ไม่มี"]
 message = "ฟังก์ชัน `{function}` เกินงบความซับซ้อน (คะแนน {score} > งบ {budget}; ส่วนที่มากที่สุด: {top})"
 help = "แยกฟังก์ชัน หรือเพิ่มงบความซับซ้อนด้วย `[check] complexity-budget` ใน `faber.toml` หรือ `--complexity-budget` บน `faber check`; ฟังก์ชัน `{nucleum}` ใช้ `[check] kernel-complexity-budget` หรือ `--kernel-complexity-budget`"
 
@@ -8268,7 +8267,6 @@ normalize = "normalize"
 # Q-X1: the tensor rank and the Euclidean norm (tensor, vector, and complex) are named methods; `longitudo` is the element count.
 rank = "rank"
 norm = "norm"
-swizzle = "swizzle"
 clamp = "clamp"
 inter = "ตัดกัน"
 union = "ส่วนรวม"

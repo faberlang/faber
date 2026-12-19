@@ -6,6 +6,6 @@ diagnostics = ["E0547"]
 importa ex "norma:console"
 
 incipit {
-    sit littera c ← 'A'
+    sit ascii[1] c ← 'A'
     console.out ⇇ "§\n"(c.digit(1))
 }

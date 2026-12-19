@@ -1055,6 +1055,7 @@ impl<'a> TypeChecker<'a> {
                 deferred_comptime: FxHashSet::default(),
                 shape_witnesses: FxHashMap::default(),
                 static_collection_lengths: FxHashMap::default(),
+                const_text_lengths: FxHashMap::default(),
             },
             presentation: PresentationOutputs {
                 numeric_twin_ids: Vec::new(),

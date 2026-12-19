@@ -14,7 +14,7 @@ incipit {
     sit textus s ← "héj"
     console.out ⇇ "§\n"(xs.apud(1) ⊥ 0)
     console.out ⇇ "§\n"(m.apud("a") ⊥ 0)
-    console.out ⇇ "§\n"(s.apud(1) ⊥ '?')
+    console.out ⇇ "§\n"(s.apud(1) ⊥ "?")
 }
 
 +++ text stdout

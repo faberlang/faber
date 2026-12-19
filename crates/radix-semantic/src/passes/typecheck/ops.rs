@@ -804,6 +804,9 @@ impl TypeChecker<'_> {
         };
         match self.types.get(self.resolve_inferred_type(rhs_ty)).clone() {
             Type::Option(rhs_inner) => {
+                if let Some(joined) = self.join_same_family_text(inner, rhs_inner, rhs.span) {
+                    return self.types.option(joined);
+                }
                 self.unify_assign_issue(
                     rhs_inner,
                     inner,
@@ -814,6 +817,9 @@ impl TypeChecker<'_> {
             }
             Type::Primitive(Primitive::None) => self.types.option(inner),
             _ => {
+                if let Some(joined) = self.join_same_family_text(inner, rhs_ty, rhs.span) {
+                    return joined;
+                }
                 self.unify_assign_issue(
                     rhs_ty,
                     inner,
@@ -824,6 +830,38 @@ impl TypeChecker<'_> {
                 inner
             }
         }
+    }
+
+    fn join_same_family_text(&mut self, left: TypeId, right: TypeId, span: Span) -> Option<TypeId> {
+        let resolved_left = self.resolve_inferred_type(left);
+        let resolved_right = self.resolve_inferred_type(right);
+        let same_family = matches!(
+            (
+                self.types.get(resolved_left),
+                self.types.get(resolved_right),
+            ),
+            (Type::BoundedString { .. }, Type::BoundedString { .. })
+                | (
+                    Type::BoundedString { .. },
+                    Type::Primitive(Primitive::String)
+                )
+                | (
+                    Type::Primitive(Primitive::String),
+                    Type::BoundedString { .. }
+                )
+                | (Type::BoundedAscii { .. }, Type::BoundedAscii { .. })
+                | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::Ascii))
+                | (Type::Primitive(Primitive::Ascii), Type::BoundedAscii { .. })
+        );
+        if !same_family {
+            return None;
+        }
+        Some(self.unify_join(
+            left,
+            right,
+            span,
+            radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
+        ))
     }
 }
 

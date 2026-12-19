@@ -747,6 +747,7 @@ pub(super) struct AssertRefinementFrame<
     pub(super) bindings: Vec<(D, Option<B>)>,
     pub(super) ranges: Vec<(D, R)>,
     pub(super) equal_lengths: Vec<P>,
+    pub(super) length_at_least: Vec<P>,
     pub(super) equal_counts: Vec<C>,
     pub(super) min_lengths: Vec<M>,
 }
@@ -757,6 +758,7 @@ impl<D, B, R, P, C, M> Default for AssertRefinementFrame<D, B, R, P, C, M> {
             bindings: Vec::new(),
             ranges: Vec::new(),
             equal_lengths: Vec::new(),
+            length_at_least: Vec::new(),
             equal_counts: Vec::new(),
             min_lengths: Vec::new(),
         }
@@ -826,6 +828,13 @@ impl<D: Copy + Eq, B: Copy, R, P, C, M> AssertRefinementStack<D, B, R, P, C, M> 
         }
     }
 
+    /// Record a length-at-least assumption undo entry in the innermost open frame.
+    pub(crate) fn record_length_at_least_undo(&mut self, pair: P) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.length_at_least.push(pair);
+        }
+    }
+
     /// Record an equal-count assumption undo entry in the innermost open frame.
     ///
     /// Count terms name immutable size parameters, so stores never invalidate
@@ -864,6 +873,13 @@ impl<D: Copy + Eq, B: Copy, R, P, C, M> AssertRefinementStack<D, B, R, P, C, M> 
     pub(crate) fn retain_equal_lengths(&mut self, mut keep: impl FnMut(&P) -> bool) {
         for frame in &mut self.frames {
             frame.equal_lengths.retain(&mut keep);
+        }
+    }
+
+    /// Drop length-at-least undo records referencing `def_id` across all open frames.
+    pub(crate) fn retain_length_at_least(&mut self, mut keep: impl FnMut(&P) -> bool) {
+        for frame in &mut self.frames {
+            frame.length_at_least.retain(&mut keep);
         }
     }
 
@@ -1808,6 +1824,9 @@ pub(crate) struct ConstValueDecls {
     /// shape-hole inference. Only immutable bindings' entries are read: a mutable
     /// binding's entry is its initializer count, not its live length.
     pub(crate) static_collection_lengths: FxHashMap<DefId, u64>,
+    /// Exact scalar lengths of immutable module-level `const` text/ASCII bindings
+    /// initialized from string/ASCII literals.
+    pub(crate) const_text_lengths: FxHashMap<DefId, i128>,
 }
 
 /// Cohesive `TypeChecker` sub-table: PresentationOutputs.

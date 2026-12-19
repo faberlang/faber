@@ -96,8 +96,8 @@ main {
     console.out ⇇ "§\n"(modifiers)
     let PureCallback ∪ StaticCallback static_modifiers ← fn (int n) static → int ∴ n + 2
     console.out ⇇ "§\n"(static_modifiers)
-    let char ch ← 'x'
-    let char ∪ Callback letter ← ch
+    let ascii[1] ch ← 'x'
+    let ascii[1] ∪ Callback letter ← ch
     console.out ⇇ "§\n"(letter)
 
     let string ∪ (int) capture → int text ← "hello"
