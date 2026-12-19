@@ -7813,7 +7813,7 @@ message = "方法 `{method}` 在 `{union}` 中並非共通方法：各成員簽�
 help = "請統一各成員的簽章，或重新命名其中一個方法以保持共通性"
 
 [diagnostics.W0046]
-complexity_labels = ["分支/守衛", "迴圈/掃描", "邏輯/合併", "轉換備援", "處理常式", "無"]
+complexity_labels = ["分支/守衛", "巢狀", "迴圈/掃描", "邏輯", "處理常式", "閉包", "無"]
 message = "函式 `{function}` 超出了複雜度上限（分數 {score} > 上限 {budget}；主要來源：{top}）"
 help = "請拆分該函式，或透過 `faber.toml` 中的 `[check] complexity-budget` 或 `faber check` 的 `--complexity-budget` 提高上限；`{nucleum}` 函式使用 `[check] kernel-complexity-budget` 或 `--kernel-complexity-budget`"
 

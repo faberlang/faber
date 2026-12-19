@@ -3,9 +3,11 @@
 //! Identity assertions target the rendered label
 //! `W0046` (complexity budget exceeded), never
 //! free-form prose. Warn-count differentials prove the budget value reached
-//! the pass: `branchy` scores 13 and `steady` scores 12 (base 1 plus one
-//! decision point per standalone `si`), so the pair pins the baked default
-//! (12) and both override directions.
+//! the pass: `branchy` scores 13 and `steady` scores 12 (one point per
+//! standalone assigning `if`), so the pair pins the baked default
+//! (12) and both override directions. A second fixture pins that the
+//! cognitive score is unchanged by `faber format --canonical` /
+//! `--common` / `--compact`.
 
 use std::fs;
 use std::path::Path;
@@ -17,9 +19,9 @@ use temp::TempDir;
 
 const WARN_LABEL: &str = "W0046";
 
-/// `branchy` = 12 standalone `si` branches (score 13, over the baked default
-/// 12); `steady` = 11 branches (score 12, exactly at it). Identifiers avoid
-/// pack keyword near-misses so LOCALE002 suggestions stay out of the counts.
+/// `branchy` = 13 standalone assigning `if` branches (score 13, over the baked
+/// default 12); `steady` = 12 branches (score 12, exactly at it). Identifiers
+/// avoid pack keyword near-misses so LOCALE002 suggestions stay out of the counts.
 const MAIN_FAB: &str = r#"+++
 locale = "en"
 +++
@@ -38,6 +40,7 @@ fn branchy(int seed) → int {
     if seed ≡ 10 { n ← 10 }
     if seed ≡ 11 { n ← 11 }
     if seed ≡ 12 { n ← 12 }
+    if seed ≡ 13 { n ← 13 }
     return n
 }
 
@@ -54,6 +57,7 @@ fn steady(int seed) → int {
     if seed ≡ 9 { n ← 9 }
     if seed ≡ 10 { n ← 10 }
     if seed ≡ 11 { n ← 11 }
+    if seed ≡ 12 { n ← 12 }
     return n
 }
 
@@ -148,14 +152,16 @@ fn check_complexity_budget_invalid_values_fail_with_clap_standard_error() {
     }
 }
 
-/// One standalone `if` per function: score 2 (base 1 plus one decision point).
+/// Two standalone assigning `if`s: score 2.
 const STDIN_FAB: &str = r#"+++
 locale = "en"
 +++
 
 fn tick(int seed) → int {
-    if seed ≡ 1 { return 1 }
-    return seed
+    mut _ n ← seed
+    if seed ≡ 1 { n ← 1 }
+    if seed ≡ 2 { n ← 2 }
+    return n
 }
 
 main {
@@ -163,8 +169,8 @@ main {
 }
 "#;
 
-/// Kernel score 2 (base 1 plus its region `for`) and host score 2 (base 1 plus one
-/// `if`), so each budget can be shown to leave the other layer's function alone.
+/// Kernel score 3 (two assigning `if`s plus the region `for`) and host score 2
+/// (two assigning `if`s), so each budget can leave the other layer alone.
 const STDIN_KERNEL_FAB: &str = r#"+++
 locale = "en"
 +++
@@ -172,14 +178,19 @@ locale = "en"
 @ kernel
 @ public
 fn bump<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> t, i32 step) → void {
+    mut f32 n ← 0.0
+    if step ≻ 0 { n ← 1.0 }
+    if step ≻ 1 { n ← 2.0 }
     for from dom at [i] thread lane let v {
-        t[[i]] ← v + (step ↦ f32)
+        t[[i]] ← v + n
     }
 }
 
 fn host_helper(int x) → int {
-    if x ≡ 1 { return 2 }
-    return x + 1
+    mut _ n ← x
+    if x ≡ 1 { n ← 2 }
+    if x ≡ 2 { n ← 3 }
+    return n
 }
 
 main {
@@ -242,28 +253,28 @@ fn check_complexity_budget_overrides_the_stdin_route() {
 fn check_kernel_complexity_budget_is_independent_on_the_stdin_route() {
     // The kernel's own flag decides its outcome and leaves the score-2 host silent.
     let (_, stderr, code) = run_faber_check_stdin(
-        &["check", "--kernel-complexity-budget", "1"],
+        &["check", "--kernel-complexity-budget", "2"],
         STDIN_KERNEL_FAB,
     );
     assert_eq!(code, Some(0), "warn-only complexity must exit 0:\n{stderr}");
     assert_eq!(
         warn_count(&stderr),
         1,
-        "kernel budget 1 warns on the score-2 kernel only:\n{stderr}"
+        "kernel budget 2 warns on the score-3 kernel only:\n{stderr}"
     );
     assert!(
         stderr.contains("`bump`") && !stderr.contains("`host_helper`"),
         "the kernel budget reached only the kernel:\n{stderr}"
     );
     let (_, stderr, code) = run_faber_check_stdin(
-        &["check", "--kernel-complexity-budget", "2"],
+        &["check", "--kernel-complexity-budget", "3"],
         STDIN_KERNEL_FAB,
     );
     assert_eq!(code, Some(0), "check must stay green:\n{stderr}");
     assert_eq!(
         warn_count(&stderr),
         0,
-        "kernel budget 2 silences the kernel:\n{stderr}"
+        "kernel budget 3 silences the kernel:\n{stderr}"
     );
 
     // The ordinary budget decides the host outcome and leaves the kernel silent.
@@ -285,7 +296,7 @@ fn check_kernel_complexity_budget_is_independent_on_the_stdin_route() {
         &[
             "check",
             "--kernel-complexity-budget",
-            "1",
+            "2",
             "--complexity-budget",
             "1",
         ],
@@ -297,4 +308,120 @@ fn check_kernel_complexity_budget_is_independent_on_the_stdin_route() {
         2,
         "both budgets warn their own function:\n{stderr}"
     );
+}
+
+/// Nested control plus zero-cost fallbacks, written so `--canonical` /
+/// `--common` / `--compact` can rewrite surface sugar without changing HIR
+/// structure the scorer walks.
+const FORMAT_STABILITY_FAB: &str = r#"+++
+locale = "en"
++++
+
+fn recover(int ∪ none x) → int {
+    return x ⁇ 0
+}
+
+fn nested(list<int> xs, int ∪ none seed) → int {
+    mut int n ← seed ⁇ 0
+    for from xs let x {
+        if x ≡ 0 then continue
+        if x ≻ 0 and x ≺ 10 and n ≺ 100 {
+            do {
+                n ← n + (x ↦ int ⊥ 0)
+            }
+            catch err {
+                n ← 0
+            }
+        }
+    }
+    return n
+}
+
+main {
+    let _ a ← recover(1)
+    let _ b ← nested([1, 2], 0)
+}
+"#;
+
+fn format_stability_package(label: &str) -> TempDir {
+    let package = TempDir::new("faber-complexity-format", label);
+    let src = package.join("src");
+    fs::create_dir_all(&src).expect("create src");
+    fs::write(
+        package.join("faber.toml"),
+        r#"
+[package]
+name = "complexity-format-stability"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(src.join("main.fab"), FORMAT_STABILITY_FAB).expect("write entry");
+    package
+}
+
+fn run_faber_format_stdout(path: &Path, style: &str) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["format", "--stdout", style])
+        .arg(path)
+        .output()
+        .expect("spawn faber format");
+    assert!(
+        output.status.success(),
+        "faber format {style} --stdout failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Lowest budget that silences every `W0046` in `package`. Requires at least
+/// one considered body with score ≥ 1, which this fixture provides.
+fn silencing_budget(package: &Path) -> u32 {
+    let mut low = 1_u32;
+    let mut high = 64_u32;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let budget = mid.to_string();
+        let (_, stderr, code) =
+            run_faber_check(&["check", "--complexity-budget", &budget], package);
+        assert_eq!(code, Some(0), "warn-only complexity must exit 0:\n{stderr}");
+        if warn_count(&stderr) == 0 {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    low
+}
+
+#[test]
+fn cognitive_score_is_stable_across_format_styles() {
+    let package = format_stability_package("original");
+    let original = silencing_budget(&package);
+    assert!(
+        original > 1,
+        "fixture must score above the recoverable zero-cost fallbacks"
+    );
+
+    let (_, stderr, code) = run_faber_check(&["check", "--complexity-budget", "1"], &package);
+    assert_eq!(code, Some(0), "warn-only complexity must exit 0:\n{stderr}");
+    assert_eq!(
+        warn_count(&stderr),
+        1,
+        "zero-cost fallbacks must not warn; only the nested function should:\n{stderr}"
+    );
+
+    for style in ["--canonical", "--common", "--compact"] {
+        let formatted = run_faber_format_stdout(&package.join("src/main.fab"), style);
+        let styled = format_stability_package(style.trim_start_matches('-'));
+        fs::write(styled.join("src/main.fab"), formatted).expect("write formatted source");
+        let scored = silencing_budget(&styled);
+        assert_eq!(
+            scored, original,
+            "cognitive score changed under faber format {style}"
+        );
+    }
 }

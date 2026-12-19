@@ -538,7 +538,7 @@ pub struct PassConfig {
     /// Import template name -> path mapping used by path validation.
     /// `None` supplies no configured templates; analysis does not resolve files.
     pub import_path_templates: Option<BTreeMap<String, String>>,
-    /// Advisory cyclomatic-complexity budget per non-kernel function; `None`
+    /// Advisory cognitive-complexity budget per non-kernel function; `None`
     /// selects `passes::complexity::DEFAULT_COMPLEXITY_BUDGET`. Used only with lint.
     pub complexity_budget: Option<u32>,
     /// Separate advisory budget for kernel entries; `None` selects

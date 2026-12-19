@@ -672,7 +672,7 @@ pub struct Config {
     /// `§` forms are rejected by the import-path pass.
     pub import_path_templates: Option<std::collections::BTreeMap<String, String>>,
 
-    /// Warning budget for per-function cyclomatic complexity. `None` uses the semantic
+    /// Warning budget for per-function cognitive complexity. `None` uses the semantic
     /// default; `Some(0)` is an explicit budget, not a disabled check. Exceeding it emits a
     /// warning, which can still become fatal through `diagnostic_policy`.
     pub complexity_budget: Option<u32>,
@@ -1110,7 +1110,7 @@ impl Config {
         self
     }
 
-    /// Set the per-function cyclomatic-complexity warning budget.
+    /// Set the per-function cognitive-complexity warning budget.
     #[must_use]
     pub fn with_complexity_budget(mut self, budget: u32) -> Self {
         self.complexity_budget = Some(budget);

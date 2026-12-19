@@ -8013,7 +8013,7 @@ message = "el método `{method}` no es común en `{union}`: las firmas constituy
 help = "alinea las firmas constituyentes o renombra un método para mantenerlo común"
 
 [diagnostics.W0046]
-complexity_labels = ["ramas/guardas", "bucles/recorridos", "lógica/coalescencia", "alternativas de conversión", "manejadores", "ninguna"]
+complexity_labels = ["ramas/guardas", "anidamiento", "bucles/recorridos", "lógica", "manejadores", "clausuras", "ninguna"]
 message = "la función `{function}` supera el límite de complejidad (puntuación {score} > límite {budget}; causas principales: {top})"
 help = "divide la función o aumenta el límite con `[check] complexity-budget` en `faber.toml` o `--complexity-budget` en `faber check`; una función `{nucleum}` usa `[check] kernel-complexity-budget` o `--kernel-complexity-budget`"
 

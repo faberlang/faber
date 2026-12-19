@@ -7813,7 +7813,7 @@ message = "phương thức `{method}` không dùng chung được trong `{union}
 help = "căn chỉnh các chữ ký thành phần hoặc đổi tên một phương thức để giữ tính dùng chung"
 
 [diagnostics.W0046]
-complexity_labels = ["nhánh/điều kiện", "vòng lặp/duyệt", "logic/hợp nhất", "dự phòng chuyển đổi", "bộ xử lý", "không có"]
+complexity_labels = ["nhánh/điều kiện", "lồng nhau", "vòng lặp/duyệt", "logic", "bộ xử lý", "bao đóng", "không có"]
 message = "hàm `{function}` vượt quá ngân sách độ phức tạp (điểm {score} > ngân sách {budget}; phần đóng góp nhiều nhất: {top})"
 help = "hãy tách nhỏ hàm hoặc tăng ngân sách bằng `[check] complexity-budget` trong `faber.toml` hoặc `--complexity-budget` trên `faber check`; hàm `{nucleum}` dùng `[check] kernel-complexity-budget` hoặc `--kernel-complexity-budget`"
 
