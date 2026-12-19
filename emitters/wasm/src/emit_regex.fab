@@ -1,0 +1,124 @@
++++ toml
+locale = "en"
+
++++ faber
+# Bytecode helpers for regex closure replacement and display element tags.
+
+import from "./binary"
+
+@ public
+fn display_elem_code(string kind) → int {
+    switch kind {
+        case "int" { return 0 }
+        case "float" { return 1 }
+        case "bool" { return 2 }
+        case "string" { return 3 }
+        case "regex" { return 4 }
+        case "match" { return 5 }
+        default { return -1 }
+    }
+}
+
+fn emit_local_get(mut list<int> code, int loc) → void {
+    code.append(binary.OP_LOCAL_GET)
+    binary.write_u32(mut code, loc)
+}
+
+fn emit_local_set(mut list<int> code, int loc) → void {
+    code.append(binary.OP_LOCAL_SET)
+    binary.write_u32(mut code, loc)
+}
+
+fn emit_call(mut list<int> code, int fidx) → void {
+    code.append(binary.OP_CALL)
+    binary.write_u32(mut code, fidx)
+}
+
+fn emit_i32_const(mut list<int> code, int val) → void {
+    code.append(binary.OP_I32_CONST)
+    binary.write_i32(mut code, val)
+}
+
+fn emit_i64_const(mut list<int> code, int val) → void {
+    code.append(binary.OP_I64_CONST)
+    binary.write_i64(mut code, val)
+}
+
+@ public
+fn emit_replace_loop(
+    mut list<int> code,
+    int type_idx,
+    int re_loc,
+    int text_loc,
+    int fn_loc,
+    int matches_loc,
+    int len_loc,
+    int repls_loc,
+    int i_loc,
+    int imp_find_all,
+    int imp_len,
+    int imp_array_new,
+    int imp_array_get,
+    int imp_array_push,
+    int imp_closure_env,
+    int imp_closure_fn,
+    int imp_replace_each
+) → void {
+    emit_local_get(mut code, re_loc)
+    emit_local_get(mut code, text_loc)
+    emit_call(mut code, imp_find_all)
+    emit_local_set(mut code, matches_loc)
+
+    emit_local_get(mut code, matches_loc)
+    emit_call(mut code, imp_len)
+    emit_local_set(mut code, len_loc)
+
+    emit_i32_const(mut code, 3)
+    emit_call(mut code, imp_array_new)
+    emit_local_set(mut code, repls_loc)
+
+    emit_i64_const(mut code, 0)
+    emit_local_set(mut code, i_loc)
+
+    code.append(binary.OP_BLOCK)
+    code.append(binary.BLOCK_VOID)
+    code.append(binary.OP_LOOP)
+    code.append(binary.BLOCK_VOID)
+
+    emit_local_get(mut code, i_loc)
+    emit_local_get(mut code, len_loc)
+    code.append(binary.OP_I64_GE_S)
+    code.append(binary.OP_BR_IF)
+    binary.write_u32(mut code, 1)
+
+    emit_local_get(mut code, repls_loc)
+    emit_local_get(mut code, fn_loc)
+    emit_call(mut code, imp_closure_env)
+    emit_local_get(mut code, matches_loc)
+    emit_local_get(mut code, i_loc)
+    emit_call(mut code, imp_array_get)
+    code.append(binary.OP_I32_WRAP_I64)
+    emit_local_get(mut code, fn_loc)
+    emit_call(mut code, imp_closure_fn)
+    code.append(binary.OP_CALL_INDIRECT)
+    binary.write_u32(mut code, type_idx)
+    binary.write_u32(mut code, 0)
+    code.append(binary.OP_I64_EXTEND_I32_S)
+    emit_call(mut code, imp_array_push)
+    code.append(binary.OP_DROP)
+
+    emit_local_get(mut code, i_loc)
+    emit_i64_const(mut code, 1)
+    code.append(binary.OP_I64_ADD)
+    emit_local_set(mut code, i_loc)
+    code.append(binary.OP_BR)
+    binary.write_u32(mut code, 0)
+
+    code.append(binary.OP_END)
+    code.append(binary.OP_END)
+
+    emit_local_get(mut code, re_loc)
+    emit_local_get(mut code, text_loc)
+    emit_local_get(mut code, repls_loc)
+    emit_call(mut code, imp_replace_each)
+}

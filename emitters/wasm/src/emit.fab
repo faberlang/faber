@@ -10,6 +10,8 @@ import from "./binary"
 
 import from "./emit_closures" let ec
 
+import from "./emit_regex" let er
+
 import from "./hir"
 
 import from "./module_builder" let mb
@@ -561,7 +563,7 @@ class WasmEmitter {
 
         if k ≡ "float" then return binary.VAL_F64
 
-        if k ≡ "bool" or k ≡ "string" or k ≡ "cursor-string" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" {
+        if k ≡ "bool" or k ≡ "string" or k ≡ "cursor-string" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" {
             return binary.VAL_I32
         }
 
@@ -595,7 +597,7 @@ class WasmEmitter {
     fn host_kind_code(string k) → int {
         if k ≡ "float" then return 2
 
-        if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" {
+        if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match" {
             return 3
         }
 
@@ -3763,6 +3765,12 @@ class WasmEmitter {
 
         let list<int> oks ← hir.kids_or_empty(self.htree, ks[1])
         let int oty ← when oks.length() ≽ 4 then hir.parse_int_atom(self.htree, oks[3]) else -1
+
+        if self.type_kind(oty) ≢ "option" {
+            self.emit_expr(mut st, ks[1])
+            return
+        }
+
         let string ekind ← self.option_elem_kind(oty)
 
         if ¬self.option_elem_supported(ekind) then return
@@ -3912,6 +3920,12 @@ class WasmEmitter {
 
         if (lkind ≡ "string" or lkind ≡ "ascii" or lkind ≡ "char") and ikn ≽ 2 {
             self.emit_text_const(mut st, hir.string_atom_text(self.htree, hir.kid_at(self.htree, inner, 1)))
+            return
+        }
+
+        if lkind ≡ "regex" and ikn ≽ 2 {
+            self.emit_text_const(mut st, hir.string_atom_text(self.htree, hir.kid_at(self.htree, inner, 1)))
+            st.call(self.mod.imp_regex_literal)
             return
         }
 
@@ -4298,7 +4312,7 @@ class WasmEmitter {
 
                 if ¬is_comparison_op(op) then self.mask_word(mut st, self.word_width(res_ty_id))
             }
-            case "enum", "option" { self.emit_enum_binop(mut st, op) }
+            case "enum", "option", "regex", "match" { self.emit_enum_binop(mut st, op) }
             default {
                 self.set_err("wasm_unsupported_binop_not_yet", «§ §»(tk, op), «unsupported binary op `§` on type kind `§`»(op, tk))
                 return
@@ -5372,6 +5386,17 @@ class WasmEmitter {
             return
         }
 
+        if sk ≡ "string" and tk ≡ "regex" {
+            st.call(self.mod.imp_regex_compile)
+            self.emit_post_failable_check(mut st, binary.VAL_I32)
+            return
+        }
+
+        if sk ≡ "regex" and tk ≡ "string" {
+            st.call(self.mod.imp_regex_text)
+            return
+        }
+
         if sk ≡ "inf" or tk ≡ "inf" {
             self.set_err("wasm_unsupported_inf_not_yet", «§→§»(sk, tk), «inf conversion `§` → `§` is not supported by faber-emit-wasm»(sk, tk))
             return
@@ -5578,6 +5603,16 @@ class WasmEmitter {
 
         if rkind ≡ "float" {
             self.emit_float_method(mut st, recv, mname, aks, res_ty)
+            return
+        }
+
+        if rkind ≡ "regex" {
+            self.emit_regex_method(mut st, recv, mname, aks)
+            return
+        }
+
+        if rkind ≡ "match" {
+            self.emit_match_method(mut st, recv, mname, aks)
             return
         }
 
@@ -5865,7 +5900,8 @@ class WasmEmitter {
             pty_ids.append(pty_id)
         }
 
-        let int ret_ty_id ← hir.parse_int_atom(self.htree, ks[2])
+        let int raw_ret ← hir.parse_int_atom(self.htree, ks[2])
+        let int ret_ty_id ← when raw_ret ≽ 0 then raw_ret else self.expr_type(ks[4])
         let string ret_kind ← self.type_kind(ret_ty_id)
         let bool is_failable ← ¬hir.is_nil(self.htree, ks[3])
 
@@ -6209,6 +6245,11 @@ class WasmEmitter {
         let int text_loc ← st.alloc_local(-1, binary.VAL_I32)
         st.local_set(text_loc)
         st.local_get(text_loc)
+        st.call(self.mod.imp_text_is_empty)
+        st.op(binary.OP_I32_EQZ)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.local_get(text_loc)
         self.emit_text_const(mut st, "\n")
         st.call(self.mod.imp_text_ends_with)
         st.op(binary.OP_IF)
@@ -6224,6 +6265,7 @@ class WasmEmitter {
         st.op(binary.OP_END)
         st.local_get(text_loc)
         st.call(self.mod.imp_diagnostic_nota_ptr)
+        st.op(binary.OP_END)
     }
 
     fn emit_console_value(mut FnState st, int aexpr) → void {
@@ -6246,6 +6288,14 @@ class WasmEmitter {
         }
         elif akind ≡ "inf" {
             st.call(self.mod.imp_inf_text)
+            st.call(self.mod.imp_diagnostic_nota_ptr)
+        }
+        elif akind ≡ "regex" {
+            st.call(self.mod.imp_regex_text)
+            st.call(self.mod.imp_diagnostic_nota_ptr)
+        }
+        elif akind ≡ "match" {
+            st.call(self.mod.imp_match_text)
             st.call(self.mod.imp_diagnostic_nota_ptr)
         }
         else {
@@ -6460,6 +6510,73 @@ class WasmEmitter {
         }
     }
 
+    fn emit_regex_method(mut FnState st, int recv, string mname, list<int> aks) → void {
+        if (mname ≡ "muta" or mname ≡ "replace") and aks.length() ≽ 3 {
+            let list<int> a2 ← hir.kids_or_empty(self.htree, aks[2])
+
+            if a2.length() ≽ 5 and self.type_kind(self.expr_type(a2[4])) ≡ "fn" {
+                self.mod.register_closure_imports()
+                let int re_loc ← st.alloc_local(-1, binary.VAL_I32)
+                let int txt_loc ← st.alloc_local(-1, binary.VAL_I32)
+                let int fn_loc ← st.alloc_local(-1, binary.VAL_I32)
+                self.emit_expr(mut st, recv)
+                st.local_set(re_loc)
+                let list<int> a1 ← hir.kids_or_empty(self.htree, aks[1])
+                self.emit_expr(mut st, a1[4])
+                st.local_set(txt_loc)
+                self.emit_expr(mut st, a2[4])
+                st.local_set(fn_loc)
+                let int tidx ← self.mod.add_type([binary.VAL_I32, binary.VAL_I32], [binary.VAL_I32])
+                let int ms_loc ← st.alloc_local(-1, binary.VAL_I32)
+                let int ln_loc ← st.alloc_local(-1, binary.VAL_I64)
+                let int rp_loc ← st.alloc_local(-1, binary.VAL_I32)
+                let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
+                er.emit_replace_loop(mut st.code, tidx, re_loc, txt_loc, fn_loc, ms_loc, ln_loc, rp_loc, i_loc, self.mod.imp_regex_find_all, self.mod.imp_array_length, self.mod.imp_array_new, self.mod.imp_array_get, self.mod.imp_array_push, self.mod.imp_closure_env, self.mod.imp_closure_fn, self.mod.imp_regex_replace_each)
+                return
+            }
+        }
+
+        self.emit_expr(mut st, recv)
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+            }
+        }
+
+        switch mname {
+            case "consentit", "matches" { st.call(self.mod.imp_regex_matches) }
+            case "inventa", "find" { st.call(self.mod.imp_regex_find) }
+            case "collecta", "find_all" { st.call(self.mod.imp_regex_find_all) }
+            case "divide", "split" { st.call(self.mod.imp_regex_split) }
+            case "muta", "replace" { st.call(self.mod.imp_regex_replace) }
+            default { self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported regex method: §»(mname)) }
+        }
+    }
+
+    fn emit_match_method(mut FnState st, int recv, string mname, list<int> aks) → void {
+        self.emit_expr(mut st, recv)
+
+        for range 1 ‥ aks.length() let i {
+            let list<int> arg ← hir.kids_or_empty(self.htree, aks[i])
+
+            if arg.length() ≽ 5 {
+                self.emit_expr(mut st, arg[4])
+            }
+        }
+
+        switch mname {
+            case "inventum", "text" { st.call(self.mod.imp_match_text) }
+            case "principium", "start" { st.call(self.mod.imp_match_start) }
+            case "terminus", "end" { st.call(self.mod.imp_match_end) }
+            case "coetus", "group" { st.call(self.mod.imp_match_group) }
+            case "nominatus", "named" { st.call(self.mod.imp_match_named) }
+            default { self.set_err("wasm_unsupported_method_not_yet", mname, «unsupported match method: §»(mname)) }
+        }
+    }
+
     fn emit_format_arg_text(mut FnState st, int aexpr, string akind) → void {
         self.emit_expr(mut st, aexpr)
 
@@ -6469,6 +6586,24 @@ class WasmEmitter {
             case "bool" { st.call(self.mod.imp_text_from_bool) }
             case "inf" { st.call(self.mod.imp_inf_text) }
             case "wide" { st.call(self.mod.imp_wide_text) }
+            case "regex" { st.call(self.mod.imp_regex_text) }
+            case "match" { st.call(self.mod.imp_match_text) }
+            case "option" {
+                let int code ← er.display_elem_code(self.option_elem_kind(self.expr_type(aexpr)))
+
+                if code ≽ 0 {
+                    st.i32_const(code)
+                    st.call(self.mod.imp_option_text)
+                }
+            }
+            case "array" {
+                let int code ← er.display_elem_code(self.array_elem_kind(self.expr_type(aexpr)))
+
+                if code ≽ 0 {
+                    st.i32_const(code)
+                    st.call(self.mod.imp_array_text)
+                }
+            }
             case "b8", "u64" {
                 st.i32_const(when akind ≡ "b8" then 8 else 64)
                 st.call(self.mod.imp_word_text)
@@ -7194,6 +7329,8 @@ fn primitive_kind(string p) → string {
         case "none" { return "void" }
         case "never" { return "void" }
         case "inf" { return "inf" }
+        case "regex" { return "regex" }
+        case "match" { return "match" }
         default { return "unsupported" }
     }
 }
@@ -7203,7 +7340,7 @@ fn is_comparison_op(string op) → bool {
 }
 
 fn is_i32_handle_kind(string k) → bool {
-    return k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn"
+    return k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" or k ≡ "struct" or k ≡ "enum" or k ≡ "array" or k ≡ "map" or k ≡ "set" or k ≡ "range" or k ≡ "option" or k ≡ "inf" or k ≡ "fn" or k ≡ "regex" or k ≡ "match"
 }
 
 fn is_set_binary_method(string mname) → bool {

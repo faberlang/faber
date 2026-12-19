@@ -206,6 +206,7 @@ def test_fixtures_parity():
             "reject_inf_bigint",
             "reject_inf_arith",
             "inf_and_float_specials",
+            "regex_ops",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
