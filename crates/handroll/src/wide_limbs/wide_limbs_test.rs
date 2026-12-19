@@ -651,3 +651,148 @@ fn floor_division_normalization_uses_guard_at_maximum_width() {
         .unwrap();
     }
 }
+
+#[test]
+fn bounded_power_matches_owned_at_limb_and_sign_boundaries() {
+    for bits in [1, 7, 63, 64, 65, 127, 128, 129, 255, 256, 511, 512] {
+        for base in [-17_i128, -2, -1, 0, 1, 2, 17, i128::MIN] {
+            let lhs = limbs_from_i128_buf(base, 128);
+            for exp in [0_u64, 1, 2, 3, 63, 64, 65, 127, 128, 255, 512, u64::MAX] {
+                for signed in [false, true] {
+                    let expected = limbs_int_pow(&lhs, 128, true, &[exp], 64, false, bits, signed);
+                    let mut output = vec![0; limb_count(bits)];
+                    let actual = limbs_int_pow_into::<8>(
+                        &lhs,
+                        128,
+                        true,
+                        &[exp],
+                        64,
+                        false,
+                        bits,
+                        signed,
+                        &mut output,
+                    );
+                    match expected {
+                        Ok(value) => {
+                            assert_eq!(actual, Ok(()), "bits={bits} base={base} exp={exp}");
+                            assert_eq!(
+                                &*value,
+                                output.as_slice(),
+                                "bits={bits} base={base} exp={exp}"
+                            );
+                        }
+                        Err(error) => assert_eq!(actual, Err(error)),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_shift_and_bitwise_non_word_aligned_boundaries() {
+    // -3 in signed 65-bit two's complement.
+    let lhs = [u64::MAX - 2, 1];
+    let mut out = [0_u64; 2];
+    for shift in [0, 1, 63, 64, 65, 66, u64::MAX] {
+        limbs_int_shr_into(&lhs, 65, true, &[shift], 64, false, 65, &mut out)
+            .expect("nonnegative right shift");
+        let expected = if shift == 0 {
+            [u64::MAX - 2, 1]
+        } else if shift == 1 {
+            [u64::MAX - 1, 1]
+        } else {
+            [u64::MAX, 1]
+        };
+        assert_eq!(out, expected);
+    }
+    assert_eq!(
+        limbs_int_shl_into(&lhs, 65, true, &[1], 64, true, 65, &mut out),
+        Ok(())
+    );
+    assert_eq!(out, [u64::MAX - 5, 1]);
+    assert_eq!(
+        limbs_int_shl_into(&lhs, 65, true, &[65], 64, false, 65, &mut out),
+        Err(ShiftError::Overflow)
+    );
+    assert_eq!(
+        limbs_int_shr_into(&lhs, 65, true, &[u64::MAX], 64, true, 65, &mut out),
+        Err(ShiftError::NegativeCount)
+    );
+    assert_eq!(
+        limbs_int_shl_into(&[0], 65, true, &[u64::MAX], 64, false, 65, &mut out),
+        Ok(())
+    );
+    assert_eq!(out, [0, 0]);
+    limbs_int_bitwise_into(BitwiseOp::Xor, &lhs, 65, true, &[0], 1, false, 65, &mut out);
+    assert_eq!(out, lhs);
+    limbs_int_bitnot_into(&lhs, 65, true, 70, &mut [0; 2]);
+}
+
+#[test]
+fn bounded_power_and_shifts_at_maximum_width() {
+    let mut out = [0_u64; 1024];
+    assert_eq!(
+        limbs_int_pow_into::<1024>(&[2], 2, false, &[65534], 16, false, 65535, false, &mut out),
+        Ok(())
+    );
+    assert!(out[..1023].iter().all(|&word| word == 0));
+    assert_eq!(out[1023], 1 << 62);
+    assert_eq!(
+        limbs_int_pow_into::<1024>(&[2], 2, false, &[65535], 16, false, 65535, false, &mut out),
+        Err(PowError::Overflow)
+    );
+    assert_eq!(
+        limbs_int_shl_into(&[1], 1, false, &[65534], 16, false, 65535, &mut out),
+        Ok(())
+    );
+    assert_eq!(out[1023], 1 << 62);
+}
+
+#[test]
+fn bounded_power_matches_exact_magnus_oracle() {
+    for base in [-17_i64, -3, -2, -1, 0, 1, 2, 3, 17] {
+        let input = limbs_from_i128_buf(i128::from(base), 65);
+        let factor = Magnus::from_i64(base);
+        let mut exact = Magnus::one();
+        for exp in 0..=130_u64 {
+            for bits in [7, 63, 64, 65, 127, 128, 129, 255, 256, 511, 512] {
+                for signed in [false, true] {
+                    let fits = if signed {
+                        magnus_fits_signed(&exact, bits)
+                    } else {
+                        magnus_fits_unsigned(&exact, bits)
+                    };
+                    let mut output = vec![0; limb_count(bits)];
+                    let actual = limbs_int_pow_into::<8>(
+                        &input,
+                        65,
+                        true,
+                        &[exp],
+                        64,
+                        false,
+                        bits,
+                        signed,
+                        &mut output,
+                    );
+                    if fits {
+                        assert_eq!(actual, Ok(()), "{base}^{exp}, bits={bits}, signed={signed}");
+                        assert_eq!(
+                            output.as_slice(),
+                            &*limbs_from_magnus_wrapping(&exact, bits)
+                        );
+                    } else {
+                        assert_eq!(
+                            actual,
+                            Err(PowError::Overflow),
+                            "{base}^{exp}, bits={bits}, signed={signed}"
+                        );
+                    }
+                }
+            }
+            exact = exact
+                .mul_within(&factor, 2048)
+                .expect("bounded oracle product");
+        }
+    }
+}
