@@ -7,7 +7,7 @@
 //!
 //! Content-addressed immutable blob publication and verified reads live in [`blob_store`].
 //! Atomic generation commits and reader-pinned snapshots live in [`generation_store`].
-//! Garbage collection lives outside this module.
+//! Cache-scoped garbage collection, byte budgeting, clean, and bypass live in [`maintenance`].
 
 use std::fmt;
 
@@ -19,6 +19,7 @@ mod generation_store;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
+mod maintenance;
 mod manifest;
 mod policy_fingerprint;
 
@@ -82,6 +83,12 @@ pub use input_fingerprint::{
     LibrarySearchRootSnapshot, LockedProviderRootSnapshot, NegativeLookupRecord, NormaIdentity,
     ObservedImport, PackageInputFingerprint, ResolvedImportRecord, SelectedLibrarySnapshot,
     TemplateMountSnapshot,
+};
+pub use maintenance::{
+    CacheControlMode, CacheDegradationReason, CacheOpOutcome, CleanReport, DEFAULT_MAX_BYTES,
+    DEFAULT_STALE_TMP_AGE, FaultInjection, GcReport, IR_CACHE_BYPASS_ENV_VAR, MaintenanceError,
+    ManagedCache, StorageBudget, StoreFaultPolicy, clean_store, clean_store_at, collect_garbage,
+    collect_garbage_at, measure_store_bytes_if_exists,
 };
 pub use manifest::{
     EntryMetadata, GenerationId, GenerationManifest, ModuleArtifactRecord, PackageLinkKind,
