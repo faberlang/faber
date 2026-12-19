@@ -195,3 +195,284 @@ fn emit_lir_links_norma_console_print_and_format() {
         );
     }
 }
+
+fn validate_lir_sexp_bytes(bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|err| format!("invalid UTF-8: {err}"))?;
+    let payload = text
+        .strip_prefix("+++ sexp lir\n")
+        .ok_or_else(|| "missing standalone `+++ sexp lir` header".to_owned())?;
+    let program = radix_lir::sexp::decode(payload).map_err(|err| err.to_string())?;
+    radix_lir::validate(&program).map_err(|errors| {
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
+    Ok(())
+}
+
+#[test]
+fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use radix::program::ir_cache::{
+        CacheControlMode, GenerationStore, HOST_LIR_CACHE_SCHEMA_VERSION, HostLirAbiProfile,
+        HostLirCache, HostLirCacheKey, HostLirCacheKeyError, HostLirCacheKeyInputs, HostLirEndian,
+        HostLirLookupOutcome, HostLirLoweringSettings, HostLirMissReason, LogicalModuleId,
+        ManagedCache, PackageInstanceId, PayloadEncoding, Sha256Hex, StorageBudget,
+        StoreFaultPolicy,
+    };
+
+    // Guard against drift between radix-program's default ABI profile and radix-lir's clif-host.
+    let target = radix_lir::Target::clif_host();
+    let abi = HostLirAbiProfile::clif_host();
+    let expected_features: BTreeSet<String> = target
+        .features
+        .iter()
+        .map(|f| f.name().to_owned())
+        .collect();
+    assert_eq!(abi.ptr_bytes, target.ptr_bytes);
+    assert_eq!(abi.endian, HostLirEndian::Little);
+    assert_eq!(abi.stack_align, target.stack_align);
+    assert_eq!(abi.red_zone_bytes, target.red_zone_bytes);
+    assert_eq!(abi.simd_bytes, target.simd_bytes);
+    assert_eq!(abi.max_fast_returns, target.max_fast_returns);
+    assert_eq!(abi.call_conv, radix_lir::CallConv::FaberFast.name());
+    assert_eq!(abi.features, expected_features);
+
+    // PortableLirProfile::clif_host() matches the exact same target & schema facts.
+    let service_profile = radix::services::PortableLirProfile::clif_host();
+    assert_eq!(
+        service_profile.schema_version,
+        radix_lir::sexp::SCHEMA_VERSION
+    );
+    assert_eq!(service_profile.target_id, target.id.0);
+    assert_eq!(service_profile.ptr_bytes, abi.ptr_bytes);
+    assert_eq!(service_profile.stack_align, abi.stack_align);
+    assert_eq!(service_profile.red_zone_bytes, abi.red_zone_bytes);
+    assert_eq!(service_profile.simd_bytes, abi.simd_bytes);
+    assert_eq!(service_profile.max_fast_returns, abi.max_fast_returns);
+    assert_eq!(service_profile.call_conv, abi.call_conv);
+    assert_eq!(service_profile.layout_version, abi.layout_version);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cache = HostLirCache::new(ManagedCache::new(
+        GenerationStore::new(dir.path()),
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    ));
+    let pkg = PackageInstanceId::new("host-lir-probe", "0.1.0", "root").expect("pkg");
+    let module = LogicalModuleId::new(pkg, "src/probe.fab").expect("module");
+    let fresh =
+        radix::services::emit_portable_lir_document("probe.fab", LIR_FIXTURE, test_config())
+            .expect("fresh emit")
+            .text;
+    let base = HostLirCacheKeyInputs {
+        cache_schema_version: HOST_LIR_CACHE_SCHEMA_VERSION,
+        lir_schema_version: radix_lir::sexp::SCHEMA_VERSION,
+        module,
+        input_ir_digest: Sha256Hex::of_bytes(LIR_FIXTURE.as_bytes()),
+        imported_interface_digests: BTreeMap::new(),
+        producer_version: env!("CARGO_PKG_VERSION").to_owned(),
+        producer_build_identity: Some("test-build-id".to_owned()),
+        edition: "balbus".to_owned(),
+        target_id: target.id.0.clone(),
+        abi,
+        lowering: HostLirLoweringSettings::default(),
+        package_transport: false,
+    };
+
+    // Package LIR transport remains disabled.
+    let mut pkg_lir = base.clone();
+    pkg_lir.package_transport = true;
+    assert_eq!(
+        HostLirCacheKey::derive(&pkg_lir).expect_err("package LIR stays disabled"),
+        HostLirCacheKeyError::PackageLirDisabled
+    );
+
+    let emit_count = AtomicUsize::new(0);
+    let compute = || {
+        emit_count.fetch_add(1, Ordering::Relaxed);
+        radix::services::emit_portable_lir_document("probe.fab", LIR_FIXTURE, test_config())
+            .map(|o| o.text.into_bytes())
+            .map_err(|errs| errs.join("\n"))
+    };
+
+    // First call computes; second call hits and matches fresh emit byte-for-byte.
+    let first = cache
+        .lookup_or_compute(
+            &base,
+            PayloadEncoding::Text,
+            validate_lir_sexp_bytes,
+            compute,
+        )
+        .expect("first compute");
+    assert!(!first.is_hit());
+    assert_eq!(first.bytes(), fresh.as_bytes());
+    assert_eq!(emit_count.load(Ordering::Relaxed), 1);
+
+    let hit = cache
+        .lookup_or_compute(
+            &base,
+            PayloadEncoding::Text,
+            validate_lir_sexp_bytes,
+            compute,
+        )
+        .expect("repeated hit");
+    assert!(hit.is_hit());
+    assert_eq!(hit.bytes(), fresh.as_bytes());
+    assert_eq!(emit_count.load(Ordering::Relaxed), 1);
+
+    // Independent misses: input, ABI, target, schema.
+    let mut changed_input = base.clone();
+    changed_input.input_ir_digest = Sha256Hex::of_bytes(b"changed-input-ir");
+    assert!(matches!(
+        cache
+            .lookup(&changed_input, validate_lir_sexp_bytes)
+            .expect("input miss"),
+        HostLirLookupOutcome::Miss(HostLirMissReason::KeyMismatch { .. })
+    ));
+
+    let mut changed_abi = base.clone();
+    changed_abi.abi.red_zone_bytes = 128;
+    assert_eq!(
+        cache
+            .lookup(&changed_abi, validate_lir_sexp_bytes)
+            .expect("abi miss"),
+        HostLirLookupOutcome::Miss(HostLirMissReason::EntryNotFound)
+    );
+
+    let mut changed_target = base.clone();
+    changed_target.target_id = "aarch64-apple-darwin".to_owned();
+    assert_eq!(
+        cache
+            .lookup(&changed_target, validate_lir_sexp_bytes)
+            .expect("target miss"),
+        HostLirLookupOutcome::Miss(HostLirMissReason::EntryNotFound)
+    );
+
+    let mut changed_schema = base.clone();
+    changed_schema.lir_schema_version = radix_lir::sexp::SCHEMA_VERSION + 1;
+    assert_eq!(
+        cache
+            .lookup(&changed_schema, validate_lir_sexp_bytes)
+            .expect("schema miss"),
+        HostLirLookupOutcome::Miss(HostLirMissReason::EntryNotFound)
+    );
+
+    // Corrupt/invalid payloads (truncated, legacy target, schema mismatch, bad alignment) are
+    // rejected before use with clean recompute matching fresh emit.
+    let bad_align_program = radix_lir::Program {
+        name: "bad_align".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![radix_lir::Function {
+            id: radix_lir::FuncId(0),
+            name: "bad_align".to_owned(),
+            sig: radix_lir::Sig {
+                params: vec![radix_lir::Ty::Ptr],
+                rets: vec![radix_lir::Ty::I32],
+                cc: radix_lir::CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![radix_lir::Block {
+                id: radix_lir::BlockId(0),
+                hint: radix_lir::BlockHint::Normal,
+                params: vec![(radix_lir::ValId(0), radix_lir::Ty::Ptr)],
+                insts: vec![radix_lir::Inst {
+                    results: vec![(radix_lir::ValId(1), radix_lir::Ty::I32)],
+                    op: radix_lir::Op::Load {
+                        addr: radix_lir::ValId(0),
+                        offset: 0,
+                        ty: radix_lir::Ty::I32,
+                        flags: radix_lir::MemFlags {
+                            align: radix_lir::AlignFact::Bytes(3),
+                            volatile: false,
+                        },
+                    },
+                }],
+                term: radix_lir::Term::Return {
+                    vals: vec![radix_lir::ValId(1)],
+                },
+            }],
+        }],
+    };
+    let bad_align_doc = radix_lir::sexp::format_section(&bad_align_program);
+    let truncated_doc = &fresh[..fresh.len() / 2];
+    let legacy_doc = fresh.replacen("(schema 1)", "(schema 1) (target \"clif-host\")", 1);
+    let wrong_schema_doc = fresh.replacen("(schema 1)", "(schema 2)", 1);
+
+    for (label, bad_bytes) in [
+        ("truncated", truncated_doc.as_bytes()),
+        ("legacy_target", legacy_doc.as_bytes()),
+        ("schema_mismatch", wrong_schema_doc.as_bytes()),
+        ("invalid_align", bad_align_doc.as_bytes()),
+    ] {
+        // Real validator rejects the bad payload directly, matching fresh emit rejection.
+        assert!(
+            validate_lir_sexp_bytes(bad_bytes).is_err(),
+            "{label} payload must fail real LIR validation"
+        );
+        // Even if stored with a matching key and intact SHA-256 blob, lookup rejects it before use.
+        cache
+            .publish(&base, bad_bytes, PayloadEncoding::Text, |_| Ok(()))
+            .expect("seed bad bytes");
+        let miss = cache
+            .lookup(&base, validate_lir_sexp_bytes)
+            .expect("lookup bad bytes");
+        assert!(
+            matches!(
+                miss,
+                HostLirLookupOutcome::Miss(HostLirMissReason::InvalidPayload { .. })
+            ),
+            "{label} must fail closed as InvalidPayload, got {miss:?}"
+        );
+        // Recompute cleanly recovers the exact fresh emit bytes.
+        let recovered = cache
+            .lookup_or_compute(
+                &base,
+                PayloadEncoding::Text,
+                validate_lir_sexp_bytes,
+                compute,
+            )
+            .expect("recover cleanly");
+        assert!(!recovered.is_hit(), "{label} must recompute");
+        assert_eq!(
+            recovered.bytes(),
+            fresh.as_bytes(),
+            "{label} must match fresh emit"
+        );
+    }
+
+    // Stamped dual document reuse hits on fresh cache and falls back cleanly on truncated section.
+    let split = radix::module::driver::split_frontmatter(LIR_FIXTURE).expect("split");
+    let stamp = radix::services::portable_lir_freshness_stamp(split.body, &[]);
+    let body_payload = fresh.strip_prefix("+++ sexp lir\n").expect("strip header");
+    let stamped_fresh =
+        radix::module::driver::splice_lir_section(LIR_FIXTURE, Some(&stamp), body_payload)
+            .expect("splice fresh");
+    let _ = radix::services::take_lir_section_cache_hits();
+    let reused =
+        radix::services::emit_portable_lir_document("probe.fab", &stamped_fresh, test_config())
+            .expect("emit from stamped fresh");
+    assert_eq!(radix::services::take_lir_section_cache_hits(), 1);
+    assert_eq!(reused.text, fresh);
+
+    let stamped_truncated = radix::module::driver::splice_lir_section(
+        LIR_FIXTURE,
+        Some(&stamp),
+        &body_payload[..body_payload.len() / 2],
+    )
+    .expect("splice truncated");
+    let _ = radix::services::take_lir_section_cache_hits();
+    let fallback =
+        radix::services::emit_portable_lir_document("probe.fab", &stamped_truncated, test_config())
+            .expect("emit fallback from truncated");
+    assert_eq!(radix::services::take_lir_section_cache_hits(), 0);
+    assert_eq!(fallback.text, fresh);
+}

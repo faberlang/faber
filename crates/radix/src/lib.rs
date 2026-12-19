@@ -213,6 +213,14 @@ pub mod services {
         target_capabilities, target_capabilities_for_surface, target_extension, target_leaves,
         target_leaves_label, target_name,
     };
+    /// Schema-1 LIR document emission and stamped `--cache` refresh, available with `lir`.
+    #[cfg(feature = "lir")]
+    pub use radix_module::services::{
+        PORTABLE_LIR_LAYOUT_VERSION, PortableLirOutput, PortableLirProfile,
+        emit_portable_lir_document, lower_validated_mir_to_lir_document,
+        portable_lir_freshness_stamp, portable_lir_freshness_stamp_for_profile,
+        refresh_portable_lir_cache, take_lir_section_cache_hits,
+    };
     /// Analyzed-source AIR inspection plus schema-1 document emission / `--cache`
     /// refresh, available with `device`. Never executes the program.
     #[cfg(feature = "device")]
@@ -237,12 +245,6 @@ pub mod services {
         prepare_portable_hir_package_document_with_omitted_providers,
         prepare_portable_hir_package_document_with_omitted_providers_compact,
         refresh_portable_hir_cache, verify_portable_hir_cache,
-    };
-    /// Schema-1 LIR document emission and stamped `--cache` refresh, available with `lir`.
-    #[cfg(feature = "lir")]
-    pub use radix_module::services::{
-        PortableLirOutput, emit_portable_lir_document, lower_validated_mir_to_lir_document,
-        portable_lir_freshness_stamp, refresh_portable_lir_cache, take_lir_section_cache_hits,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or

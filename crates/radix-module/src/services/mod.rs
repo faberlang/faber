@@ -103,7 +103,8 @@ pub use portable_hir::{
 /// Schema-1 LIR document emission and stamped `--cache` refresh. Available with `lir`.
 #[cfg(feature = "lir")]
 pub use portable_lir::{
-    PortableLirOutput, emit_portable_lir_document, lower_validated_mir_to_lir_document, portable_lir_freshness_stamp,
+    PORTABLE_LIR_LAYOUT_VERSION, PortableLirOutput, PortableLirProfile, emit_portable_lir_document,
+    lower_validated_mir_to_lir_document, portable_lir_freshness_stamp, portable_lir_freshness_stamp_for_profile,
     refresh_portable_lir_cache, take_lir_section_cache_hits,
 };
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.

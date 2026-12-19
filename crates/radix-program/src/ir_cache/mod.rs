@@ -18,6 +18,7 @@ mod exact_hit;
 mod generation_store;
 #[cfg(feature = "hir-fhir")]
 mod hir_validation;
+mod host_lir;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
@@ -79,6 +80,13 @@ pub use exact_hit::{
 pub use hir_validation::{
     ExternalDefValidationError, ValidatedExternalDefs, build_external_definition_map,
     decode_package_hir_sexp, validate_package_hir_artifact,
+};
+pub use host_lir::{
+    HOST_LIR_CACHE_SCHEMA_VERSION, HOST_LIR_DEFAULT_CALL_CONV, HOST_LIR_DEFAULT_LAYOUT_VERSION,
+    HOST_LIR_DISPLAY_NAME, HOST_LIR_PROFILE_CLIF_HOST, HostLirAbiProfile, HostLirCache,
+    HostLirCacheError, HostLirCacheKey, HostLirCacheKeyError, HostLirCacheKeyInputs,
+    HostLirCachedArtifact, HostLirComputeOutcome, HostLirEndian, HostLirLookupOutcome,
+    HostLirLoweringSettings, HostLirMissReason, HostLirPublishOutcome,
 };
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,

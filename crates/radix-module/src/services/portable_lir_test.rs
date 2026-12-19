@@ -286,6 +286,69 @@ fn portable_lir_freshness_stamp_covers_schema_target_body_and_digests() {
         portable_lir_freshness_stamp_for(radix_lir::sexp::SCHEMA_VERSION, "aarch64-apple-darwin", "main {}\n", &a),
         "stamp must change with target profile"
     );
+
+    let default_profile = super::PortableLirProfile::clif_host();
+    assert_eq!(
+        base,
+        super::portable_lir_freshness_stamp_for_profile(&default_profile, "main {}\n", &a),
+        "default helper must match explicit clif-host profile"
+    );
+
+    let mut ptr4 = default_profile.clone();
+    ptr4.ptr_bytes = 4;
+    assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&ptr4, "main {}\n", &a));
+
+    let mut big_endian = default_profile.clone();
+    big_endian.endian = radix_lir::Endian::Big;
+    assert_ne!(
+        base,
+        super::portable_lir_freshness_stamp_for_profile(&big_endian, "main {}\n", &a)
+    );
+
+    let mut align32 = default_profile.clone();
+    align32.stack_align = 32;
+    assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&align32, "main {}\n", &a));
+
+    let mut red_zone = default_profile.clone();
+    red_zone.red_zone_bytes = 128;
+    assert_ne!(
+        base,
+        super::portable_lir_freshness_stamp_for_profile(&red_zone, "main {}\n", &a)
+    );
+
+    let mut simd32 = default_profile.clone();
+    simd32.simd_bytes = 32;
+    assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&simd32, "main {}\n", &a));
+
+    let mut max_rets = default_profile.clone();
+    max_rets.max_fast_returns = 1;
+    assert_ne!(
+        base,
+        super::portable_lir_freshness_stamp_for_profile(&max_rets, "main {}\n", &a)
+    );
+
+    let mut cc_c = default_profile.clone();
+    cc_c.call_conv = radix_lir::CallConv::PlatformC.name();
+    assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&cc_c, "main {}\n", &a));
+
+    let mut layout2 = default_profile.clone();
+    layout2.layout_version = 2;
+    assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&layout2, "main {}\n", &a));
+
+    let mut less_features = default_profile.clone();
+    less_features.features.retain(|f| *f != "fma");
+    assert_ne!(
+        base,
+        super::portable_lir_freshness_stamp_for_profile(&less_features, "main {}\n", &a)
+    );
+
+    let mut arena = default_profile.clone();
+    arena.thread_arena = true;
+    assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&arena, "main {}\n", &a));
+
+    let mut helpers = default_profile;
+    helpers.infer_kernel_helpers = !helpers.infer_kernel_helpers;
+    assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&helpers, "main {}\n", &a));
     #[cfg(feature = "hir-fhir")]
     assert_ne!(
         base,
