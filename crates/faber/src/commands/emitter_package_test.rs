@@ -1634,3 +1634,624 @@ fn select_local_provider_edges_scales_with_graph_and_ignores_body_size() {
     let body_40 = stats_by_case[4];
     assert_eq!(body_40, body_0);
 }
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn measure_prepared_transport(
+    transport: &tempfile::TempDir,
+    params: DiamondFixtureParams,
+) -> (
+    radix_hir_fhir::emitter_package::EmitterPackage,
+    std::collections::BTreeMap<String, String>,
+    DiamondTransportStats,
+) {
+    let package_json_bytes_vec = std::fs::read(transport.path().join("package.json")).unwrap();
+    let package_json_bytes = package_json_bytes_vec.len();
+    let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
+        serde_json::from_slice(&package_json_bytes_vec).unwrap();
+    envelope.validate().unwrap();
+    let mut documents = std::collections::BTreeMap::new();
+    let mut total_document_bytes = 0usize;
+    let mut largest_document_name = String::new();
+    let mut largest_document_bytes = 0usize;
+    let mut direct_embedded_providers = 0usize;
+    let mut total_embedded_providers = 0usize;
+    let mut failed_embedded_providers = 0usize;
+    let mut local_edge_count = 0usize;
+
+    for module in &envelope.modules {
+        local_edge_count += module.imports.len();
+        let text = std::fs::read_to_string(transport.path().join(&module.document)).unwrap();
+        let bytes = text.len();
+        total_document_bytes += bytes;
+        if bytes > largest_document_bytes {
+            largest_document_bytes = bytes;
+            largest_document_name = format!("{} ({})", module.document, module.source);
+        }
+        let split = radix::module::driver::split_frontmatter(&text).unwrap();
+        let artifact = radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+        direct_embedded_providers += artifact.provider_units.len();
+        let (nested_total, nested_failed) = count_embedded_providers(&artifact.provider_units);
+        total_embedded_providers += nested_total;
+        failed_embedded_providers += nested_failed;
+        documents.insert(module.document.clone(), text);
+    }
+
+    let loaded = radix_hir_fhir::emitter_package::load_units(&envelope, |name| {
+        documents
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("missing {name}"))
+    })
+    .unwrap();
+    assert_eq!(loaded.len(), envelope.modules.len());
+
+    let stats = DiamondTransportStats {
+        fan_out: params.fan_out,
+        cross_links: params.cross_links,
+        body_lines: params.body_lines,
+        source_lines: 0,
+        local_module_count: envelope.modules.len(),
+        local_edge_count,
+        document_count: envelope.modules.len(),
+        total_document_bytes,
+        package_json_bytes,
+        largest_document_name,
+        largest_document_bytes,
+        direct_embedded_providers,
+        total_embedded_providers,
+        failed_embedded_providers,
+    };
+    (envelope, documents, stats)
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn package_only_reduced_hir_avoids_diamond_snapshots_and_preserves_libraries() {
+    use crate::commands::emitter_package::{
+        PackageProviderCarriage, prepare, prepare_with_carriage, select_local_provider_edges,
+    };
+
+    for fan_out in [2usize, 4usize, 12usize] {
+        let params = DiamondFixtureParams {
+            fan_out,
+            cross_links: 0,
+            body_lines: 0,
+        };
+        let fixture = generate_shared_import_diamond(params);
+        let input = fixture.consumer_dir.to_str().unwrap();
+
+        let full_default = prepare(
+            input,
+            Some(&fixture.vendor_home),
+            true,
+            false,
+            None,
+            None,
+            None,
+            None,
+            false,
+            "hirpackage",
+            true,
+        )
+        .unwrap();
+        let full_explicit = prepare_with_carriage(
+            input,
+            Some(&fixture.vendor_home),
+            true,
+            false,
+            None,
+            None,
+            None,
+            None,
+            false,
+            "hirpackage",
+            true,
+            PackageProviderCarriage::Full,
+        )
+        .unwrap();
+        let reduced = prepare_with_carriage(
+            input,
+            Some(&fixture.vendor_home),
+            true,
+            false,
+            None,
+            None,
+            None,
+            None,
+            false,
+            "hirpackage",
+            true,
+            PackageProviderCarriage::OmitLocalDocuments,
+        )
+        .unwrap();
+
+        // Default prepare() path stays byte-for-byte identical to explicit Full carriage.
+        let full_default_json =
+            std::fs::read_to_string(full_default.path().join("package.json")).unwrap();
+        let full_explicit_json =
+            std::fs::read_to_string(full_explicit.path().join("package.json")).unwrap();
+        assert_eq!(full_default_json, full_explicit_json);
+
+        let (_full_env, full_docs, full_stats) = measure_prepared_transport(&full_default, params);
+        let (_full_exp_env, full_exp_docs, _full_exp_stats) =
+            measure_prepared_transport(&full_explicit, params);
+        assert_eq!(full_docs, full_exp_docs);
+
+        let (reduced_env, reduced_docs, reduced_stats) =
+            measure_prepared_transport(&reduced, params);
+        let analyzed = analyze_diamond_package(&fixture);
+        let selection = select_local_provider_edges(&analyzed).unwrap();
+
+        for module in &reduced_env.modules {
+            let text = &reduced_docs[&module.document];
+            let split = radix::module::driver::split_frontmatter(text).unwrap();
+            let artifact =
+                radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+            if let Some(omittable) = selection.omittable_spellings(&module.source) {
+                for spelling in omittable.keys() {
+                    assert!(
+                        !artifact.provider_units.contains_key(spelling),
+                        "{} must omit proved local provider {spelling}",
+                        module.source
+                    );
+                }
+            }
+            if module.source == "src/main.fab" {
+                assert!(artifact.provider_units.contains_key("extlib:badge"));
+                assert!(artifact.provider_units.contains_key("norma:console"));
+            } else if module.source == "src/alt/util.fab"
+                || (module.source.starts_with("src/mid/branch_")
+                    && module.source.ends_with("/node.fab"))
+            {
+                assert!(artifact.provider_units.contains_key("extlib:badge"));
+            }
+        }
+
+        // Exact library-only direct carriage count: main(2: extlib:badge + norma:console)
+        // + alt/util(1: extlib:badge) + fan_out nodes(1 each: extlib:badge).
+        assert_eq!(reduced_stats.direct_embedded_providers, 3 + fan_out);
+        assert!(reduced_stats.total_document_bytes < full_stats.total_document_bytes);
+        assert!(reduced_stats.largest_document_bytes < full_stats.largest_document_bytes);
+        assert!(reduced_stats.total_embedded_providers < full_stats.total_embedded_providers);
+
+        println!(
+            "DIAMOND_REDUCED_COMPARE fan_out={fan_out} docs={} full_bytes={} reduced_bytes={} full_largest={} reduced_largest={} full_direct_providers={} reduced_direct_providers={} full_total_providers={} reduced_total_providers={}",
+            reduced_stats.document_count,
+            full_stats.total_document_bytes,
+            reduced_stats.total_document_bytes,
+            full_stats.largest_document_bytes,
+            reduced_stats.largest_document_bytes,
+            full_stats.direct_embedded_providers,
+            reduced_stats.direct_embedded_providers,
+            full_stats.total_embedded_providers,
+            reduced_stats.total_embedded_providers,
+        );
+    }
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn package_only_reduced_hir_never_locks_omitted_local_providers_before_encoding() {
+    use crate::commands::emitter_package::{
+        encode_package_module_hir, select_local_provider_edges,
+    };
+
+    let params = DiamondFixtureParams {
+        fan_out: 2,
+        cross_links: 0,
+        body_lines: 0,
+    };
+    let fixture = generate_shared_import_diamond(params);
+    let package = analyze_diamond_package(&fixture);
+    let selection = select_local_provider_edges(&package).unwrap();
+    let main_node = package.entry_node().unwrap();
+    let input = faber_cli::package::absolutize_path(&fixture.consumer_dir);
+    let config = faber_cli::package::apply_manifest_check_budgets(
+        faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir),
+        &input,
+        None,
+        None,
+    )
+    .with_library_home(faber_cli::package::absolutize_path(&fixture.vendor_home));
+
+    let full_baseline =
+        encode_package_module_hir("src/main.fab", &main_node.analysis, &config, false, None)
+            .unwrap();
+    let direct_full = radix::services::encode_portable_hir_package_document(
+        "src/main.fab",
+        &main_node.analysis,
+        &config,
+        false,
+    )
+    .unwrap();
+    assert_eq!(full_baseline, direct_full);
+
+    // Hold locks on every unique proved omitted local provider of `src/main.fab`.
+    let mut locked_ptrs = std::collections::BTreeSet::new();
+    let mut guards = Vec::new();
+    for spelling in selection
+        .omittable_spellings("src/main.fab")
+        .unwrap()
+        .keys()
+    {
+        if let Some(radix::module::driver::CarriedProviderUnit::Unit(shared)) =
+            main_node.analysis.provider_units.get(spelling)
+            && locked_ptrs.insert(std::sync::Arc::as_ptr(shared) as usize)
+        {
+            guards.push(shared.lock().unwrap());
+        }
+    }
+    assert!(!guards.is_empty());
+
+    let reduced_neutral = encode_package_module_hir(
+        "src/main.fab",
+        &main_node.analysis,
+        &config,
+        false,
+        Some(&selection),
+    )
+    .unwrap();
+    let reduced_widened = encode_package_module_hir(
+        "src/main.fab",
+        &main_node.analysis,
+        &config,
+        true,
+        Some(&selection),
+    )
+    .unwrap();
+    drop(guards);
+
+    for doc in [&reduced_neutral, &reduced_widened] {
+        let split = radix::module::driver::split_frontmatter(doc).unwrap();
+        let artifact = radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+        assert_eq!(
+            artifact
+                .provider_units
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["extlib:badge", "norma:console"]
+        );
+    }
+
+    let full_after =
+        encode_package_module_hir("src/main.fab", &main_node.analysis, &config, false, None)
+            .unwrap();
+    assert_eq!(full_baseline, full_after);
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+fn analyze_portable_fixture(
+    dir: &Path,
+    name: &str,
+    source: &str,
+) -> radix::module::driver::AnalyzedModule {
+    let config = radix::Config::default().with_target(radix::Target::HirFhir);
+    let session = radix::Session::new(config);
+    let path = dir.join(name);
+    let path_str = path.to_str().unwrap();
+    radix::program::analyze_prepared_program_name(&session, path_str, source).unwrap()
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn snapshot_omits_top_level_local_without_locking_and_preserves_nested_collision() {
+    use radix::module::driver::CarriedProviderUnit;
+    use radix_hir_fhir::ProviderCarriageEntryWire;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("inner.fab"),
+        "@ public\nfn value(int x) → int { return x + 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("helper.fab"),
+        "import from \"./inner\" inner\n@ public\nfn local_fn(int x) → int { return inner.value(x) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ext_helper.fab"),
+        "@ public\nfn ext_fn(int x) → int { return x + 10 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ext.fab"),
+        "import from \"./ext_helper\" ext_helper\n@ public\nfn run(int x) → int { return ext_helper.ext_fn(x) }\n",
+    )
+    .unwrap();
+    let main_src = concat!(
+        "import from \"./helper\" helper\n",
+        "import from \"./ext\" ext\n",
+        "main { print helper.local_fn(1)\n print ext.run(2) }\n",
+    );
+    std::fs::write(dir.path().join("main.fab"), main_src).unwrap();
+
+    let unit = analyze_portable_fixture(dir.path(), "main.fab", main_src);
+
+    // Clone the nested handle from `./ext` and re-insert it under the colliding
+    // raw spelling `./helper` inside `./ext`'s nested view.
+    let ext_shared = match unit.provider_units.get("./ext").unwrap() {
+        CarriedProviderUnit::Unit(shared) => shared.clone(),
+        CarriedProviderUnit::Failed { message } => panic!("unexpected failure: {message}"),
+    };
+    {
+        let mut ext_guard = ext_shared.lock().unwrap();
+        let colliding = ext_guard.nested.get("./ext_helper").unwrap().clone();
+        ext_guard.nested.insert("./helper", colliding);
+    }
+
+    // Hold locks on both top-level `./helper` and its nested `./inner` across
+    // pre-encoding snapshot construction to prove omitted top-level entries are
+    // never locked or recursed into.
+    let local_guard = unit
+        .provider_units
+        .get("./helper")
+        .unwrap()
+        .lock_unit()
+        .unwrap();
+    let inner_guard = local_guard
+        .nested
+        .get("./inner")
+        .unwrap()
+        .lock_unit()
+        .unwrap();
+
+    let omitted = BTreeSet::from(["./helper".to_owned()]);
+    let artifact = radix::hir::serialize::from_analyzed_with_omitted_providers(
+        &unit, "", "main.fab", &omitted,
+    );
+
+    drop(inner_guard);
+    drop(local_guard);
+
+    assert!(
+        !artifact.provider_units.contains_key("./helper"),
+        "omitted top-level local provider must not be snapshotted"
+    );
+    let Some(ProviderCarriageEntryWire::Unit(ext_wire)) = artifact.provider_units.get("./ext")
+    else {
+        panic!("retained provider `./ext` missing from pre-encoding snapshot");
+    };
+    assert!(
+        ext_wire.nested.contains_key("./ext_helper"),
+        "retained provider must keep its own nested dependencies"
+    );
+    assert!(
+        ext_wire.nested.contains_key("./helper"),
+        "omission filter must never recurse into retained nested provider spellings"
+    );
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn omission_never_drops_failed_provider_markers() {
+    use radix::module::driver::CarriedProviderUnit;
+    use radix_hir_fhir::ProviderCarriageEntryWire;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = "main { print 1 }\n";
+    std::fs::write(dir.path().join("main.fab"), source).unwrap();
+    let mut unit = analyze_portable_fixture(dir.path(), "main.fab", source);
+    unit.provider_units.insert(
+        "./helper",
+        CarriedProviderUnit::Failed {
+            message: "simulated analysis failure".to_owned(),
+        },
+    );
+
+    let omitted = BTreeSet::from(["./helper".to_owned()]);
+    let artifact = radix::hir::serialize::from_analyzed_with_omitted_providers(
+        &unit, "", "main.fab", &omitted,
+    );
+    match artifact.provider_units.get("./helper") {
+        Some(ProviderCarriageEntryWire::Failed { message }) => {
+            assert_eq!(message, "simulated analysis failure");
+        }
+        other => panic!("expected retained Failed marker, got {other:?}"),
+    }
+
+    let errors = radix::services::encode_portable_hir_package_document_with_omitted_providers(
+        "main.fab",
+        &unit,
+        &radix::Config::default(),
+        false,
+        &omitted,
+    )
+    .expect_err("package encoder must still reject retained Failed provider markers");
+    assert!(
+        errors.iter().any(radix::diagnostics::Diagnostic::is_error),
+        "expected error diagnostic for retained Failed marker"
+    );
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn reduced_package_encoding_exercises_both_float_widen_settings_without_mutating_shared_analysis() {
+    use radix_hir_fhir::ProviderCarriageEntryWire;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("local.fab"),
+        "@ public\nfn local_calc(f32 a, f32 b) → f32 { return (a + b) - a }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ext_leaf.fab"),
+        "@ public\nfn leaf_calc(f32 a, f32 b) → f32 { return (a + b) - a }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ext.fab"),
+        "import from \"./ext_leaf\" ext_leaf\n@ public\nfn ext_calc(f32 a, f32 b) → f32 { return ext_leaf.leaf_calc(a, b) }\n",
+    )
+    .unwrap();
+    let main_src = concat!(
+        "import from \"./local\" local\n",
+        "import from \"./ext\" ext\n",
+        "fn root_calc(f32 a, f32 b) → f32 { return (a + b) - a }\n",
+        "main { print root_calc(1.0, 2.0)\n print local.local_calc(1.0, 2.0)\n print ext.ext_calc(1.0, 2.0) }\n",
+    );
+    std::fs::write(dir.path().join("main.fab"), main_src).unwrap();
+
+    let unit = analyze_portable_fixture(dir.path(), "main.fab", main_src);
+    let config = radix::Config::default().with_target(radix::Target::HirFhir);
+    let full_before =
+        radix::services::encode_portable_hir_package_document("main.fab", &unit, &config, false)
+            .unwrap();
+
+    let local_guard = unit
+        .provider_units
+        .get("./local")
+        .unwrap()
+        .lock_unit()
+        .unwrap();
+    let omitted = BTreeSet::from(["./local".to_owned()]);
+    let reduced_neutral =
+        radix::services::encode_portable_hir_package_document_with_omitted_providers(
+            "main.fab", &unit, &config, false, &omitted,
+        )
+        .unwrap();
+    let reduced_widened =
+        radix::services::encode_portable_hir_package_document_with_omitted_providers(
+            "main.fab", &unit, &config, true, &omitted,
+        )
+        .unwrap();
+    drop(local_guard);
+
+    let decode_doc = |doc: &str| {
+        let split = radix::module::driver::split_frontmatter(doc).unwrap();
+        radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap()
+    };
+    let neutral_artifact = decode_doc(&reduced_neutral);
+    let widened_artifact = decode_doc(&reduced_widened);
+
+    assert!(!neutral_artifact.provider_units.contains_key("./local"));
+    assert!(!widened_artifact.provider_units.contains_key("./local"));
+    assert!(!format!("{:?}", neutral_artifact.hir).contains("Conversion"));
+    assert!(format!("{:?}", widened_artifact.hir).contains("Conversion"));
+
+    let ProviderCarriageEntryWire::Unit(neutral_ext) =
+        neutral_artifact.provider_units.get("./ext").unwrap()
+    else {
+        panic!("neutral retained ./ext missing");
+    };
+    let ProviderCarriageEntryWire::Unit(neutral_leaf) =
+        neutral_ext.nested.get("./ext_leaf").unwrap()
+    else {
+        panic!("neutral retained ./ext_leaf missing");
+    };
+    assert!(!format!("{:?}", neutral_leaf.hir).contains("Conversion"));
+
+    let ProviderCarriageEntryWire::Unit(widened_ext) =
+        widened_artifact.provider_units.get("./ext").unwrap()
+    else {
+        panic!("widened retained ./ext missing");
+    };
+    let ProviderCarriageEntryWire::Unit(widened_leaf) =
+        widened_ext.nested.get("./ext_leaf").unwrap()
+    else {
+        panic!("widened retained ./ext_leaf missing");
+    };
+    assert!(format!("{:?}", widened_leaf.hir).contains("Conversion"));
+
+    // Shared analysis and full encoding remain byte-for-byte untouched.
+    let full_after =
+        radix::services::encode_portable_hir_package_document("main.fab", &unit, &config, false)
+            .unwrap();
+    assert_eq!(full_before, full_after);
+    assert!(!format!("{:?}", unit.hir).contains("Conversion"));
+    let shared_local = unit
+        .provider_units
+        .get("./local")
+        .unwrap()
+        .lock_unit()
+        .unwrap();
+    assert!(!format!("{:?}", shared_local.hir).contains("Conversion"));
+    drop(shared_local);
+    let shared_ext = unit
+        .provider_units
+        .get("./ext")
+        .unwrap()
+        .lock_unit()
+        .unwrap();
+    let shared_leaf = shared_ext
+        .nested
+        .get("./ext_leaf")
+        .unwrap()
+        .lock_unit()
+        .unwrap();
+    assert!(!format!("{:?}", shared_leaf.hir).contains("Conversion"));
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn empty_omission_set_and_default_standalone_and_cache_paths_stay_identical() {
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("dep.fab"),
+        "@ public\nfn value() → int { return 7 }\n",
+    )
+    .unwrap();
+    let source = "import from \"./dep\" dep\nmain { print dep.value() }\n";
+    let main_path = dir.path().join("main.fab");
+    std::fs::write(&main_path, source).unwrap();
+
+    let config = radix::Config::default().with_target(radix::Target::HirFhir);
+    let unit = analyze_portable_fixture(dir.path(), "main.fab", source);
+
+    let mut full_artifact = radix::hir::serialize::from_analyzed(&unit, "", "main.fab");
+    let mut empty_omitted_artifact = radix::hir::serialize::from_analyzed_with_omitted_providers(
+        &unit,
+        "",
+        "main.fab",
+        &BTreeSet::new(),
+    );
+    full_artifact.analysis_stamp = 0;
+    empty_omitted_artifact.analysis_stamp = 0;
+    assert_eq!(
+        radix_hir_fhir::encode_sexp(&full_artifact).unwrap(),
+        radix_hir_fhir::encode_sexp(&empty_omitted_artifact).unwrap()
+    );
+
+    let standalone_a =
+        radix::services::emit_portable_hir_document(&config, main_path.to_str().unwrap(), source)
+            .unwrap();
+    let standalone_b =
+        radix::services::emit_portable_hir_document(&config, main_path.to_str().unwrap(), source)
+            .unwrap();
+    assert_eq!(standalone_a.text, standalone_b.text);
+    let standalone_split = radix::module::driver::split_frontmatter(&standalone_a.text).unwrap();
+    let standalone_artifact =
+        radix_hir_fhir::decode_sexp(standalone_split.hir_section().unwrap().content).unwrap();
+    assert!(standalone_artifact.provider_units.contains_key("./dep"));
+
+    let dual = format!("+++ toml\nlocale = \"en\"\n\n+++ faber\n{source}");
+    let cached_a = radix::services::refresh_portable_hir_cache(&config, &main_path, &dual).unwrap();
+    let cached_b = radix::services::refresh_portable_hir_cache(&config, &main_path, &dual).unwrap();
+    assert_eq!(cached_a.text, cached_b.text);
+    radix::services::verify_portable_hir_cache(&config, &main_path, &cached_a.text).unwrap();
+
+    let debug_payload =
+        radix::services::debug_portable_hir_payload(&config, main_path.to_str().unwrap(), &dual)
+            .unwrap();
+    let cache_split = radix::module::driver::split_frontmatter(&cached_a.text).unwrap();
+    let cache_section = cache_split.hir_section().unwrap();
+    assert_eq!(debug_payload.text, cache_section.content);
+    let cache_stamp = cache_section.digest.unwrap();
+    let mut expected_cache_artifact =
+        radix::hir::serialize::from_analyzed(&unit, cache_stamp, "main.fab");
+    expected_cache_artifact.analysis_stamp = 0;
+    expected_cache_artifact.provider_units.clear();
+    let mut expected_cache_text = radix_hir_fhir::encode_sexp(&expected_cache_artifact).unwrap();
+    if !expected_cache_text.ends_with('\n') {
+        expected_cache_text.push('\n');
+    }
+    assert_eq!(cache_section.content, expected_cache_text);
+}

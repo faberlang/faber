@@ -65,6 +65,28 @@ class FnState {
     mut list<int> break_depths
     mut list<int> cont_depths
     mut list<int> catch_depths
+    mut pe.PairAnalysis pair_analysis
+    mut list<int> elided_pair_defs
+    mut list<int> elided_pair_loc0
+    mut list<int> elided_pair_loc1
+    mut list<string> elided_pair_field0
+    mut list<string> elided_pair_field1
+
+    fn register_elided_pair(int def_id, int loc0, int loc1, string field0, string field1) → void {
+        self.elided_pair_defs.append(def_id)
+        self.elided_pair_loc0.append(loc0)
+        self.elided_pair_loc1.append(loc1)
+        self.elided_pair_field0.append(field0)
+        self.elided_pair_field1.append(field1)
+    }
+
+    fn find_elided_pair(int def_id) → int {
+        for range 0 ‥ self.elided_pair_defs.length() let i {
+            if self.elided_pair_defs[i] ≡ def_id then return i
+        }
+
+        return -1
+    }
 
     fn alloc_local(int def_id, int wasm_ty) → int {
         let int idx ← self.param_count + self.extra_locals.length()
@@ -1627,7 +1649,13 @@ class WasmEmitter {
             ctrl_depth ← 0,
             break_depths ← [],
             cont_depths ← [],
-            catch_depths ← []
+            catch_depths ← [],
+            pair_analysis ← pe.PairAnalysis { admitted ← [], rejected ← [] },
+            elided_pair_defs ← [],
+            elided_pair_loc0 ← [],
+            elided_pair_loc1 ← [],
+            elided_pair_field0 ← [],
+            elided_pair_field1 ← []
         }
         let bool mixed_display ← self.has_mixed_display_tokens()
 
@@ -1867,6 +1895,15 @@ class WasmEmitter {
         self.select_unit(fd.unit_id)
         self.policy_name ← fd.policy_name
         self.policy_value ← fd.policy_value
+        let pe.PairAnalysis pa ← pe.analyze_function_pairs(
+            self.htree,
+            self.type_nodes,
+            fd.unit_id,
+            self.units[fd.unit_id].items_node,
+            self.mod.structs,
+            fd.param_defs,
+            fd.body_node
+        )
         mut FnState st ← FnState {
             code ← [],
             extra_locals ← [],
@@ -1882,7 +1919,13 @@ class WasmEmitter {
             ctrl_depth ← 0,
             break_depths ← [],
             cont_depths ← [],
-            catch_depths ← []
+            catch_depths ← [],
+            pair_analysis ← pa,
+            elided_pair_defs ← [],
+            elided_pair_loc0 ← [],
+            elided_pair_loc1 ← [],
+            elided_pair_field0 ← [],
+            elided_pair_field1 ← []
         }
 
         for range 0 ‥ fd.param_defs.length() let i {
@@ -1921,7 +1964,13 @@ class WasmEmitter {
             ctrl_depth ← 0,
             break_depths ← [],
             cont_depths ← [],
-            catch_depths ← []
+            catch_depths ← [],
+            pair_analysis ← pe.PairAnalysis { admitted ← [], rejected ← [] },
+            elided_pair_defs ← [],
+            elided_pair_loc0 ← [],
+            elided_pair_loc1 ← [],
+            elided_pair_field0 ← [],
+            elided_pair_field1 ← []
         }
         self.emit_unit_display_tokens_init(mut st, fd.unit_id)
 
@@ -1937,6 +1986,15 @@ class WasmEmitter {
     fn emit_entry_block(int block_node) → void {
         self.select_unit(0)
         let int tidx ← self.mod.add_type([], [])
+        let pe.PairAnalysis pa ← pe.analyze_function_pairs(
+            self.htree,
+            self.type_nodes,
+            0,
+            self.units[0].items_node,
+            self.mod.structs,
+            [],
+            block_node
+        )
         mut FnState st ← FnState {
             code ← [],
             extra_locals ← [],
@@ -1952,7 +2010,13 @@ class WasmEmitter {
             ctrl_depth ← 0,
             break_depths ← [],
             cont_depths ← [],
-            catch_depths ← []
+            catch_depths ← [],
+            pair_analysis ← pa,
+            elided_pair_defs ← [],
+            elided_pair_loc0 ← [],
+            elided_pair_loc1 ← [],
+            elided_pair_field0 ← [],
+            elided_pair_field1 ← []
         }
         self.emit_display_tokens_init(mut st)
         self.emit_block(mut st, block_node)
@@ -2116,6 +2180,25 @@ class WasmEmitter {
         if hir.kid_count(self.htree, local_node) ≺ 5 then return
 
         let int def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, local_node, 1))
+
+        if def_id ≽ 0 {
+            let int adm_idx ← st.pair_analysis.find_admitted(def_id)
+
+            if adm_idx ≽ 0 {
+                # Keep proven temporary two-integer pairs in two i64 locals (#245),
+                # evaluating constructor operands once in source order.
+                let pe.ElidedPair ep ← st.pair_analysis.admitted[adm_idx]
+                let int loc0 ← st.alloc_local(-1, binary.VAL_I64)
+                let int loc1 ← st.alloc_local(-1, binary.VAL_I64)
+                self.emit_expr(mut st, ep.init_expr_0)
+                st.local_set(when ep.init_slot_0 ≡ 0 then loc0 else loc1)
+                self.emit_expr(mut st, ep.init_expr_1)
+                st.local_set(when ep.init_slot_1 ≡ 0 then loc0 else loc1)
+                st.register_elided_pair(def_id, loc0, loc1, ep.field_name_0, ep.field_name_1)
+                return
+            }
+        }
+
         let int ty_id ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, local_node, 3))
         let int init_node ← hir.kid_at(self.htree, local_node, 4)
 
@@ -5283,10 +5366,9 @@ class WasmEmitter {
         return -1
     }
 
-    # WHY (#244): Existing `StructMeta` host-backed struct construction path.
+    # Existing `StructMeta` host-backed struct construction path.
     # Every struct binding NOT admitted by `pair_elision.analyze_function_pairs`
     # falls back unconditionally here (allocating a host handle via `struct_<n>`).
-    # Issue #245 will bypass this only for proven local two-integer pairs.
     fn emit_ascribe(mut FnState st, int asc_node, int res_ty_id) → void {
         if hir.kid_count(self.htree, asc_node) ≺ 4 then return
 
@@ -5346,10 +5428,9 @@ class WasmEmitter {
         self.emit_wrap_if_option(mut st, res_ty_id, "struct")
     }
 
-    # WHY (#244): Existing `StructMeta` host-backed field load path.
-    # Every field read whose receiver is NOT an admitted binding in
-    # `pair_elision.PairAnalysis` falls back unconditionally here (`field_i32_to_*`).
-    # Issue #245 will lower admitted direct reads to `local.get` on the slot local.
+    # Field reads on admitted immutable two-integer pairs load directly from the
+    # slot local (`local.get`, #245). Every other field read falls back to the
+    # `StructMeta` host-backed path (`field_i32_to_*`).
     fn emit_field(mut FnState st, int field_node, int res_ty_id) → void {
         if hir.kid_count(self.htree, field_node) ≺ 3 then return
 
@@ -5360,8 +5441,24 @@ class WasmEmitter {
         if obj_kn ≽ 5 {
             let int obj_body ← hir.kid_at(self.htree, obj_node, 4)
 
-            if hir.head_sym(self.htree, obj_body) ≡ "path" {
+            if hir.head_sym(self.htree, obj_body) ≡ "path" and hir.kid_count(self.htree, obj_body) ≽ 2 {
                 let int rdef ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, obj_body, 1))
+                let int ep_idx ← st.find_elided_pair(rdef)
+
+                if ep_idx ≽ 0 {
+                    if fname ≡ st.elided_pair_field0[ep_idx] {
+                        st.local_get(st.elided_pair_loc0[ep_idx])
+                        self.emit_wrap_if_option(mut st, res_ty_id, "int")
+                        return
+                    }
+
+                    if fname ≡ st.elided_pair_field1[ep_idx] {
+                        st.local_get(st.elided_pair_loc1[ep_idx])
+                        self.emit_wrap_if_option(mut st, res_ty_id, "int")
+                        return
+                    }
+                }
+
                 let int target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
                 if target_uid ≽ 0 {
