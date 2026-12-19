@@ -108,6 +108,9 @@ class FnState {
     mut int sort_ret_loc
     mut int sort_ret_ty_id
     mut int sort_ret_opt_code
+    mut list<int> map_ret_depths
+    mut list<int> map_ret_ty_ids
+    mut list<int> map_ret_opt_codes
     mut pe.PairAnalysis pair_analysis
     mut list<int> elided_pair_defs
     mut list<int> elided_pair_loc0
@@ -187,6 +190,22 @@ class FnState {
         }
     }
 
+    fn rebind_local(int def_id, int idx, int wasm_ty, int ty_id) → void {
+        for range 0 ‥ self.local_defs.length() let i {
+            if self.local_defs[i] ≡ def_id {
+                self.local_indices[i] ← idx
+                self.local_types[i] ← wasm_ty
+                self.local_ty_ids[i] ← ty_id
+                return
+            }
+        }
+
+        self.local_defs.append(def_id)
+        self.local_indices.append(idx)
+        self.local_types.append(wasm_ty)
+        self.local_ty_ids.append(ty_id)
+    }
+
     fn is_boxed_def(int def_id) → bool {
         return ec.list_contains_int(self.boxed_defs, def_id)
     }
@@ -257,6 +276,9 @@ fn new_fn_state(
         sort_ret_loc ← -1,
         sort_ret_ty_id ← -1,
         sort_ret_opt_code ← 0,
+        map_ret_depths ← [],
+        map_ret_ty_ids ← [],
+        map_ret_opt_codes ← [],
         pair_analysis ← pair_analysis,
         elided_pair_defs ← [],
         elided_pair_loc0 ← [],

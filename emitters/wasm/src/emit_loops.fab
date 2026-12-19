@@ -1,0 +1,434 @@
++++ toml
+locale = "en"
+
++++ faber
+# Loop lowering and extended inc-dec bytecode helpers for `faber-emit-wasm`.
+
+import from "./binary"
+
+import from "./emit_state" let es
+
+import from "./module_builder" let mb
+
+@ public
+fn emit_range_header_from_handle(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int range_loc,
+    int idx_loc,
+    int end_loc,
+    int step_loc,
+    int asc_loc,
+    int incl_loc
+) → void {
+    st.local_get(range_loc)
+    st.call(mod.imp_interval_start)
+    st.local_set(idx_loc)
+    st.local_get(range_loc)
+    st.call(mod.imp_interval_end)
+    st.local_set(end_loc)
+    st.local_get(range_loc)
+    st.call(mod.imp_interval_step)
+    st.local_set(step_loc)
+    st.local_get(range_loc)
+    st.call(mod.imp_interval_inclusive)
+    st.local_set(incl_loc)
+    st.local_get(idx_loc)
+    st.local_get(end_loc)
+    st.op(binary.OP_I64_LE_S)
+    st.local_set(asc_loc)
+}
+
+@ public
+fn emit_dyn_range_exit_check(
+    mut es.FnState st,
+    int idx_loc,
+    int end_loc,
+    int asc_loc,
+    int incl_loc
+) → void {
+    st.local_get(asc_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(incl_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(idx_loc)
+    st.local_get(end_loc)
+    st.op(binary.OP_I64_GT_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 3)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(idx_loc)
+    st.local_get(end_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 3)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(incl_loc)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(idx_loc)
+    st.local_get(end_loc)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 3)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_ELSE)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.local_get(idx_loc)
+    st.local_get(end_loc)
+    st.op(binary.OP_I64_LE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 3)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_range_count(
+    mut es.FnState st,
+    int lower_loc,
+    int end_loc,
+    int step_loc,
+    bool inclusive,
+    int out_len_loc
+) → void {
+    let int span_loc ← st.alloc_local(-1, binary.VAL_I64)
+    st.local_get(end_loc)
+
+    if ¬inclusive {
+        st.i64_const(1)
+        st.op(binary.OP_I64_SUB)
+    }
+
+    st.local_get(lower_loc)
+    st.op(binary.OP_I64_SUB)
+    st.local_set(span_loc)
+    st.local_get(span_loc)
+    st.i64_const(0)
+    st.op(binary.OP_I64_LT_S)
+    st.op(binary.OP_IF)
+    st.op(binary.VAL_I64)
+    st.i64_const(0)
+    st.op(binary.OP_ELSE)
+    st.local_get(span_loc)
+    st.local_get(step_loc)
+    st.op(binary.OP_I64_DIV_S)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.op(binary.OP_END)
+    st.local_set(out_len_loc)
+}
+
+@ public
+fn emit_lockstep_len_check(
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int expected_len_loc,
+    int actual_len_loc
+) → void {
+    st.local_get(actual_len_loc)
+    st.local_get(expected_len_loc)
+    st.op(binary.OP_I64_NE)
+    st.op(binary.OP_IF)
+    st.op(binary.BLOCK_VOID)
+    es.emit_text_const(mut st, mut mod, "iteration sources must have equal length")
+    st.i32_const(0)
+    st.call(mod.imp_trap)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_field_load_slot(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int src_loc,
+    int slot,
+    int field_wty,
+    int dst_loc
+) → void {
+    st.local_get(src_loc)
+    st.i32_const(slot)
+
+    if field_wty ≡ binary.VAL_I64 {
+        st.call(mod.imp_field_get_i64)
+    }
+    elif field_wty ≡ binary.VAL_F64 {
+        st.call(mod.imp_field_get_f64)
+    }
+    else {
+        st.call(mod.imp_field_get_i32)
+    }
+
+    st.local_set(dst_loc)
+}
+
+@ public
+fn emit_inc_dec_delta(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int word_w,
+    int wide_w,
+    string op
+) → void {
+    if wide_w ≻ 0 {
+        st.i64_const(1)
+        st.call(mod.imp_wide_int)
+        st.i32_const(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+        st.i32_const(wide_w)
+        st.call(mod.imp_wide_op)
+        return
+    }
+
+    st.i64_const(1)
+    st.op(when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD)
+    es.mask_word(mut st, word_w)
+}
+
+@ public
+fn emit_inc_dec_local_ex(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int def_id,
+    int lidx,
+    int word_w,
+    int wide_w,
+    string op
+) → void {
+    if st.is_boxed_def(def_id) {
+        st.local_get(lidx)
+        st.i64_const(0)
+        st.local_get(lidx)
+        st.i64_const(0)
+        st.call(mod.imp_array_get)
+        emit_inc_dec_delta(mut st, mod, word_w, wide_w, op)
+        st.call(mod.imp_array_set)
+        return
+    }
+
+    st.local_get(lidx)
+    emit_inc_dec_delta(mut st, mod, word_w, wide_w, op)
+    st.local_set(lidx)
+}
+
+@ public
+fn emit_inc_dec_field_tail_ex(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int obj_tmp,
+    int slot,
+    int word_w,
+    int wide_w,
+    string op
+) → void {
+    st.local_set(obj_tmp)
+    st.local_get(obj_tmp)
+    st.i32_const(slot)
+    st.local_get(obj_tmp)
+    st.i32_const(slot)
+    st.call(mod.imp_field_get_i64)
+    emit_inc_dec_delta(mut st, mod, word_w, wide_w, op)
+    st.call(mod.imp_field_set_i64)
+}
+
+@ public
+fn emit_inc_dec_list_tail(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int idx_loc,
+    int word_w,
+    int wide_w,
+    string op
+) → void {
+    st.local_get(arr_loc)
+    st.local_get(idx_loc)
+    st.local_get(arr_loc)
+    st.local_get(idx_loc)
+    st.call(mod.imp_array_get)
+    emit_inc_dec_delta(mut st, mod, word_w, wide_w, op)
+    st.call(mod.imp_array_set)
+}
+
+@ public
+fn emit_block_loop_open(mut es.FnState st) → int {
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    let int break_d ← st.ctrl_depth
+    st.op(binary.OP_LOOP)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    return break_d
+}
+
+@ public
+fn emit_idx_exit_check(mut es.FnState st, int idx_loc, int len_loc) → void {
+    st.local_get(idx_loc)
+    st.local_get(len_loc)
+    st.op(binary.OP_I64_GE_S)
+    st.op(binary.OP_BR_IF)
+    binary.write_u32(mut st.code, 1)
+}
+
+@ public
+fn emit_cont_open(mut es.FnState st, int break_d) → int {
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    let int cont_d ← st.ctrl_depth
+    st.break_depths.append(break_d)
+    st.cont_depths.append(cont_d)
+    return cont_d
+}
+
+@ public
+fn emit_cont_close(mut es.FnState st) → void {
+    st.break_depths ← es.pop_last(st.break_depths)
+    st.cont_depths ← es.pop_last(st.cont_depths)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_idx_loop_close(mut es.FnState st, int idx_loc) → void {
+    st.local_get(idx_loc)
+    st.i64_const(1)
+    st.op(binary.OP_I64_ADD)
+    st.local_set(idx_loc)
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_loop_back_close(mut es.FnState st) → void {
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, 0)
+    st.ctrl_depth ← st.ctrl_depth - 2
+    st.op(binary.OP_END)
+    st.op(binary.OP_END)
+}
+
+@ public
+fn emit_init_arr_len(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    int arr_loc,
+    int len_loc,
+    int idx_loc
+) → void {
+    st.local_set(arr_loc)
+    st.local_get(arr_loc)
+    st.call(mod.imp_array_length)
+    st.local_set(len_loc)
+    st.i64_const(0)
+    st.local_set(idx_loc)
+}
+
+@ public
+fn emit_init_range_cur(
+    mut es.FnState st,
+    int lower_loc,
+    int end_loc,
+    bool descending,
+    bool inclusive,
+    int c_loc
+) → void {
+    if descending {
+        st.local_get(end_loc)
+
+        if ¬inclusive {
+            st.i64_const(1)
+            st.op(binary.OP_I64_SUB)
+        }
+
+        st.local_set(c_loc)
+        return
+    }
+
+    st.local_get(lower_loc)
+    st.local_set(c_loc)
+}
+
+@ public
+fn emit_bind_field_name(mut es.FnState st, mut mb.WasmModule mod, int name_def, string fname) → void {
+    if name_def ≺ 0 then return
+
+    let int n_loc ← st.alloc_local(-1, binary.VAL_I32)
+    es.emit_text_const(mut st, mut mod, fname)
+    st.local_set(n_loc)
+    st.rebind_local(name_def, n_loc, binary.VAL_I32, -1)
+}
+
+@ public
+fn emit_bind_field_val(
+    mut es.FnState st,
+    mb.WasmModule mod,
+    mb.StructMeta sm,
+    int src_loc,
+    int slot,
+    int def_id
+) → void {
+    if def_id ≺ 0 or slot ≺ 0 then return
+
+    let int fwty ← sm.field_types[slot]
+    let int fty_id ← sm.field_ty_ids[slot]
+    let int v_loc ← st.alloc_local(-1, fwty)
+    emit_field_load_slot(mut st, mod, src_loc, slot, fwty, v_loc)
+    st.rebind_local(def_id, v_loc, fwty, fty_id)
+}
+
+@ public
+fn emit_map_step_open(mut es.FnState st, int out_wty, int out_ty_id, int out_opt) → void {
+    st.op(binary.OP_BLOCK)
+    st.op(out_wty)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    st.map_ret_depths.append(st.ctrl_depth)
+    st.map_ret_ty_ids.append(out_ty_id)
+    st.map_ret_opt_codes.append(out_opt)
+}
+
+@ public
+fn emit_map_step_close(mut es.FnState st, int out_loc) → void {
+    st.map_ret_depths ← es.pop_last(st.map_ret_depths)
+    st.map_ret_ty_ids ← es.pop_last(st.map_ret_ty_ids)
+    st.map_ret_opt_codes ← es.pop_last(st.map_ret_opt_codes)
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+    st.local_set(out_loc)
+}
+
+@ public
+fn emit_map_ret_branch(mut es.FnState st, int mdepth) → void {
+    st.op(binary.OP_BR)
+    binary.write_u32(mut st.code, st.ctrl_depth - mdepth)
+}
+
+@ public
+fn emit_void_block_open(mut es.FnState st) → int {
+    st.op(binary.OP_BLOCK)
+    st.op(binary.BLOCK_VOID)
+    st.ctrl_depth ← st.ctrl_depth + 1
+    return st.ctrl_depth
+}
+
+@ public
+fn emit_void_block_close(mut es.FnState st) → void {
+    st.ctrl_depth ← st.ctrl_depth - 1
+    st.op(binary.OP_END)
+}

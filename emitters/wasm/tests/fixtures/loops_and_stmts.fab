@@ -1,0 +1,332 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Inner {
+    mut int count
+}
+
+class Outer {
+    mut Inner inner
+}
+
+class WideBox {
+    mut i128 w
+}
+
+class Exhibit {
+    let string title
+    let int rank
+    let bool active
+    const int CATALOG_SIZE = 99
+}
+
+fn guard_clamp(int value, int lo, int hi) → int {
+    guard {
+        if value ≺ lo {
+            return lo
+        }
+        if value ≻ hi {
+            return hi
+        }
+    }
+
+    return value
+}
+
+fn guard_loop_sum(list<int> xs) → int {
+    mut int total ← 0
+
+    for from xs let x {
+        guard {
+            if x ≺ 0 {
+                continue
+            }
+            if x ≡ 0 {
+                break
+            }
+        }
+
+        total ← total + x
+    }
+
+    return total
+}
+
+fn maybe_note(bool cond) → void {
+    if cond {
+        console.out ⇇ "pass=yes\n"
+    }
+    else {
+        pass
+    }
+}
+
+fn map_source(record<a: int, b: int> r) → record<a: int, b: int> {
+    console.out ⇇ "mf_src\n"
+    return r
+}
+
+fn map_transform(record<a: int, b: int> r) → record<a: int, b: int> {
+    return map from map_source(r) let x {
+        return x ∨ 8
+    }
+}
+
+fn map_names(record<a: int, b: bool> left, record<b: string, a: bool> right) → record<a: string, b: string> {
+    return map from left and right at [name] let x and y → string {
+        return name
+    }
+}
+
+fn map_passthrough(record<a: int, b: bool> r) → record<a: int, b: bool> {
+    return map from r let x {
+        match x {
+            case string as s {
+                return x
+            }
+            default {
+                return x
+            }
+        }
+    }
+}
+
+fn mixed_lockstep(list<int> xs, int n) → void {
+    for from xs with 0 ‥ n at [idx] let x with i {
+        console.out ⇇ "mix=§:§:§\n"(idx, x, i)
+    }
+}
+
+main {
+    # 1. for ref on map (sorted for deterministic parity)
+    let map<string, int> scores ← { "beta": 20, "alpha": 10, "gamma": 30 }
+    mut list<string> mrows ← []
+
+    for ref scores let k {
+        mrows.append("§=§"(k, scores[k]))
+    }
+
+    mrows.sort()
+
+    for from mrows let row {
+        console.out ⇇ "rm=§\n"(row)
+    }
+
+    # 2. for ref on list with while, if, break, continue
+    let list<int> nums ← [10, 20, 30, 40, 50]
+
+    for ref nums let i while i ≺ 4 if i ≢ 1 {
+        console.out ⇇ "rl=§:§\n"(i, nums[i])
+    }
+
+    for ref nums let i {
+        if i ≡ 1 then continue
+
+        if i ≡ 3 then break
+
+        console.out ⇇ "rlc=§\n"(nums[i])
+    }
+
+    # 3. for range on stored range values
+    let _ r_excl ← 0 ‥ 4
+    mut int s_excl ← 0
+
+    for range r_excl let i {
+        s_excl ← s_excl * 10 + i
+    }
+
+    let _ r_incl ← 1 … 4
+    mut int s_incl ← 0
+
+    for range r_incl let i {
+        s_incl ← s_incl * 10 + i
+    }
+
+    let _ r_step ← 0 ‥ 10 step 3
+    mut int s_step ← 0
+
+    for range r_step let i {
+        s_step ← s_step * 10 + i
+    }
+
+    let _ r_desc ← 10 ‥ 0 step 3
+    mut list<int> dvals ← []
+
+    for range r_desc let i {
+        dvals.append(i)
+    }
+
+    let _ r_desc_incl ← 10 … 0 step 5
+    mut list<int> divals ← []
+
+    for range r_desc_incl let i {
+        divals.append(i)
+    }
+
+    let _ r_empty ← 5 ‥ 5
+    mut int cnt_empty ← 0
+
+    for range r_empty let ? {
+        cnt_empty ← cnt_empty + 1
+    }
+
+    let _ r_single ← 5 … 5
+    mut int sum_single ← 0
+
+    for range r_single let i {
+        sum_single ← sum_single + i
+    }
+
+    let _ r_guard ← 0 ‥ 10
+    mut int s_guard ← 0
+
+    for range r_guard let i while i ≺ 6 if i ≢ 2 {
+        s_guard ← s_guard + i
+    }
+
+    console.out ⇇ "rng=§,§,§,§,§,§\n"(s_excl, s_incl, s_step, cnt_empty, sum_single, s_guard)
+    console.out ⇇ "d=§,§,§,§\n"(dvals[0], dvals[1], dvals[2], dvals[3])
+    console.out ⇇ "di=§,§,§\n"(divals[0], divals[1], divals[2])
+
+    # 4. for range with infinity + while guard
+    mut int inf_sum ← 0
+
+    for range 1 ‥ ∞ let k while k ≼ 4 {
+        inf_sum ← inf_sum + k
+    }
+
+    console.out ⇇ "inf=§\n"(inf_sum)
+
+    # 5. for-lockstep (lists, mixed range+list, at [idx], guards, break/continue)
+    let list<string> labels ← ["a", "b", "c"]
+    let list<int> vals ← [1, 2, 3]
+
+    for from labels with vals let lbl with v {
+        console.out ⇇ "ls=§:§\n"(lbl, v)
+    }
+
+    mixed_lockstep([4, 5, 6], 3)
+
+    let list<int> gx ← [3, -1, 5, 0, 9]
+    let list<int> gy ← [10, 20, 30, 40, 50]
+    mut int gacc ← 0
+
+    for from gx with gy let a with b while a ≢ 0 if a ≻ 0 {
+        gacc ← gacc + a + b
+    }
+
+    console.out ⇇ "lsg=§\n"(gacc)
+
+    mut int uacc ← 0
+
+    for from gx with gy let a with b until a ≡ 0 if a ≻ 0 {
+        uacc ← uacc + a + b
+    }
+
+    console.out ⇇ "lsu=§\n"(uacc)
+
+    # 6. for-fields (record, class + const excluded, match on concrete field type, filter/break)
+    let record<apples: int, pears: int, plums: int> harvest ← record<apples: int, pears: int, plums: int> { apples = 12, pears = 19, plums = 29 }
+    mut int ftotal ← 0
+    mut int fcount ← 0
+
+    for from harvest at [name] let value {
+        ftotal ← ftotal + value
+        fcount ← fcount + 1
+    }
+
+    console.out ⇇ "ffr=§:§\n"(fcount, ftotal)
+
+    let Exhibit display ← Exhibit { title = "walk", rank = 7, active = true }
+    mut list<string> erows ← []
+
+    for from display at [name] let value {
+        erows.append("§=§"(name, value))
+    }
+
+    erows.sort()
+
+    for from erows let row {
+        console.out ⇇ "ffc=§\n"(row)
+    }
+
+    for from display at [name] let value {
+        match value {
+            case string as s {
+                console.out ⇇ "ffm=§:s:§\n"(name, s)
+            }
+            case int as n {
+                console.out ⇇ "ffm=§:i:§\n"(name, n + 1)
+            }
+            case bool as b {
+                console.out ⇇ "ffm=§:b:§\n"(name, b)
+            }
+        }
+    }
+
+    for from harvest at [name] let value if value ≢ 19 {
+        console.out ⇇ "fff=§:§\n"(name, value)
+    }
+
+    for from harvest at [name] let value {
+        if name ≡ "pears" then break
+
+        console.out ⇇ "ffb=§:§\n"(name, value)
+    }
+
+    # 7. map-fields (source-once, lockstep + name, match default pass-through)
+    let record<a: int, b: int> mr ← record<a: int, b: int> { a = 3, b = 4 }
+    let record<a: int, b: int> mt ← map_transform(mr)
+    console.out ⇇ "mft=§,§\n"(mt.a, mt.b)
+
+    let record<a: int, b: bool> ml ← record<a: int, b: bool> { a = 1, b = true }
+    let record<b: string, a: bool> mr2 ← record<b: string, a: bool> { b = "ok", a = false }
+    let record<a: string, b: string> mn ← map_names(ml, mr2)
+    console.out ⇇ "mfn=§|§\n"(mn.a, mn.b)
+
+    let record<a: int, b: bool> mp ← map_passthrough(ml)
+    console.out ⇇ "mfp=§,§\n"(mp.a, mp.b)
+
+    # 8. pass
+    maybe_note(true)
+    maybe_note(false)
+
+    if false {
+        pass
+    }
+
+    # 9. guard (function early return and loop continue/break)
+    console.out ⇇ "gd=§,§,§\n"(guard_clamp(5, 0, 10), guard_clamp(-3, 0, 10), guard_clamp(15, 0, 10))
+    console.out ⇇ "gdl=§\n"(guard_loop_sum([4, -2, 7, 0, 100]))
+
+    # 10. inc-dec targets (local, list index, map index, nested field, wide local & field)
+    mut int lc ← 10
+    lc ↑
+    lc ↑
+    lc ↓
+
+    mut list<int> xs ← [1, 20, 30]
+    xs[1] ↑
+    xs[2] ↓
+
+    mut map<string, int> mp2 ← { "a": 5, "b": 9 }
+    mp2["a"] ↑
+    mp2["b"] ↓
+
+    mut Outer o ← Outer { inner = Inner { count = 7 } }
+    o.inner.count ↑
+    o.inner.count ↑
+    o.inner.count ↓
+
+    mut i128 wl ← 100
+    wl ↑
+    mut WideBox wb ← WideBox { w = 200 }
+    wb.w ↑
+    wb.w ↑
+    wb.w ↓
+
+    console.out ⇇ "id=§,§,§,§,§,§,§,§\n"(lc, xs[1], xs[2], mp2["a"], mp2["b"], o.inner.count, wl, wb.w)
+}

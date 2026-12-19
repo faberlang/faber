@@ -215,6 +215,7 @@ def test_fixtures_parity():
             "reject_record_eq",
             "operators_and_scalars",
             "sort_keyed_and_via",
+            "loops_and_stmts",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`

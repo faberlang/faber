@@ -1945,6 +1945,18 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       if (!inBounds) return 0;
       return (v - r.start) % r.step === 0n ? 1 : 0;
     },
+    __faber_rt_v1_interval_start(h) {
+      return handles.get(h).start;
+    },
+    __faber_rt_v1_interval_end(h) {
+      return handles.get(h).end;
+    },
+    __faber_rt_v1_interval_step(h) {
+      return handles.get(h).step;
+    },
+    __faber_rt_v1_interval_inclusive(h) {
+      return handles.get(h).inclusive ? 1 : 0;
+    },
     __faber_rt_v1_f64_slice_write(arrH, offset) {
       const mem = getMemory();
       if (!mem) throw new Error("wasm module does not export linear memory");
