@@ -1783,5 +1783,8 @@ pub unsafe extern "C" fn __faber_clif_v1_list_decode(
 }
 
 #[cfg(test)]
+#[path = "list_recycle_proof_test.rs"]
+mod list_recycle_proof_test;
+#[cfg(test)]
 #[path = "list_test.rs"]
 mod list_test;
