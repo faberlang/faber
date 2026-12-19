@@ -20,12 +20,14 @@ use crate::state::DefWitnessFlags;
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::{CodeWriter, FormatStyle};
+use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal,
-    HirOwnerRef, HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
+    DefId, HirBinOp, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirLiteral,
+    HirLocal, HirOwnerRef, HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Primitive, Type};
+use unicode_width::UnicodeWidthStr;
 
 /// Structural emptiness of a statement block slice for `Canonical`, `Compact`, and `Common` formatting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +198,7 @@ impl super::FaberCodegen<'_> {
         writer.write(" ");
         self.write_expr(cond, names, surface, writer);
         self.write_si_branch_body(
+            Some(cond),
             then_block,
             catch.is_none() && (else_block.is_none() || allow_chain_compact),
             names,
@@ -216,6 +219,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 self.write_expr(sin_cond, names, surface, writer);
                 self.write_si_branch_body(
+                    Some(sin_cond),
                     sin_then,
                     sin_catch.is_none() && allow_chain_compact,
                     names,
@@ -236,7 +240,7 @@ impl super::FaberCodegen<'_> {
                 break;
             } else {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Secus));
-                self.write_si_branch_body(block, allow_chain_compact, names, surface, writer);
+                self.write_si_branch_body(None, block, allow_chain_compact, names, surface, writer);
                 break;
             }
         }
@@ -444,8 +448,11 @@ impl super::FaberCodegen<'_> {
     /// `Canonical` always braces; `Compact` collapses eligible single-return (`∴`) and
     /// single-statement (`ergo`) blocks without trivia; `Common` collapses eligible standalone
     /// `if` guards to keyword `ergo`/`then <stmt>` (never `∴`) while bracing multi-branch chains.
+    /// `Common` further restricts that inline form to simple-condition control-flow exits that
+    /// fit the optional wrap width.
     pub(super) fn write_si_branch_body(
         &self,
+        cond: Option<&HirExpression>,
         block: &HirBlock,
         allow_compact: bool,
         names: &FxHashMap<DefId, Symbol>,
@@ -460,7 +467,8 @@ impl super::FaberCodegen<'_> {
         };
         if allow_compact
             && let Some(mode) = mode
-            && self.try_write_compact_block_body(
+            && self.try_write_if_then_body(
+                cond,
                 block,
                 block.end.is_none(),
                 mode,
@@ -473,6 +481,71 @@ impl super::FaberCodegen<'_> {
         }
 
         self.write_braced_block_from(block, 0, true, true, names, surface, writer);
+    }
+
+    /// Emit a compact `if`/`guard` body, applying `Common` inline-`if` restrictions.
+    #[allow(clippy::too_many_arguments)]
+    fn try_write_if_then_body(
+        &self,
+        cond: Option<&HirExpression>,
+        block: &HirBlock,
+        allow_tail_return: bool,
+        mode: CompactBlockMode,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) -> bool {
+        if self.format_style.is_common() && !self.common_if_may_inline(cond, block) {
+            return false;
+        }
+        let mark = writer.mark();
+        let start = writer.as_str().len();
+        if !self.try_write_compact_block_body(
+            block,
+            allow_tail_return,
+            mode,
+            names,
+            surface,
+            writer,
+        ) {
+            return false;
+        }
+        if self.format_style.is_common()
+            && (writer.as_str()[start..].contains('\n')
+                || self.common_inline_line_exceeds_format_width(writer))
+        {
+            writer.rewind(mark);
+            return false;
+        }
+        true
+    }
+
+    /// Whether `Common` may emit `if <cond> then <stmt>` on one line.
+    ///
+    /// Inline form is reserved for a simple condition (no `and`/`or`) and a
+    /// pure control-flow exit (`return`, `throw`, `break`, `continue`).
+    fn common_if_may_inline(&self, cond: Option<&HirExpression>, block: &HirBlock) -> bool {
+        let Some(cond) = cond else {
+            return false;
+        };
+        if cond_has_compound_and_or(cond) {
+            return false;
+        }
+        if let Some(tail) = block.expr.as_deref() {
+            return block.statements.is_empty() && self.is_compact_then_expr(tail);
+        }
+        block.statements.len() == 1 && is_common_inline_if_exit_stmt(&block.statements[0])
+    }
+
+    /// Whether the current writer line exceeds the existing wrap width.
+    ///
+    /// Unset width means wrapping is off, so no width-based brace applies.
+    fn common_inline_line_exceeds_format_width(&self, writer: &CodeWriter) -> bool {
+        let Some(width) = self.format_width else {
+            return false;
+        };
+        let line = writer.as_str().rsplit('\n').next().unwrap_or("");
+        UnicodeWidthStr::width(line) > width
     }
 
     /// Authored statements in `block` from `start` onward, excluding runtime-provided locals.
@@ -1320,7 +1393,8 @@ impl super::FaberCodegen<'_> {
                             FormatStyle::Preserve | FormatStyle::Canonical => None,
                         };
                         if let Some(mode) = compact_mode
-                            && self.try_write_compact_block_body(
+                            && self.try_write_if_then_body(
+                                Some(&clause.cond),
                                 &clause.body,
                                 false,
                                 mode,
@@ -1723,6 +1797,47 @@ fn destructure_place(init: &HirExpression) -> Option<&HirExpression> {
             _ => None,
         },
         _ => Some(init),
+    }
+}
+
+/// Whether `cond` contains a compound `and`/`or` boolean chain.
+fn cond_has_compound_and_or(cond: &HirExpression) -> bool {
+    struct Finder(bool);
+    impl HirVisitor for Finder {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.0 {
+                return;
+            }
+            if matches!(
+                &expr.kind,
+                HirExpressionKind::Binary(HirBinOp::And | HirBinOp::Or, _, _)
+            ) {
+                self.0 = true;
+                return;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut finder = Finder(false);
+    finder.visit_expr(cond);
+    finder.0
+}
+
+/// Whether `stmt` is a pure control-flow exit allowed on a `Common` inline `if`.
+fn is_common_inline_if_exit_stmt(stmt: &HirStatement) -> bool {
+    match &stmt.kind {
+        HirStatementKind::Return(_)
+        | HirStatementKind::ReturnThread(_)
+        | HirStatementKind::Break
+        | HirStatementKind::Continue => true,
+        HirStatementKind::Expr(expr) => matches!(expr.kind, HirExpressionKind::Throw(_)),
+        HirStatementKind::Local(_)
+        | HirStatementKind::ReduceNext(_)
+        | HirStatementKind::ReduceStop
+        | HirStatementKind::UnsupportedReduceStop
+        | HirStatementKind::Pass
+        | HirStatementKind::IncDec(_)
+        | HirStatementKind::Guard(_) => false,
     }
 }
 

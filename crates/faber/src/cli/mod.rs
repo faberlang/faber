@@ -97,11 +97,14 @@ manifest key `[format] style = \"preserve\" | \"canonical\" | \"compact\" | \"co
 - `--common`: idiomatic middle-ground style for standard libraries and packages —
   expanded container/complex types with bare scalar widths, bare valueless marker
   annotations with braced value annotations, same-line `{}` empty blocks, inline
-  comments kept inline, keyword `then <stmt>` on standalone `if` guards and
-  `case`/`guard` arms, braced functions/methods and multi-branch `if`/`elif`/`else`
-  chains, `∴ expr` on expression closures and single-return reductions, `↑`/`↓`
-  integer updates, and author-preserved await (`← await`/`↢`) and math-prefix
-  (`sin x`/`x.sin()`) spellings.
+  comments kept inline, `\"…\"(x)` template sugar for eligible string-concat chains,
+  keyword `then <stmt>` on standalone `if` guards and `guard` clauses only when
+  the statement is a simple-condition `return`/`throw`/`break`/`continue` that
+  fits the wrap width, `then <stmt>` on `case` arms, braced functions/methods
+  and multi-branch
+  `if`/`elif`/`else` chains, `∴ expr` on expression closures and single-return
+  reductions, `↑`/`↓` integer updates, and author-preserved await (`← await`/`↢`)
+  and math-prefix (`sin x`/`x.sin()`) spellings.
 
 Output is not wrapped: canonical lines keep no width limit. `--width N` (or the
 package manifest key `[format] width = N`) opts in to wrapping lines wider than

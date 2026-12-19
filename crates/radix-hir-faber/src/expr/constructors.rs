@@ -367,15 +367,14 @@ impl crate::FaberCodegen<'_> {
 
     /// Rewrite an eligible `string` `+` concatenation chain (3+ operands with at
     /// least one foldable string literal and at least one remaining argument) into
-    /// a `"…§…"(args)` template under `Canonical` and `Compact` styles only.
+    /// a `"…§…"(args)` template under `Canonical`, `Compact`, and `Common` styles.
     ///
-    /// `Preserve` and `Common` always return `None` so authored `+` chains stay
-    /// untouched there.
+    /// `Preserve` always returns `None` so authored `+` chains stay untouched.
     pub(crate) fn string_concat_template<'a>(
         &self,
         expr: &'a HirExpression,
     ) -> Option<(String, Vec<&'a HirExpression>)> {
-        if !(self.format_style.is_canonical() || self.format_style.is_compact()) {
+        if self.format_style.is_preserve() {
             return None;
         }
         if !self.is_string_add_expr(expr) {

@@ -309,7 +309,7 @@ class WasmEmitter {
             if ik ≡ "array" or ik ≡ "struct" or ik ≡ "map" or ik ≡ "set" then return ik
         }
 
-        if head ≡ "bounded-ascii" then return "string"
+        if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "string"
 
         if head ≡ "struct" then return "struct"
 
