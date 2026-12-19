@@ -472,33 +472,14 @@ fn count_carried_provider_snapshots(
 }
 
 #[cfg(feature = "hir-fhir")]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn encode_package_module_hir(
-    source: &str,
-    unit: &radix::module::driver::AnalyzedModule,
-    config: &radix::Config,
-    host_float_widen: bool,
-    selection: Option<&LocalProviderSelection>,
-) -> Result<String, Failure> {
-    encode_package_module_hir_with_layout(
-        source,
-        unit,
-        config,
-        host_float_widen,
-        selection,
-        PackageHirLayout::Pretty,
-    )
-}
-
-#[cfg(feature = "hir-fhir")]
-pub(super) fn encode_package_module_hir_with_layout(
+fn prepare_package_module_hir_with_layout(
     source: &str,
     unit: &radix::module::driver::AnalyzedModule,
     config: &radix::Config,
     host_float_widen: bool,
     selection: Option<&LocalProviderSelection>,
     layout: PackageHirLayout,
-) -> Result<String, Failure> {
+) -> Result<radix::services::PreparedPortableHirPackageDocument, Failure> {
     match selection {
         None => {
             if phase_counts::is_active() {
@@ -507,14 +488,14 @@ pub(super) fn encode_package_module_hir_with_layout(
                 phase_counts::record_hir_snapshot_encoded(provider_snapshots, 0);
             }
             match layout {
-                PackageHirLayout::Pretty => radix::services::encode_portable_hir_package_document(
+                PackageHirLayout::Pretty => radix::services::prepare_portable_hir_package_document(
                     source,
                     unit,
                     config,
                     host_float_widen,
                 ),
                 PackageHirLayout::Compact => {
-                    radix::services::encode_portable_hir_package_document_compact(
+                    radix::services::prepare_portable_hir_package_document_compact(
                         source,
                         unit,
                         config,
@@ -535,7 +516,7 @@ pub(super) fn encode_package_module_hir_with_layout(
             }
             match layout {
                 PackageHirLayout::Pretty => {
-                    radix::services::encode_portable_hir_package_document_with_omitted_providers(
+                    radix::services::prepare_portable_hir_package_document_with_omitted_providers(
                         source,
                         unit,
                         config,
@@ -544,7 +525,7 @@ pub(super) fn encode_package_module_hir_with_layout(
                     )
                 }
                 PackageHirLayout::Compact => {
-                    radix::services::encode_portable_hir_package_document_with_omitted_providers_compact(
+                    radix::services::prepare_portable_hir_package_document_with_omitted_providers_compact(
                         source,
                         unit,
                         config,
@@ -556,6 +537,46 @@ pub(super) fn encode_package_module_hir_with_layout(
         }
     }
     .map_err(diagnostics)
+}
+
+#[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn encode_package_module_hir(
+    source: &str,
+    unit: &radix::module::driver::AnalyzedModule,
+    config: &radix::Config,
+    host_float_widen: bool,
+    selection: Option<&LocalProviderSelection>,
+) -> Result<String, Failure> {
+    encode_package_module_hir_with_layout(
+        source,
+        unit,
+        config,
+        host_float_widen,
+        selection,
+        PackageHirLayout::Pretty,
+    )
+}
+
+#[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn encode_package_module_hir_with_layout(
+    source: &str,
+    unit: &radix::module::driver::AnalyzedModule,
+    config: &radix::Config,
+    host_float_widen: bool,
+    selection: Option<&LocalProviderSelection>,
+    layout: PackageHirLayout,
+) -> Result<String, Failure> {
+    prepare_package_module_hir_with_layout(
+        source,
+        unit,
+        config,
+        host_float_widen,
+        selection,
+        layout,
+    )
+    .map(|prepared| prepared.text)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -745,7 +766,7 @@ pub(super) fn prepare_with_options(
         let mut tiers = Vec::new();
         #[cfg(feature = "hir-fhir")]
         if hir || !supports_rational {
-            let text = encode_package_module_hir_with_layout(
+            let prepared = prepare_package_module_hir_with_layout(
                 &source,
                 &node.analysis,
                 &config,
@@ -754,10 +775,10 @@ pub(super) fn prepare_with_options(
                 hir_layout,
             )?;
             if !supports_rational {
-                emitter_plugin::reject_document_rational(Tier::Hir, &text, target)?;
+                emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
             }
             if hir {
-                tiers.push((Tier::Hir, text));
+                tiers.push((Tier::Hir, prepared.text));
             }
         }
         #[cfg(not(feature = "hir-fhir"))]

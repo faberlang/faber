@@ -27,6 +27,17 @@ pub struct PortableHirOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Encoded package HIR `.fab` document paired with the exact post-adaptation
+/// [`radix_hir_fhir::HirArtifact`] that was serialized into it.
+#[derive(Debug, Clone)]
+pub struct PreparedPortableHirPackageDocument {
+    /// Canonical IR-only `.fab` document (`+++ toml` + `+++ sexp hir`).
+    pub text: String,
+    /// Post-adaptation snapshot serialized into `text`, reflecting provider
+    /// omission, host-float widening, and canonical `analysis_stamp` zeroing.
+    pub artifact: radix_hir_fhir::HirArtifact,
+}
+
 /// Deterministic failure reason from [`verify_portable_hir_cache`].
 #[derive(Debug, Clone)]
 pub enum PortableHirVerifyFailure {
@@ -177,7 +188,23 @@ pub fn encode_portable_hir_package_document(
     config: &Config,
     host_float_widen: bool,
 ) -> Result<String, Vec<Diagnostic>> {
-    encode_portable_hir_package_document_with_layout(name, unit, config, host_float_widen, SexpLayout::Pretty)
+    prepare_portable_hir_package_document(name, unit, config, host_float_widen).map(|prepared| prepared.text)
+}
+
+/// Encode a package-analyzed module and return both the `.fab` document text
+/// and the exact post-adaptation [`radix_hir_fhir::HirArtifact`] serialized
+/// into it, allowing callers to validate and inspect the snapshot directly
+/// without reparsing the encoded S-expression text.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or a carried provider is invalid.
+pub fn prepare_portable_hir_package_document(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
+    prepare_portable_hir_package_document_with_layout(name, unit, config, host_float_widen, SexpLayout::Pretty)
 }
 
 /// Encode a package-analyzed module as a compact IR-only `.fab` document.
@@ -194,16 +221,31 @@ pub fn encode_portable_hir_package_document_compact(
     config: &Config,
     host_float_widen: bool,
 ) -> Result<String, Vec<Diagnostic>> {
-    encode_portable_hir_package_document_with_layout(name, unit, config, host_float_widen, SexpLayout::Compact)
+    prepare_portable_hir_package_document_compact(name, unit, config, host_float_widen).map(|prepared| prepared.text)
 }
 
-fn encode_portable_hir_package_document_with_layout(
+/// Encode a package-analyzed module as a compact IR-only `.fab` document and
+/// return both the document text and the exact post-adaptation
+/// [`radix_hir_fhir::HirArtifact`] serialized into it.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or a carried provider is invalid.
+pub fn prepare_portable_hir_package_document_compact(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
+    prepare_portable_hir_package_document_with_layout(name, unit, config, host_float_widen, SexpLayout::Compact)
+}
+
+fn prepare_portable_hir_package_document_with_layout(
     name: &str,
     unit: &AnalyzedModule,
     config: &Config,
     host_float_widen: bool,
     layout: SexpLayout,
-) -> Result<String, Vec<Diagnostic>> {
+) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
     validate_analyzed_for_portable_hir(name, unit)?;
     let mut unit = unit.clone();
     if host_float_widen {
@@ -212,7 +254,7 @@ fn encode_portable_hir_package_document_with_layout(
         unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
         crate::driver::widen_portable_host_floats(&mut unit, config);
     }
-    let payload = encode_canonical_payload(
+    let (payload, artifact) = build_and_encode_canonical_payload(
         name,
         &unit,
         "",
@@ -221,7 +263,7 @@ fn encode_portable_hir_package_document_with_layout(
         None,
         layout,
     )?;
-    Ok(format_ir_only_document(None, &payload))
+    Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
 }
 
 /// Encode a package-analyzed module while omitting proved top-level local
@@ -242,7 +284,30 @@ pub fn encode_portable_hir_package_document_with_omitted_providers(
     host_float_widen: bool,
     omitted_providers: &BTreeSet<String>,
 ) -> Result<String, Vec<Diagnostic>> {
-    encode_portable_hir_package_document_with_omitted_providers_and_layout(
+    prepare_portable_hir_package_document_with_omitted_providers(
+        name,
+        unit,
+        config,
+        host_float_widen,
+        omitted_providers,
+    )
+    .map(|prepared| prepared.text)
+}
+
+/// Encode a package-analyzed module while omitting proved top-level local
+/// provider entries, returning both the `.fab` document text and the exact
+/// post-adaptation [`radix_hir_fhir::HirArtifact`] serialized into it.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or any retained provider is invalid.
+pub fn prepare_portable_hir_package_document_with_omitted_providers(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: &BTreeSet<String>,
+) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
+    prepare_portable_hir_package_document_with_omitted_providers_and_layout(
         name,
         unit,
         config,
@@ -269,7 +334,30 @@ pub fn encode_portable_hir_package_document_with_omitted_providers_compact(
     host_float_widen: bool,
     omitted_providers: &BTreeSet<String>,
 ) -> Result<String, Vec<Diagnostic>> {
-    encode_portable_hir_package_document_with_omitted_providers_and_layout(
+    prepare_portable_hir_package_document_with_omitted_providers_compact(
+        name,
+        unit,
+        config,
+        host_float_widen,
+        omitted_providers,
+    )
+    .map(|prepared| prepared.text)
+}
+
+/// Encode a package-analyzed module with omitted top-level local providers as a
+/// compact IR-only `.fab` document and return both the document text and the
+/// exact post-adaptation [`radix_hir_fhir::HirArtifact`] serialized into it.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or any retained provider is invalid.
+pub fn prepare_portable_hir_package_document_with_omitted_providers_compact(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: &BTreeSet<String>,
+) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
+    prepare_portable_hir_package_document_with_omitted_providers_and_layout(
         name,
         unit,
         config,
@@ -279,14 +367,14 @@ pub fn encode_portable_hir_package_document_with_omitted_providers_compact(
     )
 }
 
-fn encode_portable_hir_package_document_with_omitted_providers_and_layout(
+fn prepare_portable_hir_package_document_with_omitted_providers_and_layout(
     name: &str,
     unit: &AnalyzedModule,
     config: &Config,
     host_float_widen: bool,
     omitted_providers: &BTreeSet<String>,
     layout: SexpLayout,
-) -> Result<String, Vec<Diagnostic>> {
+) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
     let mut unit = unit.clone();
     if !omitted_providers.is_empty() {
         unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted_providers);
@@ -296,7 +384,7 @@ fn encode_portable_hir_package_document_with_omitted_providers_and_layout(
         unit.provider_units = clone_provider_graph(&unit.provider_units, &mut std::collections::HashMap::new());
         crate::driver::widen_portable_host_floats(&mut unit, config);
     }
-    let payload = encode_canonical_payload(
+    let (payload, artifact) = build_and_encode_canonical_payload(
         name,
         &unit,
         "",
@@ -305,7 +393,7 @@ fn encode_portable_hir_package_document_with_omitted_providers_and_layout(
         Some(omitted_providers),
         layout,
     )?;
-    Ok(format_ir_only_document(None, &payload))
+    Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
 }
 
 fn retain_non_omitted_top_level_providers(
@@ -627,6 +715,19 @@ fn encode_canonical_payload(
     omitted_providers: Option<&BTreeSet<String>>,
     layout: SexpLayout,
 ) -> Result<String, Vec<Diagnostic>> {
+    build_and_encode_canonical_payload(name, unit, content_hash, relative_path, carriage, omitted_providers, layout)
+        .map(|(payload, _)| payload)
+}
+
+fn build_and_encode_canonical_payload(
+    name: &str,
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    relative_path: &str,
+    carriage: ProviderCarriageMode,
+    omitted_providers: Option<&BTreeSet<String>>,
+    layout: SexpLayout,
+) -> Result<(String, radix_hir_fhir::HirArtifact), Vec<Diagnostic>> {
     let mut artifact = match omitted_providers {
         Some(omitted) => {
             crate::hir::serialize::from_analyzed_with_omitted_providers(unit, content_hash, relative_path, omitted)
@@ -653,7 +754,7 @@ fn encode_canonical_payload(
     if !payload.ends_with('\n') {
         payload.push('\n');
     }
-    Ok(payload)
+    Ok((payload, artifact))
 }
 
 fn format_ir_only_document(edition: Option<&str>, payload: &str) -> String {

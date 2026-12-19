@@ -2248,6 +2248,86 @@ fn validate_kernel_value_range(
     validate_expression(&range.maximum, checks)
 }
 
+/// Validate an in-memory [`HirArtifact`] against the same schema, wire-shape,
+/// type-table reconstruction, and referential-integrity gates enforced by
+/// [`crate::decode_sexp`], without encoding or reparsing S-expression text.
+///
+/// The root type table and every retained carried provider unit's type table
+/// are checked before the referential-integrity walk runs, matching
+/// [`crate::decode_sexp`]'s gate order. Nested providers are validated in
+/// fresh provider-local contexts.
+///
+/// # Errors
+///
+/// Returns [`HirArtifactError::UnsupportedSchemaVersion`] for a schema mismatch,
+/// [`HirArtifactError::UnsupportedWireShape`] for a wire-shape mismatch,
+/// [`HirArtifactError::MalformedSnapshot`] for invalid type-table metadata or
+/// structural defects, [`HirArtifactError::DanglingIndex`] for unresolved
+/// references, or [`HirArtifactError::InvalidPresentation`] for inconsistent
+/// authored forms/anchors.
+pub fn validate_hir_artifact(artifact: &HirArtifact) -> Result<(), HirArtifactError> {
+    if artifact.schema_version != crate::SCHEMA_VERSION {
+        return Err(HirArtifactError::UnsupportedSchemaVersion {
+            found: artifact.schema_version,
+            expected: crate::SCHEMA_VERSION,
+        });
+    }
+    let expected = crate::wire_shape_hash();
+    if artifact.shape_hash != expected {
+        return Err(HirArtifactError::UnsupportedWireShape {
+            found: artifact.shape_hash,
+            expected,
+        });
+    }
+    validate_type_table_snapshot(&artifact.types)?;
+    validate_provider_type_tables(&artifact.provider_units)?;
+    validate_referential_integrity(
+        artifact,
+        artifact.types.type_count(),
+        artifact.interner.len(),
+    )
+}
+
+fn validate_provider_type_tables(
+    units: &std::collections::BTreeMap<String, crate::artifact::ProviderCarriageEntryWire>,
+) -> Result<(), HirArtifactError> {
+    for entry in units.values() {
+        if let crate::artifact::ProviderCarriageEntryWire::Unit(provider) = entry {
+            validate_type_table_snapshot(&provider.types)?;
+            validate_provider_type_tables(&provider.nested)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_type_table_snapshot(
+    snapshot: &radix_types::TypeTableSnapshot,
+) -> Result<(), HirArtifactError> {
+    let invalid = |detail: &str| HirArtifactError::MalformedSnapshot {
+        kind: "sexp",
+        detail: detail.to_owned(),
+    };
+    if snapshot.indices().iter().any(
+        |expr| matches!(expr, radix_types::IndexExpr::Infer(var) if var.0 >= snapshot.next_index_var()),
+    ) {
+        return Err(invalid("next index variable is not fresh"));
+    }
+    let mut seen_sites = FxHashSet::default();
+    for (site_id, words) in snapshot.forwarded_builtin_policy_words() {
+        if !seen_sites.insert(*site_id) {
+            return Err(invalid("duplicate policy site"));
+        }
+        let mut seen_words = FxHashSet::default();
+        for (authored, _) in words {
+            if !seen_words.insert(authored.as_str()) {
+                return Err(invalid("duplicate policy word"));
+            }
+        }
+    }
+    radix_types::TypeTable::from_snapshot(snapshot.clone()).map_err(|detail| invalid(&detail))?;
+    Ok(())
+}
+
 /// Check decoded HIR, snapshots, semantic facts, and presentation before reconstruction.
 ///
 /// `type_count` and `interner_len` must equal this artifact's snapshot lengths;
