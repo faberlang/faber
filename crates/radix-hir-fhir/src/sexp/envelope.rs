@@ -117,7 +117,10 @@ fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, 
     ))
 }
 
-fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
+fn read_artifact(
+    v: &Sexp,
+    external_defs: Option<&crate::ExternalDefinitionMap>,
+) -> Result<HirArtifact, HirArtifactError> {
     let (tag, args) = index_tag(v)?;
     let ("artifact", Some(first)) = (tag, args.first()) else {
         return Err(invalid("expected artifact header"));
@@ -242,7 +245,17 @@ fn read_artifact(v: &Sexp) -> Result<HirArtifact, HirArtifactError> {
     // Validate all references before returning the artifact.
     let type_count = artifact.types.type_count();
     let interner_len = artifact.interner.len();
-    crate::validate::validate_referential_integrity(&artifact, type_count, interner_len)?;
+    match external_defs {
+        Some(defs) => crate::validate::validate_referential_integrity_with_external_defs(
+            &artifact,
+            type_count,
+            interner_len,
+            defs,
+        )?,
+        None => {
+            crate::validate::validate_referential_integrity(&artifact, type_count, interner_len)?;
+        }
+    }
     // A serialized step fact is not a proof; derive it again.
     crate::step_fact::normalize_range_step_facts(&mut artifact);
     Ok(artifact)
@@ -297,7 +310,29 @@ pub fn encode_sexp_compact(artifact: &HirArtifact) -> Result<String, HirArtifact
 /// [`HirArtifactError`] variants for malformed sections or dangling references.
 pub fn decode_sexp(text: &str) -> Result<HirArtifact, HirArtifactError> {
     let document = parse_text(text)?;
-    read_artifact(&document)
+    read_artifact(&document, None)
+}
+
+/// Decode one S-expression document for a package-scoped unit using an explicit
+/// [`crate::ExternalDefinitionMap`].
+///
+/// Enforces the exact same schema version, wire-shape hash, section decoding, and local-arena
+/// integrity checks as [`decode_sexp`]. Only out-of-local-bounds `DefId`s explicitly recorded in
+/// `external_defs` with a matching [`crate::ExternalDefKind`] are accepted. Carried provider units
+/// remain validated in isolated provider-local contexts without borrowing `external_defs`.
+///
+/// Standalone [`decode_sexp`] remains strict and never consults external definitions.
+///
+/// # Errors
+/// Returns [`HirArtifactError`] for header mismatches, invalid external-definition entries,
+/// wrong-kind or colliding external references, malformed sections, or unrecorded dangling IDs.
+pub fn decode_sexp_with_external_defs(
+    text: &str,
+    external_defs: &crate::ExternalDefinitionMap,
+) -> Result<HirArtifact, HirArtifactError> {
+    external_defs.validate()?;
+    let document = parse_text(text)?;
+    read_artifact(&document, Some(external_defs))
 }
 
 #[cfg(test)]

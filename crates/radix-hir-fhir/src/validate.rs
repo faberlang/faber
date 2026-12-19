@@ -43,6 +43,200 @@ use type_form_validation::{
     collect_generic_alias_params, generic_alias_body_matches, transparent_generic_alias_witness,
 };
 
+/// Expected declaration category for an explicitly verified external `DefId`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ExternalDefKind {
+    /// Exported struct (`genus`) declaration.
+    Struct,
+    /// Exported enum or union (`ordo` / `discretio`) declaration.
+    Enum,
+    /// Variant constructor of an enum or union.
+    Variant,
+    /// Exported interface/contract (`implendum`) declaration.
+    Interface,
+    /// Exported free function or callable declaration.
+    Function,
+    /// Method declared on a struct, enum, or interface.
+    Method,
+    /// Exported constant / `praefixum` binding.
+    Const,
+    /// Exported transparent type alias (`typus`).
+    TypeAlias,
+    /// Field on a struct, shared union section, or enum variant.
+    Field,
+    /// Served `@ ad` route entry.
+    Route,
+    /// Compiler-synthesized declaration with an explicit verified identity.
+    Synthetic,
+}
+
+/// Verified expectation for one external `DefId` referenced by a package-scoped artifact.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExternalDefExpectation {
+    /// Expected declaration kind recorded by the owning provider.
+    pub kind: ExternalDefKind,
+    /// Canonical owning provider identifier (for example `pkg::module`).
+    pub provider: String,
+    /// Canonical declaration/member label inside `provider`.
+    pub target: String,
+}
+
+/// Explicit per-reference table of verified external `DefId`s for package-scoped HIR validation.
+///
+/// Each entry pins one specific `DefId` to its owning provider, canonical target label, and
+/// expected [`ExternalDefKind`]. Sentinel IDs (`DefId(0)`, `DefId::INVALID`), builtin IDs, empty
+/// metadata, and conflicting duplicate entries are rejected. Unlike carried provider registries,
+/// this map never unions unrelated provider `DefId` sets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExternalDefinitionMap {
+    entries: std::collections::BTreeMap<u32, ExternalDefExpectation>,
+}
+
+impl ExternalDefinitionMap {
+    /// Create an empty external-definition map.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one verified external `DefId` with its expected provider, target label, and kind.
+    ///
+    /// Re-inserting an identical expectation for the same `DefId` is idempotent. Re-inserting a
+    /// conflicting expectation for the same `DefId` is rejected as ambiguous.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HirArtifactError::MalformedSnapshot`] for sentinel/builtin `DefId`s, empty or
+    /// NUL-containing provider/target metadata, or conflicting duplicate entries.
+    pub fn insert(
+        &mut self,
+        def_id: radix_types::DefId,
+        expectation: ExternalDefExpectation,
+    ) -> Result<(), HirArtifactError> {
+        validate_external_def_entry(def_id, &expectation)?;
+        if let Some(existing) = self.entries.get(&def_id.0)
+            && existing != &expectation
+        {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "external definitions",
+                detail: format!(
+                    "ambiguous external DefId({}): conflicts between `{}`:`{}` ({:?}) and `{}`:`{}` ({:?})",
+                    def_id.0,
+                    existing.provider,
+                    existing.target,
+                    existing.kind,
+                    expectation.provider,
+                    expectation.target,
+                    expectation.kind,
+                ),
+            });
+        }
+        self.entries.insert(def_id.0, expectation);
+        Ok(())
+    }
+
+    /// Look up the verified expectation for `def_id`.
+    #[must_use]
+    pub fn get(&self, def_id: radix_types::DefId) -> Option<&ExternalDefExpectation> {
+        self.entries.get(&def_id.0)
+    }
+
+    /// Number of recorded external `DefId` entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when no external `DefId` entries are recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Iterate over recorded `(DefId, ExternalDefExpectation)` entries in sorted order.
+    pub fn iter(&self) -> impl Iterator<Item = (radix_types::DefId, &ExternalDefExpectation)> {
+        self.entries
+            .iter()
+            .map(|(&id, exp)| (radix_types::DefId(id), exp))
+    }
+
+    /// Validate all recorded entries against sentinel/builtin and non-empty metadata invariants.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HirArtifactError::MalformedSnapshot`] if any recorded entry is invalid.
+    pub fn validate(&self) -> Result<(), HirArtifactError> {
+        for (&id, expectation) in &self.entries {
+            validate_external_def_entry(radix_types::DefId(id), expectation)?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_external_def_entry(
+    def_id: radix_types::DefId,
+    expectation: &ExternalDefExpectation,
+) -> Result<(), HirArtifactError> {
+    if def_id.0 == 0 || def_id == radix_types::DefId::INVALID {
+        return Err(HirArtifactError::MalformedSnapshot {
+            kind: "external definitions",
+            detail: format!("invalid sentinel external DefId({})", def_id.0),
+        });
+    }
+    if def_id.is_builtin() {
+        return Err(HirArtifactError::MalformedSnapshot {
+            kind: "external definitions",
+            detail: format!(
+                "builtin DefId({}) cannot appear in external definition map",
+                def_id.0
+            ),
+        });
+    }
+    if expectation.provider.is_empty() || expectation.target.is_empty() {
+        return Err(HirArtifactError::MalformedSnapshot {
+            kind: "external definitions",
+            detail: format!(
+                "external DefId({}) must have non-empty provider and target labels",
+                def_id.0
+            ),
+        });
+    }
+    if expectation.provider.contains('\0') || expectation.target.contains('\0') {
+        return Err(HirArtifactError::MalformedSnapshot {
+            kind: "external definitions",
+            detail: format!(
+                "external DefId({}) provider and target labels must not contain NUL bytes",
+                def_id.0
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Collect definitions declared locally by this artifact's own HIR (items, entry block,
+/// presentation test hooks, and generated backward companions), excluding imported resolver
+/// interfaces and carried provider units.
+fn collect_local_hir_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::DefId> {
+    let mut registry = FxHashSet::default();
+    collect_item_defs(&artifact.hir.items, &mut registry);
+    if let Some(ref entry) = artifact.hir.entry {
+        collect_block_defs(entry, &mut registry);
+    }
+    for hook in &artifact.presentation.test_hooks {
+        collect_block_defs(&hook.body, &mut registry);
+    }
+    for entry in &artifact.radix_lanes {
+        if let Some(backward) = &entry.backward {
+            registry.insert(backward.companion_def_id);
+            if let Some(saved) = &backward.forward_saved {
+                registry.insert(saved.companion_def_id);
+                registry.insert(saved.saves_def_id);
+            }
+        }
+    }
+    registry
+}
+
 // ---------------------------------------------------------------------------
 // Referential integrity validation
 // ---------------------------------------------------------------------------
@@ -1869,6 +2063,9 @@ struct IntegrityChecks<'a> {
     interner_len: usize,
     /// Number of dense symbolic-extent slots in the matching type snapshot.
     index_count: usize,
+    /// Optional explicit per-reference external definitions for package-scoped validation.
+    /// Always `None` during standalone validation (`validate_hir_artifact` / `decode_sexp`).
+    external_defs: Option<&'a ExternalDefinitionMap>,
 }
 
 impl IntegrityChecks<'_> {
@@ -1887,7 +2084,43 @@ impl IntegrityChecks<'_> {
 
     /// Accept builtin-range IDs or registry members, without checking definition kind.
     fn check_def(&self, def_id: radix_types::DefId) -> Result<(), HirArtifactError> {
+        self.check_def_with_kinds(def_id, &[], "definition reference")
+    }
+
+    /// Check a `DefId` reference where an external definition must match one of `expected_kinds`.
+    /// When `expected_kinds` is empty, any recorded external kind is accepted.
+    fn check_def_with_kinds(
+        &self,
+        def_id: radix_types::DefId,
+        expected_kinds: &[ExternalDefKind],
+        context: &'static str,
+    ) -> Result<(), HirArtifactError> {
+        if self.external_defs.is_some() && (def_id.0 == 0 || def_id == radix_types::DefId::INVALID)
+        {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "external definitions",
+                detail: format!("invalid sentinel DefId({}) in {context}", def_id.0),
+            });
+        }
         if def_id.is_builtin() {
+            return Ok(());
+        }
+        if let Some(external_defs) = self.external_defs
+            && let Some(expectation) = external_defs.get(def_id)
+        {
+            if !expected_kinds.is_empty() && !expected_kinds.contains(&expectation.kind) {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "external definitions",
+                    detail: format!(
+                        "external DefId({}) from `{}` (`{}`) has kind {:?}, expected {:?} in {context}",
+                        def_id.0,
+                        expectation.provider,
+                        expectation.target,
+                        expectation.kind,
+                        expected_kinds,
+                    ),
+                });
+            }
             return Ok(());
         }
         if !self.def_registry.contains(&def_id) {
@@ -1900,9 +2133,34 @@ impl IntegrityChecks<'_> {
         Ok(())
     }
 
-    /// Check that a variant identity has a local or carried enum declaration.
+    /// Check that a variant identity has a local, carried, or explicitly verified external enum
+    /// variant declaration.
     fn check_variant_def(&self, def_id: radix_types::DefId) -> Result<(), HirArtifactError> {
-        if def_id.is_builtin() || self.variant_registry.contains(&def_id) {
+        if self.external_defs.is_some() && (def_id.0 == 0 || def_id == radix_types::DefId::INVALID)
+        {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "external definitions",
+                detail: format!("invalid sentinel variant DefId({})", def_id.0),
+            });
+        }
+        if def_id.is_builtin() {
+            return Ok(());
+        }
+        if let Some(external_defs) = self.external_defs
+            && let Some(expectation) = external_defs.get(def_id)
+        {
+            if expectation.kind == ExternalDefKind::Variant {
+                return Ok(());
+            }
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "external definitions",
+                detail: format!(
+                    "external DefId({}) from `{}` (`{}`) has kind {:?}, expected [Variant] in variant pattern",
+                    def_id.0, expectation.provider, expectation.target, expectation.kind,
+                ),
+            });
+        }
+        if self.variant_registry.contains(&def_id) {
             return Ok(());
         }
         Err(HirArtifactError::MalformedSnapshot {
@@ -2026,7 +2284,7 @@ fn validate_ordo_order_rows(
             });
         }
         for (variant, _) in &comparison.rows {
-            checks.check_def(*variant)?;
+            checks.check_def_with_kinds(*variant, &[ExternalDefKind::Variant], "ordo order row")?;
         }
     }
     Ok(())
@@ -2081,7 +2339,11 @@ fn validate_tensor_edge_policy_ids(
         validate_tensor_shift_context(*context, checks)?;
     }
     for row in &table.function_requirements {
-        checks.check_def(row.function)?;
+        checks.check_def_with_kinds(
+            row.function,
+            &[ExternalDefKind::Function, ExternalDefKind::Method],
+            "tensor edge policy function requirement",
+        )?;
         for requirement in &row.requirements {
             checks.check_type(requirement.policy_type)?;
             checks.check_type(requirement.element_type)?;
@@ -2149,7 +2411,11 @@ fn validate_shape_obligation_table(
                 detail: "duplicate functions row".to_owned(),
             });
         }
-        checks.check_def(row.function)?;
+        checks.check_def_with_kinds(
+            row.function,
+            &[ExternalDefKind::Function, ExternalDefKind::Method],
+            "shape obligation function",
+        )?;
         for relation in &row.relations {
             checks.check_index(relation.left)?;
             checks.check_index(relation.right)?;
@@ -2193,7 +2459,11 @@ fn validate_shape_obligation_table(
                 detail: "duplicate function_size_bindings row".to_owned(),
             });
         }
-        checks.check_def(row.function)?;
+        checks.check_def_with_kinds(
+            row.function,
+            &[ExternalDefKind::Function, ExternalDefKind::Method],
+            "shape obligation function size binding",
+        )?;
         for binding in &row.bindings {
             checks.check_index(binding.witness)?;
         }
@@ -2266,6 +2536,37 @@ fn validate_kernel_value_range(
 /// references, or [`HirArtifactError::InvalidPresentation`] for inconsistent
 /// authored forms/anchors.
 pub fn validate_hir_artifact(artifact: &HirArtifact) -> Result<(), HirArtifactError> {
+    validate_hir_artifact_inner(artifact, None)
+}
+
+/// Validate a reduced package-scoped [`HirArtifact`] against an explicit per-reference
+/// [`ExternalDefinitionMap`].
+///
+/// Preserves every schema, wire-shape, type-table reconstruction, interner-bounds, and local-arena
+/// gate enforced by [`validate_hir_artifact`]. Only out-of-local-bounds `DefId`s explicitly
+/// recorded in `external_defs` with a matching [`ExternalDefKind`] are accepted. Carried provider
+/// units are still validated in fresh provider-local contexts without borrowing `external_defs`.
+///
+/// Standalone [`validate_hir_artifact`] and [`crate::decode_sexp`] remain strict and never consult
+/// external definitions.
+///
+/// # Errors
+///
+/// Returns [`HirArtifactError`] on schema/shape mismatches, invalid external-definition entries,
+/// wrong-kind external references, sentinel IDs, unrecorded dangling references, or malformed
+/// snapshots/presentation.
+pub fn validate_hir_artifact_with_external_defs(
+    artifact: &HirArtifact,
+    external_defs: &ExternalDefinitionMap,
+) -> Result<(), HirArtifactError> {
+    external_defs.validate()?;
+    validate_hir_artifact_inner(artifact, Some(external_defs))
+}
+
+fn validate_hir_artifact_inner(
+    artifact: &HirArtifact,
+    external_defs: Option<&ExternalDefinitionMap>,
+) -> Result<(), HirArtifactError> {
     if artifact.schema_version != crate::SCHEMA_VERSION {
         return Err(HirArtifactError::UnsupportedSchemaVersion {
             found: artifact.schema_version,
@@ -2281,10 +2582,11 @@ pub fn validate_hir_artifact(artifact: &HirArtifact) -> Result<(), HirArtifactEr
     }
     validate_type_table_snapshot(&artifact.types)?;
     validate_provider_type_tables(&artifact.provider_units)?;
-    validate_referential_integrity(
+    validate_referential_integrity_inner(
         artifact,
         artifact.types.type_count(),
         artifact.interner.len(),
+        external_defs,
     )
 }
 
@@ -2369,6 +2671,25 @@ pub(crate) fn validate_referential_integrity(
     type_count: usize,
     interner_len: usize,
 ) -> Result<(), HirArtifactError> {
+    validate_referential_integrity_inner(artifact, type_count, interner_len, None)
+}
+
+pub(crate) fn validate_referential_integrity_with_external_defs(
+    artifact: &HirArtifact,
+    type_count: usize,
+    interner_len: usize,
+    external_defs: &ExternalDefinitionMap,
+) -> Result<(), HirArtifactError> {
+    external_defs.validate()?;
+    validate_referential_integrity_inner(artifact, type_count, interner_len, Some(external_defs))
+}
+
+fn validate_referential_integrity_inner(
+    artifact: &HirArtifact,
+    type_count: usize,
+    interner_len: usize,
+    external_defs: Option<&ExternalDefinitionMap>,
+) -> Result<(), HirArtifactError> {
     use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
     /// Check the type witness of a generic default when present.
@@ -2424,7 +2745,11 @@ pub(crate) fn validate_referential_integrity(
             }
             radix_hir::HirTypeParamConstraint::Implements(bounds) => {
                 for bound in bounds {
-                    checks.check_def(bound.contract)?;
+                    checks.check_def_with_kinds(
+                        bound.contract,
+                        &[ExternalDefKind::Interface],
+                        "type param contract bound",
+                    )?;
                     for ty in &bound.args {
                         checks.check_type(*ty)?;
                     }
@@ -2458,7 +2783,11 @@ pub(crate) fn validate_referential_integrity(
             }
             radix_types::TypeParamConstraint::Implements(bounds) => {
                 for bound in bounds {
-                    checks.check_def(bound.contract)?;
+                    checks.check_def_with_kinds(
+                        bound.contract,
+                        &[ExternalDefKind::Interface],
+                        "generic param contract bound",
+                    )?;
                     for ty in &bound.args {
                         checks.check_type(*ty)?;
                     }
@@ -2706,7 +3035,11 @@ pub(crate) fn validate_referential_integrity(
             validate_function(&method.func, checks)?;
         }
         for contract in &item.implements {
-            checks.check_def(contract.contract)?;
+            checks.check_def_with_kinds(
+                contract.contract,
+                &[ExternalDefKind::Interface],
+                "struct implements contract",
+            )?;
             for arg in &contract.args {
                 checks.check_type(*arg)?;
             }
@@ -3021,7 +3354,21 @@ pub(crate) fn validate_referential_integrity(
             | HirExpressionKind::Comptime(inner) => {
                 validate_expr(inner, checks)?;
             }
-            HirExpressionKind::Call(callee, type_args, args, _) => {
+            HirExpressionKind::Call(callee, type_args, args, resolved_def_id) => {
+                if checks.external_defs.is_some()
+                    && let Some(def_id) = resolved_def_id
+                {
+                    checks.check_def_with_kinds(
+                        *def_id,
+                        &[
+                            ExternalDefKind::Function,
+                            ExternalDefKind::Method,
+                            ExternalDefKind::Variant,
+                            ExternalDefKind::Struct,
+                        ],
+                        "call target",
+                    )?;
+                }
                 validate_expr(callee, checks)?;
                 for ty in type_args {
                     checks.check_type(*ty)?;
@@ -3050,7 +3397,16 @@ pub(crate) fn validate_referential_integrity(
                     validate_expr(selector, checks)?;
                 }
             }
-            HirExpressionKind::MethodCall(receiver, method, type_args, args, _) => {
+            HirExpressionKind::MethodCall(receiver, method, type_args, args, resolved_def_id) => {
+                if checks.external_defs.is_some()
+                    && let Some(def_id) = resolved_def_id
+                {
+                    checks.check_def_with_kinds(
+                        *def_id,
+                        &[ExternalDefKind::Method],
+                        "method call target",
+                    )?;
+                }
                 validate_expr(receiver, checks)?;
                 checks.check_symbol(*method)?;
                 for ty in type_args {
@@ -3338,7 +3694,11 @@ pub(crate) fn validate_referential_integrity(
                 }
             }
             HirExpressionKind::Struct(def_id, fields) => {
-                checks.check_def(*def_id)?;
+                checks.check_def_with_kinds(
+                    *def_id,
+                    &[ExternalDefKind::Struct],
+                    "struct literal",
+                )?;
                 for (sym, e) in fields {
                     checks.check_symbol(*sym)?;
                     validate_expr(e, checks)?;
@@ -3442,11 +3802,19 @@ pub(crate) fn validate_referential_integrity(
             } => {
                 match route {
                     Some(radix_hir::HirConversionRoute::Function { def_id, .. }) => {
-                        checks.check_def(*def_id)?;
+                        checks.check_def_with_kinds(
+                            *def_id,
+                            &[ExternalDefKind::Function, ExternalDefKind::Method],
+                            "conversion function",
+                        )?;
                     }
                     Some(radix_hir::HirConversionRoute::Enum { members, .. }) => {
                         for member in members {
-                            checks.check_def(member.variant)?;
+                            checks.check_def_with_kinds(
+                                member.variant,
+                                &[ExternalDefKind::Variant],
+                                "enum conversion variant",
+                            )?;
                             checks.check_symbol(member.name)?;
                         }
                     }
@@ -3549,7 +3917,11 @@ pub(crate) fn validate_referential_integrity(
             }
             radix_hir::HirPattern::Variant(def_id, subpatterns) => {
                 checks.check_variant_def(*def_id)?;
-                checks.check_def(*def_id)?;
+                checks.check_def_with_kinds(
+                    *def_id,
+                    &[ExternalDefKind::Variant],
+                    "variant pattern",
+                )?;
                 for sp in subpatterns {
                     validate_pattern(sp, checks)?;
                 }
@@ -3573,7 +3945,11 @@ pub(crate) fn validate_referential_integrity(
             } => {
                 if let Some(def_id) = candidate {
                     checks.check_variant_def(*def_id)?;
-                    checks.check_def(*def_id)?;
+                    checks.check_def_with_kinds(
+                        *def_id,
+                        &[ExternalDefKind::Variant],
+                        "type-test pattern candidate",
+                    )?;
                 }
                 if let Some((def_id, sym)) = binding {
                     checks.check_def(*def_id)?;
@@ -3758,7 +4134,14 @@ pub(crate) fn validate_referential_integrity(
             &check_type,
             &check_index,
         )?;
-        type_form_validation::validate_conversation_constructor(artifact, &check_def)?;
+        let check_constructor_def = |def_id| {
+            checks.check_def_with_kinds(
+                def_id,
+                &[ExternalDefKind::Struct],
+                "conversation constructor",
+            )
+        };
+        type_form_validation::validate_conversation_constructor(artifact, &check_constructor_def)?;
 
         // Each by-label `iuncta` read and each template-holes record annotates at most one
         // expression node. A dangling or duplicated id is a producer defect.
@@ -3923,13 +4306,17 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_index(*width)?;
                 checks.check_index(*scale)?;
             }
-            radix_types::Type::Struct(d)
-            | radix_types::Type::Enum(d)
-            | radix_types::Type::Interface(d) => {
-                checks.check_def(*d)?;
+            radix_types::Type::Struct(d) => {
+                checks.check_def_with_kinds(*d, &[ExternalDefKind::Struct], "type struct")?;
+            }
+            radix_types::Type::Enum(d) => {
+                checks.check_def_with_kinds(*d, &[ExternalDefKind::Enum], "type enum")?;
+            }
+            radix_types::Type::Interface(d) => {
+                checks.check_def_with_kinds(*d, &[ExternalDefKind::Interface], "type interface")?;
             }
             radix_types::Type::Alias(d, t) => {
-                checks.check_def(*d)?;
+                checks.check_def_with_kinds(*d, &[ExternalDefKind::TypeAlias], "type alias")?;
                 checks.check_type(*t)?;
             }
             radix_types::Type::Func(sig) => {
@@ -4339,7 +4726,17 @@ pub(crate) fn validate_referential_integrity(
                 FileExportSnapshot::Type { ty, def_id } => {
                     checks.check_type(*ty)?;
                     if let Some(d) = def_id {
-                        checks.check_def(*d)?;
+                        checks.check_def_with_kinds(
+                            *d,
+                            &[
+                                ExternalDefKind::Struct,
+                                ExternalDefKind::Enum,
+                                ExternalDefKind::Interface,
+                                ExternalDefKind::TypeAlias,
+                                ExternalDefKind::Const,
+                            ],
+                            "file export type",
+                        )?;
                     }
                 }
                 FileExportSnapshot::Enum {
@@ -4348,7 +4745,11 @@ pub(crate) fn validate_referential_integrity(
                     variants,
                     shared_fields,
                 } => {
-                    checks.check_def(*def_id)?;
+                    checks.check_def_with_kinds(
+                        *def_id,
+                        &[ExternalDefKind::Enum],
+                        "file export enum",
+                    )?;
                     checks.check_type(*ty)?;
                     if !matches!(
                         checks.types.get(ty.0 as usize),
@@ -4370,7 +4771,11 @@ pub(crate) fn validate_referential_integrity(
                         }
                     }
                     for variant in variants {
-                        checks.check_def(variant.def_id)?;
+                        checks.check_def_with_kinds(
+                            variant.def_id,
+                            &[ExternalDefKind::Variant],
+                            "file export enum variant",
+                        )?;
                         checks.check_symbol(variant.name)?;
                         for field in &variant.fields {
                             checks.check_symbol(field.name)?;
@@ -4390,7 +4795,11 @@ pub(crate) fn validate_referential_integrity(
                     implements,
                     ..
                 } => {
-                    checks.check_def(*def_id)?;
+                    checks.check_def_with_kinds(
+                        *def_id,
+                        &[ExternalDefKind::Struct],
+                        "file export struct",
+                    )?;
                     checks.check_type(*ty)?;
                     for param in type_params {
                         checks.check_symbol(*param)?;
@@ -4408,7 +4817,11 @@ pub(crate) fn validate_referential_integrity(
                         }
                     }
                     for method in methods {
-                        checks.check_def(method.def_id)?;
+                        checks.check_def_with_kinds(
+                            method.def_id,
+                            &[ExternalDefKind::Method],
+                            "file export struct method",
+                        )?;
                         checks.check_symbol(method.name)?;
                         checks.check_symbol(method.surface_name)?;
                         checks.check_type(method.sig.ret)?;
@@ -4524,6 +4937,7 @@ pub(crate) fn validate_referential_integrity(
                 type_count: provider.types.type_count(),
                 interner_len: provider.interner.len(),
                 index_count: provider.types.indices().len(),
+                external_defs: None,
             };
             validate_interner(&provider.interner)?;
             validate_type_chains(&provider.types)?;
@@ -4862,6 +5276,22 @@ pub(crate) fn validate_referential_integrity(
     register_assoc_size_paths(&artifact.types, &mut def_registry, &artifact.interner)?;
     collect_carried_provider_defs(&artifact.provider_units, &mut def_registry);
 
+    // Reject external definitions that collide with locally declared HIR DefIds.
+    if let Some(ext_defs) = external_defs {
+        let local_defs = collect_local_hir_defs(artifact);
+        for (ext_id, expectation) in ext_defs.iter() {
+            if local_defs.contains(&ext_id) {
+                return Err(HirArtifactError::MalformedSnapshot {
+                    kind: "external definitions",
+                    detail: format!(
+                        "external DefId({}) from `{}` (`{}`) collides with local HIR declaration",
+                        ext_id.0, expectation.provider, expectation.target,
+                    ),
+                });
+            }
+        }
+    }
+
     // HirId registry: collect every HirId-bearing node in the tree (items +
     // statements + expressions) into a membership-test set. HirIds are
     // allocated by a monotonic counter in the lowerer, but error recovery
@@ -4879,6 +5309,7 @@ pub(crate) fn validate_referential_integrity(
         type_count,
         interner_len,
         index_count: artifact.types.indices().len(),
+        external_defs,
     };
 
     // ── Top-level validation ───────────────────────────────────────────
@@ -4918,9 +5349,22 @@ pub(crate) fn validate_referential_integrity(
     // Facts must keep their callable/capture/type references through reconstruction.
     // Entry facts have no callable key; neither branch recomputes effects or captures.
     for (def_id, fact) in &artifact.function_facts.entries {
-        checks.check_def(*def_id)?;
+        checks.check_def_with_kinds(
+            *def_id,
+            &[ExternalDefKind::Function, ExternalDefKind::Method],
+            "function facts entry",
+        )?;
         for edge in &fact.call_edges {
-            checks.check_def(*edge)?;
+            checks.check_def_with_kinds(
+                *edge,
+                &[
+                    ExternalDefKind::Function,
+                    ExternalDefKind::Method,
+                    ExternalDefKind::Variant,
+                    ExternalDefKind::Struct,
+                ],
+                "function facts call edge",
+            )?;
         }
         for capture in &fact.captures {
             checks.check_def(capture.def_id)?;
@@ -4934,7 +5378,16 @@ pub(crate) fn validate_referential_integrity(
     }
     if let Some(ref entry_fact) = artifact.function_facts.entry {
         for edge in &entry_fact.call_edges {
-            checks.check_def(*edge)?;
+            checks.check_def_with_kinds(
+                *edge,
+                &[
+                    ExternalDefKind::Function,
+                    ExternalDefKind::Method,
+                    ExternalDefKind::Variant,
+                    ExternalDefKind::Struct,
+                ],
+                "entry function facts call edge",
+            )?;
         }
         for capture in &entry_fact.captures {
             checks.check_def(capture.def_id)?;
@@ -5042,14 +5495,18 @@ pub(crate) fn validate_referential_integrity(
             .into_iter()
             .flatten()
         {
-            checks.check_def(def_id)?;
+            checks.check_def_with_kinds(def_id, &[ExternalDefKind::Interface], "contract role")?;
         }
         for def_id in roles
             .ordering_bindings
             .iter()
             .chain(&roles.sinking_bindings)
         {
-            checks.check_def(*def_id)?;
+            checks.check_def_with_kinds(
+                *def_id,
+                &[ExternalDefKind::Interface],
+                "contract role binding",
+            )?;
         }
     }
 
@@ -5058,7 +5515,11 @@ pub(crate) fn validate_referential_integrity(
     // parameter terms in symbolic ranges are not membership-checked.
     let mut requirement_kernels = FxHashSet::default();
     for kernel in &artifact.kernel_requirements.kernels {
-        checks.check_def(kernel.def_id)?;
+        checks.check_def_with_kinds(
+            kernel.def_id,
+            &[ExternalDefKind::Function, ExternalDefKind::Method],
+            "kernel requirement",
+        )?;
         // Block-level range bindings have no HIR node; the producer reserves this
         // sentinel for their diagnostic-only reports. All other sites must exist.
         for &site in &kernel.carried_intermediates {
@@ -5081,7 +5542,16 @@ pub(crate) fn validate_referential_integrity(
                 });
             }
             for callee in &report.callees {
-                checks.check_def(*callee)?;
+                checks.check_def_with_kinds(
+                    *callee,
+                    &[
+                        ExternalDefKind::Function,
+                        ExternalDefKind::Method,
+                        ExternalDefKind::Variant,
+                        ExternalDefKind::Struct,
+                    ],
+                    "kernel requirement callee",
+                )?;
             }
             for condition in &report.extent_conditions {
                 validate_kernel_value_range(&condition.range, &checks)?;
@@ -5089,7 +5559,16 @@ pub(crate) fn validate_referential_integrity(
             for failure in &report.failures {
                 match failure {
                     crate::artifact::KernelRequirementFailureWire::CalleeNotAdmitted { callee } => {
-                        checks.check_def(*callee)?;
+                        checks.check_def_with_kinds(
+                            *callee,
+                            &[
+                                ExternalDefKind::Function,
+                                ExternalDefKind::Method,
+                                ExternalDefKind::Variant,
+                                ExternalDefKind::Struct,
+                            ],
+                            "kernel requirement unadmitted callee",
+                        )?;
                     }
                     crate::artifact::KernelRequirementFailureWire::IntermediateOutOfRange {
                         range,
@@ -5331,7 +5810,11 @@ pub(crate) fn validate_referential_integrity(
     // to ordinary references. Selected parameter symbols, lane/companion
     // compatibility, and duplicate primal rows are not checked by this loop.
     for entry in &artifact.radix_lanes {
-        checks.check_def(entry.def_id)?;
+        checks.check_def_with_kinds(
+            entry.def_id,
+            &[ExternalDefKind::Function, ExternalDefKind::Method],
+            "radix lane entry",
+        )?;
         if let Some(backward) = &entry.backward {
             checks.check_symbol(backward.companion_name)?;
             checks.check_companion_def(backward.companion_def_id)?;
@@ -5807,7 +6290,11 @@ fn validate_kernel_eligibility(
     // is not a call-graph ordering, and forward edges must remain valid.
     let mut rows = FxHashMap::default();
     for (id, row) in &eligibility.functions {
-        checks.check_def(*id)?;
+        checks.check_def_with_kinds(
+            *id,
+            &[ExternalDefKind::Function, ExternalDefKind::Method],
+            "kernel eligibility function",
+        )?;
         if rows.insert(*id, row).is_some() {
             return Err(malformed(format!("duplicate callable DefId({})", id.0)));
         }
@@ -5877,7 +6364,11 @@ fn validate_kernel_eligibility(
         for reason in &row.reasons {
             match reason {
                 R::Dependency(target) => {
-                    checks.check_def(*target)?;
+                    checks.check_def_with_kinds(
+                        *target,
+                        &[ExternalDefKind::Function, ExternalDefKind::Method],
+                        "kernel eligibility dependency",
+                    )?;
                 }
                 R::UnresolvedDependency(target) if !row.dependencies.contains(target) => {
                     return Err(malformed(format!(
