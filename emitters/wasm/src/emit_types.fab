@@ -327,6 +327,49 @@ fn is_none_type(sexp.Tree htree, list<int> type_nodes, int ty_id) → bool {
 }
 
 @ public
+fn option_elem_ty(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return -1
+
+    let string head ← hir.head_sym(htree, nid)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if head ≡ "option" and kn ≽ 2 then return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+
+    if head ≡ "union" {
+        for range 1 ‥ kn let i {
+            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+
+            if ¬is_none_type(htree, type_nodes, mty) then return mty
+        }
+    }
+
+    return -1
+}
+
+@ public
+fn map_val_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "map" or hir.kid_count(htree, nid) ≺ 3 then return -1
+
+    return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
+}
+
+@ public
 fn is_plain_i64_int(
     sexp.Tree htree,
     list<int> type_nodes,
