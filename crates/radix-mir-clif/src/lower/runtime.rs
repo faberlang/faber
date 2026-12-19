@@ -1,8 +1,8 @@
 //! Small runtime intrinsics: assert, duplicate, cede, abort, and result definition.
 
 use super::{
-    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirPlace,
-    MirRuntimeCall, Rep, TrapCode, Type, Value, abi, resolve, trap_text, types,
+    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirPlace, MirRuntimeCall, Rep,
+    TrapCode, Type, Value, abi, resolve, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -26,15 +26,7 @@ impl FunctionLower<'_, '_> {
     /// End the program with `error`, a bridge-created text handle, as the trap message. The
     /// current block is terminated.
     pub(super) fn trap_with_text(&mut self, error: Value) -> Lowered<()> {
-        let length = self
-            .builder
-            .ins()
-            .load(types::I64, MemFlagsData::new(), error, 0);
-        let bytes = self.builder.ins().iadd_imm_s(
-            error,
-            i64::try_from(abi::TEXT_HEADER).expect("text header fits an immediate"),
-        );
-        self.call_runtime(&abi::TRAP, &[bytes, length])?;
+        self.call_runtime(&abi::TRAP_TEXT, &[error])?;
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }

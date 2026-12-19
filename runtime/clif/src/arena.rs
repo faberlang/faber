@@ -74,6 +74,10 @@ pub struct Arena {
     pub(crate) tensors: UnsafeCell<*mut crate::tensor::TensorHost>,
     /// Immutable text-to-character-list snapshots used by text cursor lowering.
     pub(crate) text_char_lists: RefCell<HashMap<usize, *mut crate::List>>,
+    /// Cached `TextView` metadata for large (`> 64` B) inline text handles such
+    /// as static `.rodata` literals, giving them O(1) `text_len` and shared
+    /// lazy `ChunkIndex` without changing the literal layout.
+    pub(crate) text_meta: RefCell<HashMap<usize, *const crate::text::TextView>>,
     /// Recycled `inf` slots: a released handle keeps its arena slot and drop
     /// node, holding `Magnus` zero, and the next pooled `inf` reuses both. The
     /// list grows with the largest simultaneously live pooled set, never with
@@ -113,6 +117,7 @@ impl Arena {
             tensor_region: crate::arena_region::Region::new(),
             tensors: UnsafeCell::new(std::ptr::null_mut()),
             text_char_lists: RefCell::new(HashMap::new()),
+            text_meta: RefCell::new(HashMap::new()),
             inf_free: RefCell::new(Vec::new()),
             inf_refs: RefCell::new(HashMap::new()),
             rational_free: RefCell::new(Vec::new()),
@@ -154,6 +159,25 @@ impl Arena {
             chunk = found.previous;
         }
         total
+    }
+
+    /// Bump-allocate `len` uninitialized `T` elements aligned to `align_of::<T>()`.
+    pub(crate) fn alloc_array<T>(&self, len: usize) -> *mut T {
+        let bytes = len
+            .checked_mul(size_of::<T>())
+            .unwrap_or_else(|| out_of_memory());
+        #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors align_of::<T>()
+        self.alloc_raw(bytes, align_of::<T>()).cast::<T>()
+    }
+
+    /// Borrow a [`crate::text::TextView`] from an arena-allocated text handle.
+    ///
+    /// # Safety
+    ///
+    /// `handle` must point to an aligned, live `TextView`.
+    #[allow(clippy::cast_ptr_alignment)] // TextView handles are allocated at align_of::<TextView>()
+    pub(crate) unsafe fn text_view_ref<'a>(handle: *const u8) -> &'a crate::text::TextView {
+        unsafe { &*handle.cast::<crate::text::TextView>() }
     }
 
     /// Bump-allocate `size` bytes at `align`; a new chunk when the current one
@@ -271,8 +295,8 @@ impl Arena {
         self.inf_free.borrow().len()
     }
 
-    /// Store a UTF-8 text handle as `[native i64 length][bytes]` in the arena.
-    pub(crate) fn put_text(&self, bytes: &[u8]) -> *mut u8 {
+    /// Store a small inline UTF-8 text handle as `[native i64 length][bytes]` in the arena.
+    pub(crate) fn put_inline_text(&self, bytes: &[u8]) -> *const u8 {
         let length = i64::try_from(bytes.len()).unwrap_or_else(|_| out_of_memory());
         let size = size_of::<i64>()
             .checked_add(bytes.len())
@@ -285,40 +309,106 @@ impl Arena {
             slot.cast::<i64>().write(length);
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot.add(size_of::<i64>()), bytes.len());
         }
-        slot
+        slot.cast_const()
     }
 
-    /// Store a text handle assembled from `parts` as one arena allocation:
-    /// `[native i64 total length][parts...]`, the layout [`Arena::put_text`]
-    /// writes.
+    /// Allocate a text handle of `total` bytes using `write_bytes` to populate
+    /// the contiguous UTF-8 payload.
+    ///
+    /// Empty and 1-byte ASCII payloads return static handles with zero arena
+    /// allocations; `<= 64` B payloads use the compact inline `[len][bytes]`
+    /// layout; larger payloads allocate a `TextView` + payload in one arena
+    /// block with cached `char_len` and `is_ascii`.
+    pub(crate) fn alloc_text_with<F>(&self, total: usize, write_bytes: F) -> *const u8
+    where
+        F: FnOnce(*mut u8),
+    {
+        if total == 0 {
+            return crate::text::empty_text_handle();
+        }
+        if total == 1 {
+            let mut single = [0_u8; 1];
+            write_bytes(single.as_mut_ptr());
+            if single[0] < 128 {
+                return crate::text::ascii_single_handle(single[0]);
+            }
+            return self.put_inline_text(&single);
+        }
+        if total <= crate::text::SMALL_INLINE_TEXT_MAX {
+            let length = i64::try_from(total).unwrap_or_else(|_| out_of_memory());
+            let size = size_of::<i64>()
+                .checked_add(total)
+                .unwrap_or_else(|| out_of_memory());
+            let slot = self.alloc_raw(size, align_of::<i64>());
+            // SAFETY: `slot` is aligned for the length header and spans the
+            // checked header-plus-bytes extent.
+            unsafe {
+                #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors i64 alignment
+                slot.cast::<i64>().write(length);
+                write_bytes(slot.add(size_of::<i64>()));
+            }
+            return slot.cast_const();
+        }
+        let header_size = size_of::<crate::text::TextView>();
+        let size = header_size
+            .checked_add(total)
+            .unwrap_or_else(|| out_of_memory());
+        let slot = self.alloc_raw(size, align_of::<crate::text::TextView>());
+        // SAFETY: `slot` is aligned for `TextView` and covers `header_size + total` bytes.
+        let bytes_ptr = unsafe { slot.add(header_size) };
+        write_bytes(bytes_ptr);
+        // SAFETY: `write_bytes` initialized all `total` payload bytes at `bytes_ptr`.
+        let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, total) };
+        let (char_len, is_ascii) = crate::text::count_text_scalars(slice);
+        let flags_and_len = crate::text::make_view_flags(total, is_ascii);
+        let char_len_i64 = i64::try_from(char_len).unwrap_or_else(|_| out_of_memory());
+        // SAFETY: `slot` is aligned for `TextView` and freshly allocated.
+        unsafe {
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors TextView alignment
+            slot.cast::<crate::text::TextView>()
+                .write(crate::text::TextView {
+                    flags_and_len,
+                    ptr: bytes_ptr.cast_const(),
+                    char_len: char_len_i64,
+                    index: Cell::new(std::ptr::null()),
+                    base_scalar: 0,
+                    base_byte: 0,
+                });
+        }
+        slot.cast_const()
+    }
+
+    /// Store a UTF-8 text handle in the arena (static for empty / 1-byte ASCII,
+    /// inline `[len][bytes]` for `<= 64` B, single-allocation `TextView` + bytes
+    /// for `> 64` B).
+    pub(crate) fn put_text(&self, bytes: &[u8]) -> *const u8 {
+        self.alloc_text_with(bytes.len(), |dst| {
+            // SAFETY: `dst` covers `bytes.len()` writable bytes and does not alias `bytes`.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len()) };
+        })
+    }
+
+    /// Store a text handle assembled from `parts` as at most one arena allocation.
     ///
     /// WHY: a caller that already holds its pieces writes them straight into
     /// their final arena slot, so the joined bytes are copied once instead of
     /// being staged through a heap buffer first.
-    pub(crate) fn put_text_parts(&self, parts: &[&[u8]]) -> *mut u8 {
+    pub(crate) fn put_text_parts(&self, parts: &[&[u8]]) -> *const u8 {
         let mut total = 0_usize;
         for part in parts {
             total = total
                 .checked_add(part.len())
                 .unwrap_or_else(|| out_of_memory());
         }
-        let length = i64::try_from(total).unwrap_or_else(|_| out_of_memory());
-        let size = size_of::<i64>()
-            .checked_add(total)
-            .unwrap_or_else(|| out_of_memory());
-        let slot = self.alloc_raw(size, align_of::<i64>());
-        // SAFETY: `slot` is aligned for the length header and spans the checked
-        // header-plus-parts extent; each part is a distinct live slice.
-        unsafe {
-            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors i64 alignment
-            slot.cast::<i64>().write(length);
-            let mut cursor = slot.add(size_of::<i64>());
-            for part in parts {
-                std::ptr::copy_nonoverlapping(part.as_ptr(), cursor, part.len());
-                cursor = cursor.add(part.len());
+        self.alloc_text_with(total, |mut cursor| {
+            // SAFETY: `cursor` spans `total` writable bytes and `parts` do not alias it.
+            unsafe {
+                for part in parts {
+                    std::ptr::copy_nonoverlapping(part.as_ptr(), cursor, part.len());
+                    cursor = cursor.add(part.len());
+                }
             }
-        }
-        slot
+        })
     }
 
     /// Store one `Copy` slice and return its stable address as a fat pointer.
@@ -621,7 +711,7 @@ pub(crate) trait ArenaPointer {
     fn put_drop<T>(self, value: T) -> *mut T;
     #[allow(dead_code)] // reached by the chunk-fill tests through the trait
     fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T];
-    fn put_text(self, value: &[u8]) -> *mut u8;
+    fn put_text(self, value: &[u8]) -> *const u8;
 }
 
 impl ArenaPointer for *const Arena {
@@ -637,7 +727,7 @@ impl ArenaPointer for *const Arena {
         arena_ref(self).put_slice(value)
     }
 
-    fn put_text(self, value: &[u8]) -> *mut u8 {
+    fn put_text(self, value: &[u8]) -> *const u8 {
         arena_ref(self).put_text(value)
     }
 }

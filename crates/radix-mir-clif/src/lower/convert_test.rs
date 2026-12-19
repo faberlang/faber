@@ -1746,6 +1746,8 @@ unsafe extern "C" fn trap_conversion_stub(
 ) {
 }
 
+unsafe extern "C" fn trap_conversion_text_stub(_arena: *const std::ffi::c_void, _text: *const u8) {}
+
 unsafe extern "C" fn trap_conversion_fault_stub(
     _arena: *const std::ffi::c_void,
     _from: *const u8,
@@ -1944,6 +1946,10 @@ fn inf_stores_round_floats_and_decimals_by_their_clause_on_jit() {
         (
             abi::TRAP_CONVERSION.name,
             (trap_conversion_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::TRAP_CONVERSION_TEXT.name,
+            (trap_conversion_text_stub as *const ()).cast::<u8>(),
         ),
         (
             abi::TRAP_CONVERSION_FAULT.name,
@@ -2982,7 +2988,7 @@ fn run_narrowing_program(program: &MirProgram, types: &TypeTable, interner: &Int
         program,
         types,
         interner,
-        (trap_conversion_stub as *const ()).cast(),
+        (trap_conversion_text_stub as *const ()).cast(),
     )
 }
 
@@ -3042,6 +3048,7 @@ fn run_narrowing_program_with_trap(
         ),
         (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
         (abi::TRAP_CONVERSION.name, trap),
+        (abi::TRAP_CONVERSION_TEXT.name, trap),
     ];
     let jit = lower_program_jit(&input, &runtime).expect("checked tensor narrowing lowers on JIT");
     // SAFETY: the fixture's stubs ignore the null arena; every handle is an opaque integer.

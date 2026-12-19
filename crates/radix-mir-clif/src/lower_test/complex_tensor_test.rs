@@ -972,6 +972,9 @@ unsafe extern "C" fn probe_frame_leave(_: *mut ProbeArena, _: *mut i64) {}
 unsafe extern "C" fn probe_trap(_: *mut ProbeArena, _: *const u8, _: i64) {
     std::process::abort()
 }
+unsafe extern "C" fn probe_trap_text(_: *mut ProbeArena, _: *const u8) {
+    std::process::abort()
+}
 unsafe extern "C" fn probe_failure(_: *mut ProbeArena) -> *mut u8 {
     std::ptr::null_mut()
 }
@@ -1083,6 +1086,10 @@ fn narrow_complex_padded_fill_executes() {
                 (crate::abi::CALL_ENTER.name, probe_boundary as *const u8),
                 (crate::abi::CALL_LEAVE.name, probe_boundary as *const u8),
                 (crate::abi::TRAP_CONVERSION.name, probe_trap as *const u8),
+                (
+                    crate::abi::TRAP_CONVERSION_TEXT.name,
+                    probe_trap_text as *const u8,
+                ),
                 (
                     crate::abi::device::TENSOR_FLAT_FAILURE.name,
                     probe_failure as *const u8,

@@ -5720,22 +5720,10 @@ impl FunctionLower<'_, '_> {
                     self.error_return(boxed, Rep::Opt)?;
                 }
                 None => {
-                    // EDGE: text handles store `[byte_len: i64][utf8_bytes...]`; reading the
-                    // header gives the exact byte length (unlike `TEXT_LEN`, which counts Unicode
-                    // scalars and would truncate UTF-8 glyphs such as `…`, `‥`, and `∞`).
-                    let length =
-                        self.builder
-                            .ins()
-                            .load(types::I64, MemFlagsData::new(), message, 0);
-                    let bytes = self.builder.ins().iadd_imm_s(
-                        message,
-                        i64::try_from(abi::TEXT_HEADER)
-                            .map_err(|_| Decline::new("text header offset"))?,
-                    );
-                    let reference = self.runtime_ref(&abi::TRAP_CONVERSION)?;
+                    let reference = self.runtime_ref(&abi::TRAP_CONVERSION_TEXT)?;
                     self.builder
                         .ins()
-                        .call(reference, &[self.abi.arena(), bytes, length]);
+                        .call(reference, &[self.abi.arena(), message]);
                     self.builder.ins().trap(TrapCode::unwrap_user(1));
                 }
                 Some(_) => {
