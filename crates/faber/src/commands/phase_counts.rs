@@ -120,6 +120,21 @@ pub(super) struct PluginCounts {
     pub(super) launches: u64,
 }
 
+/// Opt-in exact-hit IR cache decision and publication counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct IrCacheCounts {
+    /// Whether the v1 IR cache was enabled (and not bypassed) for this invocation.
+    pub(super) enabled: bool,
+    /// Number of verified exact whole-package hits served before preflight.
+    pub(super) exact_hits: u64,
+    /// Number of exact-hit checks that missed, were ineligible, or fell back.
+    pub(super) exact_misses: u64,
+    /// Number of validated whole-package generations newly committed on a cold miss.
+    pub(super) generations_published: u64,
+    /// Last structured miss, bypass, or ineligibility reason observed, if any.
+    pub(super) last_miss_reason: Option<String>,
+}
+
 /// Structured per-invocation phase counter record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct PhaseCountsReport {
@@ -135,6 +150,7 @@ pub(super) struct PhaseCountsReport {
     pub(super) decodes: DecodeCounts,
     pub(super) transport: TransportCounts,
     pub(super) plugin: PluginCounts,
+    pub(super) ir_cache: IrCacheCounts,
 }
 
 impl PhaseCountsReport {
@@ -151,6 +167,7 @@ impl PhaseCountsReport {
             decodes: DecodeCounts::default(),
             transport: TransportCounts::default(),
             plugin: PluginCounts::default(),
+            ir_cache: IrCacheCounts::default(),
         }
     }
 }
@@ -348,6 +365,28 @@ pub(super) fn record_plugin_capability_probe() {
 
 pub(super) fn record_plugin_launch() {
     update(|report| report.plugin.launches += 1);
+}
+
+pub(super) fn set_ir_cache_enabled(enabled: bool) {
+    update(|report| report.ir_cache.enabled = enabled);
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(super) fn record_ir_cache_hit() {
+    update(|report| report.ir_cache.exact_hits += 1);
+}
+
+pub(super) fn record_ir_cache_miss(reason: impl Into<String>) {
+    let reason = reason.into();
+    update(|report| {
+        report.ir_cache.exact_misses += 1;
+        report.ir_cache.last_miss_reason = Some(reason);
+    });
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(super) fn record_ir_cache_published() {
+    update(|report| report.ir_cache.generations_published += 1);
 }
 
 /// Capture phase counts in-process for tests without writing to disk.

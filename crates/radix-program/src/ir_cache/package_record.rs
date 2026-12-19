@@ -146,12 +146,8 @@ impl PersistedModuleEntry {
     /// Returns [`StoreContractError`] if any field violates package persistence invariants.
     pub fn validate(&self, owner: &PackageInstanceId) -> Result<(), StoreContractError> {
         validate_normalized_source_path("package_record.module.source", &self.source)?;
-        if self.segments.is_empty() {
-            return Err(StoreContractError::InvalidIdentity {
-                field: "package_record.module.segments",
-                detail: "must contain at least one segment".to_owned(),
-            });
-        }
+        // Root entry modules carry an empty segment vector (`[]`) in `ModuleId`; uniqueness
+        // across modules is enforced by `PackageManifestMetadata::validate`.
         for segment in &self.segments {
             validate_non_empty_field("package_record.module.segments.segment", segment)?;
         }

@@ -98,6 +98,7 @@ pub(crate) mod init;
 #[cfg(test)]
 #[path = "init_test.rs"]
 mod init_test;
+mod ir_cache_driver;
 mod ir_cache_transport;
 #[cfg(test)]
 #[path = "ir_cache_transport_test.rs"]

@@ -1645,6 +1645,7 @@ fn capture_imports_and_libraries(
                     ctx.library_resolver,
                     &module,
                     search_roots,
+                    &ctx.norma_identity,
                     &mut negative_lookups,
                 )?;
                 let interface_abs = normalize_path(&module.interface_path);
@@ -1806,6 +1807,7 @@ fn capture_selected_library(
     resolver: &LibraryResolver,
     module: &ResolvedLibraryModule,
     search_roots: &[LibrarySearchRootSnapshot],
+    norma_identity: &NormaIdentity,
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
 ) -> Result<SelectedLibrarySnapshot, InputFingerprintError> {
     let provider = module.package.clone();
@@ -1870,7 +1872,17 @@ fn capture_selected_library(
         (provider.clone(), "0.0.0".to_owned(), root_path.clone())
     };
 
-    let source_files = if src_dir.is_dir() {
+    let is_embedded_norma = provider == "norma"
+        && norma_identity.source_id.starts_with("embedded:")
+        && resolver
+            .norma_fallback_home()
+            .is_some_and(|fallback| root_path.starts_with(normalize_path(fallback)));
+    let source_files = if is_embedded_norma {
+        // The embedded Norma tree carries precompiled module payloads whose aggregate size
+        // exceeds MAX_PACKAGE_SOURCE_BYTES; bind it to the content-addressed embedded identity
+        // (while the resolved interface file itself is still hashed per import edge).
+        BTreeMap::from([("embedded-norma".to_owned(), norma_identity.digest.clone())])
+    } else if src_dir.is_dir() {
         collect_dir_source_digests(&root_path, &src_dir, false, true)?
     } else {
         BTreeMap::new()

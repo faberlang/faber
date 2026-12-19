@@ -376,14 +376,40 @@ pub(crate) fn emit(
     let canonical = canonical_external_target(target);
     let air_library = emit_library && canonical == "stablehlo" && !package;
     let retain_package = package || (canonical == "sexp" && input != "-");
-    let preflight = preflight_external_input(
-        canonical,
-        input,
-        stdin,
-        library_home,
-        air_library,
-        retain_package,
-    )?;
+    let cache_mode = super::ir_cache_driver::active_cache_mode_from_env();
+    let deferred_preflight = match cache_mode {
+        Some(radix::program::ir_cache::CacheControlMode::Enabled)
+            if super::ir_cache_driver::is_v1_route_candidate(
+                canonical,
+                package,
+                emit_library,
+                false,
+                stdin.is_some(),
+            ) =>
+        {
+            Some(radix::program::ir_cache::PackageRouteKind::Emit)
+        }
+        Some(radix::program::ir_cache::CacheControlMode::Bypass) => {
+            phase_counts::record_ir_cache_miss("bypassed");
+            None
+        }
+        _ => None,
+    };
+    let preflight = if deferred_preflight.is_some() {
+        PreflightResult {
+            rational: None,
+            package: None,
+        }
+    } else {
+        preflight_external_input(
+            canonical,
+            input,
+            stdin,
+            library_home,
+            air_library,
+            retain_package,
+        )?
+    };
     emit_with_options(
         EmitRequest {
             target,
@@ -397,6 +423,7 @@ pub(crate) fn emit(
             library_home,
             rational: preflight.rational,
             preflight_package: preflight.package,
+            deferred_preflight,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -454,6 +481,7 @@ pub(crate) fn emit_cache(
             library_home,
             rational: preflight.rational,
             preflight_package: None,
+            deferred_preflight: None,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -480,6 +508,7 @@ pub(crate) fn emit_cache_with(
             library_home: None,
             rational: None,
             preflight_package: None,
+            deferred_preflight: None,
         },
         |_| true,
         prepare,
@@ -498,6 +527,7 @@ struct EmitRequest<'a> {
     library_home: Option<&'a Path>,
     rational: Option<radix_codegen_shared::CodegenError>,
     preflight_package: Option<super::emitter_package::AnalyzedPreflightPackage>,
+    deferred_preflight: Option<radix::program::ir_cache::PackageRouteKind>,
 }
 
 struct PreparedCacheTarget {
@@ -732,6 +762,7 @@ fn emit_with_mode_checked(
             library_home,
             rational,
             preflight_package: None,
+            deferred_preflight: None,
         },
         tier_available,
         prepare,
@@ -879,6 +910,7 @@ fn emit_with_artifact(
         library_home,
         rational,
         preflight_package,
+        deferred_preflight,
     } = request;
     let target = canonical_external_target(target);
     let path = discover(target)
@@ -1003,6 +1035,26 @@ fn emit_with_artifact(
     let per_module_package = (package || (target == "sexp" && input != "-"))
         && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
     phase_counts::set_package_mode(per_module_package);
+    enum PackageTransport {
+        #[cfg_attr(not(any(feature = "hir-fhir", feature = "run")), allow(dead_code))]
+        Cold(tempfile::TempDir),
+        #[cfg(feature = "hir-fhir")]
+        Pinned(super::ir_cache_transport::PinnedTransportView),
+    }
+    impl PackageTransport {
+        fn dir(&self) -> &Path {
+            match self {
+                Self::Cold(temp) => temp.path(),
+                #[cfg(feature = "hir-fhir")]
+                Self::Pinned(view) => view.dir(),
+            }
+        }
+    }
+    #[cfg(feature = "hir-fhir")]
+    let mut cold_cache_capture: Option<(
+        radix::program::ir_cache::PackageRouteKind,
+        super::ir_cache_driver::PreparedCacheCapture,
+    )> = None;
     #[cfg(any(feature = "hir-fhir", feature = "run"))]
     let package_transport = if per_module_package {
         let browser_output = if target == "wasm" && build_output.is_some() {
@@ -1021,55 +1073,173 @@ fn emit_with_artifact(
         } else {
             None
         };
-        let requests = |tier| caps.input_tiers.iter().any(|request| request.tier == tier);
-        let kir = if requests(Tier::Kir) {
-            Some(prepare(
-                Tier::Kir,
-                &TierInput {
+        #[cfg(feature = "hir-fhir")]
+        let (exact_hit, deferred_preflight_package, deferred_pre_snapshot) = if let Some(route) =
+            deferred_preflight
+        {
+            phase_counts::set_ir_cache_enabled(true);
+            match super::ir_cache_driver::try_serve_exact_hit(
+                &super::ir_cache_driver::ExactHitContext {
                     input,
-                    stdin: None,
-                    host_float_widen: false,
-                    standalone_air: false,
-                    emit_library: false,
-                    omit_mir_edge_guard: false,
-                    mir_arena: false,
-                    kir_profile: caps.kir_profile(),
+                    target,
+                    route,
+                    package_mode: per_module_package,
+                    caps: &caps,
+                    library_home,
+                    build_output: build_output.as_deref(),
+                    browser_output: browser_output.as_deref(),
                 },
-            )?)
+            ) {
+                super::ir_cache_driver::ExactHitLookup::Hit(view) => {
+                    phase_counts::record_ir_cache_hit();
+                    (Some(PackageTransport::Pinned(view)), None, None)
+                }
+                super::ir_cache_driver::ExactHitLookup::Collision(failure) => {
+                    return Err(failure);
+                }
+                super::ir_cache_driver::ExactHitLookup::Miss { reason } => {
+                    phase_counts::record_ir_cache_miss(reason);
+                    let pre = if caps.package_omit_local_providers
+                        && super::ir_cache_driver::is_hir_only_capabilities(&caps)
+                    {
+                        super::ir_cache_driver::snapshot_pre_prepare(
+                            input,
+                            route,
+                            &caps,
+                            library_home,
+                        )
+                    } else {
+                        None
+                    };
+                    let deferred =
+                        preflight_external_input(target, input, stdin, library_home, false, true)?;
+                    if !caps.supports_rational
+                        && let Some(error) = deferred.rational
+                    {
+                        return Err(rational_failure(error));
+                    }
+                    (None, deferred.package, pre)
+                }
+            }
         } else {
-            None
+            (None, None, None)
         };
-        let carriage = if caps.package_omit_local_providers {
-            super::emitter_package::PackageProviderCarriage::OmitLocalDocuments
+        #[cfg(not(feature = "hir-fhir"))]
+        let (exact_hit, deferred_preflight_package): (
+            Option<PackageTransport>,
+            Option<super::emitter_package::AnalyzedPreflightPackage>,
+        ) = {
+            if deferred_preflight.is_some() {
+                let deferred =
+                    preflight_external_input(target, input, stdin, library_home, false, true)?;
+                if !caps.supports_rational
+                    && let Some(error) = deferred.rational
+                {
+                    return Err(rational_failure(error));
+                }
+                (None, deferred.package)
+            } else {
+                (None, None)
+            }
+        };
+        if let Some(hit) = exact_hit {
+            Some(hit)
         } else {
-            super::emitter_package::PackageProviderCarriage::Full
-        };
-        let hir_layout = if caps.package_compact_hir {
-            super::emitter_package::PackageHirLayout::Compact
-        } else {
-            super::emitter_package::PackageHirLayout::Pretty
-        };
-        Some(super::emitter_package::prepare_with_options_and_preflight(
-            input,
-            library_home,
-            requests(Tier::Hir),
-            caps.host_float_widen,
-            requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
-            kir,
-            build_output.as_deref(),
-            browser_output.as_deref(),
-            caps.library_output_extension.is_some(),
-            target,
-            caps.supports_rational,
-            carriage,
-            hir_layout,
-            preflight_package,
-        )?)
+            let effective_preflight_package = deferred_preflight_package.or(preflight_package);
+            let requests = |tier| caps.input_tiers.iter().any(|request| request.tier == tier);
+            let kir = if requests(Tier::Kir) {
+                Some(prepare(
+                    Tier::Kir,
+                    &TierInput {
+                        input,
+                        stdin: None,
+                        host_float_widen: false,
+                        standalone_air: false,
+                        emit_library: false,
+                        omit_mir_edge_guard: false,
+                        mir_arena: false,
+                        kir_profile: caps.kir_profile(),
+                    },
+                )?)
+            } else {
+                None
+            };
+            let carriage = if caps.package_omit_local_providers {
+                super::emitter_package::PackageProviderCarriage::OmitLocalDocuments
+            } else {
+                super::emitter_package::PackageProviderCarriage::Full
+            };
+            let hir_layout = if caps.package_compact_hir {
+                super::emitter_package::PackageHirLayout::Compact
+            } else {
+                super::emitter_package::PackageHirLayout::Pretty
+            };
+            #[cfg(feature = "hir-fhir")]
+            let mut pending_capture = deferred_preflight
+                .filter(|_| {
+                    caps.package_omit_local_providers
+                        && super::ir_cache_driver::is_hir_only_capabilities(&caps)
+                })
+                .map(|route| {
+                    (
+                        route,
+                        deferred_pre_snapshot,
+                        super::ir_cache_driver::PreparedCacheCapture::empty_placeholder(),
+                    )
+                });
+            let temp = super::emitter_package::prepare_with_options_and_preflight_and_cache(
+                input,
+                library_home,
+                requests(Tier::Hir),
+                caps.host_float_widen,
+                requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                kir,
+                build_output.as_deref(),
+                browser_output.as_deref(),
+                caps.library_output_extension.is_some(),
+                target,
+                caps.supports_rational,
+                carriage,
+                hir_layout,
+                effective_preflight_package,
+                #[cfg(feature = "hir-fhir")]
+                pending_capture.as_mut().map(|(_, _, capture)| capture),
+            )?;
+            #[cfg(feature = "hir-fhir")]
+            if let Some((route, pre, mut capture)) = pending_capture {
+                super::ir_cache_driver::finalize_initial_snapshot(
+                    &mut capture,
+                    pre.as_ref(),
+                    route,
+                    &caps,
+                );
+                cold_cache_capture = Some((route, capture));
+            }
+            Some(PackageTransport::Cold(temp))
+        }
     } else {
+        if deferred_preflight.is_some() {
+            let deferred =
+                preflight_external_input(target, input, stdin, library_home, false, false)?;
+            if !caps.supports_rational
+                && let Some(error) = deferred.rational
+            {
+                return Err(rational_failure(error));
+            }
+        }
         None
     };
     #[cfg(not(any(feature = "hir-fhir", feature = "run")))]
-    let package_transport: Option<tempfile::TempDir> = {
+    let package_transport: Option<PackageTransport> = {
+        if deferred_preflight.is_some() {
+            let deferred =
+                preflight_external_input(target, input, stdin, library_home, false, false)?;
+            if !caps.supports_rational
+                && let Some(error) = deferred.rational
+            {
+                return Err(rational_failure(error));
+            }
+        }
         if per_module_package {
             return Err(Failure::new(
                 faber_cli::exit_status::UNAVAILABLE,
@@ -1176,7 +1346,7 @@ fn emit_with_artifact(
         command.arg("--library");
     }
     if let Some(transport) = &package_transport {
-        command.arg(transport.path());
+        command.arg(transport.dir());
     }
     phase_counts::record_plugin_launch();
     let mut child = command
@@ -1239,14 +1409,27 @@ fn emit_with_artifact(
     }
     write_result.map_err(|error| format!("cannot write the plugin document: {error}"))?;
     if let Some(dir) = build_dir.filter(|_| files) {
-        return super::emitter_files::publish(dir, target, extension.unwrap_or_default(), &stdout)
-            .map(Some)
-            .map_err(|error| {
-                Failure::new(
-                    faber_cli::exit_status::CANT_CREATE,
-                    format!("cannot publish package: {error}"),
-                )
-            });
+        let published =
+            super::emitter_files::publish(dir, target, extension.unwrap_or_default(), &stdout)
+                .map(Some)
+                .map_err(|error| {
+                    Failure::new(
+                        faber_cli::exit_status::CANT_CREATE,
+                        format!("cannot publish package: {error}"),
+                    )
+                })?;
+        #[cfg(feature = "hir-fhir")]
+        if let (Some((route, capture)), Some(transport)) =
+            (cold_cache_capture.as_ref(), package_transport.as_ref())
+        {
+            super::ir_cache_driver::publish_after_cold_prepare(
+                transport.dir(),
+                *route,
+                &caps,
+                capture,
+            );
+        }
+        return Ok(published);
     }
     if let Some(cache_target) = &cache_target {
         return write_cache_target(cache_target, &stdout).map(|_| None);
@@ -1317,6 +1500,12 @@ fn emit_with_artifact(
                 format!("cannot write plugin output: {error}"),
             )
         })?;
+    }
+    #[cfg(feature = "hir-fhir")]
+    if let (Some((route, capture)), Some(transport)) =
+        (cold_cache_capture.as_ref(), package_transport.as_ref())
+    {
+        super::ir_cache_driver::publish_after_cold_prepare(transport.dir(), *route, &caps, capture);
     }
     Ok(build_output)
 }
@@ -1608,10 +1797,31 @@ fn external_build(
 ) -> Result<PathBuf, Failure> {
     let canonical = canonical_external_target(target);
     let retain_package = package || (canonical == "sexp" && input != "-");
-    let preflight =
-        preflight_external_input(canonical, input, None, library_home, false, retain_package)?;
+    let cache_mode = super::ir_cache_driver::active_cache_mode_from_env();
+    let deferred_preflight = match cache_mode {
+        Some(radix::program::ir_cache::CacheControlMode::Enabled)
+            if super::ir_cache_driver::is_v1_route_candidate(
+                canonical, package, false, false, false,
+            ) =>
+        {
+            Some(radix::program::ir_cache::PackageRouteKind::Build)
+        }
+        Some(radix::program::ir_cache::CacheControlMode::Bypass) => {
+            phase_counts::record_ir_cache_miss("bypassed");
+            None
+        }
+        _ => None,
+    };
+    let preflight = if deferred_preflight.is_some() {
+        PreflightResult {
+            rational: None,
+            package: None,
+        }
+    } else {
+        preflight_external_input(canonical, input, None, library_home, false, retain_package)?
+    };
     let mut browser_source = None;
-    let browser = if package && canonical_external_target(target) == "wasm" {
+    let browser = if package && canonical == "wasm" {
         let spec = faber_cli::package::discover_package(Path::new(input))
             .map_err(|diag| Failure::unsupported(&diag))?;
         if spec.manifest_backed {
@@ -1646,6 +1856,7 @@ fn external_build(
             library_home,
             rational: preflight.rational,
             preflight_package: preflight.package,
+            deferred_preflight,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),

@@ -1,0 +1,1062 @@
+//! Opt-in v1 IR cache exact-hit driver for reduced HIR-only Wasm package routes.
+//!
+//! Integrates the existing verified cache primitives (`ir_cache::package_record`,
+//! `ir_cache::exact_hit`, `ir_cache::maintenance`, and `commands::ir_cache_transport`)
+//! into the external emitter CLI pipeline (`faber build` / `faber emit`):
+//!
+//! - **Opt-in & bypass:** Enabled only when `FABER_IR_CACHE` is set to a truthy value
+//!   (`"1"`, `"true"`, `"yes"`, `"on"`), and bypassed for both reads and writes when
+//!   `FABER_IR_CACHE_BYPASS` selects [`CacheControlMode::Bypass`]. When disabled or
+//!   bypassed, existing CLI behavior is untouched.
+//! - **Pre-preflight exact hit:** Runs after plugin discovery, capability/schema
+//!   negotiation, and initial output collision checks, and before `preflight_external_input`.
+//!   A verified hit stages a private [`PinnedTransportView`] (keeping the generation
+//!   pinned until plugin exit) and skips both preflight analysis and package reanalysis /
+//!   HIR encoding while still invoking the plugin normally.
+//! - **Fail-closed safety:** Any missing, ineligible, mismatched, corrupt, drifted, or
+//!   degraded cache state drops the reader pin immediately, records a miss reason in
+//!   `phase_counts`, and falls back to the ordinary cold path. Output collisions against
+//!   cached module or library interface paths are returned directly without invoking the
+//!   plugin.
+//! - **Fail-open publication:** After a cold opt-in eligible build/emit completes with
+//!   exit status 0, zero errors, zero warnings, valid admission facts, and no mid-build
+//!   drift, the prepared module documents are published atomically. Read-only storage,
+//!   budget exhaustion, or other cache I/O failures never fail a valid build.
+
+#[cfg(feature = "hir-fhir")]
+use std::collections::BTreeMap;
+#[cfg(feature = "hir-fhir")]
+use std::path::{Path, PathBuf};
+
+#[cfg(feature = "hir-fhir")]
+use radix::program::discovery::PackageSpec;
+#[cfg(feature = "hir-fhir")]
+use radix::program::ir_cache::{
+    ArtifactTier, CacheOpOutcome, CommandMode, DiagnosticCapPolicy, EffectivePolicyFingerprint,
+    ExactHitVerdict, GenerationStore, HirInitMode, InputCaptureContext, LogicalModuleId,
+    ManagedCache, ModeAndLintPolicy, NegotiatedCapabilities, NormaIdentity, ObservedImport,
+    POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId, PackageLinkKind,
+    PackageLinkRecord, PackageRouteKind, PayloadDigest, PayloadEncoding, PersistedProviderBinding,
+    PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode, PublishPackageResult,
+    ReaderPackFingerprint, STORE_RELATIVE_ROOT, Sha256Hex, SourcePolicyInputs, StorageBudget,
+    StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile,
+    TierSchemaSpec, ValidatedModuleDocument, ValidatedPackagePublishInput,
+    WholePackageBuildOutcome, WholePackageReuseRequest, evaluate_exact_hit, load_validated_package,
+    measure_store_bytes_if_exists, publish_validated_package,
+};
+use radix::program::ir_cache::{CacheControlMode, WASM_TARGET_NAME};
+#[cfg(feature = "hir-fhir")]
+use radix::program::library::LibraryResolver;
+
+#[cfg(feature = "hir-fhir")]
+use super::emitter_plugin::{self, Capabilities, Failure, Tier};
+#[cfg(feature = "hir-fhir")]
+use super::ir_cache_transport::{
+    PinnedTransportView, StagedModuleSpec, TransportImportSpec, TransportPackageSpec,
+    TransportProviderSpec, stage_pinned_transport_view,
+};
+#[cfg(feature = "hir-fhir")]
+use super::phase_counts;
+
+/// Environment variable that opts an invocation into the v1 local IR cache.
+///
+/// Accepted truthy values (trimmed, ASCII case-insensitive): `"1"`, `"true"`, `"yes"`, `"on"`.
+pub(super) const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
+
+/// Default package version used when a package has no `faber.toml` manifest.
+#[cfg(feature = "hir-fhir")]
+const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
+
+/// Default Faber source edition used when a package has no `faber.toml` manifest.
+#[cfg(feature = "hir-fhir")]
+const DEFAULT_PACKAGE_EDITION: &str = "balbus";
+
+/// Parse an optional raw `FABER_IR_CACHE` value using the same truthy set as
+/// [`CacheControlMode::from_env_value`].
+pub(super) fn ir_cache_requested_value(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+/// Resolve the active cache mode from `FABER_IR_CACHE` and `FABER_IR_CACHE_BYPASS`.
+///
+/// Returns `None` when `FABER_IR_CACHE` is unset or falsy so default CLI behavior is untouched.
+/// Returns `Some(CacheControlMode::Bypass)` when opted in and `FABER_IR_CACHE_BYPASS` is set,
+/// and `Some(CacheControlMode::Enabled)` otherwise.
+pub(super) fn active_cache_mode_from_env() -> Option<CacheControlMode> {
+    let raw = std::env::var(IR_CACHE_ENV_VAR).ok();
+    if !ir_cache_requested_value(raw.as_deref()) {
+        return None;
+    }
+    Some(CacheControlMode::from_env())
+}
+
+/// Whether request-level CLI flags match the v1 exact-hit route candidate
+/// (Wasm whole-package `build` or `emit`, without stdin, `--library`, or `--cache`).
+pub(super) fn is_v1_route_candidate(
+    target: &str,
+    package: bool,
+    emit_library: bool,
+    cache: bool,
+    stdin_present: bool,
+) -> bool {
+    target == WASM_TARGET_NAME && package && !emit_library && !cache && !stdin_present
+}
+
+/// Whether a plugin capability descriptor requests exclusively the HIR tier.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn is_hir_only_capabilities(caps: &Capabilities) -> bool {
+    !caps.input_tiers.is_empty() && caps.input_tiers.iter().all(|req| req.tier == Tier::Hir)
+}
+
+/// Inputs for pre-preflight exact-hit lookup.
+#[cfg(feature = "hir-fhir")]
+pub(super) struct ExactHitContext<'a> {
+    pub(super) input: &'a str,
+    pub(super) target: &'a str,
+    pub(super) route: PackageRouteKind,
+    pub(super) package_mode: bool,
+    pub(super) caps: &'a Capabilities,
+    pub(super) library_home: Option<&'a Path>,
+    pub(super) build_output: Option<&'a Path>,
+    pub(super) browser_output: Option<&'a Path>,
+}
+
+/// Outcome of attempting to serve a pre-preflight exact IR cache hit.
+#[cfg(feature = "hir-fhir")]
+pub(super) enum ExactHitLookup {
+    /// Verified generation pinned and staged into an isolated plugin transport view.
+    Hit(PinnedTransportView),
+    /// Cache cannot satisfy this request; pin (if any) has been released.
+    Miss { reason: String },
+    /// An output path collides with a cached module or library interface path.
+    Collision(Failure),
+}
+
+/// Lightweight input/policy snapshot taken before `prepare_with_options` begins.
+#[cfg(feature = "hir-fhir")]
+pub(super) struct PrePrepareSnapshot {
+    pub(super) source_files: BTreeMap<String, Sha256Hex>,
+    pub(super) manifest_file: radix::program::ir_cache::FileStateDigest,
+    pub(super) lock_file: radix::program::ir_cache::FileStateDigest,
+    pub(super) initial_policy: EffectivePolicyFingerprint,
+}
+
+/// Metadata for one prepared module document captured on an eligible cold miss.
+#[cfg(feature = "hir-fhir")]
+#[derive(Debug, Clone)]
+pub(super) struct CapturedModuleDocument {
+    pub(super) source: String,
+    pub(super) segments: Vec<String>,
+    pub(super) document: String,
+    pub(super) providers: Vec<PersistedProviderBinding>,
+}
+
+/// Cold-path package facts captured during `prepare_with_options` for post-success publication.
+#[cfg(feature = "hir-fhir")]
+pub(super) struct PreparedCacheCapture {
+    pub(super) spec: PackageSpec,
+    pub(super) package_name: String,
+    pub(super) package_version: String,
+    pub(super) package_kind: Option<String>,
+    pub(super) edition: String,
+    pub(super) manifest_toml: Option<String>,
+    pub(super) entry: Option<String>,
+    pub(super) error_count: usize,
+    pub(super) warning_count: usize,
+    pub(super) hir_validated: bool,
+    pub(super) rational_checked: bool,
+    pub(super) observed_imports: Vec<ObservedImport>,
+    pub(super) modules: Vec<CapturedModuleDocument>,
+    pub(super) local_links: Vec<(String, String, String)>,
+    pub(super) config: radix::Config,
+    pub(super) initial_input: Option<PackageInputFingerprint>,
+    pub(super) initial_policy: Option<EffectivePolicyFingerprint>,
+}
+
+#[cfg(feature = "hir-fhir")]
+impl PreparedCacheCapture {
+    pub(super) fn empty_placeholder() -> Self {
+        Self {
+            spec: PackageSpec {
+                package_root: PathBuf::new(),
+                source_root: PathBuf::new(),
+                entry: PathBuf::new(),
+                manifest_backed: false,
+                explicit_file_input: false,
+                entry_import_dir: None,
+                templates: BTreeMap::new(),
+            },
+            package_name: String::new(),
+            package_version: String::new(),
+            package_kind: None,
+            edition: DEFAULT_PACKAGE_EDITION.to_owned(),
+            manifest_toml: None,
+            entry: None,
+            error_count: 0,
+            warning_count: 0,
+            hir_validated: false,
+            rational_checked: false,
+            observed_imports: Vec::new(),
+            modules: Vec::new(),
+            local_links: Vec::new(),
+            config: radix::Config::default(),
+            initial_input: None,
+            initial_policy: None,
+        }
+    }
+}
+
+/// Package-local v1 IR cache root (`<package_root>/target/faber/ir/v1`).
+#[cfg(feature = "hir-fhir")]
+pub(super) fn cache_store_root(package_root: &Path) -> PathBuf {
+    package_root.join(STORE_RELATIVE_ROOT)
+}
+
+/// Attempt to serve a verified exact whole-package hit before preflight analysis.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn try_serve_exact_hit(ctx: &ExactHitContext<'_>) -> ExactHitLookup {
+    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false) {
+        return ExactHitLookup::Miss {
+            reason: "unsupported v1 target or route".to_owned(),
+        };
+    }
+    if !ctx.caps.package_omit_local_providers {
+        return ExactHitLookup::Miss {
+            reason: "full provider carriage is not eligible for v1 reuse".to_owned(),
+        };
+    }
+    if !is_hir_only_capabilities(ctx.caps) {
+        return ExactHitLookup::Miss {
+            reason: "non-HIR or empty requested tier set is not eligible for v1 reuse".to_owned(),
+        };
+    }
+
+    let input_path = faber_cli::package::absolutize_path(Path::new(ctx.input));
+    let spec = match faber_cli::package::discover_package(&input_path) {
+        Ok(spec) => spec,
+        Err(diagnostic) => {
+            return ExactHitLookup::Miss {
+                reason: format!(
+                    "package discovery failed: {}",
+                    diagnostic.issue().unwrap_or("invalid_package")
+                ),
+            };
+        }
+    };
+
+    let (package_id, _pkg_name, _pkg_kind, edition) = match package_identity(&spec) {
+        Ok(identity) => identity,
+        Err(reason) => return ExactHitLookup::Miss { reason },
+    };
+
+    let config = build_analysis_config(&input_path, ctx.library_home);
+    let resolver =
+        match faber_cli::package::library_resolver_for_package(&config, &spec.package_root) {
+            Ok(resolver) => resolver,
+            Err(diags) => {
+                return ExactHitLookup::Miss {
+                    reason: format!(
+                        "library resolver setup failed ({} diagnostic(s))",
+                        diags.len()
+                    ),
+                };
+            }
+        };
+    let norma_identity = match resolve_norma_identity(&resolver) {
+        Ok(identity) => identity,
+        Err(reason) => return ExactHitLookup::Miss { reason },
+    };
+    let live_policy = match build_effective_policy(ctx.route, &edition, ctx.caps, &config) {
+        Ok(policy) => policy,
+        Err(reason) => return ExactHitLookup::Miss { reason },
+    };
+    let reuse_request =
+        build_reuse_request(true, ctx.target, ctx.route, ctx.package_mode, ctx.caps);
+
+    let store = GenerationStore::new(cache_store_root(&spec.package_root));
+    let managed = ManagedCache::new(
+        store,
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    );
+    let pinned = match managed.open_pinned_generation() {
+        Ok(CacheOpOutcome::Completed(Some(pinned))) => pinned,
+        Ok(CacheOpOutcome::Completed(None)) => {
+            return ExactHitLookup::Miss {
+                reason: "no cached generation".to_owned(),
+            };
+        }
+        Ok(CacheOpOutcome::Degraded(reason)) => {
+            return ExactHitLookup::Miss {
+                reason: reason.to_string(),
+            };
+        }
+        Err(error) => {
+            return ExactHitLookup::Miss {
+                reason: error.to_string(),
+            };
+        }
+    };
+
+    let loaded = match load_validated_package(&pinned) {
+        Ok(loaded) => loaded,
+        Err(reason) => {
+            drop(pinned);
+            return ExactHitLookup::Miss {
+                reason: reason.to_string(),
+            };
+        }
+    };
+
+    let observed_imports = observed_imports_from_fingerprint(
+        &spec.package_root,
+        &loaded.admission_record.input_fingerprint,
+    );
+    let capture_ctx = InputCaptureContext {
+        package: &package_id,
+        spec: &spec,
+        library_resolver: &resolver,
+        include_proba: false,
+        norma_identity,
+        extra_package_files: &[],
+        parsed_files: &[],
+        observed_imports: &observed_imports,
+    };
+
+    match evaluate_exact_hit(
+        &reuse_request,
+        &capture_ctx,
+        &live_policy,
+        &loaded.admission_record.exact_key,
+        &loaded.admission_record.input_fingerprint,
+        &loaded.generation_id,
+    ) {
+        ExactHitVerdict::EligibleForPayloadVerification { .. } => {}
+        ExactHitVerdict::Miss(reasons) => {
+            drop(pinned);
+            let reason = reasons
+                .first()
+                .map_or_else(|| "exact hit mismatch".to_owned(), ToString::to_string);
+            return ExactHitLookup::Miss { reason };
+        }
+    }
+
+    if let Err(failure) = check_cached_output_collisions(
+        &spec.package_root,
+        &loaded.admission_record.manifest_metadata.modules,
+        &loaded.admission_record.input_fingerprint,
+        ctx.build_output,
+        ctx.browser_output,
+    ) {
+        drop(pinned);
+        return ExactHitLookup::Collision(failure);
+    }
+
+    let transport_spec = match build_transport_spec(&pinned, &loaded.admission_record) {
+        Ok(spec) => spec,
+        Err(reason) => {
+            drop(pinned);
+            return ExactHitLookup::Miss { reason };
+        }
+    };
+
+    match stage_pinned_transport_view(pinned, &transport_spec) {
+        Ok(view) => ExactHitLookup::Hit(view),
+        Err(error) => ExactHitLookup::Miss {
+            reason: error.to_string(),
+        },
+    }
+}
+
+/// Capture input file digests and effective policy before cold preparation runs.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn snapshot_pre_prepare(
+    input: &str,
+    route: PackageRouteKind,
+    caps: &Capabilities,
+    library_home: Option<&Path>,
+) -> Option<PrePrepareSnapshot> {
+    if !caps.package_omit_local_providers || !is_hir_only_capabilities(caps) {
+        return None;
+    }
+    let input_path = faber_cli::package::absolutize_path(Path::new(input));
+    let spec = faber_cli::package::discover_package(&input_path).ok()?;
+    let (package_id, _name, _kind, edition) = package_identity(&spec).ok()?;
+    let config = build_analysis_config(&input_path, library_home);
+    let resolver =
+        faber_cli::package::library_resolver_for_package(&config, &spec.package_root).ok()?;
+    let norma_identity = resolve_norma_identity(&resolver).ok()?;
+    let initial_policy = build_effective_policy(route, &edition, caps, &config).ok()?;
+    let capture_ctx = InputCaptureContext {
+        package: &package_id,
+        spec: &spec,
+        library_resolver: &resolver,
+        include_proba: false,
+        norma_identity,
+        extra_package_files: &[],
+        parsed_files: &[],
+        observed_imports: &[],
+    };
+    let pre_input = PackageInputFingerprint::capture(&capture_ctx).ok()?;
+    Some(PrePrepareSnapshot {
+        source_files: pre_input.source_files,
+        manifest_file: pre_input.manifest_file,
+        lock_file: pre_input.lock_file,
+        initial_policy,
+    })
+}
+
+/// Capture the initial complete input fingerprint (with observed imports from analysis) and
+/// confirm on-disk inputs did not drift while analysis was running.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn finalize_initial_snapshot(
+    capture: &mut PreparedCacheCapture,
+    pre: Option<&PrePrepareSnapshot>,
+    route: PackageRouteKind,
+    caps: &Capabilities,
+) {
+    let Some(pre) = pre else {
+        return;
+    };
+    if capture.error_count > 0 || capture.warning_count > 0 {
+        return;
+    }
+    let Ok(package_id) = PackageInstanceId::new(
+        capture.package_name.as_str(),
+        capture.package_version.as_str(),
+        "root",
+    ) else {
+        return;
+    };
+    let Ok(resolver) = faber_cli::package::library_resolver_for_package(
+        &capture.config,
+        &capture.spec.package_root,
+    ) else {
+        return;
+    };
+    let Ok(norma_identity) = resolve_norma_identity(&resolver) else {
+        return;
+    };
+    let Ok(current_policy) = build_effective_policy(route, &capture.edition, caps, &capture.config)
+    else {
+        return;
+    };
+    if current_policy != pre.initial_policy {
+        return;
+    }
+    let capture_ctx = InputCaptureContext {
+        package: &package_id,
+        spec: &capture.spec,
+        library_resolver: &resolver,
+        include_proba: false,
+        norma_identity,
+        extra_package_files: &[],
+        parsed_files: &[],
+        observed_imports: &capture.observed_imports,
+    };
+    let Ok(initial_input) = PackageInputFingerprint::capture(&capture_ctx) else {
+        return;
+    };
+    if initial_input.source_files != pre.source_files
+        || initial_input.manifest_file != pre.manifest_file
+        || initial_input.lock_file != pre.lock_file
+    {
+        return;
+    }
+    capture.initial_input = Some(initial_input);
+    capture.initial_policy = Some(pre.initial_policy.clone());
+}
+
+/// Publish a validated cold preparation to the package-local IR cache (fail-open).
+///
+/// Must be called only after preflight, package preparation, plugin execution, and output
+/// publishing have all succeeded with exit status 0.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn publish_after_cold_prepare(
+    transport_dir: &Path,
+    route: PackageRouteKind,
+    caps: &Capabilities,
+    capture: &PreparedCacheCapture,
+) -> Option<PublishPackageResult> {
+    publish_after_cold_prepare_checked(transport_dir, route, caps, capture).ok()
+}
+
+#[cfg(feature = "hir-fhir")]
+fn publish_after_cold_prepare_checked(
+    transport_dir: &Path,
+    route: PackageRouteKind,
+    caps: &Capabilities,
+    capture: &PreparedCacheCapture,
+) -> Result<PublishPackageResult, String> {
+    if !CacheControlMode::from_env().allows_write() {
+        return Err("cache write bypassed".to_owned());
+    }
+    if capture.error_count > 0 || capture.warning_count > 0 || !capture.hir_validated {
+        return Err(format!(
+            "ineligible outcome: errors={} warnings={} hir_validated={}",
+            capture.error_count, capture.warning_count, capture.hir_validated
+        ));
+    }
+    let (Some(initial_input), Some(initial_policy)) =
+        (&capture.initial_input, &capture.initial_policy)
+    else {
+        return Err("missing initial input/policy snapshot".to_owned());
+    };
+    if !caps.package_omit_local_providers || !is_hir_only_capabilities(caps) {
+        return Err("capabilities not eligible for v1 publish".to_owned());
+    }
+    let package_id = PackageInstanceId::new(
+        capture.package_name.as_str(),
+        capture.package_version.as_str(),
+        "root",
+    )
+    .map_err(|err| err.to_string())?;
+    let resolver = faber_cli::package::library_resolver_for_package(
+        &capture.config,
+        &capture.spec.package_root,
+    )
+    .map_err(|diags| format!("library resolver failed ({} diag(s))", diags.len()))?;
+    let norma_identity = resolve_norma_identity(&resolver)?;
+    let current_policy = build_effective_policy(route, &capture.edition, caps, &capture.config)?;
+    let reuse_request = build_reuse_request(true, WASM_TARGET_NAME, route, true, caps);
+
+    let encoding = if caps.package_compact_hir {
+        PayloadEncoding::CompactText
+    } else {
+        PayloadEncoding::Text
+    };
+    let profile = current_policy.tier_lowering.profile.clone();
+
+    let mut validated_modules = Vec::with_capacity(capture.modules.len());
+    let mut emitted_module_digests = BTreeMap::new();
+    let mut incoming_bytes = 0u64;
+    for module in &capture.modules {
+        let bytes = std::fs::read(transport_dir.join(&module.document))
+            .map_err(|err| format!("read {}: {err}", module.document))?;
+        incoming_bytes = incoming_bytes.saturating_add(bytes.len() as u64);
+        let digest = PayloadDigest::compute(&bytes, encoding);
+        emitted_module_digests.insert(module.source.clone(), digest);
+        validated_modules.push(ValidatedModuleDocument {
+            source_path: module.source.clone(),
+            segments: module.segments.clone(),
+            document_name: module.document.clone(),
+            bytes,
+            encoding,
+            profile: profile.clone(),
+            providers: module.providers.clone(),
+        });
+    }
+
+    let mut links = Vec::with_capacity(capture.local_links.len());
+    for (from_source, binding, target_source) in &capture.local_links {
+        let from_module = LogicalModuleId::new(package_id.clone(), from_source.as_str())
+            .map_err(|err| err.to_string())?;
+        let target_module = LogicalModuleId::new(package_id.clone(), target_source.as_str())
+            .map_err(|err| err.to_string())?;
+        links.push(PackageLinkRecord {
+            from_module,
+            binding: binding.clone(),
+            target_module,
+            kind: PackageLinkKind::Local,
+        });
+    }
+
+    let admission = PreflightAdmissionFacts {
+        warning_free: true,
+        error_count: 0,
+        warning_count: 0,
+        hir_validated: capture.hir_validated,
+        rational_checked: capture.rational_checked,
+        rational_supported: caps.supports_rational,
+        target_admission_passed: true,
+        output_collision_checked: true,
+        emitted_module_digests,
+    };
+    let publish_input = ValidatedPackagePublishInput {
+        package_name: capture.package_name.clone(),
+        package_kind: capture.package_kind.clone(),
+        manifest_toml: capture.manifest_toml.clone(),
+        entry: capture.entry.clone(),
+        modules: validated_modules,
+        links,
+        admission,
+    };
+
+    let store_root = cache_store_root(&capture.spec.package_root);
+    let budget = StorageBudget::default();
+    let current_bytes =
+        measure_store_bytes_if_exists(&store_root).map_err(|err| err.to_string())?;
+    if current_bytes.saturating_add(incoming_bytes) > budget.max_bytes {
+        return Err("cache storage budget exceeded".to_owned());
+    }
+
+    let store = GenerationStore::new(store_root);
+    let capture_ctx = InputCaptureContext {
+        package: &package_id,
+        spec: &capture.spec,
+        library_resolver: &resolver,
+        include_proba: false,
+        norma_identity,
+        extra_package_files: &[],
+        parsed_files: &[],
+        observed_imports: &capture.observed_imports,
+    };
+    let outcome = WholePackageBuildOutcome::clean();
+    let result = publish_validated_package(
+        &store,
+        &reuse_request,
+        initial_input,
+        &capture_ctx,
+        initial_policy,
+        &current_policy,
+        &outcome,
+        &publish_input,
+    )
+    .map_err(|err| err.to_string())?;
+    phase_counts::record_ir_cache_published();
+    Ok(result)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn build_analysis_config(input_path: &Path, library_home: Option<&Path>) -> radix::Config {
+    let mut config = faber_cli::package::apply_manifest_check_budgets(
+        faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir),
+        input_path,
+        None,
+        None,
+    );
+    if let Some(home) = library_home {
+        config = config.with_library_home(faber_cli::package::absolutize_path(home));
+    }
+    config
+}
+
+#[cfg(feature = "hir-fhir")]
+fn package_identity(
+    spec: &PackageSpec,
+) -> Result<(PackageInstanceId, String, Option<String>, String), String> {
+    if spec.manifest_backed {
+        let manifest = faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+            .map_err(|diag| format!("cannot read manifest: {}", diag.message))?;
+        let name = manifest.package.name.clone();
+        let version = manifest.package.version.clone();
+        let edition = manifest.package.edition.clone();
+        let kind = Some(manifest.build.kind.clone());
+        let id = PackageInstanceId::new(name.as_str(), version.as_str(), "root")
+            .map_err(|err| err.to_string())?;
+        Ok((id, name, kind, edition))
+    } else {
+        let name = spec
+            .package_root
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("package")
+            .to_owned();
+        let id = PackageInstanceId::new(name.as_str(), DEFAULT_PACKAGE_VERSION, "root")
+            .map_err(|err| err.to_string())?;
+        Ok((id, name, None, DEFAULT_PACKAGE_EDITION.to_owned()))
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
+    let version = env!("CARGO_PKG_VERSION");
+    let embedded_digest = faber_cli::package::embedded_runtime_digest();
+    let is_embedded_home = |path: &Path| {
+        resolver.norma_fallback_home() == Some(path)
+            || path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|name| name == format!("faber-runtime-{embedded_digest}"))
+    };
+    if let Some(home) = resolver.library_home() {
+        if is_embedded_home(home) {
+            return NormaIdentity::new(
+                version,
+                format!("embedded:{embedded_digest}"),
+                Sha256Hex::of_bytes(
+                    format!("faber-embedded-norma:{version}:{embedded_digest}").as_bytes(),
+                ),
+            )
+            .map_err(|err| err.to_string());
+        }
+        let norma_dir = home.join("norma");
+        if norma_dir.is_dir() {
+            return NormaIdentity::from_directory(
+                version,
+                format!("home:{}", home.display()),
+                &norma_dir,
+            )
+            .map_err(|err| err.to_string());
+        }
+    }
+    if let Some(fallback) = resolver.norma_fallback_home() {
+        if is_embedded_home(fallback) {
+            return NormaIdentity::new(
+                version,
+                format!("embedded:{embedded_digest}"),
+                Sha256Hex::of_bytes(
+                    format!("faber-embedded-norma:{version}:{embedded_digest}").as_bytes(),
+                ),
+            )
+            .map_err(|err| err.to_string());
+        }
+        let norma_dir = fallback.join("norma");
+        if norma_dir.is_dir() {
+            return NormaIdentity::from_directory(
+                version,
+                format!("embedded:{}", fallback.display()),
+                &norma_dir,
+            )
+            .map_err(|err| err.to_string());
+        }
+    }
+    NormaIdentity::new(version, "absent", Sha256Hex::of_bytes(b"norma-absent"))
+        .map_err(|err| err.to_string())
+}
+
+#[cfg(feature = "hir-fhir")]
+fn build_negotiated_capabilities(target: &str, caps: &Capabilities) -> NegotiatedCapabilities {
+    let requested_tiers = caps
+        .input_tiers
+        .iter()
+        .map(|req| TierSchemaSpec::new(map_tier(req.tier), req.schema_version))
+        .collect();
+    let mut extra_facts = BTreeMap::new();
+    extra_facts.insert("output_extension".to_owned(), caps.output_extension.clone());
+    extra_facts.insert(
+        "library_output_extension".to_owned(),
+        caps.library_output_extension.clone().unwrap_or_default(),
+    );
+    extra_facts.insert(
+        "distinct_build_verb".to_owned(),
+        caps.distinct_build_verb.to_string(),
+    );
+    extra_facts.insert("supports_build".to_owned(), caps.supports_build.to_string());
+    extra_facts.insert(
+        "supports_emit_library".to_owned(),
+        caps.supports_emit_library.to_string(),
+    );
+    extra_facts.insert(
+        "supports_package".to_owned(),
+        caps.supports_package.to_string(),
+    );
+    extra_facts.insert("supports_run".to_owned(), caps.supports_run.to_string());
+    extra_facts.insert("standalone_air".to_owned(), caps.standalone_air.to_string());
+    extra_facts.insert(
+        "kir_target".to_owned(),
+        caps.kir_target.clone().unwrap_or_default(),
+    );
+    extra_facts.insert(
+        "cache_section".to_owned(),
+        format!("{:?}", caps.cache_section),
+    );
+    extra_facts.insert("mir_options".to_owned(), format!("{:?}", caps.mir_options));
+
+    NegotiatedCapabilities {
+        protocol_version: caps.protocol_version,
+        target: target.to_owned(),
+        requested_tiers,
+        compact_encoding: caps.package_compact_hir,
+        reduced_providers: caps.package_omit_local_providers,
+        package_files_v1: caps.package_files_v1,
+        supports_rational: caps.supports_rational,
+        host_float_widen: caps.host_float_widen,
+        plugin_compatibility: Some(format!("faber-emit-{target}@p{}", caps.protocol_version)),
+        extra_facts,
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn map_tier(tier: Tier) -> ArtifactTier {
+    match tier {
+        Tier::Hir => ArtifactTier::Hir,
+        Tier::Air => ArtifactTier::Air,
+        Tier::Mir => ArtifactTier::Mir,
+        Tier::Lir => ArtifactTier::Lir,
+        Tier::Kir => ArtifactTier::Kir,
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn build_reuse_request(
+    cache_enabled: bool,
+    target: &str,
+    route: PackageRouteKind,
+    package_mode: bool,
+    caps: &Capabilities,
+) -> WholePackageReuseRequest {
+    let provider_carriage = if caps.package_omit_local_providers {
+        ProviderCarriageMode::OmitCarried
+    } else {
+        ProviderCarriageMode::IncludeCarried
+    };
+    WholePackageReuseRequest {
+        cache_enabled,
+        target: target.to_owned(),
+        route,
+        package_mode,
+        provider_carriage,
+        capabilities: build_negotiated_capabilities(target, caps),
+    }
+}
+
+#[cfg(feature = "hir-fhir")]
+fn compiled_features() -> std::collections::BTreeSet<String> {
+    let mut features = std::collections::BTreeSet::new();
+    for (enabled, name) in [
+        (cfg!(feature = "hir-fhir"), "hir-fhir"),
+        (cfg!(feature = "hir-faber"), "hir-faber"),
+        (cfg!(feature = "mir-clif"), "mir-clif"),
+        (cfg!(feature = "mir-fmir"), "mir-fmir"),
+        (cfg!(feature = "mir-metal"), "mir-metal"),
+        (cfg!(feature = "run"), "run"),
+        (cfg!(feature = "device"), "device"),
+        (cfg!(feature = "device-runtime"), "device-runtime"),
+        (cfg!(feature = "kir"), "kir"),
+        (cfg!(feature = "lir"), "lir"),
+    ] {
+        if enabled {
+            features.insert(name.to_owned());
+        }
+    }
+    features
+}
+
+#[cfg(feature = "hir-fhir")]
+fn build_effective_policy(
+    route: PackageRouteKind,
+    edition: &str,
+    caps: &Capabilities,
+    config: &radix::Config,
+) -> Result<EffectivePolicyFingerprint, String> {
+    let hir_schema_version = caps
+        .input_tiers
+        .iter()
+        .find(|req| req.tier == Tier::Hir)
+        .map_or(0, |req| req.schema_version);
+    let build_identity = option_env!("FABER_BUILD_COMMIT")
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+        .map(|sha| format!("git:{sha}"));
+
+    let locale_name = faber_cli::package::DEFAULT_CODE_LOCALE;
+    let pack =
+        faber_cli::package::embedded_conversion_locale_pack(locale_name).map_err(|diag| {
+            format!(
+                "cannot load default locale pack `{locale_name}`: {}",
+                diag.message
+            )
+        })?;
+    let reader = ReaderPackFingerprint::from_pack(
+        locale_name,
+        &pack,
+        false,
+        config.identity_library_member_surfaces,
+    )
+    .map_err(|err| err.to_string())?;
+
+    let command_mode = match route {
+        PackageRouteKind::Build => CommandMode::Build,
+        PackageRouteKind::Emit => CommandMode::Emit,
+        PackageRouteKind::Other => return Err("unsupported command mode for IR cache".to_owned()),
+    };
+    let mode = ModeAndLintPolicy {
+        command_mode,
+        is_test_section: false,
+        self_test_import: None,
+        deny_warnings: false,
+        deny_deprecated: false,
+        rules: Vec::new(),
+        cap: DiagnosticCapPolicy::None,
+        complexity_budget: config.complexity_budget,
+        kernel_complexity_budget: config.kernel_complexity_budget,
+        header_comment_budget: config.header_comment_budget,
+        lint_annotation_bindings: BTreeMap::new(),
+    }
+    .with_driver_diagnostic_policy(&config.diagnostic_policy);
+
+    let mut extra_lowering_switches = BTreeMap::new();
+    extra_lowering_switches.insert(
+        "package_compact_hir".to_owned(),
+        caps.package_compact_hir.to_string(),
+    );
+
+    let profile = TierProfile {
+        schema_version: hir_schema_version,
+        provider_carriage: ProviderCarriageMode::OmitCarried,
+        policy: TierPolicy::Hir {
+            host_float_widen: caps.host_float_widen,
+            init_mode: HirInitMode::Eager,
+        },
+    };
+    let wire_shape_digest = Sha256Hex::of_bytes(
+        format!(
+            "hir-fhir-schema-v{hir_schema_version}:compact={}",
+            caps.package_compact_hir
+        )
+        .as_bytes(),
+    );
+    let tier_lowering = TierLoweringPolicy {
+        profile,
+        wire_shape_digest,
+        omit_mir_edge_guard: caps.omit_mir_edge_guard(),
+        deny_kernel_tiers: config.deny_kernel_tiers,
+        deterministic_kernels: config.deterministic_kernels,
+        providers_none: config.providers_none,
+        no_fuse: config.no_fuse,
+        preserve_imported_param_access_markers: config.preserve_imported_param_access_markers,
+        allow_bodyless_functions: config.allow_bodyless_functions,
+        cross_module_numeric_specialize: format!("{:?}", config.cross_module_numeric_specialize),
+        device_mode: format!("{:?}", config.device_mode),
+        kernel_lowering: format!("{:?}", config.kernel_lowering),
+        stream_chunk_bytes: config.stream_chunk_bytes.map(std::num::NonZeroU64::get),
+        extra_lowering_switches,
+    };
+
+    let target_policy = TargetPolicyInputs {
+        target_identity: WASM_TARGET_NAME.to_owned(),
+        target_explicit: true,
+        plugin_compatibility: Some(format!(
+            "faber-emit-{WASM_TARGET_NAME}@p{}",
+            caps.protocol_version
+        )),
+        target_knobs: BTreeMap::new(),
+        function_bindings: BTreeMap::new(),
+        type_bindings: BTreeMap::new(),
+        annotation_bindings: BTreeMap::new(),
+        target_bindings_explicit: false,
+    };
+
+    Ok(EffectivePolicyFingerprint {
+        schema_version: POLICY_FINGERPRINT_SCHEMA_VERSION,
+        producer: ProducerIdentity {
+            compiler_version: env!("CARGO_PKG_VERSION").to_owned(),
+            build_identity,
+            features: compiled_features(),
+        },
+        reader,
+        source: SourcePolicyInputs {
+            edition: edition.to_owned(),
+            edition_explicit: false,
+            frontmatter: BTreeMap::new(),
+        },
+        mode,
+        embedded_inputs: BTreeMap::new(),
+        tier_lowering,
+        target: target_policy,
+        untracked_inputs_observed: false,
+        untracked_inputs_detail: None,
+    })
+}
+
+#[cfg(feature = "hir-fhir")]
+fn observed_imports_from_fingerprint(
+    package_root: &Path,
+    fingerprint: &PackageInputFingerprint,
+) -> Vec<ObservedImport> {
+    fingerprint
+        .resolved_imports
+        .iter()
+        .map(|edge| ObservedImport {
+            from_file: package_root.join(&edge.from_module.source_path),
+            specifier: edge.specifier.clone(),
+            alias: edge.alias.clone(),
+            import_kind: edge.import_kind,
+        })
+        .collect()
+}
+
+#[cfg(feature = "hir-fhir")]
+fn check_cached_output_collisions(
+    package_root: &Path,
+    modules: &[radix::program::ir_cache::PersistedModuleEntry],
+    fingerprint: &PackageInputFingerprint,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+) -> Result<(), Failure> {
+    for output in [build_output, browser_output].into_iter().flatten() {
+        for module in modules {
+            emitter_plugin::check_build_collision(output, &package_root.join(&module.source))?;
+        }
+        for edge in &fingerprint.resolved_imports {
+            if let radix::program::ir_cache::ImportTargetIdentity::Library {
+                provider,
+                interface_rel_path,
+                ..
+            } = &edge.target
+                && let Some(library) = fingerprint.selected_libraries.get(provider)
+            {
+                let interface_path = PathBuf::from(&library.root_path).join(interface_rel_path);
+                emitter_plugin::check_build_collision(output, &interface_path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "hir-fhir")]
+fn build_transport_spec(
+    pinned: &radix::program::ir_cache::PinnedGeneration,
+    record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+) -> Result<TransportPackageSpec, String> {
+    let manifest = pinned.manifest();
+    let mut modules = Vec::with_capacity(record.manifest_metadata.modules.len());
+    for entry in &record.manifest_metadata.modules {
+        let Some(artifact) = manifest.artifacts.iter().find(|candidate| {
+            candidate.module.source_path == entry.source && candidate.tier == ArtifactTier::Hir
+        }) else {
+            return Err(format!(
+                "pinned generation missing HIR artifact for `{}`",
+                entry.source
+            ));
+        };
+        let imports = manifest
+            .links
+            .iter()
+            .filter(|link| {
+                link.kind == PackageLinkKind::Local && link.from_module.source_path == entry.source
+            })
+            .map(|link| TransportImportSpec {
+                binding: link.binding.clone(),
+                source: link.target_module.source_path.clone(),
+            })
+            .collect();
+        let providers = entry
+            .providers
+            .iter()
+            .map(|provider| TransportProviderSpec {
+                binding: provider.binding.clone(),
+                selective: provider.selective,
+                provider: provider.provider.clone(),
+                module: provider.module.clone(),
+                visibility: provider.visibility.clone(),
+            })
+            .collect();
+        modules.push(StagedModuleSpec {
+            source: entry.source.clone(),
+            segments: entry.segments.clone(),
+            document: entry.document.clone(),
+            artifact: artifact.clone(),
+            imports,
+            providers,
+        });
+    }
+    Ok(TransportPackageSpec {
+        manifest: record.manifest_metadata.manifest_toml.clone(),
+        entry: record.manifest_metadata.entry.clone(),
+        modules,
+        device: None,
+    })
+}
+
+#[cfg(test)]
+#[path = "ir_cache_driver_test.rs"]
+mod ir_cache_driver_test;

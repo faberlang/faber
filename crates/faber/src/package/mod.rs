@@ -889,6 +889,12 @@ pub(crate) fn library_resolver_from_config(
 /// by the lock format and are resolved by the lockfile API.
 const PLATFORM_DEFAULT_PROVIDERS: &[&str] = &["norma"];
 
+/// Build-time content digest of the embedded runtime and Norma standard library tree.
+#[must_use]
+pub fn embedded_runtime_digest() -> &'static str {
+    embedded_runtime::embedded_runtime_digest()
+}
+
 /// Build a library resolver for a package root, attaching `faber.toml`
 /// dependencies and `faber.lock` interface roots when present.
 ///
