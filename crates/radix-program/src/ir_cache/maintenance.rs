@@ -473,6 +473,25 @@ impl ManagedCache {
         }
     }
 
+    /// Open a reader-pinned snapshot of the current generation, preserving typed
+    /// [`super::GenerationMissReason`] details on miss while honoring bypass and fault policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MaintenanceError`] for unrecoverable errors or recoverable failures when
+    /// [`StoreFaultPolicy::Strict`] is active.
+    pub fn open_pinned_generation_outcome(
+        &self,
+    ) -> Result<CacheOpOutcome<super::GenerationOpenOutcome>, MaintenanceError> {
+        if !self.mode.allows_read() {
+            return Ok(CacheOpOutcome::Degraded(CacheDegradationReason::Bypassed));
+        }
+        match self.store.open_pinned_generation_outcome() {
+            Ok(outcome) => Ok(CacheOpOutcome::Completed(outcome)),
+            Err(error) => self.handle_generation_error("open pinned generation", error),
+        }
+    }
+
     /// Compute `bytes`'s [`PayloadDigest`] and publish it subject to bypass, fault injection,
     /// byte budget, and fault policy.
     ///

@@ -16,8 +16,8 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use radix_lir::Target;
 use radix_lir::sexp::SCHEMA_VERSION;
+use radix_lir::{CallConv, Endian, Target};
 use radix_lir_lower::{LowerConfig, lower_program_with_config};
 
 use crate::driver::{
@@ -45,37 +45,156 @@ pub struct PortableLirOutput {
     pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
 }
 
-/// Compute the freshness stamp for `+++ sexp lir sha256:<hex>`.
+/// Default layout ABI contract version encoded into the host LIR freshness profile.
+pub const PORTABLE_LIR_LAYOUT_VERSION: u32 = 1;
+
+/// Explicit profile-specific host LIR key inputs bound into `+++ sexp lir sha256:<hex>`.
 ///
-/// Covers the LIR S-expression schema version, the fixed `clif-host` target
-/// profile, the verbatim authored body bytes, and the sorted direct
-/// imported-interface digests. Every variable-length input is length-prefixed
-/// so different input sequences cannot collide by concatenation.
-#[must_use]
-pub fn portable_lir_freshness_stamp(body: &str, imported_interface_digests: &[String]) -> String {
-    portable_lir_freshness_stamp_for(SCHEMA_VERSION, &Target::clif_host().id.0, body, imported_interface_digests)
+/// The current `clif-host` derivation stays intentionally profile-specific pending canonical IR
+/// work: schema version, target identity, effective ABI/layout fields, capability feature set,
+/// and lowering settings all participate in the freshness stamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortableLirProfile {
+    /// LIR S-expression wire schema version.
+    pub schema_version: u64,
+    /// Profile-specific target identifier (currently `"clif-host"`).
+    pub target_id: String,
+    /// Effective pointer width in bytes.
+    pub ptr_bytes: u32,
+    /// Effective target byte order.
+    pub endian: Endian,
+    /// Effective stack alignment in bytes.
+    pub stack_align: u32,
+    /// Effective ABI red-zone size in bytes.
+    pub red_zone_bytes: u32,
+    /// Effective native SIMD vector width in bytes.
+    pub simd_bytes: u32,
+    /// Maximum scalar register returns for the internal fast calling convention.
+    pub max_fast_returns: usize,
+    /// Primary internal calling convention wire name (matching `CallConv::FaberFast.name()`).
+    pub call_conv: &'static str,
+    /// Physical aggregate layout contract version.
+    pub layout_version: u32,
+    /// Sorted target capability feature names (matching `radix_lir::Feature::name`).
+    pub features: Vec<&'static str>,
+    /// Mirrors `radix_lir_lower::LowerConfig::thread_arena`.
+    pub thread_arena: bool,
+    /// Mirrors `crate::mir::MirLoweringOptions::infer_kernel_helpers`.
+    pub infer_kernel_helpers: bool,
 }
 
+impl PortableLirProfile {
+    /// Construct a profile from a concrete `radix_lir::Target` and lowering settings.
+    #[must_use]
+    pub fn for_target(target: &Target, lower_config: LowerConfig, infer_kernel_helpers: bool) -> Self {
+        let mut features: Vec<&'static str> = target
+            .features
+            .iter()
+            .map(|feature| feature.name())
+            .collect();
+        features.sort_unstable();
+        Self {
+            schema_version: SCHEMA_VERSION,
+            target_id: target.id.0.clone(),
+            ptr_bytes: target.ptr_bytes,
+            endian: target.endian,
+            stack_align: target.stack_align,
+            red_zone_bytes: target.red_zone_bytes,
+            simd_bytes: target.simd_bytes,
+            max_fast_returns: target.max_fast_returns,
+            call_conv: CallConv::FaberFast.name(),
+            layout_version: PORTABLE_LIR_LAYOUT_VERSION,
+            features,
+            thread_arena: lower_config.thread_arena,
+            infer_kernel_helpers,
+        }
+    }
+
+    /// Fixed default `clif-host` profile matching the service's default lowering settings.
+    #[must_use]
+    pub fn clif_host() -> Self {
+        Self::clif_host_with_options(
+            LowerConfig::default(),
+            crate::driver::DeviceMode::default().infers_local_kernel_helpers(),
+        )
+    }
+
+    /// Fixed `clif-host` profile paired with explicit lowering settings.
+    #[must_use]
+    pub fn clif_host_with_options(lower_config: LowerConfig, infer_kernel_helpers: bool) -> Self {
+        Self::for_target(&Target::clif_host(), lower_config, infer_kernel_helpers)
+    }
+}
+
+/// Compute the freshness stamp for `+++ sexp lir sha256:<hex>` under the default `clif-host` profile.
+///
+/// Covers the LIR S-expression schema version, the fixed `clif-host` target
+/// profile, effective ABI and layout fields, lowering settings, the verbatim
+/// authored body bytes, and the sorted direct imported-interface digests. Every
+/// variable-length input is length-prefixed so different input sequences cannot
+/// collide by concatenation.
+#[must_use]
+pub fn portable_lir_freshness_stamp(body: &str, imported_interface_digests: &[String]) -> String {
+    portable_lir_freshness_stamp_for_profile(&PortableLirProfile::clif_host(), body, imported_interface_digests)
+}
+
+/// Compute the freshness stamp for `+++ sexp lir sha256:<hex>` under an explicit [`PortableLirProfile`].
+#[must_use]
+pub fn portable_lir_freshness_stamp_for_profile(
+    profile: &PortableLirProfile,
+    body: &str,
+    imported_interface_digests: &[String],
+) -> String {
+    let mut digests = imported_interface_digests.to_vec();
+    digests.sort_unstable();
+    let mut features = profile.features.clone();
+    features.sort_unstable();
+    let endian_tag = match profile.endian {
+        Endian::Little => 1_u8,
+        Endian::Big => 2_u8,
+    };
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"lir.profile.v1\0");
+    bytes.extend_from_slice(&profile.schema_version.to_be_bytes());
+    bytes.extend_from_slice(&(profile.target_id.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(profile.target_id.as_bytes());
+    bytes.extend_from_slice(&profile.ptr_bytes.to_be_bytes());
+    bytes.push(endian_tag);
+    bytes.extend_from_slice(&profile.stack_align.to_be_bytes());
+    bytes.extend_from_slice(&profile.red_zone_bytes.to_be_bytes());
+    bytes.extend_from_slice(&profile.simd_bytes.to_be_bytes());
+    bytes.extend_from_slice(&(profile.max_fast_returns as u64).to_be_bytes());
+    bytes.extend_from_slice(&(profile.call_conv.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(profile.call_conv.as_bytes());
+    bytes.extend_from_slice(&profile.layout_version.to_be_bytes());
+    bytes.extend_from_slice(&(features.len() as u64).to_be_bytes());
+    for feature in features {
+        bytes.extend_from_slice(&(feature.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(feature.as_bytes());
+    }
+    bytes.push(u8::from(profile.thread_arena));
+    bytes.push(u8::from(profile.infer_kernel_helpers));
+    bytes.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(body.as_bytes());
+    bytes.extend_from_slice(&(digests.len() as u64).to_be_bytes());
+    for digest in digests {
+        bytes.extend_from_slice(&(digest.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(digest.as_bytes());
+    }
+    handroll::sha256_hex(&bytes)
+}
+
+#[cfg(test)]
 fn portable_lir_freshness_stamp_for(
     schema_version: u64,
     target_id: &str,
     body: &str,
     imported_interface_digests: &[String],
 ) -> String {
-    let mut digests = imported_interface_digests.to_vec();
-    digests.sort_unstable();
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(b"lir\0");
-    bytes.extend_from_slice(&schema_version.to_be_bytes());
-    bytes.extend_from_slice(&(target_id.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(target_id.as_bytes());
-    bytes.extend_from_slice(&(body.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(body.as_bytes());
-    for digest in digests {
-        bytes.extend_from_slice(&(digest.len() as u64).to_be_bytes());
-        bytes.extend_from_slice(digest.as_bytes());
-    }
-    handroll::sha256_hex(&bytes)
+    let mut profile = PortableLirProfile::clif_host();
+    profile.schema_version = schema_version;
+    profile.target_id = target_id.to_owned();
+    portable_lir_freshness_stamp_for_profile(&profile, body, imported_interface_digests)
 }
 
 /// Analyzed module plus the freshness facts retained for portable LIR caching.
@@ -103,10 +222,11 @@ pub fn emit_portable_lir_document(
     config: Config,
 ) -> Result<PortableLirOutput, Vec<String>> {
     let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::default(), analyzed.infer_kernel_helpers);
     if let Ok(split) = split_frontmatter(raw_source)
         && split.has_program
         && let Some(cached_payload) =
-            try_reuse_fresh_lir_section(&split, analyzed.imported_interface_digests.as_deref())
+            try_reuse_fresh_lir_section(&split, &profile, analyzed.imported_interface_digests.as_deref())
     {
         return Ok(PortableLirOutput {
             text: format_standalone_lir(cached_payload),
@@ -150,11 +270,12 @@ pub fn refresh_portable_lir_cache(
             "error: `{name}` cannot compute a portable LIR freshness stamp for imports outside the portable contract"
         )]);
     };
-    if try_reuse_fresh_lir_section(&split, Some(digests.as_slice())).is_some() {
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::default(), analyzed.infer_kernel_helpers);
+    if try_reuse_fresh_lir_section(&split, &profile, Some(digests.as_slice())).is_some() {
         return Ok(PortableLirOutput { text: source.to_owned(), diagnostics: analyzed.diagnostics });
     }
     let effective_body = body_after_lir_splice(source, &split);
-    let stamp = portable_lir_freshness_stamp(&effective_body, digests);
+    let stamp = portable_lir_freshness_stamp_for_profile(&profile, &effective_body, digests);
     let payload = lower_and_encode_lir(&analyzed)?;
     let text = splice_lir_section(source, Some(&stamp), &payload).map_err(|error| {
         let diagnostic =
@@ -197,12 +318,13 @@ fn analyze_for_portable_lir(name: &str, raw_source: &str, config: Config) -> Res
 
 fn try_reuse_fresh_lir_section<'a>(
     split: &'a SplitFrontmatter<'a>,
+    profile: &PortableLirProfile,
     imported_interface_digests: Option<&[String]>,
 ) -> Option<&'a str> {
     let section = split.lir_section()?;
     let stamp = section.digest?;
     let digests = imported_interface_digests?;
-    if stamp != portable_lir_freshness_stamp(split.body, digests) {
+    if stamp != portable_lir_freshness_stamp_for_profile(profile, split.body, digests) {
         return None;
     }
     let program = radix_lir::sexp::decode(section.content).ok()?;
