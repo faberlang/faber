@@ -66,6 +66,8 @@ pub mod file_interface;
 pub mod frontmatter;
 /// Local/library import routing, local cycle detection, and CLI mount plans.
 pub mod import_graph;
+/// Versioned identities, derivation keys, and manifest contract for the local IR cache store.
+pub mod ir_cache;
 /// Explicit library resolution, dependency expansion, and analyzed interface caches.
 pub mod library;
 /// Compiler consumption and validation of installed dependency paths in `faber.lock`.

@@ -60,6 +60,7 @@ fn body_with_host_stream_is_failable() {
     let block = block_with(Expr {
         id: 0,
         kind: ExprKind::Route(Box::new(RouteExpr {
+            is_open: false,
             path: Symbol(0),
             opener: None,
             span: Span::default(),
