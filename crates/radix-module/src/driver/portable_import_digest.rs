@@ -8,33 +8,49 @@
 use super::ModuleImportContract;
 
 /// Compute a deterministic, body-independent digest for one resolved direct
+/// import's exported interface, failing closed on serialization errors instead of
+/// hashing error text.
+///
+/// # Errors
+///
+/// Returns `postcard::Error` if the normalized interface cannot be serialized.
+pub fn try_portable_hir_interface_digest(
+    import_path: &str,
+    interface: &crate::file_interface::FileInterface,
+) -> Result<String, postcard::Error> {
+    let normalized = interface.normalized_for_digest();
+    let encoded = postcard::to_allocvec(&normalized)?;
+    let mut bytes = Vec::with_capacity(16 + import_path.len() + encoded.len());
+    bytes.extend_from_slice(&(import_path.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(import_path.as_bytes());
+    bytes.extend_from_slice(&(encoded.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&encoded);
+    Ok(handroll::sha256_hex(&bytes))
+}
+
+/// Compute a deterministic, body-independent digest for one resolved direct
 /// import's exported interface.
 ///
 /// Source byte spans and producer-local HIR IDs are scrubbed before hashing,
 /// then encoded canonically via `postcard` so provider implementation-only edits
 /// with unchanged exports produce the same digest without depending on `Debug`
 /// formatting.
+///
+/// On serialization failure, returns an empty string (never a digest of error
+/// text) so callers cannot admit a false cache hit. Prefer
+/// [`try_portable_hir_interface_digest`] for explicit error handling.
 #[must_use]
 pub fn portable_hir_interface_digest(import_path: &str, interface: &crate::file_interface::FileInterface) -> String {
-    let normalized = interface.normalized_for_digest();
-    let encoded = match postcard::to_allocvec(&normalized) {
-        Ok(encoded) => encoded,
-        Err(error) => error.to_string().into_bytes(),
-    };
-    let mut bytes = Vec::with_capacity(16 + import_path.len() + encoded.len());
-    bytes.extend_from_slice(&(import_path.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(import_path.as_bytes());
-    bytes.extend_from_slice(&(encoded.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(&encoded);
-    handroll::sha256_hex(&bytes)
+    try_portable_hir_interface_digest(import_path, interface).unwrap_or_default()
 }
 
 /// Compute the direct imported-interface digests required to prove freshness
 /// for `hir` against `contract`.
 ///
 /// Returns `None` if `hir` contains a target-native import, if any direct
-/// import binding is missing from `contract.file_interfaces`, or if an
-/// import-free unit carries unproven contract entries.
+/// import binding is missing from `contract.file_interfaces`, if interface
+/// serialization fails, or if an import-free unit carries unproven contract
+/// entries.
 pub fn portable_hir_imported_interface_digests(
     hir: &crate::hir::HirModule,
     interner: &crate::lexer::Interner,
@@ -52,7 +68,7 @@ pub fn portable_hir_imported_interface_digests(
         let import_path = interner.resolve(import.path);
         if import.selective {
             let interface = contract.file_interfaces.get(import_path)?;
-            digests.push(portable_hir_interface_digest(import_path, interface));
+            digests.push(try_portable_hir_interface_digest(import_path, interface).ok()?);
             matched = true;
         } else {
             if import.items.is_empty() {
@@ -61,7 +77,7 @@ pub fn portable_hir_imported_interface_digests(
             for import_item in &import.items {
                 let binding = interner.resolve(import_item.alias.unwrap_or(import_item.name));
                 let interface = contract.file_interfaces.get(binding)?;
-                digests.push(portable_hir_interface_digest(import_path, interface));
+                digests.push(try_portable_hir_interface_digest(import_path, interface).ok()?);
                 matched = true;
             }
         }
@@ -73,7 +89,7 @@ pub fn portable_hir_imported_interface_digests(
                 .strip_prefix(CONSOLE)
                 .is_some_and(|tail| tail.starts_with('/'))
         {
-            digests.push(portable_hir_interface_digest(key, interface));
+            digests.push(try_portable_hir_interface_digest(key, interface).ok()?);
             matched = true;
         }
     }
