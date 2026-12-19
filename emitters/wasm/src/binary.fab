@@ -25,9 +25,13 @@ const int SEC_IMPORT = 2
 @ public
 const int SEC_FUNCTION = 3
 @ public
+const int SEC_TABLE = 4
+@ public
 const int SEC_MEMORY = 5
 @ public
 const int SEC_EXPORT = 7
+@ public
+const int SEC_ELEMENT = 9
 @ public
 const int SEC_CODE = 10
 @ public
@@ -36,6 +40,8 @@ const int SEC_DATA = 11
 # Export / import descriptor kinds
 @ public
 const int KIND_FUNC = 0x00
+@ public
+const int KIND_TABLE = 0x01
 @ public
 const int KIND_MEM = 0x02
 
@@ -62,6 +68,8 @@ const int OP_BR_IF = 0x0D
 const int OP_RETURN = 0x0F
 @ public
 const int OP_CALL = 0x10
+@ public
+const int OP_CALL_INDIRECT = 0x11
 @ public
 const int OP_DROP = 0x1A
 

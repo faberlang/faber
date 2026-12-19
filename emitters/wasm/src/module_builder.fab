@@ -57,6 +57,7 @@ class WasmModule {
     mut list<int> interned_offsets
     mut list<int> interned_lengths
     mut list<StructMeta> structs
+    mut list<int> table_funcs
 
     # Cached import function indices
     mut int imp_print_text
@@ -192,6 +193,9 @@ class WasmModule {
     mut int imp_field_set_i64
     mut int imp_field_set_f64
     mut int imp_field_set_i32
+    mut int imp_closure_new
+    mut int imp_closure_fn
+    mut int imp_closure_env
 
     fn add_type(list<int> params, list<int> results) → int {
         for range 0 ‥ self.types.length() let i {
@@ -370,6 +374,25 @@ class WasmModule {
         self.imp_field_set_i32 ← self.add_import("faber_aggregate", "set_field_i32_i32", [i32, i32, i32], [])
     }
 
+    fn register_closure_imports() → void {
+        if self.imp_closure_new ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        self.imp_closure_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_new", [i32, i32], [i32])
+        self.imp_closure_fn ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_fn", [i32], [i32])
+        self.imp_closure_env ← self.add_import("faber_rt_v1", "__faber_rt_v1_closure_env", [i32], [i32])
+    }
+
+    fn reserve_table_slot() → int {
+        let int idx ← self.table_funcs.length()
+        self.table_funcs.append(0)
+        return idx
+    }
+
+    fn set_table_slot(int slot, int fidx) → void {
+        self.table_funcs[slot] ← fidx
+    }
+
     fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes) → int {
         let int sidx ← self.structs.length()
         let int genus_id ← sidx + 1
@@ -471,6 +494,13 @@ class WasmModule {
             binary.write_section(mut out, binary.SEC_FUNCTION, fn_sec)
         }
 
+        # 4. Table section (funcref table for closures & indirect calls)
+        if self.table_funcs.length() ≻ 0 {
+            mut list<int> tbl_sec ← [0x01, 0x70, 0x00]
+            binary.write_u32(mut tbl_sec, self.table_funcs.length())
+            binary.write_section(mut out, binary.SEC_TABLE, tbl_sec)
+        }
+
         # 5. Memory section (1 page min = 64 KiB, grows with static data)
         mut int pages ← 1
 
@@ -482,12 +512,19 @@ class WasmModule {
         binary.write_u32(mut mem_sec, pages)
         binary.write_section(mut out, binary.SEC_MEMORY, mem_sec)
 
-        # 7. Export section (always export linear memory + functions)
+        # 7. Export section (always export linear memory + functions; table when non-empty)
         mut list<int> exp_sec ← []
-        binary.write_u32(mut exp_sec, self.exports.length() + 1)
+        let bool has_table ← self.table_funcs.length() ≻ 0
+        binary.write_u32(mut exp_sec, self.exports.length() + (when has_table then 2 else 1))
         binary.write_name(mut exp_sec, "memory")
         exp_sec.append(binary.KIND_MEM)
         binary.write_u32(mut exp_sec, 0)
+
+        if has_table {
+            binary.write_name(mut exp_sec, "faber_callables")
+            exp_sec.append(binary.KIND_TABLE)
+            binary.write_u32(mut exp_sec, 0)
+        }
 
         for from self.exports let ex {
             binary.write_name(mut exp_sec, ex.name)
@@ -496,6 +533,20 @@ class WasmModule {
         }
 
         binary.write_section(mut out, binary.SEC_EXPORT, exp_sec)
+
+        # 9. Element section (populate funcref table 0 starting at index 0)
+        if has_table {
+            mut list<int> elem_sec ← [0x01, 0x00, binary.OP_I32_CONST]
+            binary.write_i32(mut elem_sec, 0)
+            elem_sec.append(binary.OP_END)
+            binary.write_u32(mut elem_sec, self.table_funcs.length())
+
+            for from self.table_funcs let fidx {
+                binary.write_u32(mut elem_sec, fidx)
+            }
+
+            binary.write_section(mut out, binary.SEC_ELEMENT, elem_sec)
+        }
 
         # 10. Code section
         if self.funcs.length() ≻ 0 {
@@ -556,6 +607,7 @@ fn new_module() → WasmModule {
         interned_offsets ← [],
         interned_lengths ← [],
         structs ← [],
+        table_funcs ← [],
         imp_print_text ← -1,
         imp_print_i64 ← -1,
         imp_print_f64 ← -1,
@@ -688,6 +740,9 @@ fn new_module() → WasmModule {
         imp_field_get_i32 ← -1,
         imp_field_set_i64 ← -1,
         imp_field_set_f64 ← -1,
-        imp_field_set_i32 ← -1
+        imp_field_set_i32 ← -1,
+        imp_closure_new ← -1,
+        imp_closure_fn ← -1,
+        imp_closure_env ← -1
     }
 }
