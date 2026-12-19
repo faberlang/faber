@@ -54,10 +54,9 @@ as a parameter, just as \texttt{emit} here takes a function \texttt{sink}.
         comma.
   \item \textbf{Reusing an alias (\texttt{E0563}):}
         \texttt{let \{ a as x, b as x \}} binds two members to the same name.
-  \item \textbf{Mixing in the Latin spelling (\texttt{W0001},
-        \texttt{E0411}):} one file uses one locale; the Latin words of this
-        form in an English file are refused, so write \texttt{import from} and
-        \texttt{let}.
+  \item \textbf{Mixing in the Latin spelling (\texttt{E0411}):} one file
+        uses one locale; the Latin words of this form in an English file are
+        refused, so write \texttt{import from} and \texttt{let}.
   \item \textbf{Taking a type for a value:} an imported type is bound as a
         type; where \texttt{⊨} is used, the type is the right operand, not a
         value.

@@ -753,16 +753,13 @@ fn load_peeled_body(
             .map(|pack| pack as &dyn radix_module::lexer::KeywordPack),
         radix_module::lexer::LexOptions { edition },
     );
-    // Reader-locale suggestions wait for the parse result: an edit-distance
-    // guess is shown only where a parse error sits at its span. Name-lookup
-    // errors are found later, by the per-file analysis, which filters its own.
+    // Reader-locale suggestions follow the lex and parse diagnostics.
     let locale_candidates: Vec<Diagnostic> = lex_result
         .locale_suggestions
         .iter()
         .map(|suggestion| Diagnostic::from_locale_suggestion(&display_name, &body, suggestion))
         .collect();
-    // Mixed-script advice survives failed lexing. Edit-distance guesses need a supporting
-    // syntax/name error at their span; accent/width variants can survive without one.
+    // Mixed-script advice survives failed lexing.
     diagnostics.extend(
         lex_result
             .mixed_script_advisories
@@ -782,8 +779,7 @@ fn load_peeled_body(
                 .iter()
                 .map(|error| Diagnostic::from_lex_error(&display_name, &body, error)),
         );
-        let kept = Diagnostic::filter_locale_suggestions(locale_candidates, diagnostics);
-        diagnostics.extend(kept);
+        diagnostics.extend(locale_candidates);
         if let Some(note) = other_locale_note() {
             diagnostics.insert(source_diagnostic_start, note);
         }
@@ -816,8 +812,7 @@ fn load_peeled_body(
             .iter()
             .map(|dep| Diagnostic::from_syntax_deprecation(&display_name, &body, dep)),
     );
-    let kept = Diagnostic::filter_locale_suggestions(locale_candidates, diagnostics);
-    diagnostics.extend(kept);
+    diagnostics.extend(locale_candidates);
     if !parse.success() {
         if let Some(note) = other_locale_note() {
             diagnostics.insert(source_diagnostic_start, note);

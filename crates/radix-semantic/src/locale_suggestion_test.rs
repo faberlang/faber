@@ -1,5 +1,4 @@
 use super::*;
-use std::sync::atomic::Ordering;
 
 fn reader_pack(id: &str) -> LocalePack {
     LocalePack::from_toml_path(format!(
@@ -9,93 +8,52 @@ fn reader_pack(id: &str) -> LocalePack {
     .unwrap_or_else(|err| panic!("load reader pack `{id}`: {err:?}"))
 }
 
-/// Exact keyword, near-miss typos, ASCII names, NFKC-foldable input,
-/// accent-folded input, a one-char name, the reserved `inf` marker, and
-/// unknown words (too short, in range but far, too long).
-const SPREAD: &[&str] = &[
-    "while",
-    "dum",
-    "whlie",
-    "wihle",
-    "dun",
-    "retrun",
-    "reddee",
-    "\u{ff57}\u{ff48}\u{ff49}\u{ff4c}\u{ff45}",
-    "d\u{fc}m",
-    "w\u{e9}hile",
-    "x",
-    "ab",
-    "inf",
-    "zzzzzzzz",
-    "quodlibetquodlibet",
-    "caf\u{e9}_name",
-    "\u{3b1}\u{3b2}\u{3b3}\u{3b4}",
-    "counter",
-    "",
-];
-
-fn assert_memo_matches_uncached(pack: &LocalePack) {
-    for text in SPREAD {
-        let reference = pack.compute_keyword_suggestion(text);
-        // Cold call computes and stores; warm calls must hit the memo.
-        assert_eq!(pack.keyword_suggestion(text), reference, "cold `{text}`");
-        assert_eq!(pack.keyword_suggestion(text), reference, "warm `{text}`");
-    }
-}
-
 #[test]
-fn memoized_suggestion_equals_uncached_in_en_and_la() {
-    for id in ["en", "la"] {
-        let pack = reader_pack(id);
-        assert_memo_matches_uncached(&pack);
-    }
-}
-
-#[test]
-fn memoized_suggestion_equals_uncached_for_latin_registry_pack() {
-    assert_memo_matches_uncached(&latin_locale_pack());
-}
-
-#[test]
-fn spread_exercises_suggestion_and_no_suggestion_outcomes() {
+fn accent_and_width_variants_suggest_the_keyword() {
     let en = reader_pack("en");
-    assert_eq!(en.keyword_suggestion("whlie").as_deref(), Some("while"));
     assert_eq!(
         en.keyword_suggestion("\u{ff57}\u{ff48}\u{ff49}\u{ff4c}\u{ff45}")
             .as_deref(),
         Some("while")
     );
-    assert_eq!(en.keyword_suggestion("zzzzzzzz"), None);
-    assert_eq!(en.keyword_suggestion("x"), None);
-    assert_eq!(en.keyword_suggestion("inf"), None);
     let la = reader_pack("la");
-    assert_eq!(la.keyword_suggestion("dun").as_deref(), Some("dum"));
+    assert_eq!(la.keyword_suggestion("d\u{fc}m").as_deref(), Some("dum"));
+    let pt = reader_pack("pt-BR");
+    assert_eq!(pt.keyword_suggestion("funcao").as_deref(), Some("função"));
 }
 
 #[test]
-fn packs_with_different_spelling_tables_do_not_share_results() {
-    let en = reader_pack("en");
-    let la = reader_pack("la");
-    // `while` is a keyword in en, a plain word far from every la keyword.
-    assert_eq!(en.keyword_suggestion("whlie").as_deref(), Some("while"));
-    assert_ne!(
-        la.keyword_suggestion("whlie"),
-        en.keyword_suggestion("whlie")
-    );
-    assert_eq!(
-        la.keyword_suggestion("whlie"),
-        la.compute_keyword_suggestion("whlie")
-    );
+fn latin_registry_pack_suggests_only_fold_matches() {
+    let la = latin_locale_pack();
+    assert_eq!(la.keyword_suggestion("d\u{fc}m").as_deref(), Some("dum"));
+    assert_eq!(la.keyword_suggestion("dun"), None);
 }
 
 #[test]
-fn english_ordinary_identifiers_are_not_keyword_typos() {
+fn typos_are_not_guessed() {
     let en = reader_pack("en");
-    for ident in ["status", "suite"] {
+    for typo in ["whlie", "wihle", "retrun", "retorn", "clas", "w\u{e9}hile"] {
+        assert_eq!(
+            en.keyword_suggestion(typo),
+            None,
+            "`{typo}` is not an accent/width variant of any keyword"
+        );
+    }
+    let la = reader_pack("la");
+    assert_eq!(la.keyword_suggestion("dun"), None);
+}
+
+#[test]
+fn short_backend_identifiers_draw_no_suggestion() {
+    let en = reader_pack("en");
+    for ident in [
+        "id", "sub", "out", "req", "res", "get", "set", "len", "ok", "on", "os", "fs", "db", "io",
+        "x", "inf", "sin", "exp", "status", "suite", "zzzzzzzz", "",
+    ] {
         assert_eq!(
             en.keyword_suggestion(ident),
             None,
-            "ordinary English identifier `{ident}` must not draw a keyword suggestion"
+            "ordinary identifier `{ident}` must not draw a keyword suggestion"
         );
     }
 }
@@ -103,9 +61,13 @@ fn english_ordinary_identifiers_are_not_keyword_typos() {
 #[test]
 fn retired_declaration_keyword_is_never_suggested() {
     // `generis` is a live modifier but its declaration shape is refused
-    // (`E0319` / `E0320`), so no spelling may be proposed as its typo.
+    // (`E0319` / `E0320`), so no spelling may be proposed for it.
     let en = reader_pack("en");
-    for ident in ["static", "statik", "statics"] {
+    for ident in [
+        "static",
+        "st\u{e1}tic",
+        "\u{ff53}\u{ff54}\u{ff41}\u{ff54}\u{ff49}\u{ff43}",
+    ] {
         assert_eq!(
             en.keyword_suggestion(ident),
             None,
@@ -113,7 +75,7 @@ fn retired_declaration_keyword_is_never_suggested() {
         );
     }
     let la = reader_pack("la");
-    for ident in ["generis", "generi"] {
+    for ident in ["generis", "g\u{e9}neris"] {
         assert_eq!(
             la.keyword_suggestion(ident),
             None,
@@ -125,87 +87,21 @@ fn retired_declaration_keyword_is_never_suggested() {
 #[test]
 fn retired_membership_keywords_are_never_suggested() {
     for (locale, inputs) in [
-        ("en", &["between", "betwen", "within", "withn"][..]),
-        ("la", &["inter", "intra"][..]),
+        (
+            "en",
+            &["between", "betw\u{e9}en", "within", "w\u{ed}thin"][..],
+        ),
+        ("la", &["inter", "\u{ed}nter", "intra"][..]),
     ] {
         let pack = reader_pack(locale);
         for input in inputs {
-            let suggestion = pack.keyword_suggestion(input);
-            let retired = if locale == "en" {
-                ["between", "within"]
-            } else {
-                ["inter", "intra"]
-            };
-            assert!(
-                !suggestion.as_deref().is_some_and(|s| retired.contains(&s)),
-                "{locale} `{input}` suggested retired membership keyword: {suggestion:?}"
+            assert_eq!(
+                pack.keyword_suggestion(input),
+                None,
+                "{locale} `{input}` must not suggest a retired membership keyword"
             );
         }
     }
-}
-
-#[test]
-fn one_edit_typos_still_suggest_the_keyword() {
-    let en = reader_pack("en");
-    for (typo, keyword) in [
-        // Adjacent transposition.
-        ("whlie", "while"),
-        ("retrun", "return"),
-        // Substitution and insertion.
-        ("retorn", "return"),
-        ("clas", "class"),
-    ] {
-        assert_eq!(
-            en.keyword_suggestion(typo).as_deref(),
-            Some(keyword),
-            "one-edit typo `{typo}` must still suggest `{keyword}`"
-        );
-    }
-}
-
-#[test]
-fn two_edit_near_misses_are_not_suggested() {
-    // `clamq` is two substitutions from the English `class`: ordinary names are
-    // as likely as typos at that distance, so the suggestion stays quiet.
-    let en = reader_pack("en");
-    assert_eq!(en.keyword_suggestion("clamq"), None);
-}
-
-#[test]
-fn repeated_identifier_is_computed_once() {
-    // A table no other test shares, so the memo (and its counter) is private.
-    let mut pack = reader_pack("en");
-    pack.keywords.insert(
-        "kwsuggest_unique_probe".to_owned(),
-        KeywordBinding {
-            key: "kwsuggest_unique_probe".to_owned(),
-            canonical: "kwsuggestuniqueprobe".to_owned(),
-            aliases: Vec::new(),
-        },
-    );
-    pack.rebuild_surfaces();
-    let computed = || pack.suggestion_memo.0.computed.load(Ordering::Relaxed);
-    assert_eq!(computed(), 0);
-
-    for _ in 0..50 {
-        assert_eq!(
-            pack.keyword_suggestion("kwsuggestuniqueprobee").as_deref(),
-            Some("kwsuggestuniqueprobe")
-        );
-    }
-    assert_eq!(computed(), 1);
-
-    // A no-suggestion result is memoized too.
-    for _ in 0..50 {
-        assert_eq!(pack.keyword_suggestion("zzzzzzzz"), None);
-    }
-    assert_eq!(computed(), 2);
-
-    // A clone shares the memo: still no new computation for known text.
-    let clone = pack.clone();
-    assert_eq!(clone, pack);
-    assert_eq!(clone.keyword_suggestion("zzzzzzzz"), None);
-    assert_eq!(computed(), 2);
 }
 
 #[test]

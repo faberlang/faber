@@ -1678,16 +1678,10 @@ impl<'a> Lexer<'a> {
             declared = true;
         }
 
-        // An exact declared keyword/type spelling is not a near-miss. It lexes
-        // as an identifier and is claimed by the parser (keywords in grammar
-        // slots) or canonicalized through `reader_type_latin_keys` (types), so
-        // it must not receive a near-miss suggestion.
-        // A reader math prefix word (`sin`, `exp`, …) is a built-in operator
-        // spelling, never a keyword typo (`sin` is not a near-miss of `bin`).
-        if self.reader_math_prefix_keys.contains_key(text) {
-            declared = true;
-        }
-
+        // An exact declared keyword/type spelling lexes as an identifier and is
+        // claimed by the parser (keywords in grammar slots) or canonicalized
+        // through `reader_type_latin_keys` (types), so it must not receive a
+        // variant-spelling suggestion.
         if declared {
             return TokenKind::Ident(self.interner.intern_normalized(text));
         }

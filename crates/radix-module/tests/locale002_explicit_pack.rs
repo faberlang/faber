@@ -16,7 +16,7 @@ fn en_pack() -> LocalePack {
 
 /// Latin keywords read under the `en` pack: analysis fails, so the driver's
 /// failed-analysis path would otherwise append the wrong-locale advisory. The
-/// block stays empty so the lexer's per-spelling near-miss suggestions (a
+/// block stays empty so the lexer's per-spelling keyword suggestions (a
 /// separate LOCALE002 family) do not fire; this isolates the reading note.
 const LATIN_SOURCE: &str = "incipit { }";
 

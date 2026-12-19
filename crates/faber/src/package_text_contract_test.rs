@@ -464,49 +464,29 @@ fn assert_single_locale_sem001_or_reader001(locale: &str, fault_rel: &str) {
 
 #[test]
 fn package_render_emits_sem001_suggestion_for_vietnamese_name() {
-    // semantic-name-suggestion.fab produces W0001 lexer suggestions plus a
-    // parser error. The test verifies W0001 spelling suggestions.
     let fault = locale_fault_path("vi", "faults/semantic-name-suggestion.fab");
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some("vi"), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(
-        pack.diagnostics
-            .contains_key(DiagnosticId::LocaleKeywordSuggestion.code())
-    );
-
     let diagnostics = check_with_faber_seams(&config, &fault);
-    let reader002: Vec<_> = diagnostics
-        .iter()
-        .filter(|diag| diagnostic_has_id(diag, DiagnosticId::LocaleKeywordSuggestion))
-        .collect();
-    assert!(
-        !reader002.is_empty(),
-        "expected W0001 diagnostics: {diagnostics:?}"
-    );
     assert!(
         diagnostics.iter().any(radix::module::Diagnostic::is_error),
         "misspelled identifier must not be accepted as valid source: {diagnostics:?}"
     );
-
-    let suggestion = reader002
-        .iter()
-        .find(|diag| {
-            diag.args
-                .iter()
-                .any(|arg| arg.name == "suggestion" && arg.value == "bắt_đầu")
-        })
-        .expect("W0001 suggestion diagnostic");
     assert!(
-        suggestion
-            .args
+        !diagnostics
             .iter()
-            .any(|arg| arg.name == "spelling" && arg.value == "bắtđầu")
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::LocaleKeywordSuggestion)),
+        "a name typo draws no keyword suggestion: {diagnostics:?}"
     );
-
-    assert_plain_render_contract(
-        &render_plain(suggestion, &pack),
-        &format!("warning[{}]", DiagnosticId::LocaleKeywordSuggestion.code()),
+    assert_fault_suggestion(
+        &diagnostics,
+        &pack,
+        "vi",
+        "faults/semantic-name-suggestion.fab",
+        "loi_nhan",
+        "lời_nhắn",
+        &format!("error[{}]", DiagnosticId::UnknownIdentifier.code()),
     );
 }
 
@@ -542,52 +522,6 @@ fn package_render_emits_reader002_accented_keyword_suggestion() {
             .args
             .iter()
             .any(|arg| arg.name == "spelling" && arg.value == "ham")
-    );
-    assert!(
-        suggestion
-            .args
-            .iter()
-            .any(|arg| arg.name == "suggestion" && arg.value == "hàm")
-    );
-
-    assert_plain_render_contract(
-        &render_plain(suggestion, &pack),
-        &format!("warning[{}]", DiagnosticId::LocaleKeywordSuggestion.code()),
-    );
-}
-
-#[test]
-fn package_render_emits_reader002_typo_keyword_suggestion() {
-    let fault = locale_fault_path("vi", "faults/keyword-edit-distance.fab");
-    let (config, pack) =
-        config_with_locale(Target::HirRust, &fault, Some("vi"), None).expect("reader config");
-    let pack = pack.expect("reader pack");
-    assert!(
-        pack.diagnostics
-            .contains_key(DiagnosticId::LocaleKeywordSuggestion.code())
-    );
-
-    let diagnostics = check_with_faber_seams(&config, &fault);
-    let reader002: Vec<_> = diagnostics
-        .iter()
-        .filter(|diag| diagnostic_has_id(diag, DiagnosticId::LocaleKeywordSuggestion))
-        .collect();
-    assert!(
-        !reader002.is_empty(),
-        "expected W0001 diagnostics: {diagnostics:?}"
-    );
-    assert!(
-        diagnostics.iter().any(radix::module::Diagnostic::is_error),
-        "misspelled keyword must not be accepted as valid source: {diagnostics:?}"
-    );
-
-    let suggestion = reader002[0];
-    assert!(!suggestion.is_error());
-    assert!(
-        suggestion
-            .args
-            .iter()
-            .any(|arg| arg.name == "spelling" && arg.value == "hamm")
     );
     assert!(
         suggestion
@@ -730,7 +664,7 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
         "expected pt-BR exemplar to check without errors, got: {ex_diags:?}"
     );
 
-    // Verify all 6 fault fixtures emit their expected diagnostics and render through the pt-BR pack.
+    // Verify all 5 fault fixtures emit their expected diagnostics and render through the pt-BR pack.
     // The suggestion column names the misspelling and the suggestion a fixture
     // must carry, so a lost or wrong suggestion fails here instead of passing on
     // the diagnostic code alone.
@@ -755,16 +689,10 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
             None,
         ),
         (
-            "faults/keyword-edit-distance.fab",
-            DiagnosticId::LocaleKeywordSuggestion,
-            "warning[W0001]",
-            Some(("funçãoo", "função", "warning[W0001]")),
-        ),
-        (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
-            Some(("ffunção", "função", "warning[W0001]")),
+            Some(("funcao", "função", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
@@ -879,7 +807,7 @@ fn de_reader_locale_sample_exemplar_and_faults_check_and_render() {
         "expected de exemplar to check without errors, got: {ex_diags:?}"
     );
 
-    // Verify all 6 fault fixtures emit their expected diagnostics and render through the de pack.
+    // Verify all 5 fault fixtures emit their expected diagnostics and render through the de pack.
     // The suggestion column names the misspelling and the suggestion a fixture
     // must carry, so a lost or wrong suggestion fails here instead of passing on
     // the diagnostic code alone.
@@ -904,16 +832,10 @@ fn de_reader_locale_sample_exemplar_and_faults_check_and_render() {
             None,
         ),
         (
-            "faults/keyword-edit-distance.fab",
-            DiagnosticId::LocaleKeywordSuggestion,
-            "warning[W0001]",
-            Some(("funktionn", "funktion", "warning[W0001]")),
-        ),
-        (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
-            Some(("ffunktion", "funktion", "warning[W0001]")),
+            Some(("fünktion", "funktion", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
@@ -1035,7 +957,7 @@ fn fr_reader_locale_sample_exemplar_and_faults_check_and_render() {
         "expected fr exemplar to check without errors, got: {ex_diags:?}"
     );
 
-    // Verify all 6 fault fixtures emit their expected diagnostics and render through the fr pack.
+    // Verify all 5 fault fixtures emit their expected diagnostics and render through the fr pack.
     // The suggestion column names the misspelling and the suggestion a fixture
     // must carry, so a lost or wrong suggestion fails here instead of passing on
     // the diagnostic code alone.
@@ -1060,16 +982,10 @@ fn fr_reader_locale_sample_exemplar_and_faults_check_and_render() {
             None,
         ),
         (
-            "faults/keyword-edit-distance.fab",
-            DiagnosticId::LocaleKeywordSuggestion,
-            "warning[W0001]",
-            Some(("fonctionn", "fonction", "warning[W0001]")),
-        ),
-        (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
-            Some(("ffonction", "fonction", "warning[W0001]")),
+            Some(("fônction", "fonction", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
@@ -1184,7 +1100,7 @@ fn ru_reader_locale_sample_exemplar_and_faults_check_and_render() {
         "expected ru exemplar to check without errors, got: {ex_diags:?}"
     );
 
-    // Verify all 6 fault fixtures emit their expected diagnostics and render through the ru pack.
+    // Verify all 5 fault fixtures emit their expected diagnostics and render through the ru pack.
     // The suggestion column names the misspelling and the suggestion a fixture
     // must carry, so a lost or wrong suggestion fails here instead of passing on
     // the diagnostic code alone.
@@ -1209,16 +1125,10 @@ fn ru_reader_locale_sample_exemplar_and_faults_check_and_render() {
             None,
         ),
         (
-            "faults/keyword-edit-distance.fab",
-            DiagnosticId::LocaleKeywordSuggestion,
-            "warning[W0001]",
-            Some(("функцияя", "функция", "warning[W0001]")),
-        ),
-        (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
-            Some(("ффункция", "функция", "warning[W0001]")),
+            Some(("фу\u{301}нкция", "функция", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",
@@ -1353,16 +1263,10 @@ fn he_reader_locale_sample_exemplar_and_faults_check_and_render() {
             None,
         ),
         (
-            "faults/keyword-edit-distance.fab",
-            DiagnosticId::LocaleKeywordSuggestion,
-            "warning[W0001]",
-            Some(("פונקציהה", "פונקציה", "warning[W0001]")),
-        ),
-        (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
             "warning[W0001]",
-            Some(("פפונקציה", "פונקציה", "warning[W0001]")),
+            Some(("פו\u{5bc}נקציה", "פונקציה", "warning[W0001]")),
         ),
         (
             "faults/semantic-name-suggestion.fab",

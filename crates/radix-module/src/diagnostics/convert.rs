@@ -10,8 +10,7 @@
 //! lexer, parser, or semantic phase implementations. Catalog lookup lives in `radix-semantic`;
 //! `super::render` consumes the resulting diagnostics. Conversion performs no localization, I/O,
 //! printing, or warning promotion. The driver owns frontmatter coordinate adjustment and severity
-//! policy. Locale candidates need a separate filter after the caller's relevant errors are known;
-//! syntax-only consumers and full-analysis consumers can therefore keep different candidates.
+//! policy. Locale suggestions are exact accent/width matches and need no later filter.
 
 use crate::lexer::{DeprecatedSpellingUse, LexError, LocaleSuggestion, MixedScriptAdvisory};
 use crate::parser::ParseError;
@@ -62,9 +61,8 @@ pub fn convert_from_lex_error(file: &str, source: &str, err: &LexError) -> Diagn
 ///
 /// Carries pack, spelling, and replacement facts under `LOCALE002`, with context from `source`
 /// at the suggestion's byte span. Supply the same source body used by the lexer. There is no
-/// typed phase-error kind or `issue` argument on this warning. This does not decide whether a
-/// guess is appropriate; pass candidates through `DiagnosticConvert::filter_locale_suggestions`.
-/// Its initial severity is a warning, but later driver policy may promote it.
+/// typed phase-error kind or `issue` argument on this warning. Its initial severity is a warning,
+/// but later driver policy may promote it.
 #[must_use]
 pub fn convert_from_locale_suggestion(file: &str, source: &str, suggestion: &LocaleSuggestion) -> Diagnostic {
     Diagnostic::from_id_bridged(DiagnosticId::LocaleKeywordSuggestion)
@@ -75,97 +73,6 @@ pub fn convert_from_locale_suggestion(file: &str, source: &str, suggestion: &Loc
             DiagnosticArg::new("suggestion", suggestion.suggestion.clone()),
         ])
         .with_source_context(file, source, suggestion.span)
-}
-
-/// Keep the LOCALE002 candidates that may be shown, given the file's other diagnostics.
-///
-/// This is the single filter for every consumption site of the lexer's
-/// reader-locale suggestions. A candidate is kept when either:
-///
-/// - it is an accent/width match (phase 1): the folded spelling equals the
-///   folded suggestion, so the source is the keyword in a variant form; or
-/// - it is an edit-distance guess (phase 2) and an error in the same file
-///   overlaps its span: a parse error, or a name-lookup failure
-///   (`SEM001:unknown_identifier`, `SEM008:undefined_name`).
-///
-/// Supply only locale-suggestion candidates with their spelling arguments. The function does
-/// not check candidate codes: any candidate whose two spellings fold equally passes. Other
-/// candidates need spans on both sides and exact equality of the file strings, including
-/// matching empty filenames. Equal spans match, including equal empty spans; otherwise each
-/// start must precede the other end. Thus an empty span strictly inside a nonempty span also
-/// matches, but merely touching endpoints do not.
-/// Candidate order and duplicates are preserved; empty input returns an empty vector.
-///
-/// This suppresses edit-distance guesses on accepted identifiers while retaining suggestions
-/// at rejected syntax or unknown names. Only errors already present in `diagnostics` can support
-/// a guess: run this after the relevant parse/name checks, using the same coordinate origin on
-/// both sides. Warning promotion or permissive downgrades can change which diagnostics qualify.
-/// No edit-distance calculation, code validation, or mutation of supporting diagnostics occurs.
-#[must_use]
-pub fn convert_filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
-    candidates
-        .into_iter()
-        .filter(|candidate| is_accent_match(candidate) || is_at_error_span(candidate, diagnostics))
-        .collect()
-}
-
-/// Compare normalized spelling keys, not edit distance, to recognize variant keyword forms.
-fn is_accent_match(candidate: &Diagnostic) -> bool {
-    match (
-        radix_semantic::arg_value(&candidate.args, "spelling"),
-        radix_semantic::arg_value(&candidate.args, "suggestion"),
-    ) {
-        (Some(spelling), Some(suggestion)) => {
-            radix_semantic::locale::suggestion_key(spelling) == radix_semantic::locale::suggestion_key(suggestion)
-        }
-        _ => false,
-    }
-}
-
-/// Require matching file identities so an unrelated module cannot authorize a spelling guess.
-fn is_at_error_span(candidate: &Diagnostic, diagnostics: &[Diagnostic]) -> bool {
-    let Some(span) = candidate.span else {
-        return false;
-    };
-    diagnostics.iter().any(|other| {
-        other.file == candidate.file
-            && is_suggestion_error(other)
-            && other
-                .span
-                .is_some_and(|other_span| spans_overlap(span, other_span))
-    })
-}
-
-/// Allow syntax failures and unknown-name errors only; arbitrary type errors are not evidence
-/// that the candidate was intended as a keyword.
-fn is_suggestion_error(diagnostic: &Diagnostic) -> bool {
-    if !diagnostic.is_error() {
-        return false;
-    }
-    if diagnostic.phase == DiagnosticPhase::Analysis
-        && matches!(
-            diagnostic.diagnostic_id(),
-            Some(DiagnosticId::UnknownIdentifier | DiagnosticId::UndefinedName)
-        )
-    {
-        return true;
-    }
-    match (diagnostic.phase, diagnostic.code) {
-        (DiagnosticPhase::Parse, _) => true,
-        (DiagnosticPhase::Analysis, Some("SEM001")) => {
-            radix_semantic::arg_value(&diagnostic.args, "issue") == Some("unknown_identifier")
-        }
-        (DiagnosticPhase::Analysis, Some("SEM008")) => {
-            radix_semantic::arg_value(&diagnostic.args, "issue") == Some("undefined_name")
-        }
-        _ => false,
-    }
-}
-
-/// Match equal spans, including zero-width ones; strict endpoint comparisons also admit an empty
-/// span inside a nonempty one. Do not require nonempty intersection: parser errors can be points.
-fn spans_overlap(left: radix_diagnostics::Span, right: radix_diagnostics::Span) -> bool {
-    left == right || (left.start < right.end && right.start < left.end)
 }
 
 /// Normalize a mixed-script identifier advisory into a non-fatal tool-phase warning.
@@ -368,7 +275,7 @@ pub trait DiagnosticConvert {
     /// Produce the catalog-coded lex error described by `convert_from_lex_error`.
     fn from_lex_error(file: &str, source: &str, err: &LexError) -> Diagnostic;
 
-    /// Produce a `LOCALE002` warning candidate; filtering remains a separate operation.
+    /// Produce a `LOCALE002` keyword-spelling suggestion warning.
     fn from_locale_suggestion(file: &str, source: &str, suggestion: &LocaleSuggestion) -> Diagnostic;
 
     /// Produce a `LOCALE004` warning carrying spelling and scripts without repeating detection.
@@ -395,12 +302,6 @@ pub trait DiagnosticConvert {
 
     /// Produce a soft advisory diagnostic for a pre-retirement parser syntax deprecation.
     fn from_syntax_deprecation(file: &str, source: &str, err: &ParseError) -> Diagnostic;
-
-    /// Keep variant-spelling candidates or guesses overlapping eligible errors in the same file.
-    ///
-    /// Preserves order and duplicates; absent spans cannot authorize an edit-distance guess.
-    /// Supply only locale-suggestion candidates, as their codes are not checked.
-    fn filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic>;
 
     /// Produce a parse error, or a lex error when the parser retained a typed lexer failure.
     fn from_parse_error(file: &str, source: &str, err: &ParseError) -> Diagnostic;
@@ -446,10 +347,6 @@ impl DiagnosticConvert for Diagnostic {
 
     fn from_syntax_deprecation(file: &str, source: &str, err: &ParseError) -> Diagnostic {
         convert_from_syntax_deprecation(file, source, err)
-    }
-
-    fn filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
-        convert_filter_locale_suggestions(candidates, diagnostics)
     }
 
     fn from_parse_error(file: &str, source: &str, err: &ParseError) -> Diagnostic {

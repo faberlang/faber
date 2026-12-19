@@ -2,5 +2,5 @@
 locale = "de"
 
 +++ faber
-# Fault: misspelled keyword (LOCALE002 suggestion).
-ffunktion grüßen() { }
+# Fault: unaccented keyword with an added umlaut (LOCALE002 suggestion).
+fünktion grüßen() { }

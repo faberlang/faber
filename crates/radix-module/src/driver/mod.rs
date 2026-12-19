@@ -2714,8 +2714,7 @@ fn analyze_source_impl(
     let policy_request = request.clone();
     let body_byte_offset = peeled.body_byte_offset;
     let section_warnings = section_warning_diagnostics(name, &peeled.warnings);
-    // Reader-locale suggestions wait here until the analysis result is known:
-    // an edit-distance guess is shown only where an error sits at its span.
+    // Reader-locale suggestions follow the analysis diagnostics.
     let mut locale_candidates = Vec::new();
     let result = analyze_source_with_kernel_template_admissions_unadjusted(
         session,
@@ -2727,7 +2726,7 @@ fn analyze_source_impl(
     );
     match result {
         Ok(mut analysis) => {
-            push_filtered_locale_suggestions(&mut analysis.diagnostics, locale_candidates);
+            analysis.diagnostics.extend(locale_candidates);
             adjust_diagnostic_lines_for_body(&mut analysis.diagnostics, source, body_byte_offset);
             // Section warnings already carry physical lines; append them after the adjustment.
             analysis.diagnostics.extend(section_warnings);
@@ -2750,19 +2749,13 @@ fn analyze_source_impl(
             Ok(analysis)
         }
         Err(mut diagnostics) => {
-            push_filtered_locale_suggestions(&mut diagnostics, locale_candidates);
+            diagnostics.extend(locale_candidates);
             note_other_locale_reading(session, name, &peeled, &mut diagnostics);
             adjust_diagnostic_lines_for_body(&mut diagnostics, source, body_byte_offset);
             diagnostics.extend(section_warnings);
             Err(diagnostics)
         }
     }
-}
-
-/// Append the LOCALE002 candidates the shared suggestion filter allows.
-fn push_filtered_locale_suggestions(diagnostics: &mut Vec<Diagnostic>, candidates: Vec<Diagnostic>) {
-    let kept = Diagnostic::filter_locale_suggestions(candidates, diagnostics);
-    diagnostics.extend(kept);
 }
 
 /// The product default code locale id: the reading a source gets when nothing declares one.
@@ -3522,7 +3515,7 @@ pub(crate) fn resolve_peeled_lex_pack(
     }
 }
 
-/// Peel raw source, parse its body, and immediately filter lexer locale candidates.
+/// Peel raw source, parse its body, and append lexer locale suggestions after the parse diagnostics.
 ///
 /// Used by internal source consumers that do not defer suggestions until full
 /// semantic diagnostics are available. Failures append to the caller's vector;
@@ -3543,12 +3536,12 @@ fn parse_frontend_source<'a>(
     };
     let mut locale_candidates = Vec::new();
     let parsed = parse_frontend_source_deferring_locale(session, name, &peeled, diagnostics, &mut locale_candidates);
-    push_filtered_locale_suggestions(diagnostics, locale_candidates);
+    diagnostics.extend(locale_candidates);
     parsed
 }
 
-/// Parse a source body, leaving the lexer's LOCALE002 candidates in
-/// `locale_candidates` for the caller to filter once its error set is known.
+/// Parse a source body, leaving the lexer's LOCALE002 suggestions in
+/// `locale_candidates` for the caller to place after its own diagnostics.
 fn parse_frontend_source_deferring_locale<'a>(
     session: &Session,
     name: &str,
