@@ -13,6 +13,7 @@ use std::fmt;
 
 mod blob_store;
 mod digest;
+mod exact_hit;
 mod generation_store;
 mod identity;
 mod input_fingerprint;
@@ -33,6 +34,13 @@ pub use generation_store::{
 pub use digest::{
     DerivationInputs, DerivationKey, PackageDerivationInputs, PayloadDigest, PayloadEncoding,
     Sha256Hex, compute_package_derivation_inputs_digest,
+};
+pub use exact_hit::{
+    EXACT_HIT_SCHEMA_VERSION, ExactHitVerdict, ExactPackageKey, NegotiatedCapabilities,
+    PackageRouteKind, TierSchemaSpec, WASM_TARGET_NAME, WholePackageBuildOutcome,
+    WholePackageEligibility, WholePackageMissReason, WholePackagePublishEligibility,
+    WholePackageReuseRequest, compute_exact_package_key, evaluate_exact_hit,
+    evaluate_publish_eligibility, evaluate_request_eligibility,
 };
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,
