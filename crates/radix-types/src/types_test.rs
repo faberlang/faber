@@ -600,7 +600,6 @@ fn scalar_carriers_reject_access_markers() {
         Primitive::Int,
         Primitive::Float,
         Primitive::Bool,
-        Primitive::Char,
         Primitive::None,
         Primitive::Void,
         Primitive::Never,
@@ -1257,25 +1256,28 @@ fn bytes_carrier_does_not_unify_with_list_u8() {
     );
 }
 
-/// design note: `ascii<1> → littera → textus`; nothing widens the other way.
+/// Exact-length scalar-text widening: `ascii[1]` widens to `ascii` and `textus`;
+/// `textus[1]` widens to `textus`; multi-char `ascii[N]` widens only to `ascii`.
 #[test]
 fn character_widening_chain() {
     let mut types = TypeTable::new();
-    let littera = types.primitive(Primitive::Char);
     let text = types.primitive(Primitive::String);
     let ascii = types.primitive(Primitive::Ascii);
     let one = types.intern_index(IndexExpr::Literal(1));
     let two = types.intern_index(IndexExpr::Literal(2));
     let ascii_one = types.bounded_ascii(one);
     let ascii_two = types.bounded_ascii(two);
+    let text_one = types.bounded_textus(one);
 
-    assert!(types.is_assignable(ascii_one, littera));
-    assert!(types.is_assignable(littera, text));
-    assert!(!types.is_assignable(text, littera));
-    assert!(!types.is_assignable(littera, ascii_one));
-    assert!(!types.is_assignable(ascii, littera));
-    assert!(!types.is_assignable(ascii_two, littera));
-    assert!(!types.equals(littera, ascii_one));
+    assert!(types.is_assignable(ascii_one, ascii));
+    assert!(types.is_assignable(ascii_one, text));
+    assert!(types.is_assignable(text_one, text));
+    assert!(!types.is_assignable(text, text_one));
+    assert!(!types.is_assignable(ascii_one, text_one));
+    assert!(!types.is_assignable(text_one, ascii_one));
+    assert!(!types.is_assignable(ascii, ascii_one));
+    assert!(!types.is_assignable(ascii_two, ascii_one));
+    assert!(!types.equals(text_one, ascii_one));
 }
 
 #[test]
@@ -2573,9 +2575,11 @@ fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
     );
     assert!(!types.equals(octeti8, bytes), "octeti<8> ≠ octeti");
 
-    assert!(!types.is_assignable(ascii8, ascii));
+    assert!(types.is_assignable(ascii8, ascii));
     assert!(!types.is_assignable(ascii, ascii8));
-    assert!(types.is_assignable(ascii8, ascii9));
+    assert!(types.is_assignable(textus4, text));
+    assert!(!types.is_assignable(text, textus4));
+    assert!(!types.is_assignable(ascii8, ascii9));
     assert!(!types.is_assignable(ascii9, ascii8));
     assert!(!types.is_assignable(lista8, list));
     assert!(!types.is_assignable(list, lista8));
@@ -2685,8 +2689,22 @@ fn bounded_ascii_one_assigns_to_text_like_bare_ascii() {
         "textus ↛ ascii<magnitudo 1>"
     );
     assert!(
-        types.is_assignable(ascii1, ascii),
-        "ascii<magnitudo 1> → ascii (D17)"
+        types.is_assignable(ascii8, ascii),
+        "ascii<magnitudo 8> → ascii (lossless within-family widening)"
+    );
+    let n4 = types.intern_index(IndexExpr::Literal(4));
+    let text4 = types.bounded_textus(n4);
+    assert!(
+        types.is_assignable(text4, text),
+        "textus<magnitudo 4> → textus (lossless within-family widening)"
+    );
+    assert!(
+        !types.is_assignable(text, text4),
+        "textus ↛ textus<magnitudo 4>"
+    );
+    assert!(
+        !types.is_assignable(ascii1, ascii8),
+        "ascii<magnitudo 1> ↛ ascii<magnitudo 8> (exact length)"
     );
 }
 
@@ -3537,8 +3555,8 @@ fn bounded_buffer_variants_are_classified() {
     assert!(types.is_bounded_buffer(bounded_array));
     assert!(types.is_bounded_buffer(ranged_array));
     assert!(types.is_bounded_buffer(bounded_octeti));
-    assert!(types.is_bounded_buffer(bounded_textus));
-    assert!(types.is_bounded_buffer(bounded_ascii));
+    assert!(!types.is_bounded_buffer(bounded_textus));
+    assert!(!types.is_bounded_buffer(bounded_ascii));
     assert!(types.is_bounded_buffer(bounded_queue));
     assert!(types.is_bounded_buffer(bounded_stack));
     // The length-range arguments must really intern a `RangedArray`, not

@@ -554,7 +554,7 @@ help = "כתוב את הרמז כסעיף via אחרי היעד: `{lista}<b8, {m
 
 [diagnostics.E0390]
 message = "רמז המרה אינו ארגומנט טיפוס"
-help = "כתוב את הרמז כסעיף via אחרי היעד: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `{littera} via code`"
+help = "כתוב את הרמז כסעיף via אחרי היעד: `u32 via le`, `ascii<{magnitudo} 8> via hex`"
 
 [diagnostics.E0391]
 message = "השתמש ב־⊥ לברירת מחדל של המרה"

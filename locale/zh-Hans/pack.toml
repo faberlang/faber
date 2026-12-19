@@ -279,7 +279,6 @@ ignotum = "未知"
 clampa = "钳制"
 reflexa = "反射"
 involuta = "环绕"
-littera = "字符"
 regex = "regex"
 json = "json"
 valor = "动态值"
@@ -1870,7 +1869,7 @@ help = "请将提示作为 {via} 子句写在目标类型之后：`{lista}<b8, {
 
 [diagnostics.E0390]
 message = "转换提示不是类型参数"
-help = "请将提示作为 {via} 子句写在目标类型之后：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`、`{littera} {via} {code}`"
+help = "请将提示作为 {via} 子句写在目标类型之后：`u32 {via} {le}`、`{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "转换默认值请使用 ⊥"
@@ -5666,8 +5665,8 @@ message = "向 {bivalens} 的转换不会失败，因此不能带有 `⊥` 默�
 help = "请移除恢复分支，直接使用真值转换结果"
 
 [diagnostics.E1351]
-message = "{code} 提示仅用于 `{littera} ↦ u32 {via} {code}`（读取码点）和 `{numerus} ↦ {littera} {via} {code}`（构造字符）"
-help = "请使用 `{littera} ↦ u32 {via} {code}` 或 `{numerus} ↦ {littera} {via} {code}`；不带 {code} 时，数值会按数字字符进行转换"
+message = "{code} 提示仅用于 `textus[1] ↦ u32 {via} {code}`（读取码点）和 `{numerus} ↦ textus[1] {via} {code}`（构造字符）"
+help = "请使用 `textus[1] ↦ u32 {via} {code}` 或 `{numerus} ↦ textus[1] {via} {code}`；不带 {code} 时，数值会按数字字符进行转换"
 
 [diagnostics.E1352]
 message = "复数值与 `{lista}<b8>` 之间的转换需要显式指定字节序"
@@ -8268,7 +8267,6 @@ normalize = "normalize"
 # Q-X1: the tensor rank and the Euclidean norm (tensor, vector, and complex) are named methods; `longitudo` is the element count.
 rank = "rank"
 norm = "norm"
-swizzle = "swizzle"
 clamp = "clamp"
 inter = "相交"
 union = "并集"

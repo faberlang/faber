@@ -33,7 +33,7 @@ fn assert_no_warning(source: &str) {
 #[test]
 fn warns_on_unbounded_text_scalar_index_with_structured_identity() {
     warning_for(
-        r"functio probe(textus xs) → littera {
+        r"functio probe(textus xs) → textus[1] {
     redde xs[0]
 }
 
@@ -46,7 +46,7 @@ incipit {
 #[test]
 fn does_not_warn_on_unbounded_ascii_scalar_index() {
     assert_no_warning(
-        r"functio probe(ascii xs) → littera {
+        r"functio probe(ascii xs) → ascii[1] {
     redde xs[0]
 }
 
@@ -59,7 +59,7 @@ incipit {
 #[test]
 fn does_not_warn_on_bounded_text_or_ascii_scalar_index() {
     assert_no_warning(
-        r"functio probe(textus<magnitudo 32> xs, ascii<magnitudo 32> ys) → littera {
+        r"functio probe(textus<magnitudo 32> xs, ascii<magnitudo 32> ys) → textus[1] {
     nota ys[0]
     redde xs[0]
 }

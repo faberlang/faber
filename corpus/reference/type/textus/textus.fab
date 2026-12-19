@@ -36,7 +36,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let string raw ← "ab"
+    let string raw ← "abcdefgh"
     let string[8] a ← raw ↦ string[8]
     let string[8] b ← raw ↦ string[8]
     let int n ← a.length()
@@ -51,7 +51,7 @@ main {
 }
 
 +++ text stdout
-2
+8
 false
 a
 1

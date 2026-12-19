@@ -20,8 +20,9 @@ fn text_get_infers_optional_text() {
     assert_eq!(tys.len(), 2, "one textus local and one found local");
     assert!(
         matches!(unit.types.get(tys[1]), Type::Option(inner)
-            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Char))),
-        "text get must return littera ∪ nihil, got {:?}",
+            if matches!(unit.types.get(*inner), Type::BoundedString { capacity }
+                if matches!(unit.types.get_index(*capacity), crate::IndexExpr::Literal(1)))),
+        "text get must return textus[1] ∪ nihil, got {:?}",
         unit.types.get(tys[1])
     );
 }

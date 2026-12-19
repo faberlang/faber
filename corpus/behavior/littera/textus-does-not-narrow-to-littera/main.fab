@@ -7,6 +7,6 @@ diagnostics = ["E0900"]
 importa ex "norma:console"
 
 functio f(textus t) → vacuum {
-    sit littera c ← t
+    sit textus[1] c ← t
     console.out ⇇ "§\n"( c)
 }

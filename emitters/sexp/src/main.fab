@@ -104,7 +104,7 @@ fn literal(string raw) → string ⇥ string {
             if ch ≡ "n" then chars.append("\n")
             elif ch ≡ "r" then chars.append("\r")
             elif ch ≡ "t" then chars.append("\t")
-            elif ["\\", «"», "§"].contains(ch) then chars.append(ch)
+            elif ["\\", «"», "§"].contains(c) then chars.append(ch)
             else {
                 throw "unsupported string escape"
             }
@@ -1144,7 +1144,7 @@ fn command_paths(Reader h, int cmd) → string ⇥ string {
 fn cli_code(Reader h, Reader r, list<int> funcs, string prefix) → Plan ⇥ string {
     let _ root ← h.tree.root
 
-    if h.tag(root) ≢ "artifact" or ¬ ["159", "160", "161", "167"].contains(h.prop(root, "header")) then throw "unsupported HIR schema"
+    if h.tag(root) ≢ "artifact" or ¬ ["159", "160", "161", "167", "168"].contains(h.prop(root, "header")) then throw "unsupported HIR schema"
 
     for from h.kids(root) let node {
         if sexp.count(h.tree, node) ≻ 0 and h.tag(node) ≡ "cli" {

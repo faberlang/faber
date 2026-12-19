@@ -2478,6 +2478,66 @@ fn load_hir_section_library_unit(
     Some(unit)
 }
 
+/// Rebuild the import contract a library unit's `+++ sexp mir` freshness check needs,
+/// returning the first failure diagnostic on error.
+#[cfg(feature = "hir-fhir")]
+pub(crate) fn library_mir_import_contract_result(
+    import: &LibraryImportBinding,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+) -> Result<ModuleImportContract, Diagnostic> {
+    let mut diagnostics = Vec::new();
+    let expanded = expand_library_imports(
+        std::slice::from_ref(import),
+        library_resolver,
+        library_cache,
+        &mut diagnostics,
+    );
+    if let Some(error) = take_first_error(&mut diagnostics) {
+        return Err(error);
+    }
+    let key = library_identity_key(&library_identity(&import.module));
+    let (direct_imports, default_import_names) = library_imports_for_module(
+        &import.module,
+        library_resolver,
+        library_cache,
+        &mut diagnostics,
+    );
+    if let Some(error) = take_first_error(&mut diagnostics) {
+        return Err(error);
+    }
+    let (namespace_exports, mut file_interfaces) = library_import_interface_maps(
+        &expanded,
+        &direct_imports,
+        &key,
+        library_resolver,
+        library_cache,
+    )?;
+    // Mirror analyze_library_module: a unit that claims deprecated I/O installs
+    // the console interface into the contract so freshness digests stay aligned
+    // with the stamp written under that same contract.
+    let cached = load_cached_library_interface(&import.module, library_cache)?;
+    if radix_module::semantic::deprecated_io::required(&cached.program, &cached.interner).is_some()
+    {
+        install_deprecated_console(
+            &import.module.interface_path,
+            &mut file_interfaces,
+            library_resolver,
+            library_cache,
+        )?;
+    }
+    let (_, namespace_seams, namespace_declarations, _) =
+        library_analysis_session(import, &direct_imports, library_resolver, library_cache)?;
+    Ok(ModuleImportContract {
+        namespace_exports,
+        file_interfaces,
+        namespace_seams,
+        namespace_declarations,
+        default_import_names,
+        self_test_import: None,
+    })
+}
+
 /// Rebuild the import contract a library unit's `+++ sexp mir` freshness check needs.
 ///
 /// Mirrors the contract analysis used when the unit was stamped; any failure to
@@ -2489,58 +2549,7 @@ pub(crate) fn library_mir_import_contract(
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
 ) -> Option<ModuleImportContract> {
-    let mut diagnostics = Vec::new();
-    let expanded = expand_library_imports(
-        std::slice::from_ref(import),
-        library_resolver,
-        library_cache,
-        &mut diagnostics,
-    );
-    if diagnostics.iter().any(Diagnostic::is_error) {
-        return None;
-    }
-    let key = library_identity_key(&library_identity(&import.module));
-    let (direct_imports, default_import_names) = library_imports_for_module(
-        &import.module,
-        library_resolver,
-        library_cache,
-        &mut diagnostics,
-    );
-    if diagnostics.iter().any(Diagnostic::is_error) {
-        return None;
-    }
-    let (namespace_exports, mut file_interfaces) = library_import_interface_maps(
-        &expanded,
-        &direct_imports,
-        &key,
-        library_resolver,
-        library_cache,
-    )
-    .ok()?;
-    // Mirror analyze_library_module: a unit that claims deprecated I/O installs
-    // the console interface into the contract so freshness digests stay aligned
-    // with the stamp written under that same contract.
-    let cached = load_cached_library_interface(&import.module, library_cache).ok()?;
-    if radix_module::semantic::deprecated_io::required(&cached.program, &cached.interner).is_some()
-    {
-        install_deprecated_console(
-            &import.module.interface_path,
-            &mut file_interfaces,
-            library_resolver,
-            library_cache,
-        )
-        .ok()?;
-    }
-    let (_, namespace_seams, namespace_declarations, _) =
-        library_analysis_session(import, &direct_imports, library_resolver, library_cache).ok()?;
-    Some(ModuleImportContract {
-        namespace_exports,
-        file_interfaces,
-        namespace_seams,
-        namespace_declarations,
-        default_import_names,
-        self_test_import: None,
-    })
+    library_mir_import_contract_result(import, library_resolver, library_cache).ok()
 }
 
 /// Store the analysis results computed above.

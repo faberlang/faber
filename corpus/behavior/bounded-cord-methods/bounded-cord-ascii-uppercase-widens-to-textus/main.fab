@@ -9,9 +9,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit ascii[8] a ← 'abc'
+    sit ascii[8] a ← 'abcdefgh'
     console.out ⇇ "§\n"(a.maiuscula())
 }
 
 +++ text stdout
-ABC
+ABCDEFGH

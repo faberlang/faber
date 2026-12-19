@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let string[8] a ← "abc" ↦ string[8]
-    mut string[8] b ← "x" ↦ string[8]
+    let string[3] a ← "abc" ↦ string[3]
+    mut string[3] b ← "xyz" ↦ string[3]
     b ← copy a
     console.out ⇇ "§\n"(b ↦ string)
     console.out ⇇ "§\n"(b.slice(0, 2))

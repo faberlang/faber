@@ -58,6 +58,9 @@ impl ModuleSideTables<'_> {
             ids.extend(shape.call_size_bindings.iter().map(|r| r.call));
             ids.extend(shape.stores.iter().map(|r| r.initializer));
             ids.extend(shape.proven_indexes.iter().copied());
+            ids.extend(shape.proven_slices.iter().copied());
+            ids.extend(shape.proven_ats.iter().copied());
+            ids.extend(shape.suffix_slices.iter().copied());
         }
         if let Some(edge) = self.tensor_edge_policies {
             ids.extend(edge.calls.iter().map(|r| r.call));

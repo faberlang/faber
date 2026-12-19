@@ -563,7 +563,6 @@ impl TypeName for Type {
                 Primitive::Json => "json",
                 Primitive::Value => "valor",
                 Primitive::Instant => "instans",
-                Primitive::Char => "littera",
                 Primitive::Signed => "signatus",
                 Primitive::Unsigned => "insignatus",
                 Primitive::Decimal => "decimalis",

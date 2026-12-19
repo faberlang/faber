@@ -810,7 +810,16 @@ impl TypeChecker<'_> {
     /// (including a missing slot) does not match.
     fn collection_elems_match(&self, left: Option<TypeId>, right: Option<TypeId>) -> bool {
         match (left, right) {
-            (Some(a), Some(b)) => self.types.equals(a, b),
+            (Some(a), Some(b)) => {
+                self.types.equals(a, b)
+                    || matches!(
+                        (self.types.get(a), self.types.get(b)),
+                        (
+                            Type::BoundedString { .. },
+                            Type::Primitive(Primitive::String)
+                        ) | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::Ascii))
+                    )
+            }
             _ => false,
         }
     }

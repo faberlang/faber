@@ -330,6 +330,21 @@ fn decode_rejects_schema_v124_after_static_qualifier_wire_break() {
 }
 
 #[test]
+fn decode_rejects_schema_v167_after_slice_proofs_and_char_retirement() {
+    const { assert!(SCHEMA_VERSION >= 168) };
+    let mut artifact = stub_artifact();
+    artifact.schema_version = 167;
+    let bytes = encode(&artifact).expect("encode schema-v167 artifact");
+    assert!(matches!(
+        decode(&bytes),
+        Err(HirArtifactError::UnsupportedSchemaVersion {
+            found: 167,
+            expected: SCHEMA_VERSION,
+        })
+    ));
+}
+
+#[test]
 fn decode_rejects_a_foreign_wire_shape_with_the_current_version() {
     // A writer whose serialized types differ (a forgotten SCHEMA_VERSION bump)
     // stamps a different derived shape hash; the version matches, so only the

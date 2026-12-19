@@ -123,4 +123,13 @@ pub struct ShapeObligationTable {
     /// projection, so a producer must not insert partial proofs or reuse IDs after a rewrite
     /// that invalidates the evidence.
     pub proven_indexes: FxHashSet<HirId>,
+    /// `MethodCall` expression IDs for `sectio`/`slice` whose bounds `0 <= start <= end <= len`
+    /// were statically proven by `flow_range_access`.
+    pub proven_slices: FxHashSet<HirId>,
+    /// `MethodCall` expression IDs for `apud`/`at` whose index `0 <= i < len`
+    /// was statically proven by `flow_range_access`.
+    pub proven_ats: FxHashSet<HirId>,
+    /// `MethodCall` expression IDs for text `sectio`/`slice` whose end argument is a pure
+    /// `s.length()` on the same unmodified binding `s` (`s.slice(start, s.length())`).
+    pub suffix_slices: FxHashSet<HirId>,
 }

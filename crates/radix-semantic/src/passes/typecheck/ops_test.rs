@@ -128,6 +128,36 @@ fn coalesce_checks_optional_fallback_type_contract() {
 }
 
 #[test]
+fn coalesce_widens_same_family_bounded_text_and_rejects_cross_family() {
+    assert_accepts_la("functio f(textus s) → textus { redde s.accipe(0) ⁇ \"\" }");
+    assert_accepts_la("functio f(textus s) → textus { redde s.accipe(0) ⁇ \"none\" }");
+    assert_accepts_la("functio f(textus s) → textus[1] { redde s.accipe(0) ⁇ \"?\" }");
+    assert_accepts_la("functio f(ascii a) → ascii { redde a.accipe(0) ⁇ '' }");
+    assert_accepts_la("functio f(ascii a) → ascii[1] { redde a.accipe(0) ⁇ '?' }");
+    assert_accepts_la(
+        "functio f(textus s, textus t) → textus { redde s.accipe(0) ⁇ (t.accipe(0) ⁇ \"\") }",
+    );
+    assert_accepts_la(
+        "functio f(textus s, textus ∪ nihil u) → textus ∪ nihil { redde s.accipe(0) ⁇ u }",
+    );
+    assert_accepts_la(
+        "functio f(textus s, textus t) → textus[1] ∪ nihil { redde s.accipe(0) ⁇ t.accipe(0) }",
+    );
+    assert_rejects_with_id_la(
+        "functio f(ascii a) → ascii { redde a.accipe(0) ⁇ \"\" }",
+        radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
+    );
+    assert_rejects_with_id_la(
+        "functio f(textus s) → textus { redde s.accipe(0) ⁇ '?' }",
+        radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
+    );
+    assert_rejects_with_id_la(
+        "functio f(textus s) → textus[1] { redde s.accipe(0) ⁇ \"\" }",
+        radix_diagnostics::DiagnosticId::ReturnTypeMismatch,
+    );
+}
+
+#[test]
 fn unary_open_data_slot_preserves_numeric_operand_checks() {
     assert_accepts_la(
         "incipit { varia lista<valor> xs ← []\n xs.insere(0, -7)\n sit i32 n ← 4\n xs.insere(0, -n) }",

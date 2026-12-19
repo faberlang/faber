@@ -1109,7 +1109,9 @@ impl<'a> BorrowChecker<'a> {
         // `ref` borrow that can be returned as a bounded `ref` view.
         if let HirExpressionKind::Path(source) = value.kind
             && (self.body.lexical.bounded_buffer_roots.contains(&source)
-                || value.ty.is_some_and(|ty| self.types.is_bounded_buffer(ty)))
+                || value.ty.is_some_and(|ty| {
+                    self.types.is_bounded_buffer(ty) || self.types.is_bounded_text(ty)
+                }))
             && !self.body.control.return_params.contains(&source)
             && self
                 .body

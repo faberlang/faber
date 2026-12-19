@@ -172,6 +172,7 @@ unsafe extern "C" fn text_wide(_: *const c_void, lo: i64, hi: i64) -> *const u8 
     )
 }
 unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {}
+unsafe extern "C" fn trap_text(_: *const c_void, _: *const u8) {}
 unsafe fn read_text(ptr: *const u8) -> String {
     let len = unsafe { ptr.cast::<usize>().read_unaligned() };
     String::from_utf8(unsafe { std::slice::from_raw_parts(ptr.add(8), len) }.to_vec()).unwrap()
@@ -1056,6 +1057,7 @@ fn run_with_meta_and_counter(
         (crate::abi::TEXT_FROM_I64.name, text_i64 as *const u8),
         (crate::abi::TEXT_FROM_WIDE.name, text_wide as *const u8),
         (crate::abi::TRAP.name, trap as *const u8),
+        (crate::abi::TRAP_TEXT.name, trap_text as *const u8),
         (crate::abi::LIST_NEW.name, list_new as *const u8),
         (crate::abi::LIST_PUSH.name, list_push as *const u8),
         (crate::abi::LIST_GET.name, list_get as *const u8),

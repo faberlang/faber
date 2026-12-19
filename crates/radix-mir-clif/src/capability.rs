@@ -919,7 +919,6 @@ impl<'a> ClifCapability<'a> {
                 | Primitive::Never
                 | Primitive::String
                 | Primitive::Ascii
-                | Primitive::Char
                 | Primitive::Regex
                 | Primitive::Match
                 | Primitive::Json
@@ -971,10 +970,7 @@ impl<'a> ClifCapability<'a> {
                 "priority heap (Rust host only)"
             )),
             Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
-            Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
-                self.is_letter(*element)
-                    .then(|| gap_not_yet!("character_in_set", "character in a set"))
-            }),
+            Type::Set(element) => self.type_gap(MirType::semantic(*element)),
             Type::Record(fields) => fields
                 .values()
                 .find_map(|field| self.type_gap(MirType::semantic(*field))),
@@ -1093,16 +1089,10 @@ impl<'a> ClifCapability<'a> {
         }
     }
 
-    /// Check key then value representation, retaining the separate character-display refusal.
+    /// Check key then value representation.
     fn map_type_gap(&self, key: TypeId, value: TypeId) -> Option<Gap> {
         self.type_gap(MirType::semantic(key))
             .or_else(|| self.type_gap(MirType::semantic(value)))
-            .or_else(|| {
-                [key, value]
-                    .into_iter()
-                    .any(|member| self.is_letter(member))
-                    .then(|| gap_not_yet!("character_in_map", "character in a map"))
-            })
     }
 
     /// Admit only concrete synchronous function-value signatures whose components are supported.
@@ -1182,13 +1172,6 @@ impl<'a> ClifCapability<'a> {
             return Some(gap_not_yet!("union", "union value"));
         }
         self.type_gap(MirType::semantic(member))
-    }
-
-    /// Whether `id` is directly `littera`, without alias expansion.
-    /// Map/set checks retain a named character-display refusal rather than admitting all
-    /// scalar element types solely because they have a payload carrier.
-    fn is_letter(&self, id: TypeId) -> bool {
-        matches!(self.types.get(id), Type::Primitive(Primitive::Char))
     }
 
     /// Short readable type-kind name for gap shapes, derived from the type's debug prefix.
@@ -1366,10 +1349,7 @@ impl<'a> ClifCapability<'a> {
             && let Some(map) = opaque_map::opaque_map(self.types, ty)
             && let Type::Map(key, _) = self.types.get(map)
         {
-            if let Some(gap) = self.type_gap(MirType::semantic(*key)).or_else(|| {
-                self.is_letter(*key)
-                    .then(|| gap_not_yet!("character_in_map", "character in a map"))
-            }) {
+            if let Some(gap) = self.type_gap(MirType::semantic(*key)) {
                 self.record(gap);
             }
         } else {
@@ -1866,6 +1846,9 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::Join
                 | MirCollectionOp::Replace
                 | MirCollectionOp::Slice
+                | MirCollectionOp::SliceFrom
+                | MirCollectionOp::TextSliceBytes
+                | MirCollectionOp::TextByteLen
                 | MirCollectionOp::ByteViewChecked
                 | MirCollectionOp::Take
                 | MirCollectionOp::TakeLast

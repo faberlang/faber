@@ -279,7 +279,6 @@ ignotum = "अज्ञात"
 clampa = "किनारा_स्थिर"
 reflexa = "किनारा_परावर्तन"
 involuta = "किनारा_लपेट"
-littera = "अक्षर"
 regex = "regex"
 json = "json"
 valor = "मान"
@@ -1870,7 +1869,7 @@ help = "संकेत को लक्ष्य के बाद `{via}` उ�
 
 [diagnostics.E0390]
 message = "रूपांतरण संकेत कोई प्रकार तर्क नहीं है"
-help = "संकेत को लक्ष्य के बाद `{via}` उपवाक्य के रूप में लिखें: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "संकेत को लक्ष्य के बाद `{via}` उपवाक्य के रूप में लिखें: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "रूपांतरण डिफ़ॉल्ट के लिए `⊥` उपयोग करें"
@@ -5666,8 +5665,8 @@ message = "`{bivalens}` में रूपांतरण विफल नह�
 help = "recovery arm हटाएँ; truthiness परिणाम का सीधे उपयोग करें"
 
 [diagnostics.E1351]
-message = "`{code}` संकेत केवल `{littera} ↦ u32 {via} {code}` (कोड पॉइंट पढ़ना) और `{numerus} ↦ {littera} {via} {code}` (बनाना) को रूपांतरित करता है"
-help = "`{littera} ↦ u32 {via} {code}` या `{numerus} ↦ {littera} {via} {code}` उपयोग करें; `{code}` के बिना संख्या अपने अंकों में रूपांतरित होती है"
+message = "`{code}` संकेत केवल `textus[1] ↦ u32 {via} {code}` (कोड पॉइंट पढ़ना) और `{numerus} ↦ textus[1] {via} {code}` (बनाना) को रूपांतरित करता है"
+help = "`textus[1] ↦ u32 {via} {code}` या `{numerus} ↦ textus[1] {via} {code}` उपयोग करें; `{code}` के बिना संख्या अपने अंकों में रूपांतरित होती है"
 
 [diagnostics.E1352]
 message = "complex मानों और `{lista}<b8>` के बीच रूपांतरण के लिए स्पष्ट byte order आवश्यक है"
@@ -8268,7 +8267,6 @@ normalize = "normalize"
 # Q-X1: the tensor rank and the Euclidean norm (tensor, vector, and complex) are named methods; `longitudo` is the element count.
 rank = "rank"
 norm = "norm"
-swizzle = "swizzle"
 clamp = "clamp"
 inter = "प्रतिच्छेद"
 union = "सम्मिलन"

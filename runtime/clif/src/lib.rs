@@ -881,6 +881,22 @@ pub unsafe extern "C" fn __faber_clif_v1_trap(
     )
 }
 
+/// Report a failed run with a text handle and exit with the runner's code (D5).
+///
+/// # Safety
+///
+/// `handle` is null or addresses a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_text(_arena: *const Arena, handle: *const u8) -> ! {
+    flush();
+    let message = if handle.is_null() {
+        String::new()
+    } else {
+        unsafe { text_string(handle) }
+    };
+    exit_trap(&message, TrapKind::ProgramLogic)
+}
+
 /// Report a failed conversion that nothing handles and exit with the
 /// conversion class (65).
 ///
@@ -900,6 +916,24 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_conversion(
         unsafe { std::slice::from_raw_parts(message, length) }
     };
     exit_trap(&String::from_utf8_lossy(bytes), TrapKind::Conversion)
+}
+
+/// Report a failed conversion with a text handle and exit with the conversion class (65).
+///
+/// # Safety
+///
+/// `handle` is null or addresses a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_conversion_text(
+    _arena: *const Arena,
+    handle: *const u8,
+) -> ! {
+    let message = if handle.is_null() {
+        String::new()
+    } else {
+        unsafe { text_string(handle) }
+    };
+    exit_trap(&message, TrapKind::Conversion)
 }
 
 /// Report a failed conversion from its compile-time site labels and exit with the

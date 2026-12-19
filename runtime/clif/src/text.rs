@@ -1,30 +1,589 @@
 //! UTF-8 text handles, character classification, slicing, searching, and encoding.
 
+use std::cell::Cell;
+
 use radix_runtime_contract::trap::text::window_inside;
 use radix_runtime_contract::trap::{Trap, TrapKind};
 
-use crate::arena::{Arena, ArenaPointer, out_of_memory};
+use crate::arena::{Arena, ArenaPointer, arena_ref, out_of_memory};
 use crate::interval::{interval_parts, interval_stride};
-use crate::list::{List, clamp_range, list_cells, list_new_from};
-use crate::values::{Present, TAG_BITS, TAG_CHAR, TAG_INT, TAG_TEXT};
+use crate::list::{List, list_cells, list_new_from};
+use crate::values::{Present, TAG_BITS, TAG_INT, TAG_TEXT};
 use crate::{
     emit, exit_contract_trap, exit_trap, index_trap, regex_program, window_trap_if_negative,
 };
 
-/// Text handles point at `[len: i64][bytes...]` (literals are static data in
-/// that shape; computed texts are leaked allocations of it).
+/// Maximum UTF-8 byte length stored as a flat `[len: i64][bytes...]` inline handle.
+/// Slices up to this byte length are always copied inline so small slices never pin
+/// large parent buffers.
+pub(crate) const SMALL_INLINE_TEXT_MAX: usize = 64;
+
+/// Discriminator bit (bit 63) in word 0 of a text handle: `< 0` means [`TextView`],
+/// `>= 0` means inline `[byte_len: i64][utf8 bytes...]`.
+pub(crate) const VIEW_TAG: i64 = i64::MIN;
+
+/// Bit 62 in `TextView::flags_and_len`: set when every byte in the view is `< 0x80`.
+pub(crate) const ASCII_FLAG: i64 = 1_i64 << 62;
+
+/// Bits 0..61 in `TextView::flags_and_len`: exact UTF-8 byte length.
+pub(crate) const LEN_MASK: i64 = (1_i64 << 62) - 1;
+
+/// Log2 of [`CHUNK_SCALARS`]: each chunk spans `1024` Unicode scalars.
+pub(crate) const CHUNK_SHIFT: usize = 10;
+
+/// Number of Unicode scalars per [`ChunkIndex`] entry.
+pub(crate) const CHUNK_SCALARS: usize = 1 << CHUNK_SHIFT;
+
+/// Threshold below which short prefix/suffix scans avoid building a [`ChunkIndex`].
+const LAZY_INDEX_EDGE_SCALARS: usize = 64;
+
+/// Maximum sequential cursor delta served via the 1-slot hint without chunk lookup.
+const CURSOR_STEP_MAX: usize = 16;
+
+/// Zero-allocation static empty inline text handle (`[0_i64]`).
+#[repr(C, align(8))]
+struct StaticInline0 {
+    len: i64,
+}
+
+static EMPTY_TEXT: StaticInline0 = StaticInline0 { len: 0 };
+
+/// Zero-allocation static 1-byte ASCII inline text handle (`[1_i64][byte]`).
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct StaticAscii1 {
+    len: i64,
+    bytes: [u8; 8],
+}
+
+const fn make_ascii_single_table() -> [StaticAscii1; 128] {
+    let mut table = [StaticAscii1 {
+        len: 1,
+        bytes: [0; 8],
+    }; 128];
+    let mut byte = 0_u8;
+    while byte < 128 {
+        table[byte as usize] = StaticAscii1 {
+            len: 1,
+            bytes: [byte, 0, 0, 0, 0, 0, 0, 0],
+        };
+        byte += 1;
+    }
+    table
+}
+
+static ASCII_SINGLE_TABLE: [StaticAscii1; 128] = make_ascii_single_table();
+
+/// Return the static 0-byte inline text handle without allocating.
+pub(crate) fn empty_text_handle() -> *const u8 {
+    (&raw const EMPTY_TEXT).cast::<u8>()
+}
+
+/// Return the static 1-byte ASCII inline text handle for `byte` (`< 128`) without allocating.
+pub(crate) fn ascii_single_handle(byte: u8) -> *const u8 {
+    (&raw const ASCII_SINGLE_TABLE[usize::from(byte & 0x7f)]).cast::<u8>()
+}
+
+/// Encode `VIEW_TAG | ASCII_FLAG? | byte_len` for [`TextView::flags_and_len`].
+pub(crate) fn make_view_flags(byte_len: usize, is_ascii: bool) -> i64 {
+    let masked = i64::try_from(byte_len).unwrap_or_else(|_| out_of_memory());
+    if masked > LEN_MASK {
+        out_of_memory();
+    }
+    VIEW_TAG | if is_ascii { ASCII_FLAG } else { 0 } | masked
+}
+
+/// Sparse scalar-to-byte checkpoint index (`K = 1024` scalars) shared across
+/// zero-copy [`TextView`] sub-slices.
+#[repr(C)]
+pub(crate) struct ChunkIndex {
+    pub(crate) base_ptr: *const u8,
+    pub(crate) total_bytes: usize,
+    pub(crate) total_scalars: usize,
+    pub(crate) offsets_ptr: *const usize,
+    pub(crate) offsets_len: usize,
+    pub(crate) last_scalar: Cell<usize>,
+    pub(crate) last_byte: Cell<usize>,
+}
+
+/// Discriminated view handle (`word0 < 0`) pointing into flat immutable UTF-8
+/// bytes with O(1) cached `char_len`, `is_ascii`, and lazy shared [`ChunkIndex`].
+#[repr(C)]
+pub(crate) struct TextView {
+    pub(crate) flags_and_len: i64,
+    pub(crate) ptr: *const u8,
+    pub(crate) char_len: i64,
+    pub(crate) index: Cell<*const ChunkIndex>,
+    pub(crate) base_scalar: usize,
+    pub(crate) base_byte: usize,
+}
+
+/// Count Unicode scalars and detect ASCII in valid UTF-8 using 8-byte SWAR chunks.
+pub(crate) fn count_utf8_scalars(bytes: &[u8]) -> (usize, bool) {
+    let mut non_cont = 0_usize;
+    let mut high_bits = 0_u64;
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
+        let msb = word & 0x8080_8080_8080_8080;
+        high_bits |= msb;
+        let cont = msb & !((word & 0x4040_4040_4040_4040) << 1);
+        non_cont += 8 - usize::try_from(cont.count_ones()).unwrap_or(8);
+    }
+    for &byte in remainder {
+        high_bits |= u64::from(byte & 0x80);
+        if (byte & 0xc0) != 0x80 {
+            non_cont += 1;
+        }
+    }
+    (non_cont, high_bits == 0)
+}
+
+/// Count scalars and ASCII status for any byte slice, preserving lossy behavior
+/// on defensive invalid UTF-8 inputs.
+pub(crate) fn count_text_scalars(bytes: &[u8]) -> (usize, bool) {
+    if bytes.is_ascii() {
+        (bytes.len(), true)
+    } else if std::str::from_utf8(bytes).is_ok() {
+        count_utf8_scalars(bytes)
+    } else {
+        (String::from_utf8_lossy(bytes).chars().count(), false)
+    }
+}
+
+#[inline]
+const fn utf8_char_width(lead: u8) -> usize {
+    if lead < 0x80 {
+        1
+    } else if lead < 0xe0 {
+        2
+    } else if lead < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Advance `count` valid UTF-8 scalars from `start_byte`.
+fn walk_forward_scalars(bytes: &[u8], start_byte: usize, count: usize) -> usize {
+    let mut pos = start_byte;
+    let mut remaining = count;
+    while remaining > 0 && pos < bytes.len() {
+        pos += utf8_char_width(bytes[pos]);
+        remaining -= 1;
+    }
+    pos.min(bytes.len())
+}
+
+/// Step backward `count` valid UTF-8 scalars from `end_byte`.
+fn walk_backward_scalars(bytes: &[u8], end_byte: usize, count: usize) -> usize {
+    let mut pos = end_byte;
+    let mut remaining = count;
+    while remaining > 0 && pos > 0 {
+        pos -= 1;
+        while pos > 0 && (bytes[pos] & 0xc0) == 0x80 {
+            pos -= 1;
+        }
+        remaining -= 1;
+    }
+    pos
+}
+
+/// Checked forward walk for unvalidated slices: steps only `count` scalars without
+/// scanning the rest of the buffer.
+fn try_walk_forward_scalars(bytes: &[u8], start_byte: usize, count: usize) -> Option<usize> {
+    let mut pos = start_byte;
+    let mut remaining = count;
+    while remaining > 0 {
+        let &lead = bytes.get(pos)?;
+        let width = utf8_char_width(lead);
+        let next = pos.checked_add(width)?;
+        std::str::from_utf8(bytes.get(pos..next)?).ok()?;
+        pos = next;
+        remaining -= 1;
+    }
+    Some(pos)
+}
+
+/// Checked backward walk for unvalidated slices: steps only `count` scalars from
+/// `end_byte` without scanning the rest of the buffer.
+fn try_walk_backward_scalars(bytes: &[u8], end_byte: usize, count: usize) -> Option<usize> {
+    let mut pos = end_byte;
+    let mut remaining = count;
+    while remaining > 0 {
+        if pos == 0 {
+            return None;
+        }
+        let mut start = pos - 1;
+        while start > 0 && (bytes[start] & 0xc0) == 0x80 && pos - start < 4 {
+            start -= 1;
+        }
+        std::str::from_utf8(bytes.get(start..pos)?).ok()?;
+        pos = start;
+        remaining -= 1;
+    }
+    Some(pos)
+}
+
+/// Allocate a [`ChunkIndex`] in `arena` for valid UTF-8 `bytes` with `total_scalars` scalars.
+fn build_chunk_index(arena: &Arena, bytes: &[u8], total_scalars: usize) -> *const ChunkIndex {
+    let num_full_chunks = total_scalars >> CHUNK_SHIFT;
+    let offsets_len = num_full_chunks + 2;
+    let offsets_mut = arena.alloc_array::<usize>(offsets_len);
+    // SAFETY: `offsets_mut` covers `offsets_len` aligned `usize` slots.
+    unsafe {
+        offsets_mut.write(0);
+        let mut chunk_idx = 1_usize;
+        let mut scalar_in_chunk = 0_usize;
+        let mut byte_pos = 0_usize;
+        while byte_pos < bytes.len() && chunk_idx <= num_full_chunks {
+            byte_pos += utf8_char_width(bytes[byte_pos]);
+            scalar_in_chunk += 1;
+            if scalar_in_chunk == CHUNK_SCALARS {
+                offsets_mut.add(chunk_idx).write(byte_pos);
+                chunk_idx += 1;
+                scalar_in_chunk = 0;
+            }
+        }
+        offsets_mut.add(num_full_chunks + 1).write(bytes.len());
+    }
+    arena
+        .put(ChunkIndex {
+            base_ptr: bytes.as_ptr(),
+            total_bytes: bytes.len(),
+            total_scalars,
+            offsets_ptr: offsets_mut.cast_const(),
+            offsets_len,
+            last_scalar: Cell::new(0),
+            last_byte: Cell::new(0),
+        })
+        .cast_const()
+}
+
+/// Resolve an absolute scalar offset `abs_scalar` (`0..=index.total_scalars`) to its
+/// byte offset inside `index` using the 1-slot cursor hint, per-chunk ASCII fast path,
+/// and bidirectional intra-chunk scan.
+///
+/// # Safety
+///
+/// `index` must point to a live [`ChunkIndex`] for valid UTF-8 storage.
+pub(crate) unsafe fn scalar_to_byte_indexed(index: *const ChunkIndex, abs_scalar: usize) -> usize {
+    let idx = unsafe { &*index };
+    if abs_scalar >= idx.total_scalars {
+        return idx.total_bytes;
+    }
+    let last_s = idx.last_scalar.get();
+    let last_b = idx.last_byte.get();
+    if abs_scalar == last_s {
+        return last_b;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(idx.base_ptr, idx.total_bytes) };
+    if abs_scalar > last_s && abs_scalar - last_s <= CURSOR_STEP_MAX {
+        let byte = walk_forward_scalars(bytes, last_b, abs_scalar - last_s);
+        idx.last_scalar.set(abs_scalar);
+        idx.last_byte.set(byte);
+        return byte;
+    }
+    if abs_scalar < last_s && last_s - abs_scalar <= CURSOR_STEP_MAX {
+        let byte = walk_backward_scalars(bytes, last_b, last_s - abs_scalar);
+        idx.last_scalar.set(abs_scalar);
+        idx.last_byte.set(byte);
+        return byte;
+    }
+    let offsets = unsafe { std::slice::from_raw_parts(idx.offsets_ptr, idx.offsets_len) };
+    let num_full_chunks = idx.total_scalars >> CHUNK_SHIFT;
+    let chunk = abs_scalar >> CHUNK_SHIFT;
+    let rem = abs_scalar & (CHUNK_SCALARS - 1);
+    let chunk_start = offsets[chunk];
+    let chunk_end = offsets[chunk + 1];
+    let chunk_scalars = if chunk < num_full_chunks {
+        CHUNK_SCALARS
+    } else {
+        idx.total_scalars - (chunk << CHUNK_SHIFT)
+    };
+    let byte = if chunk_end - chunk_start == chunk_scalars {
+        chunk_start + rem
+    } else if rem <= chunk_scalars / 2 {
+        walk_forward_scalars(bytes, chunk_start, rem)
+    } else {
+        walk_backward_scalars(bytes, chunk_end, chunk_scalars - rem)
+    };
+    idx.last_scalar.set(abs_scalar);
+    idx.last_byte.set(byte);
+    byte
+}
+
+/// Text handles are either inline (`word0 >= 0`: `[byte_len: i64][bytes...]`)
+/// or discriminated views (`word0 < 0`: [`TextView`]).
 ///
 /// # Safety
 ///
 /// `handle` addresses a well-formed text.
 pub(crate) unsafe fn text_bytes<'a>(handle: *const u8) -> &'a [u8] {
-    let length = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
-    unsafe { std::slice::from_raw_parts(handle.add(8), usize::try_from(length).unwrap_or(0)) }
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    if word0 < 0 {
+        let view = unsafe { Arena::text_view_ref(handle) };
+        let byte_len = usize::try_from(view.flags_and_len & LEN_MASK).unwrap_or(0);
+        unsafe { std::slice::from_raw_parts(view.ptr, byte_len) }
+    } else {
+        let length = usize::try_from(word0).unwrap_or(0);
+        unsafe { std::slice::from_raw_parts(handle.add(size_of::<i64>()), length) }
+    }
 }
 
-/// One text handle: `[len: i64][bytes...]` in the arena, the layout the
-/// generated literals are baked in.
+/// Resolve or lazily cache a [`TextView`] for any `TextView` handle or large
+/// (`> 64` B) inline handle. Returns `None` for small (`<= 64` B) inline handles.
+///
+/// # Safety
+///
+/// `handle` addresses a well-formed text, and `arena` is null or live.
+unsafe fn resolve_text_view<'a>(arena: *const Arena, handle: *const u8) -> Option<&'a TextView> {
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    if word0 < 0 {
+        return Some(unsafe { Arena::text_view_ref(handle) });
+    }
+    let byte_len = usize::try_from(word0).unwrap_or(0);
+    if byte_len > SMALL_INLINE_TEXT_MAX && !arena.is_null() {
+        let arena_ref = unsafe { &*arena };
+        if let Some(view) = arena_ref
+            .text_meta
+            .borrow()
+            .get(&(handle as usize))
+            .copied()
+        {
+            return Some(unsafe { &*view });
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(handle.add(size_of::<i64>()), byte_len) };
+        let (char_len, is_ascii) = count_text_scalars(bytes);
+        let view = arena_ref.put(TextView {
+            flags_and_len: make_view_flags(byte_len, is_ascii),
+            ptr: bytes.as_ptr(),
+            char_len: i64::try_from(char_len).unwrap_or(i64::MAX),
+            index: Cell::new(std::ptr::null()),
+            base_scalar: 0,
+            base_byte: 0,
+        });
+        arena_ref
+            .text_meta
+            .borrow_mut()
+            .insert(handle as usize, view.cast_const());
+        return Some(unsafe { &*view });
+    }
+    None
+}
+
+/// Metadata extracted from a text handle for scalar operations.
+struct TextInfo<'a> {
+    bytes: &'a [u8],
+    char_len: usize,
+    is_ascii: bool,
+    view: Option<&'a TextView>,
+    from_view_handle: bool,
+}
+
+/// Inspect a text handle, using cached [`TextView`] metadata when available and
+/// fast SWAR counting for small (`<= 64` B) inline texts.
+unsafe fn inspect_text<'a>(arena: *const Arena, handle: *const u8) -> TextInfo<'a> {
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    let from_view_handle = word0 < 0;
+    if let Some(view) = unsafe { resolve_text_view(arena, handle) } {
+        let byte_len = usize::try_from(view.flags_and_len & LEN_MASK).unwrap_or(0);
+        let bytes = unsafe { std::slice::from_raw_parts(view.ptr, byte_len) };
+        let char_len = usize::try_from(view.char_len).unwrap_or(0);
+        let is_ascii = (view.flags_and_len & ASCII_FLAG) != 0;
+        return TextInfo {
+            bytes,
+            char_len,
+            is_ascii,
+            view: Some(view),
+            from_view_handle,
+        };
+    }
+    let bytes = unsafe { text_bytes(handle) };
+    let (char_len, is_ascii) = count_text_scalars(bytes);
+    TextInfo {
+        bytes,
+        char_len,
+        is_ascii,
+        view: None,
+        from_view_handle,
+    }
+}
+
+/// Ensure `view` has a [`ChunkIndex`] when `bytes` is valid UTF-8 and
+/// `char_len >= CHUNK_SCALARS`, returning the shared index pointer if built.
+fn ensure_chunk_index(
+    arena: *const Arena,
+    view: &TextView,
+    bytes: &[u8],
+    char_len: usize,
+) -> Option<*const ChunkIndex> {
+    let existing = view.index.get();
+    if !existing.is_null() {
+        return Some(existing);
+    }
+    if char_len < CHUNK_SCALARS || arena.is_null() || std::str::from_utf8(bytes).is_err() {
+        return None;
+    }
+    let idx = build_chunk_index(arena_ref(arena), bytes, char_len);
+    view.index.set(idx);
+    Some(idx)
+}
+
+/// Resolve a valid scalar offset `pos` (`0..=char_len`) to a byte offset in `info.bytes`,
+/// lazily building [`ChunkIndex`] only when `pos` is deep inside a long non-ASCII text.
+/// Returns `None` only on invalid UTF-8 fallback.
+fn resolve_scalar_byte(arena: *const Arena, info: &TextInfo<'_>, pos: usize) -> Option<usize> {
+    if info.is_ascii {
+        return Some(pos);
+    }
+    if pos == 0 {
+        return Some(0);
+    }
+    if pos == info.char_len {
+        return Some(info.bytes.len());
+    }
+    if let Some(view) = info.view {
+        let existing = view.index.get();
+        if !existing.is_null() {
+            let abs_byte = unsafe { scalar_to_byte_indexed(existing, view.base_scalar + pos) };
+            return Some(abs_byte - view.base_byte);
+        }
+    }
+    let from_end = info.char_len - pos;
+    if pos < LAZY_INDEX_EDGE_SCALARS && pos <= from_end {
+        return try_walk_forward_scalars(info.bytes, 0, pos);
+    }
+    if from_end <= LAZY_INDEX_EDGE_SCALARS {
+        return try_walk_backward_scalars(info.bytes, info.bytes.len(), from_end);
+    }
+    if let Some(view) = info.view
+        && let Some(idx) = ensure_chunk_index(arena, view, info.bytes, info.char_len)
+    {
+        let abs_byte = unsafe { scalar_to_byte_indexed(idx, view.base_scalar + pos) };
+        return Some(abs_byte - view.base_byte);
+    }
+    if pos <= from_end {
+        try_walk_forward_scalars(info.bytes, 0, pos)
+    } else {
+        try_walk_backward_scalars(info.bytes, info.bytes.len(), from_end)
+    }
+}
+
+/// Resolve a scalar window `start_u..end_u` (`0 <= start_u <= end_u <= info.char_len`)
+/// to byte offsets `(start_byte, end_byte)` for valid UTF-8, or `None` for invalid UTF-8.
+fn resolve_window_bytes(
+    arena: *const Arena,
+    info: &TextInfo<'_>,
+    start_u: usize,
+    end_u: usize,
+) -> Option<(usize, usize)> {
+    if info.is_ascii {
+        return Some((start_u, end_u));
+    }
+    if start_u == end_u {
+        return Some((0, 0));
+    }
+    if let Some(view) = info.view {
+        let existing = view.index.get();
+        if !existing.is_null() {
+            let start_abs = unsafe { scalar_to_byte_indexed(existing, view.base_scalar + start_u) };
+            let start_byte = start_abs - view.base_byte;
+            let end_byte = if end_u == info.char_len {
+                info.bytes.len()
+            } else {
+                let end_abs = unsafe { scalar_to_byte_indexed(existing, view.base_scalar + end_u) };
+                end_abs - view.base_byte
+            };
+            return Some((start_byte, end_byte));
+        }
+    }
+    let start_edge =
+        start_u < LAZY_INDEX_EDGE_SCALARS || (info.char_len - start_u) <= LAZY_INDEX_EDGE_SCALARS;
+    let end_edge =
+        end_u < LAZY_INDEX_EDGE_SCALARS || (info.char_len - end_u) <= LAZY_INDEX_EDGE_SCALARS;
+    if !(start_edge && end_edge)
+        && let Some(view) = info.view
+        && let Some(idx) = ensure_chunk_index(arena, view, info.bytes, info.char_len)
+    {
+        let start_abs = unsafe { scalar_to_byte_indexed(idx, view.base_scalar + start_u) };
+        let start_byte = start_abs - view.base_byte;
+        let end_byte = if end_u == info.char_len {
+            info.bytes.len()
+        } else {
+            let end_abs = unsafe { scalar_to_byte_indexed(idx, view.base_scalar + end_u) };
+            end_abs - view.base_byte
+        };
+        return Some((start_byte, end_byte));
+    }
+    let start_byte = resolve_scalar_byte(arena, info, start_u)?;
+    let end_byte = if end_u == info.char_len {
+        info.bytes.len()
+    } else if end_u - start_u <= info.char_len - end_u {
+        try_walk_forward_scalars(info.bytes, start_byte, end_u - start_u)?
+    } else {
+        try_walk_backward_scalars(info.bytes, info.bytes.len(), info.char_len - end_u)?
+    };
+    Some((start_byte, end_byte))
+}
+
+/// Materialize a validated sub-slice `start_u..end_u` / `start_byte..end_byte` using
+/// Model A rules: static for 0 / 1-byte ASCII, inline copy for `<= 64` B, and
+/// zero-copy [`TextView`] sharing parent bytes and `ChunkIndex` for `> 64` B.
+fn materialize_slice(
+    arena: *const Arena,
+    handle: *const u8,
+    info: &TextInfo<'_>,
+    start_u: usize,
+    end_u: usize,
+    start_byte: usize,
+    end_byte: usize,
+) -> *const u8 {
+    let slice_bytes = &info.bytes[start_byte..end_byte];
+    if slice_bytes.is_empty() {
+        return empty_text_handle();
+    }
+    if slice_bytes.len() == 1 && slice_bytes[0] < 128 {
+        return ascii_single_handle(slice_bytes[0]);
+    }
+    if slice_bytes.len() <= SMALL_INLINE_TEXT_MAX {
+        return arena_ref(arena).put_inline_text(slice_bytes);
+    }
+    if start_byte == 0 && end_byte == info.bytes.len() && info.from_view_handle {
+        return handle;
+    }
+    let sub_chars = end_u - start_u;
+    let sub_is_ascii = info.is_ascii || sub_chars == slice_bytes.len();
+    let (shared_index, base_scalar, base_byte) = match info.view {
+        Some(view) if !view.index.get().is_null() => (
+            view.index.get(),
+            view.base_scalar + start_u,
+            view.base_byte + start_byte,
+        ),
+        _ => (std::ptr::null(), 0, 0),
+    };
+    arena_ref(arena)
+        .put(TextView {
+            flags_and_len: make_view_flags(slice_bytes.len(), sub_is_ascii),
+            ptr: slice_bytes.as_ptr(),
+            char_len: i64::try_from(sub_chars).unwrap_or(i64::MAX),
+            index: Cell::new(shared_index),
+            base_scalar,
+            base_byte,
+        })
+        .cast::<u8>()
+        .cast_const()
+}
+
+/// One text handle in the arena (static for 0 / 1-byte ASCII, inline for `<= 64` B,
+/// single-allocation [`TextView`] + bytes for `> 64` B).
 pub(crate) fn text_new(arena: *const Arena, bytes: &[u8]) -> *const u8 {
+    if bytes.is_empty() {
+        return empty_text_handle();
+    }
+    if bytes.len() == 1 && bytes[0] < 128 {
+        return ascii_single_handle(bytes[0]);
+    }
     arena.put_text(bytes)
 }
 
@@ -116,24 +675,16 @@ pub unsafe extern "C" fn __faber_clif_v1_text_join(
             .unwrap_or_else(|| out_of_memory());
     }
     let arena = unsafe { &*arena };
-    let size = size_of::<i64>()
-        .checked_add(total)
-        .unwrap_or_else(|| out_of_memory());
-    let slot = arena.alloc_raw(size, align_of::<i64>());
-    let header = i64::try_from(total)
-        .unwrap_or_else(|_| out_of_memory())
-        .to_ne_bytes();
-    // SAFETY: `slot` spans the checked header-plus-parts extent; each handle is a distinct live text.
-    unsafe {
-        std::ptr::copy_nonoverlapping(header.as_ptr(), slot, size_of::<i64>());
-        let mut cursor = slot.add(size_of::<i64>());
-        for handle in handles {
-            let bytes = text_bytes(*handle);
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, bytes.len());
-            cursor = cursor.add(bytes.len());
+    arena.alloc_text_with(total, |mut cursor| {
+        // SAFETY: `cursor` spans `total` writable bytes and handles point to distinct live texts.
+        unsafe {
+            for handle in handles {
+                let bytes = text_bytes(*handle);
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, bytes.len());
+                cursor = cursor.add(bytes.len());
+            }
         }
-    }
-    slot
+    })
 }
 
 /// Join a list of text handles with a separator, writing every piece once into
@@ -168,29 +719,21 @@ pub unsafe extern "C" fn __faber_clif_v1_text_join_list(
             .unwrap_or_else(|| out_of_memory());
     }
     let arena = unsafe { &*arena };
-    let size = size_of::<i64>()
-        .checked_add(total)
-        .unwrap_or_else(|| out_of_memory());
-    let slot = arena.alloc_raw(size, align_of::<i64>());
-    let header = i64::try_from(total)
-        .unwrap_or_else(|_| out_of_memory())
-        .to_ne_bytes();
-    // SAFETY: `slot` spans the checked header-plus-pieces extent; every handle is a
-    // distinct live text and the separator is copied between neighbours only.
-    unsafe {
-        std::ptr::copy_nonoverlapping(header.as_ptr(), slot, size_of::<i64>());
-        let mut cursor = slot.add(size_of::<i64>());
-        for (index, (_, value)) in cells.iter().enumerate() {
-            if index > 0 {
-                std::ptr::copy_nonoverlapping(separator.as_ptr(), cursor, separator.len());
-                cursor = cursor.add(separator.len());
+    arena.alloc_text_with(total, |mut cursor| {
+        // SAFETY: `cursor` spans `total` writable bytes; every handle and `separator`
+        // address distinct live bytes.
+        unsafe {
+            for (index, (_, value)) in cells.iter().enumerate() {
+                if index > 0 {
+                    std::ptr::copy_nonoverlapping(separator.as_ptr(), cursor, separator.len());
+                    cursor = cursor.add(separator.len());
+                }
+                let bytes = text_bytes(*value as *const u8);
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, bytes.len());
+                cursor = cursor.add(bytes.len());
             }
-            let bytes = text_bytes(*value as *const u8);
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, bytes.len());
-            cursor = cursor.add(bytes.len());
         }
-    }
-    slot
+    })
 }
 
 /// Render an integer as text, writing its digits straight into the arena slot.
@@ -423,7 +966,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_chars(
     }
     let items: Vec<(i32, i64)> = text_str(unsafe { text_bytes(text) })
         .chars()
-        .map(|ch| (TAG_CHAR, char_text(arena, ch) as i64))
+        .map(|ch| (TAG_TEXT, char_text(arena, ch) as i64))
         .collect();
     let list = list_new_from(arena, &items);
     // PERF: Text handles are immutable for the program lifetime. Repeated
@@ -467,21 +1010,33 @@ pub unsafe extern "C" fn __faber_clif_v1_text_cmp(
     }
 }
 
-/// Text length in characters.
+/// Text length in characters (Unicode scalars).
 ///
 /// # Safety
 ///
 /// `handle` addresses a well-formed text.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_clif_v1_text_len(_arena: *const Arena, handle: *const u8) -> i64 {
-    let bytes = unsafe { text_bytes(handle) };
-    // ASCII bytes pass lossy conversion through unchanged and one byte is one
-    // scalar, so the byte length is the character count without decoding.
-    if bytes.is_ascii() {
-        return i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+pub unsafe extern "C" fn __faber_clif_v1_text_len(arena: *const Arena, handle: *const u8) -> i64 {
+    if let Some(view) = unsafe { resolve_text_view(arena, handle) } {
+        return view.char_len;
     }
-    let count = text_str(bytes).chars().count();
+    let bytes = unsafe { text_bytes(handle) };
+    let (count, _) = count_text_scalars(bytes);
     i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+/// Text length in UTF-8 bytes in O(1), used for statically-known ASCII receivers.
+///
+/// # Safety
+///
+/// `handle` addresses a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_byte_len(
+    _arena: *const Arena,
+    handle: *const u8,
+) -> i64 {
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    if word0 < 0 { word0 & LEN_MASK } else { word0 }
 }
 
 /// Narrow a text to ASCII: the same handle when every byte is below 0x80,
@@ -499,7 +1054,14 @@ pub unsafe extern "C" fn __faber_clif_v1_text_ascii(
     _arena: *const Arena,
     handle: *const u8,
 ) -> *const u8 {
-    if unsafe { text_bytes(handle) }.is_ascii() {
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    if word0 < 0 {
+        if (word0 & ASCII_FLAG) != 0 {
+            handle
+        } else {
+            std::ptr::null()
+        }
+    } else if unsafe { text_bytes(handle) }.is_ascii() {
         handle
     } else {
         std::ptr::null()
@@ -533,6 +1095,32 @@ pub unsafe extern "C" fn __faber_clif_v1_text_parse_bool(
     })
 }
 
+/// Look up the 1-scalar character handle at `index`, returning `None` when out of bounds.
+unsafe fn lookup_char_handle(
+    arena: *const Arena,
+    handle: *const u8,
+    index: i64,
+) -> Option<*const u8> {
+    let target = usize::try_from(index).ok()?;
+    let info = unsafe { inspect_text(arena, handle) };
+    if target >= info.char_len {
+        return None;
+    }
+    if info.is_ascii {
+        return Some(ascii_single_handle(info.bytes[target]));
+    }
+    if let Some(byte_pos) = resolve_scalar_byte(arena, &info, target) {
+        let width = utf8_char_width(info.bytes[byte_pos]);
+        if let Some(char_bytes) = info.bytes.get(byte_pos..byte_pos + width)
+            && std::str::from_utf8(char_bytes).is_ok()
+        {
+            return Some(text_new(arena, char_bytes));
+        }
+    }
+    let found = text_str(info.bytes).chars().nth(target)?;
+    Some(char_text(arena, found))
+}
+
 /// The character at `index`; an index out of range ends the run.
 ///
 /// # Safety
@@ -544,28 +1132,8 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index(
     handle: *const u8,
     index: i64,
 ) -> *const u8 {
-    let bytes = unsafe { text_bytes(handle) };
-    // ASCII: the scalar at `index` is the byte at `index`; lossy conversion is
-    // the identity, so no character scan is needed.
-    if bytes.is_ascii() {
-        let found = usize::try_from(index).ok().and_then(|at| bytes.get(at));
-        return match found {
-            Some(&byte) => {
-                let mut buffer = [0_u8; 4];
-                text_new(arena, (byte as char).encode_utf8(&mut buffer).as_bytes())
-            }
-            None => index_trap(index, Trap::TextIndexOutOfBounds),
-        };
-    }
-    let text = text_str(bytes);
-    match usize::try_from(index)
-        .ok()
-        .and_then(|at| text.chars().nth(at))
-    {
-        Some(found) => {
-            let mut buffer = [0_u8; 4];
-            text_new(arena, found.encode_utf8(&mut buffer).as_bytes())
-        }
+    match unsafe { lookup_char_handle(arena, handle, index) } {
+        Some(character) => character,
         None => index_trap(index, Trap::TextIndexOutOfBounds),
     }
 }
@@ -581,36 +1149,11 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index_opt(
     handle: *const u8,
     index: i64,
 ) -> *const Present {
-    let bytes = unsafe { text_bytes(handle) };
-    // ASCII: the scalar at `index` is the byte at `index`; lossy conversion is
-    // the identity, so no character scan is needed.
-    if bytes.is_ascii() {
-        let found = usize::try_from(index).ok().and_then(|at| bytes.get(at));
-        return match found {
-            Some(&byte) => {
-                let mut buffer = [0_u8; 4];
-                let character = text_new(arena, (byte as char).encode_utf8(&mut buffer).as_bytes());
-                arena.put(Present {
-                    tag: TAG_CHAR,
-                    bits: character as i64,
-                })
-            }
-            None => std::ptr::null(),
-        };
-    }
-    let text = text_str(bytes);
-    match usize::try_from(index)
-        .ok()
-        .and_then(|at| text.chars().nth(at))
-    {
-        Some(found) => {
-            let mut buffer = [0_u8; 4];
-            let character = text_new(arena, found.encode_utf8(&mut buffer).as_bytes());
-            arena.put(Present {
-                tag: TAG_CHAR,
-                bits: character as i64,
-            })
-        }
+    match unsafe { lookup_char_handle(arena, handle, index) } {
+        Some(character) => arena.put(Present {
+            tag: TAG_TEXT,
+            bits: character as i64,
+        }),
         None => std::ptr::null(),
     }
 }
@@ -643,9 +1186,10 @@ fn char_window_bytes(text: &str, start: i64, end: i64) -> (usize, usize) {
     (start_byte.min(end_byte), end_byte)
 }
 
+#[cfg(test)]
 pub(crate) fn slice_text_characters(bytes: &[u8], start: i64, end: i64) -> String {
     if bytes.is_ascii() {
-        let (start, end) = clamp_range(start, end, bytes.len());
+        let (start, end) = crate::list::clamp_range(start, end, bytes.len());
         return String::from_utf8_lossy(&bytes[start..end]).into_owned();
     }
     let text = text_str(bytes);
@@ -653,25 +1197,35 @@ pub(crate) fn slice_text_characters(bytes: &[u8], start: i64, end: i64) -> Strin
     text[start_byte..end_byte].to_owned()
 }
 
-/// The bytes a text slice selects, borrowed from the source text when the
-/// window is exact.
-///
-/// WHY: the slice result is written into the arena right after this scan, so
-/// staging it through an owned `String` allocated on the heap and copied the
-/// bytes a second time. ASCII bytes are scalars one-to-one and a valid UTF-8
-/// window scanned on scalar boundaries is exact, so only text that is not
-/// valid UTF-8 (the defensive path; text handles are well-formed) still goes
-/// through the lossy owned form.
-fn slice_text_byte_window(bytes: &[u8], start: i64, end: i64) -> std::borrow::Cow<'_, [u8]> {
-    if bytes.is_ascii() {
-        let (start, end) = clamp_range(start, end, bytes.len());
-        return std::borrow::Cow::Borrowed(&bytes[start..end]);
+/// Shared scalar slice for `start_i..end_i` (`start_i >= 0, end_i >= 0`), trapping
+/// when outside `0..=char_len`.
+unsafe fn text_slice_i128(
+    arena: *const Arena,
+    handle: *const u8,
+    start_i: i128,
+    end_i: i128,
+) -> *const u8 {
+    let info = unsafe { inspect_text(arena, handle) };
+    let Some((start_u, end_u)) = window_inside(start_i, end_i, info.char_len) else {
+        exit_contract_trap(
+            Trap::TextWindowOutOfBounds {
+                start: start_i,
+                end: end_i,
+                len: info.char_len,
+            },
+            TrapKind::ProgramLogic,
+        );
+    };
+    if let Some((start_byte, end_byte)) = resolve_window_bytes(arena, &info, start_u, end_u) {
+        return materialize_slice(arena, handle, &info, start_u, end_u, start_byte, end_byte);
     }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        let (start_byte, end_byte) = char_window_bytes(text, start, end);
-        return std::borrow::Cow::Borrowed(&bytes[start_byte..end_byte]);
-    }
-    std::borrow::Cow::Owned(slice_text_characters(bytes, start, end).into_bytes())
+    let text = text_str(info.bytes);
+    let (start_byte, end_byte) = char_window_bytes(
+        &text,
+        i64::try_from(start_u).unwrap_or(i64::MAX),
+        i64::try_from(end_u).unwrap_or(i64::MAX),
+    );
+    text_new(arena, text[start_byte..end_byte].as_bytes())
 }
 
 /// A new text of the character range `start..end`; traps if out of bounds.
@@ -687,25 +1241,105 @@ pub unsafe extern "C" fn __faber_clif_v1_text_slice(
     end: i64,
 ) -> *const u8 {
     window_trap_if_negative(start, end);
-    let bytes = unsafe { text_bytes(handle) };
-    let char_len = if bytes.is_ascii() {
-        bytes.len()
-    } else {
-        text_str(bytes).chars().count()
-    };
-    let (start_i, end_i) = (i128::from(start), i128::from(end));
-    if window_inside(start_i, end_i, char_len).is_none() {
+    unsafe { text_slice_i128(arena, handle, i128::from(start), i128::from(end)) }
+}
+
+/// Suffix slice `start..len` in characters; traps if out of bounds.
+///
+/// # Safety
+///
+/// `handle` addresses a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_slice_from(
+    arena: *const Arena,
+    handle: *const u8,
+    start: i64,
+) -> *const u8 {
+    window_trap_if_negative(start, start);
+    let info = unsafe { inspect_text(arena, handle) };
+    let start_i = i128::from(start);
+    let end_i = i128::try_from(info.char_len).unwrap_or(i128::MAX);
+    let Some((start_u, end_u)) = window_inside(start_i, end_i, info.char_len) else {
         exit_contract_trap(
             Trap::TextWindowOutOfBounds {
                 start: start_i,
                 end: end_i,
-                len: char_len,
+                len: info.char_len,
             },
             TrapKind::ProgramLogic,
         );
+    };
+    if let Some(start_byte) = resolve_scalar_byte(arena, &info, start_u) {
+        return materialize_slice(
+            arena,
+            handle,
+            &info,
+            start_u,
+            end_u,
+            start_byte,
+            info.bytes.len(),
+        );
     }
-    let sliced = slice_text_byte_window(bytes, start, end);
-    text_new(arena, &sliced)
+    let text = text_str(info.bytes);
+    let (start_byte, end_byte) = char_window_bytes(
+        &text,
+        i64::try_from(start_u).unwrap_or(i64::MAX),
+        i64::try_from(end_u).unwrap_or(i64::MAX),
+    );
+    text_new(arena, text[start_byte..end_byte].as_bytes())
+}
+
+/// Pure byte-offset slice `start..end` for statically-known ASCII receivers;
+/// traps if out of bounds. Performs zero UTF-8 or ASCII scans.
+///
+/// # Safety
+///
+/// `handle` addresses a well-formed ASCII text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_slice_bytes(
+    arena: *const Arena,
+    handle: *const u8,
+    start: i64,
+    end: i64,
+) -> *const u8 {
+    window_trap_if_negative(start, end);
+    let word0 = unsafe { std::ptr::read_unaligned(handle.cast::<i64>()) };
+    let bytes = unsafe { text_bytes(handle) };
+    let (start_i, end_i) = (i128::from(start), i128::from(end));
+    let Some((start_u, end_u)) = window_inside(start_i, end_i, bytes.len()) else {
+        exit_contract_trap(
+            Trap::TextWindowOutOfBounds {
+                start: start_i,
+                end: end_i,
+                len: bytes.len(),
+            },
+            TrapKind::ProgramLogic,
+        );
+    };
+    let slice_bytes = &bytes[start_u..end_u];
+    if slice_bytes.is_empty() {
+        return empty_text_handle();
+    }
+    if slice_bytes.len() == 1 && slice_bytes[0] < 128 {
+        return ascii_single_handle(slice_bytes[0]);
+    }
+    if slice_bytes.len() <= SMALL_INLINE_TEXT_MAX {
+        return arena_ref(arena).put_inline_text(slice_bytes);
+    }
+    if start_u == 0 && end_u == bytes.len() && word0 < 0 {
+        return handle;
+    }
+    arena_ref(arena)
+        .put(TextView {
+            flags_and_len: make_view_flags(slice_bytes.len(), true),
+            ptr: slice_bytes.as_ptr(),
+            char_len: i64::try_from(slice_bytes.len()).unwrap_or(i64::MAX),
+            index: Cell::new(std::ptr::null()),
+            base_scalar: 0,
+            base_byte: 0,
+        })
+        .cast::<u8>()
+        .cast_const()
 }
 
 /// A transformed text: 0 uppercase, 1 lowercase, 2 trim.
@@ -840,23 +1474,45 @@ pub unsafe extern "C" fn __faber_clif_v1_text_range(
     let (start, end, inclusive) = unsafe { interval_parts(interval) };
     let stride = usize::try_from(unsafe { interval_stride(interval) }).unwrap_or(usize::MAX);
     window_trap_if_negative(start, end);
-    let text = text_str(unsafe { text_bytes(text) });
-    let chars: Vec<char> = text.chars().collect();
-    let (start, end) = (i128::from(start), i128::from(end) + i128::from(inclusive));
-    match window_inside(start, end, chars.len()) {
-        Some((start, end)) => {
-            let window: String = chars[start..end].iter().step_by(stride).collect();
-            text_new(arena, window.as_bytes())
-        }
-        None => exit_contract_trap(
+    let (start_i, end_i) = (i128::from(start), i128::from(end) + i128::from(inclusive));
+    if stride == 1 {
+        return unsafe { text_slice_i128(arena, text, start_i, end_i) };
+    }
+    let info = unsafe { inspect_text(arena, text) };
+    let Some((start_u, end_u)) = window_inside(start_i, end_i, info.char_len) else {
+        exit_contract_trap(
             Trap::TextWindowOutOfBounds {
-                start,
-                end,
-                len: chars.len(),
+                start: start_i,
+                end: end_i,
+                len: info.char_len,
             },
             TrapKind::ProgramLogic,
-        ),
+        );
+    };
+    if start_u == end_u {
+        return empty_text_handle();
     }
+    if info.is_ascii {
+        let sampled: Vec<u8> = info.bytes[start_u..end_u]
+            .iter()
+            .copied()
+            .step_by(stride)
+            .collect();
+        return text_new(arena, &sampled);
+    }
+    if let Some((start_byte, end_byte)) = resolve_window_bytes(arena, &info, start_u, end_u)
+        && let Ok(sub_str) = std::str::from_utf8(&info.bytes[start_byte..end_byte])
+    {
+        let window: String = sub_str.chars().step_by(stride).collect();
+        return text_new(arena, window.as_bytes());
+    }
+    let window: String = text_str(info.bytes)
+        .chars()
+        .skip(start_u)
+        .take(end_u - start_u)
+        .step_by(stride)
+        .collect();
+    text_new(arena, window.as_bytes())
 }
 
 /// A non-negative integer as fixed-width, zero-padded, lowercase digits in

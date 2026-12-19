@@ -14,11 +14,11 @@ importa ex "norma:console"
 incipit {
     sit textus s ← "hello\nworld"
 
-    si s[0] ≡ 'a' {
+    si s[0] ≡ "a" {
         console.out ⇇ "§\n"("first")
     }
 
-    si s[5] ≡ '\n' {
+    si s[5] ≡ "\n" {
         console.out ⇇ "§\n"("newline")
     }
 

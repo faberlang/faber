@@ -1216,10 +1216,6 @@ impl FunctionLower<'_, '_> {
         {
             return self.bits_binary(op, (lhs, a, a_rep), (rhs, b, b_rep), width);
         }
-        let (a_rep, b_rep) = match (a_rep, b_rep) {
-            (Rep::Char, Rep::Text | Rep::Char) | (Rep::Text, Rep::Char) => (Rep::Text, Rep::Text),
-            other => other,
-        };
         if a_rep != b_rep {
             return Err(Decline::new("mixed-representation operands"));
         }
@@ -1278,8 +1274,7 @@ impl FunctionLower<'_, '_> {
                     "binary operation on complex values"
                 )),
             },
-            Rep::Char
-            | Rep::Regex
+            Rep::Regex
             | Rep::Match
             | Rep::Dec
             | Rep::Inf

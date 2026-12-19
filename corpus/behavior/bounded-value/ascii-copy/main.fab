@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let ascii[4] source ← 'ab'
+    let ascii[4] source ← 'abcd'
     let ascii[4] snapshot ← copy source
     console.out ⇇ "§\n"(source ≡ snapshot)
     console.out ⇇ "§\n"(source)
@@ -17,5 +17,5 @@ main {
 
 +++ text stdout
 true
-ab
-ab
+abcd
+abcd

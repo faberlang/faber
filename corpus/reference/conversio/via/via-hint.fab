@@ -83,10 +83,10 @@ main {
     let i32 rescued ← "zz" ↦ i32 via hex ⊥ (-1)
     console.out ⇇ "§\n"(rescued)
 
-    let char letter ← 'A'
+    let ascii[1] letter ← 'A'
     let u32 code ← letter ↦ u32 via code
     console.out ⇇ "§\n"(code)
-    let char built ← 65 ↦ char via code ⊥ '?'
+    let ascii[1] built ← 65 ↦ ascii[1] via code ⊥ '?'
     console.out ⇇ "§\n"(built)
 
     let u32 pattern ← 1065353216

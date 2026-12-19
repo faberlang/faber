@@ -1338,6 +1338,10 @@ pub(super) fn classify_static_index_range(
     let (_, payload) = checker.types.peel_access_marker(resolved);
     let receiver = checker.types.get(payload).clone();
     let is_tensor = matches!(receiver, Type::Tensor(..));
+    let is_bounded_text = matches!(
+        receiver,
+        Type::BoundedString { .. } | Type::BoundedAscii { .. }
+    );
     let bounds = match receiver {
         Type::BoundedArray { capacity, .. }
         | Type::BoundedString { capacity }
@@ -1370,7 +1374,7 @@ pub(super) fn classify_static_index_range(
         }
         _ => return StaticIndexRange::Unknown,
     };
-    if is_tensor
+    if (is_tensor || is_bounded_text)
         && let [Some(AxisExtent::Literal(bound))] = bounds.as_slice()
         && let HirExpressionKind::Range {
             start,
@@ -1392,6 +1396,20 @@ pub(super) fn classify_static_index_range(
         } else {
             end
         };
+        if is_bounded_text {
+            let in_bounds =
+                start >= 0 && start <= end_eff && i128::try_from(bound).is_ok_and(|b| end_eff <= b);
+            if !in_bounds {
+                return StaticIndexRange::OutOfRange {
+                    indices: vec![start, end_eff],
+                    bound,
+                    axis: 0,
+                };
+            }
+            return StaticIndexRange::InRange {
+                evidence: InRangeEvidence::Literal,
+            };
+        }
         let last = end_eff.saturating_sub(1);
         let start_contained =
             matches!(literal_containment(start, bound), Containment::Contained(_));

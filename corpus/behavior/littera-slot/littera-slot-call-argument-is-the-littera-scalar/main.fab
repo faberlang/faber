@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio identitas(littera c) → littera {
+functio identitas(ascii[1] c) → ascii[1] {
     redde c
 }
 

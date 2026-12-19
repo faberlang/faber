@@ -91,16 +91,19 @@ fn numeric_dtypes() -> Vec<Dtype> {
 
 fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
     match receiver {
-        IntrinsicReceiver::Char => vec![dtype(
-            "littera",
-            "littera",
-            "varia littera r ← 'a'",
-            "",
-            "",
-            "'a'",
-            "littera",
-            "0",
-        )],
+        IntrinsicReceiver::ScalarText => vec![
+            dtype(
+                "textus[1]",
+                "textus[1]",
+                "varia textus[1] r ← \"a\"",
+                "",
+                "",
+                "\"a\"",
+                "textus[1]",
+                "0",
+            ),
+            dtype("ascii[1]", "ascii[1]", "varia ascii[1] r ← 'a'", "", "", "'a'", "ascii[1]", "0"),
+        ],
         IntrinsicReceiver::List => list_dtypes(),
         IntrinsicReceiver::WordBits => vec![
             dtype("i32", "i32", "varia i32 r ← 1", "", "", "1", "i32", "0"),

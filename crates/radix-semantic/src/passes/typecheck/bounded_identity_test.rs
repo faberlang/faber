@@ -43,18 +43,25 @@ fn bounded_identity_distinct_from_bare_and_across_n() {
         "lista<numerus, magnitudo 8> ≠ lista<numerus>"
     );
     assert!(
-        types.is_assignable(ascii8, ascii64),
-        "ascii<magnitudo 8> → ascii<magnitudo 64>"
+        !types.is_assignable(ascii8, ascii64),
+        "ascii<magnitudo 8> ↛ ascii<magnitudo 64> (exact length)"
     );
     assert!(
         !types.is_assignable(ascii64, ascii8),
         "ascii<magnitudo 64> ↛ ascii<magnitudo 8>"
     );
     assert!(
-        types.is_assignable(ascii8, ascii9),
-        "ascii<magnitudo 8> → ascii<magnitudo 9>"
+        !types.is_assignable(ascii8, ascii9),
+        "ascii<magnitudo 8> ↛ ascii<magnitudo 9> (exact length)"
     );
-    assert!(!types.is_assignable(ascii8, ascii));
+    assert!(
+        types.is_assignable(ascii8, ascii),
+        "ascii<magnitudo 8> → ascii (lossless widening)"
+    );
+    assert!(
+        types.is_assignable(textus4, text),
+        "textus<magnitudo 4> → textus (lossless widening)"
+    );
     let n1 = intern_cap(&mut types, 1);
     let ascii1 = types.bounded_ascii(n1);
     assert!(types.is_assignable(ascii1, ascii), "ascii<size 1> → ascii");

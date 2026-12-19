@@ -280,8 +280,7 @@ impl Walk<'_> {
                         | FAMILY_SATURATING_FLOAT
                         | FAMILY_RANGED_FLOAT
                         | FAMILY_DECIMAL
-                ) && *family != Primitive::Instant.canonical_name()
-                    && *family != Primitive::Char.canonical_name())
+                ) && *family != Primitive::Instant.canonical_name())
         })
     }
 
@@ -319,8 +318,7 @@ fn primitive_family(primitive: Primitive) -> Option<&'static str> {
         | Primitive::Json
         | Primitive::Value
         | Primitive::Unknown
-        | Primitive::Instant
-        | Primitive::Char => Some(primitive.canonical_name()),
+        | Primitive::Instant => Some(primitive.canonical_name()),
         Primitive::Int => Some(FAMILY_INT),
         Primitive::Signed => Some(FAMILY_SIGNED),
         Primitive::Unsigned => Some(FAMILY_UNSIGNED),

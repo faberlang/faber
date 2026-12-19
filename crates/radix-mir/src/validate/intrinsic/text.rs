@@ -18,6 +18,107 @@ impl Validator<'_, '_> {
         )
     }
 
+    pub(super) fn validate_text_byte_len(
+        &mut self,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text byte length receiver is not text or ascii");
+        }
+        self.require_exact(
+            call.return_ty,
+            self.primitive(Primitive::Int),
+            span,
+            "text byte length result is not integer",
+        );
+    }
+
+    pub(super) fn validate_text_slice_from(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text slice_from receiver is not text or ascii");
+        }
+        if let Some(arg) = call.args.get(1)
+            && let Some(arg_ty) = self.validate_operand(scope, arg, span)
+        {
+            self.require_exact(
+                arg_ty,
+                self.primitive(Primitive::Int),
+                span,
+                "text slice_from index is not integer",
+            );
+        }
+        let is_ascii_receiver = first_arg_ty.is_some_and(|receiver_ty| {
+            matches!(
+                self.type_kind(receiver_ty),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+        });
+        let expected_family = self.primitive(if is_ascii_receiver {
+            Primitive::Ascii
+        } else {
+            Primitive::String
+        });
+        self.require_assignable(
+            call.return_ty,
+            expected_family,
+            span,
+            "text slice_from result does not match receiver text family",
+        );
+    }
+
+    pub(super) fn validate_text_slice_bytes(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text slice_bytes receiver is not text or ascii");
+        }
+        for arg in call.args.iter().skip(1).take(2) {
+            if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
+                self.require_exact(
+                    arg_ty,
+                    self.primitive(Primitive::Int),
+                    span,
+                    "text slice_bytes index is not integer",
+                );
+            }
+        }
+        let is_ascii_receiver = first_arg_ty.is_some_and(|receiver_ty| {
+            matches!(
+                self.type_kind(receiver_ty),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+        });
+        let expected_family = self.primitive(if is_ascii_receiver {
+            Primitive::Ascii
+        } else {
+            Primitive::String
+        });
+        self.require_assignable(
+            call.return_ty,
+            expected_family,
+            span,
+            "text slice_bytes result does not match receiver text family",
+        );
+    }
+
     pub(super) fn validate_text_bytes_view(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -269,6 +370,12 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
+        let expect_ascii = first_arg_ty.is_some_and(|receiver_ty| {
+            matches!(
+                self.type_kind(receiver_ty),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+        });
         if let Some(receiver_ty) = first_arg_ty
             && !matches!(
                 self.type_kind(receiver_ty),
@@ -279,8 +386,34 @@ impl Validator<'_, '_> {
         {
             self.error(span, "cord cursor receiver is not ascii or textus");
         }
-        if !matches!(self.type_kind(call.return_ty), Type::Cursor(_)) {
-            self.error(span, "cord cursor result is not a cursor");
+        match self.type_kind(call.return_ty) {
+            Type::Cursor(elem) => {
+                let elem_ok = if expect_ascii {
+                    matches!(
+                        self.context.types.get(*elem),
+                        Type::BoundedAscii { capacity }
+                            if matches!(
+                                self.context.types.get_index(*capacity),
+                                radix_types::IndexExpr::Literal(1)
+                            )
+                    )
+                } else if first_arg_ty.is_some() {
+                    matches!(
+                        self.context.types.get(*elem),
+                        Type::BoundedString { capacity }
+                            if matches!(
+                                self.context.types.get_index(*capacity),
+                                radix_types::IndexExpr::Literal(1)
+                            )
+                    )
+                } else {
+                    true
+                };
+                if !elem_ok {
+                    self.error(span, "cord cursor element does not match receiver family");
+                }
+            }
+            _ => self.error(span, "cord cursor result is not a cursor"),
         }
     }
 

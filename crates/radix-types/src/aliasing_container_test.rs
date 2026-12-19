@@ -117,8 +117,6 @@ fn explicit_value_family_and_options() {
         types.bounded_array(int, n),
         types.ranged_array(int, 1, Some(4)),
         types.bounded_octeti(n),
-        types.bounded_textus(n),
-        types.bounded_ascii(n),
         types.bounded_queue(int, n),
         types.bounded_stack(int, n),
     ];
@@ -136,7 +134,17 @@ fn explicit_value_family_and_options() {
     let words = types.bits(crate::BitsWidth::from_word_count(4).unwrap());
     let list = types.array(int);
     let unbounded_range = types.ranged_array(int, 1, None);
-    for ty in [pages, words, list, unbounded_range, int] {
+    let bounded_text = types.bounded_textus(n);
+    let bounded_ascii = types.bounded_ascii(n);
+    for ty in [
+        pages,
+        words,
+        list,
+        unbounded_range,
+        int,
+        bounded_text,
+        bounded_ascii,
+    ] {
         let option = types.option(ty);
         assert!(!types.is_explicit_value(ty));
         assert!(!types.is_explicit_value_through_option(option));
@@ -164,8 +172,6 @@ fn bounded_explicit_values_neither_alias_nor_bind_by_sharing() {
         types.bounded_array(int, n),
         types.ranged_array(int, 1, Some(4)),
         types.bounded_octeti(n),
-        types.bounded_textus(n),
-        types.bounded_ascii(n),
         types.bounded_queue(int, n),
         types.bounded_stack(int, n),
     ];

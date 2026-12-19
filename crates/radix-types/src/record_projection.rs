@@ -720,7 +720,6 @@ fn scalar_metadata(ty: &Type) -> bool {
                 | Primitive::Bool
                 | Primitive::None
                 | Primitive::Instant
-                | Primitive::Char
         ) | Type::SizedNumeric(_, _)
             | Type::Bits(_)
             | Type::SymbolicBits { .. }

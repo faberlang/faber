@@ -94,11 +94,15 @@ impl IntrinsicTypeContext {
     /// identity but leave element/key/value components absent.
     fn from_receiver_type(checker: &mut TypeChecker<'_>, receiver_ty: TypeId) -> Self {
         let resolved = checker.resolve_inferred_type(receiver_ty);
-        let bounded_cord = matches!(
-            checker.types.get(resolved),
-            Type::BoundedString { .. } | Type::BoundedAscii { .. }
-        );
-        if bounded_cord {
+        if matches!(checker.types.get(resolved), Type::BoundedString { .. }) {
+            let inner = checker.string_one_type();
+            return Self {
+                components: ReceiverComponents::Element(inner),
+                receiver_ty: Some(resolved),
+                expected_ty: None,
+            };
+        }
+        if matches!(checker.types.get(resolved), Type::BoundedAscii { .. }) {
             let inner = checker.ascii_one_type();
             return Self {
                 components: ReceiverComponents::Element(inner),
@@ -202,7 +206,7 @@ fn receiver_families_for_id(
     } else if checker.is_integer_param_type(payload_ty) {
         receiver_families(&Type::Primitive(Primitive::Int))
     } else {
-        receiver_families(resolved)
+        radix_intrinsics::receivers_for_type_id(payload_ty, checker.types)
     }
 }
 
@@ -412,8 +416,19 @@ fn lookup_intrinsic_row_for_id(
             return None;
         }
         lookup_intrinsic_row(&Type::Primitive(Primitive::Int), method, arg_count)
+    } else if let Type::Ledger(key, value) = resolved {
+        lookup_intrinsic_row(&Type::Map(*key, *value), method, arg_count)
     } else {
-        lookup_intrinsic_row(resolved, method, arg_count)
+        radix_intrinsics::lookup_method_for_type_id(payload_ty, checker.types, method, arg_count)
+            .or_else(|| {
+                if matches!(resolved, Type::Tensor(_, _)) && method == "topk" && arg_count > 1 {
+                    return lookup_method(IntrinsicReceiver::Tensor, "topk", 1);
+                }
+                radix_intrinsics::receivers_for_type_id(payload_ty, checker.types)
+                    .iter()
+                    .find_map(|family| lookup_method_named(*family, method))
+                    .filter(|entry| !entry.generic.is_empty())
+            })
     }
 }
 
@@ -1555,8 +1570,10 @@ impl CollectionCallback {
             | R::ShapedBoolMask
             | R::Int
             | R::String
-            | R::Char
-            | R::OptionChar
+            | R::StringOne
+            | R::OptionStringOne
+            | R::AsciiOne
+            | R::OptionAsciiOne
             | R::Inner
             | R::Value
             | R::NumericInner
@@ -1584,7 +1601,8 @@ impl CollectionCallback {
             | R::OptionMatch
             | R::MatchArray
             | R::OptionString
-            | R::CursorChar
+            | R::CursorStringOne
+            | R::CursorAsciiOne
             | R::TextBytesView
             | R::GenericType => None,
         }
@@ -2475,7 +2493,19 @@ fn check_registered_intrinsic(
         // for open-data stores, including optional destinations, so MIR can box or
         // refuse the actual representation. Literals retain contextual typing.
         let errors_before = checker.errors.len();
-        let value_ty = checker.check_known_method_args(args, params, ret, span);
+        let mut value_ty = checker.check_known_method_args(args, params, ret, span);
+        if entry.receiver == IntrinsicReceiver::String
+            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Slice)
+            && args.len() == 2
+        {
+            value_ty = checker.text_range_result_type(
+                receiver_ty,
+                receiver,
+                &args[0].expr,
+                &args[1].expr,
+                radix_hir::HirRangeKind::Exclusive,
+            );
+        }
         if entry.receiver == IntrinsicReceiver::List
             && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Insere)
             && args.len() == 2
@@ -2509,6 +2539,22 @@ fn check_registered_intrinsic(
             }
         }
         let access_proven = checker.list_text_access_proven(entry, receiver, args);
+        if let Some(expr_id) = checker.shape_site.call {
+            if access_proven {
+                match IntrinsicId::from_canonical_key(entry.faber_name) {
+                    Some(IntrinsicId::Slice) => {
+                        checker.shape_obligations.proven_slices.insert(expr_id);
+                    }
+                    Some(IntrinsicId::At) => {
+                        checker.shape_obligations.proven_ats.insert(expr_id);
+                    }
+                    _ => {}
+                }
+            }
+            if checker.is_suffix_slice_call(entry, receiver, args) {
+                checker.shape_obligations.suffix_slices.insert(expr_id);
+            }
+        }
         if !access_proven || checker.has_local_error_sink() {
             if access_proven {
                 checker.failable_calls.record_proven_call();
@@ -3472,9 +3518,14 @@ fn resolve_return_type(
             resolve_rounding_return_type(checker, ctx.receiver_ty, ctx.expected_ty)
         }
         IntrinsicReturnKind::String => checker.text_type(),
-        IntrinsicReturnKind::Char => checker.text_element_type(),
-        IntrinsicReturnKind::OptionChar => {
-            let ch = checker.text_element_type();
+        IntrinsicReturnKind::StringOne => checker.string_one_type(),
+        IntrinsicReturnKind::OptionStringOne => {
+            let ch = checker.string_one_type();
+            checker.types.option(ch)
+        }
+        IntrinsicReturnKind::AsciiOne => checker.ascii_one_type(),
+        IntrinsicReturnKind::OptionAsciiOne => {
+            let ch = checker.ascii_one_type();
             checker.types.option(ch)
         }
         IntrinsicReturnKind::NumericInner | IntrinsicReturnKind::NumericSum => {
@@ -3715,8 +3766,12 @@ fn resolve_return_type(
             let text = checker.text_type();
             checker.types.option(text)
         }
-        IntrinsicReturnKind::CursorChar => {
-            let element = checker.text_element_type();
+        IntrinsicReturnKind::CursorStringOne => {
+            let element = checker.string_one_type();
+            checker.types.cursor(element)
+        }
+        IntrinsicReturnKind::CursorAsciiOne => {
+            let element = checker.ascii_one_type();
             checker.types.cursor(element)
         }
         IntrinsicReturnKind::TextBytesView => {

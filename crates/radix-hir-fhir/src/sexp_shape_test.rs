@@ -48,12 +48,17 @@ fn sexp_shape_obligations_roundtrip_and_order() {
             bindings: vec![binding],
         }],
         proven_indexes: vec![HirId(9), HirId(2)],
+        proven_slices: vec![HirId(11), HirId(5)],
+        proven_ats: vec![HirId(12)],
+        suffix_slices: vec![HirId(13), HirId(3)],
     };
     let text = encode_shape_obligations(&facts)
         .unwrap()
         .to_string_compact();
     facts.calls.reverse();
     facts.proven_indexes.reverse();
+    facts.proven_slices.reverse();
+    facts.suffix_slices.reverse();
     assert_eq!(
         text,
         encode_shape_obligations(&facts)
@@ -69,10 +74,12 @@ fn sexp_shape_obligations_roundtrip_and_order() {
             .to_string_compact()
     );
     let empty = ShapeObligationTableWire::default();
-    assert_eq!(
-        decode_shape_obligations(&encode_shape_obligations(&empty).unwrap()).unwrap(),
-        empty
-    );
+    let empty_encoded = encode_shape_obligations(&empty).unwrap();
+    let empty_text = empty_encoded.to_string_compact();
+    assert!(!empty_text.contains("proven-slices"));
+    assert!(!empty_text.contains("proven-ats"));
+    assert!(!empty_text.contains("suffix-slices"));
+    assert_eq!(decode_shape_obligations(&empty_encoded).unwrap(), empty);
     assert!(
         decode_shape_obligations(&parse_text(&text.replace("function-entry", "unknown")).unwrap())
             .is_err()

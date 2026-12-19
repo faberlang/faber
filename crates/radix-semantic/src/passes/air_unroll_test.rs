@@ -1118,10 +1118,19 @@ fn is_numerus_u8(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
     )
 }
 
-fn is_littera(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
+fn is_ascii_one(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
     matches!(
         types.get(ty),
-        crate::Type::Primitive(radix_types::Primitive::Char)
+        crate::Type::BoundedAscii { capacity }
+            if matches!(types.get_index(*capacity), radix_types::IndexExpr::Literal(1))
+    )
+}
+
+fn is_textus_one(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
+    matches!(
+        types.get(ty),
+        crate::Type::BoundedString { capacity }
+            if matches!(types.get_index(*capacity), radix_types::IndexExpr::Literal(1))
     )
 }
 
@@ -1186,8 +1195,8 @@ functio ascii_full() → vacuum {
         "one gather must be emitted per full slot"
     );
     assert!(
-        gathers.0.iter().all(|ty| is_littera(&result.types, *ty)),
-        "every ascii<size N> lane gathers littera (D10.1): {:?}",
+        gathers.0.iter().all(|ty| is_ascii_one(&result.types, *ty)),
+        "every ascii<size N> lane gathers ascii[1]: {:?}",
         gathers.0
     );
 }
@@ -1226,8 +1235,8 @@ functio textus_full() → vacuum {
     // design note: each lane binds one Unicode scalar (`littera`); there is no
     // non-ASCII trap row on text iteration.
     assert!(
-        gathers.0.iter().all(|ty| is_littera(&result.types, *ty)),
-        "every textus<magnitudo N> lane gathers littera: {:?}",
+        gathers.0.iter().all(|ty| is_textus_one(&result.types, *ty)),
+        "every textus<magnitudo N> lane gathers textus[1]: {:?}",
         gathers.0
     );
 }

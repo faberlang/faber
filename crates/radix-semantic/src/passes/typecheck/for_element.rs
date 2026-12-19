@@ -13,13 +13,6 @@ use radix_hir::HirForMode;
 use radix_lexer::Span;
 
 impl TypeChecker<'_> {
-    /// Return `littera`, the element type for text iteration and text cursors.
-    /// ASCII scalar indexing shares this type; general text indexing is checked
-    /// separately. No diagnostic is emitted.
-    pub fn text_element_type(&mut self) -> TypeId {
-        self.littera_type()
-    }
-
     /// Intern and return `numerus<u8>` for byte iteration and indexing.
     /// This is distinct from text scalars and bounded-buffer bit-vector elements;
     /// bounds and diagnostics are handled by the caller.
@@ -93,13 +86,17 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } if ex => {
                 self.byte_element_type()
             }
-            Type::Primitive(Primitive::String | Primitive::Ascii)
-            | Type::BoundedString { .. }
-            | Type::BoundedAscii { .. }
-                if ex =>
-            {
-                let element = self.text_element_type();
+            Type::Primitive(Primitive::String) | Type::BoundedString { .. } if ex => {
+                let element = self.string_one_type();
                 // MIR walks unbounded text through the cord cursor drained to
+                // a list; intern both rows for that lowering.
+                self.types.cursor(element);
+                self.types.array(element);
+                element
+            }
+            Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. } if ex => {
+                let element = self.ascii_one_type();
+                // MIR walks unbounded ASCII through the cord cursor drained to
                 // a list; intern both rows for that lowering.
                 self.types.cursor(element);
                 self.types.array(element);

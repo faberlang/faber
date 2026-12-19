@@ -1026,7 +1026,9 @@ pub struct FunctionProvenanceTableWire {
 /// Version 165 removes the legacy output expression.
 /// Version 166 adds `RouteText` presentation payload for authored route aliases.
 /// Version 167 records contextual countdown direction on ranges.
-pub const SCHEMA_VERSION: u32 = 167;
+/// Version 168 adds `proven_slices`, `proven_ats`, and `suffix_slices` to `ShapeObligationTableWire`
+/// and retires `Primitive::Char`.
+pub const SCHEMA_VERSION: u32 = 168;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1153,6 +1155,15 @@ pub struct ShapeObligationTableWire {
     /// Sorted index-expression HIR IDs whose components analysis proved in bounds. Unlisted
     /// accesses retain runtime bounds checking.
     pub proven_indexes: Vec<radix_hir::HirId>,
+    /// Sorted `sectio`/`slice` call HIR IDs whose bounds analysis proved in range.
+    #[serde(default)]
+    pub proven_slices: Vec<radix_hir::HirId>,
+    /// Sorted `apud`/`at` call HIR IDs whose index analysis proved in range.
+    #[serde(default)]
+    pub proven_ats: Vec<radix_hir::HirId>,
+    /// Sorted text `sectio`/`slice` call HIR IDs whose end argument is `s.length()`.
+    #[serde(default)]
+    pub suffix_slices: Vec<radix_hir::HirId>,
 }
 
 /// Device target identity in a persisted semantic admission report.

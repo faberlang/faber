@@ -1937,7 +1937,7 @@ cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr | '↠'
 # part of the target type (`"ff" ↦ i32 via hex`, `lista<b8>[0 ‥ 2] ↦ u16 via le`).
 # It binds tighter than the `⊥` default: `x ↦ u32 via hex ⊥ 0` is
 # `(x ↦ u32 via hex) ⊥ 0`. The retired spellings — the hint as a further type
-# argument (`ascii<N, hex>`, `littera<code>`) and as a bracketed tail
+# argument (`ascii<N, hex>`) and as a bracketed tail
 # (`lista<b8, 16><le>`) — are parse errors (`conversio_hint_type_argument`,
 # `conversio_hint_tail_argument`), not productions of this grammar.
 conversio_expr        := conversio_tail

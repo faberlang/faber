@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(littera c) → u8 {
+functio f(ascii[1] c) → u8 {
     redde c ↦ u8 ⊥ 0
 }

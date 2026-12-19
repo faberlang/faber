@@ -265,7 +265,6 @@ intervallum = "intervalo"
 involuta = "envuelto"
 json = "json"
 lista = "lista"
-littera = "carácter"
 matrix = "matriz"
 meus = "enviar"
 modulus = "cíclico"
@@ -505,7 +504,6 @@ subtrahe = "restar"
 summa = "suma"
 supset = "supset"
 supseteq = "supseteq"
-swizzle = "swizzle"
 symmetrica = "simétrica"
 tan = "tan"
 tanh = "tanh"
@@ -2071,7 +2069,7 @@ help = "escribe la sugerencia como una cláusula {via} después del destino: `{l
 
 [diagnostics.E0390]
 message = "una sugerencia de conversión no es un argumento de tipo"
-help = "escribe la sugerencia como una cláusula {via} después del destino: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`, `{littera} {via} {code}`"
+help = "escribe la sugerencia como una cláusula {via} después del destino: `u32 {via} {le}`, `{ascii}<{magnitudo} 8> {via} {hex}`"
 
 [diagnostics.E0391]
 message = "usa ⊥ para un valor por defecto de conversión"
@@ -5867,8 +5865,8 @@ message = "una conversión a {bivalens} no puede fallar, por lo que no acepta un
 help = "elimina la rama de recuperación; usa el resultado booleano directamente"
 
 [diagnostics.E1351]
-message = "la indicación {code} convierte solo `{littera} ↦ u32 {via} {code}` (lee un punto de código) e `{numerus} ↦ {littera} {via} {code}` (construye uno)"
-help = "usa `{littera} ↦ u32 {via} {code}` o `{numerus} ↦ {littera} {via} {code}`; sin {code}, un número se convierte a sus dígitos"
+message = "la indicación {code} convierte solo `textus[1] ↦ u32 {via} {code}` (lee un punto de código) e `{numerus} ↦ textus[1] {via} {code}` (construye uno)"
+help = "usa `textus[1] ↦ u32 {via} {code}` o `{numerus} ↦ textus[1] {via} {code}`; sin {code}, un número se convierte a sus dígitos"
 
 [diagnostics.E1352]
 message = "la conversión entre valores complejos y `{lista}<b8>` requiere un orden de bytes explícito"

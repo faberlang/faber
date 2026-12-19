@@ -195,6 +195,9 @@ mod execution {
     unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {
         std::process::exit(92)
     }
+    unsafe extern "C" fn trap_text(_: *const c_void, _: *const u8) {
+        std::process::exit(92)
+    }
     unsafe extern "C" fn trap_conversion_fault(
         _: *const c_void,
         _: *const u8,
@@ -506,7 +509,9 @@ mod execution {
             (abi::LIST_SORTED_BY_KEYS.name, sorted_by_keys as *const u8),
             (abi::LIST_DECODE.name, list_decode as *const u8),
             (abi::TRAP.name, trap as *const u8),
+            (abi::TRAP_TEXT.name, trap_text as *const u8),
             (abi::TRAP_CONVERSION.name, trap as *const u8),
+            (abi::TRAP_CONVERSION_TEXT.name, trap_text as *const u8),
             (
                 abi::TRAP_CONVERSION_FAULT.name,
                 trap_conversion_fault as *const u8,

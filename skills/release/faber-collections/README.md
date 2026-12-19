@@ -15,7 +15,7 @@ Every program that handles more than one value has to answer three questions abo
 | `set<T>` | distinct values | **unspecified** | set algebra and inclusion tests |
 | `queue<T>`, `stack<T>` | FIFO and LIFO buffers | by discipline | `append`, then `remove_first` (queue) or `remove_last` (stack) |
 | `range<T>` | a span of values | ascending | `a ‥ b` or `a … b`; carries its step in its type |
-| `string`, `ascii`, `char` | Unicode text and its scalars | sequence | indexed by character, not by byte |
+| `string`, `ascii`, `string[N]`, `ascii[N]` | Unicode and ASCII text and exact-length slices | sequence | indexed by character, not by byte |
 
 An empty collection needs a type, because nothing else could say what it holds. Write `empty` where the destination supplies it: `mut map<string, int> counts ← empty`. With no destination type, `let _ xs ← []` has no element type to infer and is refused (`E1328`); a typed destination such as `let list<int> xs ← []` is fine.
 

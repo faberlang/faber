@@ -282,8 +282,6 @@ pub(crate) enum Rep {
     Tuple,
     /// Pointer to byte-length header plus bytes (`abi::TEXT_HEADER`).
     Text,
-    /// Single-letter text handle, quoted differently inside collections.
-    Char,
     /// Compiled regex handle.
     Regex,
     /// Regex match-record handle.
@@ -312,7 +310,6 @@ impl Rep {
             Self::Bool => Some(types::I8),
             Self::Int
             | Self::Text
-            | Self::Char
             | Self::Regex
             | Self::Match
             | Self::Dec
@@ -524,7 +521,6 @@ pub(crate) fn direct_slot_rep(
     if opaque_maps_safe
         && let Some(map) = crate::capability::opaque_map::opaque_map(table, ty)
         && let Type::Map(key, _) = table.get(map)
-        && !matches!(table.get(*key), Type::Primitive(Primitive::Char))
     {
         rep_of(table, MirType::semantic(*key))?;
         Ok(Rep::Map)
@@ -735,7 +731,6 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Primitive(primitive) if bare_integer(*primitive).is_some() => Ok(Rep::Int),
         Type::Primitive(Primitive::Float) => Ok(Rep::Float),
         Type::Primitive(Primitive::Decimal) => Ok(Rep::Dec),
-        Type::Primitive(Primitive::Char) => Ok(Rep::Char),
         Type::Primitive(Primitive::Regex) => Ok(Rep::Regex),
         Type::Primitive(Primitive::Match) => Ok(Rep::Match),
         Type::Primitive(Primitive::Bool) => Ok(Rep::Bool),
@@ -2374,7 +2369,7 @@ impl FunctionLower<'_, '_> {
                 }
                 (Rep::Float, Rep::Float) => self.builder.ins().fcmp(FloatCC::Equal, value, literal),
                 (Rep::Bool, Rep::Bool) => self.builder.ins().icmp(IntCC::Equal, value, literal),
-                (Rep::Text | Rep::Char, Rep::Text | Rep::Char) => self
+                (Rep::Text, Rep::Text) => self
                     .call_runtime(&abi::TEXT_EQ, &[value, literal])?
                     .ok_or_else(|| Decline::new("text equality result"))?,
                 (Rep::Inf, Rep::Inf | Rep::Int) => {

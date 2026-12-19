@@ -955,6 +955,21 @@ pub enum MirCollectionOp {
     ///
     /// Appended after `TensorSliceView` so existing FMIR postcard discriminants never move.
     TensorTopk,
+    /// Suffix slice of a text/ASCII value (`s.slice(start, s.length())` -> `s[start..]`)
+    /// with operands `[text_receiver, start]` returning `textus`.
+    ///
+    /// Appended after `TensorTopk` so existing FMIR postcard discriminants never move.
+    SliceFrom,
+    /// Direct byte-offset slice of a statically-known ASCII receiver with operands
+    /// `[ascii_receiver, start, end]` returning `textus`.
+    ///
+    /// Appended after `SliceFrom` so existing FMIR postcard discriminants never move.
+    TextSliceBytes,
+    /// Byte length in O(1) of a statically-known ASCII receiver with operand
+    /// `[ascii_receiver]` returning `numerus`.
+    ///
+    /// Appended after `TextSliceBytes` so existing FMIR postcard discriminants never move.
+    TextByteLen,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

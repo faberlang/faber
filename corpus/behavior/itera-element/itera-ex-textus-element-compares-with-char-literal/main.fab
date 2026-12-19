@@ -8,7 +8,7 @@ check_only = true
 +++ faber
 functio f(textus s) → bivalens {
     itera ex s sit c {
-        si c ≡ 'b' ergo redde verum
+        si c ≡ "b" ergo redde verum
     }
 
     redde falsum

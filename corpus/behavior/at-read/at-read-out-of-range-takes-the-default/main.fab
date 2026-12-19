@@ -19,7 +19,7 @@ incipit {
     console.out ⇇ "§\n"(xs.apud(i) ⊥ 0)
     console.out ⇇ "§\n"(xs.apud(neg) ⊥ 0)
     console.out ⇇ "§\n"(m.apud("zz") ⊥ (-1))
-    console.out ⇇ "§\n"(s.apud(i) ⊥ '?')
+    console.out ⇇ "§\n"(s.apud(i) ⊥ "?")
 }
 
 +++ text stdout

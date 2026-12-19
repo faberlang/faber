@@ -56,8 +56,8 @@ incipit {
     # apud: the element, or a report that a default or a handler takes
     console.out ⇇ "§\n"(xs.apud(1) ⊥ 0)
     console.out ⇇ "§\n"(xs.apud(far) ⊥ 0)
-    console.out ⇇ "§\n"(s.apud(1) ⊥ '?')
-    console.out ⇇ "§\n"(s.apud(far) ⊥ '?')
+    console.out ⇇ "§\n"(s.apud(1) ⊥ "?")
+    console.out ⇇ "§\n"(s.apud(far) ⊥ "?")
 
     fac {
         console.out ⇇ "§\n"(xs.apud(far))

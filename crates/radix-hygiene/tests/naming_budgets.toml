@@ -38,9 +38,11 @@ en_explain_strings = 0
 # Lowered when `crates/radix-mir-interpreter` was deleted.
 # Lowered by 1 when test source extension matching was centralized in `package::has_test_source_extension`.
 # Updated public baseline to match workspace count after bringing device/cluster runtime crates in-tree.
-zone_latin_string_literals = 583
+# Lowered by 2 when MIR text slice_from/slice_bytes family messages were updated to English.
+# Lowered by 5 when `"littera"` literals were retired in Phase 4A.
+zone_latin_string_literals = 576
 # Exact count on the exported tree, measured with the same test.
-zone_latin_string_literals_public = 583
+zone_latin_string_literals_public = 576
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.
@@ -78,9 +80,10 @@ zone_latin_string_literals_public = 583
 # Lowered by 1 when `radix-mir-coverage` moved to `private/`.
 # Lowered by 1 when device/cluster runtime modules moved to `device/faber-device-runtime`.
 # Restored to match workspace count after bringing device/cluster runtime crates and `device_cli` in-tree.
-zone_latin_literal_fragments = 1544
+# Lowered by 2 when `littera` / `Primitive::Char` was retired in Phase 4A.
+zone_latin_literal_fragments = 1542
 # Exact count on the exported tree, measured with the same test.
-zone_latin_literal_fragments_public = 1544
+zone_latin_literal_fragments_public = 1542
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.
@@ -111,8 +114,9 @@ latin_only_enums_public = 3
 # diagnostic-output-leak candidates remain debt tracked by epic prior work.
 # See crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv; locate by
 # file and literal, since snapshot line numbers have changed.
-zone_latin_boundary_literals = 468
+# Lowered by 1 when `littera` type head was retired from `radix-types` in Phase 4A.
+zone_latin_boundary_literals = 467
 # 2026-12-05: +4 measured for the `insere`/`commuta` catalog stems and
 # IntrinsicId keys (list insert/swap registration), not new debt.
 # Exact count on the exported tree; every boundary file is exported.
-zone_latin_boundary_literals_public = 468
+zone_latin_boundary_literals_public = 467
