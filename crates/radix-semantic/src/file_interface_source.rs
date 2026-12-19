@@ -42,6 +42,12 @@ impl DeviceSourceHelper {
 }
 
 impl DeviceSourceBodies {
+    /// Returns `true` when no device helper or kernel source bodies were attested.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.helpers.is_empty() && self.kernels.is_empty()
+    }
+
     /// Bind evidence to a freshly extracted interface and its actual source-link candidate.
     /// Call only on the producer's own analyzed module and with an authoritative link edge;
     /// do not use consumer-side signature stubs, facades, or a detached snapshot as a provider.
