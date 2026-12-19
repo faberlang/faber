@@ -80,6 +80,10 @@ mod option;
 // WHY: #240 defines the private eligibility analyzer before #241 wires it into lowering.
 #[cfg_attr(not(test), allow(dead_code))]
 mod packed_byte_list;
+mod pair_scalar;
+#[cfg(test)]
+#[path = "lower/pair_scalar_test.rs"]
+mod pair_scalar_test;
 mod place;
 mod runtime;
 pub(crate) mod shaped_conversion;
