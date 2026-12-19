@@ -1389,7 +1389,7 @@ fn capture_templates(
     Ok(out)
 }
 
-fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySearchRootSnapshot> {
+pub(super) fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySearchRootSnapshot> {
     let mut roots = Vec::new();
     let locked = resolver.locked_packages();
     if !locked.is_empty() {
@@ -1785,7 +1785,7 @@ fn record_local_shadow_candidates(
     }
 }
 
-fn resolve_canonical_provider(resolver: &LibraryResolver, raw_provider: &str) -> String {
+pub(super) fn resolve_canonical_provider(resolver: &LibraryResolver, raw_provider: &str) -> String {
     let canonical_raw = if raw_provider == "faber" {
         "norma"
     } else {
@@ -1890,7 +1890,7 @@ fn capture_selected_library(
     })
 }
 
-fn locate_library_resolution_source(
+pub(super) fn locate_library_resolution_source(
     provider: &str,
     search_roots: &[LibrarySearchRootSnapshot],
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
@@ -1935,7 +1935,7 @@ fn locate_library_resolution_source(
     (search_roots.len(), "unknown".to_owned(), None)
 }
 
-fn record_all_library_absent_slots(
+pub(super) fn record_all_library_absent_slots(
     provider: &str,
     search_roots: &[LibrarySearchRootSnapshot],
     negative_lookups: &mut BTreeMap<String, NegativeLookupRecord>,
@@ -2366,7 +2366,7 @@ fn normalized_rel_within_root(root: &Path, path: &Path) -> Result<String, InputF
     normalize_source_path(&raw).map_err(InputFingerprintError::Contract)
 }
 
-fn relative_to_root_or_normalized(root: &Path, path: &Path) -> String {
+pub(super) fn relative_to_root_or_normalized(root: &Path, path: &Path) -> String {
     let norm_root = normalize_path(root);
     let norm_path = normalize_path(path);
     if norm_path == norm_root {
@@ -2381,11 +2381,11 @@ fn relative_to_root_or_normalized(root: &Path, path: &Path) -> String {
     normalize_display_path(&norm_path)
 }
 
-fn normalize_rel_or_keep(raw: &str) -> String {
+pub(super) fn normalize_rel_or_keep(raw: &str) -> String {
     normalize_source_path(raw).unwrap_or_else(|_| raw.to_owned())
 }
 
-fn normalize_display_path(path: &Path) -> String {
+pub(super) fn normalize_display_path(path: &Path) -> String {
     normalize_path(path).to_string_lossy().replace('\\', "/")
 }
 
@@ -2393,7 +2393,7 @@ fn is_under_target_dir(rel_path: &str) -> bool {
     rel_path == TARGET_DIR_NAME || rel_path.starts_with("target/")
 }
 
-fn hash_optional_str(hasher: &mut handroll::Sha256, value: Option<&str>) {
+pub(super) fn hash_optional_str(hasher: &mut handroll::Sha256, value: Option<&str>) {
     match value {
         Some(text) => {
             hasher.update(&[1]);
@@ -2403,7 +2403,7 @@ fn hash_optional_str(hasher: &mut handroll::Sha256, value: Option<&str>) {
     }
 }
 
-fn hash_str_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String, String>) {
+pub(super) fn hash_str_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String, String>) {
     hasher.update(&(map.len() as u64).to_be_bytes());
     for (key, value) in map {
         hash_len_prefixed_str(hasher, key);
@@ -2419,7 +2419,7 @@ fn hash_digest_map(hasher: &mut handroll::Sha256, map: &BTreeMap<String, Sha256H
     }
 }
 
-fn hash_str_set(hasher: &mut handroll::Sha256, set: &BTreeSet<String>) {
+pub(super) fn hash_str_set(hasher: &mut handroll::Sha256, set: &BTreeSet<String>) {
     hasher.update(&(set.len() as u64).to_be_bytes());
     for item in set {
         hash_len_prefixed_str(hasher, item);
