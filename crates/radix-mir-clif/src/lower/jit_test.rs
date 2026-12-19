@@ -5399,6 +5399,16 @@ unsafe extern "C" fn bare_int_record_new(
     TestRecord::new_boxed()
 }
 
+unsafe extern "C" fn bare_int_record_new_wide(
+    _arena: *mut std::ffi::c_void,
+    _name: *const u8,
+    _variant: i32,
+    _field_capacity: i64,
+    _wide_words: i64,
+) -> *mut TestRecord {
+    TestRecord::new_boxed()
+}
+
 unsafe extern "C" fn bare_int_record_set(
     arena: *mut std::ffi::c_void,
     record: *mut TestRecord,
@@ -5501,6 +5511,10 @@ fn bare_int_open_data_and_json_record_fields_preserve_high_unsigned() {
         (
             crate::abi::RECORD_NEW.name,
             bare_int_record_new as *const u8,
+        ),
+        (
+            crate::abi::RECORD_NEW_WIDE.name,
+            bare_int_record_new_wide as *const u8,
         ),
         (
             crate::abi::RECORD_SET.name,
@@ -6366,6 +6380,10 @@ fn inline_record_field_read_and_write_bypass_runtime_calls() {
         (
             crate::abi::RECORD_NEW.name,
             bare_int_record_new as *const u8,
+        ),
+        (
+            crate::abi::RECORD_NEW_WIDE.name,
+            bare_int_record_new_wide as *const u8,
         ),
         (
             crate::abi::RECORD_SET.name,
