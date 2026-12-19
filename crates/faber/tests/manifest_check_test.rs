@@ -31,6 +31,7 @@ fn fiver(int seed) → int {
     if seed ≡ 2 { n ← 2 }
     if seed ≡ 3 { n ← 3 }
     if seed ≡ 4 { n ← 4 }
+    if seed ≡ 5 { n ← 5 }
     return n
 }
 
@@ -47,6 +48,7 @@ fn steady(int seed) → int {
     if seed ≡ 9 { n ← 9 }
     if seed ≡ 10 { n ← 10 }
     if seed ≡ 11 { n ← 11 }
+    if seed ≡ 12 { n ← 12 }
     return n
 }
 
@@ -64,6 +66,7 @@ fn branchy(int seed) → int {
     if seed ≡ 10 { n ← 10 }
     if seed ≡ 11 { n ← 11 }
     if seed ≡ 12 { n ← 12 }
+    if seed ≡ 13 { n ← 13 }
     return n
 }
 

@@ -8013,7 +8013,7 @@ message = "la méthode `{method}` n'est pas commune dans `{union}` : les signatu
 help = "alignez les signatures constitutives ou renommez une méthode pour qu'elle reste commune"
 
 [diagnostics.W0046]
-complexity_labels = ["branches/gardes", "boucles/parcours", "logique/coalescence", "replis de conversion", "gestionnaires", "aucune"]
+complexity_labels = ["branches/gardes", "imbrication", "boucles/parcours", "logique", "gestionnaires", "fermetures", "aucune"]
 message = "la fonction `{function}` dépasse le budget de complexité (score {score} > budget {budget}; principales causes: {top})"
 help = "découpez la fonction ou augmentez le budget avec `[check] complexity-budget` dans `faber.toml` ou `--complexity-budget` sur `faber check` ; une fonction `{nucleum}` utilise `[check] kernel-complexity-budget` ou `--kernel-complexity-budget`"
 

@@ -8013,7 +8013,7 @@ message = "Methode `{method}` ist in `{union}` nicht gemeinsam: Signaturen der B
 help = "gleiche die Signaturen der Bestandteile an oder benenne eine Methode um, damit sie gemeinsam bleibt"
 
 [diagnostics.W0046]
-complexity_labels = ["Verzweigungen/Guard-Klauseln", "Schleifen/Durchläufe", "Logik/Koaleszenz", "Konvertierungsrückfälle", "Handler", "keine"]
+complexity_labels = ["Verzweigungen/Guard-Klauseln", "Verschachtelung", "Schleifen/Durchläufe", "Logik", "Handler", "Abschlüsse", "keine"]
 message = "Funktion `{function}` überschreitet das Komplexitätsbudget (Punktzahl {score} > Budget {budget}; Hauptverursacher: {top})"
 help = "teile die Funktion auf, oder erhöhe das Budget mit `[check] complexity-budget` in `faber.toml` oder `--complexity-budget` bei `faber check`; eine `{nucleum}`-Funktion verwendet `[check] kernel-complexity-budget` oder `--kernel-complexity-budget`"
 

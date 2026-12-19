@@ -626,12 +626,12 @@ fn complexity_budget_rows_have_localized_category_labels() {
     for locale in installed_locale_registry().all_ids() {
         let pack = load_pack(locale);
         let labels = &pack.diagnostics["W0046"].complexity_labels;
-        assert_eq!(labels.len(), 6, "{locale}");
+        assert_eq!(labels.len(), 7, "{locale}");
         assert!(
             labels.iter().all(|label| !label.trim().is_empty()),
             "{locale}"
         );
-        for active in 0..=5 {
+        for active in 0..=6 {
             let mut diagnostic =
                 Diagnostic::from_id_bridged(DiagnosticId::ComplexityBudgetExceeded)
                     .with_arg("function", "quote")
@@ -639,10 +639,11 @@ fn complexity_budget_rows_have_localized_category_labels() {
                     .with_arg("budget", "0");
             for (index, key) in [
                 "complexity_branches",
+                "complexity_nesting",
                 "complexity_loops",
                 "complexity_logical",
-                "complexity_conversions",
                 "complexity_handlers",
+                "complexity_closures",
             ]
             .iter()
             .enumerate()
@@ -654,8 +655,8 @@ fn complexity_budget_rows_have_localized_category_labels() {
                 .unwrap()
                 .unwrap()
                 .message;
-            let expected = if active == 5 {
-                labels[5].clone()
+            let expected = if active == 6 {
+                labels[6].clone()
             } else {
                 format!("{} 1", labels[active])
             };

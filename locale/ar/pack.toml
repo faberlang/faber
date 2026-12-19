@@ -7813,7 +7813,7 @@ message = "الطريقة `{method}` ليست مشتركة في `{union}`: ال�
 help = "وحّد تواقيع الأعضاء المكوّنة أو أعد تسمية إحدى الطريقتين"
 
 [diagnostics.W0046]
-complexity_labels = ["الفروع/الحراس", "الحلقات/المسح", "المنطق/الدمج", "بدائل التحويل", "المعالجات", "لا شيء"]
+complexity_labels = ["الفروع/الحراس", "التداخل", "الحلقات/المسح", "المنطق", "المعالجات", "الإغلاقات", "لا شيء"]
 message = "تجاوزت الدالة `{function}` ميزانية التعقيد (التعقيد {score} > الميزانية {budget}; أهم المساهمات: {top})"
 help = "قسّم الدالة أو ارفع الميزانية باستخدام `[check] complexity-budget` في `faber.toml` أو `--complexity-budget` على `faber check`؛ الدالة `{nucleum}` تستخدم `[check] kernel-complexity-budget` أو `--kernel-complexity-budget`"
 
