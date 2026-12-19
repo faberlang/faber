@@ -673,10 +673,18 @@ pub fn bits_shl(operand: &[u64], shift: u64, bits: u16) -> Box<[u64]> {
 /// Stack-backed raw-bits logical left shift by `shift` bits, masked to `bits`.
 #[must_use]
 pub fn bits_shl_buf(operand: &[u64], shift: u64, bits: u16) -> LimbBuf {
+    let mut out = LimbBuf::zeroed(limb_count(bits));
+    bits_shl_into(operand, shift, bits, &mut out);
+    out
+}
+
+/// Shift raw bits into exactly the destination's limb count.
+pub fn bits_shl_into(operand: &[u64], shift: u64, bits: u16, out: &mut [u64]) {
     let count = limb_count(bits);
-    let mut out = LimbBuf::zeroed(count);
+    assert_eq!(out.len(), count);
+    out.fill(0);
     if shift >= u64::from(bits) || count == 0 {
-        return out;
+        return;
     }
     #[allow(clippy::cast_possible_truncation)]
     let word_shift = (shift / 64) as usize;
@@ -697,8 +705,7 @@ pub fn bits_shl_buf(operand: &[u64], shift: u64, bits: u16) -> LimbBuf {
             out[dst] = hi_part | lo_part;
         }
     }
-    mask_in_place(&mut out, bits);
-    out
+    mask_in_place(out, bits);
 }
 
 /// Raw-bits logical right shift by `shift` bits over a `bits`-wide value.
@@ -710,10 +717,18 @@ pub fn bits_shr(operand: &[u64], shift: u64, bits: u16) -> Box<[u64]> {
 /// Stack-backed raw-bits logical right shift by `shift` bits over a `bits`-wide value.
 #[must_use]
 pub fn bits_shr_buf(operand: &[u64], shift: u64, bits: u16) -> LimbBuf {
+    let mut out = LimbBuf::zeroed(limb_count(bits));
+    bits_shr_into(operand, shift, bits, &mut out);
+    out
+}
+
+/// Shift raw bits into exactly the destination's limb count.
+pub fn bits_shr_into(operand: &[u64], shift: u64, bits: u16, out: &mut [u64]) {
     let count = limb_count(bits);
-    let mut out = LimbBuf::zeroed(count);
+    assert_eq!(out.len(), count);
+    out.fill(0);
     if shift >= u64::from(bits) || count == 0 {
-        return out;
+        return;
     }
     let mask = top_limb_mask(bits);
     let read_masked = |idx: usize| -> u64 {
@@ -744,8 +759,7 @@ pub fn bits_shr_buf(operand: &[u64], shift: u64, bits: u16) -> LimbBuf {
             out[dst] = lo_part | hi_part;
         }
     }
-    mask_in_place(&mut out, bits);
-    out
+    mask_in_place(out, bits);
 }
 
 /// Unsigned ordering of two `bits`-wide raw-bit patterns.

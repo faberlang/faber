@@ -225,3 +225,136 @@ fn wide_limbs_arithmetic_executes_purely_on_stack_without_arena() {
         );
     }
 }
+
+#[test]
+fn bounded_bitwise_shift_and_power_use_caller_slots() {
+    for bits in [255, 256, 511, 512] {
+        let mut lhs = WideSlot::<8>::zeroed();
+        let mut rhs = WideSlot::<8>::zeroed();
+        let mut out = WideSlot::<8>::zeroed();
+        unsafe {
+            faber_rt_clif::__faber_clif_v1_wide_limbs_from_u64(
+                ptr::null(),
+                lhs.as_mut_ptr(),
+                3,
+                bits,
+                0,
+                0,
+            );
+            faber_rt_clif::__faber_clif_v1_wide_limbs_from_u64(
+                ptr::null(),
+                rhs.as_mut_ptr(),
+                65,
+                bits,
+                0,
+                0,
+            );
+            for (op, expected) in [
+                (5, [1, 0, 0]),
+                (6, [67, 0, 0]),
+                (7, [66, 0, 0]),
+                (8, [0, 6, 0]),
+                (9, [0, 0, 0]),
+            ] {
+                faber_rt_clif::__faber_clif_v1_wide_limbs_binop(
+                    ptr::null(),
+                    out.as_mut_ptr(),
+                    op,
+                    lhs.as_ptr(),
+                    rhs.as_ptr(),
+                    bits,
+                    0,
+                );
+                assert_eq!(out.limbs[..3], expected);
+            }
+            faber_rt_clif::__faber_clif_v1_wide_limbs_from_u64(
+                ptr::null(),
+                rhs.as_mut_ptr(),
+                65,
+                bits,
+                0,
+                0,
+            );
+            faber_rt_clif::__faber_clif_v1_wide_limbs_from_u64(
+                ptr::null(),
+                lhs.as_mut_ptr(),
+                2,
+                bits,
+                0,
+                0,
+            );
+            faber_rt_clif::__faber_clif_v1_wide_limbs_binop(
+                ptr::null(),
+                out.as_mut_ptr(),
+                10,
+                lhs.as_ptr(),
+                rhs.as_ptr(),
+                bits,
+                0,
+            );
+            assert_eq!(out.limbs[..3], [0, 2, 0]);
+        }
+    }
+}
+
+struct CountingAllocator;
+
+thread_local! {
+    static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// SAFETY: all allocation and deallocation is delegated to the system allocator.
+unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        ALLOCATIONS.with(|count| count.set(count.get() + 1));
+        // SAFETY: the caller supplies a valid layout.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: ptr and layout come from the system allocation.
+        unsafe { std::alloc::System.dealloc(ptr, layout) };
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+#[test]
+fn bounded_integer_operations_do_not_allocate() {
+    let mut lhs = WideSlot::<8>::zeroed();
+    let mut rhs = WideSlot::<8>::zeroed();
+    let mut out = WideSlot::<8>::zeroed();
+    unsafe {
+        faber_rt_clif::__faber_clif_v1_wide_limbs_from_u64(
+            ptr::null(),
+            lhs.as_mut_ptr(),
+            3,
+            512,
+            0,
+            0,
+        );
+        faber_rt_clif::__faber_clif_v1_wide_limbs_from_u64(
+            ptr::null(),
+            rhs.as_mut_ptr(),
+            65,
+            512,
+            0,
+            0,
+        );
+        let before = ALLOCATIONS.with(std::cell::Cell::get);
+        for op in [5, 6, 7, 8, 9, 10] {
+            faber_rt_clif::__faber_clif_v1_wide_limbs_binop(
+                ptr::null(),
+                out.as_mut_ptr(),
+                op,
+                lhs.as_ptr(),
+                rhs.as_ptr(),
+                512,
+                0,
+            );
+        }
+        let after = ALLOCATIONS.with(std::cell::Cell::get);
+        assert_eq!(after, before);
+    }
+}

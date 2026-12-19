@@ -6,8 +6,8 @@
 
 use super::arith::try_nonneg_u64;
 use super::{
-    LimbBuf, MAX_LIMBS, abs_magnitude, is_negative_signed, is_zero, limb_count, mask_in_place,
-    negate_in_place, read_sign_extended,
+    LimbBuf, MAX_LIMBS, is_negative_signed, is_zero, limb_count, mask_in_place, negate_in_place,
+    read_sign_extended,
 };
 
 /// Failure reason for integer exponentiation on fixed-count limbs.
@@ -427,51 +427,92 @@ pub fn limbs_int_pow(
     dst_bits: u16,
     dst_signed: bool,
 ) -> Result<LimbBuf, PowError> {
+    let words = limb_count(lh_bits).max(limb_count(dst_bits));
+    macro_rules! run {
+        ($words:literal) => {{
+            let mut out = LimbBuf::zeroed(limb_count(dst_bits));
+            limbs_int_pow_into::<$words>(
+                lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, dst_signed, &mut out,
+            )?;
+            Ok(out)
+        }};
+    }
+    match words {
+        0..=4 => run!(4),
+        5..=8 => run!(8),
+        9..=16 => run!(16),
+        17..=32 => run!(32),
+        33..=64 => run!(64),
+        65..=128 => run!(128),
+        129..=256 => run!(256),
+        257..=512 => run!(512),
+        _ => run!(1024),
+    }
+}
+
+/// Compute an exact power into the destination using bounded reusable scratch.
+/// `WORDS` must cover both the base and destination widths.
+#[inline(never)]
+pub fn limbs_int_pow_into<const WORDS: usize>(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+    out: &mut [u64],
+) -> Result<(), PowError> {
     if rh_signed && is_negative_signed(rhs, rh_bits) {
         return Err(PowError::NegativeExponent);
     }
     let count = limb_count(dst_bits);
-    let mut one = LimbBuf::zeroed(count);
-    if let Some(first) = one.first_mut() {
+    let base_count = limb_count(lh_bits);
+    assert_eq!(out.len(), count);
+    assert!(WORDS >= count.max(base_count));
+    out.fill(0);
+    if let Some(first) = out.first_mut() {
         *first = 1;
     }
-    let (a_neg, a_mag) = abs_magnitude(lhs, lh_bits, lh_signed);
+    let a_neg = lh_signed && is_negative_signed(lhs, lh_bits);
     let negative = a_neg && (read_sign_extended(rhs, rh_bits, rh_signed, 0) & 1) != 0;
-    let unit = a_mag.first().copied() == Some(1) && a_mag.iter().skip(1).all(|&w| w == 0);
-    let mut acc = if is_zero(rhs, rh_bits) || unit {
-        one.clone()
-    } else if is_zero(lhs, lh_bits) {
-        LimbBuf::zeroed(count)
-    } else {
-        let exp = try_nonneg_u64(rhs, rh_bits, rh_signed).ok_or(PowError::Overflow)?;
-        if exp > u64::from(dst_bits) {
-            return Err(PowError::Overflow);
-        }
-        let mut base = LimbBuf::zeroed(count);
-        for (i, &word) in a_mag.iter().enumerate() {
-            if i >= count {
-                if word != 0 {
-                    return Err(PowError::Overflow);
+    let mut base_storage = [0_u64; WORDS];
+    let magnitude = &mut base_storage[..base_count];
+    super::extend_into(lhs, lh_bits, lh_signed, magnitude);
+    if a_neg {
+        negate_in_place(magnitude);
+    }
+    mask_in_place(magnitude, lh_bits);
+    let unit = magnitude.first().copied() == Some(1) && magnitude.iter().skip(1).all(|&w| w == 0);
+    if !is_zero(rhs, rh_bits) && !unit {
+        if is_zero(lhs, lh_bits) {
+            out.fill(0);
+        } else {
+            let mut e = try_nonneg_u64(rhs, rh_bits, rh_signed).ok_or(PowError::Overflow)?;
+            if e > u64::from(dst_bits) || magnitude.iter().skip(count).any(|&w| w != 0) {
+                return Err(PowError::Overflow);
+            }
+            // The magnitude has been checked before narrowing to the destination.
+            if base_count < count {
+                base_storage[base_count..count].fill(0);
+            }
+            let base = &mut base_storage[..count];
+            let mut temp_storage = [0_u64; WORDS];
+            let temp = &mut temp_storage[..count];
+            while e > 0 {
+                if e & 1 != 0 {
+                    checked_pow_mul_into(out, base, dst_bits, temp)?;
+                    out.copy_from_slice(temp);
                 }
-            } else {
-                base[i] = word;
+                e >>= 1;
+                if e > 0 {
+                    checked_pow_mul_into(base, base, dst_bits, temp)?;
+                    base.copy_from_slice(temp);
+                }
             }
         }
-        let mut result = one;
-        let mut e = exp;
-        while e > 0 {
-            if e & 1 != 0 {
-                result = checked_pow_mul(&result, &base, dst_bits)?;
-            }
-            e >>= 1;
-            if e > 0 {
-                base = checked_pow_mul(&base, &base, dst_bits)?;
-            }
-        }
-        result
-    };
-    // The sign bit is available only to negative signed results, and then only
-    // for the exact minimum. Negative values never fit an unsigned destination.
+    }
     if negative && !dst_signed && !is_zero(rhs, rh_bits) {
         return Err(PowError::Overflow);
     }
@@ -479,32 +520,31 @@ pub fn limbs_int_pow(
         return Err(PowError::Overflow);
     }
     let sign_index = usize::from(dst_bits - 1);
-    let sign_set = acc[sign_index / 64] & (1_u64 << (sign_index % 64)) != 0;
-    if dst_signed && sign_set {
-        if !negative
-            || acc.iter().enumerate().any(|(i, &w)| {
+    let sign_set = out[sign_index / 64] & (1_u64 << (sign_index % 64)) != 0;
+    if dst_signed
+        && sign_set
+        && (!negative
+            || out.iter().enumerate().any(|(i, &w)| {
                 w != if i == sign_index / 64 {
                     1_u64 << (sign_index % 64)
                 } else {
                     0
                 }
-            })
-        {
-            return Err(PowError::Overflow);
-        }
+            }))
+    {
+        return Err(PowError::Overflow);
     }
     if negative && !is_zero(rhs, rh_bits) {
-        negate_in_place(&mut acc);
+        negate_in_place(out);
     }
-    mask_in_place(&mut acc, dst_bits);
-    Ok(acc)
+    mask_in_place(out, dst_bits);
+    Ok(())
 }
 
-// Accumulate the full unsigned product: any discarded nonzero term or carry
-// proves overflow, including bits above a non-word-aligned destination width.
-fn checked_pow_mul(a: &[u64], b: &[u64], bits: u16) -> Result<LimbBuf, PowError> {
+fn checked_pow_mul_into(a: &[u64], b: &[u64], bits: u16, out: &mut [u64]) -> Result<(), PowError> {
     let n = limb_count(bits);
-    let mut out = LimbBuf::zeroed(n);
+    assert_eq!(out.len(), n);
+    out.fill(0);
     for (i, &x) in a.iter().enumerate() {
         let mut carry = 0_u128;
         for (j, &y) in b.iter().enumerate() {
@@ -515,7 +555,10 @@ fn checked_pow_mul(a: &[u64], b: &[u64], bits: u16) -> Result<LimbBuf, PowError>
                 continue;
             }
             let v = u128::from(x) * u128::from(y) + u128::from(out[i + j]) + carry;
-            out[i + j] = v as u64;
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                out[i + j] = v as u64;
+            }
             carry = v >> 64;
         }
         if carry != 0 {
@@ -526,5 +569,5 @@ fn checked_pow_mul(a: &[u64], b: &[u64], bits: u16) -> Result<LimbBuf, PowError>
     if remainder != 0 && out[n - 1] >> remainder != 0 {
         return Err(PowError::Overflow);
     }
-    Ok(out)
+    Ok(())
 }

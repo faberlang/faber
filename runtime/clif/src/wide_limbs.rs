@@ -723,6 +723,23 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_to_inf(
     crate::inf::make_pooled(arena, value)
 }
 
+// Keep each width class in a separate frame, including the maximum-width fallback.
+macro_rules! dispatch_wide_words {
+    ($count:expr, $func:ident, $($arg:expr),* $(,)?) => {{
+        match $count {
+            0..=4 => unsafe { $func::<4>($($arg),*) },
+            5..=8 => unsafe { $func::<8>($($arg),*) },
+            9..=16 => unsafe { $func::<16>($($arg),*) },
+            17..=32 => unsafe { $func::<32>($($arg),*) },
+            33..=64 => unsafe { $func::<64>($($arg),*) },
+            65..=128 => unsafe { $func::<128>($($arg),*) },
+            129..=256 => unsafe { $func::<256>($($arg),*) },
+            257..=512 => unsafe { $func::<512>($($arg),*) },
+            _ => unsafe { $func::<1024>($($arg),*) },
+        }
+    }};
+}
+
 /// Exact integer binary operation on two wide-limbs operands, writing the `(dst_bits, dst_signed)`
 /// result directly into stack slot `out` using native `i128`/`u128` fast paths and fixed-count
 /// `[u64]` limb arithmetic (zero arena allocation, zero `Magnus` fallback).
@@ -786,12 +803,98 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
         return;
     }
 
-    // Keep the fixed-capacity limb scratch out of the common entry's frame.
-    unsafe {
-        wide_binop_limbs(
-            out, op, ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
-        )
-    };
+    if matches!(op, 5..=10) {
+        let words = if op == 10 {
+            core_limbs::limb_count(dst_bits).max(core_limbs::limb_count(lh.bits))
+        } else {
+            core_limbs::limb_count(dst_bits)
+        };
+        dispatch_wide_words!(
+            words,
+            wide_remaining_scratch,
+            out,
+            op,
+            ll,
+            lh.bits,
+            l_signed,
+            rl,
+            rh.bits,
+            r_signed,
+            dst_bits,
+            dst_signed
+        );
+        return;
+    }
+
+    exact_trap("invalid wide integer operator");
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn wide_remaining_scratch<const WORDS: usize>(
+    out: *mut u8,
+    op: i32,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) {
+    let count = core_limbs::limb_count(dst_bits);
+    let mut scratch = [0_u64; WORDS];
+    let result = &mut scratch[..count];
+    match op {
+        5..=7 => {
+            let kind = match op {
+                5 => BitwiseOp::And,
+                6 => BitwiseOp::Or,
+                _ => BitwiseOp::Xor,
+            };
+            core_limbs::limbs_int_bitwise_into(
+                kind, ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result,
+            );
+        }
+        8 => {
+            match core_limbs::limbs_int_shl_into(
+                ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result,
+            ) {
+                Ok(()) => (),
+                Err(ShiftError::NegativeCount) => exact_trap(trap_text::NEGATIVE_SHIFT_COUNT),
+                Err(ShiftError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
+            }
+            // Check the exact shift by reversing it before writing the destination.
+            let mut back = [0_u64; WORDS];
+            let back = &mut back[..count];
+            core_limbs::limbs_int_shr_into(
+                result, dst_bits, dst_signed, rl, r_bits, r_signed, dst_bits, back,
+            )
+            .unwrap_or_else(|_| exact_trap(trap_text::NEGATIVE_SHIFT_COUNT));
+            if core_limbs::limbs_cmp_int(back, dst_bits, dst_signed, ll, l_bits, l_signed)
+                != Ordering::Equal
+            {
+                exact_trap(trap_text::NUMERUS_OVERFLOW);
+            }
+        }
+        9 => match core_limbs::limbs_int_shr_into(
+            ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result,
+        ) {
+            Ok(()) => (),
+            Err(ShiftError::NegativeCount) => exact_trap(trap_text::NEGATIVE_SHIFT_COUNT),
+            Err(ShiftError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
+        },
+        10 => match core_limbs::limbs_int_pow_into::<WORDS>(
+            ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, dst_signed, result,
+        ) {
+            Ok(()) => (),
+            Err(PowError::NegativeExponent) => exact_trap("negative exponent in integer power"),
+            Err(PowError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
+        },
+        _ => exact_trap("invalid wide integer operator"),
+    }
+    unsafe { write_wide_slot(out, dst_bits, dst_signed, false, result) };
 }
 
 // Separate frames keep larger scratch classes off the common arithmetic paths.
@@ -958,94 +1061,40 @@ unsafe fn wide_division(
     .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_DIVISION_FAILED));
 }
 
+// Raw bits and integer complements share the same width-bounded output storage.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn wide_binop_limbs(
+unsafe fn wide_simple_scratch<const WORDS: usize>(
     out: *mut u8,
     op: i32,
-    ll: &[u64],
-    l_bits: u16,
-    l_signed: bool,
-    rl: &[u64],
-    r_bits: u16,
-    r_signed: bool,
-    dst_bits: u16,
-    dst_signed: bool,
+    lhs: &[u64],
+    rhs: &[u64],
+    bits: u16,
+    signed: bool,
+    raw_bits: bool,
+    shift: u64,
+    src_bits: u16,
+    src_signed: bool,
 ) {
-    // Pure fixed-count `[u64]` limb arithmetic (stack-allocated inline up to 512 bits).
-    let result = match op {
-        0 => core_limbs::limbs_add(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
-        1 => core_limbs::limbs_sub(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
-        2 => core_limbs::limbs_mul(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits),
-        5 => core_limbs::limbs_int_bitwise(
-            BitwiseOp::And,
-            ll,
-            l_bits,
-            l_signed,
-            rl,
-            r_bits,
-            r_signed,
-            dst_bits,
-        ),
-        6 => core_limbs::limbs_int_bitwise(
-            BitwiseOp::Or,
-            ll,
-            l_bits,
-            l_signed,
-            rl,
-            r_bits,
-            r_signed,
-            dst_bits,
-        ),
-        7 => core_limbs::limbs_int_bitwise(
-            BitwiseOp::Xor,
-            ll,
-            l_bits,
-            l_signed,
-            rl,
-            r_bits,
-            r_signed,
-            dst_bits,
-        ),
-        8 => {
-            match core_limbs::limbs_int_shl(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits) {
-                Ok(limbs) => {
-                    // A count smaller than the destination width can still discard
-                    // high bits (or change the sign). Exact shifts must round-trip.
-                    let back = core_limbs::limbs_int_shr(
-                        &limbs, dst_bits, dst_signed, rl, r_bits, r_signed, dst_bits,
-                    )
-                    .unwrap_or_else(|_| exact_trap(trap_text::NEGATIVE_SHIFT_COUNT));
-                    if core_limbs::limbs_cmp_int(&back, dst_bits, dst_signed, ll, l_bits, l_signed)
-                        != std::cmp::Ordering::Equal
-                    {
-                        exact_trap(trap_text::NUMERUS_OVERFLOW);
-                    }
-                    limbs
-                }
-                Err(ShiftError::NegativeCount) => exact_trap(trap_text::NEGATIVE_SHIFT_COUNT),
-                Err(ShiftError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
-            }
+    let mut scratch = [0_u64; WORDS];
+    let result = &mut scratch[..core_limbs::limb_count(bits)];
+    match op {
+        0..=2 => {
+            let kind = match op {
+                0 => BitwiseOp::And,
+                1 => BitwiseOp::Or,
+                _ => BitwiseOp::Xor,
+            };
+            core_limbs::limbs_int_bitwise_into(
+                kind, lhs, bits, signed, rhs, bits, false, bits, result,
+            );
         }
-        9 => {
-            match core_limbs::limbs_int_shr(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits) {
-                Ok(limbs) => limbs,
-                Err(ShiftError::NegativeCount) => exact_trap(trap_text::NEGATIVE_SHIFT_COUNT),
-                Err(ShiftError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
-            }
-        }
-        10 => {
-            match core_limbs::limbs_int_pow(
-                ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, dst_signed,
-            ) {
-                Ok(limbs) => limbs,
-                Err(PowError::NegativeExponent) => exact_trap("negative exponent in integer power"),
-                Err(PowError::Overflow) => exact_trap(trap_text::NUMERUS_OVERFLOW),
-            }
-        }
-        _ => exact_trap("invalid wide integer operator"),
-    };
-    unsafe { write_wide_slot(out, dst_bits, dst_signed, false, &result) };
+        3 => core_limbs::limbs_int_bitnot_into(lhs, src_bits, src_signed, bits, result),
+        4 => core_limbs::bits_shl_into(lhs, shift, bits, result),
+        5 => core_limbs::bits_shr_into(lhs, shift, bits, result),
+        _ => exact_trap("invalid wide bits operator"),
+    }
+    unsafe { write_wide_slot(out, bits, signed, raw_bits, result) };
 }
 
 /// Exact integer unary operation (`0=Neg, 1=BitNot, 2=Abs, 3=Sign`) directly into stack slot `out`.
@@ -1067,6 +1116,24 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_unop(
     let dst_signed = dst_signed != 0;
     let (oh, ol) = unsafe { header_and_limbs(operand) };
     let o_signed = oh.signed != 0 && oh.is_bits == 0;
+    if op == 1 {
+        dispatch_wide_words!(
+            core_limbs::limb_count(dst_bits),
+            wide_simple_scratch,
+            out,
+            3,
+            ol,
+            &[],
+            dst_bits,
+            dst_signed,
+            false,
+            0,
+            oh.bits,
+            o_signed
+        );
+        // The operand and destination widths can differ.
+        return;
+    }
     let result = match op {
         0 => core_limbs::limbs_int_neg(ol, oh.bits, o_signed, dst_bits),
         1 => core_limbs::limbs_int_bitnot(ol, oh.bits, o_signed, dst_bits),
@@ -1096,13 +1163,23 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_bits_binop(
     let bits = width_bits(bits);
     let (_, ll) = unsafe { header_and_limbs(lhs) };
     let (_, rl) = unsafe { header_and_limbs(rhs) };
-    let result = match op {
-        0 => core_limbs::bits_and_buf(ll, rl, bits),
-        1 => core_limbs::bits_or_buf(ll, rl, bits),
-        2 => core_limbs::bits_xor_buf(ll, rl, bits),
-        _ => exact_trap("invalid wide bits operator"),
-    };
-    unsafe { write_wide_slot(out, bits, false, true, &result) };
+    if !(0..=2).contains(&op) {
+        exact_trap("invalid wide bits operator");
+    }
+    dispatch_wide_words!(
+        core_limbs::limb_count(bits),
+        wide_simple_scratch,
+        out,
+        op,
+        ll,
+        rl,
+        bits,
+        false,
+        true,
+        0,
+        bits,
+        false
+    );
 }
 
 /// Masked bitwise complement (`¬x`) on a wide `bits[W]` value, writing into stack slot `out`.
@@ -1120,8 +1197,20 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_bits_not(
 ) {
     let bits = width_bits(bits);
     let (_, limbs) = unsafe { header_and_limbs(operand) };
-    let result = core_limbs::bits_not_buf(limbs, bits);
-    unsafe { write_wide_slot(out, bits, false, true, &result) };
+    dispatch_wide_words!(
+        core_limbs::limb_count(bits),
+        wide_simple_scratch,
+        out,
+        3,
+        limbs,
+        &[],
+        bits,
+        false,
+        true,
+        0,
+        bits,
+        false
+    );
 }
 
 /// Masked logical shift (`0=Shl, 1=Shr`) on a wide `bits[W]` value, writing into stack slot `out`.
@@ -1147,12 +1236,23 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_bits_shift(
     let bits = width_bits(bits);
     let (_, limbs) = unsafe { header_and_limbs(operand) };
     let shift = u64::try_from(count).unwrap_or(u64::MAX);
-    let result = match op {
-        0 => core_limbs::bits_shl_buf(limbs, shift, bits),
-        1 => core_limbs::bits_shr_buf(limbs, shift, bits),
-        _ => exact_trap("invalid wide bits shift operator"),
-    };
-    unsafe { write_wide_slot(out, bits, false, true, &result) };
+    if !(0..=1).contains(&op) {
+        exact_trap("invalid wide bits shift operator");
+    }
+    dispatch_wide_words!(
+        core_limbs::limb_count(bits),
+        wide_simple_scratch,
+        out,
+        op + 4,
+        limbs,
+        &[],
+        bits,
+        false,
+        true,
+        shift,
+        bits,
+        false
+    );
 }
 
 /// Reinterpret fixed-width raw bits between `bits[W]`, `signed[W]`, and `unsigned[W]`
