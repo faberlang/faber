@@ -1474,6 +1474,16 @@ pub fn analyze_with_cli(
             &config.annotation_bindings,
         );
         diagnostics.extend(lint_findings);
+        diagnostics.extend(passes::prefer_membership::check(
+            &hir,
+            &lowered.presentation,
+            &resolver,
+            &types,
+            interner,
+            config.locale_pack.as_ref(),
+            config.source_text.as_deref(),
+            config.target,
+        ));
 
         if let Err(e) = passes::visibility_annotation::check(program, interner) {
             diagnostics.extend(e);

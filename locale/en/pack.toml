@@ -8216,6 +8216,10 @@ help = "move extended documentation, rationale, or math to a `+++ latex explain`
 message = "license notice in comments belongs in a `+++ license` section"
 help = "move the license notice to a `+++ license <type>` section (e.g. `+++ license mit` or `+++ license apache-2.0`) above `+++ faber`"
 
+[diagnostics.W0072]
+message = "repeated comparisons against the same value can use `{operator}`"
+help = "replace with `{suggestion}`"
+
 [diagnostics.ERR001]
 message = "file not found"
 help = "Verify that the path exists and is accessible."

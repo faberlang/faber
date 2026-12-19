@@ -166,6 +166,8 @@ mod normal_exit;
 pub mod numeric_specialize;
 /// Resolve and validate specialized `<via V>` policy bindings on reduce, scan, and sort heads.
 mod operator_policy_validate;
+/// Warn when repeated equality/inequality comparisons against the same value can use `∈`/`∉`.
+pub mod prefer_membership;
 /// Materialize lockstep tensor reductions as indexed single-source reductions at qualification.
 pub mod reduction_lockstep_desugar;
 /// Resolve AST names, scopes, transfer placement, and declaration types before lowering.

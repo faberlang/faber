@@ -60,6 +60,7 @@ mod norma_module_check_test;
 mod portable_air_cli_test;
 mod portable_hir_cli_test;
 mod portable_lir_cli_test;
+mod prefer_membership_test;
 mod public_cut_target_gate_test;
 mod racket_external_test;
 mod reduction_jit_test;
