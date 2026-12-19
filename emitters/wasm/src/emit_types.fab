@@ -1,0 +1,388 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR type-table resolution, caching, width/kind classification, and container
+# element-type inspection helpers for `faber-emit-wasm`.
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_state" let es
+
+import from "./hir"
+
+@ public
+fn resolve_type_node(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    if ty_id ≺ 0 or ty_id ≽ resolved_types.length() then return -1
+
+    let int cached ← resolved_types[ty_id]
+
+    if cached ≢ -2 then return cached
+
+    let int res ← hir.resolve_alias_node(htree, type_nodes, ty_id)
+    resolved_types[ty_id] ← res
+    return res
+}
+
+# Mutable collection parameters arrive as `(ref ...)`. Peel that wrapper
+# before inspecting map/set/array/option heads, matching compute_type_kind.
+@ public
+fn unwrap_ref_ty_id(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+
+    if nid ≺ 0 then return ty_id
+
+    let int kn ← hir.kid_count(htree, nid)
+
+    if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" {
+        return unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+    }
+
+    return ty_id
+}
+
+@ public
+fn wide_width(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "sized-numeric" then return 0
+
+    if hir.kid_count(htree, nid) ≺ 3 then return 0
+
+    let int spec ← hir.kid_at(htree, nid, 2)
+
+    if hir.head_sym(htree, spec) ≢ "signed-bits" then return 0
+
+    let int width ← hir.parse_int_atom(htree, hir.kid_at(htree, spec, 1))
+    return when width ≻ 64 then width else 0
+}
+
+@ public
+fn word_width(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return 0
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if head ≢ "bits" and head ≢ "modular-word" and head ≢ "sized-numeric" then return 0
+
+    let int idx ← when head ≡ "sized-numeric" then 2 else 1
+
+    if hir.kid_count(htree, nid) ≼ idx then return 0
+
+    switch hir.atom_text(htree, hir.kid_at(htree, nid, idx)) {
+        case "b8", "u8" { return 8 }
+        case "u16" { return 16 }
+        case "u32" { return 32 }
+        case "u64" { return 64 }
+        default { return 0 }
+    }
+}
+
+@ public
+fn union_has_none(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int union_nid
+) → bool {
+    let int kn ← hir.kid_count(htree, union_nid)
+
+    for range 1 ‥ kn let i {
+        let int mid ← resolve_type_node(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, union_nid, i)))
+
+        if mid ≺ 0 then continue
+
+        if hir.head_sym(htree, mid) ≡ "primitive" and hir.kid_count(htree, mid) ≽ 2 {
+            if hir.atom_text(htree, hir.kid_at(htree, mid, 1)) ≡ "none" then return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn compute_type_kind(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → string {
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+
+    if nid ≺ 0 then return "int"
+
+    let string head ← hir.head_sym(htree, nid)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if head ≡ "primitive" and kn ≽ 2 then return es.primitive_kind(hir.atom_text(htree, hir.kid_at(htree, nid, 1)))
+
+    if head ≡ "sized-numeric" and kn ≽ 2 {
+        if wide_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 then return "wide"
+
+        if kn ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, nid, 2)) ≡ "inf" then return "inf"
+
+        return when hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "float" then "float" else "int"
+    }
+
+    if head ≡ "bits" and kn ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "b8" then return "int"
+
+    if head ≡ "modular-word" and word_width(htree, type_nodes, mut resolved_types, ty_id) ≻ 0 then return "int"
+
+    if head ≡ "ref" and kn ≽ 3 {
+        let string ik ← type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+
+        if ik ≡ "array" or ik ≡ "struct" or ik ≡ "map" or ik ≡ "set" or ik ≡ "range" then return ik
+    }
+
+    if head ≡ "bounded-ascii" or head ≡ "bounded-string" then return "string"
+
+    if head ≡ "cursor" and kn ≽ 2 {
+        let string ik ← type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
+
+        if ik ≡ "string" then return "cursor-string"
+    }
+
+    if head ≡ "struct" then return "struct"
+
+    if head ≡ "enum" then return "enum"
+
+    if head ≡ "array" or head ≡ "bounded-array" then return "array"
+
+    if head ≡ "map" then return "map"
+
+    if head ≡ "set" then return "set"
+
+    if head ≡ "range" then return "range"
+
+    if head ≡ "option" then return "option"
+
+    if head ≡ "func" then return "fn"
+
+    if head ≡ "union" and union_has_none(htree, type_nodes, mut resolved_types, nid) then return "option"
+
+    return "unsupported"
+}
+
+@ public
+fn type_kind(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → string {
+    if ty_id ≺ 0 then return "void"
+
+    if ty_id ≺ type_kinds.length() {
+        let string cached ← type_kinds[ty_id]
+
+        if cached.length() ≻ 0 then return cached
+
+        let string res ← compute_type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id)
+        type_kinds[ty_id] ← res
+        return res
+    }
+
+    return compute_type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ty_id)
+}
+
+@ public
+fn wasm_val_type_of_kind(string k) → int {
+    if k ≡ "int" or k ≡ "wide" then return binary.VAL_I64
+
+    if k ≡ "float" then return binary.VAL_F64
+
+    if es.is_i32_handle_kind(k) then return binary.VAL_I32
+
+    return 0
+}
+
+@ public
+fn map_key_kind(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → string {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "map" or hir.kid_count(htree, nid) ≺ 2 then return "int"
+
+    return type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
+}
+
+@ public
+fn map_val_kind(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → string {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "map" or hir.kid_count(htree, nid) ≺ 3 then return "int"
+
+    return type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+}
+
+@ public
+fn set_elem_kind(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    mut list<string> type_kinds,
+    int ty_id
+) → string {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "set" or hir.kid_count(htree, nid) ≺ 2 then return "int"
+
+    return type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1)))
+}
+
+@ public
+fn array_elem_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" then return array_elem_type(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if kn ≺ 2 or (head ≢ "array" and head ≢ "bounded-array") then return -1
+
+    return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+}
+
+@ public
+fn struct_def_of_type(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if kn ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" then return struct_def_of_type(htree, type_nodes, mut resolved_types, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "struct" or kn ≺ 2 then return -1
+
+    return hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
+}
+
+@ public
+fn is_none_type(sexp.Tree htree, list<int> type_nodes, int ty_id) → bool {
+    let int nid ← hir.resolve_alias_node(htree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return false
+
+    if hir.head_sym(htree, nid) ≢ "primitive" then return false
+
+    let list<int> pks ← hir.kids_or_empty(htree, nid)
+    return pks.length() ≽ 2 and hir.atom_text(htree, pks[1]) ≡ "none"
+}
+
+@ public
+fn is_plain_i64_int(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → bool {
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "primitive" then return false
+
+    if hir.kid_count(htree, nid) ≺ 2 then return false
+
+    return hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "int"
+}
+
+@ public
+fn int_target_width_sign(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int target_ty
+) → list<int> {
+    let int peeled ← unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, target_ty)
+    let int nid ← resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return [64, 0]
+
+    let string head ← hir.head_sym(htree, nid)
+
+    if head ≡ "bits" then return [8, 1]
+
+    if head ≡ "modular-word" then return [word_width(htree, type_nodes, mut resolved_types, target_ty), 1]
+
+    if head ≡ "sized-numeric" and hir.kid_count(htree, nid) ≽ 3 {
+        switch hir.atom_text(htree, hir.kid_at(htree, nid, 2)) {
+            case "i8" { return [8, 0] }
+            case "i16" { return [16, 0] }
+            case "i32" { return [32, 0] }
+            case "i64" { return [64, 0] }
+            case "u8" { return [8, 1] }
+            case "u16" { return [16, 1] }
+            case "u32" { return [32, 1] }
+            case "u64" { return [64, 1] }
+            default { return [64, 0] }
+        }
+    }
+
+    return [64, 0]
+}
+
+@ public
+fn conv_round_mode(sexp.Tree htree, int conv_node) → int {
+    if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 then return 0
+
+    let int params ← hir.kid_at(htree, conv_node, 3)
+
+    if hir.kid_count(htree, params) ≺ 2 then return 0
+
+    switch hir.atom_text(htree, hir.kid_at(htree, params, 1)) {
+        case "floor" { return 1 }
+        case "ceil" { return 2 }
+        case "half_even" { return 3 }
+        default { return 0 }
+    }
+}
