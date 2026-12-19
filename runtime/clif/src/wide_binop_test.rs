@@ -21,18 +21,34 @@ fn compare(
         write_wide_slot(r.as_mut_ptr().cast(), r_bits, r_signed, false, rhs);
         let (_, ll) = header_and_limbs(l.as_ptr().cast());
         let (_, rl) = header_and_limbs(r.as_ptr().cast());
-        wide_binop_limbs(
-            expected.as_mut_ptr().cast(),
-            op,
-            ll,
-            l_bits,
-            l_signed,
-            rl,
-            r_bits,
-            r_signed,
-            dst_bits,
-            dst_signed,
-        );
+        if matches!(op, 3 | 4) {
+            let result = if op == 3 {
+                core_limbs::limbs_div_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
+            } else {
+                core_limbs::limbs_rem_floor(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits)
+            }
+            .expect("nonzero divisor");
+            write_wide_slot(
+                expected.as_mut_ptr().cast(),
+                dst_bits,
+                dst_signed,
+                false,
+                &result,
+            );
+        } else {
+            wide_binop_limbs(
+                expected.as_mut_ptr().cast(),
+                op,
+                ll,
+                l_bits,
+                l_signed,
+                rl,
+                r_bits,
+                r_signed,
+                dst_bits,
+                dst_signed,
+            );
+        }
         __faber_clif_v1_wide_limbs_binop(
             std::ptr::null(),
             actual.as_mut_ptr().cast(),
@@ -128,19 +144,19 @@ fn wide_binop_matches_limbs_for_mixed_widths_and_signs() {
 fn wide_binop_division_by_zero_traps() {
     if let Ok(op) = std::env::var("WIDE_BINOP_ZERO_CASE") {
         let op: i32 = op.parse().unwrap();
-        let mut lhs = [0_u64; 3];
-        let mut rhs = [0_u64; 3];
-        let mut out = [0_u64; 3];
+        let mut lhs = [0_u64; 5];
+        let mut rhs = [0_u64; 5];
+        let mut out = [0_u64; 5];
         unsafe {
-            write_wide_slot(lhs.as_mut_ptr().cast(), 128, true, false, &[1, 0]);
-            write_wide_slot(rhs.as_mut_ptr().cast(), 128, true, false, &[0, 0]);
+            write_wide_slot(lhs.as_mut_ptr().cast(), 256, true, false, &[1, 0]);
+            write_wide_slot(rhs.as_mut_ptr().cast(), 256, true, false, &[0, 0]);
             __faber_clif_v1_wide_limbs_binop(
                 std::ptr::null(),
                 out.as_mut_ptr().cast(),
                 op,
                 lhs.as_ptr().cast(),
                 rhs.as_ptr().cast(),
-                128,
+                256,
                 1,
             );
         }
