@@ -48,7 +48,7 @@ faber cost corpus/bench/integer-width/assert-u64.fab
 ## Baseline
 
 [baseline-1.40.0.json](baseline-1.40.0.json) records the interleaved run on
-aarch64-apple-darwin using the 1.40.0 release compiler. It includes the
+aarch64-apple-darwin using the 1.40.0-edge rolling compiler. The binary reports `faber 1.40.0`. It includes the
 source revision, compiler SHA-256 and all samples. The release predates
 the optimization work. Results are platform dependent.
 
