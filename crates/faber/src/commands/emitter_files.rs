@@ -122,6 +122,7 @@ pub(super) fn publish(
     for (i, file) in bundle.files.iter().enumerate() {
         let path = stage.path().join(i.to_string());
         fs::write(&path, &file.text)?;
+        super::phase_counts::record_persisted_write();
         #[cfg(unix)]
         if file.path == bundle.entry {
             use std::os::unix::fs::PermissionsExt;

@@ -410,6 +410,11 @@ impl ProviderUnitView {
     pub fn is_empty(&self) -> bool {
         self.units.is_empty()
     }
+
+    /// Iterate over `(import_path, carried)` entries in sorted import-path order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &CarriedProviderUnit)> {
+        self.units.iter().map(|(path, unit)| (path.as_str(), unit))
+    }
 }
 
 fn reject_unit_rational(

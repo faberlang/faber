@@ -2293,41 +2293,45 @@ fn analyze_cached_library_interface_body(
     let cached_unit: Option<AnalyzedModule> = None;
     let mut analysis = match cached_unit {
         Some(mut analysis) => {
+            crate::analyze::phase_counts::record_library_interface_reused_portable();
             #[cfg(feature = "hir-fhir")]
             HIR_SECTION_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _provider_summary =
                 radix_module::cap_provider_diagnostics(&mut analysis.diagnostics);
             analysis
         }
-        None => match analyze_source_with_kernel_template_admissions(
-            &session,
-            &import.module.interface_path.display().to_string(),
-            &analysis_source,
-            AnalyzeRequest {
-                cli_program: None,
-                contract,
-            },
-            &kernel_template_admissions,
-        ) {
-            Ok(mut analysis) => {
-                // Cap dependency-internal non-error diagnostics (`CapLevel::Allow`) so library
-                // internals never spam or fail a consumer build.
-                let _provider_summary =
-                    radix_module::cap_provider_diagnostics(&mut analysis.diagnostics);
-                analysis
+        None => {
+            crate::analyze::phase_counts::record_library_interface_analyzed();
+            match analyze_source_with_kernel_template_admissions(
+                &session,
+                &import.module.interface_path.display().to_string(),
+                &analysis_source,
+                AnalyzeRequest {
+                    cli_program: None,
+                    contract,
+                },
+                &kernel_template_admissions,
+            ) {
+                Ok(mut analysis) => {
+                    // Cap dependency-internal non-error diagnostics (`CapLevel::Allow`) so library
+                    // internals never spam or fail a consumer build.
+                    let _provider_summary =
+                        radix_module::cap_provider_diagnostics(&mut analysis.diagnostics);
+                    analysis
+                }
+                Err(diagnostics) => {
+                    return Err(diagnostics
+                        .into_iter()
+                        .find(Diagnostic::is_error)
+                        .unwrap_or_else(|| {
+                            crate::package_diagnostic_error(
+                                "library interface analysis failed without diagnostics",
+                            )
+                            .with_file(import.module.interface_path.display().to_string())
+                        }));
+                }
             }
-            Err(diagnostics) => {
-                return Err(diagnostics
-                    .into_iter()
-                    .find(Diagnostic::is_error)
-                    .unwrap_or_else(|| {
-                        crate::package_diagnostic_error(
-                            "library interface analysis failed without diagnostics",
-                        )
-                        .with_file(import.module.interface_path.display().to_string())
-                    }));
-            }
-        },
+        }
     };
     attach_library_provenance(
         &mut analysis,

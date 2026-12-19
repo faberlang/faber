@@ -45,6 +45,7 @@
 //! short names or arena indexes across files.
 
 use super::emitter_plugin::{self, Failure, Tier};
+use super::phase_counts;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -443,6 +444,24 @@ pub(super) enum PackageProviderCarriage {
 }
 
 #[cfg(feature = "hir-fhir")]
+fn count_carried_provider_snapshots(
+    view: &radix::module::driver::ProviderUnitView,
+    omitted_top_level: Option<&BTreeSet<String>>,
+) -> u64 {
+    let mut count = 0u64;
+    for (import_path, carried) in view.iter() {
+        if omitted_top_level.is_some_and(|omitted| omitted.contains(import_path)) {
+            continue;
+        }
+        if let Some(provider) = carried.lock_unit() {
+            count += 1;
+            count += count_carried_provider_snapshots(&provider.nested, None);
+        }
+    }
+    count
+}
+
+#[cfg(feature = "hir-fhir")]
 pub(super) fn encode_package_module_hir(
     source: &str,
     unit: &radix::module::driver::AnalyzedModule,
@@ -451,17 +470,29 @@ pub(super) fn encode_package_module_hir(
     selection: Option<&LocalProviderSelection>,
 ) -> Result<String, Failure> {
     match selection {
-        None => radix::services::encode_portable_hir_package_document(
-            source,
-            unit,
-            config,
-            host_float_widen,
-        ),
+        None => {
+            if phase_counts::is_active() {
+                let provider_snapshots =
+                    count_carried_provider_snapshots(&unit.provider_units, None);
+                phase_counts::record_hir_snapshot_encoded(provider_snapshots, 0);
+            }
+            radix::services::encode_portable_hir_package_document(
+                source,
+                unit,
+                config,
+                host_float_widen,
+            )
+        }
         Some(selection) => {
             let omitted: BTreeSet<String> = selection
                 .omittable_spellings(source)
                 .map(|spellings| spellings.keys().cloned().collect())
                 .unwrap_or_default();
+            if phase_counts::is_active() {
+                let provider_snapshots =
+                    count_carried_provider_snapshots(&unit.provider_units, Some(&omitted));
+                phase_counts::record_hir_snapshot_encoded(provider_snapshots, omitted.len() as u64);
+            }
             radix::services::encode_portable_hir_package_document_with_omitted_providers(
                 source,
                 unit,
@@ -549,13 +580,14 @@ pub(super) fn prepare_with_carriage(
             radix::module::diagnostics::render_plain(&diagnostic),
         )
     })?;
-    let (mut package, library_cache) =
+    let (mut package, library_cache) = phase_counts::measure_prepare(|| {
         radix::program::analyze::analyze_package_retaining_library_cache(
             &config,
             &input,
             &faber_cli::package::faber_analysis_seams(),
         )
-        .map_err(diagnostics)?;
+    })
+    .map_err(diagnostics)?;
     #[cfg(feature = "mir-clif")]
     if target == "rust" {
         radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)
@@ -687,6 +719,7 @@ pub(super) fn prepare_with_carriage(
     #[cfg(feature = "run")]
     let mir_providers = mir_omit_edge_guard
         .map(|omit| {
+            phase_counts::record_mir_package_prepared();
             let mir = radix::program::mir::prepare_external_mir_package(
                 package,
                 &config,
@@ -730,8 +763,10 @@ pub(super) fn prepare_with_carriage(
     let envelope: radix_hir_fhir::emitter_package::EmitterPackage =
         serde_json::from_value(metadata.clone()).map_err(|e| source_error(e.to_string()))?;
     envelope.validate().map_err(source_error)?;
-    std::fs::write(temp.path().join("package.json"), metadata.to_string())
+    let manifest_json = metadata.to_string();
+    std::fs::write(temp.path().join("package.json"), &manifest_json)
         .map_err(|e| transport_error("write", e))?;
+    phase_counts::record_manifest_write(manifest_json.len());
     Ok(temp)
 }
 
@@ -744,7 +779,9 @@ fn transport_error(operation: &str, error: std::io::Error) -> Failure {
 
 fn write_document(root: &Path, document: &str, tiers: &[(Tier, String)]) -> Result<(), Failure> {
     let text = emitter_plugin::bundle(tiers).map_err(Failure::from)?;
-    std::fs::write(root.join(document), text).map_err(|e| transport_error("write", e))
+    std::fs::write(root.join(document), &text).map_err(|e| transport_error("write", e))?;
+    phase_counts::record_document_write(text.len());
+    Ok(())
 }
 
 #[cfg(feature = "run")]
