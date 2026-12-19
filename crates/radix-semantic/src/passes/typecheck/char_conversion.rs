@@ -31,6 +31,15 @@ pub(crate) enum LitteraRow {
     Failable,
 }
 
+/// Whether `ty` is an exact-length single-scalar text or ASCII type (`string[1]` or `ascii[1]`).
+fn is_scalar_text_one(types: &TypeTable, ty: TypeId) -> bool {
+    matches!(
+        types.get(ty),
+        Type::BoundedString { capacity } | Type::BoundedAscii { capacity }
+            if matches!(types.get_index(*capacity), crate::IndexExpr::Literal(1))
+    )
+}
+
 /// Select the concrete code-point row, including its failure-channel behavior.
 ///
 /// Both types must already be resolved in `types`. An unsupported pair is a
@@ -40,22 +49,21 @@ pub(crate) fn code_point_conversion_row(
     source: TypeId,
     target: TypeId,
 ) -> Option<LitteraRow> {
-    let source = types.get(source);
-    let target = types.get(target);
-    if matches!(source, Type::Primitive(Primitive::Char))
+    let target_ty = types.get(target);
+    if is_scalar_text_one(types, source)
         && matches!(
-            target,
+            target_ty,
             Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
         )
     {
         return Some(LitteraRow::Infallible);
     }
-    let integer_source = match source {
+    let integer_source = match types.get(source) {
         Type::Primitive(Primitive::Int) => true,
         Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
         _ => false,
     };
-    if integer_source && matches!(target, Type::Primitive(Primitive::Char)) {
+    if integer_source && is_scalar_text_one(types, target) {
         return Some(LitteraRow::Failable);
     }
     None
@@ -117,21 +125,19 @@ impl TypeChecker<'_> {
 
     /// Classify supported digit/text pairs, returning `None` for ordinary fallthrough.
     ///
-    /// Bounded ASCII targets and wrapped text are not accepted by these bare-type
-    /// tests. Widening `littera` to `textus` belongs to the general dispatcher.
+    /// Wider bounded strings and wrapped text are not accepted by these
+    /// single-scalar tests. Widening `string[1]`/`ascii[1]` to `textus` belongs to
+    /// the general dispatcher.
     fn littera_text_row(&self, source: TypeId, target: TypeId) -> Option<LitteraRow> {
         let integer_source = self.is_integer_number(source);
         if integer_source && self.is_bare_ascii(target) {
             return Some(LitteraRow::Infallible);
         }
-        if integer_source && self.is_littera(target) {
+        if integer_source && (self.is_string_one(target) || self.is_bounded_ascii_one(target)) {
             return Some(LitteraRow::Failable);
         }
-        if self.is_littera(source) && self.is_integer_number(target) {
-            return Some(LitteraRow::Failable);
-        }
-        if self.is_littera(target)
-            && matches!(self.types.get(source), Type::Primitive(Primitive::String))
+        if (self.is_string_one(source) || self.is_bounded_ascii_one(source))
+            && self.is_integer_number(target)
         {
             return Some(LitteraRow::Failable);
         }

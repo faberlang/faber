@@ -4266,10 +4266,13 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Bool) => PrimitiveConversionFamily::Bivalens,
             Type::Primitive(Primitive::String) => PrimitiveConversionFamily::Text,
             Type::Primitive(Primitive::Ascii) => PrimitiveConversionFamily::Ascii,
-            // `'x'` is `ascii<1>`: the same conversion family as bare ascii,
-            // so `'a' ↦ textus` / `s[i] ↦ numerus` stay explicit widens.
-            // Multi-char `ascii<N>` converts through the bounded-string
-            // bridges instead of this scalar family.
+            // `string[1]` and `ascii[1]` share their family's conversion rules
+            // for widening and digit/code-point rows.
+            Type::BoundedString { capacity }
+                if matches!(self.types.get_index(*capacity), IndexExpr::Literal(1)) =>
+            {
+                PrimitiveConversionFamily::Text
+            }
             Type::BoundedAscii { capacity }
                 if matches!(self.types.get_index(*capacity), IndexExpr::Literal(1)) =>
             {
@@ -4463,7 +4466,7 @@ impl TypeChecker<'_> {
         }
         let source_is_text = matches!(
             self.types.get(self.peel_alias_chain(source_resolved)),
-            Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Char)
+            Type::Primitive(Primitive::String | Primitive::Ascii)
                 | Type::BoundedAscii { .. }
                 | Type::BoundedString { .. }
         );
@@ -4485,13 +4488,6 @@ impl TypeChecker<'_> {
 
         if self.types.equals(source, target) {
             return true;
-        }
-
-        // `littera` converts only along its widening chain
-        // (`ascii<1> ↦ littera ↦ textus`) here. The remaining text and code
-        // point conversions are dedicated rows, not scalar fallthrough.
-        if self.is_littera(source) || self.is_littera(target) {
-            return self.types.is_assignable(source, target);
         }
 
         if self.is_record_type(source) || self.is_record_type(target) {

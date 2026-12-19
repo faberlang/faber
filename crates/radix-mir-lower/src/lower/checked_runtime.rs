@@ -597,9 +597,11 @@ impl FunctionBuilder<'_> {
             vec![(negative, "MissingKey")]
         } else {
             let past_end_variant = match self.types.get(param_tys[0].semantic_id()) {
-                // Bare `ascii` is text (ASCII-only string with `littera`
-                // elements), so it raises the text variant like `textus`.
-                Type::Primitive(Primitive::String | Primitive::Ascii) => "TextIndexOutOfBounds",
+                // Bare and bounded `ascii` are text (ASCII-only cords with `ascii[1]`
+                // elements), so they raise the text variant like `textus`.
+                Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. } => "TextIndexOutOfBounds",
                 Type::Primitive(Primitive::Bytes) => "BytesIndexOutOfBounds",
                 _ => "ListIndexOutOfBounds",
             };

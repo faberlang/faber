@@ -661,15 +661,15 @@ fn string_and_ascii_literals_and_consts_seed_exact_length() {
          functio f() → textus {\n\
              sit textus s ← \"hello\"\n\
              sit ascii a ← 'hello'\n\
-             sit littera ch ← s.apud(4)\n\
-             sit littera ach ← a.apud(4)\n\
+             sit textus[1] ch ← s.apud(4)\n\
+             sit ascii[1] ach ← a.apud(4)\n\
              sit textus p1 ← s.sectio(2, 5)\n\
              sit textus p2 ← s.sectio(2, s.longitudo())\n\
              sit ascii<magnitudo 4> p3 ← a.sectio(1, 5)\n\
              sit ascii<magnitudo 4> p4 ← a.sectio(1, a.longitudo())\n\
              sit textus p5 ← K.sectio(0, 5)\n\
              sit textus p6 ← K.sectio(2, K.longitudo())\n\
-             si ch ≡ ach et p3 ≡ p4 {\n\
+             si ch ≡ \"o\" et ach ≡ 'o' et p3 ≡ p4 {\n\
                  redde p1 + p2 + p5 + p6\n\
              }\n\
              redde p1\n\
@@ -682,7 +682,7 @@ fn string_and_ascii_literals_and_consts_seed_exact_length() {
          }",
     );
     rejected(
-        "functio bad_at() → littera {\n\
+        "functio bad_at() → ascii[1] {\n\
              sit ascii a ← 'hi'\n\
              redde a.apud(2)\n\
          }",
@@ -696,12 +696,12 @@ fn slice_output_length_seeding_proves_nested_slice_and_length_call() {
              si s.longitudo() ≽ 5 {\n\
                  sit textus sub ← s.sectio(0, 3)\n\
                  sit textus inner ← sub.sectio(0, 3)\n\
-                 sit littera ch ← sub.apud(2)\n\
+                 sit textus[1] ch ← sub.apud(2)\n\
                  sit numerus n ← s.sectio(0, 3).longitudo()\n\
                  sit textus exact ← s.sectio(0, n)\n\
                  si i ≽ 0 et i + 2 ≼ s.longitudo() {\n\
                      sit textus win ← s.sectio(i, i + 2)\n\
-                     si ch ≡ 'x' {\n\
+                     si ch ≡ \"x\" {\n\
                          redde inner + exact + win.sectio(0, 2)\n\
                      }\n\
                      redde inner + exact + win.sectio(0, 2)\n\
@@ -822,10 +822,10 @@ fn shape_obligations_record_proven_slices_ats_and_suffix_slices() {
                       si s.initium(\"::\") {\n\
                           sit textus head ← s.sectio(0, 2)\n\
                           sit textus tail ← s.sectio(2, s.longitudo())\n\
-                          sit littera ch ← s.apud(0)\n\
+                          sit textus[1] ch ← s.apud(0)\n\
                           sit textus fallback_tail ← s.sectio(k, s.longitudo()) ⊥ \"\"\n\
                           sit textus fallback_mid ← s.sectio(k, k + 2) ⊥ \"\"\n\
-                          sit littera fallback_ch ← s.apud(k) ⊥ ' '\n\
+                          sit textus[1] fallback_ch ← s.apud(k) ⊥ \" \"\n\
                           si ch ≡ fallback_ch {\n\
                               redde head + tail + fallback_tail + fallback_mid\n\
                           }\n\

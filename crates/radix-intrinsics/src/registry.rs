@@ -280,8 +280,8 @@ intrinsic_ids! {
 /// consumer checks. A family alone neither authorizes a source spelling nor proves a call valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntrinsicReceiver {
-    /// Character receiver family, reserved for scalar classification methods.
-    Char,
+    /// Single-scalar text receiver family (`string[1]` and `ascii[1]`), reserved for scalar classification methods.
+    ScalarText,
     /// List methods, also shared by byte buffers; capacity and length ranges stay in the type.
     List,
     /// Map methods parameterized by key and value types; callers adapt ledger receivers here.
@@ -410,10 +410,14 @@ pub enum IntrinsicReturnKind {
     Int,
     /// A text result, not the receiver element type.
     String,
-    /// A single Unicode scalar (`char` / `littera`).
-    Char,
-    /// A single Unicode scalar or `nihil` for an unavailable element read.
-    OptionChar,
+    /// A single-scalar string result (`string[1]`).
+    StringOne,
+    /// A single-scalar string or `none` for an unavailable element read (`string[1] ∪ none`).
+    OptionStringOne,
+    /// A single-scalar ASCII result (`ascii[1]`).
+    AsciiOne,
+    /// A single-scalar ASCII or `none` for an unavailable element read (`ascii[1] ∪ none`).
+    OptionAsciiOne,
     /// The receiver element or atomic payload type; sparse reads use zero for absent entries.
     Inner,
     /// The map value type `V`, used for the checked `tabula.apud` read.
@@ -494,8 +498,10 @@ pub enum IntrinsicReturnKind {
     /// Text or `nihil` for an unavailable read/capture.
     /// For capture groups, absence includes both a nonexistent group and a nonparticipating one.
     OptionString,
-    /// A `cursor<littera>` for walking text or ASCII scalars, not byte offsets.
-    CursorChar,
+    /// A `cursor<string[1]>` for walking text scalars, not byte offsets.
+    CursorStringOne,
+    /// A `cursor<ascii[1]>` for walking ASCII scalars, not byte offsets.
+    CursorAsciiOne,
     /// The type bound to the first declared type generic, validated as a tensor for `formata`.
     GenericType,
 }
@@ -1409,16 +1415,21 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Set, "symmetrica", 1, &[IntrinsicParamKind::SetInner], SetInner, collection SymmetricDifference),
     intrinsic!(Set, "unio", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Union),
     intrinsic!(Set, "vacua", 0, &[], Bool, collection IsEmpty),
-    // littera — scalar classifications are ordinary bool-returning methods.
-    intrinsic!(Char, "digit", 0, &[], Bool, char_classification Digit),
-    intrinsic!(Char, "letter", 0, &[], Bool, char_classification Letter),
-    intrinsic!(Char, "space", 0, &[], Bool, char_classification Space),
-    intrinsic!(Char, "upper", 0, &[], Bool, char_classification Upper),
-    intrinsic!(Char, "lower", 0, &[], Bool, char_classification Lower),
-    intrinsic!(Char, "control", 0, &[], Bool, char_classification Control),
-    intrinsic!(Char, "ascii", 0, &[], Bool, char_classification Ascii),
+    // scalar text (`string[1]` / `ascii[1]`) — scalar classifications are ordinary bool-returning methods.
+    intrinsic!(ScalarText, "digit", 0, &[], Bool, char_classification Digit),
+    intrinsic!(ScalarText, "letter", 0, &[], Bool, char_classification Letter),
+    intrinsic!(ScalarText, "space", 0, &[], Bool, char_classification Space),
+    intrinsic!(ScalarText, "upper", 0, &[], Bool, char_classification Upper),
+    intrinsic!(ScalarText, "lower", 0, &[], Bool, char_classification Lower),
+    intrinsic!(ScalarText, "control", 0, &[], Bool, char_classification Control),
+    intrinsic!(ScalarText, "ascii", 0, &[], Bool, char_classification Ascii),
     // ascii
-    intrinsic!(Ascii, "cursor", 0, &[], CursorChar, collection CordCursor),
+    intrinsic!(Ascii, IntrinsicId::Get.canonical_key(), 1, &[IntrinsicParamKind::IntIndex], OptionAsciiOne, collection Index),
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(Ascii, "apud", 1, &[IntrinsicParamKind::IntIndex], AsciiOne, collection Index)
+    },
+    intrinsic!(Ascii, "cursor", 0, &[], CursorAsciiOne, collection CordCursor),
     intrinsic!(
         Ascii,
         IntrinsicId::TextBytes.canonical_key(),
@@ -1436,15 +1447,15 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         TextBytesView,
         TextBytesView
     ),
-    intrinsic!(String, IntrinsicId::Get.canonical_key(), 1, &[IntrinsicParamKind::IntIndex], OptionChar, collection Index),
+    intrinsic!(String, IntrinsicId::Get.canonical_key(), 1, &[IntrinsicParamKind::IntIndex], OptionStringOne, collection Index),
     // Text follows the same optional/checked element read split as lists: both read a single
-    // Unicode scalar (`char` / `littera`), while an out-of-range index uses the alternate exit.
+    // Unicode scalar (`string[1]`), while an out-of-range index uses the alternate exit.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(String, "apud", 1, &[IntrinsicParamKind::IntIndex], Char, collection Index)
+        ..intrinsic!(String, "apud", 1, &[IntrinsicParamKind::IntIndex], StringOne, collection Index)
     },
     intrinsic!(String, IntrinsicId::Contains.canonical_key(), 1, &[IntrinsicParamKind::String], Bool, collection Contains),
-    intrinsic!(String, "cursor", 0, &[], CursorChar, collection CordCursor),
+    intrinsic!(String, "cursor", 0, &[], CursorStringOne, collection CordCursor),
     intrinsic!(String, "divide", 1, &[IntrinsicParamKind::String], StringArray, collection Split),
     intrinsic!(String, IntrinsicId::EndsWith.canonical_key(), 1, &[IntrinsicParamKind::String], Bool, collection EndsWith),
     intrinsic!(String, IntrinsicId::StartsWith.canonical_key(), 1, &[IntrinsicParamKind::String], Bool, collection StartsWith),

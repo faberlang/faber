@@ -1060,12 +1060,12 @@ locale = "en"
 +++
 main {
     let list<b8> raw ← |3c 00 00 00|
-    let char big ← 'A'
+    let ascii[1] big ← 'A'
     let u16 a ← raw[0‥2] ↦ u16 via le
     let f16 b ← a ↦ b16 ↦ f16
     let int c ← "ff" ↦ i32 via hex ⊥ 0
     let u32 d ← big ↦ u32 via code
-    let char e ← 65 ↦ char via code ⊥ '?'
+    let string[1] e ← 65 ↦ string[1] via code ⊥ "?"
     let int via ← c
     print via
 }
@@ -1087,7 +1087,7 @@ fn convert_keeps_hints_in_the_via_clause() {
         ("↦ i32 via hex ⊥ 0", "the clause binds before the default"),
         ("↦ u32 via code", "the code-point read"),
         (
-            "↦ char via code ⊥ '?'",
+            "↦ string[1] via code ⊥ \"?\"",
             "the code-point build keeps its clause",
         ),
     ] {
@@ -1104,7 +1104,7 @@ fn convert_keeps_hints_in_the_via_clause() {
         "`via` stays an ordinary name:\n{formatted}"
     );
     assert!(latin.contains("↦ u16 via le"), "{latin}");
-    assert!(latin.contains("↦ littera via code ⊥ '?'"), "{latin}");
+    assert!(latin.contains("↦ textus[1] via code ⊥ \"?\""), "{latin}");
 }
 
 #[test]

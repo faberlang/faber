@@ -96,8 +96,8 @@ pub(crate) enum Num {
     Bool,
     /// Text or ASCII sharing the runtime text-handle representation.
     Text,
-    /// A `littera`: a text handle containing one Unicode scalar, not an integer code point.
-    Char,
+    /// A single-scalar text or ASCII value (`string[1]` or `ascii[1]`), carried as a text handle.
+    ScalarText { ascii: bool },
     /// A `regex`: a compiled program behind a handle.
     Regex,
     /// A fixed-point decimal (`d64`, bare `decimal`, or `decimal[W, S]`): an exact decimal behind a handle.
@@ -251,7 +251,26 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
         } if width.is_float() => Some(Num::RangedFloat(*policy, *width, *lo, *hi, *hi_inclusive)),
         Type::Primitive(Primitive::Bool) => Some(Num::Bool),
         Type::Primitive(Primitive::String | Primitive::Ascii) => Some(Num::Text),
-        Type::Primitive(Primitive::Char) => Some(Num::Char),
+        Type::BoundedString { capacity } => {
+            if matches!(
+                table.get_index(*capacity),
+                radix_types::IndexExpr::Literal(1)
+            ) {
+                Some(Num::ScalarText { ascii: false })
+            } else {
+                Some(Num::Text)
+            }
+        }
+        Type::BoundedAscii { capacity } => {
+            if matches!(
+                table.get_index(*capacity),
+                radix_types::IndexExpr::Literal(1)
+            ) {
+                Some(Num::ScalarText { ascii: true })
+            } else {
+                Some(Num::Text)
+            }
+        }
         Type::Primitive(Primitive::Regex) => Some(Num::Regex),
         Type::Primitive(Primitive::Json | Primitive::Value) => Some(Num::Dyn),
         // An absent open-data value is the box's null.
@@ -309,18 +328,7 @@ pub(crate) fn numeric_conversion(
     let target_is_u64 = super::is_trapping_u64(resolve(table, target));
     let target_is_bare_int = matches!(resolve(table, target), Type::Primitive(Primitive::Int));
     let target = num_of(table, target)?;
-    // Character literals have the semantic type ascii<1>, but use the same text handle
-    // and digit/code conversion as a char. Keep other bounded ASCII conversions unchanged.
     let source = match resolve(table, source) {
-        Type::BoundedAscii { capacity }
-            if matches!(target, Num::Int(_))
-                && matches!(
-                    table.get_index(*capacity),
-                    radix_types::IndexExpr::Literal(1)
-                ) =>
-        {
-            Num::Char
-        }
         Type::WitnessRangedInt { width, .. } => {
             let (low, high) = super::store::witness_source_range(*width, target_is_u64)?;
             Num::Int(IntKind {
@@ -354,12 +362,18 @@ pub(crate) fn numeric_conversion(
             Num::Float(_),
         )
         | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
-        | (Num::Text | Num::Int(_), Num::Char)
+        | (Num::Text | Num::Int(_), Num::ScalarText { .. })
         | (Num::Text, Num::Regex)
         | (Num::Text | Num::Float(_) | Num::Dec(_) | Num::Inf, Num::Inf | Num::Dec(_))
         | (Num::Inf, Num::Text)
         | (
-            Num::Float(_) | Num::Bool | Num::Text | Num::Char | Num::Nil | Num::Ins(_) | Num::Inf,
+            Num::Float(_)
+            | Num::Bool
+            | Num::Text
+            | Num::ScalarText { .. }
+            | Num::Nil
+            | Num::Ins(_)
+            | Num::Inf,
             Num::Dyn,
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
@@ -379,7 +393,7 @@ pub(crate) fn numeric_conversion(
             to.policy == IntPolicy::Trap
                 || (matches!(to.policy, IntPolicy::Wrap | IntPolicy::Saturate) && !to.ranged)
         }
-        (Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
+        (Num::Bool | Num::ScalarText { .. }, Num::Int(to)) => to.policy == IntPolicy::Trap,
         // The epoch read is the inverse of the `(Int, Ins)` unit rule; policy
         // words keep their refusals.
         (Num::Ins(_), Num::Int(to)) => to.policy == IntPolicy::Trap,
@@ -1671,7 +1685,7 @@ impl FunctionLower<'_, '_> {
             Num::Float(_) | Num::PolicyFloat(..) | Num::RangedFloat(..) => Rep::Float,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
-            Num::Char => Rep::Char,
+            Num::ScalarText { .. } => Rep::Text,
             Num::Regex => Rep::Regex,
             Num::Dec(_) => Rep::Dec,
             Num::Dyn => Rep::Opt,
@@ -3184,7 +3198,7 @@ impl FunctionLower<'_, '_> {
                     )
                 }
                 _ => match rep_of(self.state.input.types, field_ty)? {
-                    rep @ (Rep::Int | Rep::Float | Rep::Bool | Rep::Text | Rep::Char) => {
+                    rep @ (Rep::Int | Rep::Float | Rep::Bool | Rep::Text) => {
                         let tag = Self::cell_tag(self.state.input.types, rep, field_ty)?;
                         (self.builder.ins().iconst(types::I32, tag), bits)
                     }
@@ -3638,25 +3652,36 @@ impl FunctionLower<'_, '_> {
                 }
                 Ok((bits, text_tag, failure))
             }
-            Type::Primitive(Primitive::Char) => {
+            Type::BoundedString { capacity } => {
+                let radix_types::IndexExpr::Literal(expected_len) =
+                    self.state.input.types.get_index(*capacity)
+                else {
+                    return Err(crate::lower::decline_not_yet!(
+                        "struct_json_field_kind",
+                        "struct json field kind"
+                    ));
+                };
+                let expected_len = *expected_len;
                 let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
                 let (present, payload_bits) = payload(self, text_tag)?;
                 let empty = self.text_literal(b"")?;
                 let empty = self.element_bits_unpinned(empty, Rep::Text)?;
-                // `char_from_text` dereferences its argument, so never pass the null payload from
-                // an absent entry or the payload bits of a wrong-kind box.
                 let bits = self.builder.ins().select(present, payload_bits, empty);
-                let checked = self
-                    .call_runtime(&abi::CHAR_FROM_TEXT, &[bits])?
-                    .ok_or_else(|| Decline::new("struct character validation result"))?;
-                let invalid = self.builder.ins().icmp(IntCC::Equal, checked, zero_bits);
+                let len = self
+                    .call_runtime(&abi::TEXT_LEN, &[bits])?
+                    .ok_or_else(|| Decline::new("struct bounded string validation result"))?;
+                let bound = self.builder.ins().iconst(
+                    types::I64,
+                    i64::try_from(expected_len).map_err(|_| Decline::new("capacity"))?,
+                );
+                let invalid = self.builder.ins().icmp(IntCC::NotEqual, len, bound);
                 let invalid = self.builder.ins().band(invalid, present);
                 let mut failure = wrong_kind(self, present);
                 failure = self.builder.ins().bor(failure, invalid);
-                // A character has no empty default, and is missing under both policies.
-                failure = self.builder.ins().bor(absent, failure);
-                let char_tag = self.builder.ins().iconst(types::I32, abi::TAG_CHAR);
-                Ok((bits, char_tag, failure))
+                if expected_len > 0 || json_origin {
+                    failure = self.builder.ins().bor(absent, failure);
+                }
+                Ok((bits, text_tag, failure))
             }
             Type::Struct(inner) => {
                 let inner = *inner;
@@ -4292,9 +4317,10 @@ impl FunctionLower<'_, '_> {
             (Num::Nil, Num::Dyn) => (value, None),
             (Num::Float(_), Num::Int(to)) => self.float_to_int(conversion, to, value)?,
             (Num::Text, Num::Int(to)) => self.text_to_int(conversion, to, value)?,
-            (Num::Int(_) | Num::Float(_) | Num::Bool | Num::Text | Num::Char, Num::Dyn) => {
-                self.box_numeric_scalar(plan, value)?
-            }
+            (
+                Num::Int(_) | Num::Float(_) | Num::Bool | Num::Text | Num::ScalarText { .. },
+                Num::Dyn,
+            ) => self.box_numeric_scalar(plan, value)?,
             (Num::Dyn, target)
                 if matches!(target, Num::Int(_) | Num::Float(_) | Num::Bool | Num::Text) =>
             {
@@ -4363,9 +4389,13 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Dec(_), Num::Int(to)) => self.convert_dec_int(conversion, value, to)?,
             (Num::Text, Num::Regex) => self.convert_text_regex(value)?,
-            (Num::Text, Num::Char) => self.convert_text_char(value)?,
-            (Num::Int(_), Num::Char) => self.convert_int_char(conversion, value)?,
-            (Num::Char, Num::Int(_)) => self.convert_char_int(conversion, value)?,
+            (Num::Text, Num::ScalarText { ascii }) => self.convert_text_char(value, ascii)?,
+            (Num::Int(_), Num::ScalarText { ascii }) => {
+                self.convert_int_char(conversion, value, ascii)?
+            }
+            (Num::ScalarText { .. }, Num::Int(to)) => {
+                self.convert_char_int(conversion, to, value)?
+            }
             (Num::Text, Num::Float(width)) => {
                 let (parsed, failure) = self.convert_text_float(value)?;
                 // Parsing produces f64 first; any narrowing is a separate round trip through
@@ -4956,26 +4986,44 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Require text containing one Unicode scalar; null from the runtime becomes character failure.
-    fn convert_text_char(&mut self, value: Value) -> Lowered<(Value, Option<(Value, Failure)>)> {
+    /// Require text containing one Unicode scalar (and single byte when targeting `ascii[1]`).
+    fn convert_text_char(
+        &mut self,
+        value: Value,
+        ascii: bool,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         Ok({
             let letter = self
                 .call_runtime(&abi::CHAR_FROM_TEXT, &[value])?
                 .ok_or_else(|| Decline::new("letter result"))?;
-            self.letter_or_failure(letter, label::TEXT)
+            let (letter, mut failure) = self.letter_or_failure(letter, label::TEXT);
+            if ascii {
+                let byte_len = self
+                    .call_runtime(&abi::TEXT_BYTE_LEN, &[value])?
+                    .ok_or_else(|| Decline::new("byte length result"))?;
+                let one = self.builder.ins().iconst(types::I64, 1);
+                let not_ascii = self.builder.ins().icmp(IntCC::NotEqual, byte_len, one);
+                if let Some((failed, info)) = failure.take() {
+                    let combined = self.builder.ins().bor(failed, not_ascii);
+                    failure = Some((combined, info));
+                }
+            }
+            (letter, failure)
         })
     }
 
     /// Interpret an integer as a code point when hinted, otherwise as a decimal digit.
     ///
-    /// Both runtime constructors use null to signal an invalid character conversion.
+    /// Code-point targets into `ascii[1]` reject values above `127`.
     fn convert_int_char(
         &mut self,
         conversion: &MirConversion,
         value: Value,
+        ascii: bool,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         Ok({
-            let symbol = if self.has_code_point_hint(&conversion.params) {
+            let code_point = self.has_code_point_hint(&conversion.params);
+            let symbol = if code_point {
                 &abi::CHAR_FROM_CODE
             } else {
                 &abi::CHAR_FROM_DIGIT
@@ -4983,37 +5031,51 @@ impl FunctionLower<'_, '_> {
             let letter = self
                 .call_runtime(symbol, &[value])?
                 .ok_or_else(|| Decline::new("letter result"))?;
-            self.letter_or_failure(letter, label::INT)
+            let (letter, mut failure) = self.letter_or_failure(letter, label::INT);
+            if code_point && ascii {
+                let limit = self.builder.ins().iconst(types::I64, 127);
+                let non_ascii = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThan, value, limit);
+                if let Some((failed, info)) = failure.take() {
+                    let combined = self.builder.ins().bor(failed, non_ascii);
+                    failure = Some((combined, info));
+                }
+            }
+            (letter, failure)
         })
     }
 
-    /// Read a character's code point when hinted, otherwise its decimal digit value.
-    ///
-    /// Code-point extraction needs no failure flag for a valid character; digit extraction uses
-    /// a negative runtime result as failure. The source must be a valid character handle.
+    /// Read a character's code point when hinted, its radix-parsed integer when radix-hinted,
+    /// otherwise its decimal digit value.
     fn convert_char_int(
         &mut self,
         conversion: &MirConversion,
+        to: IntKind,
         value: Value,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
-        Ok({
-            if self.has_code_point_hint(&conversion.params) {
-                let code = self
-                    .call_runtime(&abi::CHAR_CODE, &[value])?
-                    .ok_or_else(|| Decline::new("code point result"))?;
-                (code, None)
-            } else {
-                let digit = self
-                    .call_runtime(&abi::CHAR_DIGIT, &[value])?
-                    .ok_or_else(|| Decline::new("digit result"))?;
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let failed = self.builder.ins().icmp(IntCC::SignedLessThan, digit, zero);
-                (
-                    digit,
-                    Some((failed, Failure::conversion("Failed", "littera", "numerus"))),
-                )
-            }
-        })
+        if self.has_code_point_hint(&conversion.params) {
+            let code = self
+                .call_runtime(&abi::CHAR_CODE, &[value])?
+                .ok_or_else(|| Decline::new("code point result"))?;
+            Ok((code, None))
+        } else if self.has_radix_hint(&conversion.params) {
+            self.text_to_int(conversion, to, value)
+        } else {
+            let digit = self
+                .call_runtime(&abi::CHAR_DIGIT, &[value])?
+                .ok_or_else(|| Decline::new("digit result"))?;
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::SignedLessThan, digit, zero);
+            Ok((
+                digit,
+                Some((
+                    failed,
+                    Failure::conversion("Failed", label::CHAR, label::INT),
+                )),
+            ))
+        }
     }
 
     /// Parse text into an `f64` payload and snapshot its runtime status before further conversion.
@@ -5569,6 +5631,16 @@ impl FunctionLower<'_, '_> {
                 _ => None,
             })
             .unwrap_or(default)
+    }
+
+    /// Whether a conversion's parameter list carries a `hex`/`bin`/`oct` radix hint.
+    pub(super) fn has_radix_hint(&self, params: &[radix_lexer::Symbol]) -> bool {
+        params.iter().any(|param| {
+            matches!(
+                self.state.input.interner.resolve(*param),
+                "hex" | "bin" | "oct"
+            )
+        })
     }
 
     /// The digit base a conversion's `hex`/`bin`/`oct` hint names; decimal otherwise.

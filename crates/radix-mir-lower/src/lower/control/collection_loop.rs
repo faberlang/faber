@@ -375,9 +375,14 @@ impl FunctionBuilder<'_> {
                     None => CollectionIteraKind::Unsupported,
                 }
             }
-            Type::Primitive(Primitive::String | Primitive::Ascii) if matches!(mode, HirForMode::From) => {
-                CollectionIteraKind::Text(self.types.primitive(Primitive::Char))
-            }
+            Type::Primitive(Primitive::String) if matches!(mode, HirForMode::From) => self
+                .types
+                .find_bounded_string_one()
+                .map_or(CollectionIteraKind::Unsupported, CollectionIteraKind::Text),
+            Type::Primitive(Primitive::Ascii) if matches!(mode, HirForMode::From) => self
+                .types
+                .find_bounded_ascii_one()
+                .map_or(CollectionIteraKind::Unsupported, CollectionIteraKind::Text),
             // Queue/stack walks expose values only; no index iteration is invented here.
             Type::Queue(item) | Type::BoundedQueue { element: item, .. } if matches!(mode, HirForMode::From) => {
                 CollectionIteraKind::Queue(*item)

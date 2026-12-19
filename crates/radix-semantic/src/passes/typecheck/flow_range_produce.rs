@@ -556,7 +556,15 @@ impl TypeChecker<'_> {
             IntrinsicReturnKind::SameAsReceiver => self.builtin_families(receiver),
             IntrinsicReturnKind::ArrayInner => Some(vec![IntrinsicReceiver::List]),
             IntrinsicReturnKind::String => Some(vec![IntrinsicReceiver::String]),
-            IntrinsicReturnKind::Char => Some(vec![IntrinsicReceiver::Char]),
+            IntrinsicReturnKind::StringOne => Some(vec![
+                IntrinsicReceiver::ScalarText,
+                IntrinsicReceiver::String,
+            ]),
+            IntrinsicReturnKind::AsciiOne => Some(vec![
+                IntrinsicReceiver::ScalarText,
+                IntrinsicReceiver::Ascii,
+                IntrinsicReceiver::String,
+            ]),
             IntrinsicReturnKind::Int => Some(vec![IntrinsicReceiver::Numeric]),
             _ => None,
         }

@@ -4608,7 +4608,6 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) ->
                 Primitive::Int
                 | Primitive::Float
                 | Primitive::Ascii
-                | Primitive::Char
                 | Primitive::Bytes,
             )
             | crate::Type::SizedNumeric(..)
@@ -4616,6 +4615,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) ->
             | crate::Type::SaturatingWord(_)
             | crate::Type::PolicyFloat(..)
             | crate::Type::BoundedAscii { .. }
+            | crate::Type::BoundedString { .. }
             | crate::Type::BoundedBytes { .. }
             | crate::Type::Vector(..)
             // `octeti ↦ tensor<E, [shape]> via be|le` (byte reinterpretation).

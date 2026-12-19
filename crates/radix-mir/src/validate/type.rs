@@ -717,10 +717,14 @@ impl Validator<'_, '_> {
             }
             self.require_numerus_index(index, span, "textus index is not numerus");
         }
-        self.primitive(Primitive::Char)
+        if let Some(id) = self.context.types.find_bounded_string_one() {
+            MirType::semantic(id)
+        } else {
+            self.primitive(Primitive::String)
+        }
     }
 
-    /// Index ascii text: a range produces a `text` window, a scalar index reads one character.
+    /// Index ascii text: a range produces an `ascii` window, a scalar index reads `ascii[1]`.
     /// Supplied scalar indices or range bounds must be integer-assignable; an absent index
     /// type skips this check. Type errors do not suppress the result.
     fn project_ascii_index(
@@ -740,7 +744,11 @@ impl Validator<'_, '_> {
             }
             self.require_numerus_index(index, span, "ascii index is not numerus");
         }
-        self.primitive(Primitive::Char)
+        if let Some(id) = self.context.types.find_bounded_ascii_one() {
+            MirType::semantic(id)
+        } else {
+            self.primitive(Primitive::Ascii)
+        }
     }
 
     /// Preserve the byte-buffer carrier for a range, or derive a scalar byte type.
@@ -1383,7 +1391,11 @@ impl Validator<'_, '_> {
     /// on the producer for the single-scalar payload requirement.
     fn littera_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
         matches!(operand, MirOperand::Constant(MirConstant::Ascii(_)))
-            && matches!(self.type_kind(expected), Type::Primitive(Primitive::Char))
+            && matches!(
+                self.type_kind(expected),
+                Type::BoundedAscii { capacity }
+                    if matches!(self.context.types.get_index(*capacity), IndexExpr::Literal(1))
+            )
     }
 
     /// Admit a default-typed float literal in a policy-float slot.

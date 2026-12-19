@@ -754,7 +754,8 @@ impl FunctionBuilder<'_> {
         let method_name = self.resolve_method_name(method)?.to_owned();
         if let Some(receiver_ty) = receiver.ty {
             let payload = self.normalized_type(self.method_receiver_payload_id(receiver_ty));
-            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+            if let Some(entry) =
+                radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &method_name, args.len())
                 && let radix_intrinsics::IntrinsicMirKind::CharClassification(predicate) = entry.mir_kind
             {
                 let lowered_receiver = self.lower_expr_value(receiver)?;
@@ -1198,32 +1199,36 @@ impl FunctionBuilder<'_> {
                 Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
             )
         });
-        // The registry admits bounded cords, but these text intrinsic rows require `textus`.
-        let mut widened_text_receiver = false;
+        // The registry admits bounded cords, but these text intrinsic rows require unbounded
+        // text (`textus`, or `ascii` for `Index` on bounded ASCII to preserve `ascii[1]`).
+        let mut widened_text_receiver: Option<MirType> = None;
         if is_text_receiver_op(op)
             && let Some(source_ty) = self.expr_ty(receiver)
-            && matches!(
-                self.normalized_type(source_ty.semantic_id()),
-                Type::BoundedString { .. } | Type::BoundedAscii { .. }
-            )
+            && let source_kind = self.normalized_type(source_ty.semantic_id())
+            && matches!(source_kind, Type::BoundedString { .. } | Type::BoundedAscii { .. })
         {
-            let textus = MirType::semantic(self.types.primitive(Primitive::String));
+            let target_prim = if op == MirCollectionOp::Index && matches!(source_kind, Type::BoundedAscii { .. }) {
+                Primitive::Ascii
+            } else {
+                Primitive::String
+            };
+            let widened_ty = MirType::semantic(self.types.primitive(target_prim));
             lowered_receiver = self.runtime_call_value(
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
                     source_ty,
-                    target_ty: textus,
+                    target_ty: widened_ty,
                     params: Vec::new(),
                     recovery: None,
                     recovery_block: None,
                     struct_defaults: Vec::new(),
                 }),
                 vec![lowered_receiver],
-                textus,
+                widened_ty,
                 expr.span,
             );
-            widened_text_receiver = true;
+            widened_text_receiver = Some(widened_ty);
         }
         if matches!(op, MirCollectionOp::TensorGet | MirCollectionOp::TensorSet)
             && let Some(lowered) = self.lower_kernel_checked_tensor_access(
@@ -1307,6 +1312,9 @@ impl FunctionBuilder<'_> {
                 continue;
             }
             let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
+            if op == MirCollectionOp::Contains && index == 0 && self.is_text_receiver(receiver) {
+                lowered_arg = self.widen_text_argument(lowered_arg, &arg.expr)?;
+            }
             if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
                 lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
                 lowered_arg = self.lift_extremum_operand_to_call_width(lowered_arg, &arg.expr, expr_ty);
@@ -1381,11 +1389,7 @@ impl FunctionBuilder<'_> {
             && self.device.role.is_none()
             && !self.context.shapes.proven_ats.contains(&expr.id)
         {
-            let receiver_ty = if widened_text_receiver {
-                Some(MirType::semantic(self.types.primitive(Primitive::String)))
-            } else {
-                self.checked_tensor_receiver_ty(receiver)
-            };
+            let receiver_ty = widened_text_receiver.or_else(|| self.checked_tensor_receiver_ty(receiver));
             let (Some(index_ty), Some(receiver_ty)) = (self.expr_ty(&args[0].expr), receiver_ty) else {
                 return None;
             };
@@ -1430,11 +1434,7 @@ impl FunctionBuilder<'_> {
                     op = MirCollectionOp::TextSliceBytes;
                 }
             } else {
-                let receiver_ty = if widened_text_receiver {
-                    Some(MirType::semantic(self.types.primitive(Primitive::String)))
-                } else {
-                    self.checked_tensor_receiver_ty(receiver)
-                };
+                let receiver_ty = widened_text_receiver.or_else(|| self.checked_tensor_receiver_ty(receiver));
                 if let (Some(start_ty), Some(receiver_ty)) = (self.expr_ty(&args[0].expr), receiver_ty) {
                     let helper_op = if is_ascii_receiver {
                         MirCollectionOp::TextSliceBytes

@@ -1272,24 +1272,33 @@ fn scalars_write_into_a_byte_buffer_of_their_width() {
 }
 
 #[test]
-fn letters_convert_to_and_from_numbers_and_texts() {
+fn scalar_text_one_converts_to_and_from_numbers_and_texts() {
     let mut f = Fixture::new();
-    let letter = f.primitive(Primitive::Char);
+    let one = f.types.intern_index(radix_types::IndexExpr::Literal(1));
+    let letter = f.types.intern(Type::BoundedString { capacity: one });
+    let ascii_one = f.types.bounded_ascii(one);
     let text = f.primitive(Primitive::String);
     let int = f.primitive(Primitive::Int);
     let u32_ = f.sized(Primitive::Int, NumericWidth::U32);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     assert!(f.supported(text, letter));
     assert!(f.supported(int, letter));
+    assert!(f.supported(int, ascii_one));
     assert!(f.supported(letter, int));
     assert!(f.supported(letter, u32_));
-    // A letter becomes text through the display path, not a plan.
+    assert!(f.supported(ascii_one, int));
+    assert!(f.supported(ascii_one, u32_));
+    // A string[1] widens to text through assignment / Seq::Release, not numeric conversion.
     assert!(!f.supported(letter, text));
     // A policy word target stays declined.
     assert!(!f.supported(letter, wrapping_unsigned_byte));
     assert_eq!(
         rep_of(&f.types, MirType::semantic(letter)),
-        Ok(super::Rep::Char)
+        Ok(super::Rep::Text)
+    );
+    assert_eq!(
+        rep_of(&f.types, MirType::semantic(ascii_one)),
+        Ok(super::Rep::Text)
     );
 }
 

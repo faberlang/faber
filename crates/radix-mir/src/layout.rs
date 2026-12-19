@@ -1198,7 +1198,6 @@ fn layout_kind_for_type(
         },
         Type::Primitive(
             Primitive::Ascii
-            | Primitive::Char
             | Primitive::String
             | Primitive::None
             | Primitive::Unknown

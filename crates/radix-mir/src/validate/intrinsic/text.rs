@@ -370,6 +370,12 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
+        let expect_ascii = first_arg_ty.is_some_and(|receiver_ty| {
+            matches!(
+                self.type_kind(receiver_ty),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+        });
         if let Some(receiver_ty) = first_arg_ty
             && !matches!(
                 self.type_kind(receiver_ty),
@@ -380,8 +386,34 @@ impl Validator<'_, '_> {
         {
             self.error(span, "cord cursor receiver is not ascii or textus");
         }
-        if !matches!(self.type_kind(call.return_ty), Type::Cursor(_)) {
-            self.error(span, "cord cursor result is not a cursor");
+        match self.type_kind(call.return_ty) {
+            Type::Cursor(elem) => {
+                let elem_ok = if expect_ascii {
+                    matches!(
+                        self.context.types.get(*elem),
+                        Type::BoundedAscii { capacity }
+                            if matches!(
+                                self.context.types.get_index(*capacity),
+                                radix_types::IndexExpr::Literal(1)
+                            )
+                    )
+                } else if first_arg_ty.is_some() {
+                    matches!(
+                        self.context.types.get(*elem),
+                        Type::BoundedString { capacity }
+                            if matches!(
+                                self.context.types.get_index(*capacity),
+                                radix_types::IndexExpr::Literal(1)
+                            )
+                    )
+                } else {
+                    true
+                };
+                if !elem_ok {
+                    self.error(span, "cord cursor element does not match receiver family");
+                }
+            }
+            _ => self.error(span, "cord cursor result is not a cursor"),
         }
     }
 

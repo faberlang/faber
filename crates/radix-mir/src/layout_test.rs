@@ -143,7 +143,6 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         ) => Bucket::Physical,
         Type::Primitive(
             Primitive::Ascii
-            | Primitive::Char
             | Primitive::String
             | Primitive::None
             | Primitive::Unknown

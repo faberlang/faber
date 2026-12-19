@@ -8,7 +8,7 @@ use radix_runtime_contract::trap::{Trap, TrapKind};
 use crate::arena::{Arena, ArenaPointer, arena_ref, out_of_memory};
 use crate::interval::{interval_parts, interval_stride};
 use crate::list::{List, list_cells, list_new_from};
-use crate::values::{Present, TAG_BITS, TAG_CHAR, TAG_INT, TAG_TEXT};
+use crate::values::{Present, TAG_BITS, TAG_INT, TAG_TEXT};
 use crate::{
     emit, exit_contract_trap, exit_trap, index_trap, regex_program, window_trap_if_negative,
 };
@@ -966,7 +966,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_chars(
     }
     let items: Vec<(i32, i64)> = text_str(unsafe { text_bytes(text) })
         .chars()
-        .map(|ch| (TAG_CHAR, char_text(arena, ch) as i64))
+        .map(|ch| (TAG_TEXT, char_text(arena, ch) as i64))
         .collect();
     let list = list_new_from(arena, &items);
     // PERF: Text handles are immutable for the program lifetime. Repeated
@@ -1151,7 +1151,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index_opt(
 ) -> *const Present {
     match unsafe { lookup_char_handle(arena, handle, index) } {
         Some(character) => arena.put(Present {
-            tag: TAG_CHAR,
+            tag: TAG_TEXT,
             bits: character as i64,
         }),
         None => std::ptr::null(),

@@ -460,7 +460,7 @@ impl TypeTableSnapshot {
 ///
 /// Order is the seeding order; primitive `TypeId`s are assigned by first
 /// intern, so it also fixes their ids in a freshly built table.
-const REQUIRED_PRIMITIVES: [Primitive; 19] = [
+const REQUIRED_PRIMITIVES: [Primitive; 18] = [
     Primitive::String,
     Primitive::Int,
     Primitive::Float,
@@ -475,7 +475,6 @@ const REQUIRED_PRIMITIVES: [Primitive; 19] = [
     Primitive::Json,
     Primitive::Value,
     Primitive::Ascii,
-    Primitive::Char,
     Primitive::Instant,
     Primitive::Signed,
     Primitive::Unsigned,
@@ -1798,7 +1797,6 @@ impl TypeTable {
                     | Primitive::Float
                     | Primitive::Decimal
                     | Primitive::Bool
-                    | Primitive::Char
                     | Primitive::None
                     | Primitive::Void
                     | Primitive::Never
@@ -2563,6 +2561,26 @@ impl TypeTable {
         })
     }
 
+    /// Return an existing `ascii[1]` id if one is already interned.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn find_bounded_ascii_one(&self) -> Option<TypeId> {
+        self.types.iter().enumerate().find_map(|(index, ty)| {
+            matches!(ty, Type::BoundedAscii { capacity } if matches!(self.get_index(*capacity), IndexExpr::Literal(1)))
+                .then_some(TypeId(index as u32))
+        })
+    }
+
+    /// Return an existing `string[1]` (`textus[1]`) id if one is already interned.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn find_bounded_string_one(&self) -> Option<TypeId> {
+        self.types.iter().enumerate().find_map(|(index, ty)| {
+            matches!(ty, Type::BoundedString { capacity } if matches!(self.get_index(*capacity), IndexExpr::Literal(1)))
+                .then_some(TypeId(index as u32))
+        })
+    }
+
     /// Remove an uninhabited optional error channel, including transparent aliases.
     /// Open type parameters remain present until their substitution is known.
     #[must_use]
@@ -3202,15 +3220,6 @@ impl TypeTable {
             {
                 true
             }
-
-            // Widening chain `ascii<1> → littera → textus`: a one-letter
-            // ASCII string is a scalar, and a scalar is a one-letter string, so
-            // `s[i] ≡ '\n'` and `textus t ← c` keep working. Bare / multi-char
-            // `ascii` never widens to `littera` (it is not one scalar).
-            (Type::BoundedAscii { capacity }, Type::Primitive(Primitive::Char)) => {
-                matches!(self.get_index(*capacity), IndexExpr::Literal(1))
-            }
-            (Type::Primitive(Primitive::Char), Type::Primitive(Primitive::String)) => true,
 
             // Scalar Faber values widen into dynamic `valor` for captured template params.
             (
@@ -4254,11 +4263,6 @@ pub enum Primitive {
     /// Absolute point-in-time (bare spelling = Unix seconds).
     Instant,
 
-    /// One Unicode scalar value: Rust `char`, Go `rune`. Four bytes, never
-    /// allocates. Element of `textus` / `ascii` iteration and of `ascii[i]`;
-    /// `ascii<1> → littera → textus` widen implicitly.
-    Char,
-
     /// Bare host-only signed integer (`signed`, `la`: `signatus`), defaulting to `i64`.
     /// Appended to preserve postcard discriminants of preceding `Primitive` variants.
     Signed,
@@ -4302,7 +4306,6 @@ impl Primitive {
             Self::Json => "json",
             Self::Value => "valor",
             Self::Instant => "instans",
-            Self::Char => "littera",
             Self::Signed => "signatus",
             Self::Unsigned => "insignatus",
             Self::Decimal => "decimalis",
@@ -4333,11 +4336,6 @@ pub static PRIMITIVE_TYPE_SPECS: &[PrimitiveTypeSpec] = &[
     PrimitiveTypeSpec {
         text: "textus",
         primitive: Primitive::String,
-        canonical: true,
-    },
-    PrimitiveTypeSpec {
-        text: "littera",
-        primitive: Primitive::Char,
         canonical: true,
     },
     PrimitiveTypeSpec {
@@ -4928,7 +4926,6 @@ impl BuiltinTypeHead {
             Self::Primitive(Primitive::Json) => Syntax::Json,
             Self::Primitive(Primitive::Value) => Syntax::DynamicValue,
             Self::Primitive(Primitive::Instant) => Syntax::Instant,
-            Self::Primitive(Primitive::Char) => Syntax::Char,
             Self::Primitive(Primitive::Signed) => Syntax::Signed,
             Self::Primitive(Primitive::Unsigned) => Syntax::Unsigned,
             Self::Primitive(Primitive::Decimal) => Syntax::Decimal,
@@ -4993,7 +4990,6 @@ impl BuiltinTypeHead {
             Syntax::Json => Self::Primitive(Primitive::Json),
             Syntax::DynamicValue => Self::Primitive(Primitive::Value),
             Syntax::Instant => Self::Primitive(Primitive::Instant),
-            Syntax::Char => Self::Primitive(Primitive::Char),
             Syntax::List => Self::Collection(CollectionKind::List),
             Syntax::Map => Self::Collection(CollectionKind::Map),
             Syntax::Ledger => Self::Collection(CollectionKind::Ledger),

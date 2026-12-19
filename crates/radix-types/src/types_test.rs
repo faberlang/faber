@@ -600,7 +600,6 @@ fn scalar_carriers_reject_access_markers() {
         Primitive::Int,
         Primitive::Float,
         Primitive::Bool,
-        Primitive::Char,
         Primitive::None,
         Primitive::Void,
         Primitive::Never,
@@ -1257,25 +1256,28 @@ fn bytes_carrier_does_not_unify_with_list_u8() {
     );
 }
 
-/// design note: `ascii<1> → littera → textus`; nothing widens the other way.
+/// Exact-length scalar-text widening: `ascii[1]` widens to `ascii` and `textus`;
+/// `textus[1]` widens to `textus`; multi-char `ascii[N]` widens only to `ascii`.
 #[test]
 fn character_widening_chain() {
     let mut types = TypeTable::new();
-    let littera = types.primitive(Primitive::Char);
     let text = types.primitive(Primitive::String);
     let ascii = types.primitive(Primitive::Ascii);
     let one = types.intern_index(IndexExpr::Literal(1));
     let two = types.intern_index(IndexExpr::Literal(2));
     let ascii_one = types.bounded_ascii(one);
     let ascii_two = types.bounded_ascii(two);
+    let text_one = types.bounded_textus(one);
 
-    assert!(types.is_assignable(ascii_one, littera));
-    assert!(types.is_assignable(littera, text));
-    assert!(!types.is_assignable(text, littera));
-    assert!(!types.is_assignable(littera, ascii_one));
-    assert!(!types.is_assignable(ascii, littera));
-    assert!(!types.is_assignable(ascii_two, littera));
-    assert!(!types.equals(littera, ascii_one));
+    assert!(types.is_assignable(ascii_one, ascii));
+    assert!(types.is_assignable(ascii_one, text));
+    assert!(types.is_assignable(text_one, text));
+    assert!(!types.is_assignable(text, text_one));
+    assert!(!types.is_assignable(ascii_one, text_one));
+    assert!(!types.is_assignable(text_one, ascii_one));
+    assert!(!types.is_assignable(ascii, ascii_one));
+    assert!(!types.is_assignable(ascii_two, ascii_one));
+    assert!(!types.equals(text_one, ascii_one));
 }
 
 #[test]

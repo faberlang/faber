@@ -515,9 +515,9 @@ fn refuses_sponte_and_nullable_fields() {
 fn refuses_text() {
     let t = Types::new();
     let text = t.table.primitive(Primitive::String);
-    let littera = t.table.primitive(Primitive::Char);
+    let ascii = t.table.primitive(Primitive::Ascii);
     assert_eq!(refusal(&t, &[text]), StructLayoutRefusal::Text);
-    assert_eq!(refusal(&t, &[littera]), StructLayoutRefusal::Text);
+    assert_eq!(refusal(&t, &[ascii]), StructLayoutRefusal::Text);
 }
 
 #[test]

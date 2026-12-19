@@ -20,7 +20,6 @@ impl FunctionLower<'_, '_> {
                 Num::Int(_) => Rep::Int,
                 Num::Float(_) => Rep::Float,
                 Num::Bool => Rep::Bool,
-                Num::Char => Rep::Char,
                 _ => Rep::Text,
             };
             (self.wrap_some(value, rep)?, None)

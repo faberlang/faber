@@ -1075,16 +1075,15 @@ fn bounded_capacity(ty: TypeId, types: &TypeTable) -> Option<usize> {
 /// Find the element type for a bounded scalar buffer without extending the type arena.
 ///
 /// Octet lanes use `numerus<u8>`, which typechecking interns for octet iteration. Text and ASCII
-/// lanes use `littera`. Missing byte types or non-buffer inputs return `None`; the caller then
-/// declines rather than inventing a type or mutating the shared table.
+/// lanes use `textus[1]` and `ascii[1]`. Missing element types or non-buffer inputs return `None`;
+/// the caller then declines rather than inventing a type or mutating the shared table.
 fn scalar_bounded_element(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
     match types.get(ty) {
         Type::BoundedBytes { .. } => {
             types.find_sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::U8)
         }
-        Type::BoundedAscii { .. } | Type::BoundedString { .. } => {
-            Some(types.primitive(radix_types::Primitive::Char))
-        }
+        Type::BoundedAscii { .. } => types.find_bounded_ascii_one(),
+        Type::BoundedString { .. } => types.find_bounded_string_one(),
         _ => None,
     }
 }

@@ -11,10 +11,10 @@ fn method_generic_gates_keep_scatter_policy_and_nongeneric_refusals() {
     let _ = analyze_ok_la(&call("summa"));
     assert_rejects_with_id_la(&call("_"), DiagnosticId::PolicyHoleUnsolved);
     assert_rejects_with_id_la(
-        "incipit { sit littera c ← 'A'\n nota c.digit<textus>() }",
+        "incipit { sit ascii[1] c ← 'A'\n nota c.digit<textus>() }",
         DiagnosticId::IntrinsicMethodTypeArgs,
     );
-    let _ = analyze_ok_la("incipit { sit littera c ← 'A'\n nota c.digit() }");
+    let _ = analyze_ok_la("incipit { sit ascii[1] c ← 'A'\n nota c.digit() }");
 }
 
 #[test]
