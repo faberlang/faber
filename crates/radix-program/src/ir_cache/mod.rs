@@ -21,6 +21,7 @@ mod import_contract;
 mod input_fingerprint;
 mod maintenance;
 mod manifest;
+mod package_record;
 mod policy_fingerprint;
 
 pub use blob_store::{
@@ -93,6 +94,14 @@ pub use maintenance::{
 pub use manifest::{
     EntryMetadata, GenerationId, GenerationManifest, ModuleArtifactRecord, PackageLinkKind,
     PackageLinkRecord,
+};
+pub use package_record::{
+    ADMISSION_RECORD_DISPLAY_NAME, ADMISSION_RECORD_SOURCE_PATH, BlobPublishStats,
+    LoadedPackageRecord, PACKAGE_JSON_VERSION, PACKAGE_RECORD_SCHEMA_VERSION,
+    PackageManifestMetadata, PackageRecordMissReason, PersistedModuleEntry,
+    PersistedPackageAdmissionRecord, PersistedPolicySummary, PersistedProviderBinding,
+    PreflightAdmissionFacts, PublishPackageError, PublishPackageResult, ValidatedModuleDocument,
+    ValidatedPackagePublishInput, load_validated_package, publish_validated_package,
 };
 pub use policy_fingerprint::{
     CommandMode, DiagnosticCapPolicy, DiagnosticLevelPolicy, DiagnosticPolicyRule,
