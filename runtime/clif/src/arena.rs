@@ -60,6 +60,82 @@ pub(crate) fn chunk_layout(capacity: usize) -> Option<Layout> {
     Layout::from_size_align(HEADER.checked_add(capacity)?, CHUNK_ALIGN).ok()
 }
 
+/// Snapshot of test-only [`Arena`] allocation counters.
+///
+/// Available only under `#[cfg(test)]` or the non-default `test-counters`
+/// Cargo feature so production builds carry zero instrumentation.
+#[cfg(any(test, feature = "test-counters"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArenaAllocStats {
+    /// Number of `alloc_raw` calls served by this arena.
+    pub allocations: usize,
+    /// Sum of requested `size` bytes passed to `alloc_raw` (excludes alignment padding).
+    pub requested_bytes: usize,
+    /// Total bump bytes committed across all chunks (includes alignment padding).
+    pub committed_bytes: usize,
+    /// Number of backing chunks allocated from the system allocator.
+    pub chunk_count: usize,
+    /// Sum of data capacities across all allocated chunks (excludes `HEADER`).
+    pub chunk_capacity_bytes: usize,
+    /// Number of `ArenaBuf` growth reallocations (when previous capacity was nonzero).
+    pub buf_reallocations: usize,
+    /// Total bytes of initial non-empty `ArenaBuf` allocations (capacity `0 -> N`).
+    pub buf_initial_bytes: usize,
+    /// Total bytes of superseded `ArenaBuf` backing buffers abandoned on growth.
+    pub buf_superseded_bytes: usize,
+    /// Total bytes allocated for replacement `ArenaBuf` buffers on growth.
+    pub buf_growth_bytes: usize,
+}
+
+#[cfg(any(test, feature = "test-counters"))]
+impl ArenaAllocStats {
+    /// Field-wise saturating delta from an earlier snapshot `before` to `self`.
+    #[must_use]
+    pub fn delta_since(self, before: Self) -> Self {
+        Self {
+            allocations: self.allocations.saturating_sub(before.allocations),
+            requested_bytes: self.requested_bytes.saturating_sub(before.requested_bytes),
+            committed_bytes: self.committed_bytes.saturating_sub(before.committed_bytes),
+            chunk_count: self.chunk_count.saturating_sub(before.chunk_count),
+            chunk_capacity_bytes: self
+                .chunk_capacity_bytes
+                .saturating_sub(before.chunk_capacity_bytes),
+            buf_reallocations: self
+                .buf_reallocations
+                .saturating_sub(before.buf_reallocations),
+            buf_initial_bytes: self
+                .buf_initial_bytes
+                .saturating_sub(before.buf_initial_bytes),
+            buf_superseded_bytes: self
+                .buf_superseded_bytes
+                .saturating_sub(before.buf_superseded_bytes),
+            buf_growth_bytes: self
+                .buf_growth_bytes
+                .saturating_sub(before.buf_growth_bytes),
+        }
+    }
+
+    /// Total `ArenaBuf` backing bytes allocated (initial plus growth).
+    #[must_use]
+    pub fn buf_allocated_bytes(self) -> usize {
+        self.buf_initial_bytes.saturating_add(self.buf_growth_bytes)
+    }
+
+    /// Live `ArenaBuf` backing bytes remaining after subtracting superseded buffers.
+    #[must_use]
+    pub fn buf_live_bytes(self) -> usize {
+        self.buf_allocated_bytes()
+            .saturating_sub(self.buf_superseded_bytes)
+    }
+
+    /// Non-`ArenaBuf` requested bytes (object headers, text payloads, drop nodes, etc.).
+    #[must_use]
+    pub fn non_buf_requested_bytes(self) -> usize {
+        self.requested_bytes
+            .saturating_sub(self.buf_allocated_bytes())
+    }
+}
+
 /// One program-lifetime bump arena. `UnsafeCell` keeps the bump cursor behind
 /// a shared reference; Faber programs on this target are single-threaded
 /// (device steps are declined), so no locking is needed.
@@ -92,10 +168,20 @@ pub struct Arena {
     pub(crate) rational_refs: RefCell<HashMap<usize, u32>>,
     /// Active display tokens (true, false, none, tuple) installed for this arena's run.
     pub(crate) display_tokens: RefCell<Option<DisplayTokens>>,
-    /// Test-only count of `alloc_raw` calls, so tests can bound how many
-    /// fresh runs a sequence of operations allocates.
-    #[cfg(test)]
+    /// Test-only counters for `alloc_raw` and `ArenaBuf` growth; gated behind
+    /// `#[cfg(test)]` or the non-default `test-counters` feature.
+    #[cfg(any(test, feature = "test-counters"))]
     allocations: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    requested_bytes: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    buf_reallocations: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    buf_initial_bytes: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    buf_superseded_bytes: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    buf_growth_bytes: Cell<usize>,
 }
 
 #[cfg(test)]
@@ -123,9 +209,72 @@ impl Arena {
             rational_free: RefCell::new(Vec::new()),
             rational_refs: RefCell::new(HashMap::new()),
             display_tokens: RefCell::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-counters"))]
             allocations: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            requested_bytes: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            buf_reallocations: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            buf_initial_bytes: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            buf_superseded_bytes: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            buf_growth_bytes: Cell::new(0),
         }
+    }
+
+    /// Test-only: snapshot all arena allocation and `ArenaBuf` growth counters.
+    #[cfg(any(test, feature = "test-counters"))]
+    #[must_use]
+    pub fn alloc_stats(&self) -> ArenaAllocStats {
+        let (chunk_count, committed_bytes, chunk_capacity_bytes) = self.chunk_totals();
+        ArenaAllocStats {
+            allocations: self.allocations.get(),
+            requested_bytes: self.requested_bytes.get(),
+            committed_bytes,
+            chunk_count,
+            chunk_capacity_bytes,
+            buf_reallocations: self.buf_reallocations.get(),
+            buf_initial_bytes: self.buf_initial_bytes.get(),
+            buf_superseded_bytes: self.buf_superseded_bytes.get(),
+            buf_growth_bytes: self.buf_growth_bytes.get(),
+        }
+    }
+
+    #[cfg(any(test, feature = "test-counters"))]
+    fn chunk_totals(&self) -> (usize, usize, usize) {
+        let mut count = 0;
+        let mut used = 0;
+        let mut capacity = 0;
+        // SAFETY: single-threaded runtime; walk the live chunk chain.
+        let mut chunk = unsafe { *self.current.get() };
+        while let Some(found) = unsafe { chunk.as_ref() } {
+            count += 1;
+            used += found.used;
+            capacity += found.capacity;
+            chunk = found.previous;
+        }
+        (count, used, capacity)
+    }
+
+    #[cfg(any(test, feature = "test-counters"))]
+    fn record_buf_initial(&self, bytes: usize) {
+        self.buf_initial_bytes
+            .set(self.buf_initial_bytes.get().saturating_add(bytes));
+    }
+
+    #[cfg(any(test, feature = "test-counters"))]
+    fn record_buf_growth(&self, superseded_bytes: usize, growth_bytes: usize) {
+        self.buf_reallocations
+            .set(self.buf_reallocations.get().saturating_add(1));
+        self.buf_superseded_bytes.set(
+            self.buf_superseded_bytes
+                .get()
+                .saturating_add(superseded_bytes),
+        );
+        self.buf_growth_bytes
+            .set(self.buf_growth_bytes.get().saturating_add(growth_bytes));
     }
 
     /// Test-only: how many `alloc_raw` calls this arena has served. A buffer
@@ -138,27 +287,13 @@ impl Arena {
     /// Test-only: how many chunks the arena has allocated.
     #[cfg(test)]
     pub(crate) fn chunk_count(&self) -> usize {
-        let mut count = 0;
-        // SAFETY: single-threaded test; walk the live chunk chain.
-        let mut chunk = unsafe { *self.current.get() };
-        while let Some(found) = unsafe { chunk.as_ref() } {
-            count += 1;
-            chunk = found.previous;
-        }
-        count
+        self.chunk_totals().0
     }
 
     /// Test-only: total bump bytes currently committed across all chunks.
     #[cfg(test)]
     pub(crate) fn used_bytes(&self) -> usize {
-        let mut total = 0;
-        // SAFETY: single-threaded test; walk the live chunk chain.
-        let mut chunk = unsafe { *self.current.get() };
-        while let Some(found) = unsafe { chunk.as_ref() } {
-            total += found.used;
-            chunk = found.previous;
-        }
-        total
+        self.chunk_totals().1
     }
 
     /// Bump-allocate `len` uninitialized `T` elements aligned to `align_of::<T>()`.
@@ -183,9 +318,11 @@ impl Arena {
     /// Bump-allocate `size` bytes at `align`; a new chunk when the current one
     /// cannot serve the request.
     pub(crate) fn alloc_raw(&self, size: usize, align: usize) -> *mut u8 {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         {
             self.allocations.set(self.allocations.get() + 1);
+            self.requested_bytes
+                .set(self.requested_bytes.get().saturating_add(size));
         }
         debug_assert!(
             align.is_power_of_two(),
@@ -535,6 +672,17 @@ impl<T: Copy> ArenaBuf<T> {
 
     /// An uninitialized-capacity buffer; `length` is zero.
     pub(crate) fn with_capacity(arena: *const Arena, capacity: usize) -> Self {
+        let buffer = Self::with_capacity_raw(arena, capacity);
+        #[cfg(any(test, feature = "test-counters"))]
+        if buffer.capacity > 0 {
+            arena_ref(arena).record_buf_initial(buffer.capacity * size_of::<T>());
+        }
+        buffer
+    }
+
+    /// Allocate backing storage for `capacity` elements without updating
+    /// `ArenaBuf` initial-vs-growth counters (callers record the transition).
+    fn with_capacity_raw(arena: *const Arena, capacity: usize) -> Self {
         if capacity == 0 {
             return Self::new();
         }
@@ -688,7 +836,17 @@ impl<T: Copy> ArenaBuf<T> {
 
     /// Move the elements into a fresh run of at least `capacity`.
     fn reserve_exact(&mut self, arena: *const Arena, capacity: usize) {
-        let mut fresh = Self::with_capacity(arena, capacity);
+        let mut fresh = Self::with_capacity_raw(arena, capacity);
+        #[cfg(any(test, feature = "test-counters"))]
+        if fresh.capacity > 0 {
+            let new_bytes = fresh.capacity * size_of::<T>();
+            if self.capacity == 0 {
+                arena_ref(arena).record_buf_initial(new_bytes);
+            } else {
+                let old_bytes = self.capacity * size_of::<T>();
+                arena_ref(arena).record_buf_growth(old_bytes, new_bytes);
+            }
+        }
         // SAFETY: both runs cover `length` live elements and do not alias.
         unsafe {
             std::ptr::copy_nonoverlapping(self.items, fresh.items, self.length);
@@ -824,6 +982,10 @@ mod tests {
         drop(arena);
     }
 }
+
+#[cfg(test)]
+#[path = "arena_stats_test.rs"]
+mod arena_stats_test;
 
 // Generated AOT code accesses this prefix directly; fail compilation if it moves.
 const _: () = assert!(

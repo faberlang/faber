@@ -19,6 +19,8 @@ mod arena;
 mod arena_region;
 mod cli_entry;
 pub use arena::Arena;
+#[cfg(any(test, feature = "test-counters"))]
+pub use arena::ArenaAllocStats;
 mod dec;
 /// The decimal tensor-cell carrier, which the device bridge applies to flat-list cells.
 pub use dec::{__faber_clif_v1_dec_cell, __faber_clif_v1_dec_stored};

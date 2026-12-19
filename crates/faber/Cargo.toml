@@ -120,6 +120,8 @@ radix-target = { path = "../radix-target" }
 
 [features]
 private-tests = ["faber-device-runtime?/private-tests"]
+# Enables test-only arena allocation counters in `faber-host-clif` for CLIF allocation probes.
+clif-test-counters = ["faber-host-clif?/test-counters"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
 device-runtime = ["dep:faber-device-runtime", "faber-device-runtime?/device-runtime"]
 test-device = ["device-runtime", "faber-device-runtime?/test-device"]
