@@ -37,6 +37,9 @@
 
 #[path = "analyze_carried.rs"]
 pub(crate) mod analyze_carried;
+/// Opt-in thread-local counters for package analysis phases.
+#[path = "analyze_phase_counts.rs"]
+pub mod phase_counts;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1157,8 +1160,10 @@ fn analyze_package_spec_with_deadline(
         let freshness_contract =
             matches!(selection, SourceSelection::Forced).then(|| contract.clone());
         let analyzed = if let Some(Some(unit)) = portable_standalone.remove(&file.path) {
+            phase_counts::record_module_reused_portable();
             Ok(unit)
         } else {
+            phase_counts::record_module_analyzed();
             analyze_unit(
                 &file_session,
                 &file.path.display().to_string(),
@@ -2760,6 +2765,7 @@ fn provider_carriage_for_file(
         let carried = minted
             .entry(minted_key)
             .or_insert_with_key(|(path, is_peeled)| {
+                phase_counts::record_provider_unit_minted();
                 if *is_peeled {
                     provider_unit_for_peeled_target(&provider_session, path, &target_source)
                 } else {

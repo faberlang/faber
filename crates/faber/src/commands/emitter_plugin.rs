@@ -18,6 +18,12 @@ use std::process::{Command, Stdio};
 
 pub(crate) use faber_cli::emitter_protocol::*;
 
+use super::phase_counts;
+
+fn exit_with(status: i32) -> ! {
+    std::process::exit(phase_counts::finish_if_active(status))
+}
+
 pub(super) fn rational_failure(error: radix_codegen_shared::CodegenError) -> Failure {
     let diagnostic =
         radix::module::diagnostics::Diagnostic::codegen_error(&error.message).with_args(error.args);
@@ -28,6 +34,7 @@ pub(super) fn rational_failure(error: radix_codegen_shared::CodegenError) -> Fai
 }
 
 fn reject_snapshot(snapshot: radix_types::TypeTableSnapshot, target: &str) -> Result<(), Failure> {
+    phase_counts::record_rational_type_table_decode();
     let types = radix_types::TypeTable::from_snapshot(snapshot).map_err(|error| {
         Failure::new(
             faber_cli::exit_status::DATA_ERROR,
@@ -70,6 +77,7 @@ pub(super) fn reject_document_rational(
             let section = split.hir_section().ok_or_else(|| {
                 Failure::new(faber_cli::exit_status::DATA_ERROR, "missing HIR section")
             })?;
+            phase_counts::record_hir_document_decode();
             let artifact = radix_hir_fhir::decode_sexp(section.content).map_err(|error| {
                 Failure::new(
                     faber_cli::exit_status::DATA_ERROR,
@@ -104,6 +112,7 @@ pub(super) fn reject_document_rational(
                 }
             }
             let mut visitor = RationalVisitor(false);
+            phase_counts::record_mir_document_decode();
             if let Ok(validated) =
                 radix_mir::sexp::serde_codec::decode_self_contained(section.content)
             {
@@ -138,6 +147,7 @@ pub(super) fn reject_document_rational(
             } else {
                 // Schema 2 carries only the program; its decoder rejects unknown fields,
                 // so malformed arena-bearing documents cannot bypass the arena checks.
+                phase_counts::record_mir_document_decode();
                 let program = radix_mir::sexp::serde_codec::decode_document(section.content)
                     .map_err(|error| {
                         Failure::new(
@@ -247,6 +257,7 @@ fn spawn_prepare(
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot locate the faber executable: {error}"))?;
     let mut command = Command::new(exe);
+    command.env_remove(phase_counts::ENV_VAR);
     command.args(["emit", "--target", tier.document_target()]);
     if tier == Tier::Air && request.standalone_air {
         command.arg("--internal-standalone-air");
@@ -280,6 +291,7 @@ fn spawn_prepare(
         command.arg("--library-home").arg(home);
     }
     command.arg(request.input);
+    phase_counts::record_prepare_subprocess();
     let output = match request.stdin {
         Some(bytes) => {
             command
@@ -537,11 +549,13 @@ fn lean_model_import_digests(
         }
         // Forced source analysis installs the freshness contract so
         // `portable_hir_import_digests` is populated (automatic selection leaves it `None`).
-        let package = radix::program::analyze::analyze_package_forced_source(
-            &config,
-            path,
-            &faber_cli::package::faber_analysis_seams(),
-        )
+        let package = phase_counts::measure_cache_target(|| {
+            radix::program::analyze::analyze_package_forced_source(
+                &config,
+                path,
+                &faber_cli::package::faber_analysis_seams(),
+            )
+        })
         .map_err(|diagnostics| {
             let rendered = diagnostics
                 .iter()
@@ -629,7 +643,9 @@ fn write_cache_target(target: &PreparedCacheTarget, stdout: &[u8]) -> Result<(),
             faber_cli::exit_status::CANT_CREATE,
             format!("cannot write `{}`: {error}", target.path.display()),
         )
-    })
+    })?;
+    phase_counts::record_persisted_write();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -723,11 +739,13 @@ fn preflight_external_input(
         |file| file.path().to_path_buf(),
     );
     // Without a typed arena admission cannot be established; never invoke a plugin.
-    let package = radix::program::analyze::analyze_package(
-        &config,
-        &path,
-        &faber_cli::package::faber_analysis_seams(),
-    )
+    let package = phase_counts::measure_preflight(|| {
+        radix::program::analyze::analyze_package(
+            &config,
+            &path,
+            &faber_cli::package::faber_analysis_seams(),
+        )
+    })
     .map_err(|diagnostics| {
         Failure::new(
             faber_cli::exit_status::DATA_ERROR,
@@ -801,6 +819,7 @@ fn emit_with_artifact(
     let target = canonical_external_target(target);
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
+    phase_counts::record_plugin_capability_probe();
     let caps = capabilities(&path, target)?;
     if emit_library
         && !(caps.supports_emit_library && build_dir.is_none())
@@ -919,6 +938,7 @@ fn emit_with_artifact(
     // Preserve the source stem for builds while transporting the resolved graph.
     let per_module_package = (package || (target == "sexp" && input != "-"))
         && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
+    phase_counts::set_package_mode(per_module_package);
     #[cfg(any(feature = "hir-fhir", feature = "run"))]
     let package_transport = if per_module_package {
         let browser_output = if target == "wasm" && build_output.is_some() {
@@ -1028,6 +1048,7 @@ fn emit_with_artifact(
                     let section = split.mir_section().ok_or_else(|| {
                         Failure::new(faber_cli::exit_status::DATA_ERROR, "missing MIR section")
                     })?;
+                    phase_counts::record_mir_document_decode();
                     let arena =
                         radix_mir::sexp::serde_codec::decode_self_contained(section.content)
                             .map_err(|error| {
@@ -1047,6 +1068,7 @@ fn emit_with_artifact(
                     let legacy = legacy.mir_section().ok_or_else(|| {
                         Failure::new(faber_cli::exit_status::DATA_ERROR, "missing MIR section")
                     })?;
+                    phase_counts::record_mir_document_decode();
                     let program = radix_mir::sexp::serde_codec::decode_document(legacy.content)
                         .map_err(|error| {
                             Failure::new(
@@ -1064,12 +1086,14 @@ fn emit_with_artifact(
             }
             documents.push((request.tier, text));
         }
+        phase_counts::record_bundle_build();
         bundle(&documents)?
     } else {
         String::new()
     };
 
     let mut command = Command::new(&path);
+    command.env_remove(phase_counts::ENV_VAR);
     let verb = radix_codegen_shared::emitter_operation::verb(
         build_dir.is_some(),
         caps.distinct_build_verb,
@@ -1083,6 +1107,7 @@ fn emit_with_artifact(
     if let Some(transport) = &package_transport {
         command.arg(transport.path());
     }
+    phase_counts::record_plugin_launch();
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1204,6 +1229,7 @@ fn emit_with_artifact(
                     format!("cannot publish `{}`: {error}", output.display()),
                 )
             })?;
+            phase_counts::record_persisted_write();
         } else {
             std::fs::write(output, &stdout).map_err(|error| {
                 Failure::new(
@@ -1211,6 +1237,7 @@ fn emit_with_artifact(
                     format!("cannot write `{}`: {error}", output.display()),
                 )
             })?;
+            phase_counts::record_persisted_write();
         }
     } else {
         std::io::stdout().write_all(&stdout).map_err(|error| {
@@ -1256,7 +1283,7 @@ pub(crate) fn is_builtin_target(name: &str) -> bool {
 /// Exit status for an external-emit failure of the given kind.
 fn refuse(message: &str) -> ! {
     eprintln!("error: {message}");
-    faber_cli::exit_status::exit_usage()
+    exit_with(faber_cli::exit_status::USAGE)
 }
 
 /// Handle `faber emit --target <external>` after ordinary clap parsing.
@@ -1267,6 +1294,10 @@ fn refuse(message: &str) -> ! {
 /// asked for.
 pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
     let target = &args.target;
+    phase_counts::begin_from_env(
+        if args.cache { "emit-cache" } else { "emit" },
+        canonical_external_target(target),
+    );
     if args.internal_standalone_air
         || args.internal_mir_omit_i64_edge_guard
         || args.internal_mir_arena
@@ -1346,9 +1377,9 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
         }
         if let Err(failure) = emit_cache(target, input, args.library.library_home.as_deref()) {
             failure.report();
-            std::process::exit(failure.status);
+            exit_with(failure.status);
         }
-        std::process::exit(0);
+        exit_with(0);
     }
     // A `-` input is captured once so every tier preparation sees the same document.
     let stdin_bytes = if input == "-" {
@@ -1358,7 +1389,7 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
             .map_err(|error| format!("cannot read stdin: {error}"))
             .unwrap_or_else(|message| {
                 eprintln!("error: {message}");
-                faber_cli::exit_status::exit_no_input()
+                exit_with(faber_cli::exit_status::NO_INPUT)
             });
         Some(bytes)
     } else {
@@ -1374,19 +1405,23 @@ pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
         args.emit_library,
     ) {
         failure.report();
-        std::process::exit(failure.status);
+        exit_with(failure.status);
     }
     // stdout is buffered; an explicit exit must not drop the plugin document tail.
     let flush = std::io::stdout().flush();
     if let Err(error) = flush {
         eprintln!("error: cannot write plugin output: {error}");
-        faber_cli::exit_status::exit_cant_create();
+        exit_with(faber_cli::exit_status::CANT_CREATE);
     }
-    std::process::exit(0);
+    exit_with(0);
 }
 
 /// Build a source file or package with an external emitter that advertises support.
 pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
+    phase_counts::begin_from_env(
+        "build",
+        canonical_external_target(args.target.as_deref().unwrap_or("")),
+    );
     if args
         .target
         .as_deref()
@@ -1443,7 +1478,7 @@ pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
         default_dir = faber_cli::package::discover_package(Path::new(&args.input))
             .unwrap_or_else(|diag| {
                 eprintln!("{}", radix::module::diagnostics::render_plain(&diag));
-                std::process::exit(faber_cli::exit_status::DATA_ERROR)
+                exit_with(faber_cli::exit_status::DATA_ERROR)
             })
             .package_root
             .join("target/faber/python");
@@ -1463,19 +1498,19 @@ pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
         Ok(path) => {
             if let Err(error) = writeln!(std::io::stdout(), "{}", path.display()) {
                 eprintln!("error: cannot write build output: {error}");
-                faber_cli::exit_status::exit_cant_create();
+                exit_with(faber_cli::exit_status::CANT_CREATE);
             }
         }
         Err(failure) => {
             failure.report();
-            std::process::exit(failure.status);
+            exit_with(failure.status);
         }
     }
     if let Err(error) = std::io::stdout().flush() {
         eprintln!("error: cannot write build output: {error}");
-        faber_cli::exit_status::exit_cant_create();
+        exit_with(faber_cli::exit_status::CANT_CREATE);
     }
-    std::process::exit(0);
+    exit_with(0);
 }
 
 fn wasm_browser_enabled(manifest: &faber_cli::package::FaberManifest) -> bool {
@@ -1598,6 +1633,7 @@ fn external_build(
             format!("cannot publish {}: {error}", path.display()),
         )
     })?;
+    phase_counts::record_persisted_write();
     Ok(path)
 }
 
@@ -1607,12 +1643,13 @@ fn python_interpreter() -> PathBuf {
     faber_cli::package::python_version::check_interpreter_requirement(&requirement).unwrap_or_else(
         |diag| {
             eprintln!("{}", radix::module::diagnostics::render_plain(&diag));
-            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+            exit_with(faber_cli::exit_status::DATA_ERROR)
         },
     )
 }
 
 pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, input: &Path) -> ! {
+    phase_counts::begin_from_env("run", canonical_external_target(target));
     let label = match target {
         "go" => "Go",
         "python" => "Python",
@@ -1662,7 +1699,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
             "error: {}",
             radix::module::diagnostics::render_plain(&diagnostic)
         );
-        std::process::exit(faber_cli::exit_status::DATA_ERROR)
+        exit_with(faber_cli::exit_status::DATA_ERROR)
     });
     let manifest_threads = faber_cli::package::resolve_emitted_host_threads(None, input)
         .unwrap_or_else(|diagnostic| {
@@ -1670,7 +1707,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
                 "error: {}",
                 radix::module::diagnostics::render_plain(&diagnostic)
             );
-            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+            exit_with(faber_cli::exit_status::DATA_ERROR)
         });
     if manifest_policy.deny_warnings
         || manifest_policy.deny_deprecated
@@ -1693,7 +1730,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
                 "error: {}",
                 radix::module::diagnostics::render_plain(&diagnostic)
             );
-            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+            exit_with(faber_cli::exit_status::DATA_ERROR)
         })
         .is_some()
     {
@@ -1708,7 +1745,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
                 "error: {}",
                 radix::module::diagnostics::render_plain(&diagnostic)
             );
-            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+            exit_with(faber_cli::exit_status::DATA_ERROR)
         })
         .is_some()
     {
@@ -1723,7 +1760,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
         || faber_cli::package::is_manifest_backed_or_directory_package_input(input);
     let scratch = tempfile::tempdir().unwrap_or_else(|error| {
         eprintln!("error: cannot create run directory: {error}");
-        std::process::exit(faber_cli::exit_status::CANT_CREATE)
+        exit_with(faber_cli::exit_status::CANT_CREATE)
     });
     let interpreter = (target == "python").then(python_interpreter);
     let artifact = external_build(
@@ -1739,7 +1776,7 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
         Err(failure) => {
             failure.report();
             drop(scratch);
-            std::process::exit(failure.status)
+            exit_with(failure.status)
         }
     };
     let status = match interpreter {
@@ -1748,10 +1785,10 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
     };
     drop(scratch);
     match status {
-        Ok(status) => std::process::exit(faber_cli::package::exit_code_of(status)),
+        Ok(status) => exit_with(faber_cli::package::exit_code_of(status)),
         Err(error) => {
             eprintln!("error: cannot launch {label} artifact: {error}");
-            std::process::exit(faber_cli::exit_status::UNAVAILABLE)
+            exit_with(faber_cli::exit_status::UNAVAILABLE)
         }
     }
 }

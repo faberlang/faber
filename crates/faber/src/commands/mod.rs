@@ -114,6 +114,7 @@ mod migrate;
 mod mir_dump_test;
 mod model;
 mod perf;
+mod phase_counts;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
