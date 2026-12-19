@@ -1,0 +1,1799 @@
++++ toml
+locale = "en"
+
++++ faber
+# Experimental, opt-in BFAB v1 bounded binary container and S-expression reader.
+#
+# Implements `docs/design/bfab-v1-spec.md` with indexed access directly over a
+# bounded `list<b8>` byte buffer without materializing a full text document.
+# Uses streaming FIPS 180-4 SHA-256 over byte ranges (O(1) extra memory),
+# unaligned LE table reads with strict per-entry RFC 3629 UTF-8 validation,
+# iterative token-stream validation, O(log N) section lookup, and O(1)
+# `ITEM_INDEX` seek. Preserves Symbol vs QuotedSym vs Str, u64, i128, raw
+# binary64 bits (signed zero and NaN payloads), bool, ShortBool, and #nil.
+
+const int HEADER_SIZE = 56
+const int TOC_ENTRY_SIZE = 72
+const int SECTION_HEADER_SIZE = 16
+const int MIN_SECTION_BYTES = 20
+const int SECTION_FLAG_ITEM_INDEX = 1
+
+const int OP_LIST_SMALL_MAX = 0x1F
+const int OP_UINT_SMALL_BASE = 0x20
+const int OP_UINT_SMALL_MAX = 0x2F
+const int OP_UINT14_BASE = 0x30
+const int OP_UINT14_MAX = 0x6F
+const int OP_SYM_INLINE_BASE = 0x70
+const int OP_SYM_INLINE_MAX = 0xEF
+const int OP_LIST_VARINT = 0xF0
+const int OP_SYM_VARINT = 0xF1
+const int OP_QUOTED_SYM = 0xF2
+const int OP_STR = 0xF3
+const int OP_UINT_VARINT = 0xF4
+const int OP_INT_VARINT = 0xF5
+const int OP_FLOAT64 = 0xF6
+const int OP_BOOL_FALSE = 0xF7
+const int OP_BOOL_TRUE = 0xF8
+const int OP_SHORT_BOOL_FALSE = 0xF9
+const int OP_SHORT_BOOL_TRUE = 0xFA
+const int OP_NIL = 0xFB
+
+@ public
+class BfabLimits {
+    let int max_file_bytes
+    let int max_sections
+    let int max_strings
+    let int max_string_bytes
+    let int max_list_arity
+    let int max_depth
+    let int max_nodes
+}
+
+@ public
+fn default_limits() → BfabLimits {
+    return BfabLimits {
+        max_file_bytes ← 268435456,
+        max_sections ← 64,
+        max_strings ← 4194304,
+        max_string_bytes ← 134217728,
+        max_list_arity ← 1048576,
+        max_depth ← 1024,
+        max_nodes ← 33554432
+    }
+}
+
+@ public
+class BfabError {
+    let string kind
+    let string message
+}
+
+fn make_err(string kind, string message) → BfabError {
+    return BfabError { kind ← kind, message ← message }
+}
+
+@ public
+class TocEntry {
+    let string name
+    let int name_pos
+    let int name_len
+    let int tier_schema_version
+    let int encoding_flags
+    let wrapping<u64> byte_offset
+    let wrapping<u64> byte_len
+    let int digest_pos
+}
+
+@ public
+class BfabContainer {
+    let list<b8> bytes
+    let int format_version
+    let list<TocEntry> toc
+}
+
+@ public
+class BfabSection {
+    let TocEntry entry
+    let int string_count
+    let int string_bytes_len
+    let int str_offsets_pos
+    let int str_data_pos
+    let int stream_pos
+    let int stream_len
+    let int item_index_count
+    let int item_index_pos
+}
+
+# Exact value kind returned by single-token peek (`peek_node`) or stored in
+# a materialized `BfabTree` arena node. `str_id` indexes into the section's
+# interned string table without duplicating decoded strings.
+@ public
+union BfabNode {
+    List {
+        int first
+        int count
+    },
+    Symbol {
+        int str_id
+    },
+    QuotedSym {
+        int str_id
+    },
+    Str {
+        int str_id
+    },
+    Uint {
+        wrapping<u64> value
+    },
+    Int {
+        i128 value
+    },
+    Float64 {
+        wrapping<u64> bits
+    },
+    Bool {
+        bool value
+    },
+    ShortBool {
+        bool value
+    },
+    Nil
+}
+
+@ public
+class BfabAtom {
+    let BfabNode node
+    let int next_pos
+}
+
+@ public
+class BfabTree {
+    let list<BfabNode> nodes
+    let list<int> kids
+    let int root
+}
+
+# =============================================================================
+# SIGNING GUARD (SPEC §8.2)
+# =============================================================================
+
+@ public
+fn guard_text_signing_v1(ref list<b8> data) → void ⇥ BfabError {
+    if is_bfab_magic(data) {
+        throw make_err("signed_binary_forbidden", "BFAB binary bytes must not be signed under text v1")
+    }
+}
+
+# =============================================================================
+# UNALIGNED LITTLE-ENDIAN & BYTE HELPERS
+# =============================================================================
+
+fn byte_at(ref list<b8> data, int pos) → int {
+    return (data[pos] ↦ u8) ↦ int
+}
+
+fn is_bfab_magic(ref list<b8> data) → bool {
+    if data.length() ≺ 4 then return false
+
+    return byte_at(data, 0) ≡ 0x42 and byte_at(data, 1) ≡ 0x46 and byte_at(data, 2) ≡ 0x41 and byte_at(data, 3) ≡ 0x42
+}
+
+fn read_u16_le(ref list<b8> data, int pos) → int {
+    let int b0 ← byte_at(data, pos)
+    let int b1 ← byte_at(data, pos + 1)
+    return b0 ∨ (b1 ⇐ 8)
+}
+
+fn read_u32_le(ref list<b8> data, int pos) → int {
+    let int b0 ← byte_at(data, pos)
+    let int b1 ← byte_at(data, pos + 1)
+    let int b2 ← byte_at(data, pos + 2)
+    let int b3 ← byte_at(data, pos + 3)
+    return b0 ∨ (b1 ⇐ 8) ∨ (b2 ⇐ 16) ∨ (b3 ⇐ 24)
+}
+
+fn read_u64_le(ref list<b8> data, int pos) → wrapping<u64> {
+    mut wrapping<u64> out ← 0
+    mut int shift ← 0
+    mut int i ← 0
+
+    for ∞ while i ≺ 8 {
+        let int idx ← pos + i
+        let wrapping<u64> b ← (byte_at(data, idx) ↦ wrapping<u64>)
+        out ← out ∨ (b ⇐ shift)
+        shift ← shift + 8
+        i ↑
+    }
+
+    return out
+}
+
+fn is_valid_section_name_bytes(ref list<b8> data, int start, int len) → bool {
+    if len ≺ 1 or len ≻ 15 then return false
+
+    let int first ← byte_at(data, start)
+
+    if first ≺ 97 or first ≻ 122 then return false
+
+    mut int i ← 1
+
+    for ∞ while i ≺ len {
+        let int idx ← start + i
+        let int b ← byte_at(data, idx)
+        let bool ok_alpha ← b ≽ 97 and b ≼ 122
+        let bool ok_digit ← b ≽ 48 and b ≼ 57
+        let bool ok_punct ← b ≡ 46 or b ≡ 95 or b ≡ 45
+
+        if ¬ (ok_alpha or ok_digit or ok_punct) then return false
+
+        i ↑
+    }
+
+    return true
+}
+
+fn decode_ascii_slice(ref list<b8> data, int start, int len) → string {
+    mut list<b8> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ len {
+        let int idx ← start + i
+        out.append(data[idx])
+        i ↑
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+fn cmp_byte_ranges(ref list<b8> data, int a_pos, int a_len, int b_pos, int b_len) → int {
+    let int n ← when a_len ≺ b_len then a_len else b_len
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int ai ← a_pos + i
+        let int bi ← b_pos + i
+        let int ab ← byte_at(data, ai)
+        let int bb ← byte_at(data, bi)
+
+        if ab ≺ bb then return -1
+
+        if ab ≻ bb then return 1
+
+        i ↑
+    }
+
+    if a_len ≺ b_len then return -1
+
+    if a_len ≻ b_len then return 1
+
+    return 0
+}
+
+fn cmp_range_to_str(ref list<b8> data, int a_pos, int a_len, string target) → int {
+    let ref list<b8> tb ← target.bytes()
+    let int b_len ← tb.length()
+    let int n ← when a_len ≺ b_len then a_len else b_len
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int ai ← a_pos + i
+        let int ab ← byte_at(data, ai)
+        let int bb ← (tb[i] ↦ u8) ↦ int
+
+        if ab ≺ bb then return -1
+
+        if ab ≻ bb then return 1
+
+        i ↑
+    }
+
+    if a_len ≺ b_len then return -1
+
+    if a_len ≻ b_len then return 1
+
+    return 0
+}
+
+# =============================================================================
+# STREAMING FIPS 180-4 SHA-256 OVER BYTE RANGES (O(1) EXTRA MEMORY)
+# =============================================================================
+
+fn sha256_k() → list<wrapping<u32>> {
+    return [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+}
+
+fn sha256_init_state() → list<wrapping<u32>> {
+    return [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+}
+
+fn sha256_compress_block(mut list<wrapping<u32>> state, mut list<wrapping<u32>> w, list<wrapping<u32>> k) → void {
+    mut int i ← 16
+
+    for ∞ while i ≺ 64 {
+        let wrapping<u32> x15 ← w[i - 15]
+        let wrapping<u32> x2 ← w[i - 2]
+        let wrapping<u32> s0 ← ((x15 ⇒ 7) ∨ (x15 ⇐ 25)) ⊻ ((x15 ⇒ 18) ∨ (x15 ⇐ 14)) ⊻ (x15 ⇒ 3)
+        let wrapping<u32> s1 ← ((x2 ⇒ 17) ∨ (x2 ⇐ 15)) ⊻ ((x2 ⇒ 19) ∨ (x2 ⇐ 13)) ⊻ (x2 ⇒ 10)
+        w[i] ← s1 + w[i - 7] + s0 + w[i - 16]
+        i ↑
+    }
+
+    mut wrapping<u32> a ← state[0]
+    mut wrapping<u32> b ← state[1]
+    mut wrapping<u32> c ← state[2]
+    mut wrapping<u32> d ← state[3]
+    mut wrapping<u32> e ← state[4]
+    mut wrapping<u32> f ← state[5]
+    mut wrapping<u32> g ← state[6]
+    mut wrapping<u32> h ← state[7]
+    i ← 0
+
+    for ∞ while i ≺ 64 {
+        let wrapping<u32> big_s1 ← ((e ⇒ 6) ∨ (e ⇐ 26)) ⊻ ((e ⇒ 11) ∨ (e ⇐ 21)) ⊻ ((e ⇒ 25) ∨ (e ⇐ 7))
+        let wrapping<u32> choose ← (e ∧ f) ⊻ (∼ e ∧ g)
+        let wrapping<u32> t1 ← h + big_s1 + choose + k[i] + w[i]
+        let wrapping<u32> big_s0 ← ((a ⇒ 2) ∨ (a ⇐ 30)) ⊻ ((a ⇒ 13) ∨ (a ⇐ 19)) ⊻ ((a ⇒ 22) ∨ (a ⇐ 10))
+        let wrapping<u32> majority ← (a ∧ b) ⊻ (a ∧ c) ⊻ (b ∧ c)
+        let wrapping<u32> t2 ← big_s0 + majority
+        h ← g
+        g ← f
+        f ← e
+        e ← d + t1
+        d ← c
+        c ← b
+        b ← a
+        a ← t1 + t2
+        i ↑
+    }
+
+    state[0] ← state[0] + a
+    state[1] ← state[1] + b
+    state[2] ← state[2] + c
+    state[3] ← state[3] + d
+    state[4] ← state[4] + e
+    state[5] ← state[5] + f
+    state[6] ← state[6] + g
+    state[7] ← state[7] + h
+}
+
+fn sha256_make_words64() → list<wrapping<u32>> {
+    mut list<wrapping<u32>> out ← []
+
+    for exclusive 64 let ? {
+        out.append(0)
+    }
+
+    return out
+}
+
+fn sha256_make_block64() → list<int> {
+    mut list<int> out ← []
+
+    for exclusive 64 let ? {
+        out.append(0)
+    }
+
+    return out
+}
+
+fn sha256_load_block_words(list<int> block, mut list<wrapping<u32>> w) → void {
+    mut int i ← 0
+
+    for ∞ while i ≺ 16 {
+        let int off ← i * 4
+        let wrapping<u32> b0 ← block[off] ↦ wrapping<u32>
+        let wrapping<u32> b1 ← block[off + 1] ↦ wrapping<u32>
+        let wrapping<u32> b2 ← block[off + 2] ↦ wrapping<u32>
+        let wrapping<u32> b3 ← block[off + 3] ↦ wrapping<u32>
+        w[i] ← (b0 ⇐ 24) ∨ (b1 ⇐ 16) ∨ (b2 ⇐ 8) ∨ b3
+        i ↑
+    }
+}
+
+fn sha256_load_data_words(ref list<b8> data, int base, mut list<wrapping<u32>> w) → void {
+    mut int i ← 0
+
+    for ∞ while i ≺ 16 {
+        let int off ← base + i * 4
+        let int o1 ← off + 1
+        let int o2 ← off + 2
+        let int o3 ← off + 3
+        let wrapping<u32> b0 ← byte_at(data, off) ↦ wrapping<u32>
+        let wrapping<u32> b1 ← byte_at(data, o1) ↦ wrapping<u32>
+        let wrapping<u32> b2 ← byte_at(data, o2) ↦ wrapping<u32>
+        let wrapping<u32> b3 ← byte_at(data, o3) ↦ wrapping<u32>
+        w[i] ← (b0 ⇐ 24) ∨ (b1 ⇐ 16) ∨ (b2 ⇐ 8) ∨ b3
+        i ↑
+    }
+}
+
+fn sha256_feed_byte(int b, mut list<int> block, int block_len, mut list<wrapping<u32>> state, mut list<wrapping<u32>> w, list<wrapping<u32>> k) → int {
+    block[block_len] ← b
+    let int next_len ← block_len + 1
+
+    if next_len ≡ 64 {
+        sha256_load_block_words(block, mut w)
+        sha256_compress_block(mut state, mut w, k)
+        return 0
+    }
+
+    return next_len
+}
+
+fn sha256_matches_two_ranges(ref list<b8> data, int start1, int len1, int start2, int len2, int expected_pos) → bool {
+    mut list<wrapping<u32>> state ← sha256_init_state()
+    mut list<wrapping<u32>> w ← sha256_make_words64()
+    let list<wrapping<u32>> k ← sha256_k()
+    mut list<int> block ← sha256_make_block64()
+    mut int block_len ← 0
+    mut int i ← 0
+
+    for ∞ while i + 64 ≼ len1 and block_len ≡ 0 {
+        sha256_load_data_words(data, start1 + i, mut w)
+        sha256_compress_block(mut state, mut w, k)
+        i ← i + 64
+    }
+
+    for ∞ while i ≺ len1 {
+        let int idx ← start1 + i
+        block_len ← sha256_feed_byte(byte_at(data, idx), mut block, block_len, mut state, mut w, k)
+        i ↑
+    }
+
+    i ← 0
+
+    for ∞ while block_len ≻ 0 and i ≺ len2 {
+        let int idx ← start2 + i
+        block_len ← sha256_feed_byte(byte_at(data, idx), mut block, block_len, mut state, mut w, k)
+        i ↑
+    }
+
+    for ∞ while i + 64 ≼ len2 {
+        sha256_load_data_words(data, start2 + i, mut w)
+        sha256_compress_block(mut state, mut w, k)
+        i ← i + 64
+    }
+
+    for ∞ while i ≺ len2 {
+        let int idx ← start2 + i
+        block_len ← sha256_feed_byte(byte_at(data, idx), mut block, block_len, mut state, mut w, k)
+        i ↑
+    }
+
+    let wrapping<u64> total_bits ← ((len1 + len2) ↦ wrapping<u64>) ⇐ 3
+    block_len ← sha256_feed_byte(0x80, mut block, block_len, mut state, mut w, k)
+
+    for ∞ while block_len ≢ 56 {
+        block_len ← sha256_feed_byte(0, mut block, block_len, mut state, mut w, k)
+    }
+
+    mut int shift ← 56
+
+    for exclusive 8 let ? {
+        let int lb ← ((total_bits ⇒ shift) ∧ 0xFF) ↦ int ⊥ 0
+        block_len ← sha256_feed_byte(lb, mut block, block_len, mut state, mut w, k)
+        shift ← shift - 8
+    }
+
+    for exclusive 8 let wi {
+        let wrapping<u32> word ← state[wi]
+        let int base ← expected_pos + wi * 4
+        let int e0 ← ((word ⇒ 24) ∧ 0xFF) ↦ int ⊥ 0
+        let int e1 ← ((word ⇒ 16) ∧ 0xFF) ↦ int ⊥ 0
+        let int e2 ← ((word ⇒ 8) ∧ 0xFF) ↦ int ⊥ 0
+        let int e3 ← (word ∧ 0xFF) ↦ int ⊥ 0
+
+        if byte_at(data, base) ≢ e0 then return false
+
+        if byte_at(data, base + 1) ≢ e1 then return false
+
+        if byte_at(data, base + 2) ≢ e2 then return false
+
+        if byte_at(data, base + 3) ≢ e3 then return false
+    }
+
+    return true
+}
+
+# =============================================================================
+# STRICT RFC 3629 UTF-8 VALIDATION PER STRING-TABLE SLICE
+# =============================================================================
+
+fn validate_utf8_slice(ref list<b8> data, int start, int end, int entry_idx) → void ⇥ BfabError {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        let int first ← byte_at(data, i)
+        mut int count ← 0
+        mut int lower ← 0x80
+        mut int upper ← 0xBF
+
+        if first ≺ 0x80 {
+            count ← 1
+        }
+        elif first ≽ 0xC2 and first ≼ 0xDF {
+            count ← 2
+        }
+        elif first ≽ 0xE0 and first ≼ 0xEF {
+            count ← 3
+
+            if first ≡ 0xE0 then lower ← 0xA0
+
+            if first ≡ 0xED then upper ← 0x9F
+        }
+        elif first ≽ 0xF0 and first ≼ 0xF4 {
+            count ← 4
+
+            if first ≡ 0xF0 then lower ← 0x90
+
+            if first ≡ 0xF4 then upper ← 0x8F
+        }
+        else {
+            throw make_err("invalid_utf8", "invalid UTF-8 lead byte in string entry §"(entry_idx))
+        }
+
+        if count ≻ end - i {
+            throw make_err("invalid_utf8", "truncated UTF-8 sequence in string entry §"(entry_idx))
+        }
+
+        if count ≻ 1 {
+            let int second ← byte_at(data, i + 1)
+
+            if second ≺ lower or second ≻ upper {
+                throw make_err("invalid_utf8", "invalid UTF-8 second byte in string entry §"(entry_idx))
+            }
+
+            mut int j ← 2
+
+            for ∞ while j ≺ count {
+                let int cj ← i + j
+                let int c ← byte_at(data, cj)
+
+                if c ≺ 0x80 or c ≻ 0xBF {
+                    throw make_err("invalid_utf8", "invalid UTF-8 continuation byte in string entry §"(entry_idx))
+                }
+
+                j ↑
+            }
+        }
+
+        i ← i + count
+    }
+}
+
+# =============================================================================
+# STRICT LEB128 VARINT DECODERS (SPEC §6.4)
+# =============================================================================
+
+class UlebResult {
+    let wrapping<u64> value
+    let int next_pos
+}
+
+class SlebResult {
+    let i128 value
+    let int next_pos
+}
+
+fn decode_uleb128(ref list<b8> data, int start_pos, int stream_end) → UlebResult ⇥ BfabError {
+    mut wrapping<u64> result ← 0
+    mut int shift ← 0
+    mut int pos ← start_pos
+
+    for range 1 … 10 let index {
+        if pos ≽ stream_end {
+            throw make_err("truncated_input", "EOF inside ULEB128")
+        }
+
+        let int b ← byte_at(data, pos)
+        pos ↑
+
+        if index ≡ 10 {
+            if b ≡ 1 {
+                let wrapping<u64> hi ← 1
+                return UlebResult { value ← result ∨ (hi ⇐ 63), next_pos ← pos }
+            }
+
+            if b ≡ 0 {
+                throw make_err("non_canonical_varint", "overlong 10-byte ULEB128")
+            }
+
+            throw make_err("integer_overflow", "ULEB128 overflows u64")
+        }
+
+        let wrapping<u64> chunk ← (b ∧ 0x7F) ↦ wrapping<u64>
+        result ← result ∨ (chunk ⇐ shift)
+
+        if (b ∧ 0x80) ≡ 0 {
+            if index ≻ 1 and b ≡ 0 {
+                throw make_err("non_canonical_varint", "redundant trailing zero in ULEB128")
+            }
+
+            return UlebResult { value ← result, next_pos ← pos }
+        }
+
+        shift ← shift + 7
+    }
+
+    throw make_err("integer_overflow", "ULEB128 overflows u64")
+}
+
+fn decode_sleb128(ref list<b8> data, int start_pos, int stream_end) → SlebResult ⇥ BfabError {
+    mut b128 result ← 0
+    mut int shift ← 0
+    mut int prev ← 0
+    mut int pos ← start_pos
+
+    for range 1 … 19 let index {
+        if pos ≽ stream_end {
+            throw make_err("truncated_input", "EOF inside SLEB128")
+        }
+
+        let int b ← byte_at(data, pos)
+        pos ↑
+
+        if index ≡ 19 {
+            if b ≢ 0x00 and b ≢ 0x01 and b ≢ 0x7E and b ≢ 0x7F {
+                throw make_err("integer_overflow", "SLEB128 overflows i128")
+            }
+
+            if (b ≡ 0x00 and (prev ∧ 0x40) ≡ 0) or (b ≡ 0x7F and (prev ∧ 0x40) ≢ 0) {
+                throw make_err("non_canonical_varint", "redundant sign extension in SLEB128")
+            }
+
+            let u128 top_u ← (b ∧ 0x7F) ↦ u128 ⊥ 0
+            let b128 top ← top_u ↦ b128
+            result ← result ∨ (top ⇐ 126)
+            return SlebResult { value ← result ↦ i128, next_pos ← pos }
+        }
+
+        let u128 chunk_u ← (b ∧ 0x7F) ↦ u128 ⊥ 0
+        let b128 chunk ← chunk_u ↦ b128
+        result ← result ∨ (chunk ⇐ shift)
+        shift ← shift + 7
+
+        if (b ∧ 0x80) ≡ 0 {
+            if index ≻ 1 {
+                if (b ≡ 0x00 and (prev ∧ 0x40) ≡ 0) or (b ≡ 0x7F and (prev ∧ 0x40) ≢ 0) {
+                    throw make_err("non_canonical_varint", "redundant sign extension in SLEB128")
+                }
+            }
+
+            if (b ∧ 0x40) ≢ 0 {
+                let b128 zero ← 0
+                let b128 ones ← ∼ zero
+                result ← result ∨ (ones ⇐ shift)
+            }
+
+            return SlebResult { value ← result ↦ i128, next_pos ← pos }
+        }
+
+        prev ← b
+    }
+
+    throw make_err("integer_overflow", "SLEB128 overflows i128")
+}
+
+# =============================================================================
+# CONTAINER HEADER & TOC PARSING (SPEC §8.3 STEPS 1–3)
+# =============================================================================
+
+fn sort_toc_indices_by_offset(list<TocEntry> toc) → list<int> {
+    mut list<int> order ← []
+
+    for exclusive toc.length() let i {
+        order.append(i)
+    }
+
+    mut int i ← 1
+
+    for ∞ while i ≺ order.length() {
+        let int key_idx ← order[i]
+        let wrapping<u64> key_off ← toc[key_idx].byte_offset
+        let wrapping<u64> key_len ← toc[key_idx].byte_len
+        mut int j ← i - 1
+
+        for ∞ while j ≽ 0 {
+            let int cur_idx ← order[j]
+            let wrapping<u64> cur_off ← toc[cur_idx].byte_offset
+            let wrapping<u64> cur_len ← toc[cur_idx].byte_len
+
+            if cur_off ≻ key_off or (cur_off ≡ key_off and cur_len ≻ key_len) {
+                order[j + 1] ← cur_idx
+                j ↓
+            }
+            else {
+                break
+            }
+        }
+
+        order[j + 1] ← key_idx
+        i ↑
+    }
+
+    return order
+}
+
+fn check_header(ref list<b8> data, BfabLimits limits) → int ⇥ BfabError {
+    let int total_len ← data.length()
+
+    if total_len ≺ HEADER_SIZE {
+        throw make_err("truncated_input", "input shorter than 56-byte header")
+    }
+
+    if total_len ≻ limits.max_file_bytes {
+        throw make_err("limit_exceeded", "input exceeds max_file_bytes")
+    }
+
+    if ¬ is_bfab_magic(data) {
+        throw make_err("bad_magic", "header magic is not BFAB")
+    }
+
+    let int format_version ← read_u16_le(data, 4)
+
+    if format_version ≢ 1 {
+        throw make_err("unsupported_format_version", "unsupported format_version §"(format_version))
+    }
+
+    let int flags ← read_u16_le(data, 6)
+
+    if flags ≢ 0 {
+        throw make_err("unsupported_flags", "unsupported header flags §"(flags))
+    }
+
+    let wrapping<u64> section_count_u64 ← read_u32_le(data, 8) ↦ wrapping<u64>
+    let int reserved ← read_u32_le(data, 12)
+
+    if reserved ≢ 0 {
+        throw make_err("invalid_header", "non-zero header reserved field")
+    }
+
+    if section_count_u64 ≡ 0 {
+        throw make_err("invalid_header", "section_count must be >= 1")
+    }
+
+    let wrapping<u64> max_sections_u64 ← limits.max_sections ↦ wrapping<u64>
+
+    if section_count_u64 ≻ max_sections_u64 {
+        throw make_err("limit_exceeded", "section_count exceeds max_sections")
+    }
+
+    let wrapping<u64> file_length ← read_u64_le(data, 16)
+    let wrapping<u64> max_file_u64 ← limits.max_file_bytes ↦ wrapping<u64>
+
+    if file_length ≻ max_file_u64 {
+        throw make_err("limit_exceeded", "header file_length exceeds max_file_bytes")
+    }
+
+    let wrapping<u64> total_u64 ← total_len ↦ wrapping<u64>
+
+    if file_length ≻ total_u64 {
+        throw make_err("truncated_input", "file shorter than header file_length")
+    }
+
+    let int section_count ← section_count_u64 ↦ int ⊥ 0
+    let int toc_end ← HEADER_SIZE + section_count * TOC_ENTRY_SIZE
+
+    if toc_end ≻ total_len {
+        throw make_err("truncated_input", "file shorter than header + TOC")
+    }
+
+    if file_length ≺ total_u64 {
+        throw make_err("trailing_bytes", "file has trailing bytes past header file_length")
+    }
+
+    return section_count
+}
+
+fn parse_toc_entries(ref list<b8> data, int section_count) → list<TocEntry> ⇥ BfabError {
+    let int toc_end ← HEADER_SIZE + section_count * TOC_ENTRY_SIZE
+    let wrapping<u64> toc_end_u64 ← toc_end ↦ wrapping<u64>
+    let wrapping<u64> file_length ← read_u64_le(data, 16)
+    mut list<TocEntry> entries ← []
+
+    # Pass 1: name grammar, zero padding, and encoding_flags.
+    for exclusive section_count let i {
+        let int base ← HEADER_SIZE + i * TOC_ENTRY_SIZE
+        let int name_len ← byte_at(data, base)
+
+        if name_len ≺ 1 or name_len ≻ 15 {
+            throw make_err("invalid_header", "TOC name_len out of range")
+        }
+
+        let int name_pos ← base + 1
+
+        if ¬ is_valid_section_name_bytes(data, name_pos, name_len) {
+            throw make_err("invalid_header", "TOC section name fails ASCII grammar")
+        }
+
+        for range name_len ‥ 15 let pad_i {
+            let int pidx ← name_pos + pad_i
+
+            if byte_at(data, pidx) ≢ 0 {
+                throw make_err("invalid_header", "non-zero padding byte in TOC name")
+            }
+        }
+
+        let string name ← decode_ascii_slice(data, name_pos, name_len)
+        let int tier_schema_version ← read_u32_le(data, base + 16)
+        let int encoding_flags ← read_u32_le(data, base + 20)
+
+        if (encoding_flags ∧ (∼ SECTION_FLAG_ITEM_INDEX)) ≢ 0 {
+            throw make_err("unsupported_flags", "unsupported TOC encoding_flags §"(encoding_flags))
+        }
+
+        let wrapping<u64> byte_offset ← read_u64_le(data, base + 24)
+        let wrapping<u64> byte_len ← read_u64_le(data, base + 32)
+        entries.append(TocEntry {
+            name ← name,
+            name_pos ← name_pos,
+            name_len ← name_len,
+            tier_schema_version ← tier_schema_version,
+            encoding_flags ← encoding_flags,
+            byte_offset ← byte_offset,
+            byte_len ← byte_len,
+            digest_pos ← base + 40
+        })
+    }
+
+    # Pass 2: duplicate / strict ascending sort order (raw UTF-8 bytes).
+    for range 1 ‥ section_count let i {
+        let TocEntry prev ← entries[i - 1]
+        let TocEntry curr ← entries[i]
+        let int ord ← cmp_byte_ranges(data, curr.name_pos, curr.name_len, prev.name_pos, prev.name_len)
+
+        if ord ≡ 0 {
+            throw make_err("duplicate_section", "duplicate section §"(curr.name))
+        }
+
+        if ord ≺ 0 {
+            throw make_err("unsorted_toc", "TOC out of order at §"(curr.name))
+        }
+    }
+
+    # Pass 3: range bounds and checked u64 overflow.
+    for from entries let entry {
+        if entry.byte_offset ≺ toc_end_u64 {
+            throw make_err("out_of_bounds_offset", "section § starts before toc_end"(entry.name))
+        }
+
+        let wrapping<u64> end_off ← entry.byte_offset + entry.byte_len
+
+        if end_off ≺ entry.byte_offset {
+            throw make_err("out_of_bounds_offset", "section § overflows u64"(entry.name))
+        }
+
+        if end_off ≻ file_length {
+            throw make_err("out_of_bounds_offset", "section § exceeds file_length"(entry.name))
+        }
+    }
+
+    # Pass 4: interval overlap (sorted by byte_offset, byte_len).
+    let list<int> order ← sort_toc_indices_by_offset(entries)
+
+    for range 1 ‥ order.length() let i {
+        let TocEntry prev ← entries[order[i - 1]]
+        let TocEntry curr ← entries[order[i]]
+        let wrapping<u64> prev_end ← prev.byte_offset + prev.byte_len
+
+        if prev_end ≻ curr.byte_offset {
+            throw make_err("overlapping_sections", "sections overlap near §"(curr.name))
+        }
+    }
+
+    # Pass 5: exact contiguity (zero gaps, zero trailing bytes).
+    mut wrapping<u64> cursor ← toc_end_u64
+
+    for from entries let entry {
+        if entry.byte_offset ≢ cursor {
+            throw make_err("trailing_bytes", "gap before section §"(entry.name))
+        }
+
+        cursor ← cursor + entry.byte_len
+    }
+
+    if cursor ≢ file_length {
+        throw make_err("trailing_bytes", "unreferenced bytes after final section")
+    }
+
+    return entries
+}
+
+# Validate header, `header_toc_sha256`, and all TOC invariants without
+# hashing or decoding any section payload.
+@ public
+fn open_container(list<b8> data, BfabLimits limits) → BfabContainer ⇥ BfabError {
+    let int section_count ← check_header(data, limits)
+    let int toc_bytes_len ← section_count * TOC_ENTRY_SIZE
+
+    if ¬ sha256_matches_two_ranges(data, 0, 24, HEADER_SIZE, toc_bytes_len, 24) {
+        throw make_err("checksum_mismatch", "header_toc_sha256 mismatch")
+    }
+
+    let list<TocEntry> toc ← parse_toc_entries(data, section_count)
+    return BfabContainer { bytes ← data, format_version ← 1, toc ← toc }
+}
+
+# O(log N) binary search over the strictly sorted TOC. Returns index or -1.
+@ public
+fn find_section(BfabContainer container, string name) → int {
+    mut int lo ← 0
+    mut int hi ← container.toc.length()
+
+    for ∞ while lo ≺ hi {
+        let int mid ← lo + (hi - lo) / 2
+        let TocEntry entry ← container.toc[mid]
+        let int ord ← cmp_range_to_str(container.bytes, entry.name_pos, entry.name_len, name)
+
+        if ord ≡ 0 then return mid
+
+        if ord ≺ 0 {
+            lo ← mid + 1
+        }
+        else {
+            hi ← mid
+        }
+    }
+
+    return -1
+}
+
+# =============================================================================
+# SECTION PAYLOAD OPENING & TABLE VALIDATION (SPEC §8.3 STEPS 4.1–4.5)
+# =============================================================================
+
+@ public
+fn open_section(BfabContainer container, int toc_idx, BfabLimits limits) → BfabSection ⇥ BfabError {
+    if toc_idx ≺ 0 or toc_idx ≽ container.toc.length() {
+        throw make_err("out_of_bounds_offset", "section index out of range")
+    }
+
+    let TocEntry entry ← container.toc[toc_idx]
+    let int sec_start ← entry.byte_offset ↦ int ⊥ 0
+    let int sec_len ← entry.byte_len ↦ int ⊥ 0
+
+    # Step 4.1: payload_sha256.
+    if ¬ sha256_matches_two_ranges(container.bytes, sec_start, sec_len, 0, 0, entry.digest_pos) {
+        throw make_err("checksum_mismatch", "payload_sha256 mismatch for section §"(entry.name))
+    }
+
+    # Step 4.2: minimum section length.
+    if sec_len ≺ MIN_SECTION_BYTES {
+        throw make_err("truncated_input", "section payload shorter than 20 bytes")
+    }
+
+    # Step 4.3: section header limits and exact length law (checked unsigned arithmetic).
+    let wrapping<u64> string_count_u64 ← read_u32_le(container.bytes, sec_start) ↦ wrapping<u64>
+    let wrapping<u64> string_bytes_u64 ← read_u32_le(container.bytes, sec_start + 4) ↦ wrapping<u64>
+    let wrapping<u64> stream_len_u64 ← read_u32_le(container.bytes, sec_start + 8) ↦ wrapping<u64>
+    let wrapping<u64> item_index_count_u64 ← read_u32_le(container.bytes, sec_start + 12) ↦ wrapping<u64>
+    let wrapping<u64> max_strings_u64 ← limits.max_strings ↦ wrapping<u64>
+
+    if string_count_u64 ≻ max_strings_u64 {
+        throw make_err("limit_exceeded", "string_count exceeds max_strings")
+    }
+
+    let wrapping<u64> max_string_bytes_u64 ← limits.max_string_bytes ↦ wrapping<u64>
+
+    if string_bytes_u64 ≻ max_string_bytes_u64 {
+        throw make_err("limit_exceeded", "string_bytes_len exceeds max_string_bytes")
+    }
+
+    let bool has_index ← (entry.encoding_flags ∧ SECTION_FLAG_ITEM_INDEX) ≢ 0
+
+    if item_index_count_u64 ≢ 0 and ¬ has_index {
+        throw make_err("invalid_header", "item_index_count non-zero without SECTION_FLAG_ITEM_INDEX")
+    }
+
+    if stream_len_u64 ≡ 0 {
+        throw make_err("truncated_input", "token_stream_len is 0")
+    }
+
+    let wrapping<u64> offsets_bytes_u64 ← (string_count_u64 + 1) * 4
+    let wrapping<u64> index_bytes_u64 ← item_index_count_u64 * 4
+    let wrapping<u64> expected_len ← (SECTION_HEADER_SIZE ↦ wrapping<u64>) + offsets_bytes_u64 + string_bytes_u64 + stream_len_u64 + index_bytes_u64
+    let wrapping<u64> sec_len_u64 ← sec_len ↦ wrapping<u64>
+
+    if expected_len ≻ sec_len_u64 {
+        throw make_err("truncated_input", "section payload shorter than expected_len")
+    }
+
+    if expected_len ≺ sec_len_u64 {
+        throw make_err("trailing_bytes", "section payload has trailing bytes past expected_len")
+    }
+
+    let int string_count ← string_count_u64 ↦ int ⊥ 0
+    let int string_bytes_len ← string_bytes_u64 ↦ int ⊥ 0
+    let int stream_len ← stream_len_u64 ↦ int ⊥ 0
+    let int item_index_count ← item_index_count_u64 ↦ int ⊥ 0
+    let int str_offsets_pos ← sec_start + SECTION_HEADER_SIZE
+    let int str_data_pos ← str_offsets_pos + (string_count + 1) * 4
+    let int stream_pos ← str_data_pos + string_bytes_len
+    let int item_index_pos ← stream_pos + stream_len
+
+    # Step 4.4a: str_offsets invariants.
+    let int first_off ← read_u32_le(container.bytes, str_offsets_pos)
+
+    if first_off ≢ 0 {
+        throw make_err("invalid_string_table", "str_offsets[0] != 0")
+    }
+
+    mut int prev_off ← 0
+
+    for range 1 … string_count let i {
+        let int curr_off ← read_u32_le(container.bytes, str_offsets_pos + i * 4)
+
+        if prev_off ≻ curr_off {
+            throw make_err("invalid_string_table", "non-monotonic str_offsets at §"(i - 1))
+        }
+
+        prev_off ← curr_off
+    }
+
+    if prev_off ≢ string_bytes_len {
+        throw make_err("invalid_string_table", "str_offsets[S] != string_bytes_len")
+    }
+
+    # Step 4.4b: per-entry strict RFC 3629 UTF-8 validation.
+    mut int entry_start ← 0
+
+    for exclusive string_count let i {
+        let int entry_end ← read_u32_le(container.bytes, str_offsets_pos + (i + 1) * 4)
+        validate_utf8_slice(container.bytes, str_data_pos + entry_start, str_data_pos + entry_end, i)
+        entry_start ← entry_end
+    }
+
+    # Step 4.5: item_index range and strict monotonicity.
+    mut int prev_idx ← -1
+
+    for exclusive item_index_count let i {
+        let wrapping<u64> off_u64 ← read_u32_le(container.bytes, item_index_pos + i * 4) ↦ wrapping<u64>
+
+        if off_u64 ≽ stream_len_u64 {
+            throw make_err("invalid_item_index", "item_index offset out of range")
+        }
+
+        let int off ← off_u64 ↦ int ⊥ 0
+
+        if prev_idx ≽ 0 and off ≼ prev_idx {
+            throw make_err("invalid_item_index", "item_index is not strictly increasing")
+        }
+
+        prev_idx ← off
+    }
+
+    return BfabSection {
+        entry ← entry,
+        string_count ← string_count,
+        string_bytes_len ← string_bytes_len,
+        str_offsets_pos ← str_offsets_pos,
+        str_data_pos ← str_data_pos,
+        stream_pos ← stream_pos,
+        stream_len ← stream_len,
+        item_index_count ← item_index_count,
+        item_index_pos ← item_index_pos
+    }
+}
+
+# =============================================================================
+# ITERATIVE STREAM VALIDATION (SPEC §8.3 STEP 4.6)
+# =============================================================================
+
+fn check_str_id(wrapping<u64> raw_sid, int string_count) → int ⇥ BfabError {
+    if raw_sid ≻ 0xFFFFFFFF {
+        throw make_err("integer_overflow", "string index overflows u32")
+    }
+
+    let wrapping<u64> sc_u64 ← string_count ↦ wrapping<u64>
+
+    if raw_sid ≽ sc_u64 {
+        throw make_err("string_index_out_of_bounds", "string index out of bounds")
+    }
+
+    return raw_sid ↦ int ⊥ 0
+}
+
+fn finish_open_frame(mut list<int> stack) → void {
+    for ∞ while stack.length() ≻ 0 {
+        let int top ← stack.length() - 1
+        let int rem ← stack[top] - 1
+
+        if rem ≻ 0 {
+            stack[top] ← rem
+            return
+        }
+
+        let _ ? ← stack.remove_last()
+    }
+}
+
+# Validate an entire section's token stream and exact `ITEM_INDEX` match
+# iteratively with ZERO AST/string allocation.
+@ public
+fn validate_section(BfabContainer container, BfabSection sec, BfabLimits limits) → void ⇥ BfabError {
+    let int stream_start ← sec.stream_pos
+    let int stream_end ← stream_start + sec.stream_len
+    let bool has_index ← (sec.entry.encoding_flags ∧ SECTION_FLAG_ITEM_INDEX) ≢ 0
+    mut int pos ← stream_start
+    mut int nodes ← 0
+    mut int pending_children ← 0
+    mut int obs_idx ← 0
+    mut list<int> stack ← []
+
+    for ∞ {
+        if pos ≽ stream_end {
+            throw make_err("truncated_input", "EOF before completing S-expression")
+        }
+
+        let int depth ← stack.length()
+
+        if has_index and (depth ≡ 1 or depth ≡ 2) {
+            let int rel ← pos - stream_start
+
+            if obs_idx ≽ sec.item_index_count {
+                throw make_err("invalid_item_index", "item_index missing depth-1/depth-2 entry")
+            }
+
+            let int expected_rel ← read_u32_le(container.bytes, sec.item_index_pos + obs_idx * 4)
+
+            if rel ≢ expected_rel {
+                throw make_err("invalid_item_index", "item_index offset mismatch at §"(obs_idx))
+            }
+
+            obs_idx ↑
+        }
+
+        nodes ↑
+
+        if nodes ≻ limits.max_nodes {
+            throw make_err("limit_exceeded", "decoded node count exceeds max_nodes")
+        }
+
+        let int opcode ← byte_at(container.bytes, pos)
+        pos ↑
+
+        if depth ≻ 0 {
+            pending_children ↓
+        }
+
+        mut bool completed ← true
+
+        if opcode ≼ OP_LIST_SMALL_MAX or opcode ≡ OP_LIST_VARINT {
+            mut wrapping<u64> arity_u64 ← opcode ↦ wrapping<u64>
+
+            if opcode ≡ OP_LIST_VARINT {
+                let UlebResult ur ← decode_uleb128(container.bytes, pos, stream_end)
+                arity_u64 ← ur.value
+                pos ← ur.next_pos
+            }
+
+            let wrapping<u64> max_arity_u64 ← limits.max_list_arity ↦ wrapping<u64>
+
+            if arity_u64 ≻ max_arity_u64 {
+                throw make_err("limit_exceeded", "list arity exceeds max_list_arity")
+            }
+
+            if depth ≽ limits.max_depth {
+                throw make_err("excessive_depth", "nesting exceeds max_depth")
+            }
+
+            let int remaining ← stream_end - pos
+            let int arity ← arity_u64 ↦ int ⊥ 0
+
+            if arity ≻ remaining - pending_children {
+                throw make_err("child_bounds_exceeded", "pending children exceed remaining bytes")
+            }
+
+            if arity ≻ 0 {
+                pending_children ← pending_children + arity
+                stack.append(arity)
+                completed ← false
+            }
+        }
+        elif opcode ≽ OP_UINT_SMALL_BASE and opcode ≼ OP_UINT_SMALL_MAX {
+            completed ← true
+        }
+        elif opcode ≽ OP_UINT14_BASE and opcode ≼ OP_UINT14_MAX {
+            if pos ≽ stream_end {
+                throw make_err("truncated_input", "EOF inside Uint14 operand")
+            }
+
+            pos ↑
+        }
+        elif opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
+            let int sid ← opcode - OP_SYM_INLINE_BASE
+
+            if sid ≽ sec.string_count {
+                throw make_err("string_index_out_of_bounds", "SymInline index out of bounds")
+            }
+        }
+        elif opcode ≡ OP_SYM_VARINT or opcode ≡ OP_QUOTED_SYM or opcode ≡ OP_STR {
+            let UlebResult ur ← decode_uleb128(container.bytes, pos, stream_end)
+            let int ? ← check_str_id(ur.value, sec.string_count)
+            pos ← ur.next_pos
+        }
+        elif opcode ≡ OP_UINT_VARINT {
+            let UlebResult ur ← decode_uleb128(container.bytes, pos, stream_end)
+            pos ← ur.next_pos
+        }
+        elif opcode ≡ OP_INT_VARINT {
+            let SlebResult sr ← decode_sleb128(container.bytes, pos, stream_end)
+            pos ← sr.next_pos
+        }
+        elif opcode ≡ OP_FLOAT64 {
+            if stream_end - pos ≺ 8 {
+                throw make_err("truncated_input", "EOF inside Float64 operand")
+            }
+
+            pos ← pos + 8
+        }
+        elif opcode ≽ OP_BOOL_FALSE and opcode ≼ OP_NIL {
+            completed ← true
+        }
+        else {
+            throw make_err("invalid_opcode", "reserved opcode §"(opcode))
+        }
+
+        if completed {
+            if stack.length() ≡ 0 {
+                break
+            }
+
+            finish_open_frame(mut stack)
+
+            if stack.length() ≡ 0 {
+                break
+            }
+        }
+    }
+
+    if pos ≺ stream_end {
+        throw make_err("trailing_bytes", "trailing bytes after root S-expression")
+    }
+
+    if has_index and obs_idx ≢ sec.item_index_count {
+        throw make_err("invalid_item_index", "item_index has extra entries")
+    }
+}
+
+# Validate header, TOC, and every section payload in TOC order.
+@ public
+fn validate_container(list<b8> data, BfabLimits limits) → BfabContainer ⇥ BfabError {
+    let BfabContainer container ← open_container(data, limits)
+
+    for exclusive container.toc.length() let i {
+        let BfabSection sec ← open_section(container, i, limits)
+        validate_section(container, sec, limits)
+    }
+
+    return container
+}
+
+# =============================================================================
+# INDEXED ACCESS OVER THE BOUNDED BYTE BUFFER (ZERO TREE EXPANSION)
+# =============================================================================
+
+@ public
+fn string_at(ref list<b8> data, BfabSection sec, int str_id) → string ⇥ BfabError {
+    if str_id ≺ 0 or str_id ≽ sec.string_count {
+        throw make_err("string_index_out_of_bounds", "string index out of bounds")
+    }
+
+    let int off_start ← read_u32_le(data, sec.str_offsets_pos + str_id * 4)
+    let int off_end ← read_u32_le(data, sec.str_offsets_pos + (str_id + 1) * 4)
+    let int len ← off_end - off_start
+
+    if len ≼ 0 then return ""
+
+    mut list<b8> out ← []
+    let int base ← sec.str_data_pos + off_start
+
+    mut int i ← 0
+
+    for ∞ while i ≺ len {
+        let int idx ← base + i
+        out.append(data[idx])
+        i ↑
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+@ public
+fn string_eq(ref list<b8> data, BfabSection sec, int str_id, string target) → bool ⇥ BfabError {
+    if str_id ≺ 0 or str_id ≽ sec.string_count {
+        throw make_err("string_index_out_of_bounds", "string index out of bounds")
+    }
+
+    let int off_start ← read_u32_le(data, sec.str_offsets_pos + str_id * 4)
+    let int off_end ← read_u32_le(data, sec.str_offsets_pos + (str_id + 1) * 4)
+    return cmp_range_to_str(data, sec.str_data_pos + off_start, off_end - off_start, target) ≡ 0
+}
+
+@ public
+fn item_index_at(ref list<b8> data, BfabSection sec, int idx) → int ⇥ BfabError {
+    if idx ≺ 0 or idx ≽ sec.item_index_count {
+        throw make_err("invalid_item_index", "item_index position § out of bounds"(idx))
+    }
+
+    return read_u32_le(data, sec.item_index_pos + idx * 4)
+}
+
+# Returns the absolute byte offset in `data` of depth-1/depth-2 item `idx`.
+@ public
+fn seek_item(ref list<b8> data, BfabSection sec, int idx) → int ⇥ BfabError {
+    return sec.stream_pos + item_index_at(data, sec, idx)
+}
+
+# Decode exactly one token at absolute byte offset `pos` without traversing
+# children or allocating decoded strings.
+@ public
+fn peek_node(ref list<b8> data, BfabSection sec, int pos, BfabLimits limits) → BfabAtom ⇥ BfabError {
+    let int stream_end ← sec.stream_pos + sec.stream_len
+
+    if pos ≺ sec.stream_pos or pos ≽ stream_end {
+        throw make_err("truncated_input", "EOF before node token")
+    }
+
+    let int opcode ← byte_at(data, pos)
+    let int cur ← pos + 1
+
+    if opcode ≼ OP_LIST_SMALL_MAX {
+        let int remaining ← stream_end - cur
+
+        if opcode ≻ limits.max_list_arity {
+            throw make_err("limit_exceeded", "list arity exceeds max_list_arity")
+        }
+
+        if opcode ≻ remaining {
+            throw make_err("child_bounds_exceeded", "list arity exceeds remaining bytes")
+        }
+
+        return BfabAtom { node ← variant List { first ← cur, count ← opcode }, next_pos ← cur }
+    }
+
+    if opcode ≡ OP_LIST_VARINT {
+        let UlebResult ur ← decode_uleb128(data, cur, stream_end)
+        let wrapping<u64> max_arity_u64 ← limits.max_list_arity ↦ wrapping<u64>
+
+        if ur.value ≻ max_arity_u64 {
+            throw make_err("limit_exceeded", "list arity exceeds max_list_arity")
+        }
+
+        let int arity ← ur.value ↦ int ⊥ 0
+        let int remaining ← stream_end - ur.next_pos
+
+        if arity ≻ remaining {
+            throw make_err("child_bounds_exceeded", "list arity exceeds remaining bytes")
+        }
+
+        return BfabAtom { node ← variant List { first ← ur.next_pos, count ← arity }, next_pos ← ur.next_pos }
+    }
+
+    if opcode ≽ OP_UINT_SMALL_BASE and opcode ≼ OP_UINT_SMALL_MAX {
+        let wrapping<u64> v ← (opcode - OP_UINT_SMALL_BASE) ↦ wrapping<u64>
+        return BfabAtom { node ← variant Uint { value ← v }, next_pos ← cur }
+    }
+
+    if opcode ≽ OP_UINT14_BASE and opcode ≼ OP_UINT14_MAX {
+        if cur ≽ stream_end {
+            throw make_err("truncated_input", "EOF inside Uint14 operand")
+        }
+
+        let int lo ← byte_at(data, cur)
+        let wrapping<u64> v ← (((opcode - OP_UINT14_BASE) ⇐ 8) ∨ lo) ↦ wrapping<u64>
+        return BfabAtom { node ← variant Uint { value ← v }, next_pos ← cur + 1 }
+    }
+
+    if opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
+        let int sid ← opcode - OP_SYM_INLINE_BASE
+
+        if sid ≽ sec.string_count {
+            throw make_err("string_index_out_of_bounds", "SymInline index out of bounds")
+        }
+
+        return BfabAtom { node ← variant Symbol { str_id ← sid }, next_pos ← cur }
+    }
+
+    if opcode ≡ OP_SYM_VARINT {
+        let UlebResult ur ← decode_uleb128(data, cur, stream_end)
+        let int sid ← check_str_id(ur.value, sec.string_count)
+        return BfabAtom { node ← variant Symbol { str_id ← sid }, next_pos ← ur.next_pos }
+    }
+
+    if opcode ≡ OP_QUOTED_SYM {
+        let UlebResult ur ← decode_uleb128(data, cur, stream_end)
+        let int sid ← check_str_id(ur.value, sec.string_count)
+        return BfabAtom { node ← variant QuotedSym { str_id ← sid }, next_pos ← ur.next_pos }
+    }
+
+    if opcode ≡ OP_STR {
+        let UlebResult ur ← decode_uleb128(data, cur, stream_end)
+        let int sid ← check_str_id(ur.value, sec.string_count)
+        return BfabAtom { node ← variant Str { str_id ← sid }, next_pos ← ur.next_pos }
+    }
+
+    if opcode ≡ OP_UINT_VARINT {
+        let UlebResult ur ← decode_uleb128(data, cur, stream_end)
+        return BfabAtom { node ← variant Uint { value ← ur.value }, next_pos ← ur.next_pos }
+    }
+
+    if opcode ≡ OP_INT_VARINT {
+        let SlebResult sr ← decode_sleb128(data, cur, stream_end)
+        return BfabAtom { node ← variant Int { value ← sr.value }, next_pos ← sr.next_pos }
+    }
+
+    if opcode ≡ OP_FLOAT64 {
+        if stream_end - cur ≺ 8 {
+            throw make_err("truncated_input", "EOF inside Float64 operand")
+        }
+
+        let wrapping<u64> bits ← read_u64_le(data, cur)
+        return BfabAtom { node ← variant Float64 { bits ← bits }, next_pos ← cur + 8 }
+    }
+
+    if opcode ≡ OP_BOOL_FALSE {
+        return BfabAtom { node ← variant Bool { value ← false }, next_pos ← cur }
+    }
+
+    if opcode ≡ OP_BOOL_TRUE {
+        return BfabAtom { node ← variant Bool { value ← true }, next_pos ← cur }
+    }
+
+    if opcode ≡ OP_SHORT_BOOL_FALSE {
+        return BfabAtom { node ← variant ShortBool { value ← false }, next_pos ← cur }
+    }
+
+    if opcode ≡ OP_SHORT_BOOL_TRUE {
+        return BfabAtom { node ← variant ShortBool { value ← true }, next_pos ← cur }
+    }
+
+    if opcode ≡ OP_NIL {
+        return BfabAtom { node ← variant Nil, next_pos ← cur }
+    }
+
+    throw make_err("invalid_opcode", "reserved opcode §"(opcode))
+}
+
+# Iteratively skip one complete node or subtree starting at `start_pos`.
+# Reads raw opcodes as plain ints: zero AST nodes, zero boxed atoms, zero strings.
+@ public
+fn skip_node(ref list<b8> data, BfabSection sec, int start_pos, BfabLimits limits) → int ⇥ BfabError {
+    let int stream_end ← sec.stream_pos + sec.stream_len
+    mut int pos ← start_pos
+    mut int pending ← 1
+    mut int pending_children ← 0
+    mut list<int> stack ← []
+
+    for ∞ while pending ≻ 0 {
+        if pos ≺ sec.stream_pos or pos ≽ stream_end {
+            throw make_err("truncated_input", "EOF before node token")
+        }
+
+        let int opcode ← byte_at(data, pos)
+        pos ↑
+
+        if stack.length() ≻ 0 {
+            pending_children ↓
+        }
+
+        mut bool completed ← true
+
+        if opcode ≼ OP_LIST_SMALL_MAX or opcode ≡ OP_LIST_VARINT {
+            mut wrapping<u64> arity_u64 ← opcode ↦ wrapping<u64>
+
+            if opcode ≡ OP_LIST_VARINT {
+                let UlebResult ur ← decode_uleb128(data, pos, stream_end)
+                arity_u64 ← ur.value
+                pos ← ur.next_pos
+            }
+
+            let wrapping<u64> max_arity_u64 ← limits.max_list_arity ↦ wrapping<u64>
+
+            if arity_u64 ≻ max_arity_u64 {
+                throw make_err("limit_exceeded", "list arity exceeds max_list_arity")
+            }
+
+            if stack.length() ≽ limits.max_depth {
+                throw make_err("excessive_depth", "nesting exceeds max_depth")
+            }
+
+            let int remaining ← stream_end - pos
+            let int arity ← arity_u64 ↦ int ⊥ 0
+
+            if arity ≻ remaining - pending_children {
+                throw make_err("child_bounds_exceeded", "pending children exceed remaining bytes")
+            }
+
+            if arity ≻ 0 {
+                pending_children ← pending_children + arity
+                stack.append(arity)
+                completed ← false
+            }
+        }
+        elif opcode ≽ OP_UINT_SMALL_BASE and opcode ≼ OP_UINT_SMALL_MAX {
+            completed ← true
+        }
+        elif opcode ≽ OP_UINT14_BASE and opcode ≼ OP_UINT14_MAX {
+            if pos ≽ stream_end {
+                throw make_err("truncated_input", "EOF inside Uint14 operand")
+            }
+
+            pos ↑
+        }
+        elif opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
+            let int sid ← opcode - OP_SYM_INLINE_BASE
+
+            if sid ≽ sec.string_count {
+                throw make_err("string_index_out_of_bounds", "SymInline index out of bounds")
+            }
+        }
+        elif opcode ≡ OP_SYM_VARINT or opcode ≡ OP_QUOTED_SYM or opcode ≡ OP_STR {
+            let UlebResult ur ← decode_uleb128(data, pos, stream_end)
+            let int ? ← check_str_id(ur.value, sec.string_count)
+            pos ← ur.next_pos
+        }
+        elif opcode ≡ OP_UINT_VARINT {
+            let UlebResult ur ← decode_uleb128(data, pos, stream_end)
+            pos ← ur.next_pos
+        }
+        elif opcode ≡ OP_INT_VARINT {
+            let SlebResult sr ← decode_sleb128(data, pos, stream_end)
+            pos ← sr.next_pos
+        }
+        elif opcode ≡ OP_FLOAT64 {
+            if stream_end - pos ≺ 8 {
+                throw make_err("truncated_input", "EOF inside Float64 operand")
+            }
+
+            pos ← pos + 8
+        }
+        elif opcode ≽ OP_BOOL_FALSE and opcode ≼ OP_NIL {
+            completed ← true
+        }
+        else {
+            throw make_err("invalid_opcode", "reserved opcode §"(opcode))
+        }
+
+        if completed {
+            if stack.length() ≡ 0 {
+                pending ↓
+            }
+            else {
+                let int prev_len ← stack.length()
+                finish_open_frame(mut stack)
+
+                if prev_len ≻ 0 and stack.length() ≡ 0 {
+                    pending ↓
+                }
+            }
+        }
+    }
+
+    return pos
+}
+
+# Returns the byte offset of direct child `child_idx` of the list at `list_pos`.
+@ public
+fn child_offset_at(ref list<b8> data, BfabSection sec, int list_pos, int child_idx, BfabLimits limits) → int ⇥ BfabError {
+    let BfabAtom head ← peek_node(data, sec, list_pos, limits)
+
+    match head.node {
+        case List let first, count {
+            if child_idx ≺ 0 or child_idx ≽ count {
+                throw make_err("child_bounds_exceeded", "child index § out of bounds"(child_idx))
+            }
+
+            mut int pos ← first
+
+            for exclusive child_idx let ? {
+                pos ← skip_node(data, sec, pos, limits)
+            }
+
+            return pos
+        }
+        case _ {
+            throw make_err("child_bounds_exceeded", "node is not a list")
+        }
+    }
+}
+
+# Returns the byte offsets of all direct children of the list at `list_pos`.
+@ public
+fn child_offsets(ref list<b8> data, BfabSection sec, int list_pos, BfabLimits limits) → list<int> ⇥ BfabError {
+    let BfabAtom head ← peek_node(data, sec, list_pos, limits)
+
+    match head.node {
+        case List let first, count {
+            mut list<int> out ← []
+            mut int pos ← first
+
+            for exclusive count let ? {
+                out.append(pos)
+                pos ← skip_node(data, sec, pos, limits)
+            }
+
+            return out
+        }
+        case _ {
+            throw make_err("child_bounds_exceeded", "node is not a list")
+        }
+    }
+}
+
+# Returns the bare symbol name of child 0 of a list node, or "" if absent/non-symbol.
+@ public
+fn head_symbol(ref list<b8> data, BfabSection sec, int list_pos, BfabLimits limits) → string ⇥ BfabError {
+    let BfabAtom head ← peek_node(data, sec, list_pos, limits)
+
+    match head.node {
+        case List let first, count {
+            if count ≡ 0 then return ""
+
+            let BfabAtom c0 ← peek_node(data, sec, first, limits)
+
+            match c0.node {
+                case Symbol let str_id then return string_at(data, sec, str_id)
+                case _ then return ""
+            }
+        }
+        case _ then return ""
+    }
+}
+
+# Zero-allocation tag scan over direct children of `list_pos` (skipping
+# non-matching subtrees without expanding them). Returns child byte offset or -1.
+@ public
+fn find_child_by_tag(ref list<b8> data, BfabSection sec, int list_pos, string tag, BfabLimits limits) → int ⇥ BfabError {
+    let BfabAtom head ← peek_node(data, sec, list_pos, limits)
+
+    match head.node {
+        case List let first, count {
+            mut int pos ← first
+
+            for exclusive count let ? {
+                let BfabAtom child ← peek_node(data, sec, pos, limits)
+
+                match child.node {
+                    case List let cfirst, ccount {
+                        if ccount ≻ 0 {
+                            let BfabAtom c0 ← peek_node(data, sec, cfirst, limits)
+
+                            match c0.node {
+                                case Symbol let str_id {
+                                    if string_eq(data, sec, str_id, tag) then return pos
+                                }
+                                case _ { }
+                            }
+                        }
+                    }
+                    case _ { }
+                }
+
+                pos ← skip_node(data, sec, pos, limits)
+            }
+
+            return -1
+        }
+        case _ then return -1
+    }
+}
+
+# =============================================================================
+# OPTIONAL ITERATIVE ARENA EXPANSION (FOR FULL-TREE CONSUMERS & BENCHMARKS)
+# =============================================================================
+
+fn attach_arena_node(int node_id, mut list<BfabNode> nodes, mut list<int> kids, mut list<int> stack_first, mut list<int> stack_count, mut list<int> stack_rem) → int {
+    if stack_rem.length() ≡ 0 then return node_id
+
+    let int top ← stack_rem.length() - 1
+    let int filled ← stack_count[top] - stack_rem[top]
+    kids[stack_first[top] + filled] ← node_id
+    let int next_rem ← stack_rem[top] - 1
+
+    if next_rem ≻ 0 {
+        stack_rem[top] ← next_rem
+        return -1
+    }
+
+    mut int finished_id ← -1
+
+    for ∞ while stack_rem.length() ≻ 0 {
+        let int cur_top ← stack_rem.length() - 1
+        let int first ← stack_first[cur_top]
+        let int count ← stack_count[cur_top]
+        let _ ? ← stack_first.remove_last()
+        let _ ? ← stack_count.remove_last()
+        let _ ? ← stack_rem.remove_last()
+        finished_id ← nodes.length()
+        nodes.append(variant List { first ← first, count ← count })
+
+        if stack_rem.length() ≡ 0 then return finished_id
+
+        let int p_top ← stack_rem.length() - 1
+        let int p_filled ← stack_count[p_top] - stack_rem[p_top]
+        kids[stack_first[p_top] + p_filled] ← finished_id
+        let int p_next ← stack_rem[p_top] - 1
+
+        if p_next ≻ 0 {
+            stack_rem[p_top] ← p_next
+            return -1
+        }
+    }
+
+    return finished_id
+}
+
+# Iteratively decode one subtree starting at `start_pos` into a flat arena.
+@ public
+fn decode_subtree(ref list<b8> data, BfabSection sec, int start_pos, BfabLimits limits) → BfabTree ⇥ BfabError {
+    let int stream_end ← sec.stream_pos + sec.stream_len
+    mut int pos ← start_pos
+    mut int node_count ← 0
+    mut int pending_children ← 0
+    mut list<BfabNode> nodes ← []
+    mut list<int> kids ← []
+    mut list<int> stack_first ← []
+    mut list<int> stack_count ← []
+    mut list<int> stack_rem ← []
+
+    for ∞ {
+        node_count ↑
+
+        if node_count ≻ limits.max_nodes {
+            throw make_err("limit_exceeded", "decoded node count exceeds max_nodes")
+        }
+
+        let BfabAtom atom ← peek_node(data, sec, pos, limits)
+        pos ← atom.next_pos
+
+        if stack_rem.length() ≻ 0 {
+            pending_children ↓
+        }
+
+        match atom.node {
+            case List let ?, count {
+                if stack_rem.length() ≽ limits.max_depth {
+                    throw make_err("excessive_depth", "nesting exceeds max_depth")
+                }
+
+                let int remaining ← stream_end - pos
+
+                if count ≻ remaining - pending_children {
+                    throw make_err("child_bounds_exceeded", "pending children exceed remaining bytes")
+                }
+
+                if count ≡ 0 {
+                    let int lid ← nodes.length()
+                    nodes.append(variant List { first ← kids.length(), count ← 0 })
+                    let int root_id ← attach_arena_node(lid, mut nodes, mut kids, mut stack_first, mut stack_count, mut stack_rem)
+
+                    if root_id ≽ 0 {
+                        return BfabTree { nodes ← nodes, kids ← kids, root ← root_id }
+                    }
+                }
+                else {
+                    let int first ← kids.length()
+
+                    for exclusive count let ? {
+                        kids.append(0)
+                    }
+
+                    pending_children ← pending_children + count
+                    stack_first.append(first)
+                    stack_count.append(count)
+                    stack_rem.append(count)
+                }
+            }
+            case _ {
+                let int aid ← nodes.length()
+                nodes.append(atom.node)
+                let int root_id ← attach_arena_node(aid, mut nodes, mut kids, mut stack_first, mut stack_count, mut stack_rem)
+
+                if root_id ≽ 0 {
+                    return BfabTree { nodes ← nodes, kids ← kids, root ← root_id }
+                }
+            }
+        }
+    }
+}

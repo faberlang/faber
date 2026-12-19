@@ -1,0 +1,497 @@
++++ toml
+locale = "en"
+
++++ faber
+# CLI driver for testing `emitters/wasm/src/bfab.fab` against H2 BFAB v1
+# golden vectors and measuring indexed BFAB vs tree expansion vs text parsing.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "./bfab"
+
+import from "./hir_parse"
+
+fn hex_char(int v) → string {
+    return "0123456789abcdef"[v ‥ v + 1]
+}
+
+fn byte_to_hex2(int b) → string {
+    let int hi ← (b ⇒ 4) ∧ 0xF
+    let int lo ← b ∧ 0xF
+    return "§§"(hex_char(hi), hex_char(lo))
+}
+
+fn u64_to_hex16(wrapping<u64> val) → string {
+    mut list<string> parts ← ["0x"]
+    mut int shift ← 60
+
+    for exclusive 16 let ? {
+        let int nib ← ((val ⇒ shift) ∧ 0xF) ↦ int ⊥ 0
+        parts.append(hex_char(nib))
+        shift ← shift - 4
+    }
+
+    return parts.join("")
+}
+
+fn json_escape_string(string s) → string {
+    let ref list<b8> bs ← s.bytes()
+    let int n ← bs.length()
+    mut list<string> out ← ["\""]
+    mut int chunk_start ← 0
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b ← (bs[i] ↦ u8) ↦ int
+        mut string esc ← ""
+
+        if b ≡ 34 {
+            esc ← "\\\""
+        }
+        elif b ≡ 92 {
+            esc ← "\\\\"
+        }
+        elif b ≡ 8 {
+            esc ← "\\b"
+        }
+        elif b ≡ 12 {
+            esc ← "\\f"
+        }
+        elif b ≡ 10 {
+            esc ← "\\n"
+        }
+        elif b ≡ 13 {
+            esc ← "\\r"
+        }
+        elif b ≡ 9 {
+            esc ← "\\t"
+        }
+        elif b ≺ 32 {
+            esc ← "\\u00§"(byte_to_hex2(b))
+        }
+
+        if esc.length() ≻ 0 {
+            if i ≻ chunk_start {
+                let list<b8> seg ← bs.slice(chunk_start, i) ⊥ []
+                out.append(seg ↦ string ⊥ "")
+            }
+
+            out.append(esc)
+            chunk_start ← i + 1
+        }
+
+        i ↑
+    }
+
+    if n ≻ chunk_start {
+        let list<b8> tail ← bs.slice(chunk_start, n) ⊥ []
+        out.append(tail ↦ string ⊥ "")
+    }
+
+    out.append("\"")
+    return out.join("")
+}
+
+fn write_line_ok(string s) → void {
+    do {
+        console.write_line(s)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}
+
+fn read_file_bytes_or_die(string path) → list<b8> {
+    do {
+        return fs.read_bytes(path)
+    }
+    catch err {
+        let _ ? ← err
+        write_line_ok("io_error")
+        process.exit_process(66)
+    }
+}
+
+fn read_file_text_or_die(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        write_line_ok("io_error")
+        process.exit_process(66)
+    }
+}
+
+fn format_node_json(ref list<b8> data, bfab.BfabSection sec, bfab.BfabTree tree, int root_id) → string ⇥ bfab.BfabError {
+    # Iterative post-order/state-machine JSON serializer (safe at depth 1024).
+    mut list<string> out ← []
+    mut list<int> st_node ← [root_id]
+    mut list<int> st_next ← [0]
+
+    for ∞ while st_node.length() ≻ 0 {
+        let int top ← st_node.length() - 1
+        let int nid ← st_node[top]
+        let int idx ← st_next[top]
+        let bfab.BfabNode cur ← tree.nodes[nid]
+
+        match cur {
+            case bfab.BfabNode.List let first, count {
+                if idx ≡ 0 {
+                    out.append("{\"kind\":\"list\",\"items\":[")
+                }
+
+                if idx ≺ count {
+                    if idx ≻ 0 {
+                        out.append(",")
+                    }
+
+                    st_next[top] ← idx + 1
+                    let int kid_id ← tree.kids[first + idx]
+                    st_node.append(kid_id)
+                    st_next.append(0)
+                }
+                else {
+                    out.append("]}")
+                    let _ ? ← st_node.remove_last()
+                    let _ ? ← st_next.remove_last()
+                }
+            }
+            case bfab.BfabNode.Symbol let str_id {
+                let string text ← bfab.string_at(data, sec, str_id)
+                out.append("{\"kind\":\"sym\",\"value\":§}"(json_escape_string(text)))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case BfabNode.QuotedSym let str_id {
+                let string text ← bfab.string_at(data, sec, str_id)
+                out.append("{\"kind\":\"qsym\",\"value\":§}"(json_escape_string(text)))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case bfab.BfabNode.Str let str_id {
+                let string text ← bfab.string_at(data, sec, str_id)
+                out.append("{\"kind\":\"str\",\"value\":§}"(json_escape_string(text)))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case BfabNode.Uint let value {
+                out.append("{\"kind\":\"uint\",\"value\":\"§\"}"(value))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case BfabNode.Int let value {
+                out.append("{\"kind\":\"int\",\"value\":\"§\"}"(value))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case BfabNode.Float64 let bits {
+                out.append("{\"kind\":\"float\",\"bits_hex\":\"§\"}"(u64_to_hex16(bits)))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case BfabNode.Bool let value {
+                let string bv ← when value then "true" else "false"
+                out.append("{\"kind\":\"bool\",\"value\":§}"(bv))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case BfabNode.ShortBool let value {
+                let string bv ← when value then "true" else "false"
+                out.append("{\"kind\":\"sbool\",\"value\":§}"(bv))
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+            case BfabNode.Nil {
+                out.append("{\"kind\":\"nil\"}")
+                let _ ? ← st_node.remove_last()
+                let _ ? ← st_next.remove_last()
+            }
+        }
+    }
+
+    return out.join("")
+}
+
+fn format_section_json(bfab.BfabContainer c, bfab.BfabSection sec, bfab.BfabLimits limits) → string ⇥ bfab.BfabError {
+    mut list<string> strs ← []
+
+    for exclusive sec.string_count let i {
+        strs.append(json_escape_string(bfab.string_at(c.bytes, sec, i)))
+    }
+
+    mut list<string> idxs ← []
+
+    for exclusive sec.item_index_count let i {
+        idxs.append("§"(bfab.item_index_at(c.bytes, sec, i)))
+    }
+
+    let bfab.BfabTree tree ← bfab.decode_subtree(c.bytes, sec, sec.stream_pos, limits)
+    let string root_json ← format_node_json(c.bytes, sec, tree, tree.root)
+    return "{\"name\":§,\"tier_schema_version\":§,\"encoding_flags\":§,\"string_table\":[§],\"item_index\":[§],\"root\":§}"(json_escape_string(sec.entry.name), sec.entry.tier_schema_version, sec.entry.encoding_flags, strs.join(","), idxs.join(","), root_json)
+}
+
+fn cmd_validate(string path) → void {
+    let list<b8> raw ← read_file_bytes_or_die(path)
+    let bfab.BfabLimits limits ← bfab.default_limits()
+
+    do {
+        let bfab.BfabContainer c ← bfab.validate_container(raw, limits)
+        write_line_ok("{\"ok\":true,\"sections\":§}"(c.toc.length()))
+    }
+    catch err {
+        write_line_ok("{\"ok\":false,\"error_kind\":§,\"message\":§}"(json_escape_string(err.kind), json_escape_string(err.message)))
+    }
+}
+
+fn cmd_guard(string path) → void {
+    let list<b8> raw ← read_file_bytes_or_die(path)
+
+    do {
+        bfab.guard_text_signing_v1(raw)
+        write_line_ok("{\"ok\":true}")
+    }
+    catch err {
+        write_line_ok("{\"ok\":false,\"error_kind\":§,\"message\":§}"(json_escape_string(err.kind), json_escape_string(err.message)))
+    }
+}
+
+fn cmd_dump(string path) → void {
+    let list<b8> raw ← read_file_bytes_or_die(path)
+    let bfab.BfabLimits limits ← bfab.default_limits()
+
+    do {
+        let bfab.BfabContainer c ← bfab.open_container(raw, limits)
+        mut list<string> sec_jsons ← []
+
+        for exclusive c.toc.length() let i {
+            let bfab.BfabSection sec ← bfab.open_section(c, i, limits)
+            bfab.validate_section(c, sec, limits)
+            sec_jsons.append(format_section_json(c, sec, limits))
+        }
+
+        write_line_ok("{\"ok\":true,\"format_version\":§,\"sections\":[§]}"(c.format_version, sec_jsons.join(",")))
+    }
+    catch err {
+        write_line_ok("{\"ok\":false,\"error_kind\":§,\"message\":§}"(json_escape_string(err.kind), json_escape_string(err.message)))
+    }
+}
+
+fn cmd_seek(string path, string section_name, int item_pos) → void {
+    let list<b8> raw ← read_file_bytes_or_die(path)
+    let bfab.BfabLimits limits ← bfab.default_limits()
+
+    do {
+        let bfab.BfabContainer c ← bfab.open_container(raw, limits)
+        let int toc_idx ← bfab.find_section(c, section_name)
+
+        if toc_idx ≺ 0 {
+            write_line_ok("{\"ok\":true,\"found\":false}")
+            return
+        }
+
+        let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
+        let int offset ← bfab.seek_item(c.bytes, sec, item_pos)
+        let bfab.BfabTree tree ← bfab.decode_subtree(c.bytes, sec, offset, limits)
+        let string root_json ← format_node_json(c.bytes, sec, tree, tree.root)
+        write_line_ok("{\"ok\":true,\"found\":true,\"item_count\":§,\"node\":§}"(sec.item_index_count, root_json))
+    }
+    catch err {
+        write_line_ok("{\"ok\":false,\"error_kind\":§,\"message\":§}"(json_escape_string(err.kind), json_escape_string(err.message)))
+    }
+}
+
+fn cmd_bench_indexed(string path, string section_name, int iters) → void {
+    let list<b8> raw ← read_file_bytes_or_die(path)
+    let bfab.BfabLimits limits ← bfab.default_limits()
+
+    do {
+        let bfab.BfabContainer c ← bfab.open_container(raw, limits)
+        let int toc_idx ← bfab.find_section(c, section_name)
+
+        if toc_idx ≺ 0 {
+            write_line_ok("missing_section")
+            process.exit_process(65)
+        }
+
+        let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
+        mut int total_children ← 0
+        mut int found_tags ← 0
+
+        for exclusive iters let ? {
+            let list<int> kids ← bfab.child_offsets(c.bytes, sec, sec.stream_pos, limits)
+            total_children ← total_children + kids.length()
+            let int mods ← bfab.find_child_by_tag(c.bytes, sec, sec.stream_pos, "modules", limits)
+
+            if mods ≽ 0 {
+                let list<int> mkids ← bfab.child_offsets(c.bytes, sec, mods, limits)
+                found_tags ← found_tags + mkids.length()
+            }
+
+            let int hdr ← bfab.find_child_by_tag(c.bytes, sec, sec.stream_pos, "header", limits)
+
+            if hdr ≽ 0 {
+                let string h ← bfab.head_symbol(c.bytes, sec, hdr, limits)
+
+                if h ≡ "header" {
+                    found_tags ↑
+                }
+            }
+        }
+
+        write_line_ok("{\"mode\":\"indexed\",\"bytes\":§,\"strings\":§,\"item_index\":§,\"children\":§,\"tags\":§}"(raw.length(), sec.string_count, sec.item_index_count, total_children, found_tags))
+    }
+    catch err {
+        write_line_ok("{\"ok\":false,\"error_kind\":§,\"message\":§}"(json_escape_string(err.kind), json_escape_string(err.message)))
+        process.exit_process(65)
+    }
+}
+
+fn cmd_bench_seek(string path, string section_name, int iters) → void {
+    let list<b8> raw ← read_file_bytes_or_die(path)
+    let bfab.BfabLimits limits ← bfab.default_limits()
+
+    do {
+        let bfab.BfabContainer c ← bfab.open_container(raw, limits)
+        let int toc_idx ← bfab.find_section(c, section_name)
+
+        if toc_idx ≺ 0 {
+            write_line_ok("missing_section")
+            process.exit_process(65)
+        }
+
+        let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
+        mut int hits ← 0
+
+        for exclusive iters let ? {
+            for exclusive sec.item_index_count let idx {
+                let int off ← bfab.seek_item(c.bytes, sec, idx)
+                let bfab.BfabAtom atom ← bfab.peek_node(c.bytes, sec, off, limits)
+                let int ? ← atom.next_pos
+                hits ↑
+            }
+        }
+
+        write_line_ok("{\"mode\":\"seek\",\"bytes\":§,\"strings\":§,\"item_index\":§,\"hits\":§}"(raw.length(), sec.string_count, sec.item_index_count, hits))
+    }
+    catch err {
+        write_line_ok("{\"ok\":false,\"error_kind\":§,\"message\":§}"(json_escape_string(err.kind), json_escape_string(err.message)))
+        process.exit_process(65)
+    }
+}
+
+fn cmd_bench_tree(string path, string section_name, int iters) → void {
+    let list<b8> raw ← read_file_bytes_or_die(path)
+    let bfab.BfabLimits limits ← bfab.default_limits()
+
+    do {
+        let bfab.BfabContainer c ← bfab.open_container(raw, limits)
+        let int toc_idx ← bfab.find_section(c, section_name)
+
+        if toc_idx ≺ 0 {
+            write_line_ok("missing_section")
+            process.exit_process(65)
+        }
+
+        let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
+        mut int total_nodes ← 0
+        mut int total_kids ← 0
+
+        for exclusive iters let ? {
+            let bfab.BfabTree tree ← bfab.decode_subtree(c.bytes, sec, sec.stream_pos, limits)
+            total_nodes ← total_nodes + tree.nodes.length()
+            total_kids ← total_kids + tree.kids.length()
+        }
+
+        write_line_ok("{\"mode\":\"tree\",\"bytes\":§,\"strings\":§,\"nodes\":§,\"kids\":§}"(raw.length(), sec.string_count, total_nodes, total_kids))
+    }
+    catch err {
+        write_line_ok("{\"ok\":false,\"error_kind\":§,\"message\":§}"(json_escape_string(err.kind), json_escape_string(err.message)))
+        process.exit_process(65)
+    }
+}
+
+fn cmd_bench_text(string path, int iters) → void {
+    let string doc ← read_file_text_or_die(path)
+    mut int total_nodes ← 0
+    mut int total_kids ← 0
+
+    for exclusive iters let ? {
+        do {
+            let _ tree ← hir_parse.parse_hir_tree(doc)
+            total_nodes ← total_nodes + tree.nodes.length()
+            total_kids ← total_kids + tree.kids.length()
+        }
+        catch err {
+            write_line_ok("{\"ok\":false,\"error\":§}"(json_escape_string(err)))
+            process.exit_process(65)
+        }
+    }
+
+    write_line_ok("{\"mode\":\"text\",\"bytes\":§,\"nodes\":§,\"kids\":§}"(doc.bytes().length(), total_nodes, total_kids))
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 2 {
+        write_line_ok("usage: bfab_driver <validate|guard|dump|seek|bench-indexed|bench-tree|bench-text> <path> [...]")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+    let string path ← args[1]
+
+    if cmd ≡ "validate" {
+        cmd_validate(path)
+        process.exit_process(0)
+    }
+
+    if cmd ≡ "guard" {
+        cmd_guard(path)
+        process.exit_process(0)
+    }
+
+    if cmd ≡ "dump" {
+        cmd_dump(path)
+        process.exit_process(0)
+    }
+
+    if cmd ≡ "seek" and args.length() ≽ 4 {
+        let int idx ← args[3] ↦ int ⊥ -1
+        cmd_seek(path, args[2], idx)
+        process.exit_process(0)
+    }
+
+    if cmd ≡ "bench-indexed" and args.length() ≽ 4 {
+        let int iters ← args[3] ↦ int ⊥ 1
+        cmd_bench_indexed(path, args[2], iters)
+        process.exit_process(0)
+    }
+
+    if cmd ≡ "bench-seek" and args.length() ≽ 4 {
+        let int iters ← args[3] ↦ int ⊥ 1
+        cmd_bench_seek(path, args[2], iters)
+        process.exit_process(0)
+    }
+
+    if cmd ≡ "bench-tree" and args.length() ≽ 4 {
+        let int iters ← args[3] ↦ int ⊥ 1
+        cmd_bench_tree(path, args[2], iters)
+        process.exit_process(0)
+    }
+
+    if cmd ≡ "bench-text" and args.length() ≽ 3 {
+        let int iters ← args[2] ↦ int ⊥ 1
+        cmd_bench_text(path, iters)
+        process.exit_process(0)
+    }
+
+    write_line_ok("unknown command")
+    process.exit_process(64)
+}
