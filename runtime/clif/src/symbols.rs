@@ -9,8 +9,8 @@
 use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
-    numeric, pages, producer, rational, regex_rt, sermo, tensor, tensor_routed, tensor_scaled,
-    tensor_topk, text, values, wide_limbs,
+    numeric, packed_byte_list, pages, producer, rational, regex_rt, sermo, tensor, tensor_routed,
+    tensor_scaled, tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -141,6 +141,9 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(list, __faber_clif_v1_list_to_set),
         sym!(list, __faber_clif_v1_list_window),
         sym!(list, __faber_clif_v1_list_with_capacity),
+        sym!(packed_byte_list, __faber_clif_v1_packed_byte_list_new),
+        sym!(packed_byte_list, __faber_clif_v1_packed_byte_list_push),
+        sym!(packed_byte_list, __faber_clif_v1_packed_byte_list_get),
         sym!(bits_words, __faber_clif_v1_wide_bits_get_word),
         sym!(bits_words, __faber_clif_v1_bits_small_to_b32_list),
         sym!(bits_words, __faber_clif_v1_bits_wide_to_b32_list),

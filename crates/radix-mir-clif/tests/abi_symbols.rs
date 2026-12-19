@@ -262,3 +262,35 @@ fn model_a_text_and_text_trap_signatures_match_runtime() {
         );
     }
 }
+
+#[test]
+fn packed_byte_list_signatures_match_runtime() {
+    use AbiTy::{I8, I64, Ptr};
+    for (symbol, params, ret) in [
+        (
+            &radix_mir_clif::abi::PACKED_BYTE_LIST_NEW,
+            &[][..],
+            Some(Ptr),
+        ),
+        (
+            &radix_mir_clif::abi::PACKED_BYTE_LIST_PUSH,
+            &[Ptr, I8][..],
+            None,
+        ),
+        (
+            &radix_mir_clif::abi::PACKED_BYTE_LIST_GET,
+            &[Ptr, I64][..],
+            Some(I64),
+        ),
+    ] {
+        assert_eq!(symbol.params, params, "{}", symbol.name);
+        assert_eq!(symbol.ret, ret, "{}", symbol.name);
+        assert!(
+            RUNTIME_SYMBOLS
+                .iter()
+                .any(|entry| entry.name == symbol.name),
+            "{} missing from RUNTIME_SYMBOLS",
+            symbol.name
+        );
+    }
+}

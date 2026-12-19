@@ -78,8 +78,6 @@ mod lift;
 pub(crate) mod matrix;
 mod operand;
 mod option;
-// WHY: #240 defines the private eligibility analyzer before #241 wires it into lowering.
-#[cfg_attr(not(test), allow(dead_code))]
 mod packed_byte_list;
 mod pair_scalar;
 #[cfg(test)]
@@ -1445,6 +1443,9 @@ struct FunctionLower<'f, 'a> {
     /// Populated in `StructMeta::order` at `construct_stmt_idx` to preserve evaluation order
     /// and snapshot semantics; read directly by `read_projected`.
     scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
+    /// Local `list<b8>` slots (and their linear construction handoff temps) admitted to
+    /// the private 1-byte-per-slot `PackedByteList` carrier (#241).
+    packed_byte_lists: FxHashSet<Slot>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1522,6 +1523,13 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         let abi = FunctionAbi::new(arena, body_mode, ret_rep, return_rounding, error_exit)
             .with_wide_sret(wide_sret);
         let (inf_tracked, inf_owned_temps) = inf_tracked_locals(function, state.input.types);
+        let packed_byte_lists = if state.pointer == types::I64 && std::mem::size_of::<usize>() == 8
+        {
+            packed_byte_list::PackedByteListAnalysis::analyze(function, state.input.types)
+                .admitted_slots()
+        } else {
+            FxHashSet::default()
+        };
         let mut lower = FunctionLower {
             builder,
             state,
@@ -1538,6 +1546,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             protocol: ProtocolState::default(),
             wide_stack_slots: FxHashMap::default(),
             scalar_pairs: FxHashMap::default(),
+            packed_byte_lists,
         };
         lower.run(function, entry)?;
         lower.builder.seal_all_blocks();

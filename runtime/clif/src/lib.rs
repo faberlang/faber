@@ -85,6 +85,7 @@ mod interval;
 mod list;
 mod map;
 mod numeric;
+mod packed_byte_list;
 mod text;
 mod values;
 
@@ -94,6 +95,7 @@ pub use interval::*;
 pub use list::*;
 pub use map::*;
 pub use numeric::*;
+pub use packed_byte_list::*;
 pub use tensor::{__faber_clif_v1_tensor_create, __faber_clif_v1_tensor_lift};
 pub use text::*;
 pub use values::*;

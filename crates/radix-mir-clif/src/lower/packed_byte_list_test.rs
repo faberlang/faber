@@ -306,6 +306,11 @@ fn admits_lowered_checksum_loop_via_linear_temp_and_proven_index() {
         })
     );
     assert_eq!(analysis.rejection(buf), None);
+    assert_eq!(analysis.temp_owner(MirTempId(0)), Some(buf));
+    let admitted = analysis.admitted_slots();
+    assert!(admitted.contains(&super::super::Slot::Local(buf)));
+    assert!(admitted.contains(&super::super::Slot::Temp(MirTempId(0))));
+    assert!(!admitted.contains(&super::super::Slot::Local(len_l)));
 }
 
 /// Positive: direct construction into `Local(0)` with literal bytes (`0`, `255`),

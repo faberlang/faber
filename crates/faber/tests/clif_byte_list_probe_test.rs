@@ -1,4 +1,4 @@
-//! CLIF byte-list storage baseline and checksum probe for Issue #240 (Epic #225).
+//! CLIF byte-list storage and checksum probe for Issues #240 and #241 (Epic #225).
 //!
 //! Run with exact arena counters:
 //!   cargo test --locked -p faber --features clif-test-counters --test integration clif_byte_list_probe -- --nocapture --test-threads=1
@@ -6,14 +6,15 @@
 //! Run semantic correctness only (zero runtime counter instrumentation):
 //!   cargo test --locked -p faber --test integration clif_byte_list_probe
 //!
-//! Measures an ordinary owned unbounded `list<b8>` (48-byte `List` header plus
-//! geometrically grown 16-byte tagged `ArenaBuf<(i32, i64)>` cells) against:
+//! Measures the admitted local `list<b8>` packed fast path (24-byte `PackedByteList`
+//! header plus geometrically grown 1-byte `ArenaBuf<u8>` slots) against:
 //!   - a scalar control computing the same checksum with zero allocations,
 //!   - an existing borrowed byte view (`s.bytes()` -> `ref list<b8>` backed by
 //!     `ByteListCarrier::TEXT`, zero per-element tagged cells), and
-//!   - an escaping control returning the built `list<b8>` to its caller.
+//!   - an escaping control returning the built `list<b8>` to its caller on the
+//!     ordinary 48-byte `List` header + 16-byte tagged cell carrier.
 //!
-//! No layout change happens in #240 and no timing thresholds are asserted.
+//! No timing thresholds are asserted.
 
 #![cfg(feature = "mir-clif")]
 
@@ -341,7 +342,7 @@ fn print_row(result: &ProbeResult, cap_end: usize) {
 
 #[test]
 fn clif_byte_list_probe_checksum_by_length() {
-    println!("\n=== CLIF Byte-List Baseline (#240): Checksum by Length (iters=1) ===");
+    println!("\n=== CLIF Byte-List Packed (#241): Checksum by Length (iters=1) ===");
     print_header();
 
     for &len in BYTE_LENGTHS {
@@ -379,16 +380,27 @@ fn clif_byte_list_probe_checksum_by_length() {
         {
             assert_eq!(scalar.stats.allocations, 0, "byte_scalar must not allocate");
             let cap = expected_list_capacity(len as usize);
-            // Current baseline: 16-byte tagged cell per capacity slot + 48-byte List header.
+            // #241 packed fast path: 1 byte per capacity slot + 24-byte PackedByteList header.
             assert_eq!(
                 list.stats.buf_live_bytes(),
-                cap * 16,
-                "ordinary list<b8> len={len} must hold 16 bytes/capacity slot before #241"
+                cap,
+                "admitted local list<b8> len={len} must hold 1 byte/capacity slot after #241"
             );
             assert_eq!(
                 list.stats.non_buf_requested_bytes(),
-                48,
-                "ordinary list<b8> header must be 48 bytes"
+                24,
+                "packed byte-list header must be 24 bytes"
+            );
+            // Escaping control stays on ordinary 16-byte tagged cell carrier.
+            assert_eq!(
+                escape.stats.buf_live_bytes(),
+                cap * 16,
+                "escaping list<b8> len={len} must remain on 16 bytes/capacity slot"
+            );
+            assert_eq!(
+                escape.stats.non_buf_requested_bytes(),
+                96,
+                "escaping control allocates two 48-byte ordinary List headers"
             );
             if len == 0 {
                 assert_eq!(list.stats.allocations, 1);
@@ -401,7 +413,7 @@ fn clif_byte_list_probe_checksum_by_length() {
 #[test]
 fn clif_byte_list_probe_repeated_and_borrowed_view() {
     println!(
-        "\n=== CLIF Byte-List Baseline (#240): Repeated 1,024-Byte Checksum & Borrowed View ==="
+        "\n=== CLIF Byte-List Packed (#241): Repeated 1,024-Byte Checksum & Borrowed View ==="
     );
     print_header();
 
@@ -456,8 +468,13 @@ fn clif_byte_list_probe_repeated_and_borrowed_view() {
             );
             assert_eq!(borrowed.stats.requested_bytes, 0);
             assert_eq!(borrowed.stats.buf_live_bytes(), 0);
-            assert_eq!(list.stats.buf_live_bytes(), (n as usize) * cap_1024 * 16);
-            assert!(escape.stats.allocations > 0);
+            assert_eq!(list.stats.buf_live_bytes(), (n as usize) * cap_1024);
+            assert_eq!(list.stats.non_buf_requested_bytes(), (n as usize) * 24);
+            assert_eq!(escape.stats.buf_live_bytes(), (n as usize) * cap_1024 * 16);
+            assert_eq!(
+                escape.stats.non_buf_requested_bytes(),
+                (n as usize) * 48 + 48
+            );
         }
     }
 }
