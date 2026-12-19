@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+fn compute(u32 a, u32 b) → u64 ∴ a + b
+main {
+    mut u32 i ← 0
+    mut u128 checksum ← 0
+
+    for ∞ while i ≺ 1000000 {
+        checksum ← checksum + compute(i, 7)
+        i ← i + 1
+    }
+
+    console.out ⇇ "§\n"(checksum)
+}
+
++++ text stdout
+500006500000
