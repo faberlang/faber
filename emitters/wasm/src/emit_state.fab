@@ -117,6 +117,58 @@ class FnState {
     mut list<int> elided_pair_loc1
     mut list<string> elided_pair_field0
     mut list<string> elided_pair_field1
+    mut list<int> carry_acc_locs
+    mut list<int> carry_ty_ids
+    mut list<int> carry_stop_depths
+    mut list<int> carry_cont_depths
+    mut list<int> carry_rem_levels
+    mut list<int> carry_saved_idx
+    mut list<int> carry_saved_rem
+    mut list<int> carry_saved_cont
+    mut list<int> reduce_ret_locs
+    mut list<int> reduce_ret_depths
+    mut list<int> reduce_ret_ty_ids
+    mut list<int> reduce_ret_opt_codes
+
+    fn carry_enter_loop(int cont_d) → void {
+        let int n ← self.carry_acc_locs.length()
+
+        if n ≡ 0 then return
+
+        let int idx ← n - 1
+        let int rem ← self.carry_rem_levels[idx]
+        let int prev_cont ← self.carry_cont_depths[idx]
+        self.carry_saved_idx.append(idx)
+        self.carry_saved_rem.append(rem)
+        self.carry_saved_cont.append(prev_cont)
+
+        if rem ≻ 0 {
+            let int next_rem ← rem - 1
+            self.carry_rem_levels[idx] ← next_rem
+
+            if next_rem ≡ 0 {
+                self.carry_cont_depths[idx] ← cont_d
+            }
+        }
+    }
+
+    fn carry_leave_loop() → void {
+        let int m ← self.carry_saved_idx.length()
+
+        if m ≡ 0 then return
+
+        let int idx ← self.carry_saved_idx[m - 1]
+        let int rem ← self.carry_saved_rem[m - 1]
+        let int prev_cont ← self.carry_saved_cont[m - 1]
+        self.carry_saved_idx ← pop_last(self.carry_saved_idx)
+        self.carry_saved_rem ← pop_last(self.carry_saved_rem)
+        self.carry_saved_cont ← pop_last(self.carry_saved_cont)
+
+        if idx ≺ self.carry_acc_locs.length() {
+            self.carry_rem_levels[idx] ← rem
+            self.carry_cont_depths[idx] ← prev_cont
+        }
+    }
 
     fn register_elided_pair(int def_id, int loc0, int loc1, string field0, string field1) → void {
         self.elided_pair_defs.append(def_id)
@@ -284,7 +336,19 @@ fn new_fn_state(
         elided_pair_loc0 ← [],
         elided_pair_loc1 ← [],
         elided_pair_field0 ← [],
-        elided_pair_field1 ← []
+        elided_pair_field1 ← [],
+        carry_acc_locs ← [],
+        carry_ty_ids ← [],
+        carry_stop_depths ← [],
+        carry_cont_depths ← [],
+        carry_rem_levels ← [],
+        carry_saved_idx ← [],
+        carry_saved_rem ← [],
+        carry_saved_cont ← [],
+        reduce_ret_locs ← [],
+        reduce_ret_depths ← [],
+        reduce_ret_ty_ids ← [],
+        reduce_ret_opt_codes ← []
     }
 }
 
