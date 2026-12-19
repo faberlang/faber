@@ -1,0 +1,134 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn sat_u_add(u64 a, u64 b) → saturating<u64> {
+    let saturating<u64> result ← a + b
+    return result
+}
+fn sat_u_sub(u64 a, u64 b) → saturating<u64> {
+    let saturating<u64> result ← a - b
+    return result
+}
+fn sat_i_add(i64 a, i64 b) → saturating<i64> {
+    let saturating<i64> result ← a + b
+    return result
+}
+fn sat_i_sub(i64 a, i64 b) → saturating<i64> {
+    let saturating<i64> result ← a - b
+    return result
+}
+fn wrap_u_add(u64 a, u64 b) → wrapping<u64> {
+    let wrapping<u64> result ← a + b
+    return result
+}
+fn wrap_u_sub(u64 a, u64 b) → wrapping<u64> {
+    let wrapping<u64> result ← a - b
+    return result
+}
+fn wrap_i_add(i64 a, i64 b) → wrapping<i64> {
+    let wrapping<i64> result ← a + b
+    return result
+}
+fn wrap_i_sub(i64 a, i64 b) → wrapping<i64> {
+    let wrapping<i64> result ← a - b
+    return result
+}
+fn sat_mixed(u64 a, i64 b) → saturating<i64> {
+    let saturating<i64> result ← a + b
+    return result
+}
+fn once(mut int count, u64 value) → u64 {
+    count ← count + 1
+    return value
+}
+
+class Cell {
+    mut saturating<u64> value
+}
+fn update(mut Cell cell, u64 a, u64 b) → void {
+    cell.value ← a + b
+}
+
+main {
+    let u64 umax ← 18446744073709551615
+    let u64 zero ← 0
+    let u64 one ← 1
+    let i64 imax ← 9223372036854775807
+    let i64 imin ← -9223372036854775808
+    let i64 ione ← 1
+    let saturating<u64> ua ← sat_u_add(umax, one)
+    let saturating<u64> ub ← sat_u_sub(zero, one)
+    let saturating<u64> uc ← sat_u_add(umax, zero)
+    let saturating<i64> ia ← sat_i_add(imax, ione)
+    let saturating<i64> ib ← sat_i_add(imin, -1)
+    let saturating<i64> ic ← sat_i_sub(imax, -1)
+    let saturating<i64> id ← sat_i_sub(imin, ione)
+    let wrapping<u64> wa ← wrap_u_add(umax, one)
+    let wrapping<u64> wb ← wrap_u_sub(zero, one)
+    let wrapping<i64> wc ← wrap_i_add(imax, ione)
+    let wrapping<i64> wd ← wrap_i_sub(imin, ione)
+    let saturating<i64> mixed_high ← sat_mixed(umax, ione)
+    let saturating<i64> mixed_fit ← sat_mixed(one, -1)
+    mut int count ← 0
+    let saturating<u64> effect ← sat_u_add(once(mut count, umax), one)
+    let saturating<u64> chain ← (umax + one) - 5
+    let wrapping<u64> ring ← (umax + one) - 5
+    let saturating<u64> early_clamp ← sat_u_add(umax, one) - 5
+    let wrapping<u64> half ← (umax + one) / 2
+    let wrapping<u64> early_wrap ← wrap_u_add(umax, one)
+    let wrapping<u64> early_half ← early_wrap / 2
+    assert chain ≢ early_clamp
+    assert half ≢ early_half
+    mut Cell cell ← Cell { value = 0 }
+    update(mut cell, umax, one)
+    console.out ⇇ "§\n"(ua)
+    console.out ⇇ "§\n"(ub)
+    console.out ⇇ "§\n"(uc)
+    console.out ⇇ "§\n"(ia)
+    console.out ⇇ "§\n"(ib)
+    console.out ⇇ "§\n"(ic)
+    console.out ⇇ "§\n"(id)
+    console.out ⇇ "§\n"(wa)
+    console.out ⇇ "§\n"(wb)
+    console.out ⇇ "§\n"(wc)
+    console.out ⇇ "§\n"(wd)
+    console.out ⇇ "§\n"(mixed_high)
+    console.out ⇇ "§\n"(mixed_fit)
+    console.out ⇇ "§\n"(effect)
+    console.out ⇇ "§\n"(count)
+    console.out ⇇ "§\n"(chain)
+    console.out ⇇ "§\n"(ring)
+    console.out ⇇ "§\n"(early_clamp)
+    console.out ⇇ "§\n"(half)
+    console.out ⇇ "§\n"(early_half)
+    console.out ⇇ "§\n"(cell.value)
+}
+
++++ text stdout
+18446744073709551615
+0
+18446744073709551615
+9223372036854775807
+-9223372036854775808
+9223372036854775807
+-9223372036854775808
+0
+18446744073709551615
+-9223372036854775808
+9223372036854775807
+9223372036854775807
+0
+18446744073709551615
+1
+18446744073709551611
+18446744073709551611
+18446744073709551610
+9223372036854775808
+0
+18446744073709551615
