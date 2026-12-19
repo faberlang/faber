@@ -24,6 +24,7 @@ mod manifest;
 mod package_record;
 mod policy_fingerprint;
 mod relocation;
+mod semantic_digest;
 
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
@@ -118,6 +119,13 @@ pub use relocation::{
     RelocationEligibility, RelocationError, RelocationIneligibilityReason, RelocationMissReason,
     RelocationResolution, ResolvedBindingKind, ResolvedReference, SyntheticTargetKind,
     compute_contract_digest, resolve_relocations,
+};
+pub use semantic_digest::{
+    DeclarationProvenance, DigestFreshness, LineColumn, MemberProvenance, ProvenanceTable,
+    SEMANTIC_DIGEST_SCHEMA_VERSION, SemanticDigestError, SemanticFrameSink,
+    SemanticInterfaceDigest, SourceLocation, SummaryDigestOutcome, UnprovableFreshnessReason,
+    compute_semantic_digest, compute_semantic_digest_with_sink, digest_summary_with_provenance,
+    frame_semantic_summary_into,
 };
 
 /// Schema version of the local v1 IR cache store contract.
