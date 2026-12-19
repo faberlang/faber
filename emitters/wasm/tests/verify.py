@@ -181,6 +181,44 @@ def test_call_answer_routes():
     print(r.stdout.strip())
 
 
+def test_host_counters():
+    """Verify host-import counters, static call-site scan, session isolation, and callbacks (#242)."""
+    script = WASM_DIR / "tests" / "host_counters_host.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"host counters test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
+def test_memory_probe_smoke():
+    """Smoke-test the 1,024-element list memory probe with deterministic (non-GC) checks (#242)."""
+    script = WASM_DIR / "tests" / "memory_probe.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script), "--batches", "2", "--list-len", "1024"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"memory probe smoke test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def run_node_linked_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path, answer_arg: str | None = None) -> dict:
     ans_line = (
         f"const ans = inst.answer('ui:double', {json.dumps(answer_arg)});"
@@ -591,6 +629,8 @@ if __name__ == "__main__":
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()
+    test_host_counters()
+    test_memory_probe_smoke()
     test_package_and_library_linking()
     test_multifile_sibling_class_export()
     test_rss_budget_multifile()
