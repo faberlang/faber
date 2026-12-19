@@ -430,6 +430,52 @@ struct ModuleDocument {
     tiers: Vec<(Tier, String)>,
 }
 
+/// Provider-carriage policy for package HIR documents.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PackageProviderCarriage {
+    /// Embed all carried provider units inside every module document (default).
+    Full,
+    /// Omit proved top-level local provider entries via [`select_local_provider_edges`],
+    /// retaining library-only providers, nested library dependencies, failures,
+    /// and unproved or implicit entries.
+    OmitLocalDocuments,
+}
+
+#[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn encode_package_module_hir(
+    source: &str,
+    unit: &radix::module::driver::AnalyzedModule,
+    config: &radix::Config,
+    host_float_widen: bool,
+    selection: Option<&LocalProviderSelection>,
+) -> Result<String, Failure> {
+    match selection {
+        None => radix::services::encode_portable_hir_package_document(
+            source,
+            unit,
+            config,
+            host_float_widen,
+        ),
+        Some(selection) => {
+            let omitted: BTreeSet<String> = selection
+                .omittable_spellings(source)
+                .map(|spellings| spellings.keys().cloned().collect())
+                .unwrap_or_default();
+            radix::services::encode_portable_hir_package_document_with_omitted_providers(
+                source,
+                unit,
+                config,
+                host_float_widen,
+                &omitted,
+            )
+        }
+    }
+    .map_err(diagnostics)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     input: &str,
     library_home: Option<&Path>,
@@ -442,6 +488,39 @@ pub(super) fn prepare(
     allow_entryless: bool,
     target: &str,
     supports_rational: bool,
+) -> Result<tempfile::TempDir, Failure> {
+    prepare_with_carriage(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        PackageProviderCarriage::Full,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))]
+pub(super) fn prepare_with_carriage(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
 ) -> Result<tempfile::TempDir, Failure> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     // Analyze in the portable, target-neutral posture; backend qualification can
@@ -530,6 +609,13 @@ pub(super) fn prepare(
     } else {
         None
     };
+    #[cfg(feature = "hir-fhir")]
+    let local_selection =
+        if (hir || !supports_rational) && carriage == PackageProviderCarriage::OmitLocalDocuments {
+            Some(select_local_provider_edges(&package)?)
+        } else {
+            None
+        };
     let mut modules = Vec::new();
     for (index, (id, node)) in package.nodes.iter().enumerate() {
         let source = relative(&node.path)?;
@@ -537,13 +623,13 @@ pub(super) fn prepare(
         let mut tiers = Vec::new();
         #[cfg(feature = "hir-fhir")]
         if hir || !supports_rational {
-            let text = radix::services::encode_portable_hir_package_document(
+            let text = encode_package_module_hir(
                 &source,
                 &node.analysis,
                 &config,
                 host_float_widen,
-            )
-            .map_err(diagnostics)?;
+                local_selection.as_ref(),
+            )?;
             if !supports_rational {
                 emitter_plugin::reject_document_rational(Tier::Hir, &text, target)?;
             }
