@@ -1,0 +1,8991 @@
+{
+  "compiler_revision": "4cb7eb6e9ba18b5f61805965a3b2050f90e0abc1",
+  "compiler_version": "faber 1.40.0",
+  "compiler_sha256": "dca84f59ce71112f9c260591ff1be42ec7a0b33170d1fef406fcc3eddd5ee5bf",
+  "platform": {
+    "system": "Darwin",
+    "architecture": "arm64"
+  },
+  "iterations": 1001,
+  "measured_runs": 3,
+  "results": [
+    {
+      "case": "w63-add-small-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 64,
+      "return_bits": 64,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        9708,
+        9584,
+        9709,
+        9125
+      ],
+      "median_ns": 9584,
+      "spread_ns": 584,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1030042,
+        629042,
+        622166,
+        650042
+      ],
+      "median_ns": 629042,
+      "spread_ns": 27876,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-add-high-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 64,
+      "return_bits": 64,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        63,
+        63
+      ],
+      "expected": [
+        "6917529027641081876",
+        "6917529027641081876"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        10250,
+        9791,
+        10291,
+        9875
+      ],
+      "median_ns": 9875,
+      "spread_ns": 500,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        63,
+        63
+      ],
+      "expected": [
+        "6917529027641081876",
+        "6917529027641081876"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        654042,
+        660875,
+        704875,
+        599625
+      ],
+      "median_ns": 660875,
+      "spread_ns": 105250,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-multiply-small-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 126,
+      "return_bits": 126,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        5226416,
+        4338000,
+        4664583,
+        4309250
+      ],
+      "median_ns": 4338000,
+      "spread_ns": 355333,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        692750,
+        668250,
+        681125,
+        651625
+      ],
+      "median_ns": 668250,
+      "spread_ns": 29500,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-multiply-high-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 126,
+      "return_bits": 126,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        124,
+        124
+      ],
+      "expected": [
+        "10633823966279327036264845694157717555",
+        "10633823966279327036264845694157717555"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4486958,
+        4437709,
+        4297417,
+        4320791
+      ],
+      "median_ns": 4320791,
+      "spread_ns": 140292,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        124,
+        124
+      ],
+      "expected": [
+        "10633823966279327036264845694157717555",
+        "10633823966279327036264845694157717555"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        726583,
+        706458,
+        667291,
+        724041
+      ],
+      "median_ns": 706458,
+      "spread_ns": 56750,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-divide-small-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 63,
+      "return_bits": 63,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        14458,
+        13708,
+        13542,
+        17250
+      ],
+      "median_ns": 13708,
+      "spread_ns": 3708,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        552459,
+        564458,
+        566833,
+        587000
+      ],
+      "median_ns": 566833,
+      "spread_ns": 22542,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-divide-high-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 63,
+      "return_bits": 63,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        21458,
+        15000,
+        14917,
+        20125
+      ],
+      "median_ns": 15000,
+      "spread_ns": 5208,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        733875,
+        838250,
+        918292,
+        792084
+      ],
+      "median_ns": 838250,
+      "spread_ns": 126208,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-remainder-small-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 63,
+      "return_bits": 63,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        18833,
+        17667,
+        17458,
+        17541
+      ],
+      "median_ns": 17541,
+      "spread_ns": 209,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        685334,
+        668208,
+        624416,
+        707125
+      ],
+      "median_ns": 668208,
+      "spread_ns": 82709,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-remainder-high-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 63,
+      "return_bits": 63,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        4,
+        62
+      ],
+      "expected": [
+        "11",
+        "2305843009213693955"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        14583,
+        13625,
+        14750,
+        14625
+      ],
+      "median_ns": 14625,
+      "spread_ns": 1125,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        4,
+        62
+      ],
+      "expected": [
+        "11",
+        "2305843009213693955"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        803125,
+        721083,
+        695833,
+        680292
+      ],
+      "median_ns": 695833,
+      "spread_ns": 40791,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-store-small-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 64,
+      "return_bits": 63,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        9625,
+        10083,
+        10333,
+        12000
+      ],
+      "median_ns": 10333,
+      "spread_ns": 1917,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        661250,
+        701000,
+        603917,
+        602834
+      ],
+      "median_ns": 603917,
+      "spread_ns": 98166,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w63-store-high-fixed",
+      "operand_bits": 63,
+      "expression_bound_bits": 64,
+      "return_bits": 63,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        63,
+        63
+      ],
+      "expected": [
+        "6917529027641081876",
+        "6917529027641081876"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        12500,
+        12792,
+        12625,
+        12208
+      ],
+      "median_ns": 12625,
+      "spread_ns": 584,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          63,
+          63
+        ]
+      }
+    },
+    {
+      "case": "w63-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        63,
+        62
+      ],
+      "result_actual_bits": [
+        63,
+        63
+      ],
+      "expected": [
+        "6917529027641081876",
+        "6917529027641081876"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        672292,
+        568625,
+        602875,
+        550708
+      ],
+      "median_ns": 568625,
+      "spread_ns": 52167,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-add-small-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 65,
+      "return_bits": 65,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4429917,
+        4421583,
+        4429583,
+        4426875
+      ],
+      "median_ns": 4426875,
+      "spread_ns": 8000,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        744666,
+        651166,
+        599375,
+        643875
+      ],
+      "median_ns": 643875,
+      "spread_ns": 51791,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-add-high-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 65,
+      "return_bits": 65,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        64,
+        64
+      ],
+      "expected": [
+        "13835058055282163732",
+        "13835058055282163732"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4460042,
+        4504667,
+        4515542,
+        4329458
+      ],
+      "median_ns": 4504667,
+      "spread_ns": 186084,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        64,
+        64
+      ],
+      "expected": [
+        "13835058055282163732",
+        "13835058055282163732"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        684834,
+        656208,
+        651250,
+        629958
+      ],
+      "median_ns": 651250,
+      "spread_ns": 26250,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-multiply-small-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2491708,
+        2604708,
+        2087084,
+        2290000
+      ],
+      "median_ns": 2290000,
+      "spread_ns": 517624,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1683834,
+        899708,
+        701375,
+        697625
+      ],
+      "median_ns": 701375,
+      "spread_ns": 202083,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-multiply-high-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        126,
+        126
+      ],
+      "expected": [
+        "42535295865117308038990604352800948275",
+        "42535295865117308038990604352800948275"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2373917,
+        2157833,
+        2426834,
+        2842958
+      ],
+      "median_ns": 2426834,
+      "spread_ns": 685125,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        126,
+        126
+      ],
+      "expected": [
+        "42535295865117308038990604352800948275",
+        "42535295865117308038990604352800948275"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        800500,
+        883916,
+        923541,
+        820417
+      ],
+      "median_ns": 883916,
+      "spread_ns": 103124,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-divide-small-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 64,
+      "return_bits": 64,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        16125,
+        18584,
+        16667,
+        19167
+      ],
+      "median_ns": 18584,
+      "spread_ns": 2500,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        693458,
+        692000,
+        595291,
+        619667
+      ],
+      "median_ns": 619667,
+      "spread_ns": 96709,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-divide-high-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 64,
+      "return_bits": 64,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        26541,
+        26416,
+        31083,
+        27083
+      ],
+      "median_ns": 27083,
+      "spread_ns": 4667,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        711250,
+        706541,
+        863916,
+        788584
+      ],
+      "median_ns": 788584,
+      "spread_ns": 157375,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-remainder-small-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 64,
+      "return_bits": 64,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        20167,
+        15542,
+        15625,
+        16916
+      ],
+      "median_ns": 15625,
+      "spread_ns": 1374,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        692542,
+        719792,
+        803708,
+        741042
+      ],
+      "median_ns": 741042,
+      "spread_ns": 83916,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-remainder-high-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 64,
+      "return_bits": 64,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        4,
+        63
+      ],
+      "expected": [
+        "11",
+        "4611686018427387907"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        33500,
+        27333,
+        33041,
+        26833
+      ],
+      "median_ns": 27333,
+      "spread_ns": 6208,
+      "hir_widths": {
+        "result": 64,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        4,
+        63
+      ],
+      "expected": [
+        "11",
+        "4611686018427387907"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        790750,
+        817167,
+        838875,
+        910167
+      ],
+      "median_ns": 838875,
+      "spread_ns": 93000,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-store-small-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 65,
+      "return_bits": 64,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1771583,
+        1802167,
+        1751041,
+        1685334
+      ],
+      "median_ns": 1751041,
+      "spread_ns": 116833,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        697167,
+        648125,
+        614459,
+        667459
+      ],
+      "median_ns": 648125,
+      "spread_ns": 53000,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w64-store-high-fixed",
+      "operand_bits": 64,
+      "expression_bound_bits": 65,
+      "return_bits": 64,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        64,
+        64
+      ],
+      "expected": [
+        "13835058055282163732",
+        "13835058055282163732"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2051750,
+        1941125,
+        1973416,
+        1699792
+      ],
+      "median_ns": 1941125,
+      "spread_ns": 273624,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          64,
+          64
+        ]
+      }
+    },
+    {
+      "case": "w64-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        64,
+        63
+      ],
+      "result_actual_bits": [
+        64,
+        64
+      ],
+      "expected": [
+        "13835058055282163732",
+        "13835058055282163732"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        687625,
+        581125,
+        648875,
+        596750
+      ],
+      "median_ns": 596750,
+      "spread_ns": 67750,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-add-small-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 66,
+      "return_bits": 66,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4193583,
+        3589292,
+        3794666,
+        3862834
+      ],
+      "median_ns": 3794666,
+      "spread_ns": 273542,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        556916,
+        594875,
+        571833,
+        608375
+      ],
+      "median_ns": 594875,
+      "spread_ns": 36542,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-add-high-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 66,
+      "return_bits": 66,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        65,
+        65
+      ],
+      "expected": [
+        "27670116110564327444",
+        "27670116110564327444"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        5041625,
+        4553709,
+        3733958,
+        4345375
+      ],
+      "median_ns": 4345375,
+      "spread_ns": 819751,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        65,
+        65
+      ],
+      "expected": [
+        "27670116110564327444",
+        "27670116110564327444"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        798750,
+        776417,
+        755916,
+        766875
+      ],
+      "median_ns": 766875,
+      "spread_ns": 20501,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-multiply-small-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 130,
+      "return_bits": 130,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6199625,
+        6127125,
+        6023917,
+        6372750
+      ],
+      "median_ns": 6127125,
+      "spread_ns": 348833,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        687833,
+        678583,
+        738291,
+        637375
+      ],
+      "median_ns": 678583,
+      "spread_ns": 100916,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-multiply-high-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 130,
+      "return_bits": 130,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        128,
+        128
+      ],
+      "expected": [
+        "170141183460469231943824860563543949363",
+        "170141183460469231943824860563543949363"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6522708,
+        6381708,
+        6706625,
+        5769209
+      ],
+      "median_ns": 6381708,
+      "spread_ns": 937416,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        128,
+        128
+      ],
+      "expected": [
+        "170141183460469231943824860563543949363",
+        "170141183460469231943824860563543949363"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        859375,
+        1053000,
+        789125,
+        795750
+      ],
+      "median_ns": 795750,
+      "spread_ns": 263875,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-divide-small-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 65,
+      "return_bits": 65,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3535000,
+        3841208,
+        3616917,
+        4071625
+      ],
+      "median_ns": 3841208,
+      "spread_ns": 454708,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        667625,
+        638125,
+        676916,
+        619584
+      ],
+      "median_ns": 638125,
+      "spread_ns": 57332,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-divide-high-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 65,
+      "return_bits": 65,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4170250,
+        3575916,
+        3723000,
+        3723375
+      ],
+      "median_ns": 3723000,
+      "spread_ns": 147459,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        753291,
+        745625,
+        719833,
+        734917
+      ],
+      "median_ns": 734917,
+      "spread_ns": 25792,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-remainder-small-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 65,
+      "return_bits": 65,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4000084,
+        4177458,
+        4240958,
+        3328625
+      ],
+      "median_ns": 4177458,
+      "spread_ns": 912333,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        761750,
+        708500,
+        749542,
+        742875
+      ],
+      "median_ns": 742875,
+      "spread_ns": 41042,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-remainder-high-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 65,
+      "return_bits": 65,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        4,
+        64
+      ],
+      "expected": [
+        "11",
+        "9223372036854775811"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3468333,
+        3925500,
+        3412791,
+        3992625
+      ],
+      "median_ns": 3925500,
+      "spread_ns": 579834,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        4,
+        64
+      ],
+      "expected": [
+        "11",
+        "9223372036854775811"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        778250,
+        781292,
+        639541,
+        776875
+      ],
+      "median_ns": 776875,
+      "spread_ns": 141751,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-store-small-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 66,
+      "return_bits": 65,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4022500,
+        3992542,
+        3361083,
+        4010291
+      ],
+      "median_ns": 3992542,
+      "spread_ns": 649208,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1402041,
+        630542,
+        674125,
+        682208
+      ],
+      "median_ns": 674125,
+      "spread_ns": 51666,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w65-store-high-fixed",
+      "operand_bits": 65,
+      "expression_bound_bits": 66,
+      "return_bits": 65,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        65,
+        65
+      ],
+      "expected": [
+        "27670116110564327444",
+        "27670116110564327444"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3048417,
+        3086375,
+        3513833,
+        3405958
+      ],
+      "median_ns": 3405958,
+      "spread_ns": 427458,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          65,
+          65
+        ]
+      }
+    },
+    {
+      "case": "w65-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        65,
+        64
+      ],
+      "result_actual_bits": [
+        65,
+        65
+      ],
+      "expected": [
+        "27670116110564327444",
+        "27670116110564327444"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        789709,
+        843083,
+        727667,
+        738417
+      ],
+      "median_ns": 738417,
+      "spread_ns": 115416,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-add-small-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1197667,
+        1109000,
+        1118458,
+        1185958
+      ],
+      "median_ns": 1118458,
+      "spread_ns": 76958,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        594500,
+        624875,
+        507750,
+        591417
+      ],
+      "median_ns": 591417,
+      "spread_ns": 117125,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-add-high-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        127,
+        127
+      ],
+      "expected": [
+        "127605887595351923798765477786913079316",
+        "127605887595351923798765477786913079316"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1229459,
+        1185250,
+        1186666,
+        920209
+      ],
+      "median_ns": 1185250,
+      "spread_ns": 266457,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        127,
+        127
+      ],
+      "expected": [
+        "127605887595351923798765477786913079316",
+        "127605887595351923798765477786913079316"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        710042,
+        618000,
+        748959,
+        697250
+      ],
+      "median_ns": 697250,
+      "spread_ns": 130959,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-multiply-small-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 254,
+      "return_bits": 254,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4938959,
+        5490875,
+        5107625,
+        4879875
+      ],
+      "median_ns": 5107625,
+      "spread_ns": 611000,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        795541,
+        932041,
+        662166,
+        637500
+      ],
+      "median_ns": 662166,
+      "spread_ns": 294541,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-multiply-high-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 254,
+      "return_bits": 254,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        252,
+        252
+      ],
+      "expected": [
+        "3618502788666131106986593281521497121392998825698965708690251496613618909235",
+        "3618502788666131106986593281521497121392998825698965708690251496613618909235"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6208875,
+        6360625,
+        6263417,
+        6001500
+      ],
+      "median_ns": 6263417,
+      "spread_ns": 359125,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        252,
+        252
+      ],
+      "expected": [
+        "3618502788666131106986593281521497121392998825698965708690251496613618909235",
+        "3618502788666131106986593281521497121392998825698965708690251496613618909235"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        802750,
+        799458,
+        804417,
+        842667
+      ],
+      "median_ns": 804417,
+      "spread_ns": 43209,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-divide-small-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 127,
+      "return_bits": 127,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3412500,
+        3520917,
+        3411042,
+        3483542
+      ],
+      "median_ns": 3483542,
+      "spread_ns": 109875,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        693250,
+        669375,
+        652709,
+        659208
+      ],
+      "median_ns": 659208,
+      "spread_ns": 16666,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-divide-high-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 127,
+      "return_bits": 127,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3961833,
+        4013083,
+        3951541,
+        3513333
+      ],
+      "median_ns": 3951541,
+      "spread_ns": 499750,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        744125,
+        737167,
+        773500,
+        742000
+      ],
+      "median_ns": 742000,
+      "spread_ns": 36333,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-remainder-small-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 127,
+      "return_bits": 127,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3544333,
+        4899250,
+        3690250,
+        3877542
+      ],
+      "median_ns": 3877542,
+      "spread_ns": 1209000,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        762459,
+        1683208,
+        688750,
+        736167
+      ],
+      "median_ns": 736167,
+      "spread_ns": 994458,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-remainder-high-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 127,
+      "return_bits": 127,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        4,
+        126
+      ],
+      "expected": [
+        "11",
+        "42535295865117307932921825928971026435"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3311625,
+        3630917,
+        3672542,
+        3568292
+      ],
+      "median_ns": 3630917,
+      "spread_ns": 104250,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        4,
+        126
+      ],
+      "expected": [
+        "11",
+        "42535295865117307932921825928971026435"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        777042,
+        754125,
+        865625,
+        679209
+      ],
+      "median_ns": 754125,
+      "spread_ns": 186416,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-store-small-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 128,
+      "return_bits": 127,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2811708,
+        2883000,
+        2758208,
+        2828042
+      ],
+      "median_ns": 2828042,
+      "spread_ns": 124792,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        476209,
+        428250,
+        429583,
+        482208
+      ],
+      "median_ns": 429583,
+      "spread_ns": 53958,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w127-store-high-fixed",
+      "operand_bits": 127,
+      "expression_bound_bits": 128,
+      "return_bits": 127,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        127,
+        127
+      ],
+      "expected": [
+        "127605887595351923798765477786913079316",
+        "127605887595351923798765477786913079316"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2804041,
+        2799209,
+        2749166,
+        2876834
+      ],
+      "median_ns": 2799209,
+      "spread_ns": 127668,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          127,
+          127
+        ]
+      }
+    },
+    {
+      "case": "w127-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        127,
+        126
+      ],
+      "result_actual_bits": [
+        127,
+        127
+      ],
+      "expected": [
+        "127605887595351923798765477786913079316",
+        "127605887595351923798765477786913079316"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        548083,
+        533916,
+        554333,
+        513500
+      ],
+      "median_ns": 533916,
+      "spread_ns": 40833,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-add-small-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 129,
+      "return_bits": 129,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3799292,
+        4138875,
+        3772541,
+        3364167
+      ],
+      "median_ns": 3772541,
+      "spread_ns": 774708,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        565000,
+        783417,
+        505709,
+        513875
+      ],
+      "median_ns": 513875,
+      "spread_ns": 277708,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-add-high-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 129,
+      "return_bits": 129,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        128,
+        128
+      ],
+      "expected": [
+        "255211775190703847597530955573826158612",
+        "255211775190703847597530955573826158612"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4462166,
+        4852625,
+        4805291,
+        4715875
+      ],
+      "median_ns": 4805291,
+      "spread_ns": 136750,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        128,
+        128
+      ],
+      "expected": [
+        "255211775190703847597530955573826158612",
+        "255211775190703847597530955573826158612"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        589917,
+        567167,
+        562792,
+        509541
+      ],
+      "median_ns": 562792,
+      "spread_ns": 57626,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-multiply-small-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2323625,
+        2286292,
+        2393750,
+        2301625
+      ],
+      "median_ns": 2301625,
+      "spread_ns": 107458,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        486917,
+        451375,
+        467500,
+        476625
+      ],
+      "median_ns": 467500,
+      "spread_ns": 25250,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-multiply-high-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        254,
+        254
+      ],
+      "expected": [
+        "14474011154664524427946373126085988483615371693000466669846601993721808420915",
+        "14474011154664524427946373126085988483615371693000466669846601993721808420915"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2281000,
+        2332417,
+        2272666,
+        2291167
+      ],
+      "median_ns": 2291167,
+      "spread_ns": 59751,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        254,
+        254
+      ],
+      "expected": [
+        "14474011154664524427946373126085988483615371693000466669846601993721808420915",
+        "14474011154664524427946373126085988483615371693000466669846601993721808420915"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        628500,
+        578625,
+        563417,
+        630375
+      ],
+      "median_ns": 578625,
+      "spread_ns": 66958,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-divide-small-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        961583,
+        963625,
+        954625,
+        960250
+      ],
+      "median_ns": 960250,
+      "spread_ns": 9000,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        490834,
+        457667,
+        434417,
+        446959
+      ],
+      "median_ns": 446959,
+      "spread_ns": 23250,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-divide-high-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        955208,
+        967958,
+        974125,
+        966625
+      ],
+      "median_ns": 967958,
+      "spread_ns": 7500,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        523791,
+        552375,
+        595584,
+        566208
+      ],
+      "median_ns": 566208,
+      "spread_ns": 43209,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-remainder-small-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        958167,
+        958209,
+        967292,
+        963459
+      ],
+      "median_ns": 963459,
+      "spread_ns": 9083,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        527250,
+        493375,
+        512958,
+        527250
+      ],
+      "median_ns": 512958,
+      "spread_ns": 33875,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-remainder-high-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 128,
+      "return_bits": 128,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        4,
+        127
+      ],
+      "expected": [
+        "11",
+        "85070591730234615865843651857942052867"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        966500,
+        958833,
+        957083,
+        959833
+      ],
+      "median_ns": 958833,
+      "spread_ns": 2750,
+      "hir_widths": {
+        "result": 128,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        4,
+        127
+      ],
+      "expected": [
+        "11",
+        "85070591730234615865843651857942052867"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        598375,
+        606042,
+        593583,
+        642125
+      ],
+      "median_ns": 606042,
+      "spread_ns": 48542,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-store-small-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 129,
+      "return_bits": 128,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2687625,
+        2882834,
+        2860792,
+        2656750
+      ],
+      "median_ns": 2860792,
+      "spread_ns": 226084,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        568792,
+        597167,
+        569000,
+        605958
+      ],
+      "median_ns": 597167,
+      "spread_ns": 36958,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w128-store-high-fixed",
+      "operand_bits": 128,
+      "expression_bound_bits": 129,
+      "return_bits": 128,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        128,
+        128
+      ],
+      "expected": [
+        "255211775190703847597530955573826158612",
+        "255211775190703847597530955573826158612"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2634625,
+        2570833,
+        2748667,
+        2339791
+      ],
+      "median_ns": 2570833,
+      "spread_ns": 408876,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          128,
+          128
+        ]
+      }
+    },
+    {
+      "case": "w128-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        128,
+        127
+      ],
+      "result_actual_bits": [
+        128,
+        128
+      ],
+      "expected": [
+        "255211775190703847597530955573826158612",
+        "255211775190703847597530955573826158612"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        819042,
+        784875,
+        812208,
+        765375
+      ],
+      "median_ns": 784875,
+      "spread_ns": 46833,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-add-small-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 130,
+      "return_bits": 130,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4580542,
+        4299958,
+        4341708,
+        4191041
+      ],
+      "median_ns": 4299958,
+      "spread_ns": 150667,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        558791,
+        580250,
+        525292,
+        572125
+      ],
+      "median_ns": 572125,
+      "spread_ns": 54958,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-add-high-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 130,
+      "return_bits": 130,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        129,
+        129
+      ],
+      "expected": [
+        "510423550381407695195061911147652317204",
+        "510423550381407695195061911147652317204"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3243166,
+        3294583,
+        3380417,
+        3479584
+      ],
+      "median_ns": 3380417,
+      "spread_ns": 185001,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        129,
+        129
+      ],
+      "expected": [
+        "510423550381407695195061911147652317204",
+        "510423550381407695195061911147652317204"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        553209,
+        540417,
+        564584,
+        524834
+      ],
+      "median_ns": 540417,
+      "spread_ns": 39750,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-multiply-small-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 258,
+      "return_bits": 258,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4348208,
+        4491708,
+        4223750,
+        4362833
+      ],
+      "median_ns": 4362833,
+      "spread_ns": 267958,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        527750,
+        474167,
+        465250,
+        477708
+      ],
+      "median_ns": 474167,
+      "spread_ns": 12458,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-multiply-high-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 258,
+      "return_bits": 258,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        256,
+        256
+      ],
+      "expected": [
+        "57896044618658097711785492504343953930548239552411074349557599989421899251763",
+        "57896044618658097711785492504343953930548239552411074349557599989421899251763"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4158667,
+        4418416,
+        4462958,
+        4304083
+      ],
+      "median_ns": 4418416,
+      "spread_ns": 158875,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        256,
+        256
+      ],
+      "expected": [
+        "57896044618658097711785492504343953930548239552411074349557599989421899251763",
+        "57896044618658097711785492504343953930548239552411074349557599989421899251763"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        562458,
+        566708,
+        574709,
+        563541
+      ],
+      "median_ns": 566708,
+      "spread_ns": 11168,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-divide-small-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 129,
+      "return_bits": 129,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7076667,
+        6934625,
+        6867000,
+        6981292
+      ],
+      "median_ns": 6934625,
+      "spread_ns": 114292,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        459041,
+        464458,
+        499000,
+        439625
+      ],
+      "median_ns": 464458,
+      "spread_ns": 59375,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-divide-high-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 129,
+      "return_bits": 129,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        8318250,
+        8333500,
+        8221334,
+        8125584
+      ],
+      "median_ns": 8221334,
+      "spread_ns": 207916,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        506459,
+        562916,
+        545458,
+        523167
+      ],
+      "median_ns": 545458,
+      "spread_ns": 39749,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-remainder-small-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 129,
+      "return_bits": 129,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6712375,
+        7175666,
+        6720250,
+        6808750
+      ],
+      "median_ns": 6808750,
+      "spread_ns": 455416,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        511791,
+        488125,
+        505708,
+        502083
+      ],
+      "median_ns": 502083,
+      "spread_ns": 17583,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-remainder-high-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 129,
+      "return_bits": 129,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        4,
+        128
+      ],
+      "expected": [
+        "11",
+        "170141183460469231731687303715884105731"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        8019042,
+        8006541,
+        8089375,
+        8004625
+      ],
+      "median_ns": 8006541,
+      "spread_ns": 84750,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        4,
+        128
+      ],
+      "expected": [
+        "11",
+        "170141183460469231731687303715884105731"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        603958,
+        577959,
+        573333,
+        616500
+      ],
+      "median_ns": 577959,
+      "spread_ns": 43167,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-store-small-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 130,
+      "return_bits": 129,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3238583,
+        3579167,
+        3429166,
+        3482791
+      ],
+      "median_ns": 3482791,
+      "spread_ns": 150001,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        527542,
+        510333,
+        522958,
+        512041
+      ],
+      "median_ns": 512041,
+      "spread_ns": 12625,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w129-store-high-fixed",
+      "operand_bits": 129,
+      "expression_bound_bits": 130,
+      "return_bits": 129,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        129,
+        129
+      ],
+      "expected": [
+        "510423550381407695195061911147652317204",
+        "510423550381407695195061911147652317204"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3305250,
+        3410666,
+        3486292,
+        3349625
+      ],
+      "median_ns": 3410666,
+      "spread_ns": 136667,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          129,
+          129
+        ]
+      }
+    },
+    {
+      "case": "w129-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        129,
+        128
+      ],
+      "result_actual_bits": [
+        129,
+        129
+      ],
+      "expected": [
+        "510423550381407695195061911147652317204",
+        "510423550381407695195061911147652317204"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        540667,
+        584125,
+        552166,
+        604459
+      ],
+      "median_ns": 584125,
+      "spread_ns": 52293,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-add-small-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1620208,
+        1620542,
+        1616458,
+        1617333
+      ],
+      "median_ns": 1617333,
+      "spread_ns": 4084,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        531709,
+        502875,
+        471875,
+        515417
+      ],
+      "median_ns": 502875,
+      "spread_ns": 43542,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-add-high-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        255,
+        255
+      ],
+      "expected": [
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996",
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1522042,
+        1801791,
+        1447084,
+        1816083
+      ],
+      "median_ns": 1801791,
+      "spread_ns": 368999,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        255,
+        255
+      ],
+      "expected": [
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996",
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        735375,
+        700166,
+        738500,
+        737500
+      ],
+      "median_ns": 737500,
+      "spread_ns": 38334,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-multiply-small-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 510,
+      "return_bits": 510,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6557375,
+        6214416,
+        6470542,
+        5487125
+      ],
+      "median_ns": 6214416,
+      "spread_ns": 983417,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        528708,
+        516334,
+        599084,
+        609625
+      ],
+      "median_ns": 599084,
+      "spread_ns": 93291,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-multiply-high-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 510,
+      "return_bits": 510,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        508,
+        508
+      ],
+      "expected": [
+        "418993997810706159361688281193932691483730181893512293053861295116305125940131245281615855879558498697213473303405840295093525459486770864848801779154995",
+        "418993997810706159361688281193932691483730181893512293053861295116305125940131245281615855879558498697213473303405840295093525459486770864848801779154995"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4869125,
+        4891500,
+        4961666,
+        5013083
+      ],
+      "median_ns": 4961666,
+      "spread_ns": 121583,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        508,
+        508
+      ],
+      "expected": [
+        "418993997810706159361688281193932691483730181893512293053861295116305125940131245281615855879558498697213473303405840295093525459486770864848801779154995",
+        "418993997810706159361688281193932691483730181893512293053861295116305125940131245281615855879558498697213473303405840295093525459486770864848801779154995"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        717167,
+        714708,
+        708000,
+        715500
+      ],
+      "median_ns": 714708,
+      "spread_ns": 7500,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-divide-small-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 255,
+      "return_bits": 255,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7871000,
+        7930541,
+        7943750,
+        7185083
+      ],
+      "median_ns": 7930541,
+      "spread_ns": 758667,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        523167,
+        527834,
+        466917,
+        515875
+      ],
+      "median_ns": 515875,
+      "spread_ns": 60917,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-divide-high-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 255,
+      "return_bits": 255,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        11460000,
+        11250458,
+        11367125,
+        11240375
+      ],
+      "median_ns": 11250458,
+      "spread_ns": 126750,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        586750,
+        595750,
+        642417,
+        646000
+      ],
+      "median_ns": 642417,
+      "spread_ns": 50250,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-remainder-small-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 255,
+      "return_bits": 255,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7435250,
+        7576833,
+        7470959,
+        7539291
+      ],
+      "median_ns": 7539291,
+      "spread_ns": 105874,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        582708,
+        505375,
+        542625,
+        584542
+      ],
+      "median_ns": 542625,
+      "spread_ns": 79167,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-remainder-high-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 255,
+      "return_bits": 255,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        4,
+        254
+      ],
+      "expected": [
+        "11",
+        "14474011154664524427946373126085988481658748083205070504932198000989141204995"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        10981208,
+        11237458,
+        10904709,
+        10875208
+      ],
+      "median_ns": 10904709,
+      "spread_ns": 362250,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        4,
+        254
+      ],
+      "expected": [
+        "11",
+        "14474011154664524427946373126085988481658748083205070504932198000989141204995"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        720542,
+        685000,
+        665917,
+        700084
+      ],
+      "median_ns": 685000,
+      "spread_ns": 34167,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-store-small-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 256,
+      "return_bits": 255,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3759000,
+        4022584,
+        3802584,
+        3921750
+      ],
+      "median_ns": 3921750,
+      "spread_ns": 220000,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        443125,
+        476167,
+        452958,
+        474125
+      ],
+      "median_ns": 474125,
+      "spread_ns": 23209,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w255-store-high-fixed",
+      "operand_bits": 255,
+      "expression_bound_bits": 256,
+      "return_bits": 255,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        255,
+        255
+      ],
+      "expected": [
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996",
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3336000,
+        3400417,
+        3416833,
+        3412583
+      ],
+      "median_ns": 3412583,
+      "spread_ns": 16416,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          255,
+          255
+        ]
+      }
+    },
+    {
+      "case": "w255-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        255,
+        254
+      ],
+      "result_actual_bits": [
+        255,
+        255
+      ],
+      "expected": [
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996",
+        "43422033463993573283839119378257965444976244249615211514796594002967423614996"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        571333,
+        603083,
+        605125,
+        571708
+      ],
+      "median_ns": 603083,
+      "spread_ns": 33417,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-add-small-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 257,
+      "return_bits": 257,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3330916,
+        3494375,
+        3671333,
+        3320250
+      ],
+      "median_ns": 3494375,
+      "spread_ns": 351083,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        479667,
+        507375,
+        465417,
+        453167
+      ],
+      "median_ns": 465417,
+      "spread_ns": 54208,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-add-high-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 257,
+      "return_bits": 257,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        256,
+        256
+      ],
+      "expected": [
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972",
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3308875,
+        3404250,
+        3523541,
+        3625542
+      ],
+      "median_ns": 3523541,
+      "spread_ns": 221292,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        256,
+        256
+      ],
+      "expected": [
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972",
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        560625,
+        577333,
+        561958,
+        551416
+      ],
+      "median_ns": 561958,
+      "spread_ns": 25917,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-multiply-small-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2344458,
+        2360541,
+        2425917,
+        2483667
+      ],
+      "median_ns": 2425917,
+      "spread_ns": 123126,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        464209,
+        480916,
+        428792,
+        446625
+      ],
+      "median_ns": 446625,
+      "spread_ns": 52124,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-multiply-high-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        510,
+        510
+      ],
+      "expected": [
+        "1675975991242824637446753124775730765934920727574049172215445180465220503759859176613348855394548461625053937743467058768546668594720202351349706621190195",
+        "1675975991242824637446753124775730765934920727574049172215445180465220503759859176613348855394548461625053937743467058768546668594720202351349706621190195"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2386125,
+        2334375,
+        2439500,
+        2335833
+      ],
+      "median_ns": 2335833,
+      "spread_ns": 105125,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        510,
+        510
+      ],
+      "expected": [
+        "1675975991242824637446753124775730765934920727574049172215445180465220503759859176613348855394548461625053937743467058768546668594720202351349706621190195",
+        "1675975991242824637446753124775730765934920727574049172215445180465220503759859176613348855394548461625053937743467058768546668594720202351349706621190195"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        612125,
+        628958,
+        620083,
+        580833
+      ],
+      "median_ns": 620083,
+      "spread_ns": 48125,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-divide-small-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        5305709,
+        5125000,
+        5172416,
+        5118625
+      ],
+      "median_ns": 5125000,
+      "spread_ns": 53791,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        435625,
+        447291,
+        438625,
+        436458
+      ],
+      "median_ns": 438625,
+      "spread_ns": 10833,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-divide-high-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7376375,
+        7233250,
+        7261291,
+        7181250
+      ],
+      "median_ns": 7233250,
+      "spread_ns": 80041,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        565208,
+        566042,
+        531292,
+        531125
+      ],
+      "median_ns": 531292,
+      "spread_ns": 34917,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-remainder-small-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4753417,
+        4850958,
+        4779292,
+        4766541
+      ],
+      "median_ns": 4779292,
+      "spread_ns": 84417,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        472125,
+        495625,
+        485833,
+        504666
+      ],
+      "median_ns": 495625,
+      "spread_ns": 18833,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-remainder-high-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 256,
+      "return_bits": 256,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        4,
+        255
+      ],
+      "expected": [
+        "11",
+        "28948022309329048855892746252171976963317496166410141009864396001978282409987"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6795250,
+        6840833,
+        6763334,
+        6737958
+      ],
+      "median_ns": 6763334,
+      "spread_ns": 102875,
+      "hir_widths": {
+        "result": 256,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        4,
+        255
+      ],
+      "expected": [
+        "11",
+        "28948022309329048855892746252171976963317496166410141009864396001978282409987"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        657833,
+        642083,
+        643500,
+        626333
+      ],
+      "median_ns": 642083,
+      "spread_ns": 17167,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-store-small-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 257,
+      "return_bits": 256,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2436250,
+        2724208,
+        2608875,
+        2531750
+      ],
+      "median_ns": 2608875,
+      "spread_ns": 192458,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        497458,
+        476166,
+        494458,
+        448875
+      ],
+      "median_ns": 476166,
+      "spread_ns": 45583,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w256-store-high-fixed",
+      "operand_bits": 256,
+      "expression_bound_bits": 257,
+      "return_bits": 256,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        256,
+        256
+      ],
+      "expected": [
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972",
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2444666,
+        2483125,
+        2446125,
+        2466875
+      ],
+      "median_ns": 2466875,
+      "spread_ns": 37000,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          256,
+          256
+        ]
+      }
+    },
+    {
+      "case": "w256-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        256,
+        255
+      ],
+      "result_actual_bits": [
+        256,
+        256
+      ],
+      "expected": [
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972",
+        "86844066927987146567678238756515930889952488499230423029593188005934847229972"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        600625,
+        612000,
+        595875,
+        593042
+      ],
+      "median_ns": 595875,
+      "spread_ns": 18958,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-add-small-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 258,
+      "return_bits": 258,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3574333,
+        3714500,
+        3733625,
+        3540958
+      ],
+      "median_ns": 3714500,
+      "spread_ns": 192667,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        450917,
+        445708,
+        430292,
+        418875
+      ],
+      "median_ns": 430292,
+      "spread_ns": 26833,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-add-high-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 258,
+      "return_bits": 258,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        257,
+        257
+      ],
+      "expected": [
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924",
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3432167,
+        3752917,
+        3735333,
+        3742041
+      ],
+      "median_ns": 3742041,
+      "spread_ns": 17584,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        257,
+        257
+      ],
+      "expected": [
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924",
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        581208,
+        578000,
+        580083,
+        593042
+      ],
+      "median_ns": 580083,
+      "spread_ns": 15042,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-multiply-small-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 514,
+      "return_bits": 514,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4417042,
+        4417500,
+        4559125,
+        4506208
+      ],
+      "median_ns": 4506208,
+      "spread_ns": 141625,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        486792,
+        488167,
+        452792,
+        470000
+      ],
+      "median_ns": 470000,
+      "spread_ns": 35375,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-multiply-high-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 514,
+      "return_bits": 514,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        512,
+        512
+      ],
+      "expected": [
+        "6703903964971298549787012499102923063739682910296196688861780721860882015038105097427166285330822780172615840033555630250531807892427047189307825493901363",
+        "6703903964971298549787012499102923063739682910296196688861780721860882015038105097427166285330822780172615840033555630250531807892427047189307825493901363"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4595708,
+        4435416,
+        4510834,
+        4500917
+      ],
+      "median_ns": 4500917,
+      "spread_ns": 75418,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        512,
+        512
+      ],
+      "expected": [
+        "6703903964971298549787012499102923063739682910296196688861780721860882015038105097427166285330822780172615840033555630250531807892427047189307825493901363",
+        "6703903964971298549787012499102923063739682910296196688861780721860882015038105097427166285330822780172615840033555630250531807892427047189307825493901363"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        584958,
+        615833,
+        633291,
+        624042
+      ],
+      "median_ns": 624042,
+      "spread_ns": 17458,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-divide-small-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 257,
+      "return_bits": 257,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7121125,
+        7043250,
+        7163792,
+        7126875
+      ],
+      "median_ns": 7126875,
+      "spread_ns": 120542,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        481375,
+        478250,
+        430209,
+        475791
+      ],
+      "median_ns": 475791,
+      "spread_ns": 48041,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-divide-high-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 257,
+      "return_bits": 257,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        8519792,
+        8533292,
+        8525958,
+        8758292
+      ],
+      "median_ns": 8533292,
+      "spread_ns": 232334,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        537333,
+        530334,
+        587083,
+        530125
+      ],
+      "median_ns": 530334,
+      "spread_ns": 56958,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-remainder-small-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 257,
+      "return_bits": 257,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6878625,
+        6825042,
+        6928875,
+        6950209
+      ],
+      "median_ns": 6928875,
+      "spread_ns": 125167,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        543125,
+        502458,
+        476209,
+        466875
+      ],
+      "median_ns": 476209,
+      "spread_ns": 35583,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-remainder-high-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 257,
+      "return_bits": 257,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        4,
+        256
+      ],
+      "expected": [
+        "11",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819971"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        8220250,
+        8007417,
+        8136209,
+        8171417
+      ],
+      "median_ns": 8136209,
+      "spread_ns": 164000,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        4,
+        256
+      ],
+      "expected": [
+        "11",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819971"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        626625,
+        678375,
+        664625,
+        667208
+      ],
+      "median_ns": 667208,
+      "spread_ns": 13750,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-store-small-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 258,
+      "return_bits": 257,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3472333,
+        3615000,
+        3517167,
+        3552875
+      ],
+      "median_ns": 3552875,
+      "spread_ns": 97833,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        484084,
+        461208,
+        469084,
+        444458
+      ],
+      "median_ns": 461208,
+      "spread_ns": 24626,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w257-store-high-fixed",
+      "operand_bits": 257,
+      "expression_bound_bits": 258,
+      "return_bits": 257,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        257,
+        257
+      ],
+      "expected": [
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924",
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3342875,
+        3479333,
+        3473625,
+        3414167
+      ],
+      "median_ns": 3473625,
+      "spread_ns": 65166,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          257,
+          257
+        ]
+      }
+    },
+    {
+      "case": "w257-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        257,
+        256
+      ],
+      "result_actual_bits": [
+        257,
+        257
+      ],
+      "expected": [
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924",
+        "173688133855974293135356477513031861779904976998460846059186376011869694459924"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        610375,
+        597667,
+        602084,
+        600042
+      ],
+      "median_ns": 600042,
+      "spread_ns": 4417,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-add-small-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1501625,
+        1499375,
+        1482916,
+        1504166
+      ],
+      "median_ns": 1499375,
+      "spread_ns": 21250,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        431583,
+        474208,
+        446083,
+        467625
+      ],
+      "median_ns": 467625,
+      "spread_ns": 28125,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-add-high-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        511,
+        511
+      ],
+      "expected": [
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556",
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        1492708,
+        1490875,
+        1535375,
+        1516292
+      ],
+      "median_ns": 1516292,
+      "spread_ns": 44500,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        511,
+        511
+      ],
+      "expected": [
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556",
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        582459,
+        622625,
+        610500,
+        571792
+      ],
+      "median_ns": 610500,
+      "spread_ns": 50833,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-multiply-small-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 1022,
+      "return_bits": 1022,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4501625,
+        4576084,
+        4498917,
+        4497834
+      ],
+      "median_ns": 4498917,
+      "spread_ns": 78250,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        494125,
+        461750,
+        464250,
+        455209
+      ],
+      "median_ns": 461750,
+      "spread_ns": 9041,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-multiply-high-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 1022,
+      "return_bits": 1022,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        1020,
+        1020
+      ],
+      "expected": [
+        "5617791046444737211654078721215702292556178059194708039794690036179146118921905097897139916325235500660003558745981042426837180275450519452901482207483604934253045254493707690206314204346556944409643045383617385515342908894788426493618090093008081008709312300485607967394555977990575480914700882041649496115",
+        "5617791046444737211654078721215702292556178059194708039794690036179146118921905097897139916325235500660003558745981042426837180275450519452901482207483604934253045254493707690206314204346556944409643045383617385515342908894788426493618090093008081008709312300485607967394555977990575480914700882041649496115"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4567500,
+        4406166,
+        4491750,
+        4481167
+      ],
+      "median_ns": 4481167,
+      "spread_ns": 85584,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        1020,
+        1020
+      ],
+      "expected": [
+        "5617791046444737211654078721215702292556178059194708039794690036179146118921905097897139916325235500660003558745981042426837180275450519452901482207483604934253045254493707690206314204346556944409643045383617385515342908894788426493618090093008081008709312300485607967394555977990575480914700882041649496115",
+        "5617791046444737211654078721215702292556178059194708039794690036179146118921905097897139916325235500660003558745981042426837180275450519452901482207483604934253045254493707690206314204346556944409643045383617385515342908894788426493618090093008081008709312300485607967394555977990575480914700882041649496115"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        720750,
+        699125,
+        672042,
+        703666
+      ],
+      "median_ns": 699125,
+      "spread_ns": 31624,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-divide-small-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 511,
+      "return_bits": 511,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6976583,
+        6859417,
+        7198542,
+        6933833
+      ],
+      "median_ns": 6933833,
+      "spread_ns": 339125,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        461667,
+        427958,
+        469125,
+        482291
+      ],
+      "median_ns": 469125,
+      "spread_ns": 54333,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-divide-high-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 511,
+      "return_bits": 511,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        9733167,
+        9642250,
+        9650709,
+        9737750
+      ],
+      "median_ns": 9650709,
+      "spread_ns": 95500,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        595709,
+        554667,
+        588083,
+        566250
+      ],
+      "median_ns": 566250,
+      "spread_ns": 33416,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-remainder-small-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 511,
+      "return_bits": 511,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6835625,
+        6803542,
+        6860500,
+        6793375
+      ],
+      "median_ns": 6803542,
+      "spread_ns": 67125,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        505333,
+        487166,
+        461750,
+        450375
+      ],
+      "median_ns": 461750,
+      "spread_ns": 36791,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-remainder-high-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 511,
+      "return_bits": 511,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        4,
+        510
+      ],
+      "expected": [
+        "11",
+        "1675975991242824637446753124775730765934920727574049172215445180465220503759193372100234287270862928461253982273310756356719235351493321243304206125760515"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        9507416,
+        9723833,
+        9442666,
+        9548208
+      ],
+      "median_ns": 9548208,
+      "spread_ns": 281167,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        4,
+        510
+      ],
+      "expected": [
+        "11",
+        "1675975991242824637446753124775730765934920727574049172215445180465220503759193372100234287270862928461253982273310756356719235351493321243304206125760515"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        644166,
+        681583,
+        638583,
+        641750
+      ],
+      "median_ns": 641750,
+      "spread_ns": 43000,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-store-small-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 512,
+      "return_bits": 511,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3504167,
+        3484042,
+        3453250,
+        3388625
+      ],
+      "median_ns": 3453250,
+      "spread_ns": 95417,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        509750,
+        439000,
+        481333,
+        508334
+      ],
+      "median_ns": 481333,
+      "spread_ns": 69334,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w511-store-high-fixed",
+      "operand_bits": 511,
+      "expression_bound_bits": 512,
+      "return_bits": 511,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        511,
+        511
+      ],
+      "expected": [
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556",
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3379166,
+        3421375,
+        3393500,
+        3598917
+      ],
+      "median_ns": 3421375,
+      "spread_ns": 205417,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          511,
+          511
+        ]
+      }
+    },
+    {
+      "case": "w511-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        511,
+        510
+      ],
+      "result_actual_bits": [
+        511,
+        511
+      ],
+      "expected": [
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556",
+        "5027927973728473912340259374327192297804762182722147516646335541395661511277580116300702861812588785383761946819932269070157706054479963729912618377281556"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        625083,
+        585458,
+        590708,
+        566959
+      ],
+      "median_ns": 585458,
+      "spread_ns": 23749,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-add-small-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 513,
+      "return_bits": 513,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3566542,
+        3701959,
+        3605208,
+        3654959
+      ],
+      "median_ns": 3654959,
+      "spread_ns": 96751,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        458709,
+        506166,
+        508667,
+        493209
+      ],
+      "median_ns": 506166,
+      "spread_ns": 15458,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-add-high-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 513,
+      "return_bits": 513,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        512,
+        512
+      ],
+      "expected": [
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092",
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3459209,
+        3533167,
+        3477167,
+        3518375
+      ],
+      "median_ns": 3518375,
+      "spread_ns": 56000,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        512,
+        512
+      ],
+      "expected": [
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092",
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        588000,
+        605750,
+        618708,
+        579542
+      ],
+      "median_ns": 605750,
+      "spread_ns": 39166,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-multiply-small-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 1024,
+      "return_bits": 1024,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2517958,
+        2475666,
+        2469500,
+        2489333
+      ],
+      "median_ns": 2475666,
+      "spread_ns": 19833,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        492000,
+        435500,
+        457459,
+        459875
+      ],
+      "median_ns": 457459,
+      "spread_ns": 24375,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-multiply-high-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 1024,
+      "return_bits": 1024,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        1022,
+        1022
+      ],
+      "expected": [
+        "22471164185778948846616314884862809170224712236778832159178760144716584475687620391588559665300942002640014234983924169707348721101802077811605928829934342642116583848041508210181517133770994771285103775272547631583070235435980783079355749594817864340128031518757859574785814827136133230881611534684813000755",
+        "22471164185778948846616314884862809170224712236778832159178760144716584475687620391588559665300942002640014234983924169707348721101802077811605928829934342642116583848041508210181517133770994771285103775272547631583070235435980783079355749594817864340128031518757859574785814827136133230881611534684813000755"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2500416,
+        2572583,
+        2556917,
+        2530542
+      ],
+      "median_ns": 2556917,
+      "spread_ns": 42041,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        1022,
+        1022
+      ],
+      "expected": [
+        "22471164185778948846616314884862809170224712236778832159178760144716584475687620391588559665300942002640014234983924169707348721101802077811605928829934342642116583848041508210181517133770994771285103775272547631583070235435980783079355749594817864340128031518757859574785814827136133230881611534684813000755",
+        "22471164185778948846616314884862809170224712236778832159178760144716584475687620391588559665300942002640014234983924169707348721101802077811605928829934342642116583848041508210181517133770994771285103775272547631583070235435980783079355749594817864340128031518757859574785814827136133230881611534684813000755"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        709666,
+        696041,
+        664583,
+        735667
+      ],
+      "median_ns": 696041,
+      "spread_ns": 71084,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-divide-small-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        5080375,
+        5015208,
+        5031750,
+        5017709
+      ],
+      "median_ns": 5017709,
+      "spread_ns": 16542,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        469125,
+        469208,
+        429750,
+        493166
+      ],
+      "median_ns": 469208,
+      "spread_ns": 63416,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-divide-high-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7165875,
+        7300208,
+        7362708,
+        7350333
+      ],
+      "median_ns": 7350333,
+      "spread_ns": 62500,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        603208,
+        559333,
+        578292,
+        623958
+      ],
+      "median_ns": 578292,
+      "spread_ns": 64625,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-remainder-small-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4651833,
+        4686583,
+        4698125,
+        4685292
+      ],
+      "median_ns": 4686583,
+      "spread_ns": 12833,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        501500,
+        450917,
+        490750,
+        483375
+      ],
+      "median_ns": 483375,
+      "spread_ns": 39833,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-remainder-high-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 512,
+      "return_bits": 512,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        4,
+        511
+      ],
+      "expected": [
+        "11",
+        "3351951982485649274893506249551461531869841455148098344430890360930441007518386744200468574541725856922507964546621512713438470702986642486608412251521027"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        6740500,
+        6874959,
+        6835375,
+        6892708
+      ],
+      "median_ns": 6874959,
+      "spread_ns": 57333,
+      "hir_widths": {
+        "result": 512,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        4,
+        511
+      ],
+      "expected": [
+        "11",
+        "3351951982485649274893506249551461531869841455148098344430890360930441007518386744200468574541725856922507964546621512713438470702986642486608412251521027"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        704583,
+        648333,
+        718125,
+        644500
+      ],
+      "median_ns": 648333,
+      "spread_ns": 73625,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-store-small-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 513,
+      "return_bits": 512,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2563459,
+        2652583,
+        2610459,
+        2674541
+      ],
+      "median_ns": 2652583,
+      "spread_ns": 64082,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        508666,
+        545708,
+        509291,
+        554667
+      ],
+      "median_ns": 545708,
+      "spread_ns": 45376,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w512-store-high-fixed",
+      "operand_bits": 512,
+      "expression_bound_bits": 513,
+      "return_bits": 512,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        512,
+        512
+      ],
+      "expected": [
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092",
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        2794875,
+        2849625,
+        2847916,
+        3008083
+      ],
+      "median_ns": 2849625,
+      "spread_ns": 160167,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          512,
+          512
+        ]
+      }
+    },
+    {
+      "case": "w512-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        512,
+        511
+      ],
+      "result_actual_bits": [
+        512,
+        512
+      ],
+      "expected": [
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092",
+        "10055855947456947824680518748654384595609524365444295033292671082791323022555160232601405723625177570767523893639864538140315412108959927459825236754563092"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        673459,
+        628208,
+        717042,
+        692708
+      ],
+      "median_ns": 692708,
+      "spread_ns": 88834,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-add-small-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 514,
+      "return_bits": 514,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4365625,
+        4766042,
+        5506625,
+        5454208
+      ],
+      "median_ns": 5454208,
+      "spread_ns": 740583,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-add-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        534292,
+        510584,
+        575208,
+        524125
+      ],
+      "median_ns": 524125,
+      "spread_ns": 64624,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-add-high-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 514,
+      "return_bits": 514,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        513,
+        513
+      ],
+      "expected": [
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164",
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4046708,
+        4136792,
+        4310250,
+        4088084
+      ],
+      "median_ns": 4136792,
+      "spread_ns": 222166,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-add-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        513,
+        513
+      ],
+      "expected": [
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164",
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        673000,
+        628667,
+        737750,
+        656666
+      ],
+      "median_ns": 656666,
+      "spread_ns": 109083,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-multiply-small-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 1026,
+      "return_bits": 1026,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        5211667,
+        5410792,
+        5425708,
+        5396667
+      ],
+      "median_ns": 5410792,
+      "spread_ns": 29041,
+      "hir_widths": {
+        "result": 2048,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-multiply-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        9,
+        9
+      ],
+      "expected": [
+        "301",
+        "301"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        459292,
+        515500,
+        530625,
+        451750
+      ],
+      "median_ns": 515500,
+      "spread_ns": 78875,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-multiply-high-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 1026,
+      "return_bits": 1026,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        1024,
+        1024
+      ],
+      "expected": [
+        "89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737216378675141052299387739438589167853513072433478288566346705375678141457577286527189776824842537971093690708662293709558441138892195537972062151775682035763",
+        "89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737216378675141052299387739438589167853513072433478288566346705375678141457577286527189776824842537971093690708662293709558441138892195537972062151775682035763"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        4893000,
+        4832417,
+        4722084,
+        4906000
+      ],
+      "median_ns": 4832417,
+      "spread_ns": 183916,
+      "hir_widths": {
+        "result": 2048,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-multiply-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        1024,
+        1024
+      ],
+      "expected": [
+        "89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737216378675141052299387739438589167853513072433478288566346705375678141457577286527189776824842537971093690708662293709558441138892195537972062151775682035763",
+        "89884656743115795386465259539451236680898848947115328636715040578866337902750481566354238661203768010560056939935696678829394884407208311246423715319737216378675141052299387739438589167853513072433478288566346705375678141457577286527189776824842537971093690708662293709558441138892195537972062151775682035763"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        722250,
+        721250,
+        724291,
+        708792
+      ],
+      "median_ns": 721250,
+      "spread_ns": 15499,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-divide-small-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 513,
+      "return_bits": 513,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7170250,
+        7271000,
+        7208041,
+        7336083
+      ],
+      "median_ns": 7271000,
+      "spread_ns": 128042,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-divide-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        3,
+        0
+      ],
+      "expected": [
+        "6",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        451209,
+        453417,
+        442375,
+        478458
+      ],
+      "median_ns": 453417,
+      "spread_ns": 36083,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-divide-high-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 513,
+      "return_bits": 513,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        8670709,
+        8663416,
+        8739583,
+        8648375
+      ],
+      "median_ns": 8663416,
+      "spread_ns": 91208,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-divide-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        2,
+        0
+      ],
+      "expected": [
+        "2",
+        "0"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        601500,
+        568042,
+        574875,
+        575125
+      ],
+      "median_ns": 574875,
+      "spread_ns": 7083,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-remainder-small-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 513,
+      "return_bits": 513,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        7155500,
+        7030250,
+        7083208,
+        7025292
+      ],
+      "median_ns": 7030250,
+      "spread_ns": 57916,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-remainder-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        1,
+        3
+      ],
+      "expected": [
+        "1",
+        "7"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        473125,
+        455250,
+        458334,
+        456459
+      ],
+      "median_ns": 456459,
+      "spread_ns": 3084,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-remainder-high-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 513,
+      "return_bits": 513,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        4,
+        512
+      ],
+      "expected": [
+        "11",
+        "6703903964971298549787012499102923063739682910296196688861780721860882015036773488400937149083451713845015929093243025426876941405973284973216824503042051"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        8236875,
+        8228667,
+        8139625,
+        8189292
+      ],
+      "median_ns": 8189292,
+      "spread_ns": 89042,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-remainder-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        4,
+        512
+      ],
+      "expected": [
+        "11",
+        "6703903964971298549787012499102923063739682910296196688861780721860882015036773488400937149083451713845015929093243025426876941405973284973216824503042051"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        664875,
+        674209,
+        661667,
+        664583
+      ],
+      "median_ns": 664583,
+      "spread_ns": 12542,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-store-small-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 514,
+      "return_bits": 513,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3502584,
+        3706875,
+        3699292,
+        3740250
+      ],
+      "median_ns": 3706875,
+      "spread_ns": 40958,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-store-small-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        6,
+        3
+      ],
+      "result_actual_bits": [
+        6,
+        6
+      ],
+      "expected": [
+        "50",
+        "50"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        430250,
+        474334,
+        487583,
+        457250
+      ],
+      "median_ns": 474334,
+      "spread_ns": 30333,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    },
+    {
+      "case": "w513-store-high-fixed",
+      "operand_bits": 513,
+      "expression_bound_bits": 514,
+      "return_bits": 513,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        513,
+        513
+      ],
+      "expected": [
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164",
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        3518750,
+        3638708,
+        3627083,
+        3551084
+      ],
+      "median_ns": 3627083,
+      "spread_ns": 87624,
+      "hir_widths": {
+        "result": 1024,
+        "operands": [
+          513,
+          513
+        ]
+      }
+    },
+    {
+      "case": "w513-store-high-inf",
+      "operand_bits": null,
+      "expression_bound_bits": null,
+      "return_bits": null,
+      "input_actual_bits": [
+        513,
+        512
+      ],
+      "result_actual_bits": [
+        513,
+        513
+      ],
+      "expected": [
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164",
+        "20111711894913895649361037497308769191219048730888590066585342165582646045110320465202811447250355141535047787279729076280630824217919854919650473509126164"
+      ],
+      "jit": {
+        "status": "ok"
+      },
+      "status": "ok",
+      "samples_ns": [
+        576083,
+        568291,
+        577292,
+        580333
+      ],
+      "median_ns": 577292,
+      "spread_ns": 12042,
+      "hir_widths": {
+        "result": "inf",
+        "operands": [
+          "inf",
+          "inf"
+        ]
+      }
+    }
+  ],
+  "store_overflow_checks": {
+    "63": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "64": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "65": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "127": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "128": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "129": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "255": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "256": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "257": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "511": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "512": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    },
+    "513": {
+      "jit": {
+        "status": "ok"
+      },
+      "native": {
+        "status": "ok"
+      }
+    }
+  }
+}
