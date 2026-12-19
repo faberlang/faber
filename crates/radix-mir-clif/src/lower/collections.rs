@@ -50,6 +50,9 @@ impl FunctionLower<'_, '_> {
         {
             return self.collection_byte_ref(destination, op, args);
         }
+        if self.is_packed_byte_list_operand(receiver) {
+            return self.collection_packed_byte_list(destination, op, args, receiver);
+        }
         if let Some(lift) = lift::list_lift(op) {
             return self.list_lift(destination, lift, args);
         }

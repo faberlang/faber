@@ -137,6 +137,7 @@ pub(crate) enum PackedByteListRejection {
 pub(crate) struct PackedByteListAnalysis {
     eligible: FxHashMap<MirLocalId, PackedByteListFacts>,
     rejected: FxHashMap<MirLocalId, PackedByteListRejection>,
+    temp_owners: FxHashMap<MirTempId, MirLocalId>,
 }
 
 impl PackedByteListAnalysis {
@@ -193,6 +194,7 @@ impl PackedByteListAnalysis {
         let mut state = AnalysisState {
             facts,
             rejected: analysis.rejected,
+            pending_temp_owners: FxHashMap::default(),
         };
 
         for block in &function.blocks {
@@ -216,13 +218,37 @@ impl PackedByteListAnalysis {
                 }
             }
         }
+        for (temp, owner) in state.pending_temp_owners {
+            if analysis.eligible.contains_key(&owner) {
+                analysis.temp_owners.insert(temp, owner);
+            }
+        }
         analysis.rejected = state.rejected;
         analysis
     }
 
     /// Eligible locals and their observed closed-set usage counts.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn eligible(&self) -> &FxHashMap<MirLocalId, PackedByteListFacts> {
         &self.eligible
+    }
+
+    /// All admitted storage slots: eligible locals and their linear construction handoff temps.
+    pub(crate) fn admitted_slots(&self) -> FxHashSet<super::Slot> {
+        let mut slots = FxHashSet::default();
+        for &local in self.eligible.keys() {
+            slots.insert(super::Slot::Local(local));
+        }
+        for &temp in self.temp_owners.keys() {
+            slots.insert(super::Slot::Temp(temp));
+        }
+        slots
+    }
+
+    /// Owning eligible local for a linear construction handoff temporary, if any.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn temp_owner(&self, temp: MirTempId) -> Option<MirLocalId> {
+        self.temp_owners.get(&temp).copied()
     }
 
     /// Facts for one local if it is eligible for the packed byte-list fast path.
@@ -530,6 +556,7 @@ struct AnalysisContext<'a> {
 struct AnalysisState {
     facts: FxHashMap<MirLocalId, PackedByteListFacts>,
     rejected: FxHashMap<MirLocalId, PackedByteListRejection>,
+    pending_temp_owners: FxHashMap<MirTempId, MirLocalId>,
 }
 
 impl AnalysisState {
@@ -760,6 +787,7 @@ impl<'a> AnalysisContext<'a> {
             if !self.validate_fresh_array_aggregate(local, aggregate, state) {
                 return;
             }
+            state.pending_temp_owners.insert(temp, local);
             state.record_construction(local);
             return;
         }
@@ -1171,6 +1199,239 @@ fn operand_mentions_local(operand: &MirOperand, target: MirLocalId) -> bool {
     match operand {
         MirOperand::Place(place) => place_mentions_local(place, target),
         MirOperand::Temp(_) | MirOperand::Value(_) | MirOperand::Constant(_) => false,
+    }
+}
+
+// Field displacements of `runtime/clif/src/packed_byte_list.rs::PackedByteList`
+// (`#[repr(C)]` wrapping `ArenaBuf<u8>`) on 64-bit hosts, pinned there by compile-time assertions.
+const PACKED_ITEMS_OFFSET: i32 = 0;
+const PACKED_LEN_OFFSET: i32 = 8;
+const PACKED_CAP_OFFSET: i32 = 16;
+
+impl super::FunctionLower<'_, '_> {
+    /// True iff `slot` is a proven packed byte-list local or its linear construction handoff temp.
+    pub(in crate::lower) fn is_packed_byte_list_slot(&self, slot: super::Slot) -> bool {
+        self.packed_byte_lists.contains(&slot)
+    }
+
+    /// True iff `place` addresses a whole packed byte-list slot without projections.
+    pub(in crate::lower) fn is_packed_byte_list_place(&self, place: &MirPlace) -> bool {
+        place.projections.is_empty()
+            && self.is_packed_byte_list_slot(super::FunctionLower::base_slot(place))
+    }
+
+    /// True iff `operand` names a whole packed byte-list slot.
+    pub(in crate::lower) fn is_packed_byte_list_operand(&self, operand: &MirOperand) -> bool {
+        matches!(operand, MirOperand::Place(place) if self.is_packed_byte_list_place(place))
+    }
+
+    /// Construct a fresh packed byte list (empty or literal elements) into `destination`.
+    pub(in crate::lower) fn construct_packed_byte_list(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> super::Lowered<()> {
+        use super::{Decline, InstBuilder, Rep, abi};
+        let element = self.element_type(aggregate.ty)?;
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("packed byte list fields"));
+        };
+        let list = self
+            .call_runtime(&abi::PACKED_BYTE_LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("packed byte list new result"))?;
+        for item in items {
+            let MirAggregateItem::Operand(operand) = item else {
+                return Err(Decline::new("packed byte list spread"));
+            };
+            let (value, _) = self.element_operand(operand, element)?;
+            let byte = self
+                .builder
+                .ins()
+                .ireduce(cranelift_codegen::ir::types::I8, value);
+            self.inline_packed_byte_list_push(list, byte)?;
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::List {
+            return Err(Decline::new("packed byte list destination representation"));
+        }
+        self.builder.def_var(variable, list);
+        Ok(())
+    }
+
+    /// Lower closed-set collection operations (`Append`, `Length`, scalar `Index`) on a packed local.
+    pub(in crate::lower) fn collection_packed_byte_list(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        args: &[MirOperand],
+        receiver: &MirOperand,
+    ) -> super::Lowered<()> {
+        use super::{Decline, InstBuilder, MemFlagsData, Rep, types};
+        let (handle, _) = self.scalar(receiver)?;
+        match op {
+            MirCollectionOp::Append => {
+                let [_, item] = args else {
+                    return Err(Decline::new("packed byte list append arity"));
+                };
+                if destination.is_some() {
+                    return Err(Decline::new("packed byte list append destination"));
+                }
+                let element = self.element_type(self.operand_type(receiver)?)?;
+                let (value, _) = self.element_operand(item, element)?;
+                let byte = self.builder.ins().ireduce(types::I8, value);
+                self.inline_packed_byte_list_push(handle, byte)
+            }
+            MirCollectionOp::Length => {
+                let len = self.builder.ins().load(
+                    types::I64,
+                    MemFlagsData::new(),
+                    handle,
+                    PACKED_LEN_OFFSET,
+                );
+                self.finish_collection(destination, (Some(len), Rep::Int))
+            }
+            MirCollectionOp::Index => {
+                let [_, index] = args else {
+                    return Err(Decline::new("packed byte list index arity"));
+                };
+                let (index_val, index_rep) = self.scalar(index)?;
+                if index_rep == Rep::Tuple {
+                    return Err(Decline::new("packed byte list range index"));
+                }
+                let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+                let Some(destination) = destination else {
+                    return Err(Decline::new("packed byte list index without destination"));
+                };
+                let byte = self.inline_packed_byte_list_get(handle, index)?;
+                self.finish_collection(Some(destination), (Some(byte), Rep::Bits(BitsWidth::B8)))
+            }
+            other => Err(Decline::new(format!(
+                "unsupported packed byte list operation {other:?}"
+            ))),
+        }
+    }
+
+    /// Lower a scalar `[Index]` or `[ProvenIndex]` read on a packed local, zero-extending `u8 -> i64`.
+    pub(in crate::lower) fn read_packed_byte_list_place(
+        &mut self,
+        place: &MirPlace,
+        handle: cranelift_codegen::ir::Value,
+    ) -> super::Lowered<(cranelift_codegen::ir::Value, super::Rep)> {
+        use super::{Decline, Rep};
+        let [projection] = place.projections.as_slice() else {
+            return Err(Decline::new("packed byte list projection shape"));
+        };
+        let (index, proven) = match projection {
+            MirProjection::Index(index) => (index, false),
+            MirProjection::ProvenIndex(index) => (index, true),
+            _ => return Err(Decline::new("packed byte list projection kind")),
+        };
+        let (index_val, index_rep) = self.scalar(index)?;
+        if index_rep == Rep::Tuple {
+            return Err(Decline::new("packed byte list range projection"));
+        }
+        let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+        let byte = if proven {
+            self.inline_packed_byte_list_get_unchecked(handle, index)
+        } else {
+            self.inline_packed_byte_list_get(handle, index)?
+        };
+        Ok((byte, Rep::Bits(BitsWidth::B8)))
+    }
+
+    /// Push one `i8` byte inline when `length < capacity`; call runtime only on cold growth.
+    fn inline_packed_byte_list_push(
+        &mut self,
+        list: cranelift_codegen::ir::Value,
+        byte: cranelift_codegen::ir::Value,
+    ) -> super::Lowered<()> {
+        use super::{InstBuilder, IntCC, MemFlagsData, abi, types};
+        let len = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), list, PACKED_LEN_OFFSET);
+        let cap = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), list, PACKED_CAP_OFFSET);
+        let has_room = self.builder.ins().icmp(IntCC::UnsignedLessThan, len, cap);
+
+        let fast = self.builder.create_block();
+        let slow = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(slow);
+        self.builder.ins().brif(has_room, fast, &[], slow, &[]);
+
+        self.builder.switch_to_block(fast);
+        let items =
+            self.builder
+                .ins()
+                .load(types::I64, MemFlagsData::new(), list, PACKED_ITEMS_OFFSET);
+        let addr = self.builder.ins().iadd(items, len);
+        self.builder.ins().store(MemFlagsData::new(), byte, addr, 0);
+        let next = self.builder.ins().iadd_imm_s(len, 1);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), next, list, PACKED_LEN_OFFSET);
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(slow);
+        self.call_runtime(&abi::PACKED_BYTE_LIST_PUSH, &[list, byte])?;
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(done);
+        Ok(())
+    }
+
+    /// Load one byte zero-extended to `i64`, branching to the cold runtime trap helper on OOB.
+    fn inline_packed_byte_list_get(
+        &mut self,
+        list: cranelift_codegen::ir::Value,
+        index: cranelift_codegen::ir::Value,
+    ) -> super::Lowered<cranelift_codegen::ir::Value> {
+        use super::{BlockArg, Decline, InstBuilder, IntCC, MemFlagsData, abi, types};
+        let len = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), list, PACKED_LEN_OFFSET);
+        let in_bounds = self.builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
+
+        let hit = self.builder.create_block();
+        let miss = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(miss);
+        self.builder.append_block_param(done, types::I64);
+        self.builder.ins().brif(in_bounds, hit, &[], miss, &[]);
+
+        self.builder.switch_to_block(hit);
+        let byte = self.inline_packed_byte_list_get_unchecked(list, index);
+        self.builder.ins().jump(done, &[BlockArg::Value(byte)]);
+
+        self.builder.switch_to_block(miss);
+        let byte = self
+            .call_runtime(&abi::PACKED_BYTE_LIST_GET, &[list, index])?
+            .ok_or_else(|| Decline::new("packed byte list get result"))?;
+        self.builder.ins().jump(done, &[BlockArg::Value(byte)]);
+
+        self.builder.switch_to_block(done);
+        Ok(self.builder.block_params(done)[0])
+    }
+
+    /// Load one byte zero-extended to `i64` for a MIR-proven in-bounds index.
+    fn inline_packed_byte_list_get_unchecked(
+        &mut self,
+        list: cranelift_codegen::ir::Value,
+        index: cranelift_codegen::ir::Value,
+    ) -> cranelift_codegen::ir::Value {
+        use super::{InstBuilder, MemFlagsData, types};
+        let items =
+            self.builder
+                .ins()
+                .load(types::I64, MemFlagsData::new(), list, PACKED_ITEMS_OFFSET);
+        let addr = self.builder.ins().iadd(items, index);
+        self.builder
+            .ins()
+            .uload8(types::I64, MemFlagsData::new(), addr, 0)
     }
 }
 

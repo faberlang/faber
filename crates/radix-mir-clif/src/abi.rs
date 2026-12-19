@@ -625,6 +625,24 @@ pub const LIST_PUSH: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32, I64],
     ret: None,
 };
+/// Allocate a private empty packed byte list (24-byte header, 0 element bytes).
+pub const PACKED_BYTE_LIST_NEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_new",
+    params: &[],
+    ret: Some(Ptr),
+};
+/// Append one byte to a private packed byte list (cold growth path).
+pub const PACKED_BYTE_LIST_PUSH: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_push",
+    params: &[Ptr, I8],
+    ret: None,
+};
+/// Read one zero-extended byte from a private packed byte list (cold OOB trap path).
+pub const PACKED_BYTE_LIST_GET: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_packed_byte_list_get",
+    params: &[Ptr, I64],
+    ret: Some(I64),
+};
 /// Read one element's tag: (list, zero-based index) -> tag. Companion to
 /// [`LIST_GET`] for embedder bridges that must re-discriminate mixed cells;
 /// an index out of range ends the run.
@@ -4268,6 +4286,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MATRIX_COMPARE,
     LIST_WITH_CAPACITY,
     LIST_PUSH,
+    PACKED_BYTE_LIST_NEW,
+    PACKED_BYTE_LIST_PUSH,
+    PACKED_BYTE_LIST_GET,
     LIST_EXTEND,
     BYTE_VIEW,
     BYTE_LIST_VIEW,

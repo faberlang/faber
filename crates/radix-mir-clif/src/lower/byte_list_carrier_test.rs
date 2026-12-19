@@ -1857,6 +1857,7 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         protocol: ProtocolState::default(),
         wide_stack_slots: Default::default(),
         scalar_pairs: Default::default(),
+        packed_byte_lists: FxHashSet::default(),
     };
     assert_eq!(
         lower.element_bits(word, Rep::ByteRef).unwrap_err().shape,

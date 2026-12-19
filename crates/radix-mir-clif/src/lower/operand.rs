@@ -211,6 +211,9 @@ impl FunctionLower<'_, '_> {
         })?;
         let mut current = self.builder.use_var(variable);
         let mut current_rep = rep;
+        if self.is_packed_byte_list_slot(slot) && !place.projections.is_empty() {
+            return self.read_packed_byte_list_place(place, current);
+        }
         for projection in &place.projections {
             if current_rep == Rep::ByteRef {
                 let (MirProjection::Index(index) | MirProjection::ProvenIndex(index)) = projection

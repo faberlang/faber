@@ -14,6 +14,9 @@ impl FunctionLower<'_, '_> {
         destination: &MirPlace,
         aggregate: &MirAggregate,
     ) -> Lowered<()> {
+        if self.is_packed_byte_list_place(destination) {
+            return self.construct_packed_byte_list(destination, aggregate);
+        }
         // EDGE: a list literal in a `value` slot (a leaf opener such as `[port ↦ value]`) is
         // typed `value` itself. Its items are already `value`; the built list is boxed as one.
         let open_literal = matches!(
