@@ -134,13 +134,16 @@ fn emit_type_test_pattern_bindings(
     let int bloc ← st.alloc_local(bdef, bwty)
     st.set_local_ty_id(bdef, test_ty)
     st.local_get(subj_loc)
-    st.call(mod.imp_option_get)
 
-    if bwty ≡ binary.VAL_I32 {
-        st.op(binary.OP_I32_WRAP_I64)
+    if bwty ≡ binary.VAL_F64 {
+        st.call(mod.imp_option_get_f64)
     }
-    elif bwty ≡ binary.VAL_F64 {
-        st.op(binary.OP_F64_REINTERPRET_I64)
+    else {
+        st.call(mod.imp_option_get)
+
+        if bwty ≡ binary.VAL_I32 {
+            st.op(binary.OP_I32_WRAP_I64)
+        }
     }
 
     st.local_set(bloc)

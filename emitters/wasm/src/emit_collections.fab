@@ -1,0 +1,125 @@
++++ toml
+locale = "en"
+
++++ faber
+# Classification and policy helpers for list, map, and option lowering in `emit.fab`.
+
+@ public
+fn is_bisect_upper(string policy) → bool {
+    return policy ≡ "upper" or policy ≡ "superior"
+}
+
+@ public
+fn is_sort_desc(string policy) → bool {
+    return policy ≡ "desc" or policy ≡ "descendens"
+}
+
+@ public
+fn skip_array_arg_pack(string mname) → bool {
+    return mname ≡ "extende" or mname ≡ "extend" or mname ≡ "conglutina" or mname ≡ "join"
+}
+
+@ public
+fn is_array_at_method(string mname) → bool {
+    return mname ≡ "apud" or mname ≡ "at"
+}
+
+@ public
+fn is_array_added_method(string mname) → bool {
+    return mname ≡ "addita" or mname ≡ "added"
+}
+
+@ public
+fn is_array_join_method(string mname) → bool {
+    return mname ≡ "conglutina" or mname ≡ "join"
+}
+
+@ public
+fn is_array_sink_method(string mname) → bool {
+    return mname ≡ "immerge" or mname ≡ "sink"
+}
+
+@ public
+fn is_array_argmax_method(string mname) → bool {
+    return mname ≡ "argmaxima" or mname ≡ "argmax"
+}
+
+@ public
+fn is_array_argmin_method(string mname) → bool {
+    return mname ≡ "argminima" or mname ≡ "argmin"
+}
+
+@ public
+fn is_array_bisect_method(string mname) → bool {
+    return mname ≡ "biseca" or mname ≡ "bisect"
+}
+
+@ public
+fn is_array_remove_first_method(string mname) → bool {
+    return mname ≡ "decapita" or mname ≡ "remove_first"
+}
+
+@ public
+fn is_array_remove_last_method(string mname) → bool {
+    return mname ≡ "detrahe" or mname ≡ "remove_last"
+}
+
+@ public
+fn is_array_insert_method(string mname) → bool {
+    return mname ≡ "insere" or mname ≡ "insert"
+}
+
+@ public
+fn is_array_swap_method(string mname) → bool {
+    return mname ≡ "commuta" or mname ≡ "swap"
+}
+
+@ public
+fn is_array_drop_method(string mname) → bool {
+    return mname ≡ "omissa" or mname ≡ "drop"
+}
+
+@ public
+fn is_array_take_method(string mname, int argc) → bool {
+    return (mname ≡ "prima" or mname ≡ "take") and argc ≽ 1
+}
+
+@ public
+fn is_array_take_last_method(string mname, int argc) → bool {
+    return (mname ≡ "ultima" or mname ≡ "take_last") and argc ≽ 1
+}
+
+@ public
+fn is_array_argsort_method(string mname) → bool {
+    return mname ≡ "argsort"
+}
+
+@ public
+fn is_array_topk_method(string mname) → bool {
+    return mname ≡ "topk"
+}
+
+@ public
+fn is_array_maximum_method(string mname) → bool {
+    return mname ≡ "maximus" or mname ≡ "maximum"
+}
+
+@ public
+fn is_array_minimum_method(string mname) → bool {
+    return mname ≡ "minimus" or mname ≡ "minimum"
+}
+
+@ public
+fn is_map_put_method(string mname) → bool {
+    return mname ≡ "pone" or mname ≡ "put"
+}
+
+@ public
+fn is_map_at_method(string mname) → bool {
+    return mname ≡ "apud" or mname ≡ "at"
+}
+
+@ public
+fn is_map_has_method(string mname) → bool {
+    return mname ≡ "continet" or mname ≡ "contains" or mname ≡ "habet" or mname ≡ "has"
+}

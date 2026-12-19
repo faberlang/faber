@@ -950,6 +950,12 @@ fn emit_conversion_cast_op(
     }
 
     if tk ≡ "option" and sk ≢ "option" {
+        if dst_opt_ekind ≡ "float" {
+            st.i32_const(es.host_kind_code(dst_opt_ekind))
+            st.call(mod.imp_option_some_f64)
+            return
+        }
+
         if es.is_i32_handle_kind(sk) {
             st.op(binary.OP_I64_EXTEND_I32_S)
         }
@@ -960,6 +966,11 @@ fn emit_conversion_cast_op(
     }
 
     if sk ≡ "option" and tk ≢ "option" {
+        if tk ≡ "float" {
+            st.call(mod.imp_option_get_f64)
+            return
+        }
+
         st.call(mod.imp_option_get)
 
         if es.is_i32_handle_kind(tk) {
