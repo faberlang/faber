@@ -1,0 +1,111 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn verdict(string pat) → string {
+    do {
+        pat ↦ regex
+        return "accepted"
+    }
+    catch err {
+        let list<string> parts ← err.split(":")
+        return parts[0]
+    }
+}
+
+main {
+    # Inline regex literals (explicit and hole-inferred)
+    let regex lit ← regex /\d+/
+    let regex hole ← _ /(?i)[a-z]+/
+    console.out ⇇ "§\n"(lit)
+    console.out ⇇ "§\n"(hole)
+
+    # Conversions from string, ascii, and template
+    let string digitsWire ← "\\d+"
+    let regex digits ← digitsWire ↦ regex
+    console.out ⇇ "§\n"(digits)
+
+    let ascii wordWire ← '(?i)[a-z]+'
+    let regex word ← wordWire ↦ regex
+    console.out ⇇ "§\n"(word)
+
+    let string tenant ← "acme"
+    let regex homePath ← "/home/§/.*"(tenant) ↦ regex
+    console.out ⇇ "§\n"(homePath)
+
+    # Inline flags: global, scoped, mid-pattern, extended
+    console.out ⇇ "§\n"(word.matches("ABC"))
+    console.out ⇇ "§\n"(("(?m:^b)" ↦ regex).matches("a\nb"))
+    console.out ⇇ "§\n"(("(a(?i)b)c" ↦ regex).matches("aBc"))
+    console.out ⇇ "§\n"(("(a(?i)b)c" ↦ regex).matches("aBC"))
+    console.out ⇇ "§\n"(("(?x)a b # comment\n c" ↦ regex).matches("abc"))
+    console.out ⇇ "§\n"(("(?x)[a ]b" ↦ regex).matches(" b"))
+
+    # matches (hit & miss)
+    console.out ⇇ "§\n"(lit.matches("abc123"))
+    console.out ⇇ "§\n"(lit.matches("abcdef"))
+
+    # find (hit, miss, groups, named groups, code-point offsets)
+    let regex pair ← "(?P<key>[a-z]+)=(?P<val>[0-9]+)" ↦ regex
+    let _ hit ← pair.find("x: size=42;")
+    console.out ⇇ "§\n"(hit!text())
+    console.out ⇇ "§\n"(hit!start())
+    console.out ⇇ "§\n"(hit!end())
+    console.out ⇇ "§\n"(hit!group(0))
+    console.out ⇇ "§\n"(hit!group(1))
+    console.out ⇇ "§\n"(hit!named("val"))
+
+    let _ miss ← pair.find("no pairs")
+
+    if miss ≡ null {
+        console.out ⇇ "§\n"("miss: none")
+    }
+
+    let regex either ← "(a)|(b)" ↦ regex
+    let _ second ← either.find("xb")
+    console.out ⇇ "§\n"(second!group(1) coalesce "unset")
+    console.out ⇇ "§\n"(second!group(2))
+
+    let regex asciiWord ← "[a-z]+" ↦ regex
+    let _ wide ← asciiWord.find("😀é abc")
+    console.out ⇇ "§\n"(wide!text())
+    console.out ⇇ "§\n"(wide!start())
+    console.out ⇇ "§\n"(wide!end())
+
+    # find_all (empty-match rule & code points)
+    let regex stars ← "a*" ↦ regex
+    let _ runs ← stars.find_all("baaac")
+    console.out ⇇ "§\n"(runs.length())
+
+    for from runs let run {
+        console.out ⇇ "§-§\n"(run.start(), run.end())
+    }
+
+    # split
+    let regex comma ← "," ↦ regex
+    console.out ⇇ "§\n"(comma.split(",a,"))
+    console.out ⇇ "§\n"(("(,)" ↦ regex).split("a,b"))
+    console.out ⇇ "§\n"(stars.split("baaac"))
+    console.out ⇇ "§\n"(comma.split("😀,a"))
+
+    # replace (literal & closure)
+    console.out ⇇ "§\n"(pair.replace("a=1 b=2", "$1"))
+    console.out ⇇ "§\n"(stars.replace("baaac", "-"))
+    let string tag ← "HIT"
+    console.out ⇇ "§\n"(asciiWord.replace("😀é abc", fn (_ m) capture ∴ "§:§@§"(tag, m.text(), m.start())))
+    console.out ⇇ "§\n"(pair.replace("x=1 yy=22", fn (_ m) ∴ "[§=§]"(m.group(1) coalesce "?", m.named("val") coalesce "?")))
+
+    # string.escape round trip
+    let string special ← "a.b*c+d?$"
+    let string pat ← "^§$"(special.escape())
+    console.out ⇇ "§\n"((pat ↦ regex).matches(special))
+    console.out ⇇ "§\n"((pat ↦ regex).matches("axb*c+d?$"))
+
+    # RE2 rejections via do/catch
+    console.out ⇇ "§\n"(verdict("\\d["))
+    console.out ⇇ "§\n"(verdict("a(?=b)"))
+    console.out ⇇ "§\n"(verdict("(?<=a)b"))
+    console.out ⇇ "§\n"(verdict("(a)\\1"))
+}
