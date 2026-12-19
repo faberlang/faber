@@ -385,6 +385,25 @@ def test_memory_probe_smoke():
     print(r.stdout.strip())
 
 
+def test_checked_i64_arith():
+    """Verify overflow-checked pure-Wasm i64 add/sub narrowing (#260)."""
+    script = WASM_DIR / "tests" / "checked_i64_arith_host.mjs"
+    env = os.environ.copy()
+    env["FABER"] = FABER
+    env["FABER_EMIT_WASM_BIN"] = PLUGIN
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+        env=env,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"checked i64 arith test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def run_node_linked_wasm(host_mjs: pathlib.Path, wasm_path: pathlib.Path, answer_arg: str | None = None) -> dict:
     ans_line = (
         f"const ans = inst.answer('ui:double', {json.dumps(answer_arg)});"
@@ -2028,6 +2047,7 @@ if __name__ == "__main__":
     test_host_counters()
     test_display_tokens()
     test_memory_probe_smoke()
+    test_checked_i64_arith()
     test_package_and_library_linking()
     test_diamond_import_resolution(strict_reduced_local=strict_reduced_local)
     test_diamond_exported_answers_and_refusals()

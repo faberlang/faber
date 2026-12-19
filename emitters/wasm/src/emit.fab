@@ -3020,8 +3020,11 @@ class WasmEmitter {
             case "empty" { self.emit_empty(mut st, ty_id) }
             case "conversion-assign" {
                 let list<int> parts ← hir.kids_or_empty(self.htree, body)
-                self.emit_expr(mut st, parts[2])
-                self.emit_conversion_cast(mut st, self.expr_type(parts[2]), ty_id)
+
+                if ¬self.try_emit_checked_i64_narrow(mut st, parts[2], ty_id) {
+                    self.emit_expr(mut st, parts[2])
+                    self.emit_conversion_cast(mut st, self.expr_type(parts[2]), ty_id)
+                }
             }
             case "conversion" { self.emit_conversion(mut st, body, ty_id) }
             case "assign" { self.emit_assign(mut st, body, true) }
@@ -4251,8 +4254,10 @@ class WasmEmitter {
             }
         }
 
-        self.emit_expr(mut st, src_expr)
-        self.emit_conversion_cast(mut st, src_ty, target_ty)
+        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty) {
+            self.emit_expr(mut st, src_expr)
+            self.emit_conversion_cast(mut st, src_ty, target_ty)
+        }
     }
 
     fn emit_conversion_with_default(mut FnState st, int src_expr, int target_ty, int fallback_expr) → void {
@@ -4263,8 +4268,11 @@ class WasmEmitter {
         st.op(binary.BLOCK_VOID)
         st.ctrl_depth ← st.ctrl_depth + 1
         st.catch_depths.append(st.ctrl_depth)
-        self.emit_expr(mut st, src_expr)
-        self.emit_conversion_cast(mut st, self.expr_type(src_expr), target_ty)
+
+        if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty) {
+            self.emit_expr(mut st, src_expr)
+            self.emit_conversion_cast(mut st, self.expr_type(src_expr), target_ty)
+        }
 
         if res_loc ≽ 0 {
             st.local_set(res_loc)
@@ -4604,6 +4612,97 @@ class WasmEmitter {
         }
 
         return false
+    }
+
+    fn is_plain_i64_int(int ty_id) → bool {
+        let int nid ← self.resolve_type_node(ty_id)
+
+        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "primitive" then return false
+
+        if hir.kid_count(self.htree, nid) ≺ 2 then return false
+
+        return hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)) ≡ "int"
+    }
+
+    fn emit_checked_i64_overflow_test(mut FnState st, string op, int lhs_loc, int rhs_loc, int res_loc) → void {
+        # Signed 64-bit overflow predicate:
+        #   add: ((lhs ^ res) & (rhs ^ res)) < 0
+        #   sub: ((lhs ^ rhs) & (lhs ^ res)) < 0
+        if op ≡ "add" {
+            st.local_get(lhs_loc)
+            st.local_get(res_loc)
+            st.op(binary.OP_I64_XOR)
+            st.local_get(rhs_loc)
+            st.local_get(res_loc)
+            st.op(binary.OP_I64_XOR)
+        }
+        else {
+            st.local_get(lhs_loc)
+            st.local_get(rhs_loc)
+            st.op(binary.OP_I64_XOR)
+            st.local_get(lhs_loc)
+            st.local_get(res_loc)
+            st.op(binary.OP_I64_XOR)
+        }
+
+        st.op(binary.OP_I64_AND)
+        st.i64_const(0)
+        st.op(binary.OP_I64_LT_S)
+    }
+
+    fn try_emit_checked_i64_narrow(mut FnState st, int src_expr, int target_ty) → bool {
+        if ¬self.is_plain_i64_int(target_ty) then return false
+
+        if hir.kid_count(self.htree, src_expr) ≺ 5 then return false
+
+        let int width ← self.wide_width(self.expr_type(src_expr))
+
+        if width ≼ 64 then return false
+
+        let int body ← hir.kid_at(self.htree, src_expr, 4)
+
+        if hir.head_sym(self.htree, body) ≢ "binary" or hir.kid_count(self.htree, body) ≺ 4 then return false
+
+        let string op ← hir.atom_text(self.htree, hir.kid_at(self.htree, body, 1))
+
+        if op ≢ "add" and op ≢ "sub" then return false
+
+        let int lhs_node ← hir.kid_at(self.htree, body, 2)
+        let int rhs_node ← hir.kid_at(self.htree, body, 3)
+
+        if ¬self.is_plain_i64_int(self.expr_type(lhs_node)) or ¬self.is_plain_i64_int(self.expr_type(rhs_node)) then return false
+
+        let int lhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int rhs_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let int res_loc ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_expr(mut st, lhs_node)
+        st.local_set(lhs_loc)
+        self.emit_expr(mut st, rhs_node)
+        st.local_set(rhs_loc)
+        st.local_get(lhs_loc)
+        st.local_get(rhs_loc)
+        let int wasm_op ← when op ≡ "add" then binary.OP_I64_ADD else binary.OP_I64_SUB
+        st.op(wasm_op)
+        st.local_set(res_loc)
+        self.emit_checked_i64_overflow_test(mut st, op, lhs_loc, rhs_loc, res_loc)
+        st.op(binary.OP_IF)
+        st.op(binary.BLOCK_VOID)
+        st.ctrl_depth ← st.ctrl_depth + 1
+        st.local_get(lhs_loc)
+        st.call(self.mod.imp_wide_int)
+        st.local_get(rhs_loc)
+        st.call(self.mod.imp_wide_int)
+        st.i32_const(wasm_op)
+        st.i32_const(width)
+        st.call(self.mod.imp_wide_op)
+        st.i32_const(64)
+        st.call(self.mod.imp_wide_narrow)
+        self.emit_post_failable_check(mut st, binary.VAL_I64)
+        st.local_set(res_loc)
+        st.ctrl_depth ← st.ctrl_depth - 1
+        st.op(binary.OP_END)
+        st.local_get(res_loc)
+        return true
     }
 
     fn emit_conversion_cast(mut FnState st, int src_ty, int target_ty) → void {
