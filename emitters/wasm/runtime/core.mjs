@@ -849,8 +849,102 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_inf_int(v) {
       return handles.alloc({ kind: "inf", value: BigInt(v) });
     },
+    __faber_rt_v1_inf_u64(v) {
+      return handles.alloc({ kind: "inf", value: BigInt.asUintN(64, v) });
+    },
+    __faber_rt_v1_inf_from_wide(bits) {
+      return handles.alloc({ kind: "inf", value: unpackWide(bits) });
+    },
+    __faber_rt_v1_inf_from_text(h) {
+      const s = texts.read(h);
+      if (!/^[+-]?\d+$/.test(s)) {
+        if (raiseHostError(`invalid integer: ${s}`)) return 0;
+        throw new RangeError(`invalid integer: ${s}`);
+      }
+      return handles.alloc({ kind: "inf", value: BigInt(s) });
+    },
+    __faber_rt_v1_inf_from_f64(v, mode) {
+      if (!Number.isFinite(v)) {
+        if (raiseHostError("float out of range")) return 0;
+        throw new RangeError("float out of range");
+      }
+      let rounded;
+      switch (mode) {
+        case 0: rounded = Math.trunc(v); break;
+        case 1: rounded = Math.floor(v); break;
+        case 2: rounded = Math.ceil(v); break;
+        case 3: {
+          const fl = Math.floor(v);
+          const diff = v - fl;
+          if (diff < 0.5) rounded = fl;
+          else if (diff > 0.5) rounded = fl + 1;
+          else rounded = fl % 2 === 0 ? fl : fl + 1;
+          break;
+        }
+        default: rounded = Math.trunc(v); break;
+      }
+      return handles.alloc({ kind: "inf", value: BigInt(rounded) });
+    },
+    __faber_rt_v1_inf_to_f64(h) {
+      return Number(handles.get(h).value);
+    },
+    __faber_rt_v1_inf_to_int(h, width, isUnsigned) {
+      const v = handles.get(h).value;
+      const ok = isUnsigned ? BigInt.asUintN(width, v) === v : BigInt.asIntN(width, v) === v;
+      if (!ok) {
+        if (raiseHostError("integer out of range")) return 0n;
+        throw new RangeError("integer out of range");
+      }
+      return BigInt.asIntN(64, v);
+    },
+    __faber_rt_v1_inf_to_wide(h, width) {
+      const v = handles.get(h).value;
+      if (BigInt.asIntN(width, v) !== v) {
+        if (raiseHostError("integer out of range")) return 0n;
+        throw new RangeError("integer out of range");
+      }
+      return packWide(v, width);
+    },
     __faber_rt_v1_inf_neg(h) {
       return handles.alloc({ kind: "inf", value: -handles.get(h).value });
+    },
+    __faber_rt_v1_inf_bitnot(h) {
+      return handles.alloc({ kind: "inf", value: ~handles.get(h).value });
+    },
+    __faber_rt_v1_inf_binop(a, b, op) {
+      const va = handles.get(a).value;
+      const vb = handles.get(b).value;
+      let res;
+      switch (op) {
+        case 0: res = va + vb; break;
+        case 1: res = va - vb; break;
+        case 2: res = va * vb; break;
+        case 3:
+        case 4: {
+          if (vb === 0n) {
+            if (raiseHostError("integer division failed")) return 0;
+            throw new RangeError("integer division failed");
+          }
+          const r0 = va % vb;
+          const adjust = r0 !== 0n && (r0 < 0n) !== (vb < 0n);
+          const q = va / vb - (adjust ? 1n : 0n);
+          res = op === 3 ? q : va - q * vb;
+          break;
+        }
+        case 5: res = va & vb; break;
+        case 6: res = va | vb; break;
+        case 7: res = va ^ vb; break;
+        case 8:
+        case 9:
+          if (vb < 0n) {
+            if (raiseHostError("negative shift count")) return 0;
+            throw new RangeError("negative shift count");
+          }
+          res = op === 8 ? va << vb : va >> vb;
+          break;
+        default: throw new Error(`unknown inf binary operation: ${op}`);
+      }
+      return handles.alloc({ kind: "inf", value: res });
     },
     __faber_rt_v1_inf_compare(a, b) {
       const va = handles.get(a).value;

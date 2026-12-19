@@ -3243,6 +3243,7 @@ class WasmEmitter {
                 }
             }
             case "conversion" { self.emit_conversion(mut st, body, ty_id) }
+            case "widen" { self.emit_widen(mut st, body) }
             case "assign" { self.emit_assign(mut st, body, true) }
             case "if" { self.emit_if_expr(mut st, body, ty_id) }
             case "block" { self.emit_block_value(mut st, body, ty_id) }
@@ -3849,7 +3850,8 @@ class WasmEmitter {
         }
 
         if lkind ≡ "big-int" {
-            self.set_err("wasm_unsupported_inf_not_yet", "big-int", "big-int literals beyond the i64 host ABI are not supported by faber-emit-wasm")
+            self.emit_text_const(mut st, hir.atom_text(self.htree, hir.kid_at(self.htree, inner, 1)))
+            st.call(self.mod.imp_inf_from_text)
             return
         }
 
@@ -3857,17 +3859,24 @@ class WasmEmitter {
             let int val_node ← hir.kid_at(self.htree, inner, 1)
             let string raw ← hir.atom_text(self.htree, val_node)
 
+            if self.type_kind(ty_id) ≡ "inf" {
+                if raw.length() ≽ 19 {
+                    self.emit_text_const(mut st, raw)
+                    st.call(self.mod.imp_inf_from_text)
+                }
+                else {
+                    st.i64_const(hir.parse_int_atom(self.htree, val_node))
+                    st.call(self.mod.imp_inf_int)
+                }
+
+                return
+            }
+
             if self.word_width(ty_id) ≡ 64 and raw.length() ≽ 19 {
-                let u64 word ← raw ↦ u64 ⊥ 0
-                let int low ← (word ∧ 0x7FFFFFFFFFFFFFFF) ↦ int ⊥ 0
-                st.i64_const(when (word ⇒ 63) ≡ 0 then low else (low ∨ (-9223372036854775807 - 1)))
+                st.i64_const(hir.parse_u64_bits_atom(self.htree, val_node))
             }
             else {
                 st.i64_const(hir.parse_int_atom(self.htree, val_node))
-            }
-
-            if self.type_kind(ty_id) ≡ "inf" {
-                st.call(self.mod.imp_inf_int)
             }
 
             return
@@ -3878,11 +3887,23 @@ class WasmEmitter {
             return
         }
 
-        if lkind ≡ "float-text" and ikn ≽ 2 {
+        if lkind ≡ "nan" {
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, 9221120237041090560)
+            return
+        }
+
+        if lkind ≡ "infinity" {
+            st.op(binary.OP_F64_CONST)
+            binary.write_f64_bits(mut st.code, 9218868437227405312)
+            return
+        }
+
+        if (lkind ≡ "float" or lkind ≡ "float-text" or lkind ≡ "math-atom") and ikn ≽ 2 {
             let int fnode ← hir.kid_at(self.htree, inner, 1)
 
             if hir.kid_count(self.htree, fnode) ≽ 2 {
-                let int bits ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, fnode, 1))
+                let int bits ← hir.parse_u64_bits_atom(self.htree, hir.kid_at(self.htree, fnode, 1))
                 st.op(binary.OP_F64_CONST)
                 binary.write_f64_bits(mut st.code, bits)
                 return
@@ -4087,6 +4108,12 @@ class WasmEmitter {
         }
 
         if op ≡ "bit-not" {
+            if tk ≡ "inf" {
+                self.emit_expr(mut st, ks[2])
+                st.call(self.mod.imp_inf_bitnot)
+                return
+            }
+
             self.emit_expr(mut st, ks[2])
             st.i64_const(-1)
             st.op(binary.OP_I64_XOR)
@@ -4484,6 +4511,45 @@ class WasmEmitter {
                     st.op(binary.OP_I32_GE_S)
                 }
             }
+            case "add", "sub", "mul", "div", "floor-div", "mod", "rem", "bit-and", "bit-or", "bit-xor", "shl", "shr" {
+                mut int code ← 0
+                mut bool failable ← false
+
+                switch op {
+                    case "add" { code ← 0 }
+                    case "sub" { code ← 1 }
+                    case "mul" { code ← 2 }
+                    case "div", "floor-div" {
+                        code ← 3
+                        failable ← true
+                    }
+                    case "mod", "rem" {
+                        code ← 4
+                        failable ← true
+                    }
+                    case "bit-and" { code ← 5 }
+                    case "bit-or" { code ← 6 }
+                    case "bit-xor" { code ← 7 }
+                    case "shl" {
+                        code ← 8
+                        failable ← true
+                    }
+                    case "shr" {
+                        code ← 9
+                        failable ← true
+                    }
+                    default { }
+                }
+
+                self.emit_expr(mut st, left)
+                self.emit_expr(mut st, right)
+                st.i32_const(code)
+                st.call(self.mod.imp_inf_binop)
+
+                if failable {
+                    self.emit_post_failable_check(mut st, binary.VAL_I32)
+                }
+            }
             default {
                 self.set_err("wasm_unsupported_inf_not_yet", op, «inf arithmetic op `§` is not supported by faber-emit-wasm»(op))
             }
@@ -4631,6 +4697,80 @@ class WasmEmitter {
         }
     }
 
+    fn emit_widen(mut FnState st, int widen_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.htree, widen_node)
+
+        if ks.length() ≺ 4 then return
+
+        let int from_ty ← hir.parse_int_atom(self.htree, ks[2])
+        let int to_ty ← hir.parse_int_atom(self.htree, ks[3])
+        let string fk ← self.type_kind(from_ty)
+        let string tk ← self.type_kind(to_ty)
+        self.emit_expr(mut st, ks[1])
+
+        if fk ≡ "int" and tk ≡ "inf" {
+            st.call(when self.word_width(from_ty) ≡ 64 then self.mod.imp_inf_u64 else self.mod.imp_inf_int)
+            return
+        }
+
+        if fk ≡ "wide" and tk ≡ "inf" {
+            st.call(self.mod.imp_inf_from_wide)
+            return
+        }
+
+        if fk ≡ "int" and tk ≡ "wide" {
+            st.call(self.mod.imp_wide_int)
+            return
+        }
+
+        if fk ≡ tk then return
+
+        self.set_err("wasm_unsupported_inf_not_yet", «§→§»(fk, tk), «widen `§` → `§` is not supported by faber-emit-wasm»(fk, tk))
+    }
+
+    fn int_target_width_sign(int target_ty) → list<int> {
+        let int nid ← self.resolve_type_node(self.unwrap_ref_ty_id(target_ty))
+
+        if nid ≺ 0 then return [64, 0]
+
+        let string head ← hir.head_sym(self.htree, nid)
+
+        if head ≡ "bits" then return [8, 1]
+
+        if head ≡ "modular-word" then return [self.word_width(target_ty), 1]
+
+        if head ≡ "sized-numeric" and hir.kid_count(self.htree, nid) ≽ 3 {
+            switch hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2)) {
+                case "i8" { return [8, 0] }
+                case "i16" { return [16, 0] }
+                case "i32" { return [32, 0] }
+                case "i64" { return [64, 0] }
+                case "u8" { return [8, 1] }
+                case "u16" { return [16, 1] }
+                case "u32" { return [32, 1] }
+                case "u64" { return [64, 1] }
+                default { return [64, 0] }
+            }
+        }
+
+        return [64, 0]
+    }
+
+    fn conv_round_mode(int conv_node) → int {
+        if conv_node ≺ 0 or hir.kid_count(self.htree, conv_node) ≺ 4 then return 0
+
+        let int params ← hir.kid_at(self.htree, conv_node, 3)
+
+        if hir.kid_count(self.htree, params) ≺ 2 then return 0
+
+        switch hir.atom_text(self.htree, hir.kid_at(self.htree, params, 1)) {
+            case "floor" { return 1 }
+            case "ceil" { return 2 }
+            case "half_even" { return 3 }
+            default { return 0 }
+        }
+    }
+
     fn emit_conversion(mut FnState st, int conv_node, int target_ty) → void {
         let int kn ← hir.kid_count(self.htree, conv_node)
 
@@ -4654,18 +4794,18 @@ class WasmEmitter {
             let int fb ← hir.kid_at(self.htree, conv_node, 4)
 
             if ¬hir.is_nil(self.htree, fb) {
-                self.emit_conversion_with_default(mut st, src_expr, target_ty, fb)
+                self.emit_conversion_with_default(mut st, src_expr, target_ty, fb, conv_node)
                 return
             }
         }
 
         if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty) {
             self.emit_expr(mut st, src_expr)
-            self.emit_conversion_cast(mut st, src_ty, target_ty)
+            self.emit_conversion_cast_mode(mut st, src_ty, target_ty, conv_node)
         }
     }
 
-    fn emit_conversion_with_default(mut FnState st, int src_expr, int target_ty, int fallback_expr) → void {
+    fn emit_conversion_with_default(mut FnState st, int src_expr, int target_ty, int fallback_expr, int conv_node) → void {
         let int res_wty ← self.wasm_val_type(target_ty)
         let int res_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
         st.call(self.mod.imp_err_enter)
@@ -4676,7 +4816,7 @@ class WasmEmitter {
 
         if ¬self.try_emit_checked_i64_narrow(mut st, src_expr, target_ty) {
             self.emit_expr(mut st, src_expr)
-            self.emit_conversion_cast(mut st, self.expr_type(src_expr), target_ty)
+            self.emit_conversion_cast_mode(mut st, self.expr_type(src_expr), target_ty, conv_node)
         }
 
         if res_loc ≽ 0 {
@@ -5111,6 +5251,10 @@ class WasmEmitter {
     }
 
     fn emit_conversion_cast(mut FnState st, int src_ty, int target_ty) → void {
+        self.emit_conversion_cast_mode(mut st, src_ty, target_ty, -1)
+    }
+
+    fn emit_conversion_cast_mode(mut FnState st, int src_ty, int target_ty, int conv_node) → void {
         let string sk ← self.type_kind(src_ty)
         let string tk ← self.type_kind(target_ty)
 
@@ -5180,7 +5324,51 @@ class WasmEmitter {
         }
 
         if sk ≡ "int" and tk ≡ "inf" {
-            st.call(self.mod.imp_inf_int)
+            st.call(when self.word_width(src_ty) ≡ 64 then self.mod.imp_inf_u64 else self.mod.imp_inf_int)
+            return
+        }
+
+        if sk ≡ "wide" and tk ≡ "inf" {
+            st.call(self.mod.imp_inf_from_wide)
+            return
+        }
+
+        if sk ≡ "inf" and tk ≡ "wide" {
+            st.i32_const(self.wide_width(target_ty))
+            st.call(self.mod.imp_inf_to_wide)
+            self.emit_post_failable_check(mut st, binary.VAL_I64)
+            return
+        }
+
+        if sk ≡ "inf" and tk ≡ "int" {
+            let list<int> ws ← self.int_target_width_sign(target_ty)
+            st.i32_const(ws[0])
+            st.i32_const(ws[1])
+            st.call(self.mod.imp_inf_to_int)
+            self.emit_post_failable_check(mut st, binary.VAL_I64)
+            return
+        }
+
+        if sk ≡ "inf" and tk ≡ "string" {
+            st.call(self.mod.imp_inf_text)
+            return
+        }
+
+        if sk ≡ "string" and tk ≡ "inf" {
+            st.call(self.mod.imp_inf_from_text)
+            self.emit_post_failable_check(mut st, binary.VAL_I32)
+            return
+        }
+
+        if sk ≡ "inf" and tk ≡ "float" {
+            st.call(self.mod.imp_inf_to_f64)
+            return
+        }
+
+        if sk ≡ "float" and tk ≡ "inf" {
+            st.i32_const(self.conv_round_mode(conv_node))
+            st.call(self.mod.imp_inf_from_f64)
+            self.emit_post_failable_check(mut st, binary.VAL_I32)
             return
         }
 
