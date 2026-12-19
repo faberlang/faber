@@ -104,11 +104,47 @@ fn record_and_list_1024_baseline_stats_report_buffer_churn() {
         list_stats.requested_bytes
     );
     // Current doubling sequence: 4 -> 8 -> 16 -> 32 -> 64 -> 128 -> 256 -> 512 -> 1024 (16 B/cell).
+    // On a cold arena, all 8 displaced buffers (1020 * 16 = 16,320 B) are recycled into the
+    // pool rather than abandoned, while the final 1,024-cell buffer stays live.
     assert_eq!(list_stats.allocations, 10);
     assert_eq!(list_stats.buf_initial_bytes, 4 * 16);
-    assert_eq!(list_stats.buf_superseded_bytes, 1020 * 16);
+    assert_eq!(list_stats.buf_superseded_bytes, 0);
     assert_eq!(list_stats.buf_growth_bytes, 2040 * 16);
-    assert_eq!(list_stats.buf_live_bytes(), 1024 * 16);
+    assert_eq!(list_stats.list_buf_recycled_count, 8);
+    assert_eq!(list_stats.list_buf_recycled_bytes, 1020 * 16);
+    assert_eq!(list_stats.list_buf_reused_count, 0);
+    assert_eq!(list_stats.list_buf_reused_bytes, 0);
+    assert_eq!(list_stats.list_buf_idle_bytes(), 1020 * 16);
+    assert_eq!(list_stats.list_buf_live_count, 1);
+    assert_eq!(list_stats.list_buf_live_bytes, 1024 * 16);
+    assert_eq!(list_stats.buf_live_bytes(), 2044 * 16);
+    assert_eq!(
+        list_stats.buf_live_bytes() - list_stats.list_buf_idle_bytes(),
+        1024 * 16
+    );
     assert_eq!(list_stats.buf_reallocations, 8);
     assert_eq!(list_stats.non_buf_requested_bytes(), 48);
+
+    // A second 1,024-int list reuses all 8 displaced growth buffers from the pool and only
+    // bump-allocates a new header (48 B) and its own retained final buffer (16,384 B).
+    let before_second = arena.alloc_stats();
+    let second = __faber_clif_v1_list_new(arena_ptr);
+    for i in 0..1024_i64 {
+        // SAFETY: `second` is live in `arena_ptr`.
+        unsafe { __faber_clif_v1_list_push(arena_ptr, second, TAG_INT, i) };
+    }
+    let second_stats = arena.alloc_stats().delta_since(before_second);
+    assert_eq!(second_stats.allocations, 2);
+    assert_eq!(second_stats.requested_bytes, 48 + 1024 * 16);
+    assert_eq!(second_stats.buf_initial_bytes, 0);
+    assert_eq!(second_stats.buf_growth_bytes, 1024 * 16);
+    assert_eq!(second_stats.buf_superseded_bytes, 0);
+    assert_eq!(second_stats.buf_reallocations, 8);
+    assert_eq!(second_stats.list_buf_recycled_count, 8);
+    assert_eq!(second_stats.list_buf_recycled_bytes, 1020 * 16);
+    assert_eq!(second_stats.list_buf_reused_count, 8);
+    assert_eq!(second_stats.list_buf_reused_bytes, 1020 * 16);
+    assert_eq!(second_stats.list_buf_idle_bytes(), 0);
+    assert_eq!(second_stats.list_buf_live_count, 1);
+    assert_eq!(second_stats.list_buf_live_bytes, 1024 * 16);
 }

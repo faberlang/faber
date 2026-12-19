@@ -4,7 +4,10 @@ use radix_runtime_contract::clif_shapes::{FaberClifListCell, FaberClifListHeader
 use radix_runtime_contract::trap::text::{self as trap_text, window_inside};
 use radix_runtime_contract::trap::{Trap, TrapKind};
 
-use crate::arena::{Arena, ArenaBuf, ArenaPointer};
+use crate::arena::{
+    Arena, ArenaBuf, ArenaPointer, LIST_BUF_MAX_CAP, LIST_BUF_MIN_CAP, arena_ref, list_buf_class,
+    out_of_memory,
+};
 use crate::interval::{interval_parts, interval_stride};
 use crate::map::{Map, map_find_hashed, map_index_insert, map_key_hash, rebase_map_entries};
 use crate::numeric::return_wide;
@@ -131,6 +134,13 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_list_view(
     } else {
         (kind, handle, 0)
     };
+    if kind == ByteListCarrier::LIST {
+        if let Some(arena_ref) = unsafe { arena.as_ref() } {
+            if let Some(source_list) = unsafe { source.cast::<List>().as_ref() } {
+                arena_ref.disqualify_list_buf(source_list.items.items.cast());
+            }
+        }
+    }
     arena.put(ByteView {
         kind,
         source,
@@ -160,6 +170,9 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view(
     let len = source_ref.items.len();
     if start > len || size > len - start {
         return std::ptr::null();
+    }
+    if let Some(arena_ref) = unsafe { arena.as_ref() } {
+        arena_ref.disqualify_list_buf(source_ref.items.items.cast());
     }
     arena.put(ByteView {
         kind: ByteListCarrier::LIST,
@@ -674,6 +687,104 @@ pub extern "C" fn __faber_clif_v1_list_new_wide(
     })
 }
 
+#[inline]
+const fn is_recyclable_int_tag(tag: i32) -> bool {
+    tag == TAG_INT || tag == TAG_U64
+}
+
+fn next_list_buf_capacity(current: usize, wanted: usize) -> Option<usize> {
+    let base = current
+        .checked_mul(2)
+        .filter(|&doubled| doubled > wanted)
+        .unwrap_or(wanted);
+    let cap = base.max(LIST_BUF_MIN_CAP).checked_next_power_of_two()?;
+    (cap <= LIST_BUF_MAX_CAP).then_some(cap)
+}
+
+/// Grow `list.items` for `wanted` cells, recycling the displaced backing buffer
+/// within `arena` iff every #236 eligibility and provenance condition holds:
+/// 1. `wide_storage` is empty (`length == 0 && capacity == 0`),
+/// 2. every existing and incoming cell is `TAG_INT` or `TAG_U64`,
+/// 3. any non-empty displaced buffer was issued by this exact `arena`'s pool
+///    with matching power-of-two capacity and was never disqualified, and
+/// 4. the new power-of-two capacity fits within `LIST_BUF_MIN_CAP..=LIST_BUF_MAX_CAP`.
+///
+/// Any failed check consumes the provenance entry for `old_ptr`, falls back to
+/// generic `ArenaBuf::reserve`, does not recycle `old_ptr`, and does not register
+/// the replacement buffer.
+fn grow_int_or_fallback(arena: *const Arena, list: &mut List, wanted: usize, incoming_int: bool) {
+    let old_ptr = list.items.items;
+    let old_cap = list.items.capacity;
+    let old_len = list.items.length;
+    let owner = arena_ref(arena);
+
+    let wide_empty = list.wide_storage.length == 0 && list.wide_storage.capacity == 0;
+    let new_cap = if wide_empty && incoming_int {
+        next_list_buf_capacity(old_cap, wanted)
+    } else {
+        None
+    };
+
+    // Always consume any provenance entry for `old_ptr` before deciding whether
+    // `fresh` may enter this arena's pool.
+    let old_proven = if old_cap == 0 {
+        true
+    } else {
+        let recorded = owner.take_list_buf_provenance(old_ptr.cast());
+        recorded == Some(old_cap) && list_buf_class(old_cap).is_some()
+    };
+
+    let existing_are_int = if old_proven && new_cap.is_some() {
+        list.items
+            .as_slice()
+            .iter()
+            .all(|&(tag, _)| is_recyclable_int_tag(tag))
+    } else {
+        false
+    };
+
+    let Some(new_cap) = new_cap.filter(|_| old_proven && existing_are_int) else {
+        list.items.reserve(arena, wanted);
+        return;
+    };
+
+    let (fresh_ptr, _reused) = owner.alloc_list_buf_slot(new_cap);
+    #[cfg(any(test, feature = "test-counters"))]
+    {
+        let new_bytes = new_cap * size_of::<(i32, i64)>();
+        if !_reused {
+            if old_cap == 0 {
+                owner.record_buf_initial(new_bytes);
+            } else {
+                owner.record_buf_growth_recycled(new_bytes);
+            }
+        } else if old_cap > 0 {
+            owner.record_buf_reallocation_only();
+        }
+    }
+
+    // SAFETY: `old_ptr` has not been pushed to any free list yet, so `fresh_ptr`
+    // and `old_ptr` are strictly disjoint and both cover `old_len` cells.
+    unsafe {
+        std::ptr::copy_nonoverlapping(old_ptr, fresh_ptr, old_len);
+    }
+
+    // Update the stable list header before releasing the displaced buffer.
+    list.items = ArenaBuf {
+        items: fresh_ptr,
+        length: old_len,
+        capacity: new_cap,
+    };
+    owner.register_list_buf(fresh_ptr.cast(), new_cap);
+
+    if old_cap > 0 {
+        // SAFETY: `old_ptr` passed same-arena provenance (removed from
+        // `list_buf_live` with matching `old_cap`), is no longer referenced by
+        // `list`, and satisfied all #236 eligibility checks.
+        unsafe { owner.push_list_buf_free(old_ptr.cast(), old_cap) };
+    }
+}
+
 /// Append one element.
 ///
 /// # Safety
@@ -686,7 +797,18 @@ pub unsafe extern "C" fn __faber_clif_v1_list_push(
     tag: i32,
     bits: i64,
 ) {
-    unsafe { list_mut(list) }.items.push(arena, (tag, bits));
+    let list = unsafe { list_mut(list) };
+    if list.items.length == list.items.capacity {
+        let wanted = list
+            .items
+            .length
+            .checked_add(1)
+            .unwrap_or_else(|| out_of_memory());
+        grow_int_or_fallback(arena, list, wanted, is_recyclable_int_tag(tag));
+    }
+    // SAFETY: `items` covers `length + 1` elements after growth.
+    unsafe { list.items.items.add(list.items.length).write((tag, bits)) };
+    list.items.length += 1;
 }
 
 /// Append one fixed-width wide element directly into the list's own `wide_storage`
@@ -704,6 +826,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_push_wide(
     bits: i32,
 ) {
     let list = unsafe { list_mut(list) };
+    arena_ref(arena).disqualify_list_buf(list.items.items.cast());
     let dst_bits = u16::try_from(bits).unwrap_or(0);
     let (slot_ptr, rebased) =
         unsafe { append_to_storage(arena, &mut list.wide_storage, src, dst_bits) };
@@ -730,13 +853,34 @@ pub unsafe extern "C" fn __faber_clif_v1_list_extend(
 ) {
     let copied = unsafe { list_ref(source) }.items.as_slice().to_vec();
     let dest = unsafe { list_mut(list) };
+    if copied.is_empty() {
+        return;
+    }
     if !copied
         .iter()
         .any(|&(tag, _)| tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS)
     {
-        dest.items.extend_from_slice(arena, &copied);
+        let wanted = dest
+            .items
+            .length
+            .checked_add(copied.len())
+            .unwrap_or_else(|| out_of_memory());
+        if wanted > dest.items.capacity {
+            let incoming_int = copied.iter().all(|&(tag, _)| is_recyclable_int_tag(tag));
+            grow_int_or_fallback(arena, dest, wanted, incoming_int);
+        }
+        // SAFETY: `dest.items` covers `wanted` elements and `copied` is a disjoint heap buffer.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                copied.as_ptr(),
+                dest.items.items.add(dest.items.length),
+                copied.len(),
+            );
+        }
+        dest.items.length = wanted;
         return;
     }
+    arena_ref(arena).disqualify_list_buf(dest.items.items.cast());
     for (tag, bits) in copied {
         if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS {
             let (slot_ptr, rebased) =
@@ -794,7 +938,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_get(
 /// `list` is a live runtime list. The returned pointer is used before any such growth.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_f64_cell(
-    _arena: *const Arena,
+    arena: *const Arena,
     list: *mut List,
     index: i64,
 ) -> *mut i64 {
@@ -802,11 +946,15 @@ pub unsafe extern "C" fn __faber_clif_v1_list_f64_cell(
     let Ok(at) = usize::try_from(index) else {
         index_out_of_bounds(index);
     };
+    let items_ptr = list.items.items.cast();
     let Some((tag, bits)) = list.items.get_mut(at) else {
         index_out_of_bounds(index);
     };
     if *tag != TAG_FLOAT {
         exact_trap(trap_text::LIST_ELEMENT_NOT_F64);
+    }
+    if let Some(owner) = unsafe { arena.as_ref() } {
+        owner.disqualify_list_buf(items_ptr);
     }
     bits
 }
@@ -819,7 +967,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_f64_cell(
 /// `list` is a live runtime list. The returned pointer is used before any such growth.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_i64_cell(
-    _arena: *const Arena,
+    arena: *const Arena,
     list: *mut List,
     index: i64,
 ) -> *mut i64 {
@@ -827,11 +975,15 @@ pub unsafe extern "C" fn __faber_clif_v1_list_i64_cell(
     let Ok(at) = usize::try_from(index) else {
         index_out_of_bounds(index);
     };
+    let items_ptr = list.items.items.cast();
     let Some((tag, bits)) = list.items.get_mut(at) else {
         index_out_of_bounds(index);
     };
     if *tag != TAG_INT && *tag != TAG_U64 {
         exact_trap(trap_text::LIST_ELEMENT_NOT_I64);
+    }
+    if let Some(owner) = unsafe { arena.as_ref() } {
+        owner.disqualify_list_buf(items_ptr);
     }
     bits
 }
@@ -844,7 +996,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_i64_cell(
 /// `list` is a live runtime list. The returned pointer is used before any such growth.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_bool_cell(
-    _arena: *const Arena,
+    arena: *const Arena,
     list: *mut List,
     index: i64,
 ) -> *mut i64 {
@@ -852,11 +1004,15 @@ pub unsafe extern "C" fn __faber_clif_v1_list_bool_cell(
     let Ok(at) = usize::try_from(index) else {
         index_out_of_bounds(index);
     };
+    let items_ptr = list.items.items.cast();
     let Some((tag, bits)) = list.items.get_mut(at) else {
         index_out_of_bounds(index);
     };
     if *tag != TAG_BOOL {
         exact_trap(trap_text::LIST_ELEMENT_NOT_BOOL);
+    }
+    if let Some(owner) = unsafe { arena.as_ref() } {
+        owner.disqualify_list_buf(items_ptr);
     }
     bits
 }
@@ -924,6 +1080,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_set_wide(
     bits: i32,
 ) {
     let list = unsafe { list_mut(list) };
+    arena_ref(arena).disqualify_list_buf(list.items.items.cast());
     let Ok(at) = usize::try_from(index) else {
         index_out_of_bounds(index);
     };
