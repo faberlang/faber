@@ -14,6 +14,10 @@ fn disabled_collector_records_nothing_and_leaves_status_untouched() {
     record_persisted_write();
     record_plugin_capability_probe();
     record_plugin_launch();
+    set_ir_cache_enabled(true);
+    record_ir_cache_hit();
+    record_ir_cache_miss("cold");
+    record_ir_cache_published();
     assert_eq!(finish_if_active(0), 0);
     assert_eq!(finish_if_active(65), 65);
 }
@@ -35,6 +39,9 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
         record_persisted_write();
         record_plugin_capability_probe();
         record_plugin_launch();
+        set_ir_cache_enabled(true);
+        record_ir_cache_miss("no cached generation");
+        record_ir_cache_published();
         preflight_val + prepare_val
     });
     assert_eq!(result, 33);
@@ -60,6 +67,14 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(report.transport.persisted_writes, 1);
     assert_eq!(report.plugin.capability_probes, 1);
     assert_eq!(report.plugin.launches, 1);
+    assert!(report.ir_cache.enabled);
+    assert_eq!(report.ir_cache.exact_hits, 0);
+    assert_eq!(report.ir_cache.exact_misses, 1);
+    assert_eq!(report.ir_cache.generations_published, 1);
+    assert_eq!(
+        report.ir_cache.last_miss_reason.as_deref(),
+        Some("no cached generation")
+    );
 
     let json: serde_json::Value = serde_json::to_value(&report).unwrap();
     // Measured zeros must be serialized explicitly, never omitted or null.
@@ -69,6 +84,11 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     assert_eq!(json["transport"]["bundle_builds"], 0);
     assert_eq!(json["transport"]["peak_pending_document_bytes"], 100);
     assert_eq!(json["prepare"]["hir_omitted_local_edges"], 0);
+    assert_eq!(json["ir_cache"]["enabled"], true);
+    assert_eq!(json["ir_cache"]["exact_hits"], 0);
+    assert_eq!(json["ir_cache"]["exact_misses"], 1);
+    assert_eq!(json["ir_cache"]["generations_published"], 1);
+    assert_eq!(json["ir_cache"]["last_miss_reason"], "no cached generation");
     assert!(!is_active());
 }
 

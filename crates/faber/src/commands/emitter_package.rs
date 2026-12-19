@@ -903,7 +903,7 @@ pub(super) fn package_analysis_config(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(all(test, feature = "private-tests")), allow(dead_code))]
 pub(super) fn prepare_with_options(
     input: &str,
     library_home: Option<&Path>,
@@ -938,10 +938,7 @@ pub(super) fn prepare_with_options(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(
-    not(any(test, feature = "hir-fhir", feature = "run")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(all(test, feature = "private-tests")), allow(dead_code))]
 pub(super) fn prepare_with_options_and_preflight(
     input: &str,
     library_home: Option<&Path>,
@@ -957,6 +954,90 @@ pub(super) fn prepare_with_options_and_preflight(
     carriage: PackageProviderCarriage,
     hir_layout: PackageHirLayout,
     preflight_package: Option<AnalyzedPreflightPackage>,
+) -> Result<tempfile::TempDir, Failure> {
+    prepare_with_options_and_preflight_and_cache(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        preflight_package,
+        #[cfg(feature = "hir-fhir")]
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn prepare_with_options_and_cache(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    #[cfg(feature = "hir-fhir")] cache_capture: Option<
+        &mut super::ir_cache_driver::PreparedCacheCapture,
+    >,
+) -> Result<tempfile::TempDir, Failure> {
+    prepare_with_options_and_preflight_and_cache(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        None,
+        #[cfg(feature = "hir-fhir")]
+        cache_capture,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    not(any(test, feature = "hir-fhir", feature = "run")),
+    allow(dead_code)
+)]
+pub(super) fn prepare_with_options_and_preflight_and_cache(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    preflight_package: Option<AnalyzedPreflightPackage>,
+    #[cfg(feature = "hir-fhir")] cache_capture: Option<
+        &mut super::ir_cache_driver::PreparedCacheCapture,
+    >,
 ) -> Result<tempfile::TempDir, Failure> {
     let stream_hir_only =
         cfg!(feature = "hir-fhir") && hir && mir_omit_edge_guard.is_none() && kir.is_none();
@@ -976,6 +1057,8 @@ pub(super) fn prepare_with_options_and_preflight(
         hir_layout,
         stream_hir_only,
         preflight_package,
+        #[cfg(feature = "hir-fhir")]
+        cache_capture,
         &mut write_document,
     )
 }
@@ -1015,12 +1098,18 @@ pub(super) fn prepare_with_strategy_and_writer(
         hir_layout,
         stream_hir_only,
         None,
+        #[cfg(feature = "hir-fhir")]
+        None,
         write_doc,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))]
+#[cfg_attr(
+    not(any(test, feature = "hir-fhir", feature = "run")),
+    allow(dead_code)
+)]
 fn prepare_with_options_inner(
     input: &str,
     library_home: Option<&Path>,
@@ -1037,6 +1126,9 @@ fn prepare_with_options_inner(
     hir_layout: PackageHirLayout,
     stream_hir_only: bool,
     preflight_package: Option<AnalyzedPreflightPackage>,
+    #[cfg(feature = "hir-fhir")] cache_capture: Option<
+        &mut super::ir_cache_driver::PreparedCacheCapture,
+    >,
     write_doc: &mut dyn FnMut(&Path, &str, &[(Tier, String)]) -> Result<(), Failure>,
 ) -> Result<tempfile::TempDir, Failure> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
@@ -1085,6 +1177,10 @@ fn prepare_with_options_inner(
     for diagnostic in &package.diagnostics {
         eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
     }
+    #[cfg(feature = "hir-fhir")]
+    let error_count = package.diagnostics.iter().filter(|d| d.is_error()).count();
+    #[cfg(feature = "hir-fhir")]
+    let warning_count = package.diagnostics.iter().filter(|d| !d.is_error()).count();
     for output in [build_output, browser_output].into_iter().flatten() {
         for node in package.nodes.values() {
             emitter_plugin::check_build_collision(output, &node.path)?;
@@ -1140,6 +1236,16 @@ fn prepare_with_options_inner(
     } else {
         None
     };
+    #[cfg(feature = "hir-fhir")]
+    let mut captured_hir_validated = hir || !supports_rational;
+    #[cfg(feature = "hir-fhir")]
+    let capture_enabled = cache_capture.is_some();
+    #[cfg(feature = "hir-fhir")]
+    let mut captured_modules = Vec::new();
+    #[cfg(feature = "hir-fhir")]
+    let mut captured_local_links = Vec::new();
+    #[cfg(feature = "hir-fhir")]
+    let mut captured_observed_imports = Vec::new();
     let mut modules = Vec::with_capacity(package.nodes.len());
     let mut pending_bytes = PendingDocumentBytes::new();
     for (index, (id, node)) in package.nodes.iter().enumerate() {
@@ -1159,6 +1265,14 @@ fn prepare_with_options_inner(
                 )?;
                 if !supports_rational {
                     emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+                } else if capture_enabled {
+                    phase_counts::record_hir_artifact_validation();
+                    radix_hir_fhir::validate_hir_artifact(&prepared.artifact).map_err(|error| {
+                        Failure::new(
+                            faber_cli::exit_status::DATA_ERROR,
+                            format!("invalid HIR document: {error:?}"),
+                        )
+                    })?;
                 }
                 if hir { Some(prepared.text) } else { None }
                 // `prepared.artifact` is dropped here before writing or moving on.
@@ -1176,6 +1290,8 @@ fn prepare_with_options_inner(
                     tiers.push((Tier::Hir, text));
                 }
             }
+        } else if capture_enabled {
+            captured_hir_validated = false;
         }
         #[cfg(not(feature = "hir-fhir"))]
         if hir {
@@ -1190,9 +1306,12 @@ fn prepare_with_options_inner(
                 .nodes
                 .get(target)
                 .ok_or_else(|| source_error("package import target is missing"))?;
-            imports.push(
-                serde_json::json!({"binding": binding, "source": relative(&target_node.path)?}),
-            );
+            let target_source = relative(&target_node.path)?;
+            #[cfg(feature = "hir-fhir")]
+            if capture_enabled {
+                captured_local_links.push((source.clone(), binding.clone(), target_source.clone()));
+            }
+            imports.push(serde_json::json!({"binding": binding, "source": target_source}));
         }
         let providers = node
             .expanded_library_imports
@@ -1208,6 +1327,36 @@ fn prepare_with_options_inner(
                 })
             })
             .collect::<Vec<_>>();
+        #[cfg(feature = "hir-fhir")]
+        if capture_enabled {
+            collect_observed_hir_imports(
+                &node.path,
+                &node.analysis,
+                &mut captured_observed_imports,
+            );
+            let persisted_providers = node
+                .expanded_library_imports
+                .iter()
+                .map(
+                    |binding| radix::program::ir_cache::PersistedProviderBinding {
+                        binding: binding.binding.clone(),
+                        selective: binding.selective,
+                        provider: binding.module.package.clone(),
+                        module: binding.module.module_path.clone(),
+                        visibility: match binding.visibility {
+                            radix::module::syntax::Visibility::Private => "private".to_owned(),
+                            radix::module::syntax::Visibility::Public => "public".to_owned(),
+                        },
+                    },
+                )
+                .collect();
+            captured_modules.push(super::ir_cache_driver::CapturedModuleDocument {
+                source: source.clone(),
+                segments: id.segments.clone(),
+                document: document.clone(),
+                providers: persisted_providers,
+            });
+        }
         modules.push(ModuleDocument {
             #[cfg(feature = "run")]
             path: node.path.clone(),
@@ -1220,6 +1369,42 @@ fn prepare_with_options_inner(
         });
     }
 
+    #[cfg(feature = "hir-fhir")]
+    let captured_spec_and_meta = if cache_capture.is_some() {
+        let (package_name, package_version, package_kind, edition) = if package.spec.manifest_backed
+        {
+            let parsed =
+                faber_cli::package::read_manifest(&package.spec.package_root.join("faber.toml"))
+                    .map_err(|diagnostic| {
+                        source_error(radix::module::diagnostics::render_plain(&diagnostic))
+                    })?;
+            (
+                parsed.package.name,
+                parsed.package.version,
+                Some(parsed.build.kind),
+                parsed.package.edition,
+            )
+        } else {
+            let name = package
+                .spec
+                .package_root
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("package")
+                .to_owned();
+            (name, "0.1.0".to_owned(), None, "balbus".to_owned())
+        };
+        Some((
+            package.spec.clone(),
+            package_name,
+            package_version,
+            package_kind,
+            edition,
+        ))
+    } else {
+        None
+    };
     let temp = match temp.take() {
         Some(temp) => temp,
         None => tempfile::tempdir().map_err(|e| transport_error("create", e))?,
@@ -1288,7 +1473,63 @@ fn prepare_with_options_inner(
     std::fs::write(temp.path().join("package.json"), &manifest_json)
         .map_err(|e| transport_error("write", e))?;
     phase_counts::record_manifest_write(manifest_json.len());
+    #[cfg(feature = "hir-fhir")]
+    if let (Some(capture), Some((spec, package_name, package_version, package_kind, edition))) =
+        (cache_capture, captured_spec_and_meta)
+    {
+        capture.spec = spec;
+        capture.package_name = package_name;
+        capture.package_version = package_version;
+        capture.package_kind = package_kind;
+        capture.edition = edition;
+        capture.manifest_toml = manifest;
+        capture.entry = entry;
+        capture.error_count = error_count;
+        capture.warning_count = warning_count;
+        capture.hir_validated = captured_hir_validated;
+        capture.rational_checked = !supports_rational;
+        capture.observed_imports = captured_observed_imports;
+        capture.modules = captured_modules;
+        capture.local_links = captured_local_links;
+        capture.config = config;
+    }
     Ok(temp)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn collect_observed_hir_imports(
+    from_file: &Path,
+    analysis: &radix::module::driver::AnalyzedModule,
+    out: &mut Vec<radix::program::ir_cache::ObservedImport>,
+) {
+    use radix::program::ir_cache::{ImportBindingKind, ObservedImport};
+    for item in &analysis.hir.items {
+        let radix::module::hir::HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.target.is_some() {
+            continue;
+        }
+        let specifier = analysis.interner.resolve(import.path).to_owned();
+        if import.selective {
+            out.push(ObservedImport {
+                from_file: from_file.to_path_buf(),
+                specifier,
+                alias: String::new(),
+                import_kind: ImportBindingKind::Selective,
+            });
+            continue;
+        }
+        for binding in &import.items {
+            let visible = binding.alias.unwrap_or(binding.name);
+            out.push(ObservedImport {
+                from_file: from_file.to_path_buf(),
+                specifier: specifier.clone(),
+                alias: analysis.interner.resolve(visible).to_owned(),
+                import_kind: ImportBindingKind::Named,
+            });
+        }
+    }
 }
 
 fn transport_error(operation: &str, error: std::io::Error) -> Failure {

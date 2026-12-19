@@ -57,6 +57,7 @@ mod go_run_test;
 mod hir_inspect_test;
 #[cfg(feature = "run")]
 mod init_cold_start_test;
+mod ir_cache_exact_hit_test;
 mod kernel_complexity_test;
 mod kernel_head_equivalence_test;
 #[cfg(feature = "hir-faber")]

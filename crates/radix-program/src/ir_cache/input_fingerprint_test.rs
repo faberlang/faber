@@ -848,3 +848,95 @@ fn same_basename_modules_in_different_directories_stay_distinct() {
         fp.source_files["src/b/util.fab"]
     );
 }
+
+#[test]
+fn embedded_norma_fallback_binds_to_norma_identity_without_full_tree_scan() {
+    let (_dir, root) = make_package_dir();
+    let embedded_home = TempDir::new().expect("embedded home");
+    let norma_root = embedded_home.path().join("norma");
+    write_file(
+        &norma_root.join("faber.toml"),
+        b"[package]\nname = \"norma\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[library]\nprovider = \"norma\"\n",
+    );
+    write_file(
+        &norma_root.join("src/console.fab"),
+        b"functio print(textus s) {}\n",
+    );
+    // An unrelated file under norma/src should not be read when using the embedded fallback.
+    write_file(&norma_root.join("src/unrelated.fab"), b"unrelated-v1");
+
+    let spec = discover_package(&root).expect("discover package");
+    let pkg = app_package();
+    let resolver = LibraryResolver::with_optional_home(Some(embedded_home.path().to_path_buf()))
+        .with_norma_fallback_home(Some(embedded_home.path().to_path_buf()))
+        .without_in_tree_home();
+    let imports = vec![ObservedImport {
+        from_file: root.join("src/main.fab"),
+        specifier: "norma:console".to_owned(),
+        alias: "console".to_owned(),
+        import_kind: ImportBindingKind::Named,
+    }];
+    let embedded_v1 = NormaIdentity::new(
+        "1.40.0",
+        "embedded:deadbeef",
+        Sha256Hex::of_bytes(b"embedded-norma-v1"),
+    )
+    .expect("valid norma identity");
+
+    let fp = capture_simple(&pkg, &spec, &resolver, embedded_v1.clone(), &imports);
+    let norma_snap = fp
+        .selected_libraries
+        .get("norma")
+        .expect("norma snapshot recorded");
+    assert_eq!(norma_snap.source_files.len(), 1);
+    assert_eq!(
+        norma_snap.source_files.get("embedded-norma"),
+        Some(&embedded_v1.digest)
+    );
+
+    // Changing the embedded norma identity invalidates the fingerprint.
+    let embedded_v2 = NormaIdentity::new(
+        "1.40.0",
+        "embedded:cafebabe",
+        Sha256Hex::of_bytes(b"embedded-norma-v2"),
+    )
+    .expect("valid norma identity");
+    let outcome = fp
+        .revalidate(&InputCaptureContext {
+            package: &pkg,
+            spec: &spec,
+            library_resolver: &resolver,
+            include_proba: false,
+            norma_identity: embedded_v2,
+            extra_package_files: &[],
+            parsed_files: &[],
+            observed_imports: &imports,
+        })
+        .expect("revalidate after embedded norma bump");
+    assert!(
+        matches!(outcome, InputRevalidationOutcome::Miss { .. }),
+        "expected miss after embedded norma identity change: {outcome:?}"
+    );
+
+    // Mutating the actually imported interface file still invalidates via resolved_imports.
+    write_file(
+        &norma_root.join("src/console.fab"),
+        b"functio print(textus s) { redde }\n",
+    );
+    let iface_outcome = fp
+        .revalidate(&InputCaptureContext {
+            package: &pkg,
+            spec: &spec,
+            library_resolver: &resolver,
+            include_proba: false,
+            norma_identity: embedded_v1,
+            extra_package_files: &[],
+            parsed_files: &[],
+            observed_imports: &imports,
+        })
+        .expect("revalidate after interface mutation");
+    assert!(
+        matches!(iface_outcome, InputRevalidationOutcome::Miss { .. }),
+        "expected miss after console.fab mutation: {iface_outcome:?}"
+    );
+}

@@ -55,6 +55,11 @@ impl std::error::Error for EmbeddedRuntimeError {
     }
 }
 
+/// Return the build-time FNV-1a content digest keying the embedded runtime tree.
+pub(crate) fn embedded_runtime_digest() -> &'static str {
+    EMBEDDED_RUNTIME_DIGEST
+}
+
 /// Return the digest-named support-source root, extracting it into `cache_dir()` if needed,
 /// or return the cache directory tried and the underlying I/O error.
 ///
