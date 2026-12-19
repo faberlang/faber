@@ -342,3 +342,7 @@ mod arity_tests;
 #[cfg(test)]
 #[path = "envelope/compact_test.rs"]
 mod compact_tests;
+
+#[cfg(test)]
+#[path = "envelope/bfab_roundtrip_test.rs"]
+mod bfab_roundtrip_tests;
