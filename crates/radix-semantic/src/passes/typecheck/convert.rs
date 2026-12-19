@@ -4057,6 +4057,14 @@ impl TypeChecker<'_> {
             );
             return Some(self.error_type);
         }
+        if decoded_len < *capacity {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+                span,
+            );
+            return Some(self.error_type);
+        }
         None
     }
 

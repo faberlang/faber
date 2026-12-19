@@ -27,13 +27,13 @@ impl Validator<'_, '_> {
         if let Some(receiver_ty) = first_arg_ty
             && !self.is_text_like_receiver(receiver_ty)
         {
-            self.error(span, "text byte length receiver is not textus or ascii");
+            self.error(span, "text byte length receiver is not text or ascii");
         }
         self.require_exact(
             call.return_ty,
             self.primitive(Primitive::Int),
             span,
-            "text byte length result is not numerus",
+            "text byte length result is not integer",
         );
     }
 
@@ -47,7 +47,7 @@ impl Validator<'_, '_> {
         if let Some(receiver_ty) = first_arg_ty
             && !self.is_text_like_receiver(receiver_ty)
         {
-            self.error(span, "text slice_from receiver is not textus or ascii");
+            self.error(span, "text slice_from receiver is not text or ascii");
         }
         if let Some(arg) = call.args.get(1)
             && let Some(arg_ty) = self.validate_operand(scope, arg, span)
@@ -56,14 +56,25 @@ impl Validator<'_, '_> {
                 arg_ty,
                 self.primitive(Primitive::Int),
                 span,
-                "text slice_from index is not numerus",
+                "text slice_from index is not integer",
             );
         }
-        self.require_exact(
+        let is_ascii_receiver = first_arg_ty.is_some_and(|receiver_ty| {
+            matches!(
+                self.type_kind(receiver_ty),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+        });
+        let expected_family = self.primitive(if is_ascii_receiver {
+            Primitive::Ascii
+        } else {
+            Primitive::String
+        });
+        self.require_assignable(
             call.return_ty,
-            self.primitive(Primitive::String),
+            expected_family,
             span,
-            "text slice_from result is not textus",
+            "text slice_from result does not match receiver text family",
         );
     }
 
@@ -77,7 +88,7 @@ impl Validator<'_, '_> {
         if let Some(receiver_ty) = first_arg_ty
             && !self.is_text_like_receiver(receiver_ty)
         {
-            self.error(span, "text slice_bytes receiver is not textus or ascii");
+            self.error(span, "text slice_bytes receiver is not text or ascii");
         }
         for arg in call.args.iter().skip(1).take(2) {
             if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
@@ -85,15 +96,26 @@ impl Validator<'_, '_> {
                     arg_ty,
                     self.primitive(Primitive::Int),
                     span,
-                    "text slice_bytes index is not numerus",
+                    "text slice_bytes index is not integer",
                 );
             }
         }
-        self.require_exact(
+        let is_ascii_receiver = first_arg_ty.is_some_and(|receiver_ty| {
+            matches!(
+                self.type_kind(receiver_ty),
+                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+            )
+        });
+        let expected_family = self.primitive(if is_ascii_receiver {
+            Primitive::Ascii
+        } else {
+            Primitive::String
+        });
+        self.require_assignable(
             call.return_ty,
-            self.primitive(Primitive::String),
+            expected_family,
             span,
-            "text slice_bytes result is not textus",
+            "text slice_bytes result does not match receiver text family",
         );
     }
 

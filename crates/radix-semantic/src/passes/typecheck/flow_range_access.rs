@@ -50,7 +50,7 @@ fn through_store(expr: &HirExpression) -> &HirExpression {
 /// Offset accumulation uses checked `i128` arithmetic; overflow makes the shape unsupported.
 /// This recognizes syntax only; callers must establish checked integer operands and evaluate
 /// its result together with the independent range bounds, never as a standalone safety proof.
-fn binding_offset(expr: &HirExpression) -> Option<(DefId, i128)> {
+pub(super) fn binding_offset(expr: &HirExpression) -> Option<(DefId, i128)> {
     let expr = through_store(expr);
     let literal = super::integer_range::const_int_value;
     match &expr.kind {
@@ -104,15 +104,11 @@ impl TypeChecker<'_> {
         ) {
             (Some(radix_intrinsics::IntrinsicId::At), [index]) => {
                 let index = self.range_of_expr(&index.expr);
+                let min_len = self.min_length_of(source);
                 index.proves_at_least(&zero, false)
                     && (self.flow.range_flow.proves_at_most(&index, &len, true)
-                        || self
-                            .const_values
-                            .const_text_lengths
-                            .get(&source)
-                            .is_some_and(|&len_val| {
-                                self.range_proves_at_most(&index, &BoundKey::Const(len_val), true)
-                            }))
+                        || (min_len > 0
+                            && self.range_proves_at_most(&index, &BoundKey::Const(min_len), true)))
             }
             (Some(radix_intrinsics::IntrinsicId::Slice), [start, end]) => {
                 let (start_range, end_range) = (

@@ -1455,9 +1455,11 @@ impl FunctionBuilder<'_> {
                     // An enclosing `IndexFault` function channel receives the exact
                     // payload-free window variant; a local handler keeps the text.
                     let window_variant = match self.types.get(receiver_ty.semantic_id()) {
-                        // Bare `ascii` is text (ASCII-only string with `littera`
-                        // elements), so it raises the text variant like `textus`.
-                        Type::Primitive(Primitive::String | Primitive::Ascii) => "TextWindowOutOfBounds",
+                        // Bare and bounded `string`/`ascii` are text carriers,
+                        // so they raise the text variant like `textus`.
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
+                        | Type::BoundedString { .. }
+                        | Type::BoundedAscii { .. } => "TextWindowOutOfBounds",
                         _ => "ListWindowOutOfBounds",
                     };
                     let channel = if self.scopes.handlers.is_empty() && self.scopes.traps.is_empty() {
@@ -1468,15 +1470,28 @@ impl FunctionBuilder<'_> {
                     } else {
                         textus
                     };
-                    let helper = self.push_checked_trim_helper(helper_op, &param_tys, expr_ty, channel, expr.span);
-                    return self.lower_failable_call(
+                    let slice_return_ty = if is_ascii_receiver
+                        && matches!(self.normalized_type(expr_ty.semantic_id()), Type::Primitive(Primitive::String))
+                    {
+                        MirType::semantic(self.types.primitive(Primitive::Ascii))
+                    } else {
+                        expr_ty
+                    };
+                    let helper =
+                        self.push_checked_trim_helper(helper_op, &param_tys, slice_return_ty, channel, expr.span);
+                    let result = self.lower_failable_call(
                         MirCallee::Function(helper),
                         lowered_args,
-                        expr_ty,
+                        slice_return_ty,
                         channel,
                         None,
                         expr.span,
-                    );
+                    )?;
+                    return Some(if slice_return_ty == expr_ty {
+                        result
+                    } else {
+                        self.assign_temp(MirValueKind::Operand(result), expr_ty, expr.span)
+                    });
                 }
             }
         }
@@ -1598,12 +1613,29 @@ impl FunctionBuilder<'_> {
             // scalar first and the range second.
             lowered_args.swap(0, 1);
         }
+        let call_ty = if matches!(
+            op,
+            MirCollectionOp::Slice | MirCollectionOp::SliceFrom | MirCollectionOp::TextSliceBytes
+        ) && is_ascii_receiver
+            && matches!(self.normalized_type(call_ty.semantic_id()), Type::Primitive(Primitive::String))
+        {
+            MirType::semantic(self.types.primitive(Primitive::Ascii))
+        } else {
+            call_ty
+        };
         let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
         if let Some((policy_op, policy_param)) = deferred_tensor_policy {
             self.record_deferred_tensor_policy(&value, policy_op, policy_param, expr.id, expr.span)?;
         }
         if call_ty != expr_ty && self.types.nullable_inner(expr_ty.semantic_id()) == Some(call_ty.semantic_id()) {
             return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), expr_ty, expr.span));
+        }
+        if call_ty != expr_ty
+            && self
+                .types
+                .is_assignable(call_ty.semantic_id(), expr_ty.semantic_id())
+        {
+            return Some(self.assign_temp(MirValueKind::Operand(value), expr_ty, expr.span));
         }
         Some(value)
     }
@@ -2820,8 +2852,7 @@ fn glyph_method_name(op: HirBinOp, lhs_ty: &Type, rhs_ty: &Type) -> Option<&'sta
 fn is_text_receiver_op(op: MirCollectionOp) -> bool {
     matches!(
         op,
-        MirCollectionOp::Slice
-            | MirCollectionOp::Index
+        MirCollectionOp::Index
             | MirCollectionOp::Contains
             | MirCollectionOp::Find
             | MirCollectionOp::StartsWith

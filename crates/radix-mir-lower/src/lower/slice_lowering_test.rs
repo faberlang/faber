@@ -116,13 +116,16 @@ functio h(textus s, numerus k) → textus {
 #[test]
 fn ascii_and_bounded_ascii_lower_to_text_byte_len_and_text_slice_bytes() {
     let proven_source = "
-functio f(ascii s, ascii[16] b) → textus {
+functio f(ascii s, ascii[16] b) → ascii {
     si s.longitudo() ≽ 4 et b.longitudo() ≽ 2 {
-        sit textus p1 ← s.sectio(1, 3)
-        sit textus p2 ← b.sectio(0, 2)
-        redde p1 + p2
+        sit ascii[2] p1 ← s.sectio(1, 3)
+        sit ascii[2] p2 ← b.sectio(0, 2)
+        si p1 ≡ p2 {
+            redde p1
+        }
+        redde p2
     }
-    redde \"\"
+    redde ''
 }
 ";
     with_lowered_in("la", proven_source, |lowered| {
@@ -152,7 +155,7 @@ functio f(ascii s, ascii[16] b) → textus {
     .expect("proven ascii slice/length lower and validate");
 
     let unproven_source = "
-functio u(ascii s, numerus k) → textus ⇥ IndexFault {
+functio u(ascii s, numerus k) → ascii ⇥ IndexFault {
     redde s.sectio(0, k)
 }
 ";

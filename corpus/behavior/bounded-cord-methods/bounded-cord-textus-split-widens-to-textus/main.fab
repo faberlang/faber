@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit textus[8] s ← "a,b" ↦ textus[8]
+    sit textus[8] s ← "abcd,fgh" ↦ textus[8]
     console.out ⇇ "§\n"(s.divide(",").longitudo())
 }
 

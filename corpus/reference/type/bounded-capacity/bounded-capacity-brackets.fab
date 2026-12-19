@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let string[8] name ← "faber" ↦ string[8]
-    let ascii[8] tag ← 'ok'
+    let string[5] name ← "faber" ↦ string[5]
+    let ascii[2] tag ← 'ok'
     let _ hex ← 255 ↦ ascii[_] via hex
     let list<int, [4]> fixed ← [1, 2, 3]
     let list<int, [1 … 4]> ranged ← [10, 20]

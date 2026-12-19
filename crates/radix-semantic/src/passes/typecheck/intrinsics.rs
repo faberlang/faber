@@ -2475,7 +2475,19 @@ fn check_registered_intrinsic(
         // for open-data stores, including optional destinations, so MIR can box or
         // refuse the actual representation. Literals retain contextual typing.
         let errors_before = checker.errors.len();
-        let value_ty = checker.check_known_method_args(args, params, ret, span);
+        let mut value_ty = checker.check_known_method_args(args, params, ret, span);
+        if entry.receiver == IntrinsicReceiver::String
+            && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Slice)
+            && args.len() == 2
+        {
+            value_ty = checker.text_range_result_type(
+                receiver_ty,
+                receiver,
+                &args[0].expr,
+                &args[1].expr,
+                radix_hir::HirRangeKind::Exclusive,
+            );
+        }
         if entry.receiver == IntrinsicReceiver::List
             && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Insere)
             && args.len() == 2

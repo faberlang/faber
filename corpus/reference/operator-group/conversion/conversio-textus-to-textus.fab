@@ -42,11 +42,11 @@ import from "norma:console"
 # width check counts Unicode scalars) and the stdout golden is pinned.
 
 main {
-    let string raw ← "abcd"
+    let string raw ← "abcdefgh"
     let string[8] t ← raw ↦ string[8]
     let string u ← t ↦ string
     console.out ⇇ "§\n"(u)
 }
 
 +++ text stdout
-abcd
+abcdefgh

@@ -4026,20 +4026,22 @@ impl FunctionLower<'_, '_> {
         self.sequence_write_scalar_flags(conversion, value, bytes, float, 0)
     }
 
-    /// Reuse a text handle, adding a failure flag if its Unicode-scalar length exceeds capacity.
+    /// Reuse a text handle, adding a failure flag unless its length equals the exact capacity.
     ///
-    /// This does not truncate or allocate a replacement. A capacity outside `i64` or a runtime
-    /// import/result failure declines instead of narrowing the bound.
+    /// Uses byte length for `ascii[N]` and Unicode scalar count for `string[N]`. Does not
+    /// truncate or allocate a replacement. A capacity outside `i64` or a runtime import/result
+    /// failure declines instead of narrowing the bound.
     fn sequence_bound_text(
         &mut self,
         conversion: &MirConversion,
         value: Value,
         capacity: u64,
     ) -> Lowered<SequenceValue> {
-        let failure = if matches!(
+        let is_ascii = matches!(
             resolve(self.state.input.types, conversion.target_ty.semantic_id()),
             Type::BoundedAscii { .. }
-        ) {
+        );
+        let failure = if is_ascii {
             Failure::Site {
                 message: "ascii to bounded ascii conversion failed",
                 variant: "Failed",
@@ -4054,19 +4056,21 @@ impl FunctionLower<'_, '_> {
                 to: label::TEXT,
             }
         };
+        let len_symbol = if is_ascii {
+            &abi::TEXT_BYTE_LEN
+        } else {
+            &abi::TEXT_LEN
+        };
         Ok({
             let length = self
-                .call_runtime(&abi::TEXT_LEN, &[value])?
+                .call_runtime(len_symbol, &[value])?
                 .ok_or_else(|| Decline::new("length result"))?;
             let bound = self.builder.ins().iconst(
                 types::I64,
                 i64::try_from(capacity).map_err(|_| Decline::new("capacity"))?,
             );
-            let over = self
-                .builder
-                .ins()
-                .icmp(IntCC::SignedGreaterThan, length, bound);
-            (value, Some((over, failure)), Rep::Text)
+            let mismatch = self.builder.ins().icmp(IntCC::NotEqual, length, bound);
+            (value, Some((mismatch, failure)), Rep::Text)
         })
     }
 

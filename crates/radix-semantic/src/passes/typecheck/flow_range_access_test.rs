@@ -665,12 +665,12 @@ fn string_and_ascii_literals_and_consts_seed_exact_length() {
              sit littera ach ← a.apud(4)\n\
              sit textus p1 ← s.sectio(2, 5)\n\
              sit textus p2 ← s.sectio(2, s.longitudo())\n\
-             sit textus p3 ← a.sectio(1, 5)\n\
-             sit textus p4 ← a.sectio(1, a.longitudo())\n\
+             sit ascii<magnitudo 4> p3 ← a.sectio(1, 5)\n\
+             sit ascii<magnitudo 4> p4 ← a.sectio(1, a.longitudo())\n\
              sit textus p5 ← K.sectio(0, 5)\n\
              sit textus p6 ← K.sectio(2, K.longitudo())\n\
-             si ch ≡ ach {\n\
-                 redde p1 + p2 + p3 + p4 + p5 + p6\n\
+             si ch ≡ ach et p3 ≡ p4 {\n\
+                 redde p1 + p2 + p5 + p6\n\
              }\n\
              redde p1\n\
          }",
@@ -851,6 +851,33 @@ fn shape_obligations_record_proven_slices_ats_and_suffix_slices() {
         result.shape_obligations.suffix_slices.len(),
         2,
         "suffix_slices should record both proven and fallback s.sectio(_, s.longitudo()): {:?}",
+        result.shape_obligations.suffix_slices
+    );
+}
+
+#[test]
+fn bounded_exact_length_string_and_ascii_discharge_slices_without_fallback() {
+    let source = "functio tail_lit(textus[6] s) → textus[3] { redde s.sectio(3, 6) }\n\
+                  functio tail_len(textus[6] s) → textus[3] { redde s.sectio(3, s.longitudo()) }\n\
+                  functio ascii_lit(ascii[6] a) → ascii[4] { redde a.sectio(2, 6) }\n\
+                  functio ascii_len(ascii[6] a) → ascii[4] { redde a.sectio(2, a.longitudo()) }\n\
+                  incipit {\n\
+                      sit textus[6] s ← \"abcdef\"\n\
+                      sit ascii[6] a ← 'abcdef'\n\
+                      nota tail_lit(s), tail_len(s), ascii_lit(a), ascii_len(a)\n\
+                  }";
+    let result = analyze_source_la(source);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert_eq!(
+        result.shape_obligations.proven_slices.len(),
+        4,
+        "all 4 bounded exact-length slices should prove in range: {:?}",
+        result.shape_obligations.proven_slices
+    );
+    assert_eq!(
+        result.shape_obligations.suffix_slices.len(),
+        2,
+        "length()-ended slices should record suffix_slices: {:?}",
         result.shape_obligations.suffix_slices
     );
 }

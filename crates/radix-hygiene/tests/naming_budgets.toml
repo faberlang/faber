@@ -38,9 +38,10 @@ en_explain_strings = 0
 # Lowered when `crates/radix-mir-interpreter` was deleted.
 # Lowered by 1 when test source extension matching was centralized in `package::has_test_source_extension`.
 # Updated public baseline to match workspace count after bringing device/cluster runtime crates in-tree.
-zone_latin_string_literals = 583
+# Lowered by 2 when MIR text slice_from/slice_bytes family messages were updated to English.
+zone_latin_string_literals = 581
 # Exact count on the exported tree, measured with the same test.
-zone_latin_string_literals_public = 583
+zone_latin_string_literals_public = 581
 # Seam 2: Latin words embedded inside otherwise-English string literals in
 # English Zone production Rust. Stems are canonical Latin spellings that are a
 # single word of at least five characters, excluding the product name `proba`.

@@ -39,8 +39,8 @@ fn text_bytes_view_accepts_unbounded_and_bounded_string_and_ascii_in_en() {
 main {
     let string text ← "Aé"
     let ascii plain ← 'abc'
-    let string<size 8> btext ← "Aé" ↦ string<size 8>
-    let ascii<size 8> bplain ← 'abc'
+    let string<size 2> btext ← "Aé"
+    let ascii<size 3> bplain ← 'abc'
     let ref list<b8> v1 ← text.bytes()
     let ref list<b8> v2 ← plain.bytes()
     let ref list<b8> v3 ← btext.bytes()

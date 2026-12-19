@@ -612,7 +612,8 @@ impl TypeChecker<'_> {
                     .contains(&local.def_id)
                 && matches!(init.kind, HirExpressionKind::Path(_))
                 && self.types.is_ref_view(source_ty)
-                && self.types.is_bounded_buffer(source_ty)
+                && (self.types.is_bounded_buffer(source_ty)
+                    || self.types.is_bounded_text(source_ty))
             {
                 inferred = source_ty;
                 local.ty = Some(source_ty);

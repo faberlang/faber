@@ -1294,14 +1294,20 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         match self.type_kind(receiver_ty) {
-            Type::Primitive(Primitive::String | Primitive::Ascii)
-            | Type::BoundedString { .. }
-            | Type::BoundedAscii { .. } => {
-                self.require_exact(
+            Type::Primitive(Primitive::String) | Type::BoundedString { .. } => {
+                self.require_assignable(
                     return_ty,
                     self.primitive(Primitive::String),
                     span,
                     "text slice result is not textus",
+                );
+            }
+            Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. } => {
+                self.require_assignable(
+                    return_ty,
+                    self.primitive(Primitive::Ascii),
+                    span,
+                    "ascii slice result is not ascii",
                 );
             }
             Type::Array(_) => {

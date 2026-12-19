@@ -21,7 +21,7 @@ functio fenestra_ascii(ascii s, numerus initium, numerus finis) → textus ⇥ I
 }
 
 functio fenestra_ascii16() → textus ⇥ IndexFault {
-    sit ascii[16] ligatum ← ' Hello '
+    sit ascii[7] ligatum ← ' Hello '
     redde ligatum.sectio(0, 9)
 }
 

@@ -481,8 +481,8 @@ impl Validator<'_, '_> {
                 Some(MirType::semantic(element))
             }
             // Bounded text buffers use the shared scalar-result rules, while
-            // ranges produce text windows. Bounded byte buffers are separate:
-            // their range result preserves the `bytes` carrier.
+            // ranges preserve the receiver's text/ASCII family. Bounded byte buffers
+            // preserve the `bytes` carrier.
             Type::BoundedAscii { .. } | Type::BoundedString { .. } => {
                 if let Some((_, index_ty)) = index
                     && let Some(bound) = self.intervallum_bound(index_ty)
@@ -493,7 +493,12 @@ impl Validator<'_, '_> {
                         span,
                         "bounded cord index range bounds are not numerus",
                     );
-                    return Some(self.primitive(Primitive::String));
+                    let family = if matches!(self.type_kind(base_ty), Type::BoundedAscii { .. }) {
+                        Primitive::Ascii
+                    } else {
+                        Primitive::String
+                    };
+                    return Some(self.primitive(family));
                 }
                 self.require_numerus_index(index, span, "bounded buffer index is not numerus");
                 match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table())
@@ -731,7 +736,7 @@ impl Validator<'_, '_> {
                     span,
                     "ascii index range bounds are not numerus",
                 );
-                return self.primitive(Primitive::String);
+                return self.primitive(Primitive::Ascii);
             }
             self.require_numerus_index(index, span, "ascii index is not numerus");
         }

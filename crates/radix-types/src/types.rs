@@ -1662,11 +1662,11 @@ impl TypeTable {
     }
 
     /// Whether `ty` is a bounded buffer: a fixed-capacity list, an upper-bounded
-    /// length-range list, a bounded byte/text buffer, a bounded `queue`/`stack`,
+    /// length-range list, a bounded byte buffer, a bounded `queue`/`stack`,
     /// or a `pages[N]` buffer. Aliases and one access marker peel
     /// ([`Self::peel_access_marker`]); an open upper bound is not fixed storage.
-    /// Unbounded collections, scalars, register-class `vector`/`matrix` values
-    /// and maps are not bounded buffers.
+    /// Unbounded collections, immutable `string[N]`/`ascii[N]` values, scalars,
+    /// register-class `vector`/`matrix` values and maps are not bounded buffers.
     #[must_use]
     pub fn is_bounded_buffer(&self, ty: TypeId) -> bool {
         let (_, carrier) = self.peel_access_marker(ty);
@@ -1674,11 +1674,21 @@ impl TypeTable {
             Type::Alias(_, inner) => self.is_bounded_buffer(*inner),
             Type::BoundedArray { .. } | Type::RangedArray { max: Some(_), .. } => true,
             Type::BoundedBytes { .. } => true,
-            Type::BoundedString { .. } => true,
-            Type::BoundedAscii { .. } => true,
             Type::BoundedQueue { .. } => true,
             Type::BoundedStack { .. } => true,
             Type::Pages { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` is a fixed-length text carrier (`string[N]` or `ascii[N]`).
+    /// Aliases and one access marker peel.
+    #[must_use]
+    pub fn is_bounded_text(&self, ty: TypeId) -> bool {
+        let (_, carrier) = self.peel_access_marker(ty);
+        match self.get(carrier) {
+            Type::Alias(_, inner) => self.is_bounded_text(*inner),
+            Type::BoundedString { .. } | Type::BoundedAscii { .. } => true,
             _ => false,
         }
     }
@@ -1716,8 +1726,6 @@ impl TypeTable {
             Type::BoundedArray { .. }
             | Type::RangedArray { max: Some(_), .. }
             | Type::BoundedBytes { .. }
-            | Type::BoundedString { .. }
-            | Type::BoundedAscii { .. }
             | Type::BoundedQueue { .. }
             | Type::BoundedStack { .. } => true,
             _ if through_option => self
@@ -3411,19 +3419,18 @@ impl TypeTable {
                 Type::BoundedString { capacity: to_cap },
             )
             | (
+                Type::BoundedAscii { capacity: from_cap },
+                Type::BoundedAscii { capacity: to_cap },
+            )
+            | (
                 Type::BoundedBytes { capacity: from_cap },
                 Type::BoundedBytes { capacity: to_cap },
             )
             | (Type::Pages { count: from_cap }, Type::Pages { count: to_cap }) => {
                 self.index_equals(*from_cap, *to_cap)
             }
-            (
-                Type::BoundedAscii { capacity: from_cap },
-                Type::BoundedAscii { capacity: to_cap },
-            ) => self.is_bounded_ascii_capacity_assignable(*from_cap, *to_cap),
-            (Type::BoundedAscii { capacity }, Type::Primitive(Primitive::Ascii)) => {
-                self.bounded_ascii_capacity_is_one(*capacity)
-            }
+            (Type::BoundedString { .. }, Type::Primitive(Primitive::String))
+            | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::Ascii)) => true,
 
             // Function subtyping: `capture-free <: capturing`, `pure <: impure`,
             // `readonly <: mutable-capable`, and `static <: allocating`.
@@ -3476,21 +3483,6 @@ impl TypeTable {
             }
             && a_sig.is_async == b_sig.is_async
             && a_sig.is_generator == b_sig.is_generator
-    }
-
-    /// `ascii<N>` widens into `ascii<M>` only when both capacities are
-    /// literal and the target's is at least as large; non-literal capacities
-    /// never widen implicitly.
-    fn is_bounded_ascii_capacity_assignable(&self, from: IndexId, to: IndexId) -> bool {
-        match (self.get_index(from), self.get_index(to)) {
-            (IndexExpr::Literal(from), IndexExpr::Literal(to)) => from <= to,
-            _ => false,
-        }
-    }
-
-    /// Whether an `ascii<N>` capacity is the literal `1` (a one-scalar string).
-    fn bounded_ascii_capacity_is_one(&self, capacity: IndexId) -> bool {
-        matches!(self.get_index(capacity), IndexExpr::Literal(1))
     }
 
     /// Whether an ASCII payload widens implicitly to `textus`.

@@ -5,7 +5,7 @@ kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "equality", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
 category = "text"
 canonical = false
-summary = "Bounded ascii[N]: byte capacity N; longitudo is len; equality ignores spare slots."
+summary = "Bounded ascii[N]: exact byte length N; longitudo is N; equality matches contents."
 syntax = "ascii[N]"
 related = ["longitudo", "appende", "accipe", "sectio", "vacua", "textus"]
 locale = "en"
@@ -25,7 +25,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • `ascii[N]` is a distinct type from unbounded `ascii`.
-#   • `longitudo` is runtime `len`, not capacity `N`.
+#   • `longitudo` is runtime `len` (equal to `N` for exact-length `ascii[N]`).
 #   • Same prefix, independently constructed, compares equal (`≡`).
 #
 # Common mistakes:
@@ -36,8 +36,8 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let ascii[8] a ← 'ab'
-    let ascii[8] b ← 'ab'
+    let ascii[2] a ← 'ab'
+    let ascii[2] b ← 'ab'
     let int n ← a.length()
     let bool vacant ← a.is_empty()
     console.out ⇇ "§\n"(n)

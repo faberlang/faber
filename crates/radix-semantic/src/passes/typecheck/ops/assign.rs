@@ -154,7 +154,7 @@ impl TypeChecker<'_> {
         let source_ty = self.resolve_inferred_type(value_ty);
         if !(matches!(value.kind, HirExpressionKind::Path(_))
             && self.types.is_ref_view(source_ty)
-            && self.types.is_bounded_buffer(source_ty))
+            && (self.types.is_bounded_buffer(source_ty) || self.types.is_bounded_text(source_ty)))
         {
             self.reject_explicit_named_store(value, value_ty, Some(target_ty));
         }

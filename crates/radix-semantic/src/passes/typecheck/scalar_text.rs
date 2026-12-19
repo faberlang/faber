@@ -188,6 +188,19 @@ impl TypeChecker<'_> {
         {
             return false;
         }
+        let expr = Self::peel_store_wrappers(expr);
+        if let Some(ty) = self.value_type(expr).or(expr.ty) {
+            let resolved = self.resolve_inferred_type(ty);
+            let (_, bare) = self.types.peel_access_marker(resolved);
+            if let Type::BoundedString { capacity } | Type::BoundedAscii { capacity } =
+                self.types.get(bare)
+            {
+                let cap = self.resolve_index(*capacity);
+                if matches!(self.types.get_index(cap), IndexExpr::Literal(1)) {
+                    return true;
+                }
+            }
+        }
         match &expr.kind {
             HirExpressionKind::Literal(lit) => self.literal_is_single_scalar_text(lit),
             HirExpressionKind::Path(def_id) => self
@@ -198,6 +211,14 @@ impl TypeChecker<'_> {
                     radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*name))
                         == Some(radix_intrinsics::IntrinsicId::Slice)
                 }) && Self::is_unit_sectio_span(&args[0].expr, &args[1].expr)
+            }
+            HirExpressionKind::CallDefault { body, default, .. } => {
+                body.statements.is_empty()
+                    && body
+                        .expr
+                        .as_deref()
+                        .is_some_and(|inner| self.is_provably_single_scalar_text(inner))
+                    && self.is_provably_single_scalar_text(default)
             }
             _ => false,
         }

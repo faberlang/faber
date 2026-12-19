@@ -1326,16 +1326,38 @@ impl TypeChecker<'_> {
         });
         if let Some((slot_ty, capacity)) = bounded_slot {
             let resolved_capacity = self.resolve_index(capacity);
-            if let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) {
-                if scalar_count > *capacity {
-                    self.invalid_operand_types_with_args(
-                        radix_diagnostics::DiagnosticId::StringLiteralTooLong,
-                        span,
-                        &[("capacity", capacity.to_string())],
-                    );
-                    return self.error_type;
+            match self.types.get_index(resolved_capacity).clone() {
+                IndexExpr::Literal(capacity) => {
+                    if scalar_count > capacity {
+                        self.invalid_operand_types_with_args(
+                            radix_diagnostics::DiagnosticId::StringLiteralTooLong,
+                            span,
+                            &[("capacity", capacity.to_string())],
+                        );
+                        return self.error_type;
+                    }
+                    if scalar_count < capacity {
+                        self.error_id(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+                            span,
+                        );
+                        return self.error_type;
+                    }
+                    return slot_ty;
                 }
-                return slot_ty;
+                IndexExpr::Infer(_) => {
+                    let lit_idx = self.types.intern_index(IndexExpr::Literal(scalar_count));
+                    if self
+                        .index_infer
+                        .unifier(self.types)
+                        .unify(resolved_capacity, lit_idx)
+                        .is_ok()
+                    {
+                        return self.types.bounded_textus(lit_idx);
+                    }
+                }
+                _ => {}
             }
         }
         self.text_type()
@@ -1373,18 +1395,42 @@ impl TypeChecker<'_> {
                 });
                 if let Some((slot_ty, capacity)) = bounded_slot {
                     let resolved_capacity = self.resolve_index(capacity);
-                    if let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) {
-                        if decoded.len() as u64 > *capacity {
-                            self.invalid_operand_types_with_args(
-                                radix_diagnostics::DiagnosticId::AsciiLiteralTooLong,
-                                span,
-                                &[("capacity", capacity.to_string())],
-                            );
-                            return self.error_type;
+                    match self.types.get_index(resolved_capacity).clone() {
+                        IndexExpr::Literal(capacity) => {
+                            if decoded.len() as u64 > capacity {
+                                self.invalid_operand_types_with_args(
+                                    radix_diagnostics::DiagnosticId::AsciiLiteralTooLong,
+                                    span,
+                                    &[("capacity", capacity.to_string())],
+                                );
+                                return self.error_type;
+                            }
+                            if (decoded.len() as u64) < capacity {
+                                self.error_id(
+                                    SemanticErrorKind::TypeMismatch,
+                                    radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+                                    span,
+                                );
+                                return self.error_type;
+                            }
+                            // Retaining the concrete carrier lets downstream
+                            // consumers distinguish bounded storage from bare ASCII.
+                            return slot_ty;
                         }
-                        // Retaining the concrete carrier lets downstream
-                        // consumers distinguish bounded storage from bare ASCII.
-                        return slot_ty;
+                        IndexExpr::Infer(_) => {
+                            let lit_idx = self
+                                .types
+                                .intern_index(IndexExpr::Literal(decoded.len() as u64));
+                            if self
+                                .index_infer
+                                .unifier(self.types)
+                                .unify(resolved_capacity, lit_idx)
+                                .is_ok()
+                            {
+                                return self.types.bounded_ascii(lit_idx);
+                            }
+                        }
+                        _ => {}
                     }
                 }
 

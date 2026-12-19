@@ -379,6 +379,63 @@ impl TypeChecker<'_> {
                 None => self.check_expr(default),
             };
         }
+        let expected_bounded_text = expected.is_some_and(|ty| {
+            let resolved = self.resolve_inferred_type(ty);
+            let (_, bare) = self.types.peel_access_marker(resolved);
+            matches!(
+                self.types.get(bare),
+                Type::BoundedString { .. } | Type::BoundedAscii { .. }
+            )
+        });
+        let success_bounded_cap = match self.types.get(success_ty) {
+            Type::BoundedString { capacity } => Some((false, *capacity)),
+            Type::BoundedAscii { capacity } => Some((true, *capacity)),
+            _ => None,
+        };
+        if let Some((is_ascii, capacity)) = success_bounded_cap
+            && !expected_bounded_text
+        {
+            let cap = self.resolve_index(capacity);
+            let literal_matches_cap = match (self.types.get_index(cap), &default.kind) {
+                (IndexExpr::Literal(n), HirExpressionKind::Literal(lit)) => {
+                    let family_ok = if is_ascii {
+                        matches!(lit, HirLiteral::Ascii(_))
+                    } else {
+                        matches!(lit, HirLiteral::String(_))
+                    };
+                    family_ok && self.decoded_text_literal_len(default) == i128::try_from(*n).ok()
+                }
+                _ => false,
+            };
+            if literal_matches_cap {
+                let default_ty = self.check_store_expr(default, success_ty, site);
+                self.unify_assign_issue(
+                    default_ty,
+                    success_ty,
+                    default.span,
+                    radix_diagnostics::DiagnosticId::CallDefaultTypeMismatch,
+                );
+                return body_ty;
+            }
+            let family_ty = self.types.primitive(if is_ascii {
+                Primitive::Ascii
+            } else {
+                Primitive::String
+            });
+            let default_ty = self.check_expr(default);
+            let default_resolved = self.resolve_inferred_type(default_ty);
+            let mismatch = !self.types.is_assignable(default_resolved, family_ty);
+            self.unify_assign_issue(
+                default_ty,
+                family_ty,
+                default.span,
+                radix_diagnostics::DiagnosticId::CallDefaultTypeMismatch,
+            );
+            if mismatch {
+                return family_ty;
+            }
+            return self.common_type(success_ty, default_resolved, default.span);
+        }
         let default_ty = self.check_store_expr(default, success_ty, site);
         self.unify_assign_issue(
             default_ty,

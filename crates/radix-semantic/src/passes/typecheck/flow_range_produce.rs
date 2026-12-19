@@ -412,9 +412,64 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Exact scalar/byte length statically guaranteed by a `string[N]` or `ascii[N]`
+    /// binding's declared type when `N` is a resolved literal.
+    pub(super) fn exact_bounded_text_length(&self, source: DefId) -> Option<i128> {
+        let ty = self
+            .lookup_binding(source)
+            .map(|binding| binding.ty)
+            .or_else(|| self.const_values.consts.get(&source).copied())?;
+        self.exact_bounded_text_type_length(ty)
+    }
+
+    fn exact_bounded_text_type_length(&self, ty: TypeId) -> Option<i128> {
+        let resolved = self.resolve_inferred_type(ty);
+        let (_, bare) = self.types.peel_access_marker(resolved);
+        let mut cap = match self.types.get(bare) {
+            Type::BoundedString { capacity } | Type::BoundedAscii { capacity } => *capacity,
+            _ => return None,
+        };
+        let subs = self.index_infer.substitutions();
+        for _ in 0..64 {
+            match self.types.get_index(cap) {
+                IndexExpr::Literal(n) => return i128::try_from(*n).ok(),
+                IndexExpr::Infer(var) => {
+                    let Some(&next) = subs.get(var) else {
+                        return None;
+                    };
+                    if next == cap {
+                        return None;
+                    }
+                    cap = next;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Exact static scalar/byte length of an expression when known from a literal,
+    /// tracked source binding, or `string[N]` / `ascii[N]` type.
+    pub(super) fn exact_text_expr_length(&self, expr: &HirExpression) -> Option<i128> {
+        if let Some(len) = self.decoded_text_literal_len(expr) {
+            return Some(len);
+        }
+        let peeled = Self::peel_store_wrappers(expr);
+        if let Some(source) = self.length_source(peeled)
+            && let Some(len) = self.exact_length_of(source)
+        {
+            return Some(len);
+        }
+        let ty = self.value_type(peeled).or(peeled.ty)?;
+        self.exact_bounded_text_type_length(ty)
+    }
+
     /// Proven lower bound (`≽ 0`) on `source`'s length across flow facts and module constants.
     pub(super) fn min_length_of(&self, source: DefId) -> i128 {
         if let Some(&len) = self.const_values.const_text_lengths.get(&source) {
+            return len;
+        }
+        if let Some(len) = self.exact_bounded_text_length(source) {
             return len;
         }
         self.flow.range_flow.min_length(source)
@@ -423,6 +478,9 @@ impl TypeChecker<'_> {
     /// Exact proven length of `source` across flow facts and module constants.
     pub(super) fn exact_length_of(&self, source: DefId) -> Option<i128> {
         if let Some(&len) = self.const_values.const_text_lengths.get(&source) {
+            return Some(len);
+        }
+        if let Some(len) = self.exact_bounded_text_length(source) {
             return Some(len);
         }
         self.flow.range_flow.exact_length(source)
@@ -1313,6 +1371,115 @@ impl TypeChecker<'_> {
             lo: Some(Endpoint::new(BoundKey::Const(lo), false)),
             hi,
             extra_hi: Vec::new(),
+        }
+    }
+
+    /// Compute the exact nonnegative span `K = end_exclusive - start` of a text/ASCII
+    /// `slice` or unit-step bracket range (`start ‥ end` / `start … end`).
+    ///
+    /// Returns `None` when the span is not statically constant, when literal bounds are
+    /// negative or inverted, or when a known exact receiver length `N` is exceeded by `end`.
+    pub(super) fn constant_text_range_span(
+        &self,
+        receiver: &HirExpression,
+        start: &HirExpression,
+        end: &HirExpression,
+        kind: HirRangeKind,
+    ) -> Option<u64> {
+        let start_range = self.range_of_expr(start).normalized();
+        let end_range = self.range_of_expr(end).normalized();
+        if let Some(s) = normalized_exact_const(&start_range)
+            && s < 0
+        {
+            return None;
+        }
+        let exact_span = match kind {
+            HirRangeKind::Exclusive => {
+                normalized_exact_const(&self.slice_span_range(start, end).normalized())?
+            }
+            HirRangeKind::Inclusive => {
+                if let (Some((s_def, s_off)), Some((e_def, e_off))) = (
+                    self.peel_offset_integer_subject(start),
+                    self.peel_offset_integer_subject(end),
+                ) && s_def == e_def
+                {
+                    e_off.checked_sub(s_off)?.checked_add(1)?
+                } else if let (Some((s_def, s_off)), Some((e_def, e_off))) = (
+                    self.peel_length_offset_source(start),
+                    self.peel_length_offset_source(end),
+                ) && s_def == e_def
+                {
+                    e_off.checked_sub(s_off)?.checked_add(1)?
+                } else {
+                    let s = normalized_exact_const(&start_range)?;
+                    let e = normalized_exact_const(&end_range)?;
+                    e.checked_sub(s)?.checked_add(1)?
+                }
+            }
+        };
+        if exact_span < 0 {
+            return None;
+        }
+        if let (Some(s), Some(e)) = (
+            normalized_exact_const(&start_range),
+            normalized_exact_const(&end_range),
+        ) {
+            let e_excl = if kind == HirRangeKind::Inclusive {
+                e.checked_add(1)?
+            } else {
+                e
+            };
+            if s < 0 || e_excl < s {
+                return None;
+            }
+            if let Some(recv_len) = self.exact_text_expr_length(receiver)
+                && e_excl > recv_len
+            {
+                return None;
+            }
+        } else if let Some(recv_len) = self.exact_text_expr_length(receiver)
+            && let Some(e) = normalized_exact_const(&end_range)
+        {
+            let e_excl = if kind == HirRangeKind::Inclusive {
+                e.checked_add(1)?
+            } else {
+                e
+            };
+            if e_excl > recv_len {
+                return None;
+            }
+        }
+        u64::try_from(exact_span).ok()
+    }
+
+    /// Return the family-preserving result type for text/ASCII `slice` or unit-step
+    /// bracket window: `string[K]` / `ascii[K]` for a constant span `K`, or `string` /
+    /// `ascii` otherwise.
+    pub(super) fn text_range_result_type(
+        &mut self,
+        receiver_ty: TypeId,
+        receiver: &HirExpression,
+        start: &HirExpression,
+        end: &HirExpression,
+        kind: HirRangeKind,
+    ) -> TypeId {
+        let resolved = self.resolve_inferred_type(receiver_ty);
+        let (_, bare) = self.types.peel_access_marker(resolved);
+        let is_ascii = matches!(
+            self.types.get(bare),
+            Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
+        );
+        if let Some(k) = self.constant_text_range_span(receiver, start, end, kind) {
+            let cap = self.types.intern_index(IndexExpr::Literal(k));
+            if is_ascii {
+                self.types.bounded_ascii(cap)
+            } else {
+                self.types.bounded_textus(cap)
+            }
+        } else if is_ascii {
+            self.types.primitive(Primitive::Ascii)
+        } else {
+            self.types.primitive(Primitive::String)
         }
     }
 

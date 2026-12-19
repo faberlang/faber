@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit ascii[8] source ← 'abc'
+    sit ascii[8] source ← 'abcdefgh'
     sit littera c ← source[1]
     console.out ⇇ "§\n"(c)
 }

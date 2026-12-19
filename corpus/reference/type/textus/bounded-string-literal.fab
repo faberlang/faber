@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "text"
 canonical = false
 summary = "Direct string literal initialization of bounded `string[N]` slots checked by Unicode scalar count, with uniform `char` reads and failable `.slice()`."
-syntax = "let string[8] s ← \"hello\""
+syntax = "let string[5] s ← \"hello\""
 related = ["textus", "ascii", "littera", "slice-window"]
 locale = "en"
 
@@ -21,7 +21,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • A bounded `string[N]` slot accepts a string literal directly when
-#     its Unicode scalar count is at most `N`.
+#     its Unicode scalar count is exact length `N`.
 #   • Capacity is counted in Unicode scalars, not UTF-8 bytes: `"héll"` has
 #     4 scalars (5 UTF-8 bytes) and fits `string[4]`.
 #   • Element reads (`s[i]`, `s.get(i)`, `s.at(i)`) uniformly yield `char` /
@@ -40,10 +40,10 @@ fn make_bounded() → string[4] {
 }
 
 main {
-    let string[8] greeting ← "hello"
+    let string[5] greeting ← "hello"
     let string[4] accented ← "héll"
     let string[2] pair ← "🚀✨"
-    mut string[4] cell ← "ok"
+    mut string[4] cell ← "okay"
     cell ← "héll"
     let int taken ← take_bounded("héll")
     let string[4] made ← make_bounded()

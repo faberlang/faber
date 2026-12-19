@@ -2573,9 +2573,11 @@ fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
     );
     assert!(!types.equals(octeti8, bytes), "octeti<8> ≠ octeti");
 
-    assert!(!types.is_assignable(ascii8, ascii));
+    assert!(types.is_assignable(ascii8, ascii));
     assert!(!types.is_assignable(ascii, ascii8));
-    assert!(types.is_assignable(ascii8, ascii9));
+    assert!(types.is_assignable(textus4, text));
+    assert!(!types.is_assignable(text, textus4));
+    assert!(!types.is_assignable(ascii8, ascii9));
     assert!(!types.is_assignable(ascii9, ascii8));
     assert!(!types.is_assignable(lista8, list));
     assert!(!types.is_assignable(list, lista8));
@@ -2685,8 +2687,22 @@ fn bounded_ascii_one_assigns_to_text_like_bare_ascii() {
         "textus ↛ ascii<magnitudo 1>"
     );
     assert!(
-        types.is_assignable(ascii1, ascii),
-        "ascii<magnitudo 1> → ascii (D17)"
+        types.is_assignable(ascii8, ascii),
+        "ascii<magnitudo 8> → ascii (lossless within-family widening)"
+    );
+    let n4 = types.intern_index(IndexExpr::Literal(4));
+    let text4 = types.bounded_textus(n4);
+    assert!(
+        types.is_assignable(text4, text),
+        "textus<magnitudo 4> → textus (lossless within-family widening)"
+    );
+    assert!(
+        !types.is_assignable(text, text4),
+        "textus ↛ textus<magnitudo 4>"
+    );
+    assert!(
+        !types.is_assignable(ascii1, ascii8),
+        "ascii<magnitudo 1> ↛ ascii<magnitudo 8> (exact length)"
     );
 }
 
@@ -3537,8 +3553,8 @@ fn bounded_buffer_variants_are_classified() {
     assert!(types.is_bounded_buffer(bounded_array));
     assert!(types.is_bounded_buffer(ranged_array));
     assert!(types.is_bounded_buffer(bounded_octeti));
-    assert!(types.is_bounded_buffer(bounded_textus));
-    assert!(types.is_bounded_buffer(bounded_ascii));
+    assert!(!types.is_bounded_buffer(bounded_textus));
+    assert!(!types.is_bounded_buffer(bounded_ascii));
     assert!(types.is_bounded_buffer(bounded_queue));
     assert!(types.is_bounded_buffer(bounded_stack));
     // The length-range arguments must really intern a `RangedArray`, not

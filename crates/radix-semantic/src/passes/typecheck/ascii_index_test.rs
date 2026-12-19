@@ -162,10 +162,10 @@ functio capere(textus<magnitudo 4> s) → textus<magnitudo 4> {
 }
 
 incipit {
-    sit textus<magnitudo 8> a ← "hello"
+    sit textus<magnitudo 8> a ← "hello!!!"
     sit textus<magnitudo 4> u ← "héll"
     sit textus<magnitudo 2> e ← "🚀✨"
-    varia textus<magnitudo 4> m ← "a"
+    varia textus<magnitudo 4> m ← "abcd"
     m ← "héll"
     sit textus<magnitudo 4> ∪ nihil opt ← "héll"
     sit Nomen n ← Nomen { titulus = "héll" }
@@ -186,8 +186,9 @@ incipit {
         r#"functio f() → textus<magnitudo 2> { redde "abc" }"#,
         DiagnosticId::StringLiteralTooLong,
     );
+    accepts(r#"incipit { sit textus<magnitudo _> s ← "hello" nota s }"#);
     rejects_with_id(
-        r#"incipit { sit textus<magnitudo _> s ← "hello" nota s }"#,
+        r#"incipit { sit textus<magnitudo 8> s ← "hello" nota s }"#,
         DiagnosticId::ExpressionTypeMismatch,
     );
 }
@@ -209,12 +210,13 @@ functio check_ascii(ascii a, numerus i) → vacuum {
     sit textus rp ← a.muta("l", "L")
     sit lista<textus> sp ← a.divide("l")
     sit textus esc ← a.munita()
-    sit textus win ← a[0 ‥ 1]
-    sit textus sl ← a.sectio(0, 1) ⊥ ""
+    sit ascii<magnitudo 1> win ← a[0 ‥ 1]
+    sit ascii sl ← a.sectio(0, 1) ⊥ ''
+    sit ascii<magnitudo 1> sl_exact ← a.sectio(0, 1) ⊥ 'x'
     sit littera ∪ nihil opt ← a.accipe(i)
     sit littera at_c ← a.apud(i) ⊥ '?'
     sit littera idx_c ← a[0]
-    nota n, vac, t, u, l, st, en, co, rp, sp, esc, win, sl, opt, at_c, idx_c
+    nota n, vac, t, u, l, st, en, co, rp, sp, esc, win, sl, sl_exact, opt, at_c, idx_c
 }
 "#,
     );
@@ -332,5 +334,59 @@ functio slice_all(
     rejects_with_id(
         "functio f(ascii<magnitudo 8> s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
         DiagnosticId::FailableCallRequiresHandler,
+    );
+}
+
+#[test]
+fn phase3_exact_length_widening_value_semantics_and_oob_windows() {
+    accepts(
+        r#"
+functio widen_s(textus s) → textus { redde s }
+functio widen_a(ascii a) → ascii { redde a }
+functio retenta(textus s, textus lo, textus hi) → textus { redde s }
+
+incipit {
+    sit textus[_] s6 ← "abcdef"
+    sit ascii[_] a6 ← 'abcdef'
+    sit textus[6] s_reb ← s6
+    sit ascii[6] a_reb ← a6
+    sit ascii[1] c1 ← 'z'
+    sit ascii[1] c2 ← c1
+    sit () captura → numerus cap ← functio () captura → numerus ∴ s_reb.longitudo() + a_reb.longitudo()
+    sit textus dyn ← "abcdefgh"
+    sit textus[6] f6 ← dyn.sectio(0, 6) ⊥ "------"
+    sit textus fw ← dyn.sectio(0, 6) ⊥ ""
+    sit textus[0] empty_w ← s6[0 ‥ 0]
+    sit ascii[0] empty_end ← a6[6 ‥ 6]
+    sit textus[1] u1 ← dyn.sectio(0, 1) ⊥ " "
+    sit textus filtered ← retenta(dyn, u1, dyn.sectio(1, 2) ⊥ "z")
+    nota widen_s(s6), widen_a(a6), c2, cap(), f6, fw, empty_w, empty_end, filtered
+}
+"#,
+    );
+
+    rejects_with_id(
+        r#"incipit { sit ascii[6] bad ← 'abc' nota bad }"#,
+        DiagnosticId::ExpressionTypeMismatch,
+    );
+    rejects_with_id(
+        r#"incipit { sit ascii[4] bad ← 'abcdef' nota bad }"#,
+        DiagnosticId::AsciiLiteralTooLong,
+    );
+    rejects_with_id(
+        r#"functio f(ascii s) → vacuum { sit ascii bad ← s.sectio(0, 6) ⊥ "" nota bad }"#,
+        DiagnosticId::CallDefaultTypeMismatch,
+    );
+    rejects_with_id(
+        r#"functio f(textus[4] s) → vacuum { sit textus w ← s[0 ‥ 6] nota w }"#,
+        DiagnosticId::IndexProvablyOutOfBounds,
+    );
+    rejects_with_id(
+        r#"functio f(ascii[4] a) → vacuum { sit ascii w ← a[0 ‥ 6] nota w }"#,
+        DiagnosticId::IndexProvablyOutOfBounds,
+    );
+    rejects_with_id(
+        r#"functio f(textus[4] s) → vacuum { sit textus w ← s[3 ‥ 1] nota w }"#,
+        DiagnosticId::IndexProvablyOutOfBounds,
     );
 }

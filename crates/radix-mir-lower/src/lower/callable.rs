@@ -532,7 +532,9 @@ impl FunctionBuilder<'_> {
         let semantic_return = return_ty.semantic_id();
         // Match named functions: keep immutable byte-list references for the borrowed carrier
         // ABI and peel other bounded ref wrappers to their payload handle.
-        let return_ty = if self.types.is_ref_view(semantic_return) && self.types.is_bounded_buffer(semantic_return) {
+        let return_ty = if self.types.is_ref_view(semantic_return)
+            && (self.types.is_bounded_buffer(semantic_return) || self.types.is_bounded_text(semantic_return))
+        {
             MirType::semantic(super::return_storage_ty(self.types, semantic_return))
         } else {
             return_ty

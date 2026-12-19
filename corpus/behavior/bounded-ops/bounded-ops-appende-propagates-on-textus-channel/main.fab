@@ -17,13 +17,13 @@ functio grow_lista() → vacuum ⇥ textus {
 }
 
 functio grow_textus() → vacuum ⇥ textus {
-    varia textus raw ← "ab"
+    varia textus raw ← "abcdefgh"
     varia textus[8] t ← raw ↦ textus[8]
     t.appende('c')
 }
 
 functio grow_ascii() → vacuum ⇥ textus {
-    varia ascii[8] a ← 'ab'
+    varia ascii[8] a ← 'abcdefgh'
     a.appende('c')
 }
 
