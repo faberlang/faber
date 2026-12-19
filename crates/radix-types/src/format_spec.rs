@@ -1,8 +1,9 @@
 //! Shared parser, subject validator, and reference renderers for `¶` format specifications.
 //!
 //! Typechecking in `radix-semantic` classifies a type, parses the literal specification, then
-//! validates the permitted parts. Runtime consumers such as `radix-mir-interpreter` reuse the
-//! parser and renderers; target emitters own their output implementation. This module does
+//! validates the permitted parts. The CLIF runtime keeps a copy of the parse and render halves
+//! (`runtime/clif/src/format_spec.rs`) because it cannot depend on compiler crates; target
+//! emitters own their output implementation. This module does
 //! not itself establish cross-target equivalence or emit diagnostics.
 //!
 //! Layout text follows `[fill][align][sign][0][width][.precision][kind]`; `instans` instead

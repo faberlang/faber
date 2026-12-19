@@ -154,20 +154,19 @@ incipit { tacet }
 // companion → MIR `TensorScatterAdd` runtime call → pinned ids materialization
 // → `[V, D]` result type — and fails if any of the three regresses.
 //
-// The runner-side execution of the identical intrinsic is pinned by
-// `tensor_scatter_add_accumulates_repeated_ids_and_fails_closed_on_bad_id`
-// (`crates/radix-mir-interpreter/src/lib_test.rs`), which runs the same
-// two-operand call on the interpreter: repeated ids sum in source order into
-// their destination rows, untouched slots stay zero, and an out-of-range id
-// fails closed with the host gather's wording ("tensor gather id 9 is out of
-// range for table rows 4"), the text the JIT clif bridge's row gather also
-// reports. The primal source expectation is
-// `corpus/behavior/ad-gather/gather-out-of-range-run-time-id-stops-the-program/main.fab`;
-// its interpreter receipt is `tensor_gather_out_of_range_reports_host_gather_text`.
-// That interpreter (`Runner`) is `pub(crate)` to
-// `radix-mir-interpreter` (`src/lib.rs:613`), so the runner itself is not reachable
-// from this crate; the chain is asserted structurally here and the runner case
-// cited for the semantics.
+// The runner-side execution of the identical intrinsic was pinned by
+// `tensor_scatter_add_accumulates_repeated_ids_and_fails_closed_on_bad_id`, a
+// test that was deleted with the MIR interpreter: repeated ids sum in source
+// order into their destination rows, untouched slots stay zero, and an
+// out-of-range id fails closed with the host gather's wording ("tensor gather
+// id 9 is out of range for table rows 4"), the text the JIT clif bridge's row
+// gather also reports. The primal source expectation is
+// `corpus/behavior/ad-gather/gather-out-of-range-run-time-id-stops-the-program/main.fab`.
+// The chain is asserted structurally here. The executed law (accumulated
+// repeated ids, untouched rows, the out-of-range stop) is owned by the
+// `corpus/behavior/device-scatter-add/` cases, which
+// `crates/radix-module/src/mir/backward_companion_cpu_jit_test.rs` runs on the
+// CLIF JIT.
 
 /// The gather ids from `reverse_ad_ops_test.rs` (`[2, 0, 2, 1, 2]`), narrowed
 /// to `[2, 0, 2]` and paired with a `[4, 2]` table so destination row 3 is

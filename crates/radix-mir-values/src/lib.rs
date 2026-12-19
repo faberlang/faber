@@ -1,10 +1,9 @@
-//! The runtime value model shared by the MIR interpreter and the native device routes.
+//! The runtime value model shared by the Cranelift host routes and the native device routes.
 //!
 //! Runtime carriers ([`value`]), dense tensor storage ([`dense`]), the host capability contract
 //! ([`Host`]), kernel-dispatch interfaces, execution statistics and the structured
-//! [`RunnerError`] live here, with no execution engine. The MIR interpreter crate executes
-//! programs over these types; the Cranelift routes and the device sessions use the same carriers
-//! to move tensors and scalars across the device boundary, so they link no interpreter.
+//! [`RunnerError`] live here, with no execution engine. The Cranelift routes and the device
+//! sessions use these carriers to move tensors and scalars across the device boundary.
 
 /// Ruled `{ T re; T im; }` native interop layout and packed component codec for `complex<T>`.
 pub mod complex_abi;

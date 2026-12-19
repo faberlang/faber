@@ -17,8 +17,7 @@
 //! stores both results; a lane on a column at or past `dim` copies instead.
 //! The pair index is `k = c / 2` and the table holds `cos = table[r, k, 1]`,
 //! `sin = table[r, k, 2]`, so the pair becomes `x0 * cos - x1 * sin`,
-//! `x0 * sin + x1 * cos` (`radix-mir-interpreter/src/runtime/tensor_layers.rs`,
-//! `tensor_rope`). A row of odd width ends on a single column, which its lane
+//! `x0 * sin + x1 * cos`. A row of odd width ends on a single column, which its lane
 //! copies alone. Every index is `u32`: a pair or slot count is bounded by the
 //! element count the index domain admits (range.rs).
 //!

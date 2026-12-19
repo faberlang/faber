@@ -1,6 +1,6 @@
 //! Fixed-width multi-limb integer and raw-bits helpers over `[u64]` slices.
 //!
-//! Used by both the MIR interpreter (`radix-mir-values`) and the Cranelift host
+//! Used by both the runner value model (`radix-mir-values`) and the Cranelift host
 //! runtime (`runtime/clif`) for static bit widths `W` in `1..=65535` (especially
 //! `W > 128`, where values live in fixed-count `[u64; ceil(W / 64)]` limb arrays
 //! distinct from dynamically sized heap `inf`).

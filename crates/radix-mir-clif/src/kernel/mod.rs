@@ -4,20 +4,20 @@
 //! [`compile_lane_kernel`] lowers one admitted lane-grid kernel body (a
 //! shape-folded `ValidatedMir` function) into a native entry (with checked
 //! native-library bridges for bulk operations): it takes the chunk's
-//! lane interval and packed launch arguments, runs the per-lane body with the
-//! interpreter's exact semantics, writes only into each write target's private
+//! lane interval and packed launch arguments, runs the per-lane body with
+//! MIR's exact numeric semantics, writes only into each write target's private
 //! scratch, and reports one [`abi`]-shaped status record. Publication,
 //! commit order, cross-chunk overlap refusal and fault delivery stay in the
-//! existing CPU runtime; this module only replaces the per-lane interpreter.
+//! existing CPU runtime; this module only runs the per-lane body.
 //!
-//! WHY byte-identity is the contract: the interpreter computes narrow floats
-//! as operands rounded to binary32, the operation in f64, and the result
-//! rounded back (`radix-mir-interpreter` `float_binop`); integer arithmetic is
-//! exact in i64 with floor division and divisor-sign remainder. The lowering
-//! mirrors those laws statement for statement, so a compiled chunk and an
-//! interpreted chunk produce identical bytes, including reduction fold order
-//! once `FilumReduce` is admitted. Dense f32 products on macOS use Accelerate's
-//! SIMD/parallel reduction instead of the scalar interpreter fold; they obey
+//! WHY byte-identity is the contract: narrow floats are computed as operands
+//! rounded to binary32, the operation in f64, and the result rounded back;
+//! integer arithmetic is exact in i64 with floor division and divisor-sign
+//! remainder. These are MIR's numeric laws, first defined by the retired MIR
+//! interpreter. The lowering mirrors them statement for statement, so a
+//! compiled chunk produces the bytes those laws define, including reduction
+//! fold order once `FilumReduce` is admitted. Dense f32 products on macOS use
+//! Accelerate's SIMD/parallel reduction instead of the scalar fold; they obey
 //! the device contract's magnitude-scaled reduction tolerance, not bit equality.
 //!
 //! TARGET: this module serves the CPU device engine; GPU lane paths (KIR on

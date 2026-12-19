@@ -21,8 +21,8 @@
 //! and paths use lossy UTF-8 conversion unless a capture asks for raw bytes. A `captura` deadline
 //! kills the child when it elapses; no output-size bound is imposed on any route. Process exit
 //! belongs to the runtime host, not this module. See [`crate::serve`] for
-//! registration, `radix-mir-interpreter/src/routes.rs` for interpreter conversion, and
-//! `runtime/rust/src/leaf.rs` for generated-runtime reply delivery. Async route spellings do not
+//! registration, `radix-mir-values/src/routes.rs` for runner-value conversion, and the Rust
+//! emitter plugin's runtime for generated-runtime reply delivery. Async route spellings do not
 //! schedule work here.
 
 #[cfg(test)]

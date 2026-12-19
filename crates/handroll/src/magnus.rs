@@ -2,8 +2,8 @@
 //!
 //! This module owns limb arithmetic, ordering, parsing, formatting, and numeric/byte conversions.
 //! Inputs and outputs are self-contained `Magnus` values, not HIR/MIR nodes or arena IDs. Compiler
-//! type selection and runtime carrier/trap policy live elsewhere: `radix-mir-interpreter/src/inf.rs`
-//! adapts these values and errors to interpreter results and applies its own resource ceilings.
+//! type selection and runtime carrier/trap policy live elsewhere: `radix-mir-values/src/inf.rs`
+//! adapts these values and errors to runner values and applies its own resource ceilings.
 //!
 //! Values use a sign and little-endian base-2^32 limbs. Constructors and arithmetic boundaries
 //! remove high zero limbs and clear the sign of zero; the unique zero is an empty magnitude.

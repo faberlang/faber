@@ -3,8 +3,7 @@
 //! Provides a minimal host implementing the `radix_mir_clif::abi` runtime
 //! callbacks (display tokens, text/list/record/option carriers, parameterized
 //! floats, decimals, complex numbers, fault messages, stepped generator
-//! producers, and trap capture) without depending on `radix-mir-interpreter`
-//! or `runtime/clif`.
+//! producers, and trap capture) without depending on `runtime/clif`.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
