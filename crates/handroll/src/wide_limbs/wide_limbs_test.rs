@@ -194,6 +194,92 @@ fn fixed_limb_arithmetic_matches_magnus_oracle() {
 }
 
 #[test]
+fn caller_sized_arithmetic_matches_exact_oracle_at_boundaries() {
+    for bits in [129_u16, 192, 255, 256, 257, 511, 512, 513] {
+        let half = Magnus::one().shl(u64::from(bits - 1)).unwrap();
+        let max = &half - &Magnus::one();
+        let values = [
+            -half.clone(),
+            -Magnus::from_i64(1),
+            Magnus::zero(),
+            Magnus::one(),
+            max.clone(),
+        ];
+        for a in &values {
+            for b in &values {
+                let lhs = limbs_from_magnus_signed(a, bits).unwrap();
+                let rhs = limbs_from_magnus_signed(b, bits).unwrap();
+                let expected = [a + b, a - b, a * b];
+                for (op, exact) in expected.iter().enumerate() {
+                    let mut out = vec![0xdead_beef; limb_count(bits)];
+                    match op {
+                        0 => limbs_add_into(&lhs, bits, true, &rhs, bits, true, bits, &mut out),
+                        1 => limbs_sub_into(&lhs, bits, true, &rhs, bits, true, bits, &mut out),
+                        _ => limbs_mul_into(&lhs, bits, true, &rhs, bits, true, bits, &mut out),
+                    }
+                    let wrapped = limbs_parse_decimal_wrapping(&exact.to_string(), bits).unwrap();
+                    assert_eq!(
+                        out.as_slice(),
+                        wrapped.as_ref(),
+                        "bits={bits}, op={op}, a={a}, b={b}"
+                    );
+                }
+            }
+        }
+        // A narrow signed operand must extend through the partial high word.
+        let lhs = limbs_from_magnus_signed(&-Magnus::from_i64(7), 65).unwrap();
+        let rhs = limbs_from_magnus_unsigned(&max, bits).unwrap();
+        let mut out = vec![0; limb_count(bits)];
+        limbs_mul_into(&lhs, 65, true, &rhs, bits, false, bits, &mut out);
+        let expected = (-Magnus::from_i64(7)) * &max;
+        assert_eq!(
+            out.as_slice(),
+            limbs_parse_decimal_wrapping(&expected.to_string(), bits)
+                .unwrap()
+                .as_ref()
+        );
+        let unsigned_max = &half + &max;
+        let lhs = limbs_from_magnus_unsigned(&unsigned_max, bits).unwrap();
+        for (op, expected) in [
+            &unsigned_max + &Magnus::one(),
+            &Magnus::zero() - &unsigned_max,
+            &unsigned_max * &unsigned_max,
+        ]
+        .iter()
+        .enumerate()
+        {
+            match op {
+                0 => limbs_add_into(&lhs, bits, false, &[1], 1, false, bits, &mut out),
+                1 => limbs_sub_into(&[0], 1, false, &lhs, bits, false, bits, &mut out),
+                _ => limbs_mul_into(&lhs, bits, false, &lhs, bits, false, bits, &mut out),
+            }
+            assert_eq!(
+                out.as_slice(),
+                limbs_parse_decimal_wrapping(&expected.to_string(), bits)
+                    .unwrap()
+                    .as_ref()
+            );
+        }
+    }
+}
+
+#[test]
+fn caller_sized_arithmetic_at_maximum_width() {
+    let bits = u16::MAX;
+    let count = limb_count(bits);
+    let mut max = vec![u64::MAX; count];
+    mask_in_place(&mut max, bits);
+    let mut out = vec![0; count];
+    limbs_add_into(&max, bits, false, &[1], 1, false, bits, &mut out);
+    assert!(out.iter().all(|&word| word == 0));
+    limbs_sub_into(&out.clone(), bits, false, &[1], 1, false, bits, &mut out);
+    assert_eq!(out, max);
+    limbs_mul_into(&max, bits, false, &[3], 2, false, bits, &mut out);
+    assert_eq!(out[0], u64::MAX - 2);
+    assert_eq!(&out[1..], &max[1..]);
+}
+
+#[test]
 fn fixed_limb_shifts_stores_and_floats_are_exact() {
     // 1 << 128 in u256, then / 2 -> 2^127.
     let one = limbs_from_u64_buf(1, 256);

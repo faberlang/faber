@@ -1,8 +1,8 @@
 //! Basic fixed-count `[u64]` limb arithmetic: addition, subtraction, multiplication,
 //! negation, absolute value, and sign.
 //!
-//! All scratch buffers use [`LimbBuf`] (fixed-capacity inline `[u64; MAX_LIMBS]` on the
-//! stack across the entire static width domain `1..=65535`, with zero heap allocation).
+//! The `*_into` operations use caller-provided output storage. The owned
+//! variants retain the fixed-capacity inline `LimbBuf` representation.
 
 use super::{
     LimbBuf, abs_magnitude, extend_into, is_negative_signed, is_zero, limb_count, mask_in_place,
@@ -22,6 +22,25 @@ pub fn limbs_add(
 ) -> LimbBuf {
     let count = limb_count(dst_bits);
     let mut out = LimbBuf::zeroed(count);
+    limbs_add_into(
+        lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, &mut out,
+    );
+    out
+}
+
+/// Add into caller-provided storage, whose length must equal `limb_count(dst_bits)`.
+pub fn limbs_add_into(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    out: &mut [u64],
+) {
+    let count = limb_count(dst_bits);
+    assert_eq!(out.len(), count);
     let mut carry = false;
     for i in 0..count {
         let a = read_sign_extended(lhs, lh_bits, lh_signed, i);
@@ -31,8 +50,7 @@ pub fn limbs_add(
         out[i] = s2;
         carry = c1 || c2;
     }
-    mask_in_place(&mut out, dst_bits);
-    out
+    mask_in_place(out, dst_bits);
 }
 
 /// Two's-complement subtraction directly on fixed-count limbs, masked to `dst_bits`.
@@ -48,6 +66,25 @@ pub fn limbs_sub(
 ) -> LimbBuf {
     let count = limb_count(dst_bits);
     let mut out = LimbBuf::zeroed(count);
+    limbs_sub_into(
+        lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, &mut out,
+    );
+    out
+}
+
+/// Subtract into caller-provided storage, whose length must equal `limb_count(dst_bits)`.
+pub fn limbs_sub_into(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    out: &mut [u64],
+) {
+    let count = limb_count(dst_bits);
+    assert_eq!(out.len(), count);
     let mut borrow = false;
     for i in 0..count {
         let a = read_sign_extended(lhs, lh_bits, lh_signed, i);
@@ -57,8 +94,7 @@ pub fn limbs_sub(
         out[i] = d2;
         borrow = b1 || b2;
     }
-    mask_in_place(&mut out, dst_bits);
-    out
+    mask_in_place(out, dst_bits);
 }
 
 /// Schoolbook low-`n` multiplication of two sign-extended fixed-count limb operands,
@@ -74,27 +110,37 @@ pub fn limbs_mul(
     dst_bits: u16,
 ) -> LimbBuf {
     let count = limb_count(dst_bits);
-    let mut a = LimbBuf::zeroed(count);
-    let mut b = LimbBuf::zeroed(count);
-    extend_into(lhs, lh_bits, lh_signed, &mut a);
-    extend_into(rhs, rh_bits, rh_signed, &mut b);
     let mut out = LimbBuf::zeroed(count);
-    mul_low_limbs(&a, &b, &mut out);
-    mask_in_place(&mut out, dst_bits);
+    limbs_mul_into(
+        lhs, lh_bits, lh_signed, rhs, rh_bits, rh_signed, dst_bits, &mut out,
+    );
     out
 }
 
-/// Compute `out = (a * b) mod 2^(64 * out.len())` into zeroed `out`.
-pub(super) fn mul_low_limbs(a: &[u64], b: &[u64], out: &mut [u64]) {
-    let n = out.len();
-    for (i, &ai) in a.iter().take(n).enumerate() {
+/// Multiply into caller-provided storage, whose length must equal `limb_count(dst_bits)`.
+/// Only the low destination bits are retained.
+pub fn limbs_mul_into(
+    lhs: &[u64],
+    lh_bits: u16,
+    lh_signed: bool,
+    rhs: &[u64],
+    rh_bits: u16,
+    rh_signed: bool,
+    dst_bits: u16,
+    out: &mut [u64],
+) {
+    let count = limb_count(dst_bits);
+    assert_eq!(out.len(), count);
+    out.fill(0);
+    for i in 0..count {
+        let ai = read_sign_extended(lhs, lh_bits, lh_signed, i);
         if ai == 0 {
             continue;
         }
-        let mut carry: u128 = 0;
-        let ai_wide = u128::from(ai);
-        for (j, &bj) in b.iter().take(n - i).enumerate() {
-            let acc = u128::from(out[i + j]) + ai_wide * u128::from(bj) + carry;
+        let mut carry = 0_u128;
+        for j in 0..count - i {
+            let bj = read_sign_extended(rhs, rh_bits, rh_signed, j);
+            let acc = u128::from(out[i + j]) + u128::from(ai) * u128::from(bj) + carry;
             #[allow(clippy::cast_possible_truncation)]
             {
                 out[i + j] = acc as u64;
@@ -102,6 +148,7 @@ pub(super) fn mul_low_limbs(a: &[u64], b: &[u64], out: &mut [u64]) {
             carry = acc >> 64;
         }
     }
+    mask_in_place(out, dst_bits);
 }
 
 /// Exact arithmetic negation (`-a`) directly on fixed-count limbs.

@@ -257,6 +257,43 @@ unsafe fn write_wide_slot_extended(
     }
 }
 
+/// Write a scalar's low words and extension directly into the destination slot.
+/// WHY: Constructing a `LimbBuf` reserves the maximum static width even for two words.
+///
+/// # Safety
+/// `out` must be a writable, aligned slot for `bits`.
+unsafe fn write_scalar_slot(
+    out: *mut u8,
+    bits: u16,
+    signed: bool,
+    is_bits: bool,
+    low: u64,
+    high: u64,
+    fill: u64,
+) {
+    let count = core_limbs::limb_count(bits);
+    if count <= 2 {
+        unsafe { write_wide_slot(out, bits, signed, is_bits, &[low, high]) };
+        return;
+    }
+    let header = WideLimbsHeader {
+        bits,
+        signed: u8::from(signed),
+        is_bits: u8::from(is_bits),
+        limb_count: u32::try_from(count).unwrap_or(0),
+    };
+    unsafe {
+        out.cast::<WideLimbsHeader>().write(header);
+        let payload = out.add(HEADER_SIZE).cast::<u64>();
+        payload.write(low);
+        payload.add(1).write(high);
+        for index in 2..count {
+            payload.add(index).write(fill);
+        }
+        *payload.add(count - 1) &= core_limbs::top_limb_mask(bits);
+    }
+}
+
 /// Read header and inline limb slice from either a stack-slot or arena-boxed wide value.
 ///
 /// # Safety
@@ -437,20 +474,53 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_copy(
         return;
     }
     let dst_bits = width_bits(dst_bits);
-    let (header, limbs) = unsafe { header_and_limbs(src) };
-    let copy_bits = if header.bits <= dst_bits {
-        header.bits
-    } else {
-        dst_bits
+    // Read the header first and move the payload before writing the header. The
+    // slots may overlap in either direction.
+    let header = unsafe { *src.cast::<WideLimbsHeader>() };
+    let copy_bits = header.bits.min(dst_bits);
+    let count = core_limbs::limb_count(copy_bits);
+    if count <= 2 {
+        let payload = unsafe { src.add(HEADER_SIZE).cast::<u64>() };
+        let low = unsafe { payload.read() };
+        let high = if count == 2 {
+            unsafe { payload.add(1).read() }
+        } else {
+            0
+        };
+        unsafe {
+            write_wide_slot(
+                dst,
+                copy_bits,
+                header.signed != 0,
+                header.is_bits != 0,
+                &[low, high],
+            )
+        };
+        return;
+    }
+    unsafe { copy_wide_payload(dst, src, header, copy_bits, count) };
+}
+
+/// Move a multiword payload after saving its header, preserving overlapping slots.
+#[inline(never)]
+unsafe fn copy_wide_payload(
+    dst: *mut u8,
+    src: *const u8,
+    header: WideLimbsHeader,
+    copy_bits: u16,
+    count: usize,
+) {
+    let copied_header = WideLimbsHeader {
+        bits: copy_bits,
+        signed: header.signed,
+        is_bits: header.is_bits,
+        limb_count: u32::try_from(count).unwrap_or(0),
     };
     unsafe {
-        write_wide_slot(
-            dst,
-            copy_bits,
-            header.signed != 0,
-            header.is_bits != 0,
-            limbs,
-        );
+        let payload = dst.add(HEADER_SIZE).cast::<u64>();
+        std::ptr::copy(src.add(HEADER_SIZE).cast::<u64>(), payload, count);
+        dst.cast::<WideLimbsHeader>().write(copied_header);
+        *payload.add(count - 1) &= core_limbs::top_limb_mask(copy_bits);
     }
 }
 
@@ -469,12 +539,22 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_from_i64(
     is_bits: i32,
 ) {
     let bits = width_bits(bits);
-    let limbs = if is_bits != 0 {
-        core_limbs::limbs_from_u64_buf(value.cast_unsigned(), bits)
+    let fill = if is_bits == 0 && value < 0 {
+        u64::MAX
     } else {
-        core_limbs::limbs_from_i128_buf(i128::from(value), bits)
+        0
     };
-    unsafe { write_wide_slot(out, bits, signed != 0, is_bits != 0, &limbs) };
+    unsafe {
+        write_scalar_slot(
+            out,
+            bits,
+            signed != 0,
+            is_bits != 0,
+            value.cast_unsigned(),
+            fill,
+            fill,
+        )
+    };
 }
 
 /// Construct a wide value from an unsigned `u64` directly into stack slot `out`.
@@ -492,8 +572,17 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_from_u64(
     is_bits: i32,
 ) {
     let bits = width_bits(bits);
-    let limbs = core_limbs::limbs_from_u64_buf(value.cast_unsigned(), bits);
-    unsafe { write_wide_slot(out, bits, signed != 0, is_bits != 0, &limbs) };
+    unsafe {
+        write_scalar_slot(
+            out,
+            bits,
+            signed != 0,
+            is_bits != 0,
+            value.cast_unsigned(),
+            0,
+            0,
+        )
+    };
 }
 
 /// Construct a wide value from a signed 128-bit `(low, high)` pair directly into stack slot `out`.
@@ -512,9 +601,18 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_from_i128(
     is_bits: i32,
 ) {
     let bits = width_bits(bits);
-    let value = join_wide(low, high);
-    let limbs = core_limbs::limbs_from_i128_buf(value, bits);
-    unsafe { write_wide_slot(out, bits, signed != 0, is_bits != 0, &limbs) };
+    let fill = if high < 0 { u64::MAX } else { 0 };
+    unsafe {
+        write_scalar_slot(
+            out,
+            bits,
+            signed != 0,
+            is_bits != 0,
+            low.cast_unsigned(),
+            high.cast_unsigned(),
+            fill,
+        )
+    };
 }
 
 /// Construct a wide value from canonical decimal digits (`MirConstant::Magnus`) directly
@@ -662,6 +760,14 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
         return;
     }
 
+    if matches!(op, 0..=2) {
+        unsafe {
+            wide_add_sub_mul(
+                out, op, ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
+            )
+        };
+        return;
+    }
     if matches!(op, 3 | 4) {
         unsafe {
             wide_division(
@@ -686,6 +792,74 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_binop(
             out, op, ll, lh.bits, l_signed, rl, rh.bits, r_signed, dst_bits, dst_signed,
         )
     };
+}
+
+// Separate frames keep larger scratch classes off the common arithmetic paths.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn wide_add_sub_mul(
+    out: *mut u8,
+    op: i32,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) {
+    macro_rules! run {
+        ($words:literal) => {
+            unsafe {
+                wide_add_sub_mul_scratch::<$words>(
+                    out, op, ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, dst_signed,
+                )
+            }
+        };
+    }
+    match core_limbs::limb_count(dst_bits) {
+        0..=4 => run!(4),
+        5..=8 => run!(8),
+        9..=16 => run!(16),
+        17..=32 => run!(32),
+        33..=64 => run!(64),
+        65..=128 => run!(128),
+        129..=256 => run!(256),
+        257..=512 => run!(512),
+        _ => run!(1024),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn wide_add_sub_mul_scratch<const WORDS: usize>(
+    out: *mut u8,
+    op: i32,
+    ll: &[u64],
+    l_bits: u16,
+    l_signed: bool,
+    rl: &[u64],
+    r_bits: u16,
+    r_signed: bool,
+    dst_bits: u16,
+    dst_signed: bool,
+) {
+    let mut scratch = [0_u64; WORDS];
+    let result = &mut scratch[..core_limbs::limb_count(dst_bits)];
+    match op {
+        0 => {
+            core_limbs::limbs_add_into(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result)
+        }
+        1 => {
+            core_limbs::limbs_sub_into(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result)
+        }
+        2 => {
+            core_limbs::limbs_mul_into(ll, l_bits, l_signed, rl, r_bits, r_signed, dst_bits, result)
+        }
+        _ => exact_trap("invalid wide integer arithmetic operator"),
+    }
+    unsafe { write_wide_slot(out, dst_bits, dst_signed, false, result) };
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1027,6 +1201,48 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_store(
     let is_signed = dst_signed != 0;
     let (oh, ol) = unsafe { header_and_limbs(operand) };
     let src_signed = oh.signed != 0 && oh.is_bits == 0;
+    if dst_bits <= 128 {
+        let fits =
+            policy == 1 || core_limbs::fits_width(ol, oh.bits, src_signed, dst_bits, is_signed);
+        if fits || policy == 2 {
+            // Snapshot before writing so an overlapping destination cannot change the input.
+            let mut words = [0; 2];
+            if fits {
+                core_limbs::extend_into(ol, oh.bits, src_signed, &mut words);
+            } else {
+                let negative = src_signed && core_limbs::is_negative_signed(ol, oh.bits);
+                if negative && is_signed {
+                    let sign = usize::from(dst_bits - 1);
+                    words[sign / 64] = 1 << (sign % 64);
+                } else if !negative {
+                    words.fill(u64::MAX);
+                    if is_signed {
+                        let sign = usize::from(dst_bits - 1);
+                        words[sign / 64] &= !(1 << (sign % 64));
+                    }
+                }
+            }
+            PARSE_STATUS.store(0, AtomicOrdering::Relaxed);
+            unsafe { write_wide_slot(out, dst_bits, is_signed, false, &words) };
+            return;
+        }
+    }
+    unsafe { wide_store_fallback(out, ol, oh, dst_bits, is_signed, policy, trap_ptr, trap_len) };
+}
+
+/// Keep maximum-width scratch out of the scalar store's stack frame.
+#[inline(never)]
+unsafe fn wide_store_fallback(
+    out: *mut u8,
+    ol: &[u64],
+    oh: WideLimbsHeader,
+    dst_bits: u16,
+    is_signed: bool,
+    policy: i32,
+    trap_ptr: *const u8,
+    trap_len: i64,
+) {
+    let src_signed = oh.signed != 0 && oh.is_bits == 0;
     match policy {
         1 => {
             let result = core_limbs::store_wrapping(ol, oh.bits, src_signed, dst_bits);
@@ -1302,6 +1518,10 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_format(
 #[cfg(test)]
 #[path = "wide_index_test.rs"]
 mod wide_index_test;
+
+#[cfg(test)]
+#[path = "wide_conversion_test.rs"]
+mod wide_conversion_test;
 
 #[cfg(test)]
 #[path = "wide_pow_test.rs"]

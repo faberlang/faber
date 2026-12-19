@@ -141,6 +141,17 @@ fn wide_binop_matches_limbs_for_mixed_widths_and_signs() {
 }
 
 #[test]
+fn wide_add_sub_mul_scratch_classes_match_limbs() {
+    for bits in [129, 192, 255, 256, 257, 511, 512, 513, u16::MAX] {
+        for op in 0..=2 {
+            // Narrow signed and unsigned inputs exercise extension into every class.
+            compare(&[u64::MAX - 6], 64, true, &[3], 2, false, bits, true, op);
+            compare(&[u64::MAX], 64, false, &[1], 1, false, bits, false, op);
+        }
+    }
+}
+
+#[test]
 fn wide_binop_division_by_zero_traps() {
     if let Ok(op) = std::env::var("WIDE_BINOP_ZERO_CASE") {
         let op: i32 = op.parse().unwrap();
