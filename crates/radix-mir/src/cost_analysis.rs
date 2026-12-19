@@ -1,4 +1,4 @@
-//! Static conversion-cost estimates and per-site annotations over validated MIR.
+//! Static conversion-cost estimates and integer operation facts over validated MIR.
 //!
 //! Owns the relative logarithmic cost vocabulary, revisable family-to-tag table, conversion
 //! classifier, site collection, and per-function summaries. The classifier reads conversion flavor
@@ -34,10 +34,10 @@ use crate::read_analysis::{
 };
 use crate::visit::terminator_successors;
 use crate::{
-    MirAggregate, MirAggregateFields, MirAggregateItem, MirBlockId, MirCallee, MirConversion,
-    MirConversionFlavor, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand,
-    MirPlace, MirPlaceBase, MirRuntimeCall, MirStatement, MirStatementKind, MirTempId,
-    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind, ValidatedMir,
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirBinOp, MirBlockId, MirCallee,
+    MirConversion, MirConversionFlavor, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId,
+    MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall, MirStatement, MirStatementKind, MirTempId,
+    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind, ValidatedMir,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -453,6 +453,214 @@ fn round_log10(element_count: u64) -> u8 {
     // Squaring compares n with 10^floor * sqrt(10) exactly, avoiding floating-point log rounding.
     let rounds_up = n.saturating_mul(n) >= pow.saturating_mul(pow).saturating_mul(10);
     floor.saturating_add(u8::from(rounds_up))
+}
+
+/// Width of an integer's semantic type, as recorded in MIR.
+///
+/// A fixed width can be a rounded type chosen by inference. It does not establish
+/// the minimum number of bits required by a particular operation or value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerWidth {
+    /// Width of the semantic integer type in bits.
+    Fixed(u16),
+    /// The semantic type is `inf`.
+    Unbounded,
+    /// The operand has no directly recoverable integer type in this walk.
+    Unknown,
+}
+
+/// Precision known from the operation's semantic types, independent of a backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerPrecision {
+    /// All operand and result widths are statically fixed.
+    Static,
+    /// At least one operand or the result has unbounded type.
+    Unbounded,
+    /// At least one width is unknown and none is known to be unbounded.
+    Unknown,
+}
+
+/// Integer operation as represented in MIR, including any word-division policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerOperation {
+    /// One-input operation.
+    Unary(MirUnOp),
+    /// Two-input operation.
+    Binary(MirBinOp),
+}
+
+/// Type facts for one integer arithmetic operation. No backend costs are inferred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerOperationSite {
+    /// Containing function in the validated program.
+    pub function: MirFunctionId,
+    /// Containing block.
+    pub block: MirBlockId,
+    /// Source byte range of the computation, without a file identity.
+    pub span: Span,
+    /// Operation applied to the operands.
+    pub operation: IntegerOperation,
+    /// Operand widths in evaluation order. Unary operations have no second operand.
+    pub operands: [Option<IntegerWidth>; 2],
+    /// Semantic result type width, before any subsequent store conversion.
+    pub result: IntegerWidth,
+    /// Precision derived from the widths, without predicting allocation or runtime.
+    pub precision: IntegerPrecision,
+    /// Whether the block belongs to the same loop-member set used by conversion sites.
+    pub hot: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum IntegerSlot {
+    Local(MirLocalId),
+    Temp(MirTempId),
+}
+
+impl From<&MirPlaceBase> for IntegerSlot {
+    fn from(base: &MirPlaceBase) -> Self {
+        match base {
+            MirPlaceBase::Local(id) => Self::Local(*id),
+            MirPlaceBase::Temp(id) => Self::Temp(*id),
+        }
+    }
+}
+
+/// Collect scalar integer arithmetic and bitwise operations in stored traversal order.
+///
+/// Operand types are read from direct local, temporary and same-block value
+/// references. Projected places and untyped literals are reported as unknown.
+/// Only operations with an integer result type are included. Comparisons,
+/// conversions and store checks remain separate from this view.
+#[must_use]
+pub fn integer_operation_sites(validated: &ValidatedMir<'_>) -> Vec<IntegerOperationSite> {
+    let types = validated.validation().types.as_table();
+    let mut sites = Vec::new();
+    for function in &validated.program().functions {
+        let mut slots = FxHashMap::default();
+        for local in &function.locals {
+            slots.insert(IntegerSlot::Local(local.id), local.ty);
+        }
+        for param in &function.params {
+            slots.insert(IntegerSlot::Local(param.local), param.ty);
+        }
+        for temp in &function.temps {
+            slots.insert(IntegerSlot::Temp(temp.id), temp.ty);
+        }
+        let hot_blocks = loop_member_blocks(function);
+        for block in &function.blocks {
+            let mut values = FxHashMap::default();
+            for statement in &block.statements {
+                let MirStatementKind::Assign { value, .. } = &statement.kind else {
+                    continue;
+                };
+                if let Some(site) = integer_site(
+                    function.id,
+                    block.id,
+                    value,
+                    hot_blocks.contains(&block.id),
+                    &slots,
+                    &values,
+                    types,
+                ) {
+                    sites.push(site);
+                }
+                values.insert(value.id, value.ty);
+            }
+        }
+    }
+    sites
+}
+
+fn integer_site(
+    function: MirFunctionId,
+    block: MirBlockId,
+    value: &MirValue,
+    hot: bool,
+    slots: &FxHashMap<IntegerSlot, MirType>,
+    values: &FxHashMap<MirValueId, MirType>,
+    types: &TypeTable,
+) -> Option<IntegerOperationSite> {
+    let result = integer_width(value.ty, types)?;
+    let operand_width = |operand: &MirOperand| {
+        let ty = match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                slots.get(&IntegerSlot::from(&place.base))
+            }
+            MirOperand::Temp(id) => slots.get(&IntegerSlot::Temp(*id)),
+            MirOperand::Value(id) => values.get(id),
+            _ => None,
+        };
+        ty.and_then(|ty| integer_width(*ty, types))
+            .unwrap_or(IntegerWidth::Unknown)
+    };
+    let (operation, operands) = match &value.kind {
+        MirValueKind::Unary {
+            op: op @ (MirUnOp::Neg | MirUnOp::BitNot),
+            operand,
+        } => (
+            IntegerOperation::Unary(*op),
+            [Some(operand_width(operand)), None],
+        ),
+        MirValueKind::Binary {
+            op:
+                op @ (MirBinOp::Add
+                | MirBinOp::Sub
+                | MirBinOp::Mul
+                | MirBinOp::Div
+                | MirBinOp::Mod
+                | MirBinOp::DivWord(_)
+                | MirBinOp::ModWord(_)
+                | MirBinOp::BitAnd
+                | MirBinOp::BitOr
+                | MirBinOp::BitXor
+                | MirBinOp::Shl
+                | MirBinOp::Shr),
+            lhs,
+            rhs,
+        } => (
+            IntegerOperation::Binary(*op),
+            [Some(operand_width(lhs)), Some(operand_width(rhs))],
+        ),
+        _ => return None,
+    };
+    let widths = || operands.iter().flatten().copied().chain([result]);
+    let precision = if widths().any(|width| width == IntegerWidth::Unbounded) {
+        IntegerPrecision::Unbounded
+    } else if widths().any(|width| width == IntegerWidth::Unknown) {
+        IntegerPrecision::Unknown
+    } else {
+        IntegerPrecision::Static
+    };
+    Some(IntegerOperationSite {
+        function,
+        block,
+        span: value.span,
+        operation,
+        operands,
+        result,
+        precision,
+        hot,
+    })
+}
+
+fn integer_width(ty: MirType, types: &TypeTable) -> Option<IntegerWidth> {
+    let width = match type_kind(types, ty) {
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            return Some(IntegerWidth::Fixed(64));
+        }
+        Type::Primitive(Primitive::Unsigned) => return Some(IntegerWidth::Fixed(64)),
+        Type::SizedNumeric(Primitive::Int, width)
+        | Type::ModularWord(width)
+        | Type::SaturatingWord(width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => *width,
+        _ => return None,
+    };
+    if width.is_unbounded() {
+        Some(IntegerWidth::Unbounded)
+    } else {
+        width.int_bit_width().map(IntegerWidth::Fixed)
+    }
 }
 
 /// Origin of a cost site.

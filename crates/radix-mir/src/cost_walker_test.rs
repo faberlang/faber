@@ -556,3 +556,219 @@ fn rollup_reports_dominant_class_and_histogram() {
     assert_eq!(rollup.uncosted, 1);
     assert_eq!(rollup.hot, 0);
 }
+
+fn binary_statement(
+    id: u32,
+    dest: u32,
+    ty: MirType,
+    op: crate::MirBinOp,
+    lhs: MirOperand,
+    rhs: MirOperand,
+) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(dest)),
+            value: MirValue {
+                id: MirValueId(id),
+                kind: MirValueKind::Binary { op, lhs, rhs },
+                ty,
+                span: site_span(100 + id * 10),
+            },
+        },
+        span: site_span(101 + id * 10),
+    }
+}
+
+#[test]
+fn integer_sites_report_semantic_widths_without_backend_predictions() {
+    use crate::MirBinOp as Op;
+    use IntegerPrecision as P;
+    use IntegerWidth as W;
+    let mut types = TypeTable::new();
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let u128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128)));
+    let u256_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256)));
+    let inf_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::Inf));
+    let flag = prim(&types, Primitive::Bool);
+    let statements = vec![
+        binary_statement(0, 10, u64_ty, Op::Add, place(1), place(1)),
+        // u64 + u64 may need 65 bits. MIR records the rounded u128 type.
+        binary_statement(1, 11, u128_ty, Op::Add, place(2), place(2)),
+        binary_statement(2, 12, u256_ty, Op::Mul, place(3), place(3)),
+        binary_statement(3, 13, u128_ty, Op::Div, place(3), place(3)),
+        binary_statement(4, 14, u128_ty, Op::Shl, place(3), place(1)),
+        binary_statement(5, 15, inf_ty, Op::Add, place(4), place(4)),
+        binary_statement(
+            6,
+            16,
+            u64_ty,
+            Op::Sub,
+            place(2),
+            MirOperand::Constant(MirConstant::Int(1)),
+        ),
+    ];
+    let locals = vec![
+        local(10, u64_ty),
+        local(11, u128_ty),
+        local(12, u256_ty),
+        local(13, u128_ty),
+        local(14, u128_ty),
+        local(15, inf_ty),
+        local(16, u64_ty),
+        local(17, u64_ty),
+        local(18, u32_ty),
+        local(19, u32_ty),
+    ];
+    let program = program(function(
+        &types,
+        vec![
+            param(0, flag),
+            param(1, u32_ty),
+            param(2, u64_ty),
+            param(3, u128_ty),
+            param(4, inf_ty),
+        ],
+        locals,
+        vec![
+            block(
+                0,
+                vec![],
+                MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: place(0),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span: Span::default(),
+                },
+            ),
+            block(
+                1,
+                statements,
+                MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(0)),
+                    span: Span::default(),
+                },
+            ),
+            block(
+                2,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(18)),
+                            value: MirValue {
+                                id: MirValueId(7),
+                                kind: MirValueKind::Unary {
+                                    op: crate::MirUnOp::BitNot,
+                                    operand: place(1),
+                                },
+                                ty: u32_ty,
+                                span: site_span(200),
+                            },
+                        },
+                        span: site_span(201),
+                    },
+                    binary_statement(
+                        8,
+                        19,
+                        u32_ty,
+                        Op::BitAnd,
+                        MirOperand::Value(MirValueId(7)),
+                        place(1),
+                    ),
+                    convert_stmt(site_span(300), 17, runtime(u128_ty, u64_ty), place(3)),
+                ],
+                ret(),
+            ),
+        ],
+    ));
+    let validated = ValidatedMir::new(program, MirValidationContext::new(&types))
+        .unwrap_or_else(|errors| panic!("fixture must validate: {errors:?}"));
+    let sites = integer_operation_sites(&validated);
+    assert_eq!(sites.len(), 9);
+    let expected = [
+        (
+            Op::Add,
+            [Some(W::Fixed(32)), Some(W::Fixed(32))],
+            W::Fixed(64),
+            P::Static,
+        ),
+        (
+            Op::Add,
+            [Some(W::Fixed(64)), Some(W::Fixed(64))],
+            W::Fixed(128),
+            P::Static,
+        ),
+        (
+            Op::Mul,
+            [Some(W::Fixed(128)), Some(W::Fixed(128))],
+            W::Fixed(256),
+            P::Static,
+        ),
+        (
+            Op::Div,
+            [Some(W::Fixed(128)), Some(W::Fixed(128))],
+            W::Fixed(128),
+            P::Static,
+        ),
+        (
+            Op::Shl,
+            [Some(W::Fixed(128)), Some(W::Fixed(32))],
+            W::Fixed(128),
+            P::Static,
+        ),
+        (
+            Op::Add,
+            [Some(W::Unbounded), Some(W::Unbounded)],
+            W::Unbounded,
+            P::Unbounded,
+        ),
+        (
+            Op::Sub,
+            [Some(W::Fixed(64)), Some(W::Unknown)],
+            W::Fixed(64),
+            P::Unknown,
+        ),
+    ];
+    for (index, (site, (op, operands, result, precision))) in sites.iter().zip(expected).enumerate()
+    {
+        assert_eq!(site.operation, IntegerOperation::Binary(op));
+        assert_eq!(site.operands, operands);
+        assert_eq!(site.result, result);
+        assert_eq!(site.precision, precision);
+        assert_eq!(
+            site.span,
+            site_span(100 + u32::try_from(index).unwrap() * 10)
+        );
+        assert_eq!(site.block, MirBlockId(1));
+        assert!(site.hot);
+    }
+    assert_eq!(
+        sites[7].operation,
+        IntegerOperation::Unary(crate::MirUnOp::BitNot)
+    );
+    assert_eq!(sites[7].operands, [Some(W::Fixed(32)), None]);
+    assert_eq!(sites[7].result, W::Fixed(32));
+    assert_eq!(sites[7].precision, P::Static);
+    assert_eq!(sites[7].span, site_span(200));
+    assert_eq!(sites[7].block, MirBlockId(2));
+    assert!(!sites[7].hot);
+    assert_eq!(sites[8].operation, IntegerOperation::Binary(Op::BitAnd));
+    assert_eq!(sites[8].operands, [Some(W::Fixed(32)), Some(W::Fixed(32))]);
+    assert_eq!(sites[8].precision, P::Static);
+    assert!(!sites[8].hot);
+    // The narrowing remains a separate conversion with its original summary.
+    let conversions = cost_sites(&validated);
+    assert_eq!(conversions.len(), 1);
+    assert_eq!(conversions[0].span, site_span(300));
+    assert!(!conversions[0].hot);
+    assert_eq!(conversions[0].family, CostFamily::Cast);
+    assert_eq!(conversions[0].tag, CostTag::Class(CostClass::C0));
+    assert_eq!(
+        cost_rollups(&conversions)[0].class_histogram,
+        vec![(CostClass::C0, 1)]
+    );
+}
