@@ -511,6 +511,9 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     __faber_rt_v1_array_contains(h, val) {
       return handles.get(h).items.includes(val) ? 1 : 0;
     },
+    __faber_rt_v1_array_contains_f64(h, val) {
+      return handles.get(h).items.some((x) => x === val) ? 1 : 0;
+    },
     __faber_rt_v1_array_reverse(h) {
       const arr = handles.get(h);
       arr.items.reverse();
@@ -663,6 +666,31 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const b = handles.get(bH).items;
       for (const x of b) if (!a.has(x)) return 0;
       return 1;
+    },
+    __faber_rt_v1_interval_new(start, end, step, inclusive, hasStep) {
+      const s = BigInt(start);
+      const e = BigInt(end);
+      let stride = 1n;
+      if (hasStep) {
+        stride = BigInt(step);
+        if (stride <= 0n) {
+          if (raiseHostError("range step must be positive")) return 0;
+          throw new Error("range step must be positive");
+        }
+      } else if (s > e) {
+        if (raiseHostError("interval bounds must be monotonic (start ≼ end)")) return 0;
+        throw new Error("interval bounds must be monotonic (start ≼ end)");
+      }
+      return handles.alloc({ kind: "range", start: s, end: e, step: stride, inclusive: inclusive !== 0 });
+    },
+    __faber_rt_v1_interval_contains(h, val) {
+      const r = handles.get(h);
+      const v = BigInt(val);
+      const inBounds = r.start <= r.end
+        ? v >= r.start && (r.inclusive ? v <= r.end : v < r.end)
+        : v <= r.start && (r.inclusive ? v >= r.end : v > r.end);
+      if (!inBounds) return 0;
+      return (v - r.start) % r.step === 0n ? 1 : 0;
     },
     __faber_rt_v1_f64_slice_write(arrH, offset) {
       const mem = getMemory();

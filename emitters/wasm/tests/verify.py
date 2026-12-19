@@ -200,6 +200,7 @@ def test_fixtures_parity():
             "list_handle_slice",
             "wide_when_join",
             "set_methods_and_iter",
+            "membership",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
