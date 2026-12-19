@@ -43,7 +43,9 @@ mod file_frontmatter;
 mod frontmatter;
 mod insere;
 mod portable_import_digest;
-pub use portable_import_digest::{portable_hir_imported_interface_digests, portable_hir_interface_digest};
+pub use portable_import_digest::{
+    portable_hir_imported_interface_digests, portable_hir_interface_digest, try_portable_hir_interface_digest,
+};
 #[cfg(feature = "hir-fhir")]
 mod portable_hir_input;
 #[cfg(feature = "hir-fhir")]
