@@ -385,6 +385,10 @@ pub enum WarningKind {
     /// A generic type parameter is named a bare numeric-family keyword (`float`, `signed`, …)
     /// with no following identifier, so the name is an unconstrained parameter.
     BareNumericFamilyTypeParam,
+    /// The top-of-file header comment block exceeds the configured line budget.
+    LargeHeaderComment,
+    /// The top-of-file header comment contains a license or SPDX notice.
+    LicenseComment,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

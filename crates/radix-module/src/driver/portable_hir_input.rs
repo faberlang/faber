@@ -293,6 +293,7 @@ pub(super) fn neutral_policy(session: &Session, peeled: &PeeledSource<'_>, reque
     bail!(session.config.import_path_templates.is_some());
     bail!(session.config.complexity_budget.is_some());
     bail!(session.config.kernel_complexity_budget.is_some());
+    bail!(session.config.header_comment_budget.is_some());
     bail!(session.config.deny_kernel_tiers);
     bail!(session.config.deterministic_kernels);
     bail!(session.config.providers_none);
@@ -305,6 +306,7 @@ pub(super) fn neutral_policy(session: &Session, peeled: &PeeledSource<'_>, reque
     bail!(!session.config.lint_annotation_bindings.is_empty());
     bail!(request.cli_program.is_some());
     bail!(request.contract.self_test_import.is_some());
+    bail!(request.contract.is_test_section);
     // The actual merged reader rows, not merely a locale name or file path,
     // establish that producer and consumer lex and resolve the same vocabulary.
     match session.config.locale_pack.as_ref() {

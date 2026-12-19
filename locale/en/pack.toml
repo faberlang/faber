@@ -8208,6 +8208,14 @@ help = "write a parameter name after the marker, for example `{name} T`"
 message = "postfix `{delimiter}` continues on a new line without deeper indentation"
 help = "indent the continuation deeper than the start of the statement"
 
+[diagnostics.W0070]
+message = "file header comment has {lines} lines, exceeding the budget of {budget}"
+help = "move extended documentation, rationale, or math to a `+++ latex explain` section above `+++ faber`, or adjust `[check] header-comment-budget` in `faber.toml` (`0` disables)"
+
+[diagnostics.W0071]
+message = "license notice in comments belongs in a `+++ license` section"
+help = "move the license notice to a `+++ license <type>` section (e.g. `+++ license mit` or `+++ license apache-2.0`) above `+++ faber`"
+
 [diagnostics.ERR001]
 message = "file not found"
 help = "Verify that the path exists and is accessible."

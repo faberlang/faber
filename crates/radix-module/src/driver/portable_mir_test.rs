@@ -89,6 +89,7 @@ fn mir_freshness_matches_rejects_unresolvable_imports() {
         namespace_declarations: std::collections::BTreeMap::new(),
         default_import_names: std::collections::BTreeMap::new(),
         self_test_import: None,
+        is_test_section: false,
     };
     let empty_digest_stamp = portable_mir_freshness_stamp(source, &[], &policy());
     assert!(
@@ -118,6 +119,7 @@ fn mir_freshness_matches_accepts_matching_stamp_with_no_imports() {
         namespace_declarations: std::collections::BTreeMap::new(),
         default_import_names: std::collections::BTreeMap::new(),
         self_test_import: None,
+        is_test_section: false,
     };
     let stamp = portable_mir_freshness_stamp(source, &[], &policy());
     assert!(

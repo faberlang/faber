@@ -1784,3 +1784,112 @@ fn check_test_only_checks_bodies_without_running_them() {
         assert_eq!(result.success, source == good, "{:?}", result.diagnostics);
     }
 }
+
+#[test]
+fn header_comment_warnings_skip_colocated_and_standalone_test_sections() {
+    let long_header = (1..=12)
+        .map(|i| format!("# line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    // Standalone test-only file: neither W0070 nor W0071 may fire.
+    let standalone_large =
+        format!("+++ toml\nlocale = \"en\"\n\n+++ faber test\n{long_header}\ntest \"ok\" {{ assert 1 ≡ 1 }}\n");
+    let result = super::check_diagnostics_for_source("only-large.fab", &standalone_large, false);
+    assert!(
+        result.diagnostics.iter().all(|d| !matches!(
+            d.diagnostic_id,
+            Some(
+                crate::diagnostics::DiagnosticId::LargeHeaderComment | crate::diagnostics::DiagnosticId::LicenseComment
+            )
+        )),
+        "standalone test-only file must not emit W0070/W0071: {:?}",
+        result.diagnostics
+    );
+
+    let standalone_license =
+        "+++ toml\nlocale = \"en\"\n\n+++ faber test\n# SPDX-License-Identifier: MIT\ntest \"ok\" { assert 1 ≡ 1 }\n";
+    let result = super::check_diagnostics_for_source("only-license.fab", standalone_license, false);
+    assert!(
+        result.diagnostics.iter().all(|d| !matches!(
+            d.diagnostic_id,
+            Some(
+                crate::diagnostics::DiagnosticId::LargeHeaderComment | crate::diagnostics::DiagnosticId::LicenseComment
+            )
+        )),
+        "standalone test-only file must not emit W0070/W0071: {:?}",
+        result.diagnostics
+    );
+
+    // Co-located dual-section document: main section warns, test section stays clean.
+    let colocated = format!(
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n{long_header}\n@ public\nfn f() → int {{ return 1 }}\n\n+++ faber test\n# SPDX-License-Identifier: MIT\n{long_header}\ntest \"f\" {{ assert f() ≡ 1 }}\n"
+    );
+    let inspected = super::inspect_diagnostics_for_source_with_config(
+        "dual.fab",
+        &colocated,
+        false,
+        None,
+        None,
+        &crate::driver::Config::default(),
+    );
+    assert!(
+        inspected
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::LargeHeaderComment)),
+        "main +++ faber section must emit W0070: {:?}",
+        inspected.diagnostics
+    );
+    let test_section = inspected
+        .test_section
+        .expect("dual-section inspection must include test_section");
+    assert!(
+        test_section
+            .inspection
+            .diagnostics
+            .iter()
+            .all(|d| !matches!(
+                d.diagnostic_id,
+                Some(
+                    crate::diagnostics::DiagnosticId::LargeHeaderComment
+                        | crate::diagnostics::DiagnosticId::LicenseComment
+                )
+            )),
+        "co-located +++ faber test section must not emit W0070/W0071: {:?}",
+        test_section.inspection.diagnostics
+    );
+}
+
+#[test]
+fn header_comment_budget_config_controls_w0070_through_check_service() {
+    let long_header = (1..=12)
+        .map(|i| format!("# line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!("+++ toml\nlocale = \"en\"\n\n+++ faber\n{long_header}\nmain {{}}\n");
+
+    let raised = crate::driver::Config::default().with_header_comment_budget(15);
+    let result =
+        super::check_diagnostics_for_source_with_backend("raised.fab", &source, false, None, None, &raised, None);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| { d.diagnostic_id != Some(crate::diagnostics::DiagnosticId::LargeHeaderComment) }),
+        "{:?}",
+        result.diagnostics
+    );
+
+    let disabled = crate::driver::Config::default().with_header_comment_budget(0);
+    let result =
+        super::check_diagnostics_for_source_with_backend("disabled.fab", &source, false, None, None, &disabled, None);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| { d.diagnostic_id != Some(crate::diagnostics::DiagnosticId::LargeHeaderComment) }),
+        "{:?}",
+        result.diagnostics
+    );
+}

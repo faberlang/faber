@@ -141,6 +141,8 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::DeprecatedRadixAnnotation,
     WarningKind::ConfusableIdentifier,
     WarningKind::BareNumericFamilyTypeParam,
+    WarningKind::LargeHeaderComment,
+    WarningKind::LicenseComment,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -2131,6 +2133,18 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             code: "WARN047",
             help: Some(
                 "write a parameter name after the numeric-family marker, for example `float F`",
+            ),
+        },
+        WarningKind::LargeHeaderComment => DiagnosticSpec {
+            code: "WARN049",
+            help: Some(
+                "move extended documentation, rationale, or math to a `+++ latex explain` section above `+++ faber`, or adjust `[check] header-comment-budget` in `faber.toml` (`0` disables)",
+            ),
+        },
+        WarningKind::LicenseComment => DiagnosticSpec {
+            code: "WARN050",
+            help: Some(
+                "move the license notice to a `+++ license <type>` section (e.g. `+++ license mit` or `+++ license apache-2.0`) above `+++ faber`",
             ),
         },
     }

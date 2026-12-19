@@ -356,6 +356,7 @@ pub(crate) fn bundle_analysis_policy_is_neutral(config: &Config) -> bool {
         && config.import_path_templates.is_none()
         && config.complexity_budget.is_none()
         && config.kernel_complexity_budget.is_none()
+        && config.header_comment_budget.is_none()
         && !config.deny_kernel_tiers
         && !config.deterministic_kernels
         && !config.providers_none

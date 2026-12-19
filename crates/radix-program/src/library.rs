@@ -1312,6 +1312,8 @@ impl LibraryInterfaceCache {
             && self.analysis_config.complexity_budget == other.analysis_config.complexity_budget
             && self.analysis_config.kernel_complexity_budget
                 == other.analysis_config.kernel_complexity_budget
+            && self.analysis_config.header_comment_budget
+                == other.analysis_config.header_comment_budget
             && self.analysis_config.deny_kernel_tiers == other.analysis_config.deny_kernel_tiers
             && self.analysis_config.deterministic_kernels
                 == other.analysis_config.deterministic_kernels
@@ -2249,6 +2251,7 @@ fn analyze_cached_library_interface_body(
         namespace_declarations,
         default_import_names,
         self_test_import: None,
+        is_test_section: false,
     };
     #[cfg(feature = "hir-fhir")]
     let reader = load_cached_library_interface(&import.module, library_cache)?
@@ -2535,6 +2538,7 @@ pub(crate) fn library_mir_import_contract_result(
         namespace_declarations,
         default_import_names,
         self_test_import: None,
+        is_test_section: false,
     })
 }
 

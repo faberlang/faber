@@ -545,6 +545,10 @@ pub struct PassConfig {
     /// `passes::complexity::DEFAULT_KERNEL_COMPLEXITY_BUDGET`. Used only with lint,
     /// warns without gating kernel admission.
     pub kernel_complexity_budget: Option<u32>,
+    /// Advisory line budget for top-of-file header comments (`W0070`); `None`
+    /// selects `passes::header_comment::DEFAULT_HEADER_COMMENT_BUDGET`, and
+    /// `Some(0)` disables `W0070` without affecting `W0071`.
+    pub header_comment_budget: Option<u32>,
     /// Driver-resolved embed contents or path rejections, keyed by authored
     /// `insere` path. Empty outside file context; analysis never reads the files.
     pub insere_files: crate::embed::InsereFiles,
@@ -578,6 +582,9 @@ pub struct PassConfig {
     /// module-private item reports the named `test_section_module_private` issue
     /// instead of a bare unknown name. `None` for every other unit.
     pub self_test_import: Option<String>,
+    /// Whether this unit represents a `+++ faber test` section (co-located or
+    /// standalone test-only). Skips main-section-only lints such as `W0070` and `W0071`.
+    pub is_test_section: bool,
     /// Admit proven local device helpers to independence, legality, and
     /// requirement checks. Independence and requirements use a temporary
     /// kernel-marked proof view; legality receives the eligible identity set.
@@ -653,6 +660,7 @@ impl PassConfig {
             import_path_templates: None,
             complexity_budget: None,
             kernel_complexity_budget: None,
+            header_comment_budget: None,
             insere_files: crate::embed::InsereFiles::default(),
             source_text: None,
             fold_literal_floats: true,
@@ -660,6 +668,7 @@ impl PassConfig {
             erase_coordinate_ranges: false,
             infer_kernel_helpers: false,
             self_test_import: None,
+            is_test_section: false,
             annotation_bindings: BTreeMap::new(),
             route_aliases: BTreeMap::new(),
         }
@@ -966,6 +975,16 @@ pub fn analyze_with_cli(
         interner,
         config.locale_pack.as_ref(),
     ));
+    if config.lint && !config.is_test_section && config.self_test_import.is_none() {
+        let header_budget = config
+            .header_comment_budget
+            .unwrap_or(passes::header_comment::DEFAULT_HEADER_COMMENT_BUDGET);
+        diagnostics.extend(passes::header_comment::check(
+            program,
+            interner,
+            header_budget,
+        ));
+    }
     resolver.canonicalize_policy_descriptors(program, interner, config.locale_pack.as_ref());
 
     let faber_annotations =

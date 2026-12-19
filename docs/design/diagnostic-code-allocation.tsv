@@ -1911,6 +1911,8 @@ W0066	DiscardedPureExpression	Warning	WARN045	discarded_pure_expression	active
 W0067	ConfusableIdentifier	Warning	WARN046	confusable_identifier	active
 W0068	BareNumericFamilyTypeParam	Warning	WARN047	bare_numeric_family_type_param	active
 W0069	UnindentedPostfixContinuation	Warning	WARN048	unindented_postfix_continuation	active
+W0070	LargeHeaderComment	Warning	WARN049	large_header_comment	active
+W0071	LicenseComment	Warning	WARN050	license_comment	active
 E1834	WrongLocaleAnnotationField	Error	PARSE052	wrong_locale_annotation_field	active
 E1835	ReductionCarryUnboundedTrace	Error	SEM010	reducta_carry_unbounded_trace	active
 E1836	Dot4OperandsUnsupported	Error	SEM010	dot4_operands_unsupported	active
