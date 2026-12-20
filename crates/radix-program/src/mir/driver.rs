@@ -54,6 +54,8 @@ struct PackageMirPreparation<'a> {
     analysis_library_cache: Option<LibraryInterfaceCache>,
     /// Timings captured before and during MIR preparation.
     timing: super::MirPreparationTiming,
+    /// Optional plain-host local sibling MIR cache context.
+    host_mir_cache: Option<&'a crate::ir_cache::HostMirCacheContext<'a>>,
 }
 
 /// Convert elapsed wall time to nanoseconds for diagnostic reporting, saturating only at the
@@ -359,9 +361,47 @@ pub fn with_check_lowered_package_mir_from_graph<R>(
             loaded_links: None,
             analysis_library_cache: None,
             timing: super::MirPreparationTiming::default(),
+            host_mir_cache: None,
         },
         seams,
         || (seams.device_config_for_input)(&device_input),
+        |_, lowered| Ok(run(lowered)),
+    )
+}
+
+/// Lower a source package through the interpreted route with an explicit plain-host local MIR
+/// cache context.
+#[cfg(test)]
+pub(super) fn with_interpreted_lowered_package_mir_and_host_mir_cache<R>(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    let target = (seams.executed_lane_target)(config, input).map_err(|diag| vec![*diag])?;
+    let effective_config = config.clone().with_target(target);
+    let (package, analysis_library_cache) =
+        crate::analyze::analyze_package_retaining_library_cache(
+            &effective_config,
+            input,
+            &seams.analysis,
+        )?;
+    prepare_package_mir(
+        package,
+        PackageMirPreparation {
+            config: &effective_config,
+            argumenta: &[],
+            cli_mode: CliPlanningMode::Check,
+            consumer: PackageMirConsumer::Interpreted,
+            cli_inspector: None,
+            loaded_links: None,
+            analysis_library_cache: Some(analysis_library_cache),
+            timing: super::MirPreparationTiming::default(),
+            host_mir_cache,
+        },
+        seams,
+        || (seams.device_config_for_input)(input),
         |_, lowered| Ok(run(lowered)),
     )
 }
@@ -669,6 +709,7 @@ fn with_prepared_package_mir_for_consumer<R>(
             loaded_links: None,
             analysis_library_cache: Some(analysis_library_cache),
             timing,
+            host_mir_cache: None,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -705,6 +746,7 @@ fn prepare_package_mir<R>(
         loaded_links,
         analysis_library_cache,
         mut timing,
+        host_mir_cache,
     } = preparation;
     let mir_lowering_start = std::time::Instant::now();
     if package
@@ -781,17 +823,25 @@ fn prepare_package_mir<R>(
         .values()
         .map(|unit| unit.path.clone())
         .collect();
-    let mut lowered = lower_package_units(
-        &mut package,
-        &entry_id,
-        &links,
-        &library_resolver,
-        &mut library_cache,
-        &cli_plan,
-        config.no_fuse,
-        config.kernel_lowering,
-        config.device_mode.infers_local_kernel_helpers(),
-    )?;
+    let super::lower::PackageUnitOutput::Merged(mut lowered) =
+        super::lower::lower_package_units_with_host_mir_cache(
+            &mut package,
+            &entry_id,
+            &links,
+            &library_resolver,
+            &mut library_cache,
+            &cli_plan,
+            config.no_fuse,
+            config.kernel_lowering,
+            config.device_mode.infers_local_kernel_helpers(),
+            None,
+            host_mir_cache,
+        )?
+    else {
+        return Err(vec![crate::package_diagnostic_error(
+            "internal invariant: expected merged package MIR",
+        )]);
+    };
     // Specialization can leave definition-based call edges. Boundary-ABI consumers need direct
     // function edges where the target is unique; canonicalize before validating the final shape,
     // without guessing among multiple instantiations of the same source definition.
@@ -1027,6 +1077,7 @@ pub(crate) fn with_prepared_package_mir_from_loaded<R>(
             loaded_links: Some(loaded_links),
             analysis_library_cache: None,
             timing: super::MirPreparationTiming::default(),
+            host_mir_cache: None,
         },
         seams,
         || Ok(DeviceManifestConfig::default()),
