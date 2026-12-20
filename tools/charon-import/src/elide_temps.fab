@@ -1,0 +1,1821 @@
++++ toml
+locale = "en"
+
++++ faber
+# Conservative single-use scalar temporary elision pass for `charon-import` (Issue #466).
+# Operates strictly within one straight-line block over already-admitted scalar IR or
+# canonical generated Faber source from `calendar_import.fab` / `lower_calendar_arith.fab`.
+#
+# Preserves:
+# - all user-visible parameter and local names (only `tmp_N`, `ret_N`, `cal_tN` qualify),
+# - `wrapping<T>`, `trapping<T>`, and `saturating<T>` typed store boundaries,
+# - explicit widening/narrowing/signedness/bitwise casts (`↦`, `↤`),
+# - function calls and checked/trapping/arithmetic operations (never moves or duplicates),
+# - evaluation order (skips across branches/joins, intervening writes, or intervening calls),
+# - upstream source spans and item origin mappings after elision.
+#
+# Skips a rewrite whenever any proof obligation is incomplete.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:json" let json_codec
+
+@ public
+const int MAX_ELISION_PASSES = 64
+
+@ public
+class OriginSpan {
+    let string file
+    let int line
+    let int column
+}
+
+@ public
+class IrParam {
+    let string ty
+    let string name
+}
+
+@ public
+class IrStmt {
+    let int stmt_id
+    let string kind
+    let string ∪ none target_ty
+    let string ∪ none target_name
+    let string ∪ none rhs_expr
+    let string ∪ none cond_expr
+    let list<IrStmt> then_stmts
+    let list<IrStmt> else_stmts
+    let string ∪ none raw_text
+    let OriginSpan ∪ none origin
+}
+
+@ public
+class IrFn {
+    let string typed_id
+    let string origin_path
+    let string faber_name
+    let bool is_public
+    let list<IrParam> params
+    let string return_ty
+    let OriginSpan ∪ none fn_origin
+    let list<IrStmt> stmts
+}
+
+@ public
+class ItemOriginMap {
+    let string faber_name
+    let string typed_id
+    let string origin_path
+    let OriginSpan ∪ none fn_origin
+}
+
+@ public
+class StmtOriginEntry {
+    let string fn_name
+    let string typed_id
+    let int stmt_id
+    let string kind
+    let OriginSpan ∪ none origin
+}
+
+@ public
+class ElisionEvent {
+    let string fn_name
+    let string temp_name
+    let string rhs_kind
+    let string replacement
+    let int def_stmt_id
+    let int use_stmt_id
+    let OriginSpan ∪ none from_origin
+    let OriginSpan ∪ none into_origin
+}
+
+@ public
+class SkipEvent {
+    let string fn_name
+    let string temp_name
+    let string reason
+}
+
+@ public
+class FnBindingStats {
+    let string fn_name
+    let string typed_id
+    let int mut_decls_before
+    let int mut_decls_after
+    let int let_bindings_before
+    let int let_bindings_after
+    let int total_before
+    let int total_after
+    let int elided_count
+}
+
+@ public
+class SourceDiffLine {
+    let string tag
+    let string text
+}
+
+@ public
+class ElisionResult {
+    let bool ok
+    let string before_source
+    let string after_source
+    let string before_sha256
+    let string after_sha256
+    let bool changed
+    let list<IrFn> funcs
+    let list<FnBindingStats> fn_stats
+    let int total_before
+    let int total_after
+    let int total_elided
+    let list<ElisionEvent> events
+    let list<SkipEvent> skips
+    let list<StmtOriginEntry> origins_after
+    let bool origins_preserved
+    let bool item_mappings_preserved
+    let list<SourceDiffLine> diff_lines
+    let string comparison_text
+    let string ∪ none error
+}
+
+@ public
+class ParseFnOutcome {
+    let list<IrFn> funcs
+    let string ∪ none error
+}
+
+class ParseBlockOutcome {
+    let list<IrStmt> stmts
+    let int next_idx
+    let int next_stmt_id
+    let string ∪ none error
+}
+
+class StmtCount {
+    mut int defs
+    mut int reads
+}
+
+class UseSite {
+    let bool found
+    let int idx
+    let bool in_cond
+    let bool in_return
+    let bool in_rhs
+}
+
+class SinglePassOutcome {
+    let list<IrStmt> stmts
+    let bool changed
+    let ElisionEvent ∪ none event
+    let list<SkipEvent> skips
+}
+
+@ public
+class FnElisionOutcome {
+    let IrFn func
+    let FnBindingStats stats
+    let list<ElisionEvent> events
+    let list<SkipEvent> skips
+}
+
+class HeaderSplit {
+    let string header
+    let string body
+}
+
+class ParseSigOutcome {
+    let string name
+    let list<IrParam> params
+    let string return_ty
+    let bool ok
+}
+
+class SplitDeclOutcome {
+    let string ty
+    let string name
+    let bool ok
+}
+
+class BindingCounts {
+    mut int mut_decls
+    mut int let_bindings
+}
+
+class OriginCheckOutcome {
+    let bool ok
+    let list<StmtOriginEntry> entries
+}
+
+@ public
+fn origin_span(string file, int line, int column) → OriginSpan {
+    return OriginSpan { file ← file, line ← line, column ← column }
+}
+
+@ public
+fn make_decl_stmt(int stmt_id, string ty, string name, OriginSpan ∪ none origin) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "decl", target_ty ← ty, target_name ← name, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+}
+
+@ public
+fn make_let_stmt(int stmt_id, string ty, string name, string rhs, OriginSpan ∪ none origin) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "let", target_ty ← ty, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+}
+
+@ public
+fn make_assign_stmt(int stmt_id, string name, string rhs, OriginSpan ∪ none origin) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "assign", target_ty ← null, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+}
+
+@ public
+fn make_if_stmt(int stmt_id, string cond, list<IrStmt> then_stmts, list<IrStmt> else_stmts, OriginSpan ∪ none origin) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "if", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← cond, then_stmts ← then_stmts, else_stmts ← else_stmts, raw_text ← null, origin ← origin }
+}
+
+@ public
+fn make_return_stmt(int stmt_id, string ∪ none expr, OriginSpan ∪ none origin) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "return", target_ty ← null, target_name ← null, rhs_expr ← expr, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin }
+}
+
+fn make_raw_stmt(int stmt_id, string text, OriginSpan ∪ none origin) → IrStmt {
+    return IrStmt { stmt_id ← stmt_id, kind ← "raw", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← text, origin ← origin }
+}
+
+fn sha256_hex(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+fn str_slice(string text, int start, int end_pos) → string {
+    let int s ← when start ≺ 0 then 0 else start
+    let int len ← text.length()
+    let int e ← when end_pos ≻ len then len else end_pos
+
+    if e ≼ s then return ""
+
+    return text.slice(s, e) ⊥ ""
+}
+
+fn str_drop(string text, int n) → string {
+    return str_slice(text, n, text.length())
+}
+
+fn str_take(string text, int n) → string {
+    return str_slice(text, 0, n)
+}
+
+fn find_last_space(string text) → int ∪ none {
+    mut int found ← -1
+    mut int idx ← 0
+
+    for from text let ch {
+        if ch ↦ string ≡ " " {
+            found ← idx
+        }
+
+        idx ↑
+    }
+
+    if found ≺ 0 then return null
+
+    return found
+}
+
+fn is_ascii_digit_ch(string ch) → bool {
+    if ch.length() ≢ 1 then return false
+
+    let list<b8> raw ↤ ch
+    let int b ← (raw[0] ↦ u8) ↦ int
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_ascii_letter_ch(string ch) → bool {
+    if ch.length() ≢ 1 then return false
+
+    let list<b8> raw ↤ ch
+    let int b ← (raw[0] ↦ u8) ↦ int
+    return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
+}
+
+fn is_ident_start_ch(string ch) → bool {
+    return is_ascii_letter_ch(ch) or ch ≡ "_"
+}
+
+fn is_ident_ch(string ch) → bool {
+    return is_ascii_letter_ch(ch) or is_ascii_digit_ch(ch) or ch ≡ "_"
+}
+
+fn is_all_digits(string text) → bool {
+    if text.length() ≡ 0 then return false
+
+    for from text let ch {
+        if ¬ is_ascii_digit_ch(ch ↦ string) then return false
+    }
+
+    return true
+}
+
+fn is_simple_ident(string text) → bool {
+    if text.length() ≡ 0 then return false
+
+    mut int idx ← 0
+
+    for from text let ch {
+        let string s ← ch ↦ string
+
+        if idx ≡ 0 {
+            if ¬ is_ident_start_ch(s) then return false
+        }
+        elif ¬ is_ident_ch(s) {
+            return false
+        }
+
+        idx ↑
+    }
+
+    return true
+}
+
+fn chars_of(string text) → list<string> {
+    mut list<string> out ← []
+
+    for from text let ch {
+        out.append(ch ↦ string)
+    }
+
+    return out
+}
+
+fn extract_ident_tokens(string expr) → list<string> {
+    let list<string> chars ← chars_of(expr)
+    mut list<string> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ chars.length() {
+        if is_ident_start_ch(chars[i]) {
+            mut list<string> parts ← [chars[i]]
+            i ↑
+
+            for ∞ while i ≺ chars.length() and is_ident_ch(chars[i]) {
+                parts.append(chars[i])
+                i ↑
+            }
+
+            out.append(parts.join(""))
+        }
+        else {
+            i ↑
+        }
+    }
+
+    return out
+}
+
+fn count_ident_occurrences(string expr, string name) → int {
+    mut int count ← 0
+
+    for from extract_ident_tokens(expr) let tok {
+        if tok ≡ name {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+fn replace_ident_tokens(string expr, string target, string replacement) → string {
+    let list<string> chars ← chars_of(expr)
+    mut list<string> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ chars.length() {
+        if is_ident_start_ch(chars[i]) {
+            mut list<string> parts ← [chars[i]]
+            i ↑
+
+            for ∞ while i ≺ chars.length() and is_ident_ch(chars[i]) {
+                parts.append(chars[i])
+                i ↑
+            }
+
+            let string tok ← parts.join("")
+
+            if tok ≡ target {
+                out.append(replacement)
+            }
+            else {
+                out.append(tok)
+            }
+        }
+        else {
+            out.append(chars[i])
+            i ↑
+        }
+    }
+
+    return out.join("")
+}
+
+fn ident_preceded_or_followed_by_cast(string expr, string name) → bool {
+    let list<string> chars ← chars_of(expr)
+    mut int i ← 0
+
+    for ∞ while i ≺ chars.length() {
+        if is_ident_start_ch(chars[i]) {
+            let int start ← i
+            mut list<string> parts ← [chars[i]]
+            i ↑
+
+            for ∞ while i ≺ chars.length() and is_ident_ch(chars[i]) {
+                parts.append(chars[i])
+                i ↑
+            }
+
+            let string tok ← parts.join("")
+
+            if tok ≡ name {
+                mut int j ← i
+
+                for ∞ while j ≺ chars.length() and chars[j] ≡ " " {
+                    j ↑
+                }
+
+                if j ≺ chars.length() and (chars[j] ≡ "↦" or chars[j] ≡ "↤") {
+                    return true
+                }
+
+                mut int k ← start - 1
+
+                for ∞ while k ≽ 0 and chars[k] ≡ " " {
+                    k ↓
+                }
+
+                if k ≽ 0 and (chars[k] ≡ "↦" or chars[k] ≡ "↤") {
+                    return true
+                }
+            }
+        }
+        else {
+            i ↑
+        }
+    }
+
+    return false
+}
+
+fn is_policy_type_name(string ∪ none ty) → string ∪ none {
+    if ty ≡ null then return null
+
+    let string t ← ty.trim()
+
+    if t.starts_with("wrapping<") then return "wrapping_store"
+
+    if t.starts_with("trapping<") then return "trapping_store"
+
+    if t.starts_with("saturating<") then return "saturating_store"
+
+    return null
+}
+
+fn is_compiler_temp_name(string name) → bool {
+    if name.starts_with("tmp_") {
+        return is_all_digits(str_drop(name, 4))
+    }
+
+    if name.starts_with("ret_") {
+        return is_all_digits(str_drop(name, 4))
+    }
+
+    if name.starts_with("cal_t") {
+        return is_all_digits(str_drop(name, 5))
+    }
+
+    return false
+}
+
+fn classify_protected_name(string name) → string ∪ none {
+    if name.starts_with("wrap_") and is_all_digits(str_drop(name, 5)) {
+        return "wrapping_store"
+    }
+
+    if (name.starts_with("w_lhs_") or name.starts_with("w_rhs_")) and is_all_digits(str_drop(name, 6)) {
+        return "widening_boundary"
+    }
+
+    if name.starts_with("w_op_") and is_all_digits(str_drop(name, 5)) {
+        return "bitwise_boundary"
+    }
+
+    return null
+}
+
+fn is_cmp_op(string tok) → bool {
+    return tok ≡ "≺" or tok ≡ "≼" or tok ≡ "≻" or tok ≡ "≽" or tok ≡ "≡" or tok ≡ "≢"
+}
+
+fn is_simple_atom(string tok) → bool {
+    return is_simple_ident(tok) or is_all_digits(tok) or tok ≡ "true" or tok ≡ "false"
+}
+
+fn classify_safe_rhs(string rhs) → string {
+    let string trimmed ← rhs.trim()
+
+    if trimmed.length() ≡ 0 then return "empty_rhs"
+
+    if trimmed.contains("wrapping<") then return "wrapping_store"
+
+    if trimmed.contains("trapping<") then return "trapping_store"
+
+    if trimmed.contains("saturating<") then return "saturating_store"
+
+    if trimmed.contains("↦") or trimmed.contains("↤") then return "explicit_cast"
+
+    if trimmed.contains("(") or trimmed.contains(")") then return "call_or_complex_rhs"
+
+    if trimmed.contains("⊥") or trimmed.contains("via") then return "checked_or_conversion_op"
+
+    if trimmed ≡ "true" or trimmed ≡ "false" or is_all_digits(trimmed) {
+        return "literal"
+    }
+
+    if is_simple_ident(trimmed) {
+        return "copy"
+    }
+
+    let list<string> parts ← trimmed.split(" ")
+
+    if parts.length() ≡ 3 and is_cmp_op(parts[1]) and is_simple_atom(parts[0]) and is_simple_atom(parts[2]) {
+        return "pure_cmp"
+    }
+
+    return "arith_or_complex_rhs"
+}
+
+fn rhs_has_call(string ∪ none expr) → bool {
+    if expr ≡ null then return false
+
+    return expr.contains("(")
+}
+
+fn collect_decl_types(list<IrStmt> stmts, mut map<string, string> decl_tys) → void {
+    for from stmts let st {
+        if (st.kind ≡ "decl" or st.kind ≡ "let") and st.target_name ≢ null and st.target_ty ≢ null {
+            decl_tys[st.target_name] ← st.target_ty
+        }
+        elif st.kind ≡ "if" {
+            collect_decl_types(st.then_stmts, mut decl_tys)
+            collect_decl_types(st.else_stmts, mut decl_tys)
+        }
+    }
+}
+
+fn bump_def(mut map<string, StmtCount> counts, string name) → void {
+    if counts.has(name) {
+        mut StmtCount c ← counts[name]
+        c.defs ↑
+        counts[name] ← c
+    }
+    else {
+        counts[name] ← StmtCount { defs ← 1, reads ← 0 }
+    }
+}
+
+fn bump_read(mut map<string, StmtCount> counts, string name) → void {
+    if counts.has(name) {
+        mut StmtCount c ← counts[name]
+        c.reads ↑
+        counts[name] ← c
+    }
+    else {
+        counts[name] ← StmtCount { defs ← 0, reads ← 1 }
+    }
+}
+
+fn count_reads_in_expr(string ∪ none expr, mut map<string, StmtCount> counts) → void {
+    if expr ≡ null then return
+
+    for from extract_ident_tokens(expr) let tok {
+        bump_read(mut counts, tok)
+    }
+}
+
+fn collect_def_read_counts(list<IrStmt> stmts, mut map<string, StmtCount> counts) → void {
+    for from stmts let st {
+        if st.kind ≡ "assign" or st.kind ≡ "let" {
+            if st.target_name ≢ null {
+                bump_def(mut counts, st.target_name)
+            }
+
+            count_reads_in_expr(st.rhs_expr, mut counts)
+        }
+        elif st.kind ≡ "if" {
+            count_reads_in_expr(st.cond_expr, mut counts)
+            collect_def_read_counts(st.then_stmts, mut counts)
+            collect_def_read_counts(st.else_stmts, mut counts)
+        }
+        elif st.kind ≡ "return" {
+            count_reads_in_expr(st.rhs_expr, mut counts)
+        }
+        elif st.kind ≡ "raw" {
+            count_reads_in_expr(st.raw_text, mut counts)
+        }
+    }
+}
+
+fn stmt_reads_name(IrStmt st, string name) → int {
+    if st.kind ≡ "assign" or st.kind ≡ "let" {
+        if st.rhs_expr ≢ null then return count_ident_occurrences(st.rhs_expr, name)
+
+        return 0
+    }
+
+    if st.kind ≡ "if" {
+        mut int total ← 0
+
+        if st.cond_expr ≢ null {
+            total ← total + count_ident_occurrences(st.cond_expr, name)
+        }
+
+        total ← total + stmts_read_count(st.then_stmts, name)
+        total ← total + stmts_read_count(st.else_stmts, name)
+        return total
+    }
+
+    if st.kind ≡ "return" {
+        if st.rhs_expr ≢ null then return count_ident_occurrences(st.rhs_expr, name)
+
+        return 0
+    }
+
+    if st.kind ≡ "raw" and st.raw_text ≢ null {
+        return count_ident_occurrences(st.raw_text, name)
+    }
+
+    return 0
+}
+
+fn stmts_read_count(list<IrStmt> stmts, string name) → int {
+    mut int total ← 0
+
+    for from stmts let st {
+        total ← total + stmt_reads_name(st, name)
+    }
+
+    return total
+}
+
+fn stmt_writes_any(IrStmt st, list<string> vars) → bool {
+    if st.kind ≡ "assign" or st.kind ≡ "let" {
+        if st.target_name ≢ null {
+            for from vars let v {
+                if st.target_name ≡ v then return true
+            }
+        }
+
+        return false
+    }
+
+    if st.kind ≡ "if" {
+        for from st.then_stmts let child {
+            if stmt_writes_any(child, vars) then return true
+        }
+
+        for from st.else_stmts let child {
+            if stmt_writes_any(child, vars) then return true
+        }
+    }
+
+    return false
+}
+
+fn find_direct_use_site(list<IrStmt> stmts, int def_idx, string name) → UseSite {
+    mut int idx ← def_idx + 1
+
+    for ∞ while idx ≺ stmts.length() {
+        let IrStmt st ← stmts[idx]
+
+        if st.kind ≡ "if" {
+            let int cond_reads ← when st.cond_expr ≢ null then count_ident_occurrences(st.cond_expr, name) else 0
+            let int branch_reads ← stmts_read_count(st.then_stmts, name) + stmts_read_count(st.else_stmts, name)
+
+            if cond_reads ≡ 1 and branch_reads ≡ 0 {
+                return UseSite { found ← true, idx ← idx, in_cond ← true, in_return ← false, in_rhs ← false }
+            }
+
+            if cond_reads ≻ 0 or branch_reads ≻ 0 {
+                return UseSite { found ← false, idx ← -1, in_cond ← false, in_return ← false, in_rhs ← false }
+            }
+        }
+        elif st.kind ≡ "return" {
+            if st.rhs_expr ≢ null and count_ident_occurrences(st.rhs_expr, name) ≡ 1 {
+                return UseSite { found ← true, idx ← idx, in_cond ← false, in_return ← true, in_rhs ← false }
+            }
+        }
+        elif st.kind ≡ "assign" or st.kind ≡ "let" {
+            if st.rhs_expr ≢ null and count_ident_occurrences(st.rhs_expr, name) ≡ 1 {
+                return UseSite { found ← true, idx ← idx, in_cond ← false, in_return ← false, in_rhs ← true }
+            }
+        }
+
+        idx ↑
+    }
+
+    return UseSite { found ← false, idx ← -1, in_cond ← false, in_return ← false, in_rhs ← false }
+}
+
+fn has_intervening_hazard(list<IrStmt> stmts, int def_idx, int use_idx, list<string> rhs_vars) → string ∪ none {
+    mut int m ← def_idx + 1
+
+    for ∞ while m ≺ use_idx {
+        let IrStmt mid ← stmts[m]
+
+        if mid.kind ≡ "if" {
+            return "cross_branch"
+        }
+
+        if mid.kind ≡ "return" {
+            return "after_return"
+        }
+
+        if mid.kind ≡ "raw" {
+            return "opaque_stmt"
+        }
+
+        if stmt_writes_any(mid, rhs_vars) {
+            return "intervening_write"
+        }
+
+        if rhs_has_call(mid.rhs_expr) {
+            return "intervening_call"
+        }
+
+        m ↑
+    }
+
+    return null
+}
+
+fn rewrite_use_stmt(IrStmt st, UseSite site, string target, string replacement, string rhs_kind) → IrStmt ∪ none {
+    if site.in_cond {
+        let string ∪ none cond ← st.cond_expr
+
+        if cond ≡ null then return null
+
+        if rhs_kind ≡ "pure_cmp" and cond.trim() ≢ target {
+            return null
+        }
+
+        if rhs_kind ≡ "literal" and ident_preceded_or_followed_by_cast(cond, target) {
+            return null
+        }
+
+        let string updated ← replace_ident_tokens(cond, target, replacement)
+        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← updated, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+    }
+
+    if site.in_return {
+        let string ∪ none expr ← st.rhs_expr
+
+        if expr ≡ null then return null
+
+        if rhs_kind ≡ "pure_cmp" and expr.trim() ≢ target {
+            return null
+        }
+
+        if rhs_kind ≡ "literal" and ident_preceded_or_followed_by_cast(expr, target) {
+            return null
+        }
+
+        let string updated ← replace_ident_tokens(expr, target, replacement)
+        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← updated, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+    }
+
+    if site.in_rhs {
+        let string ∪ none expr ← st.rhs_expr
+
+        if expr ≡ null then return null
+
+        if rhs_kind ≡ "pure_cmp" {
+            return null
+        }
+
+        if rhs_kind ≡ "literal" and ident_preceded_or_followed_by_cast(expr, target) {
+            return null
+        }
+
+        let string updated ← replace_ident_tokens(expr, target, replacement)
+        return IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← updated, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+    }
+
+    return null
+}
+
+fn clone_stmt_without_idx(list<IrStmt> stmts, int drop_idx, int replace_idx, IrStmt replacement) → list<IrStmt> {
+    mut list<IrStmt> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ stmts.length() {
+        if i ≡ drop_idx {
+            i ↑
+        }
+        elif i ≡ replace_idx {
+            out.append(replacement)
+            i ↑
+        }
+        else {
+            out.append(stmts[i])
+            i ↑
+        }
+    }
+
+    return out
+}
+
+fn try_elide_in_block(string fn_name, list<IrStmt> stmts, map<string, string> decl_tys, map<string, StmtCount> counts, bool collect_skips) → SinglePassOutcome {
+    mut list<SkipEvent> skips ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ stmts.length() {
+        let IrStmt st ← stmts[i]
+
+        if st.kind ≡ "assign" or st.kind ≡ "let" {
+            let string ∪ none name_opt ← st.target_name
+            let string ∪ none rhs_opt ← st.rhs_expr
+
+            if name_opt ≢ null and rhs_opt ≢ null {
+                let string name ← name_opt
+                let string rhs ← rhs_opt.trim()
+                let string ∪ none protected_why ← classify_protected_name(name)
+                let string ∪ none explicit_policy ← is_policy_type_name(st.target_ty)
+                let string ∪ none decl_ty ← when decl_tys.has(name) then decl_tys[name] else null
+                let string ∪ none decl_policy ← is_policy_type_name(decl_ty)
+
+                if explicit_policy ≢ null {
+                    if collect_skips {
+                        skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← explicit_policy })
+                    }
+                }
+                elif decl_policy ≢ null {
+                    if collect_skips {
+                        skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← decl_policy })
+                    }
+                }
+                elif protected_why ≢ null {
+                    if collect_skips {
+                        skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← protected_why })
+                    }
+                }
+                elif ¬ is_compiler_temp_name(name) {
+                    if collect_skips {
+                        skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← "user_visible" })
+                    }
+                }
+                else {
+                    let StmtCount cnt ← when counts.has(name) then counts[name] else StmtCount { defs ← 0, reads ← 0 }
+                    let string rhs_kind ← classify_safe_rhs(rhs)
+
+                    if cnt.defs ≢ 1 {
+                        if collect_skips {
+                            skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← "reassigned_or_multi_def" })
+                        }
+                    }
+                    elif cnt.reads ≢ 1 {
+                        if collect_skips {
+                            let string why ← when cnt.reads ≡ 0 then "unused" else "multi_use"
+                            skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← why })
+                        }
+                    }
+                    elif rhs_kind ≢ "copy" and rhs_kind ≢ "literal" and rhs_kind ≢ "pure_cmp" {
+                        if collect_skips {
+                            skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← rhs_kind })
+                        }
+                    }
+                    else {
+                        let UseSite site ← find_direct_use_site(stmts, i, name)
+
+                        if ¬ site.found {
+                            if collect_skips {
+                                skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← "cross_branch" })
+                            }
+                        }
+                        else {
+                            let list<string> rhs_vars ← extract_ident_tokens(rhs)
+                            let string ∪ none hazard ← has_intervening_hazard(stmts, i, site.idx, rhs_vars)
+
+                            if hazard ≢ null {
+                                if collect_skips {
+                                    skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← hazard })
+                                }
+                            }
+                            else {
+                                let IrStmt use_st ← stmts[site.idx]
+                                let IrStmt ∪ none rewritten ← rewrite_use_stmt(use_st, site, name, rhs, rhs_kind)
+
+                                if rewritten ≡ null {
+                                    if collect_skips {
+                                        let string why ← when rhs_kind ≡ "literal" then "cast_operand_literal" else "unsafe_use_context"
+                                        skips.append(SkipEvent { fn_name ← fn_name, temp_name ← name, reason ← why })
+                                    }
+                                }
+                                else {
+                                    let list<IrStmt> next_stmts ← clone_stmt_without_idx(stmts, i, site.idx, rewritten)
+                                    let ElisionEvent ev ← ElisionEvent { fn_name ← fn_name, temp_name ← name, rhs_kind ← rhs_kind, replacement ← rhs, def_stmt_id ← st.stmt_id, use_stmt_id ← use_st.stmt_id, from_origin ← st.origin, into_origin ← use_st.origin }
+                                    return SinglePassOutcome { stmts ← next_stmts, changed ← true, event ← ev, skips ← skips }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        i ↑
+    }
+
+    return SinglePassOutcome { stmts ← stmts, changed ← false, event ← null, skips ← skips }
+}
+
+fn try_elide_recursive(string fn_name, list<IrStmt> stmts, map<string, string> decl_tys, map<string, StmtCount> counts, bool collect_skips) → SinglePassOutcome {
+    let SinglePassOutcome top ← try_elide_in_block(fn_name, stmts, decl_tys, counts, collect_skips)
+
+    if top.changed then return top
+
+    mut list<SkipEvent> skips ← copy top.skips
+    mut int i ← 0
+
+    for ∞ while i ≺ stmts.length() {
+        let IrStmt st ← stmts[i]
+
+        if st.kind ≡ "if" {
+            let SinglePassOutcome t_res ← try_elide_recursive(fn_name, st.then_stmts, decl_tys, counts, collect_skips)
+
+            if t_res.changed {
+                mut list<IrStmt> next_list ← copy stmts
+                next_list[i] ← IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← t_res.stmts, else_stmts ← st.else_stmts, raw_text ← st.raw_text, origin ← st.origin }
+                return SinglePassOutcome { stmts ← next_list, changed ← true, event ← t_res.event, skips ← skips }
+            }
+
+            for from t_res.skips let sk {
+                skips.append(sk)
+            }
+
+            if st.else_stmts.length() ≻ 0 {
+                let SinglePassOutcome e_res ← try_elide_recursive(fn_name, st.else_stmts, decl_tys, counts, collect_skips)
+
+                if e_res.changed {
+                    mut list<IrStmt> next_list ← copy stmts
+                    next_list[i] ← IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← st.then_stmts, else_stmts ← e_res.stmts, raw_text ← st.raw_text, origin ← st.origin }
+                    return SinglePassOutcome { stmts ← next_list, changed ← true, event ← e_res.event, skips ← skips }
+                }
+
+                for from e_res.skips let sk {
+                    skips.append(sk)
+                }
+            }
+        }
+
+        i ↑
+    }
+
+    return SinglePassOutcome { stmts ← stmts, changed ← false, event ← null, skips ← skips }
+}
+
+fn prune_dead_temp_decls(list<IrStmt> stmts, map<string, StmtCount> counts) → list<IrStmt> {
+    mut list<IrStmt> out ← []
+
+    for from stmts let st {
+        if st.kind ≡ "decl" and st.target_name ≢ null and is_compiler_temp_name(st.target_name) {
+            let StmtCount cnt ← when counts.has(st.target_name) then counts[st.target_name] else StmtCount { defs ← 0, reads ← 0 }
+
+            if cnt.defs ≡ 0 and cnt.reads ≡ 0 {
+                continue
+            }
+        }
+
+        if st.kind ≡ "if" {
+            out.append(IrStmt { stmt_id ← st.stmt_id, kind ← st.kind, target_ty ← st.target_ty, target_name ← st.target_name, rhs_expr ← st.rhs_expr, cond_expr ← st.cond_expr, then_stmts ← prune_dead_temp_decls(st.then_stmts, counts), else_stmts ← prune_dead_temp_decls(st.else_stmts, counts), raw_text ← st.raw_text, origin ← st.origin })
+        }
+        else {
+            out.append(st)
+        }
+    }
+
+    return out
+}
+
+fn count_bindings_rec(list<IrStmt> stmts, mut BindingCounts acc) → void {
+    for from stmts let st {
+        if st.kind ≡ "decl" {
+            acc.mut_decls ↑
+        }
+        elif st.kind ≡ "let" {
+            acc.let_bindings ↑
+        }
+        elif st.kind ≡ "if" {
+            count_bindings_rec(st.then_stmts, mut acc)
+            count_bindings_rec(st.else_stmts, mut acc)
+        }
+    }
+}
+
+fn count_fn_bindings(IrFn func) → BindingCounts {
+    mut BindingCounts acc ← BindingCounts { mut_decls ← 0, let_bindings ← 0 }
+    count_bindings_rec(func.stmts, mut acc)
+    return acc
+}
+
+@ public
+fn elide_function_temps(IrFn func) → FnElisionOutcome {
+    let BindingCounts before_cnt ← count_fn_bindings(func)
+    mut list<IrStmt> cur_stmts ← copy func.stmts
+    mut list<ElisionEvent> events ← []
+    mut int iter_idx ← 0
+
+    for ∞ while iter_idx ≺ MAX_ELISION_PASSES {
+        mut map<string, string> decl_tys ← empty
+        mut map<string, StmtCount> counts ← empty
+        collect_decl_types(cur_stmts, mut decl_tys)
+        collect_def_read_counts(cur_stmts, mut counts)
+        let SinglePassOutcome res ← try_elide_recursive(func.faber_name, cur_stmts, decl_tys, counts, false)
+
+        if ¬ res.changed {
+            break
+        }
+
+        cur_stmts ← res.stmts
+
+        if res.event ≢ null {
+            events.append(res.event)
+        }
+
+        iter_idx ↑
+    }
+
+    mut map<string, string> final_decl_tys ← empty
+    mut map<string, StmtCount> final_counts ← empty
+    collect_decl_types(cur_stmts, mut final_decl_tys)
+    collect_def_read_counts(cur_stmts, mut final_counts)
+    cur_stmts ← prune_dead_temp_decls(cur_stmts, final_counts)
+    let SinglePassOutcome skip_scan ← try_elide_recursive(func.faber_name, cur_stmts, final_decl_tys, final_counts, true)
+    let IrFn out_fn ← IrFn { typed_id ← func.typed_id, origin_path ← func.origin_path, faber_name ← func.faber_name, is_public ← func.is_public, params ← func.params, return_ty ← func.return_ty, fn_origin ← func.fn_origin, stmts ← cur_stmts }
+    let BindingCounts after_cnt ← count_fn_bindings(out_fn)
+    let int total_before ← before_cnt.mut_decls + before_cnt.let_bindings
+    let int total_after ← after_cnt.mut_decls + after_cnt.let_bindings
+    let FnBindingStats stats ← FnBindingStats { fn_name ← func.faber_name, typed_id ← func.typed_id, mut_decls_before ← before_cnt.mut_decls, mut_decls_after ← after_cnt.mut_decls, let_bindings_before ← before_cnt.let_bindings, let_bindings_after ← after_cnt.let_bindings, total_before ← total_before, total_after ← total_after, elided_count ← total_before - total_after }
+    return FnElisionOutcome { func ← out_fn, stats ← stats, events ← events, skips ← skip_scan.skips }
+}
+
+fn collect_stmt_origins_rec(string fn_name, string typed_id, list<IrStmt> stmts, mut list<StmtOriginEntry> out) → void {
+    for from stmts let st {
+        out.append(StmtOriginEntry { fn_name ← fn_name, typed_id ← typed_id, stmt_id ← st.stmt_id, kind ← st.kind, origin ← st.origin })
+
+        if st.kind ≡ "if" {
+            collect_stmt_origins_rec(fn_name, typed_id, st.then_stmts, mut out)
+            collect_stmt_origins_rec(fn_name, typed_id, st.else_stmts, mut out)
+        }
+    }
+}
+
+fn origin_key(OriginSpan ∪ none o) → string {
+    if o ≡ null then return "<none>"
+
+    return "§:§:§"(o.file, o.line, o.column)
+}
+
+fn collect_origin_by_id_rec(list<IrStmt> stmts, mut map<string, string> by_id) → void {
+    for from stmts let st {
+        if st.origin ≢ null {
+            by_id["§"(st.stmt_id)] ← origin_key(st.origin)
+        }
+
+        if st.kind ≡ "if" {
+            collect_origin_by_id_rec(st.then_stmts, mut by_id)
+            collect_origin_by_id_rec(st.else_stmts, mut by_id)
+        }
+    }
+}
+
+fn verify_origins_after(list<IrFn> before_fns, list<IrFn> after_fns) → OriginCheckOutcome {
+    if before_fns.length() ≢ after_fns.length() {
+        return OriginCheckOutcome { ok ← false, entries ← [] }
+    }
+
+    mut list<StmtOriginEntry> entries ← []
+    mut bool all_ok ← true
+    mut int idx ← 0
+
+    for ∞ while idx ≺ before_fns.length() {
+        let IrFn bf ← before_fns[idx]
+        let IrFn af ← after_fns[idx]
+        mut map<string, string> before_origins ← empty
+        collect_origin_by_id_rec(bf.stmts, mut before_origins)
+        mut list<StmtOriginEntry> fn_entries ← []
+        collect_stmt_origins_rec(af.faber_name, af.typed_id, af.stmts, mut fn_entries)
+
+        for from fn_entries let entry {
+            let string id_key ← "§"(entry.stmt_id)
+
+            if before_origins.has(id_key) {
+                if origin_key(entry.origin) ≢ before_origins[id_key] {
+                    all_ok ← false
+                }
+            }
+
+            entries.append(entry)
+        }
+
+        idx ↑
+    }
+
+    return OriginCheckOutcome { ok ← all_ok, entries ← entries }
+}
+
+fn verify_item_mappings(list<IrFn> before_fns, list<IrFn> after_fns) → bool {
+    if before_fns.length() ≢ after_fns.length() then return false
+
+    mut int idx ← 0
+
+    for ∞ while idx ≺ before_fns.length() {
+        let IrFn bf ← before_fns[idx]
+        let IrFn af ← after_fns[idx]
+
+        if bf.faber_name ≢ af.faber_name or bf.typed_id ≢ af.typed_id or bf.origin_path ≢ af.origin_path or bf.is_public ≢ af.is_public {
+            return false
+        }
+
+        if origin_key(bf.fn_origin) ≢ origin_key(af.fn_origin) {
+            return false
+        }
+
+        if bf.params.length() ≢ af.params.length() then return false
+
+        mut int p ← 0
+
+        for ∞ while p ≺ bf.params.length() {
+            if bf.params[p].name ≢ af.params[p].name or bf.params[p].ty ≢ af.params[p].ty {
+                return false
+            }
+
+            p ↑
+        }
+
+        idx ↑
+    }
+
+    return true
+}
+
+fn split_header_and_body(string source) → HeaderSplit {
+    let string marker ← "+++ faber\n"
+    let int ∪ none pos ← source.find(marker)
+
+    if pos ≡ null {
+        return HeaderSplit { header ← «+++ toml↵locale = "en"↵↵+++ faber↵», body ← source }
+    }
+
+    let int split_at ← pos + marker.length()
+    let string hdr ← str_take(source, split_at)
+    let string body ← str_drop(source, split_at)
+    return HeaderSplit { header ← hdr, body ← body }
+}
+
+fn parse_fn_signature(string line) → ParseSigOutcome {
+    let string trimmed ← line.trim()
+
+    if ¬ trimmed.starts_with("fn ") or ¬ trimmed.ends_with("{") {
+        return ParseSigOutcome { name ← "", params ← [], return_ty ← "", ok ← false }
+    }
+
+    let string after_fn ← str_drop(trimmed, 3).trim()
+    let int ∪ none open_paren ← after_fn.find("(")
+    let int ∪ none close_paren ← after_fn.find(")")
+    let int ∪ none arrow_pos ← after_fn.find("→")
+
+    if open_paren ≡ null or close_paren ≡ null or arrow_pos ≡ null or close_paren ≺ open_paren or arrow_pos ≺ close_paren {
+        return ParseSigOutcome { name ← "", params ← [], return_ty ← "", ok ← false }
+    }
+
+    let string fname ← str_take(after_fn, open_paren).trim()
+    let string raw_params ← str_slice(after_fn, open_paren + 1, close_paren).trim()
+    let string after_arrow ← str_drop(after_fn, arrow_pos + 1).trim()
+    let string ret_ty ← str_take(after_arrow, after_arrow.length() - 1).trim()
+    mut list<IrParam> params ← []
+
+    if raw_params.length() ≻ 0 {
+        for from raw_params.split(",") let chunk {
+            let string p ← chunk.trim()
+            let SplitDeclOutcome dec ← split_type_and_name(p)
+
+            if ¬ dec.ok {
+                return ParseSigOutcome { name ← "", params ← [], return_ty ← "", ok ← false }
+            }
+
+            params.append(IrParam { ty ← dec.ty, name ← dec.name })
+        }
+    }
+
+    return ParseSigOutcome { name ← fname, params ← params, return_ty ← ret_ty, ok ← true }
+}
+
+fn split_type_and_name(string decl_text) → SplitDeclOutcome {
+    let string trimmed ← decl_text.trim()
+    let int ∪ none last_space ← find_last_space(trimmed)
+
+    if last_space ≡ null {
+        return SplitDeclOutcome { ty ← "", name ← "", ok ← false }
+    }
+
+    let string ty ← str_take(trimmed, last_space).trim()
+    let string name ← str_drop(trimmed, last_space + 1).trim()
+
+    if ty.length() ≡ 0 or ¬ is_simple_ident(name) {
+        return SplitDeclOutcome { ty ← "", name ← "", ok ← false }
+    }
+
+    return SplitDeclOutcome { ty ← ty, name ← name, ok ← true }
+}
+
+fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) → IrStmt {
+    if trimmed ≡ "return" {
+        return make_return_stmt(stmt_id, null, origin)
+    }
+
+    if trimmed.starts_with("return ") {
+        let string expr ← str_drop(trimmed, 7).trim()
+        return make_return_stmt(stmt_id, expr, origin)
+    }
+
+    if trimmed.starts_with("mut ") {
+        let string rest ← str_drop(trimmed, 4).trim()
+        let SplitDeclOutcome dec ← split_type_and_name(rest)
+
+        if dec.ok {
+            return make_decl_stmt(stmt_id, dec.ty, dec.name, origin)
+        }
+    }
+
+    if trimmed.starts_with("let ") {
+        let int ∪ none arrow ← trimmed.find("←")
+
+        if arrow ≢ null {
+            let string lhs ← str_slice(trimmed, 4, arrow).trim()
+            let string rhs ← str_drop(trimmed, arrow + 1).trim()
+            let SplitDeclOutcome dec ← split_type_and_name(lhs)
+
+            if dec.ok {
+                return make_let_stmt(stmt_id, dec.ty, dec.name, rhs, origin)
+            }
+        }
+    }
+
+    let int ∪ none assign_arrow ← trimmed.find("←")
+
+    if assign_arrow ≢ null {
+        let string target ← str_take(trimmed, assign_arrow).trim()
+        let string rhs ← str_drop(trimmed, assign_arrow + 1).trim()
+
+        if is_simple_ident(target) {
+            return make_assign_stmt(stmt_id, target, rhs, origin)
+        }
+    }
+
+    return make_raw_stmt(stmt_id, trimmed, origin)
+}
+
+fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string source_file, int line_offset) → ParseBlockOutcome {
+    mut list<IrStmt> out ← []
+    mut int i ← start_idx
+    mut int sid ← next_stmt_id
+
+    for ∞ while i ≺ lines.length() {
+        let string trimmed ← lines[i].trim()
+
+        if trimmed.length() ≡ 0 {
+            i ↑
+        }
+        elif trimmed ≡ "}" {
+            return ParseBlockOutcome { stmts ← out, next_idx ← i + 1, next_stmt_id ← sid, error ← null }
+        }
+        elif trimmed.starts_with("if ") and trimmed.ends_with("{") {
+            let int line_no ← line_offset + i + 1
+            let string cond ← str_slice(trimmed, 3, trimmed.length() - 1).trim()
+            let ParseBlockOutcome then_res ← parse_block_stmts(lines, i + 1, sid + 1, source_file, line_offset)
+
+            if then_res.error ≢ null {
+                return then_res
+            }
+
+            mut list<IrStmt> else_stmts ← []
+            mut int after_idx ← then_res.next_idx
+            mut int after_sid ← then_res.next_stmt_id
+
+            for ∞ while after_idx ≺ lines.length() and lines[after_idx].trim().length() ≡ 0 {
+                after_idx ↑
+            }
+
+            if after_idx ≺ lines.length() and lines[after_idx].trim() ≡ "else {" {
+                let ParseBlockOutcome else_res ← parse_block_stmts(lines, after_idx + 1, after_sid, source_file, line_offset)
+
+                if else_res.error ≢ null {
+                    return else_res
+                }
+
+                else_stmts ← else_res.stmts
+                after_idx ← else_res.next_idx
+                after_sid ← else_res.next_stmt_id
+            }
+
+            out.append(make_if_stmt(sid, cond, then_res.stmts, else_stmts, origin_span(source_file, line_no, 1)))
+            i ← after_idx
+            sid ← after_sid
+        }
+        else {
+            out.append(parse_single_stmt(trimmed, sid, origin_span(source_file, line_offset + i + 1, 1)))
+            sid ↑
+            i ↑
+        }
+    }
+
+    return ParseBlockOutcome { stmts ← out, next_idx ← i, next_stmt_id ← sid, error ← "unterminated block while parsing generated Faber" }
+}
+
+@ public
+fn parse_generated_faber(string source, string source_file, map<string, ItemOriginMap> item_origins) → ParseFnOutcome {
+    let HeaderSplit split ← split_header_and_body(source)
+    let int header_lines ← split.header.split("\n").length() - 1
+    let list<string> lines ← split.body.split("\n")
+    mut list<IrFn> funcs ← []
+    mut int i ← 0
+    mut int sid ← 1
+    mut bool next_public ← false
+
+    for ∞ while i ≺ lines.length() {
+        let string trimmed ← lines[i].trim()
+
+        if trimmed.length() ≡ 0 {
+            i ↑
+        }
+        elif trimmed ≡ "@ public" {
+            next_public ← true
+            i ↑
+        }
+        elif trimmed.starts_with("fn ") and trimmed.ends_with("{") {
+            let ParseSigOutcome sig ← parse_fn_signature(trimmed)
+
+            if ¬ sig.ok {
+                return ParseFnOutcome { funcs ← [], error ← "failed to parse function signature: §"(trimmed) }
+            }
+
+            let ParseBlockOutcome body ← parse_block_stmts(lines, i + 1, sid, source_file, header_lines)
+
+            if body.error ≢ null {
+                return ParseFnOutcome { funcs ← [], error ← body.error }
+            }
+
+            mut string typed_id ← sig.name
+            mut string origin_path ← sig.name
+            mut OriginSpan ∪ none fn_origin ← origin_span(source_file, header_lines + i + 1, 1)
+
+            if item_origins.has(sig.name) {
+                let ItemOriginMap meta ← item_origins[sig.name]
+                typed_id ← meta.typed_id
+                origin_path ← meta.origin_path
+
+                if meta.fn_origin ≢ null {
+                    fn_origin ← meta.fn_origin
+                }
+            }
+
+            funcs.append(IrFn { typed_id ← typed_id, origin_path ← origin_path, faber_name ← sig.name, is_public ← next_public, params ← sig.params, return_ty ← sig.return_ty, fn_origin ← fn_origin, stmts ← body.stmts })
+            next_public ← false
+            i ← body.next_idx
+            sid ← body.next_stmt_id
+        }
+        else {
+            return ParseFnOutcome { funcs ← [], error ← "unexpected top-level line: §"(trimmed) }
+        }
+    }
+
+    return ParseFnOutcome { funcs ← funcs, error ← null }
+}
+
+fn render_stmt_list(list<IrStmt> stmts, string indent) → list<string> {
+    mut list<string> lines ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ stmts.length() {
+        let IrStmt st ← stmts[i]
+
+        if st.kind ≡ "if" {
+            if i ≻ 0 {
+                lines.append("")
+            }
+
+            lines.append("§if § {"(indent, st.cond_expr ⁇ "false"))
+
+            for from render_stmt_list(st.then_stmts, indent + "    ") let inner {
+                lines.append(inner)
+            }
+
+            lines.append("§}"(indent))
+
+            if st.else_stmts.length() ≻ 0 {
+                lines.append("§else {"(indent))
+
+                for from render_stmt_list(st.else_stmts, indent + "    ") let inner {
+                    lines.append(inner)
+                }
+
+                lines.append("§}"(indent))
+            }
+
+            if i + 1 ≺ stmts.length() {
+                lines.append("")
+            }
+        }
+        elif st.kind ≡ "decl" {
+            lines.append("§mut § §"(indent, st.target_ty ⁇ "i64", st.target_name ⁇ "tmp_0"))
+        }
+        elif st.kind ≡ "let" {
+            lines.append("§let § § ← §"(indent, st.target_ty ⁇ "i64", st.target_name ⁇ "tmp_0", st.rhs_expr ⁇ "0"))
+        }
+        elif st.kind ≡ "assign" {
+            lines.append("§§ ← §"(indent, st.target_name ⁇ "tmp_0", st.rhs_expr ⁇ "0"))
+        }
+        elif st.kind ≡ "return" {
+            if st.rhs_expr ≡ null {
+                lines.append("§return"(indent))
+            }
+            else {
+                lines.append("§return §"(indent, st.rhs_expr))
+            }
+        }
+        else {
+            lines.append("§§"(indent, st.raw_text ⁇ ""))
+        }
+
+        i ↑
+    }
+
+    return lines
+}
+
+@ public
+fn render_ir_fn(IrFn func) → string {
+    mut list<string> param_parts ← []
+
+    for from func.params let p {
+        param_parts.append("§ §"(p.ty, p.name))
+    }
+
+    mut list<string> lines ← []
+
+    if func.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(func.faber_name, param_parts.join(", "), func.return_ty))
+
+    for from render_stmt_list(func.stmts, "    ") let inner {
+        lines.append(inner)
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn render_ir_program(string header, list<IrFn> funcs) → string {
+    mut list<string> blocks ← []
+
+    for from funcs let f {
+        blocks.append(render_ir_fn(f))
+    }
+
+    return "§§\n"(header, blocks.join("\n\n"))
+}
+
+fn compute_line_diff(string before_text, string after_text) → list<SourceDiffLine> {
+    let list<string> a ← before_text.split("\n")
+    let list<string> b ← after_text.split("\n")
+    let int n ← a.length()
+    let int m ← b.length()
+    let int cols ← m + 1
+    mut list<int> dp ← []
+
+    for exclusive (n + 1) * cols {
+        dp.append(0)
+    }
+
+    mut int i ← n - 1
+
+    for ∞ while i ≽ 0 {
+        mut int j ← m - 1
+
+        for ∞ while j ≽ 0 {
+            if a[i] ≡ b[j] {
+                dp[i * cols + j] ← dp[(i + 1) * cols + j + 1] + 1
+            }
+            else {
+                let int down ← dp[(i + 1) * cols + j]
+                let int right ← dp[i * cols + j + 1]
+                dp[i * cols + j] ← when down ≽ right then down else right
+            }
+
+            j ↓
+        }
+
+        i ↓
+    }
+
+    mut list<SourceDiffLine> out ← []
+    mut int ai ← 0
+    mut int bj ← 0
+
+    for ∞ while ai ≺ n and bj ≺ m {
+        if a[ai] ≡ b[bj] {
+            out.append(SourceDiffLine { tag ← "=", text ← a[ai] })
+            ai ↑
+            bj ↑
+        }
+        elif dp[(ai + 1) * cols + bj] ≽ dp[ai * cols + bj + 1] {
+            out.append(SourceDiffLine { tag ← "-", text ← a[ai] })
+            ai ↑
+        }
+        else {
+            out.append(SourceDiffLine { tag ← "+", text ← b[bj] })
+            bj ↑
+        }
+    }
+
+    for ∞ while ai ≺ n {
+        out.append(SourceDiffLine { tag ← "-", text ← a[ai] })
+        ai ↑
+    }
+
+    for ∞ while bj ≺ m {
+        out.append(SourceDiffLine { tag ← "+", text ← b[bj] })
+        bj ↑
+    }
+
+    return out
+}
+
+fn format_comparison_text(string before_sha, string after_sha, list<FnBindingStats> fn_stats, int total_before, int total_after, int total_elided, bool origins_ok, bool items_ok, list<SourceDiffLine> diff_lines) → string {
+    mut list<string> lines ← []
+    lines.append("before_sha256: §"(before_sha))
+    lines.append("after_sha256: §"(after_sha))
+    lines.append("bindings: before=§ after=§ elided=§"(total_before, total_after, total_elided))
+    lines.append("origins_preserved: § item_mappings_preserved: §"(origins_ok, items_ok))
+
+    for from fn_stats let st {
+        lines.append("  fn § (§): mut §→§ let §→§ total §→§ elided=§"(st.fn_name, st.typed_id, st.mut_decls_before, st.mut_decls_after, st.let_bindings_before, st.let_bindings_after, st.total_before, st.total_after, st.elided_count))
+    }
+
+    lines.append("--- before")
+    lines.append("+++ after")
+
+    for from diff_lines let dl {
+        if dl.tag ≢ "=" {
+            lines.append("§§"(dl.tag, dl.text))
+        }
+    }
+
+    return lines.join("\n")
+}
+
+@ public
+fn elide_ir_program(string header, list<IrFn> funcs) → ElisionResult {
+    let string before_source ← render_ir_program(header, funcs)
+    mut list<IrFn> out_funcs ← []
+    mut list<FnBindingStats> fn_stats ← []
+    mut list<ElisionEvent> events ← []
+    mut list<SkipEvent> skips ← []
+    mut int total_before ← 0
+    mut int total_after ← 0
+    mut int total_elided ← 0
+
+    for from funcs let f {
+        let FnElisionOutcome res ← elide_function_temps(f)
+        out_funcs.append(res.func)
+        fn_stats.append(res.stats)
+        total_before ← total_before + res.stats.total_before
+        total_after ← total_after + res.stats.total_after
+        total_elided ← total_elided + res.stats.elided_count
+
+        for from res.events let ev {
+            events.append(ev)
+        }
+
+        for from res.skips let sk {
+            skips.append(sk)
+        }
+    }
+
+    let bool did_change ← events.length() ≻ 0
+    let string after_source ← when did_change then render_ir_program(header, out_funcs) else before_source
+    let string before_sha ← sha256_hex(before_source)
+    let string after_sha ← when did_change then sha256_hex(after_source) else before_sha
+    let OriginCheckOutcome orig_chk ← verify_origins_after(funcs, out_funcs)
+    let bool items_ok ← verify_item_mappings(funcs, out_funcs)
+    let list<SourceDiffLine> diff_lines ← compute_line_diff(before_source, after_source)
+    let string cmp_text ← format_comparison_text(before_sha, after_sha, fn_stats, total_before, total_after, total_elided, orig_chk.ok, items_ok, diff_lines)
+    return ElisionResult { ok ← true, before_source ← before_source, after_source ← after_source, before_sha256 ← before_sha, after_sha256 ← after_sha, changed ← did_change, funcs ← out_funcs, fn_stats ← fn_stats, total_before ← total_before, total_after ← total_after, total_elided ← total_elided, events ← events, skips ← skips, origins_after ← orig_chk.entries, origins_preserved ← orig_chk.ok, item_mappings_preserved ← items_ok, diff_lines ← diff_lines, comparison_text ← cmp_text, error ← null }
+}
+
+@ public
+fn elide_generated_source(string generated_source, string source_file, map<string, ItemOriginMap> item_origins) → ElisionResult {
+    let HeaderSplit split ← split_header_and_body(generated_source)
+    let ParseFnOutcome parsed ← parse_generated_faber(generated_source, source_file, item_origins)
+
+    if parsed.error ≢ null {
+        return ElisionResult { ok ← false, before_source ← generated_source, after_source ← generated_source, before_sha256 ← sha256_hex(generated_source), after_sha256 ← sha256_hex(generated_source), changed ← false, funcs ← [], fn_stats ← [], total_before ← 0, total_after ← 0, total_elided ← 0, events ← [], skips ← [], origins_after ← [], origins_preserved ← false, item_mappings_preserved ← false, diff_lines ← [], comparison_text ← "", error ← parsed.error }
+    }
+
+    let ElisionResult res ← elide_ir_program(split.header, parsed.funcs)
+    let string orig_sha ← sha256_hex(generated_source)
+    let string final_after ← when res.changed then res.after_source else generated_source
+    let string final_sha ← when res.changed then res.after_sha256 else orig_sha
+    let list<SourceDiffLine> diff_lines ← compute_line_diff(generated_source, final_after)
+    let string cmp_text ← format_comparison_text(orig_sha, final_sha, res.fn_stats, res.total_before, res.total_after, res.total_elided, res.origins_preserved, res.item_mappings_preserved, diff_lines)
+    return ElisionResult { ok ← res.ok, before_source ← generated_source, after_source ← final_after, before_sha256 ← orig_sha, after_sha256 ← final_sha, changed ← res.changed, funcs ← res.funcs, fn_stats ← res.fn_stats, total_before ← res.total_before, total_after ← res.total_after, total_elided ← res.total_elided, events ← res.events, skips ← res.skips, origins_after ← res.origins_after, origins_preserved ← res.origins_preserved, item_mappings_preserved ← res.item_mappings_preserved, diff_lines ← diff_lines, comparison_text ← cmp_text, error ← null }
+}
+
+fn origin_to_value(OriginSpan ∪ none o) → value {
+    if o ≡ null then return null
+
+    mut map<string, value> obj ← empty
+    obj["file"] ← o.file ↦ value
+    obj["line"] ← o.line ↦ value
+    obj["column"] ← o.column ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn result_to_json(ElisionResult res) → string {
+    mut list<value> stats_vals ← []
+
+    for from res.fn_stats let st {
+        mut map<string, value> m ← empty
+        m["fn_name"] ← st.fn_name ↦ value
+        m["typed_id"] ← st.typed_id ↦ value
+        m["mut_decls_before"] ← st.mut_decls_before ↦ value
+        m["mut_decls_after"] ← st.mut_decls_after ↦ value
+        m["let_bindings_before"] ← st.let_bindings_before ↦ value
+        m["let_bindings_after"] ← st.let_bindings_after ↦ value
+        m["total_before"] ← st.total_before ↦ value
+        m["total_after"] ← st.total_after ↦ value
+        m["elided_count"] ← st.elided_count ↦ value
+        stats_vals.append(m ↦ value)
+    }
+
+    mut list<value> event_vals ← []
+
+    for from res.events let ev {
+        mut map<string, value> m ← empty
+        m["fn_name"] ← ev.fn_name ↦ value
+        m["temp_name"] ← ev.temp_name ↦ value
+        m["rhs_kind"] ← ev.rhs_kind ↦ value
+        m["replacement"] ← ev.replacement ↦ value
+        m["def_stmt_id"] ← ev.def_stmt_id ↦ value
+        m["use_stmt_id"] ← ev.use_stmt_id ↦ value
+        m["from_origin"] ← origin_to_value(ev.from_origin)
+        m["into_origin"] ← origin_to_value(ev.into_origin)
+        event_vals.append(m ↦ value)
+    }
+
+    mut list<value> skip_vals ← []
+
+    for from res.skips let sk {
+        mut map<string, value> m ← empty
+        m["fn_name"] ← sk.fn_name ↦ value
+        m["temp_name"] ← sk.temp_name ↦ value
+        m["reason"] ← sk.reason ↦ value
+        skip_vals.append(m ↦ value)
+    }
+
+    mut map<string, value> root ← empty
+    root["ok"] ← res.ok ↦ value
+    root["changed"] ← res.changed ↦ value
+    root["before_sha256"] ← res.before_sha256 ↦ value
+    root["after_sha256"] ← res.after_sha256 ↦ value
+    root["total_before"] ← res.total_before ↦ value
+    root["total_after"] ← res.total_after ↦ value
+    root["total_elided"] ← res.total_elided ↦ value
+    root["origins_preserved"] ← res.origins_preserved ↦ value
+    root["item_mappings_preserved"] ← res.item_mappings_preserved ↦ value
+    root["fn_stats"] ← stats_vals ↦ value
+    root["events"] ← event_vals ↦ value
+    root["skips"] ← skip_vals ↦ value
+
+    do {
+        let json doc ↤ root ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        let _ ? ← err
+        return "{}"
+    }
+}
+
++++ faber test
+describe "elide_temps conservative scalar temporary elision" {
+    test "elides single-use compiler copy and preserves origins" {
+        let OriginSpan s1 ← origin_span("demo.rs", 10, 4)
+        let OriginSpan s2 ← origin_span("demo.rs", 11, 4)
+        let OriginSpan s3 ← origin_span("demo.rs", 12, 4)
+        let IrFn func ← IrFn { typed_id ← "fun:1", origin_path ← "demo::id", faber_name ← "id", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← origin_span("demo.rs", 9, 0), stmts ← [make_decl_stmt(1, "i32", "tmp_2", s1), make_assign_stmt(2, "tmp_2", "x", s1), make_assign_stmt(3, "ret_0", "tmp_2", s2), make_return_stmt(4, "ret_0", s3)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert res.total_elided ≡ 1
+        assert res.events.length() ≡ 2
+        assert res.origins_preserved
+        assert res.item_mappings_preserved
+        assert res.after_source.contains("return x")
+        assert ¬ res.after_source.contains("tmp_2")
+        assert ¬ res.after_source.contains("ret_0")
+    }
+
+    test "refuses to inline reassigned local when intermediate store changes behavior" {
+        let IrFn func ← IrFn { typed_id ← "fun:2", origin_path ← "demo::reassign", faber_name ← "reassign", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "saved", "x", origin_span("r.rs", 2, 4)), make_assign_stmt(2, "x", "x + 1", origin_span("r.rs", 3, 4)), make_return_stmt(3, "saved + x", origin_span("r.rs", 4, 4))] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.after_source.contains("let i32 saved ← x")
+        assert res.after_source.contains("return saved + x")
+    }
+
+    test "refuses to inline even anonymous tmp when RHS var is mutated before use" {
+        let IrFn func ← IrFn { typed_id ← "fun:3", origin_path ← "demo::reassign_tmp", faber_name ← "reassign_tmp", is_public ← true, params ← [IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_9", "x", null), make_assign_stmt(2, "x", "x + 1", null), make_return_stmt(3, "tmp_9 + x", null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.skips.length() ≡ 2
+        assert res.skips[0].temp_name ≡ "tmp_9"
+        assert res.skips[0].reason ≡ "intervening_write"
+        assert res.skips[1].temp_name ≡ "x"
+        assert res.skips[1].reason ≡ "user_visible"
+    }
+
+    test "preserves wrapping, trapping, and saturating store boundaries" {
+        let IrFn func ← IrFn { typed_id ← "fun:4", origin_path ← "demo::stores", faber_name ← "stores", is_public ← true, params ← [IrParam { ty ← "u64", name ← "a" }], return_ty ← "u64", fn_origin ← null, stmts ← [make_let_stmt(1, "wrapping<u64>", "tmp_1", "a", null), make_let_stmt(2, "trapping<u64>", "tmp_2", "tmp_1", null), make_let_stmt(3, "saturating<u64>", "tmp_3", "tmp_2", null), make_return_stmt(4, "tmp_3", null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.after_source.contains("wrapping<u64>")
+        assert res.after_source.contains("trapping<u64>")
+        assert res.after_source.contains("saturating<u64>")
+    }
+
+    test "refuses to duplicate multi-use temp" {
+        let IrFn func ← IrFn { typed_id ← "fun:5", origin_path ← "demo::multi", faber_name ← "multi", is_public ← true, params ← [IrParam { ty ← "i32", name ← "a" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "a", null), make_return_stmt(2, "tmp_1 + tmp_1", null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.skips[0].reason ≡ "multi_use"
+    }
+
+    test "refuses to reorder call result across another call" {
+        let IrFn func ← IrFn { typed_id ← "fun:6", origin_path ← "demo::calls", faber_name ← "calls", is_public ← true, params ← [IrParam { ty ← "i32", name ← "a" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "f(a)", null), make_let_stmt(2, "i32", "tmp_2", "g(a)", null), make_return_stmt(3, "tmp_1 + tmp_2", null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.after_source.contains("let i32 tmp_1 ← f(a)")
+        assert res.after_source.contains("let i32 tmp_2 ← g(a)")
+    }
+
+    test "refuses cross-branch temp substitution" {
+        let IrFn func ← IrFn { typed_id ← "fun:7", origin_path ← "demo::branch", faber_name ← "branch", is_public ← true, params ← [IrParam { ty ← "bool", name ← "flag" }, IrParam { ty ← "i32", name ← "x" }], return_ty ← "i32", fn_origin ← null, stmts ← [make_let_stmt(1, "i32", "tmp_1", "x", null), make_if_stmt(2, "flag", [make_return_stmt(3, "tmp_1", null)], [], null), make_return_stmt(4, "0", null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.skips[0].reason ≡ "cross_branch"
+    }
+
+    test "refuses literal temp feeding explicit cast operand" {
+        let IrFn func ← IrFn { typed_id ← "fun:8", origin_path ← "demo::cast_lit", faber_name ← "cast_lit", is_public ← true, params ← [IrParam { ty ← "u64", name ← "x" }], return_ty ← "u64", fn_origin ← null, stmts ← [make_let_stmt(1, "u64", "cal_t2", "13835058121854156815", null), make_return_stmt(2, "((x ↦ b64) ∧ (cal_t2 ↦ b64)) ↦ u64", null)] }
+        let ElisionResult res ← elide_ir_program(«+++ toml↵locale = "en"↵↵+++ faber↵», [func])
+        assert res.ok
+        assert ¬ res.changed
+        assert res.total_elided ≡ 0
+        assert res.skips[0].reason ≡ "cast_operand_literal"
+    }
+}
