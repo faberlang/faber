@@ -14,6 +14,7 @@ use radix_runtime_contract::clif_shapes::FaberClifRecordField;
 use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::list::{List, list_ref};
 use crate::map::{Map, rebase_map_entries};
+use crate::tensor::{self, Cells, DenseKind};
 use crate::text::{text_bytes, text_new};
 use crate::values::{
     Matrix, Present, Record, TAG_BOOL, TAG_CHAR, TAG_COMPLEX, TAG_DEC, TAG_FLOAT, TAG_FLOAT32,
@@ -29,12 +30,12 @@ use crate::{complex, dec, exact_trap, inf, ins, pages};
 
 type PromoMemo = HashMap<(i32, usize), i64>;
 
-/// Tags that carry immediate scalars or root-owned handles requiring no copy.
+/// Tags that carry immediate scalars requiring no copy or scan.
 #[inline]
 const fn is_pass_through_tag(tag: i32) -> bool {
     matches!(
         tag,
-        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_UNIT | TAG_TENSOR
+        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_UNIT
     ) || is_bits_tag(tag)
 }
 
@@ -96,6 +97,20 @@ pub(crate) fn try_promote_to_arena(
     if is_pass_through_tag(tag) {
         return Ok(bits);
     }
+    if tag == TAG_TENSOR {
+        if child.is_null() || bits == 0 {
+            return Ok(bits);
+        }
+        // SAFETY: caller guarantees `root` and detached `child` are live single-threaded arenas.
+        let child_arena = unsafe { &*child };
+        debug_assert_ne!(
+            unsafe { &*root }.active_arena() as *const Arena,
+            child,
+            "child arena must be detached before promotion"
+        );
+        let mut memo = PromoMemo::new();
+        return promote_tensor(root, child_arena, bits, &mut memo);
+    }
     if !is_promotable_ptr_tag(tag) {
         return Err(tag);
     }
@@ -125,8 +140,9 @@ fn promote_memo(
     memo: &mut PromoMemo,
 ) -> Result<i64, i32> {
     match tag {
-        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_UNIT | TAG_TENSOR => Ok(bits),
+        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_UNIT => Ok(bits),
         t if is_bits_tag(t) => Ok(bits),
+        TAG_TENSOR => promote_tensor(root, child, bits, memo),
         TAG_TEXT | TAG_CHAR => Ok(promote_text_bits(root, child, tag, bits, memo)),
         TAG_STRUCT => promote_record(root, child, tag, bits, memo),
         TAG_LIST | TAG_TUPLE | TAG_TENSOR_VALUE => promote_list(root, child, tag, bits, memo),
@@ -522,6 +538,107 @@ fn promote_matrix(
     // SAFETY: `dest` is exclusively owned in the parent arena.
     unsafe { (*dest).cells = cells };
     Ok(dest as i64)
+}
+
+#[inline]
+const fn dense_kind_value_tag(kind: DenseKind) -> Option<i32> {
+    match kind {
+        DenseKind::Text => Some(TAG_TEXT),
+        DenseKind::Opt => Some(TAG_OPT),
+        DenseKind::Cf32 | DenseKind::Cf64 => Some(TAG_COMPLEX),
+        DenseKind::F32
+        | DenseKind::F64
+        | DenseKind::I32
+        | DenseKind::I64
+        | DenseKind::U8
+        | DenseKind::U32
+        | DenseKind::U64
+        | DenseKind::Bool => None,
+    }
+}
+
+/// Deep-promote pointer-bearing cells inside a root-owned tensor handle.
+///
+/// Scalar-only dense tensors, packed tensors, and unmapped handles return in O(1)
+/// without allocating or inserting into `memo`. Pointer-bearing `Cells::Raw`
+/// (`Text`, `Opt`, `Cf32`, `Cf64`) and any vector `lanes` cells owned by `child`
+/// are promoted into `root`'s active (parent) arena in place, never holding a
+/// `RefCell` borrow across recursive [`promote_memo`] calls.
+fn promote_tensor(
+    root: *const Arena,
+    child: &Arena,
+    bits: i64,
+    memo: &mut PromoMemo,
+) -> Result<i64, i32> {
+    if bits == 0 {
+        return Ok(0);
+    }
+    // SAFETY: `root` is a live single-threaded root arena.
+    let Some((cells_rc, lanes_rc)) = (unsafe { tensor::promotable_storage(root, bits) }) else {
+        return Ok(bits);
+    };
+    let key = (TAG_TENSOR, bits as usize);
+    if memo.contains_key(&key) {
+        return Ok(bits);
+    }
+    memo.insert(key, bits);
+
+    let raw_info = {
+        let cells = cells_rc.borrow();
+        match &*cells {
+            Cells::Raw(kind, values) => dense_kind_value_tag(*kind).map(|tag| (tag, values.len())),
+            Cells::F32(..)
+            | Cells::F64(..)
+            | Cells::I32(..)
+            | Cells::I64(..)
+            | Cells::U8(..)
+            | Cells::U32(..)
+            | Cells::U64(..)
+            | Cells::Bool(..) => None,
+        }
+    };
+    if let Some((elem_tag, len)) = raw_info {
+        for idx in 0..len {
+            let cell_bits = match &*cells_rc.borrow() {
+                Cells::Raw(_, values) => values[idx] as i64,
+                _ => break,
+            };
+            if cell_bits == 0 || !child.owns_ptr(cell_bits as *const u8) {
+                continue;
+            }
+            let promoted = promote_memo(root, child, elem_tag, cell_bits, memo)?;
+            if promoted != cell_bits {
+                if let Cells::Raw(_, values) = &mut *cells_rc.borrow_mut() {
+                    values[idx] = promoted as u64;
+                }
+            }
+        }
+    }
+
+    if let Some(lanes_rc) = lanes_rc {
+        let outer_len = lanes_rc.borrow().len();
+        for outer in 0..outer_len {
+            let inner_len = lanes_rc.borrow()[outer].len();
+            for inner in 0..inner_len {
+                let (cell_tag, cell_bits) = lanes_rc.borrow()[outer][inner];
+                if is_pass_through_tag(cell_tag) {
+                    continue;
+                }
+                if cell_tag != TAG_TENSOR
+                    && is_promotable_ptr_tag(cell_tag)
+                    && (cell_bits == 0 || !child.owns_ptr(cell_bits as *const u8))
+                {
+                    continue;
+                }
+                let promoted = promote_memo(root, child, cell_tag, cell_bits, memo)?;
+                if promoted != cell_bits {
+                    lanes_rc.borrow_mut()[outer][inner].1 = promoted;
+                }
+            }
+        }
+    }
+
+    Ok(bits)
 }
 
 #[cfg(test)]
