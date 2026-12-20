@@ -10,6 +10,8 @@ locale = "en"
 #   3. Excess output-size breach (group termination + grandchild cleanup + prior output preserved + .unusable marker)
 #   4. Simulated memory overrun (sampled RSS detection + group termination + grandchild cleanup + .unusable marker)
 #   5. Process-group isolation (unrelated bystander stays alive across all runs + cooperative cancel kills owned group only)
+#   6. Symlink staged output rejected (prior output preserved + process_error)
+#   7. Directory staged output rejected (prior output preserved + process_error)
 
 import from "norma:console"
 
@@ -170,7 +172,7 @@ fn run_wrapper(string fsh_bin, string entry_path, list<string> cli_args) → Run
 }
 
 fn fake_producer_source() → string {
-    return «import os↵import subprocess↵import sys↵import time↵↵mode = sys.argv[1]↵out_path = sys.argv[2]↵pid_file = sys.argv[3]↵extra = sys.argv[4] if len(sys.argv) > 4 else ""↵↵grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])↵with open(pid_file, "w") as pf:↵    pf.write(f"{os.getpid()} {grandchild.pid}\n")↵    pf.flush()↵↵if mode == "success":↵    with open(out_path, "w") as f:↵        f.write('{"status":"valid","items":[1,2,3]}\n')↵        f.flush()↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(0)↵elif mode == "timeout":↵    with open(out_path, "w") as f:↵        f.write("partial-timeout-payload\n")↵        f.flush()↵    time.sleep(30)↵elif mode == "output_overrun":↵    chunk = "X" * 2048↵    with open(out_path, "w") as f:↵        for _ in range(16):↵            f.write(chunk)↵            f.flush()↵            time.sleep(0.02)↵    time.sleep(30)↵elif mode == "memory_overrun":↵    with open(out_path, "w") as f:↵        f.write("partial-memory-payload\n")↵        f.flush()↵    buf = bytearray(128 * 1024 * 1024)↵    for offset in range(0, len(buf), 4096):↵        buf[offset] = 1↵    time.sleep(30)↵elif mode == "cancel":↵    with open(out_path, "w") as f:↵        f.write("partial-cancel-payload\n")↵        f.flush()↵    time.sleep(0.15)↵    with open(extra, "w") as cf:↵        cf.write("cancel\n")↵        cf.flush()↵    time.sleep(30)↵else:↵    sys.stderr.write(f"unknown mode: {mode}\n")↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(2)↵»
+    return «import os↵import subprocess↵import sys↵import time↵↵mode = sys.argv[1]↵out_path = sys.argv[2]↵pid_file = sys.argv[3]↵extra = sys.argv[4] if len(sys.argv) > 4 else ""↵↵grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])↵with open(pid_file, "w") as pf:↵    pf.write(f"{os.getpid()} {grandchild.pid}\n")↵    pf.flush()↵↵if mode == "success":↵    with open(out_path, "w") as f:↵        f.write('{"status":"valid","items":[1,2,3]}\n')↵        f.flush()↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(0)↵elif mode == "symlink_out":↵    with open(extra, "w") as f:↵        f.write('{"status":"spoofed"}\n')↵        f.flush()↵    os.symlink(extra, out_path)↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(0)↵elif mode == "dir_out":↵    os.mkdir(out_path)↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(0)↵elif mode == "timeout":↵    with open(out_path, "w") as f:↵        f.write("partial-timeout-payload\n")↵        f.flush()↵    time.sleep(30)↵elif mode == "output_overrun":↵    chunk = "X" * 2048↵    with open(out_path, "w") as f:↵        for _ in range(16):↵            f.write(chunk)↵            f.flush()↵            time.sleep(0.02)↵    time.sleep(30)↵elif mode == "memory_overrun":↵    with open(out_path, "w") as f:↵        f.write("partial-memory-payload\n")↵        f.flush()↵    buf = bytearray(128 * 1024 * 1024)↵    for offset in range(0, len(buf), 4096):↵        buf[offset] = 1↵    time.sleep(30)↵elif mode == "cancel":↵    with open(out_path, "w") as f:↵        f.write("partial-cancel-payload\n")↵        f.flush()↵    time.sleep(0.15)↵    with open(extra, "w") as cf:↵        cf.write("cancel\n")↵        cf.flush()↵    time.sleep(30)↵else:↵    sys.stderr.write(f"unknown mode: {mode}\n")↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(2)↵»
 }
 
 fn read_recorded_pids(string pid_file, string label) → list<int> ⇥ string {
@@ -325,6 +327,25 @@ fn verify_cancel_and_bystander(TestEnv env) → void ⇥ string {
     verify_breach_common(rep, 130, res.status, "cancelled", env, pids, "scenario 5")
 }
 
+fn verify_symlink_rejected(TestEnv env) → void ⇥ string {
+    let string stage ← fs.join([env.tmp_dir, "stage-6.json"])
+    let string pids ← fs.join([env.tmp_dir, "pids-6.txt"])
+    let string target ← fs.join([env.tmp_dir, "symlink-target-6.json"])
+    let RunResult res ← run_wrapper(env.fsh_bin, env.entry_path, ["run", "--out", env.out_path, "--staging", stage, "--timeout-ms", "10000", "--max-rss-mib", "128", "--max-output-bytes", "65536", "--poll-interval-ms", "25", "--", env.py_bin, env.producer, "symlink_out", "{out}", pids, target])
+    let value rep ← parse_object(res.stdout, "scenario 6 report")
+    verify_breach_common(rep, 1, res.status, "process_error", env, pids, "scenario 6")
+    expect_true((value.get(rep, "message") ↦ string ⊥ "").contains("symlink"), "scenario 6 error mentions symlink")
+}
+
+fn verify_directory_rejected(TestEnv env) → void ⇥ string {
+    let string stage ← fs.join([env.tmp_dir, "stage-7.json"])
+    let string pids ← fs.join([env.tmp_dir, "pids-7.txt"])
+    let RunResult res ← run_wrapper(env.fsh_bin, env.entry_path, ["run", "--out", env.out_path, "--staging", stage, "--timeout-ms", "10000", "--max-rss-mib", "128", "--max-output-bytes", "65536", "--poll-interval-ms", "25", "--", env.py_bin, env.producer, "dir_out", "{out}", pids])
+    let value rep ← parse_object(res.stdout, "scenario 7 report")
+    verify_breach_common(rep, 1, res.status, "process_error", env, pids, "scenario 7")
+    expect_true((value.get(rep, "message") ↦ string ⊥ "").contains("directory"), "scenario 7 error mentions directory")
+}
+
 fn run_scenarios(string fsh_bin, string entry_path, string py_bin, string tmp_dir, int bystander_pid) → void ⇥ string {
     let string producer ← fs.join([tmp_dir, "fake_producer.py"])
     let string out_path ← fs.join([tmp_dir, "output.llbc.json"])
@@ -337,6 +358,8 @@ fn run_scenarios(string fsh_bin, string entry_path, string py_bin, string tmp_di
     verify_output_overrun(env)
     verify_memory_overrun(env)
     verify_cancel_and_bystander(env)
+    verify_symlink_rejected(env)
+    verify_directory_rejected(env)
 }
 
 fn cleanup_temp(string tmp_dir) → void {
@@ -380,7 +403,7 @@ main {
         bystander ← spawned_bystander
         time.sleep(100)
         run_scenarios(fsh_bin, selected_entry, py_bin, tmp_dir, spawned_bystander.pid)
-        console.write_line("ok: charon-extract bounded verification passed (5 scenarios: success, timeout, output_size_limit, memory_limit, cancel+bystander)")
+        console.write_line("ok: charon-extract bounded verification passed (7 scenarios: success, timeout, output_size_limit, memory_limit, cancel+bystander, symlink_rejected, directory_rejected)")
     }
     catch err {
         console.warn_line("FAIL: §"(err))

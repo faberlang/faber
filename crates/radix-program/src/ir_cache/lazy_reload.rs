@@ -122,6 +122,16 @@ pub struct LazyProviderReloadRequest<'a> {
     ///
     /// Local provider spellings MUST never appear in this set.
     pub allowed_external_providers: &'a BTreeSet<String>,
+    /// Optional F4 imported-reference relocation table for this module.
+    ///
+    /// When `None`, constructs an empty table bound to `entry.artifact.module` (standalone
+    /// validation only; cross-module `DefId` entries are rejected by F4 validation).
+    pub relocation_table: Option<&'a ImportedReferenceTable>,
+    /// Optional current provider export map backing F4 relocation validation.
+    ///
+    /// When `None`, uses an empty [`ProviderExportMap`] so any non-empty relocation table fails
+    /// closed with `IncompleteRelocation`.
+    pub provider_exports: Option<&'a ProviderExportMap>,
 }
 
 /// Failure outcome of attempting to lazily reconstruct a demanded cached provider.
@@ -194,17 +204,27 @@ pub fn reload_cached_provider(
         });
     }
 
-    let relocation_table =
+    let owned_relocation_table = if req.relocation_table.is_none() {
         match ImportedReferenceTable::new(entry.artifact.module.clone(), Vec::new()) {
-            Ok(table) => table,
+            Ok(table) => Some(table),
             Err(err) => {
                 return Err(LazyReloadFailure::Fallback {
                     source: source_path.to_owned(),
                     detail: format!("failed to construct relocation table: {err}"),
                 });
             }
-        };
-    let provider_exports = ProviderExportMap::new();
+        }
+    } else {
+        None
+    };
+    let Some(relocation_table) = req.relocation_table.or(owned_relocation_table.as_ref()) else {
+        return Err(LazyReloadFailure::Fallback {
+            source: source_path.to_owned(),
+            detail: "missing relocation table for lazy reload".to_owned(),
+        });
+    };
+    let empty_provider_exports = ProviderExportMap::new();
+    let provider_exports = req.provider_exports.unwrap_or(&empty_provider_exports);
     let reconstruct_ctx = UnitReconstructContext {
         session: req.session,
         request: req.request,
@@ -214,7 +234,7 @@ pub fn reload_cached_provider(
         expected_target: lazy_ctx.expected_target,
         expected_route: lazy_ctx.expected_route,
         source_text: Some(req.source_text),
-        provider_exports: &provider_exports,
+        provider_exports,
         current_providers: req.current_providers,
     };
 
@@ -222,7 +242,7 @@ pub fn reload_cached_provider(
         record,
         entry,
         &bytes,
-        &relocation_table,
+        relocation_table,
         req.allowed_external_providers,
         &reconstruct_ctx,
     ) {

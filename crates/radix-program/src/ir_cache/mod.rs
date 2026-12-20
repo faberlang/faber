@@ -136,8 +136,9 @@ pub use frontend_skip::{
     FrontendSkipLibraryFacts, FrontendSkipMissReason, FrontendSkipModuleEvidence,
     check_evidence_eligible, check_import_contract_eligible,
     check_package_routes_for_non_device_skip, check_summary_eligible_for_non_device_skip,
-    compute_non_device_semantic_digest, has_hir_comptime_or_kernel, logical_module_id_for_source,
-    summary_has_generic_or_default, validate_external_inputs_unchanged,
+    compute_non_device_semantic_digest, has_hir_comptime_or_kernel, has_hir_param_defaults,
+    logical_module_id_for_source, summary_has_generic_or_default,
+    validate_external_inputs_unchanged,
 };
 #[cfg(feature = "hir-fhir")]
 pub use hir_validation::{

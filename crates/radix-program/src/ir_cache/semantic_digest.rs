@@ -1653,7 +1653,8 @@ fn write_param<S: SemanticFrameSink>(
     )?;
     write_bool(sink, param.optional)?;
     write_bool(sink, param.sponte)?;
-    write_bool(sink, param.axis)
+    write_bool(sink, param.axis)?;
+    write_bool(sink, param.has_default)
 }
 
 fn write_orphan_metadata<S: SemanticFrameSink>(

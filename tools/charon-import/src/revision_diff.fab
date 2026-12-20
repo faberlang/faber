@@ -48,6 +48,9 @@ const string CONFLICT_LOCAL_DELETE_GENERATED = "local_delete_of_generated_file"
 const string CONFLICT_LOCAL_EDIT_NOTICE = "local_edit_to_notice_file"
 
 @ public
+const string CONFLICT_LOCAL_DELETE_NOTICE = "local_delete_of_notice_file"
+
+@ public
 const string CONFLICT_OWNERSHIP_COLLISION = "ownership_conflict"
 
 @ public
@@ -798,7 +801,10 @@ fn detect_local_edit_conflicts(LoadedPackage prev, LoadedPackage cand, mut list<
             }
         }
         elif entry.ownership ≡ inventory.OWNERSHIP_NOTICE {
-            if prev.disk_files.has(rel) {
+            if ¬ prev.disk_files.has(rel) {
+                conflicts.append(ConflictEntry { code ← CONFLICT_LOCAL_DELETE_NOTICE, path ← rel, message ← "preserved notice file `§` was deleted locally before revision import"(rel), expected_sha256 ← entry.sha256, actual_sha256 ← null })
+            }
+            else {
                 let DiskFile df ← prev.disk_files[rel]
 
                 if df.sha256 ≢ entry.sha256 {

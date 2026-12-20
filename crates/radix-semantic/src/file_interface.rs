@@ -1016,6 +1016,20 @@ impl InterfaceCallable {
             param.axis = *axis;
         }
     }
+
+    /// Record which parameters carry a source default expression, in declaration order.
+    ///
+    /// A [`FuncSig`] does not retain default expressions (and `optional && !sponte` misses
+    /// parameters that combine `sponte` with a default), so producers holding the lowered
+    /// declaration apply this flag after snapshotting.
+    ///
+    /// Only the common prefix is updated. Extra flags are ignored; parameters past a short slice
+    /// retain their previous flags. No arity validation is performed.
+    pub fn set_default_params(&mut self, defaults: &[bool]) {
+        for (param, has_default) in self.params.iter_mut().zip(defaults) {
+            param.has_default = *has_default;
+        }
+    }
 }
 
 /// Versioned body-eligibility assertion for an ordinary callable, not a runtime permission.
@@ -1244,6 +1258,9 @@ pub struct InterfaceParam {
     /// Whether the source declares `axis`; needed for imported-call echo checking because the
     /// semantic passing mode alone no longer distinguishes it from an ordinary owned integer.
     pub axis: bool,
+    /// Whether the source declares a default expression (independent of `sponte`); needed so
+    /// caches exclude or track defaulted parameters even when combined with `sponte`.
+    pub has_default: bool,
 }
 
 /// Name and home-module identity of a nominal type, never a producer-local `DefId`.

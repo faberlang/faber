@@ -43,6 +43,7 @@ fn axis_param() -> InterfaceParam {
         optional: false,
         sponte: false,
         axis: true,
+        has_default: false,
     }
 }
 

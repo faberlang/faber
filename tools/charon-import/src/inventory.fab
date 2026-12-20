@@ -76,6 +76,9 @@ const string REASON_SYMLINK_ESCAPE = "symlink_escape"
 const string REASON_OWNERSHIP_CONFLICT = "ownership_conflict"
 
 @ public
+const string REASON_LOCAL_EDIT = "local_edit_conflict"
+
+@ public
 const string REASON_DUPLICATE_PATH = "duplicate_path"
 
 @ public
@@ -263,6 +266,7 @@ class ExistingFileInfo {
 class PriorOwnershipLoad {
     let map<string, string> ownership_by_path
     let map<string, string> origin_by_path
+    let map<string, string> sha256_by_path
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -978,7 +982,11 @@ fn validate_generated_writes(list<GeneratedFileInput> inputs, map<string, bool> 
 }
 
 fn prior_load_error(string reason, string message) → PriorOwnershipLoad {
-    return PriorOwnershipLoad { ownership_by_path ← empty, origin_by_path ← empty, error ← diagnostic.make_diagnostic(STAGE_INVENTORY, reason, INVENTORY_FILE_NAME, null, message) }
+    return PriorOwnershipLoad { ownership_by_path ← empty, origin_by_path ← empty, sha256_by_path ← empty, error ← diagnostic.make_diagnostic(STAGE_INVENTORY, reason, INVENTORY_FILE_NAME, null, message) }
+}
+
+fn is_valid_ownership_tag(string tag) → bool {
+    return tag ≡ OWNERSHIP_GENERATED or tag ≡ OWNERSHIP_NOTICE or tag ≡ OWNERSHIP_ADAPTER or tag ≡ OWNERSHIP_USER
 }
 
 fn parse_prior_file_entries(value files_val) → PriorOwnershipLoad {
@@ -988,30 +996,57 @@ fn parse_prior_file_entries(value files_val) → PriorOwnershipLoad {
 
     mut map<string, string> own_map ← empty
     mut map<string, string> orig_map ← empty
+    mut map<string, string> sha_map ← empty
     let list<value> files ↤ files_val ⊥ []
 
     for from files let entry {
+        if entry ⊭ map<string, value> {
+            return prior_load_error(REASON_INVALID_INVENTORY, "existing inventory file entry must be an object")
+        }
+
         let string ∪ none p ← opt_string_from_map(entry, "path")
         let string ∪ none o ← opt_string_from_map(entry, "ownership")
+        let string ∪ none sha ← opt_string_from_map(entry, "sha256")
         let string ∪ none oid ← opt_string_from_map(entry, "origin_id")
 
-        if p ≢ null and o ≢ null {
-            own_map[p] ← o
+        if p ≡ null {
+            return prior_load_error(REASON_INVALID_INVENTORY, "existing inventory file entry missing `path`")
+        }
 
-            if oid ≢ null {
-                orig_map[p] ← oid
-            }
+        let diagnostic.Diagnostic ∪ none path_err ← validate_relative_path(p)
+
+        if path_err ≢ null {
+            return prior_load_error(path_err.reason, path_err.message)
+        }
+
+        if own_map.has(p) {
+            return prior_load_error(REASON_INVALID_INVENTORY, "duplicate file path `§` in existing inventory"(p))
+        }
+
+        if o ≡ null or ¬ is_valid_ownership_tag(o) {
+            return prior_load_error(REASON_INVALID_INVENTORY, "existing inventory has invalid ownership tag for `§`"(p))
+        }
+
+        if sha ≡ null {
+            return prior_load_error(REASON_INVALID_INVENTORY, "existing inventory file entry `§` missing `sha256`"(p))
+        }
+
+        own_map[p] ← o
+        sha_map[p] ← sha
+
+        if oid ≢ null {
+            orig_map[p] ← oid
         }
     }
 
-    return PriorOwnershipLoad { ownership_by_path ← own_map, origin_by_path ← orig_map, error ← null }
+    return PriorOwnershipLoad { ownership_by_path ← own_map, origin_by_path ← orig_map, sha256_by_path ← sha_map, error ← null }
 }
 
 fn load_prior_ownership(string dest_dir) → PriorOwnershipLoad {
     let string inv_path ← fs.join([dest_dir, INVENTORY_FILE_NAME])
 
     if ¬ fs.exists(inv_path) and ¬ fs.is_symlink(inv_path) {
-        return PriorOwnershipLoad { ownership_by_path ← empty, origin_by_path ← empty, error ← null }
+        return PriorOwnershipLoad { ownership_by_path ← empty, origin_by_path ← empty, sha256_by_path ← empty, error ← null }
     }
 
     if fs.is_symlink(inv_path) {
@@ -1102,12 +1137,34 @@ fn scan_existing_tree(string root_dir, string rel_prefix, map<string, string> pr
     return null
 }
 
-fn check_existing_conflicts(list<PlannedWrite> planned, list<ExistingFileInfo> existing) → diagnostic.Diagnostic ∪ none {
+fn check_prior_digests_and_notices(list<ExistingFileInfo> existing, map<string, ExistingFileInfo> by_path, map<string, string> prior_ownership, map<string, string> prior_sha256) → diagnostic.Diagnostic ∪ none {
+    for from existing let ef {
+        let bool tracked ← ef.ownership ≡ OWNERSHIP_GENERATED or ef.ownership ≡ OWNERSHIP_NOTICE
+
+        if tracked and prior_sha256.has(ef.rel_path) and ef.sha256 ≢ prior_sha256[ef.rel_path] {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_LOCAL_EDIT, ef.rel_path, null, "refusing to overwrite locally edited § file `§` (on-disk SHA-256 differs from inventory)"(ef.ownership, ef.rel_path))
+        }
+    }
+
+    for from sort_strings(prior_ownership.keys()) let rel {
+        if prior_ownership[rel] ≡ OWNERSHIP_NOTICE and ¬ by_path.has(rel) {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_MISSING_NOTICE, rel, null, "preserved notice file `§` recorded in prior inventory was deleted locally"(rel))
+        }
+    }
+
+    return null
+}
+
+fn check_existing_conflicts(list<PlannedWrite> planned, list<ExistingFileInfo> existing, map<string, string> prior_ownership, map<string, string> prior_sha256) → diagnostic.Diagnostic ∪ none {
     mut map<string, ExistingFileInfo> by_path ← empty
 
     for from existing let ef {
         by_path[ef.rel_path] ← ef
     }
+
+    let diagnostic.Diagnostic ∪ none prior_err ← check_prior_digests_and_notices(existing, by_path, prior_ownership, prior_sha256)
+
+    if prior_err ≢ null then return prior_err
 
     for from planned let pw {
         if ¬ by_path.has(pw.rel_path) then continue
@@ -1484,16 +1541,25 @@ fn inspect_existing_dest(string clean_dest, bool allow_update, list<PlannedWrite
         return ExistingState { preserved ← [], empty_dirs ← [], error ← scan_err, exit_code ← diagnostic.EXIT_DATA_ERR }
     }
 
-    let diagnostic.Diagnostic ∪ none conflict_err ← check_existing_conflicts(all_planned, existing)
+    let diagnostic.Diagnostic ∪ none conflict_err ← check_existing_conflicts(all_planned, existing, prior.ownership_by_path, prior.sha256_by_path)
 
     if conflict_err ≢ null {
         return ExistingState { preserved ← [], empty_dirs ← [], error ← conflict_err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut map<string, bool> planned_paths ← empty
+
+    for from all_planned let pw {
+        planned_paths[pw.rel_path] ← true
     }
 
     mut list<ExistingFileInfo> preserved ← []
 
     for from existing let ef {
         if ef.ownership ≡ OWNERSHIP_ADAPTER or ef.ownership ≡ OWNERSHIP_USER {
+            preserved.append(ef)
+        }
+        elif ef.ownership ≡ OWNERSHIP_NOTICE and ¬ planned_paths.has(ef.rel_path) {
             preserved.append(ef)
         }
     }
