@@ -571,6 +571,23 @@ pub unsafe fn list_cells(handle: *const List) -> Vec<(i32, i64)> {
     unsafe { list_ref(handle) }.items.as_slice().to_vec()
 }
 
+/// Extract every cell's payload as a byte (`0..=255`) into a compact buffer.
+///
+/// Cell tags are not restricted, matching dense `list<b8> ↦ tensor` decoding.
+/// Returns `None` if any element payload falls outside `u8`.
+///
+/// # Safety
+/// `handle` is a live list handle for the duration of the call.
+pub unsafe fn list_bytes(handle: *const List) -> Option<Vec<u8>> {
+    // SAFETY: caller holds `handle` live for the call.
+    let items = unsafe { list_ref(handle) }.items.as_slice();
+    let mut bytes = Vec::with_capacity(items.len());
+    for &(_, bits) in items {
+        bytes.push(u8::try_from(bits).ok()?);
+    }
+    Some(bytes)
+}
+
 /// # Safety
 ///
 /// `handle` is a list returned by `__faber_clif_v1_list_new` family calls.

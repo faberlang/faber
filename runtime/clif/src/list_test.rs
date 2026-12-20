@@ -461,3 +461,43 @@ fn list_argsort_stable_and_preserves_source() {
         assert!(unsafe { &*result }.items.is_empty());
     }
 }
+
+#[test]
+fn list_bytes_extracts_valid_payloads_and_rejects_out_of_range_cells() {
+    let arena = crate::test_arena_ptr();
+
+    let empty = list_new_from(arena, &[]);
+    assert_eq!(unsafe { list_bytes(empty) }, Some(Vec::new()));
+
+    // Edge byte payloads and non-`TAG_BITS` tags are accepted to match dense tensor decode.
+    let valid = list_new_from(
+        arena,
+        &[
+            (crate::TAG_BITS, 0x00),
+            (TAG_INT, 0x7f),
+            (crate::TAG_BITS, 0x80),
+            (TAG_INT, 0xff),
+        ],
+    );
+    assert_eq!(
+        unsafe { list_bytes(valid) },
+        Some(vec![0x00, 0x7f, 0x80, 0xff])
+    );
+
+    for bad in [-1_i64, 256, i64::MIN, i64::MAX] {
+        let invalid = list_new_from(arena, &[(crate::TAG_BITS, 0x42), (crate::TAG_BITS, bad)]);
+        assert_eq!(unsafe { list_bytes(invalid) }, None, "bad payload {bad}");
+    }
+
+    // 2 MiB compact extraction checks every output byte.
+    let len = 2 * 1024 * 1024;
+    let cells: Vec<(i32, i64)> = (0..len)
+        .map(|i| (crate::TAG_BITS, i64::from(((i * 73 + 19) & 0xff) as u8)))
+        .collect();
+    let large = list_new_from(arena, &cells);
+    let extracted = unsafe { list_bytes(large) }.expect("valid 2 MiB byte list");
+    assert_eq!(extracted.len(), len);
+    for (i, &byte) in extracted.iter().enumerate() {
+        assert_eq!(byte, ((i * 73 + 19) & 0xff) as u8, "mismatch at byte {i}");
+    }
+}

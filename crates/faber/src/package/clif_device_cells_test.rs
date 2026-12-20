@@ -380,3 +380,394 @@ fn oversized_window_source_traps_window_bounds_not_remaining_base() {
     let last_line = stderr.lines().last().unwrap_or_default();
     assert_eq!(last_line, trap_line(ERR_SECTIO_WINDOW_BOUNDS), "{stderr}");
 }
+
+unsafe fn test_install_bridge() {
+    install_host_tensors(
+        Vec::new(),
+        PathBuf::from("tensor-from-bytes-test"),
+        FailureRendering {
+            mode: radix::services::DiagnosticMode::Normal,
+            pack: None,
+        },
+    );
+}
+
+unsafe fn test_byte_list(arena: &Arena, bytes: &[u8]) -> *mut List {
+    let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+    let tag_b8 = abi::TAG_BITS as i32;
+    for &byte in bytes {
+        unsafe { faber_rt_clif::__faber_clif_v1_list_push(arena, list, tag_b8, i64::from(byte)) };
+    }
+    list
+}
+
+unsafe fn test_shape_list(arena: &Arena, dims: &[i64]) -> *mut List {
+    let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+    for &dim in dims {
+        unsafe { faber_rt_clif::__faber_clif_v1_list_push(arena, list, abi::TAG_INT as i32, dim) };
+    }
+    list
+}
+
+#[test]
+fn tensor_from_bytes_decodes_dense_and_small_widths_with_endian_and_length_checks() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        unsafe { test_install_bridge() };
+
+        // Empty tensors: [0] and [0, 4] with empty bytes.
+        for dims in [&[0_i64][..], &[0_i64, 4_i64][..]] {
+            let handle = unsafe {
+                tensor_from_bytes(
+                    arena,
+                    test_byte_list(arena, &[]),
+                    test_shape_list(arena, dims),
+                    device::DENSE_KIND_U32,
+                    0,
+                )
+            };
+            assert_ne!(handle, 0);
+            assert_eq!(unsafe { tensor_length(arena, handle) }, 0);
+        }
+
+        // U32 LE & BE with nontrivial bit patterns (including high bit set).
+        let u32_words: [u32; 4] = [0x0000_0000, 0x0102_0304, 0xdead_beef, 0x8000_0001];
+        let u32_le: Vec<u8> = u32_words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let u32_be: Vec<u8> = u32_words.iter().flat_map(|w| w.to_be_bytes()).collect();
+        for (raw, flags) in [(&u32_le, 0), (&u32_be, 1)] {
+            let handle = unsafe {
+                tensor_from_bytes(
+                    arena,
+                    test_byte_list(arena, raw),
+                    test_shape_list(arena, &[4]),
+                    device::DENSE_KIND_U32,
+                    flags,
+                )
+            };
+            assert_ne!(handle, 0);
+            with_bridge(arena, |state| {
+                let tensor = lookup_tensor(arena, state, handle);
+                let borrowed = tensor.borrow();
+                assert_eq!(
+                    borrowed.data.with_slice::<u32, _>(|s| s.to_vec()),
+                    Some(u32_words.to_vec()),
+                    "u32 flags={flags}"
+                );
+            });
+            for (i, &word) in u32_words.iter().enumerate() {
+                assert_eq!(
+                    unsafe { tensor_get_rank1(arena, handle, i as i64) } as u32,
+                    word
+                );
+            }
+        }
+
+        // F32 LE & BE with nontrivial bit patterns (-0.0, 1.5, -42.25, subnormal, NaN payload).
+        let f32_bits: [u32; 5] = [
+            (-0.0_f32).to_bits(),
+            1.5_f32.to_bits(),
+            (-42.25_f32).to_bits(),
+            0x0000_0001,
+            0x7fc0_1234,
+        ];
+        let f32_le: Vec<u8> = f32_bits.iter().flat_map(|b| b.to_le_bytes()).collect();
+        let f32_be: Vec<u8> = f32_bits.iter().flat_map(|b| b.to_be_bytes()).collect();
+        for (raw, flags) in [(&f32_le, 0), (&f32_be, 1)] {
+            let handle = unsafe {
+                tensor_from_bytes(
+                    arena,
+                    test_byte_list(arena, raw),
+                    test_shape_list(arena, &[5]),
+                    device::DENSE_KIND_F32,
+                    flags,
+                )
+            };
+            assert_ne!(handle, 0);
+            with_bridge(arena, |state| {
+                let tensor = lookup_tensor(arena, state, handle);
+                let borrowed = tensor.borrow();
+                let actual_bits = borrowed.data.with_slice::<f32, _>(|vals| {
+                    vals.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+                });
+                assert_eq!(actual_bits, Some(f32_bits.to_vec()), "f32 flags={flags}");
+            });
+        }
+
+        // Small-integer widening: i8, i16 (LE/BE), u16 (LE/BE).
+        let i8_handle = unsafe {
+            tensor_from_bytes(
+                arena,
+                test_byte_list(arena, &[0x00, 0x7f, 0x80, 0xff]),
+                test_shape_list(arena, &[4]),
+                device::TENSOR_KIND_I8,
+                0,
+            )
+        };
+        assert_ne!(i8_handle, 0);
+        let i8_vals: Vec<i64> = (0..4)
+            .map(|i| unsafe { tensor_get_rank1(arena, i8_handle, i) })
+            .collect();
+        assert_eq!(i8_vals, vec![0, 127, -128, -1]);
+
+        let i16_vals_expected = vec![-32768_i64, -2, 0, 32767];
+        let i16_le: Vec<u8> = i16_vals_expected
+            .iter()
+            .flat_map(|&v| (v as i16).to_le_bytes())
+            .collect();
+        let i16_be: Vec<u8> = i16_vals_expected
+            .iter()
+            .flat_map(|&v| (v as i16).to_be_bytes())
+            .collect();
+        for (raw, flags) in [(&i16_le, 0), (&i16_be, 1)] {
+            let handle = unsafe {
+                tensor_from_bytes(
+                    arena,
+                    test_byte_list(arena, raw),
+                    test_shape_list(arena, &[4]),
+                    device::TENSOR_KIND_I16,
+                    flags,
+                )
+            };
+            assert_ne!(handle, 0);
+            let actual: Vec<i64> = (0..4)
+                .map(|i| unsafe { tensor_get_rank1(arena, handle, i) })
+                .collect();
+            assert_eq!(actual, i16_vals_expected, "i16 flags={flags}");
+        }
+
+        let u16_vals_expected = vec![0_i64, 0x0102, 0x8001, 0xffff];
+        let u16_le: Vec<u8> = u16_vals_expected
+            .iter()
+            .flat_map(|&v| (v as u16).to_le_bytes())
+            .collect();
+        let u16_be: Vec<u8> = u16_vals_expected
+            .iter()
+            .flat_map(|&v| (v as u16).to_be_bytes())
+            .collect();
+        for (raw, flags) in [(&u16_le, 0), (&u16_be, 1)] {
+            let handle = unsafe {
+                tensor_from_bytes(
+                    arena,
+                    test_byte_list(arena, raw),
+                    test_shape_list(arena, &[4]),
+                    device::TENSOR_KIND_U16,
+                    flags,
+                )
+            };
+            assert_ne!(handle, 0);
+            let actual: Vec<i64> = (0..4)
+                .map(|i| unsafe { tensor_get_rank1(arena, handle, i) })
+                .collect();
+            assert_eq!(actual, u16_vals_expected, "u16 flags={flags}");
+        }
+
+        // Recoverable length failures: BOTH short and long return zero handle on device bridge.
+        for (raw, dims, kind, flags) in [
+            (&u32_le[..15], &[4_i64][..], device::DENSE_KIND_U32, 0),
+            (&u32_le[..], &[3_i64][..], device::DENSE_KIND_U32, 0),
+            (&f32_le[..19], &[5_i64][..], device::DENSE_KIND_F32, 1),
+            (&f32_le[..], &[4_i64][..], device::DENSE_KIND_F32, 1),
+            (&[1_u8][..], &[0_i64, 4_i64][..], device::DENSE_KIND_U8, 0),
+            (&i16_le[..7], &[4_i64][..], device::TENSOR_KIND_I16, 0),
+            (&u16_be[..], &[3_i64][..], device::TENSOR_KIND_U16, 1),
+            (&[1_u8, 2][..], &[1_i64][..], device::TENSOR_KIND_I8, 0),
+        ] {
+            let handle = unsafe {
+                tensor_from_bytes(
+                    arena,
+                    test_byte_list(arena, raw),
+                    test_shape_list(arena, dims),
+                    kind,
+                    flags,
+                )
+            };
+            assert_eq!(handle, 0, "expected length failure for kind={kind}");
+        }
+
+        // Child arena allocation followed by detach/release and a device consumer (`tensor_sum`).
+        let prev = unsafe { faber_rt_clif::__faber_clif_v1_arena_enter(arena) };
+        let child_bytes = unsafe { test_byte_list(arena, &f32_le) };
+        let child_shape = unsafe { test_shape_list(arena, &[5]) };
+        let child_f32 = unsafe {
+            tensor_from_bytes(arena, child_bytes, child_shape, device::DENSE_KIND_F32, 0)
+        };
+        let child_u32 = unsafe {
+            tensor_from_bytes(
+                arena,
+                test_byte_list(arena, &u32_le),
+                test_shape_list(arena, &[4]),
+                device::DENSE_KIND_U32,
+                0,
+            )
+        };
+        let detached = unsafe { faber_rt_clif::__faber_clif_v1_arena_detach(arena, prev) };
+        unsafe { faber_rt_clif::__faber_clif_v1_arena_release(arena, detached) };
+        assert_ne!(child_f32, 0);
+        assert_ne!(child_u32, 0);
+        let got_f32_1 =
+            f64::from_bits(unsafe { tensor_get_rank1(arena, child_f32, 1) } as u64) as f32;
+        assert_eq!(got_f32_1.to_bits(), 1.5_f32.to_bits());
+        let expected_u32_sum: i64 = u32_words.iter().map(|&w| i64::from(w)).sum();
+        assert_eq!(
+            unsafe { tensor_sum(arena, child_u32, device::DENSE_KIND_U32) },
+            expected_u32_sum
+        );
+
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn tensor_from_bytes_2mib_round_trip_matches_every_byte() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        unsafe { test_install_bridge() };
+
+        const BYTES_LEN: usize = 2 * 1024 * 1024;
+        const ELEMS: usize = BYTES_LEN / 4;
+        let raw: Vec<u8> = (0..BYTES_LEN)
+            .map(|i| ((i.wrapping_mul(73).wrapping_add(19)) ^ (i >> 8)) as u8)
+            .collect();
+        let byte_list = unsafe { test_byte_list(arena, &raw) };
+        let shape = unsafe { test_shape_list(arena, &[ELEMS as i64]) };
+
+        // U32 LE: check every single output byte.
+        let t_start = std::time::Instant::now();
+        let u32_handle =
+            unsafe { tensor_from_bytes(arena, byte_list, shape, device::DENSE_KIND_U32, 0) };
+        let u32_elapsed = t_start.elapsed();
+        assert_ne!(u32_handle, 0);
+        with_bridge(arena, |state| {
+            let tensor = lookup_tensor(arena, state, u32_handle);
+            let borrowed = tensor.borrow();
+            let checked = borrowed.data.with_slice::<u32, _>(|words| {
+                assert_eq!(words.len(), ELEMS);
+                for (i, &word) in words.iter().enumerate() {
+                    assert_eq!(word.to_le_bytes(), raw[i * 4..i * 4 + 4], "u32 elem {i}");
+                }
+            });
+            assert!(checked.is_some(), "expected U32 dense storage");
+        });
+
+        // F32 BE: check every single output byte.
+        let t_start = std::time::Instant::now();
+        let f32_handle =
+            unsafe { tensor_from_bytes(arena, byte_list, shape, device::DENSE_KIND_F32, 1) };
+        let f32_elapsed = t_start.elapsed();
+        assert_ne!(f32_handle, 0);
+        with_bridge(arena, |state| {
+            let tensor = lookup_tensor(arena, state, f32_handle);
+            let borrowed = tensor.borrow();
+            let checked = borrowed.data.with_slice::<f32, _>(|vals| {
+                assert_eq!(vals.len(), ELEMS);
+                for (i, &val) in vals.iter().enumerate() {
+                    assert_eq!(val.to_be_bytes(), raw[i * 4..i * 4 + 4], "f32 elem {i}");
+                }
+            });
+            assert!(checked.is_some(), "expected F32 dense storage");
+        });
+
+        eprintln!(
+            "tensor_from_bytes 2MiB: u32_le={:.3}ms f32_be={:.3}ms",
+            u32_elapsed.as_secs_f64() * 1000.0,
+            f32_elapsed.as_secs_f64() * 1000.0
+        );
+
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn tensor_from_bytes_traps_on_non_byte_and_bad_shape_elements() {
+    use radix_runtime_contract::trap::{TrapKind, exit_status, trap_line};
+    const PROBE: &str = "FABER_TEST_TENSOR_FROM_BYTES_TRAP";
+    const TEST_PATH: &str = "package::clif_device::cells::b16_dense_tests::tensor_from_bytes_traps_on_non_byte_and_bad_shape_elements";
+    if let Ok(case) = std::env::var(PROBE) {
+        unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+            let arena = unsafe { &*pointer.cast::<Arena>() };
+            unsafe { test_install_bridge() };
+            let tag_b8 = abi::TAG_BITS as i32;
+            let tag_int = abi::TAG_INT as i32;
+            let case = std::env::var("FABER_TEST_TENSOR_FROM_BYTES_TRAP").unwrap_or_default();
+            let (bytes, shape) = match case.as_str() {
+                "neg-byte" => {
+                    let b = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    unsafe { faber_rt_clif::__faber_clif_v1_list_push(arena, b, tag_b8, -1) };
+                    (b, unsafe { test_shape_list(arena, &[1]) })
+                }
+                "over-byte" => {
+                    let b = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    unsafe { faber_rt_clif::__faber_clif_v1_list_push(arena, b, tag_b8, 256) };
+                    (b, unsafe { test_shape_list(arena, &[1]) })
+                }
+                "neg-shape" => (unsafe { test_byte_list(arena, &[]) }, unsafe {
+                    test_shape_list(arena, &[-2])
+                }),
+                "bad-shape-tag" => {
+                    let s = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    unsafe {
+                        faber_rt_clif::__faber_clif_v1_list_push(arena, s, abi::TAG_BOOL as i32, 1)
+                    };
+                    (unsafe { test_byte_list(arena, &[]) }, s)
+                }
+                "int-tag-over-byte" => {
+                    let b = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    unsafe { faber_rt_clif::__faber_clif_v1_list_push(arena, b, tag_int, 256) };
+                    (b, unsafe { test_shape_list(arena, &[1]) })
+                }
+                "invalid-byte-before-length" => {
+                    let b = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    unsafe { faber_rt_clif::__faber_clif_v1_list_push(arena, b, tag_b8, 300) };
+                    (b, unsafe { test_shape_list(arena, &[4]) })
+                }
+                "stride-overflow" => (unsafe { test_byte_list(arena, &[]) }, unsafe {
+                    test_shape_list(arena, &[0, 1 << 32, 1 << 32])
+                }),
+                other => panic!("unknown probe case {other}"),
+            };
+            unsafe { tensor_from_bytes(arena, bytes, shape, device::DENSE_KIND_U8, 0) };
+            eprintln!("expected trap for case {case}");
+            std::process::exit(101);
+        }
+        let _ = case;
+        let status = unsafe { faber_rt_clif::run_program(Vec::new(), entry) };
+        panic!("expected trap, entry returned {status}");
+    }
+    for (case, expected_msg) in [
+        ("neg-byte", "list<b8> element is not a byte"),
+        ("over-byte", "list<b8> element is not a byte"),
+        ("int-tag-over-byte", "list<b8> element is not a byte"),
+        (
+            "invalid-byte-before-length",
+            "list<b8> element is not a byte",
+        ),
+        ("neg-shape", "size lift must be non-negative: -2"),
+        ("bad-shape-tag", "tensor shape element is not integer"),
+        (
+            "stride-overflow",
+            "tensor shape has unrepresentable strides",
+        ),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", TEST_PATH, "--nocapture"])
+            .env(PROBE, case)
+            .output()
+            .expect("spawn tensor_from_bytes trap probe");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(exit_status(TrapKind::ProgramLogic)),
+            "case={case} stderr={stderr}"
+        );
+        let last_line = stderr.lines().last().unwrap_or_default();
+        assert_eq!(
+            last_line,
+            trap_line(expected_msg),
+            "case={case} stderr={stderr}"
+        );
+    }
+}
