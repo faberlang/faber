@@ -33,6 +33,9 @@ use radix_device_core::{
 use radix_kir::{Target, TargetKind};
 pub use radix_kir_lower::profile::fault_slots;
 
+#[cfg(all(test, feature = "device"))]
+#[path = "kir_lane_cuda_batch_test.rs"]
+mod cuda_batch_tests;
 #[cfg(all(test, feature = "mir-metal"))]
 #[path = "kir_lane_prepare_test.rs"]
 mod prepare_tests;
@@ -208,18 +211,25 @@ pub(super) fn prepare_gpu_lane_units<'a>(
     Ok((prepared, out))
 }
 
+/// Maximum diagnostic isolation steps (splits or single-program attributions)
+/// allowed when a CUDA batch fails without clear whole-batch failure semantics.
+#[cfg(feature = "device")]
+const MAX_CUDA_DIAGNOSTIC_ISOLATION_STEPS: usize = 64;
+
 /// Emit prepared GPU lane programs.
 ///
 /// Compatible non-dry Metal lanes reuse one validated `emit_module` reply
 /// (together with any compatible earlier Metal items already in `sink`) to
 /// populate dispatch records, the combined library, and isolated libraries in
-/// one pass. Single-program groups, dry sinks, non-Metal targets, and
-/// incompatible Metal target groups remain isolated.
+/// one pass. Compatible CUDA (`TargetKind::Nvptx`) runs are batched through
+/// `emit --json` using `program_codec::encode_programs`, preserving per-module
+/// lazy loading and sequential module indices. Single-program groups, dry
+/// sinks (Metal), other targets, and incompatible target groups remain isolated.
 ///
 /// Metadata (`units`, `reduction_tails`) is committed only for validated
-/// printed results; structured batch refusals isolate per lane to preserve
-/// exact per-unit attribution, while malformed/internal batch replies fail
-/// closed without partial publication.
+/// printed results; structured batch refusals isolate per lane (or via bounded
+/// bisection/attribution for CUDA) to preserve exact per-unit attribution,
+/// while malformed/internal batch replies fail closed without partial publication.
 fn emit_prepared_gpu_lanes(
     prepared: Vec<PreparedGpuLane<'_>>,
     functions: &[radix_mir::MirFunction],
@@ -250,18 +260,80 @@ fn emit_prepared_gpu_lanes(
         for (target, group) in metal_groups {
             emit_metal_lane_group(target, group, functions, context, gpu_library, sink, out)?;
         }
-        for lane in other_lanes {
-            emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
-        }
-        return Ok(());
+        emit_non_metal_gpu_lanes(other_lanes, functions, context, gpu_library, sink, out)
     }
     #[cfg(not(feature = "mir-metal"))]
+    {
+        emit_non_metal_gpu_lanes(prepared, functions, context, gpu_library, sink, out)
+    }
+}
+
+fn emit_non_metal_gpu_lanes(
+    prepared: Vec<PreparedGpuLane<'_>>,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    gpu_library: Option<&std::path::Path>,
+    sink: &mut ModuleSink,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    #[cfg(feature = "device")]
+    {
+        emit_prepared_gpu_lanes_with_limits(
+            prepared,
+            functions,
+            context,
+            gpu_library,
+            crate::device_kernels_cuda::BatchLimits::default(),
+            sink,
+            out,
+        )
+    }
+    #[cfg(not(feature = "device"))]
     {
         for lane in prepared {
             emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
         }
         Ok(())
     }
+}
+
+#[cfg(feature = "device")]
+fn emit_prepared_gpu_lanes_with_limits(
+    prepared: Vec<PreparedGpuLane<'_>>,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    gpu_library: Option<&std::path::Path>,
+    limits: crate::device_kernels_cuda::BatchLimits,
+    sink: &mut ModuleSink,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    let mut iter = prepared.into_iter().peekable();
+    while let Some(lane) = iter.next() {
+        if lane.target.kind != TargetKind::Nvptx {
+            emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
+            continue;
+        }
+        let target_id = lane.target.id.clone();
+        let mut group = vec![lane];
+        while iter.peek().is_some_and(|next| {
+            next.target.kind == TargetKind::Nvptx && next.target.id == target_id
+        }) {
+            if let Some(next) = iter.next() {
+                group.push(next);
+            }
+        }
+        let mut isolation_budget = MAX_CUDA_DIAGNOSTIC_ISOLATION_STEPS;
+        emit_cuda_lane_group(
+            group,
+            limits,
+            &mut isolation_budget,
+            functions,
+            context,
+            sink,
+            out,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "mir-metal")]
@@ -369,6 +441,198 @@ fn emit_lane_individually(
     }
 }
 
+#[cfg(feature = "device")]
+fn emit_cuda_lane_group(
+    lanes: Vec<PreparedGpuLane<'_>>,
+    limits: crate::device_kernels_cuda::BatchLimits,
+    isolation_budget: &mut usize,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    sink: &mut ModuleSink,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    use crate::device_kernels_cuda::BatchError;
+    if lanes.is_empty() {
+        return Ok(());
+    }
+    let items: Vec<(radix_kir::Program, Target)> = lanes
+        .iter()
+        .map(|lane| (lane.program.clone(), lane.target.clone()))
+        .collect();
+    match sink.emit_cuda_batch(&items, limits) {
+        Ok(records) => {
+            for (lane, class) in lanes.into_iter().zip(records) {
+                commit_printed_lane(
+                    out,
+                    lane.function,
+                    lane.entry,
+                    lane.reduction_tail_partials,
+                    vec![class],
+                );
+            }
+            Ok(())
+        }
+        Err(BatchError::LimitExceeded(message)) | Err(BatchError::Codec(message)) => {
+            if lanes.len() == 1 {
+                for lane in lanes {
+                    refuse_gpu_lane(
+                        lane.function,
+                        lane.entry,
+                        lane.refusal,
+                        message.clone(),
+                        radix_kir_lower::RefusalClass::NotYet,
+                        functions,
+                        context,
+                        out,
+                    )?;
+                }
+                return Ok(());
+            }
+            let mid = lanes.len() / 2;
+            let mut left = lanes;
+            let right = left.split_off(mid);
+            emit_cuda_lane_group(
+                left,
+                limits,
+                isolation_budget,
+                functions,
+                context,
+                sink,
+                out,
+            )?;
+            emit_cuda_lane_group(
+                right,
+                limits,
+                isolation_budget,
+                functions,
+                context,
+                sink,
+                out,
+            )
+        }
+        Err(BatchError::Capability(message)) => {
+            for lane in lanes {
+                refuse_gpu_lane(
+                    lane.function,
+                    lane.entry,
+                    lane.refusal,
+                    message.clone(),
+                    radix_kir_lower::RefusalClass::NotYet,
+                    functions,
+                    context,
+                    out,
+                )?;
+            }
+            Ok(())
+        }
+        Err(BatchError::InvalidResponse(message)) => {
+            // Malformed success responses fail closed for the entire batch
+            // without retrying individual programs or publishing partial state.
+            for lane in lanes {
+                refuse_gpu_lane(
+                    lane.function,
+                    lane.entry,
+                    lane.refusal,
+                    message.clone(),
+                    radix_kir_lower::RefusalClass::Internal,
+                    functions,
+                    context,
+                    out,
+                )?;
+            }
+            Ok(())
+        }
+        Err(BatchError::Refused { message, stderr }) => {
+            if lanes.len() == 1 {
+                for lane in lanes {
+                    refuse_gpu_lane(
+                        lane.function,
+                        lane.entry,
+                        lane.refusal,
+                        message.clone(),
+                        radix_kir_lower::RefusalClass::NotYet,
+                        functions,
+                        context,
+                        out,
+                    )?;
+                }
+                return Ok(());
+            }
+            if *isolation_budget == 0 {
+                let capped = format!(
+                    "diagnostic isolation budget exhausted after CUDA batch failure: {message}"
+                );
+                for lane in lanes {
+                    refuse_gpu_lane(
+                        lane.function,
+                        lane.entry,
+                        lane.refusal,
+                        capped.clone(),
+                        radix_kir_lower::RefusalClass::NotYet,
+                        functions,
+                        context,
+                        out,
+                    )?;
+                }
+                return Ok(());
+            }
+            if let Some(bad_idx) =
+                crate::device_kernels_cuda::attributed_program_index(&stderr, &items)
+            {
+                *isolation_budget = isolation_budget.saturating_sub(1);
+                let mut remaining = Vec::with_capacity(lanes.len().saturating_sub(1));
+                for (idx, lane) in lanes.into_iter().enumerate() {
+                    if idx == bad_idx {
+                        refuse_gpu_lane(
+                            lane.function,
+                            lane.entry,
+                            lane.refusal,
+                            message.clone(),
+                            radix_kir_lower::RefusalClass::NotYet,
+                            functions,
+                            context,
+                            out,
+                        )?;
+                    } else {
+                        remaining.push(lane);
+                    }
+                }
+                return emit_cuda_lane_group(
+                    remaining,
+                    limits,
+                    isolation_budget,
+                    functions,
+                    context,
+                    sink,
+                    out,
+                );
+            }
+            *isolation_budget = isolation_budget.saturating_sub(1);
+            let mid = lanes.len() / 2;
+            let mut left = lanes;
+            let right = left.split_off(mid);
+            emit_cuda_lane_group(
+                left,
+                limits,
+                isolation_budget,
+                functions,
+                context,
+                sink,
+                out,
+            )?;
+            emit_cuda_lane_group(
+                right,
+                limits,
+                isolation_budget,
+                functions,
+                context,
+                sink,
+                out,
+            )
+        }
+    }
+}
+
 #[cfg(feature = "mir-metal")]
 fn record_lane_print_failure(
     lane: PreparedGpuLane<'_>,
@@ -410,6 +674,29 @@ fn record_refusal_context(
         out_not_yet(out, refusal.unit, reason.reason, reason.class);
     }
     Ok(())
+}
+
+#[cfg(feature = "device")]
+#[allow(clippy::too_many_arguments)]
+fn refuse_gpu_lane(
+    function: radix_mir::MirFunctionId,
+    entry: &str,
+    refusal_ctx: GpuLaneRefusalContext<'_>,
+    reason: String,
+    class: radix_kir_lower::RefusalClass,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    record_refusal_context(
+        function,
+        entry,
+        refusal_ctx,
+        super::kir_target::KirRefusal { reason, class },
+        functions,
+        context,
+        out,
+    )
 }
 
 fn commit_printed_lane(
