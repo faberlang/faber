@@ -1,0 +1,448 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end replay verification for `radix_lexer::scan::is_trojan_bidi_control` (Issue #452).
+# Stages `tools/charon-import/src/*.fab` into a temp directory (respecting E0570), imports the
+# pinned LLBC fixture into a standalone entryless Faber library package (`build.kind = "lib"`),
+# and exercises the SAME generated function across ALL 1,112,064 valid Unicode scalars
+# (`0..=0xD7FF` union `0xE000..=0x10FFFF`) on:
+#   - Path A: Native CLIF consumer (`faber build --target clif`)
+#   - Path B: Rust bootstrap path (`faber emit --target rust` compiled against `crates/faber-rt-core`)
+# Both paths are checked against the live Rust `is_trojan_bidi_control` from `crates/radix-lexer/src/scan.rs`
+# AND an independent expected-membership oracle (`U+202A..=U+202E` union `U+2066..=U+2069`, exactly 9 values).
+# Finally, a shifted-endpoint negative control (`8238` -> `8239`) verifies mismatch detection fails non-zero.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+const int EXPECTED_CHECKED_COUNT = 1112064
+
+const int EXPECTED_ACCEPTED_COUNT = 9
+
+const string LEXER_ROOT = "radix_lexer::scan::is_trojan_bidi_control"
+
+const string PKG_NAME = "radix-lexer-bidi"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+class ReplayResult {
+    let int checked
+    let list<int> accepted
+}
+
+fn expected_bidi_scalars() → list<int> {
+    return [8234, 8235, 8236, 8237, 8238, 8294, 8295, 8296, 8297]
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command: §"(argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn run_cmd_in(list<string> argv, string cwd) → RunResult ⇥ string {
+    let value res ← process.capture_with(argv, process.CaptureOptions { cwd ← cwd }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command in §: §"(cwd, argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write `§`"(path)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read `§`"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir `§`"(path)
+    }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    write_text(dst_path, read_text(src_path))
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn stage_importer_sources(string repo_root, string stage_dir) → void ⇥ string {
+    let string src_dir ← fs.join([repo_root, "tools", "charon-import", "src"])
+    make_dir(stage_dir)
+    let list<string> entries ← fs.list_dir(src_dir) ⊥ []
+
+    if entries.length() ≡ 0 {
+        throw "failed to list importer sources in `§`"(src_dir)
+    }
+
+    for from entries let name {
+        if name.ends_with(".fab") {
+            copy_text_file(fs.join([src_dir, name]), fs.join([stage_dir, name]))
+        }
+    }
+}
+
+fn copy_generated_pkg(string src_pkg, string dst_pkg) → void ⇥ string {
+    make_dir(fs.join([dst_pkg, "src", "adapters"]))
+    copy_text_file(fs.join([src_pkg, "faber.toml"]), fs.join([dst_pkg, "faber.toml"]))
+    copy_text_file(fs.join([src_pkg, "src", "generated.fab"]), fs.join([dst_pkg, "src", "generated.fab"]))
+    copy_text_file(fs.join([src_pkg, "import-report.json"]), fs.join([dst_pkg, "import-report.json"]))
+    copy_text_file(fs.join([src_pkg, "lexer-limitations.json"]), fs.join([dst_pkg, "lexer-limitations.json"]))
+}
+
+fn parse_replay_output(string raw, string label) → ReplayResult ⇥ string {
+    mut int checked ← -1
+    mut list<int> accepted ← []
+    let list<string> lines ← raw.trim().split("\n")
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with("checked=") {
+            let string num_s ← trimmed.slice(8, trimmed.length()) ⊥ ""
+            checked ↤ num_s ⊥ -1
+        }
+        elif trimmed.starts_with("accepted=") {
+            let string body ← trimmed.slice(9, trimmed.length()) ⊥ ""
+
+            if body.length() ≻ 0 {
+                for from body.split(",") let tok {
+                    let string tok_trim ← tok.trim()
+                    let int cp ↤ tok_trim ⊥ -1
+
+                    if cp ≺ 0 {
+                        throw "§: invalid scalar token `§`"(label, tok)
+                    }
+
+                    accepted.append(cp)
+                }
+            }
+        }
+    }
+
+    if checked ≺ 0 {
+        throw "§: missing checked= line in output: §"(label, raw)
+    }
+
+    return ReplayResult { checked ← checked, accepted ← accepted }
+}
+
+fn format_int_list(list<int> items) → string {
+    mut list<string> parts ← []
+
+    for from items let n {
+        parts.append("§"(n))
+    }
+
+    return parts.join(",")
+}
+
+fn compare_replays(ReplayResult actual, ReplayResult rust_oracle, list<int> expected, string label) → string {
+    if actual.checked ≢ EXPECTED_CHECKED_COUNT {
+        return "§: checked count mismatch (expected §, got §)"(label, EXPECTED_CHECKED_COUNT, actual.checked)
+    }
+
+    if actual.accepted.length() ≢ EXPECTED_ACCEPTED_COUNT {
+        return "§: accepted count mismatch (expected §, got §; actual=[§])"(label, EXPECTED_ACCEPTED_COUNT, actual.accepted.length(), format_int_list(actual.accepted))
+    }
+
+    let string actual_s ← format_int_list(actual.accepted)
+    let string rust_s ← format_int_list(rust_oracle.accepted)
+    let string exp_s ← format_int_list(expected)
+
+    if actual_s ≢ rust_s {
+        return "§: mismatch vs Rust oracle (rust=[§], actual=[§])"(label, rust_s, actual_s)
+    }
+
+    if actual_s ≢ exp_s {
+        return "§: mismatch vs independent oracle (expected=[§], actual=[§])"(label, exp_s, actual_s)
+    }
+
+    return ""
+}
+
+fn require_match(ReplayResult actual, ReplayResult rust_oracle, list<int> expected, string label) → void ⇥ string {
+    let string diff ← compare_replays(actual, rust_oracle, expected, label)
+
+    if diff.length() ≻ 0 {
+        throw diff
+    }
+}
+
+fn verify_limitations_report(string gen_pkg) → void ⇥ string {
+    let string lim_text ← read_text(fs.join([gen_pkg, "lexer-limitations.json"]))
+    let list<string> required_tokens ← ["rust-char-to-validated-u32", "rust-const-fn-lowered-runtime", «"preserved":false», "U+D800..=U+DFFF", "validate_unicode_scalar", "const fn", "runtime fn"]
+
+    for from required_tokens let tok {
+        if ¬ lim_text.contains(tok) {
+            throw "lexer-limitations.json missing required token `§`: §"(tok, lim_text)
+        }
+    }
+
+    let string manifest_text ← read_text(fs.join([gen_pkg, "faber.toml"]))
+
+    if ¬ manifest_text.contains(«kind = "lib"») {
+        throw «generated package manifest is not entryless kind = "lib"»
+    }
+}
+
+fn run_lexer_import(string fsh_bin, string faber_bin, string repo_root, string work_dir) → string ⇥ string {
+    let string stage_dir ← fs.join([work_dir, "import-stage"])
+    stage_importer_sources(repo_root, stage_dir)
+    let string llbc_path ← fs.join([repo_root, "fixtures", "charon", "lexer", "bidi.llbc.json"])
+    let string prov_path ← fs.join([repo_root, "fixtures", "charon", "lexer", "provenance.json"])
+    let string gen_pkg ← fs.join([work_dir, "gen-pkg"])
+    let string driver_path ← fs.join([stage_dir, "run_lexer_import.fab"])
+    let string hole ← "§"
+    let string driver_src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./lexer_import"↵↵main {↵    let lexer_import.LexerImportResult res ← lexer_import.import_lexer_predicate("§", "§", "§", "§", "§", "§")↵↵    if ¬ res.ok {↵        mut string msg ← "unknown import failure"↵↵        if res.error ≢ null {↵            msg ← res.error.message↵        }↵↵        panic "lexer_import failed: §"(msg)↵    }↵↵    console.out ⇇ "ok exports=§ lim_sha=§\n"(res.exported_names.join(","), res.limitations_sha256)↵}↵»(llbc_path, prov_path, gen_pkg, PKG_NAME, LEXER_ROOT, faber_bin, hole, hole, hole)
+    write_text(driver_path, driver_src)
+    let RunResult run_res ← run_cmd([fsh_bin, driver_path])
+
+    if run_res.status ≢ 0 {
+        throw "lexer_import driver failed (exit §): §§"(run_res.status, run_res.stderr, run_res.stdout)
+    }
+
+    verify_limitations_report(gen_pkg)
+    return gen_pkg
+}
+
+fn extract_rust_bidi_fn(string scan_rs_path) → string ⇥ string {
+    let string content ← read_text(scan_rs_path)
+    let list<string> lines ← content.split("\n")
+    mut list<string> out ← []
+    mut bool capturing ← false
+
+    for from lines let line {
+        if line.starts_with("pub const fn is_trojan_bidi_control") {
+            capturing ← true
+        }
+
+        if capturing {
+            out.append(line)
+
+            if line.trim() ≡ "}" {
+                return out.join("\n")
+            }
+        }
+    }
+
+    throw "failed to locate `pub const fn is_trojan_bidi_control` in `§`"(scan_rs_path)
+}
+
+fn run_rust_oracle(string rustc_bin, string repo_root, string work_dir) → ReplayResult ⇥ string {
+    let string scan_rs ← fs.join([repo_root, "crates", "radix-lexer", "src", "scan.rs"])
+    let string fn_def ← extract_rust_bidi_fn(scan_rs)
+    let string oracle_dir ← fs.join([work_dir, "rust-oracle"])
+    make_dir(oracle_dir)
+    let string rs_path ← fs.join([oracle_dir, "oracle.rs"])
+    let string bin_path ← fs.join([oracle_dir, "oracle"])
+    let string rs_src ← «§↵↵fn main() {↵    let mut checked: u32 = 0;↵    let mut accepted: Vec<String> = Vec::new();↵    for c in ('\0'..='\u{D7FF}').chain('\u{E000}'..='\u{10FFFF}') {↵        checked += 1;↵        if is_trojan_bidi_control(c) {↵            accepted.push((c as u32).to_string());↵        }↵    }↵    println!("checked={}", checked);↵    println!("accepted={}", accepted.join(","));↵}↵»(fn_def)
+    write_text(rs_path, rs_src)
+    let RunResult comp ← run_cmd([rustc_bin, "--edition", "2024", "-O", rs_path, "-o", bin_path])
+
+    if comp.status ≢ 0 {
+        throw "rustc oracle compile failed (exit §): §"(comp.status, comp.stderr)
+    }
+
+    let RunResult exec ← run_cmd([bin_path])
+
+    if exec.status ≢ 0 {
+        throw "rustc oracle execution failed (exit §): §"(exec.status, exec.stderr)
+    }
+
+    return parse_replay_output(exec.stdout, "rust_oracle")
+}
+
+fn run_clif_consumer(string faber_bin, string gen_pkg, string work_dir, string subdir_name) → ReplayResult ⇥ string {
+    let string consumer_dir ← fs.join([work_dir, subdir_name])
+    let string libhome ← fs.join([consumer_dir, "libhome"])
+    let string pkg_dst ← fs.join([libhome, PKG_NAME])
+    let string consumer_src ← fs.join([consumer_dir, "src"])
+    let string out_dir ← fs.join([consumer_dir, "out"])
+    make_dir(consumer_src)
+    make_dir(libhome)
+    copy_generated_pkg(gen_pkg, pkg_dst)
+    write_text(fs.join([consumer_dir, "faber.toml"]), «[package]↵name = "bidi-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    write_text(fs.join([consumer_src, "main.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "radix-lexer-bidi:generated" let { is_trojan_bidi_control }↵↵main {↵    mut int checked ← 0↵    mut list<string> accepted ← []↵↵    for range 0 … 55295 let cp {↵        checked ← checked + 1↵↵        if is_trojan_bidi_control(cp ↦ u32) {↵            accepted.append("§"(cp))↵        }↵    }↵↵    for range 57344 … 1114111 let cp {↵        checked ← checked + 1↵↵        if is_trojan_bidi_control(cp ↦ u32) {↵            accepted.append("§"(cp))↵        }↵    }↵↵    console.out ⇇ "checked=§\naccepted=§\n"(checked, accepted.join(","))↵}↵»)
+    let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir])
+
+    if bld.status ≢ 0 {
+        throw "CLIF consumer build failed (exit §): §§"(bld.status, bld.stderr, bld.stdout)
+    }
+
+    let string bin_path ← fs.join([out_dir, "bidi-consumer"])
+    let RunResult exec ← run_cmd([bin_path])
+
+    if exec.status ≢ 0 {
+        throw "CLIF consumer execution failed (exit §): §§"(exec.status, exec.stderr, exec.stdout)
+    }
+
+    return parse_replay_output(exec.stdout, subdir_name)
+}
+
+fn run_rust_bootstrap(string faber_bin, string cargo_bin, string repo_root, string gen_pkg, string work_dir) → ReplayResult ⇥ string {
+    let RunResult emitted ← run_cmd([faber_bin, "emit", "--target", "rust", gen_pkg])
+
+    if emitted.status ≢ 0 {
+        throw "faber emit --target rust failed (exit §): §§"(emitted.status, emitted.stderr, emitted.stdout)
+    }
+
+    let string rt_dir ← fs.join([repo_root, "crates", "faber-rt-core"])
+    let string shim_dir ← fs.join([work_dir, "faber-rt-shim"])
+    let string shim_src ← fs.join([shim_dir, "src"])
+    make_dir(shim_src)
+    write_text(fs.join([shim_dir, "Cargo.toml"]), «[package]↵name = "faber-rt-shim"↵version = "0.1.0"↵edition = "2024"↵↵[dependencies]↵faber-rt-core = { path = "§" }↵»(rt_dir))
+    write_text(fs.join([shim_src, "lib.rs"]), «pub use faber_rt_core::{FaberZero, Trap, exact};↵↵pub mod trap {↵    pub use faber_rt_core::trap::*;↵    // Temporary shim in disposable test harness: `crates/faber-rt-core` omits `trap::abort(&str)`.↵    #[cold]↵    pub fn abort(msg: &str) -> ! {↵        eprintln!("faber runtime trap: {msg}");↵        std::process::abort()↵    }↵}↵»)
+    let string boot_dir ← fs.join([work_dir, "rust-bootstrap"])
+    let string boot_src ← fs.join([boot_dir, "src"])
+    make_dir(boot_src)
+    let string cargo_toml ← «[package]↵name = "bidi-rust-bootstrap"↵version = "0.1.0"↵edition = "2024"↵↵[dependencies]↵faber = { package = "faber-rt-shim", path = "§" }↵»(shim_dir)
+    write_text(fs.join([boot_dir, "Cargo.toml"]), cargo_toml)
+    write_text(fs.join([boot_src, "lib.rs"]), emitted.stdout)
+    write_text(fs.join([boot_src, "main.rs"]), «fn scalar_adapter(c: char) -> u32 {↵    c as u32↵}↵↵fn main() {↵    let _ = faber::Trap::ListaIndex;↵    let mut checked: u32 = 0;↵    let mut accepted: Vec<String> = Vec::new();↵    for c in ('\0'..='\u{D7FF}').chain('\u{E000}'..='\u{10FFFF}') {↵        checked += 1;↵        if bidi_rust_bootstrap::generated::is_trojan_bidi_control(scalar_adapter(c)) {↵            accepted.push((c as u32).to_string());↵        }↵    }↵    println!("checked={}", checked);↵    println!("accepted={}", accepted.join(","));↵}↵»)
+    let RunResult exec ← run_cmd_in([cargo_bin, "run", "--offline", "--quiet"], boot_dir)
+
+    if exec.status ≢ 0 {
+        throw "Rust bootstrap cargo run failed (exit §): §§"(exec.status, exec.stderr, exec.stdout)
+    }
+
+    return parse_replay_output(exec.stdout, "path_b_rust_bootstrap")
+}
+
+fn run_negative_control(string faber_bin, string gen_pkg, string work_dir, ReplayResult rust_oracle, list<int> expected) → void ⇥ string {
+    let string neg_pkg ← fs.join([work_dir, "neg-pkg"])
+    copy_generated_pkg(gen_pkg, neg_pkg)
+    let string gen_path ← fs.join([neg_pkg, "src", "generated.fab"])
+    let string original ← read_text(gen_path)
+
+    if ¬ original.contains("8238") {
+        throw "negative control setup failed: generated predicate does not contain endpoint 8238 (U+202E)"
+    }
+
+    let string shifted ← original.replace("8238", "8239")
+
+    if shifted ≡ original {
+        throw "negative control setup failed: endpoint shift produced no change"
+    }
+
+    write_text(gen_path, shifted)
+    let ReplayResult neg_res ← run_clif_consumer(faber_bin, neg_pkg, work_dir, "clif-negative-control")
+    let string diff ← compare_replays(neg_res, rust_oracle, expected, "negative_control")
+
+    if diff.length() ≡ 0 {
+        throw "negative control FAILED: shifted endpoint (8238 -> 8239) was not detected!"
+    }
+
+    if ¬ format_int_list(neg_res.accepted).contains("8239") {
+        throw "negative control FAILED: expected shifted scalar 8239 in actual set, got [§]"(format_int_list(neg_res.accepted))
+    }
+
+    let void ? ← console.write_line("ok negative-control: detected shifted endpoint 8238->8239 (diff=§)"(diff)) ⊥ pass
+}
+
+fn run_all() → void ⇥ string {
+    let string fsh_bin ← find_binary("fsh")
+    let string faber_bin ← find_binary("faber")
+    let string rustc_bin ← find_binary("rustc")
+    let string cargo_bin ← find_binary("cargo")
+    let string repo_root ← process.cwd()
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-lexer-bidi-§-§"(process.pid(), time.monotonic())])
+    make_dir(work_dir)
+    let list<int> expected ← expected_bidi_scalars()
+
+    do {
+        let string gen_pkg ← run_lexer_import(fsh_bin, faber_bin, repo_root, work_dir)
+        let ReplayResult rust_oracle ← run_rust_oracle(rustc_bin, repo_root, work_dir)
+        require_match(rust_oracle, rust_oracle, expected, "rust_oracle")
+        let void ? ← console.write_line("ok rust-oracle: checked=§ accepted=§ [§]"(rust_oracle.checked, rust_oracle.accepted.length(), format_int_list(rust_oracle.accepted))) ⊥ pass
+
+        let ReplayResult path_a ← run_clif_consumer(faber_bin, gen_pkg, work_dir, "clif-path-a")
+        require_match(path_a, rust_oracle, expected, "path_a_clif")
+        let void ? ← console.write_line("ok path-a-clif: checked=§ accepted=§ [§]"(path_a.checked, path_a.accepted.length(), format_int_list(path_a.accepted))) ⊥ pass
+
+        let ReplayResult path_b ← run_rust_bootstrap(faber_bin, cargo_bin, repo_root, gen_pkg, work_dir)
+        require_match(path_b, rust_oracle, expected, "path_b_rust_bootstrap")
+        let void ? ← console.write_line("ok path-b-rust-bootstrap: checked=§ accepted=§ [§]"(path_b.checked, path_b.accepted.length(), format_int_list(path_b.accepted))) ⊥ pass
+
+        run_negative_control(faber_bin, gen_pkg, work_dir, rust_oracle, expected)
+        cleanup_temp(work_dir)
+    }
+    catch err {
+        cleanup_temp(work_dir)
+        throw err
+    }
+}
+
+main {
+    do {
+        run_all()
+        let void ? ← console.write_line("lexer_bidi_test: PASS (all 1,112,064 scalars match on CLIF and Rust bootstrap + negative control)") ⊥ pass
+    }
+    catch err {
+        let void ? ← console.warn_line("lexer_bidi_test: FAIL: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+}
