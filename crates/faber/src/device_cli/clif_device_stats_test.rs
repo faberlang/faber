@@ -156,3 +156,93 @@ fn emit_jit_device_stats_forwards_span_avoidable_rows() {
         }]
     );
 }
+
+#[test]
+fn emit_jit_device_stats_forwards_kir_prepare_and_distinct_launched_entries() {
+    use faber_device_runtime::device::DispatcherReceipt;
+    use faber_device_runtime::receipt::KirSessionPrepareReceipt;
+    use std::cell::RefCell;
+
+    let captured: std::rc::Rc<RefCell<Option<(DeviceRunReceipt, i32)>>> =
+        std::rc::Rc::new(RefCell::new(None));
+    let slot = std::rc::Rc::clone(&captured);
+    let reporter: JitStatsReporter = std::rc::Rc::new(move |receipt, _stats, exit| {
+        *slot.borrow_mut() = Some((receipt, exit));
+    });
+    let receipt = DispatcherReceipt {
+        runtime: Default::default(),
+        transfers: Default::default(),
+        transfer_timing: Default::default(),
+        peak_host_transfer_staging_bytes: 0,
+        host_transfer_memory_scope: Default::default(),
+        host_fresh_output_bytes: 0,
+        launch_log: Vec::new(),
+        host_encode_ns: 0,
+        launch_plan_ns: 0,
+        launch_submit_ns: 0,
+        host_blocked_ns: 0,
+        driver_module_load_ns: 0,
+        span_avoidable: Vec::new(),
+        kir_launches: vec![
+            ("k0".to_owned(), "c0".to_owned(), "metal".to_owned(), 2),
+            ("k0".to_owned(), "c1".to_owned(), "metal".to_owned(), 1),
+            ("k_zero".to_owned(), "c0".to_owned(), "metal".to_owned(), 0),
+        ],
+        kir_not_yet: Vec::new(),
+        kir_stage_launches: 3,
+        old_path: vec![
+            (
+                "k0".to_owned(),
+                "metal".to_owned(),
+                "r".to_owned(),
+                1,
+                1,
+                None,
+            ),
+            (
+                "k1".to_owned(),
+                "metal".to_owned(),
+                "r".to_owned(),
+                1,
+                1,
+                None,
+            ),
+            (
+                "k_fused".to_owned(),
+                "metal".to_owned(),
+                "fused".to_owned(),
+                2,
+                0,
+                None,
+            ),
+        ],
+        stream: Default::default(),
+    };
+    let mut phases = JitBuildPhases::default();
+    let mut batch_sizes = std::collections::BTreeMap::new();
+    batch_sizes.insert(1, 2);
+    phases.kir_prepare = Some(KirSessionPrepareReceipt {
+        total_ns: 500,
+        classification_lowering_ns: 100,
+        input_serialize_ns: 20,
+        discovery_capability_ns: 80,
+        child_invoke_ns: 200,
+        response_parse_validate_ns: 40,
+        sink_finalize_ns: 30,
+        residual_ns: 30,
+        image_kernel_count: 4,
+        prepared_class_programs: 2,
+        emit_batch_sizes: batch_sizes,
+        capability_processes: 2,
+        emit_processes: 2,
+        distinct_launched_entries: 0,
+    });
+    emit_jit_device_stats(&reporter, &receipt, None, 0, &phases);
+    let (emitted, exit) = captured.borrow().clone().expect("reported");
+    assert_eq!(exit, 0);
+    let prep = emitted.kir_prepare.expect("kir_prepare forwarded");
+    assert_eq!(prep.image_kernel_count, 4);
+    assert_eq!(prep.prepared_class_programs, 2);
+    // Distinct launched entries: {k0, k1} (k_zero has calls=0, k_fused has launches=0).
+    assert_eq!(prep.distinct_launched_entries, 2);
+}

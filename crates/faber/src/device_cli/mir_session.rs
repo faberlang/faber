@@ -294,10 +294,12 @@ fn resolve_device_inputs(
 
 /// Supply no device payload when runtime support is absent from the binary.
 pub use faber_device_runtime::receipt::{
-    DeviceGpuTiming, DeviceRunReceipt, KirLaunch, KirNotYet, OldPathLaunch, SpanAvoidable,
-    StreamFallbackReceipt, StreamReceipt,
+    DeviceGpuTiming, DeviceRunReceipt, KirEmitterMetrics, KirLaunch, KirNotYet,
+    KirSessionPrepareReceipt, OldPathLaunch, SpanAvoidable, StreamFallbackReceipt, StreamReceipt,
 };
-pub use faber_device_runtime::receipt::{kir_launches, kir_not_yet, old_path};
+pub use faber_device_runtime::receipt::{
+    distinct_launched_entry_count, kir_launches, kir_not_yet, old_path,
+};
 
 /// Measurements and discovery text retained after an in-process device run.
 ///
@@ -385,6 +387,9 @@ pub struct DeviceRunPhases {
     pub metal_library_compile_ns: u64,
     /// Metal compute-pipeline creation wall time within dispatcher setup; zero for other routes.
     pub metal_pipeline_compile_ns: u64,
+    /// Disjoint KIR session-preparation timings and process/program counts;
+    /// `None` when no KIR session preparation ran.
+    pub kir_prepare: Option<KirSessionPrepareReceipt>,
     /// Dispatcher setup and session-module compilation wall time, in nanoseconds, including
     /// the resource-layout preparation immediately before construction.
     pub module_compile_ns: u64,
@@ -411,6 +416,12 @@ impl DeviceRunPhases {
         } else {
             DeviceGpuTiming::Partial
         };
+        let kir_launches = kir_launches(&self.dispatcher);
+        let old_path = old_path(&self.dispatcher);
+        let kir_prepare = self
+            .kir_prepare
+            .clone()
+            .map(|prep| prep.with_launched_entries(&kir_launches, &old_path));
         DeviceRunReceipt {
             step_counts: self.step_counts.clone(),
             host_compile_ns: 0,
@@ -457,11 +468,12 @@ impl DeviceRunPhases {
                     detail: Some(class.detail()),
                 })
                 .collect(),
-            kir_launches: kir_launches(&self.dispatcher),
+            kir_launches,
             kir_not_yet: kir_not_yet(&self.dispatcher),
             kir_stage_launches: self.dispatcher.kir_stage_launches,
-            old_path: old_path(&self.dispatcher),
+            old_path,
             stream: self.dispatcher.stream.clone(),
+            kir_prepare,
         }
     }
 }
@@ -483,6 +495,7 @@ pub struct SessionDispatcher {
     pub(crate) image_kernel_count: u64,
     pub(crate) metal_library_compile_ns: u64,
     pub(crate) metal_pipeline_compile_ns: u64,
+    pub(crate) kir_prepare: Option<KirSessionPrepareReceipt>,
     pub(crate) module_compile_ns: u64,
 }
 
@@ -744,6 +757,7 @@ on the CPU device",
         })
         .collect();
     // The CPU lane image must resolve before the session compiles its token.
+    let mut kir_prepare: Option<KirSessionPrepareReceipt> = None;
     #[cfg(all(feature = "device", feature = "mir-clif"))]
     let mut cpu_kir_units: Option<faber_device_runtime::device::KirRowUnits> = None;
     if let Some(cpu) = &image.cpu {
@@ -752,9 +766,12 @@ on the CPU device",
         // it served. A kernel no recipe takes is refused by name (`refused_kernels`).
         #[cfg(all(feature = "device", feature = "mir-clif"))]
         {
+            let prep_start = Instant::now();
             let units: Vec<radix_kir_lower::KernelUnit> =
                 image.kernels.iter().map(|(_, unit)| unit.clone()).collect();
+            let cpu_image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
             let mut sink = faber_device_runtime::device::ModuleSink::cpu(cpu.artifact());
+            let units_start = Instant::now();
             let mut kir_units = faber_device_runtime::device::kir_session_units(
                 faber_device_runtime::device::KirProgram {
                     units: &units,
@@ -779,9 +796,16 @@ on the CPU device",
                 &mut sink,
             )
             .map_err(|message| vec![mir_diag(input, message)])?;
-            let (modules, table) = sink
-                .finish_cpu(&kir_units.units, &kir_units.gather_sites)
+            let units_wall_ns = elapsed_nanoseconds(units_start.elapsed())
+                .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
+            let units_emitter = sink.metrics().clone();
+            let prepared_class_programs = kir_units.prepared_class_programs();
+            let finish_start = Instant::now();
+            let (modules, table, total_emitter) = sink
+                .finish_cpu_with_metrics(&kir_units.units, &kir_units.gather_sites)
                 .map_err(|message| vec![mir_diag(input, message)])?;
+            let finish_wall_ns = elapsed_nanoseconds(finish_start.elapsed())
+                .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
             kir_units.modules = modules;
             add_stage_sources(
                 &mut image_entry_sources,
@@ -797,6 +821,17 @@ on the CPU device",
             kir_units.cpu_image = Some(std::sync::Arc::clone(cpu));
             cpu.install_kir(table)
                 .map_err(|message| vec![mir_diag(input, message)])?;
+            let total_wall_ns = elapsed_nanoseconds(prep_start.elapsed())
+                .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
+            kir_prepare = Some(KirSessionPrepareReceipt::from_measurements(
+                cpu_image_kernel_count,
+                prepared_class_programs,
+                total_wall_ns,
+                units_wall_ns,
+                &units_emitter,
+                finish_wall_ns,
+                &total_emitter,
+            ));
             cpu_kir_units = Some(kir_units);
         }
         // Without the Cranelift printer the CPU has no KIR stage and no native body to run:
@@ -867,7 +902,10 @@ on the CPU device",
     ) {
         // Every KIR kernel of the session (rows, GEMVs, scans, lanes) prints into
         // one sink: all Metal kernels are one library.
+        let prep_start = Instant::now();
+        let gpu_image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
         let mut sink = faber_device_runtime::device::ModuleSink::default();
+        let units_start = Instant::now();
         let mut kir_units = faber_device_runtime::device::kir_session_units(
             faber_device_runtime::device::KirProgram {
                 units: &units,
@@ -893,6 +931,9 @@ on the CPU device",
             &mut sink,
         )
         .map_err(|message| vec![mir_diag(input, message)])?;
+        let units_wall_ns = elapsed_nanoseconds(units_start.elapsed())
+            .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
+        let units_emitter = sink.metrics().clone();
         // A kernel the image left to KIR (no body in the artifact) that this
         // device does not launch through KIR is refused by name: there is no
         // older body to run. A CUDA image and the spanned Metal image own every kernel, and the
@@ -911,9 +952,15 @@ on the CPU device",
                 &kir_owned,
             );
         }
-        (kir_units.modules, kir_units.isolated) = sink
-            .finish()
+        let prepared_class_programs = kir_units.prepared_class_programs();
+        let finish_start = Instant::now();
+        let (modules, isolated, total_emitter) = sink
+            .finish_with_metrics()
             .map_err(|message| vec![mir_diag(input, message)])?;
+        let finish_wall_ns = elapsed_nanoseconds(finish_start.elapsed())
+            .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
+        kir_units.modules = modules;
+        kir_units.isolated = isolated;
         add_stage_sources(
             &mut image_entry_sources,
             kir_units.units.iter().map(|(unit, printed)| {
@@ -925,6 +972,17 @@ on the CPU device",
                 )
             }),
         );
+        let total_wall_ns = elapsed_nanoseconds(prep_start.elapsed())
+            .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
+        kir_prepare = Some(KirSessionPrepareReceipt::from_measurements(
+            gpu_image_kernel_count,
+            prepared_class_programs,
+            total_wall_ns,
+            units_wall_ns,
+            &units_emitter,
+            finish_wall_ns,
+            &total_emitter,
+        ));
         Some(kir_units)
     } else {
         None
@@ -1075,6 +1133,7 @@ on the CPU device",
         image_kernel_count,
         metal_library_compile_ns,
         metal_pipeline_compile_ns,
+        kir_prepare,
         module_compile_ns,
     })
 }

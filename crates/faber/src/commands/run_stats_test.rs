@@ -301,6 +301,7 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
                 },
             ],
         }),
+        kir_prepare: None,
         stream: run_stats::DeviceStreamMetadata {
             chunk_bytes: 512,
             inter_chunk_idle_ns: Some(42),
@@ -518,6 +519,7 @@ fn cold_start_driver_load_model_upload_and_session_reuse_round_trip_and_default_
         cuda_driver_module_load_ns: 11,
         model_upload_ns: 12,
         model_bytes_uploaded: 96,
+        kir_prepare: None,
         session_reuse: false,
         execution_ns: 13,
     });
@@ -961,4 +963,93 @@ fn stream_metadata_untimed_and_legacy_defaults() {
     let old: run_stats::DeviceStreamMetadata = serde_json::from_str(r#"{"launches":1}"#).unwrap();
     assert_eq!(old.chunk_bytes, 0);
     assert_eq!(old.inter_chunk_idle_ns, None);
+}
+
+#[test]
+fn kir_prepare_metadata_round_trips_and_defaults_on_older_artifacts() {
+    let mut batch_sizes = std::collections::BTreeMap::new();
+    batch_sizes.insert(1, 2);
+    batch_sizes.insert(2, 1);
+    let kir_prepare = run_stats::DeviceKirPrepareMetadata {
+        total_ns: 1_500,
+        classification_lowering_ns: 150,
+        input_serialize_ns: 50,
+        discovery_capability_ns: 150,
+        child_invoke_ns: 500,
+        response_parse_validate_ns: 90,
+        sink_finalize_ns: 160,
+        residual_ns: 400,
+        image_kernel_count: 2,
+        prepared_class_programs: 2,
+        emit_batch_sizes: batch_sizes,
+        capability_processes: 3,
+        emit_processes: 3,
+        distinct_launched_entries: 1,
+    };
+
+    let mut artifact = fixture_artifact();
+    artifact.cold_start = Some(run_stats::ColdStartMetadata {
+        host_compile_ns: 1,
+        package_analysis_ns: 2,
+        mir_lowering_ns: 3,
+        image_kernel_construction_ns: std::collections::BTreeMap::new(),
+        image_build_ns: 5,
+        image_kernel_count: 2,
+        image_build_ns_per_kernel: 2,
+        emission_ns: 6,
+        ptx_compile_ns: 7,
+        metal_library_compile_ns: 8,
+        metal_pipeline_compile_ns: 9,
+        module_compile_ns: 10,
+        cuda_driver_module_load_ns: 11,
+        model_upload_ns: 12,
+        model_bytes_uploaded: 96,
+        kir_prepare: Some(kir_prepare.clone()),
+        session_reuse: false,
+        execution_ns: 13,
+    });
+    let encoded = run_stats::encode(&artifact).expect("encode kir_prepare artifact");
+    let decoded: RunStatsArtifact = serde_json::from_str(&encoded).expect("decode kir_prepare");
+    assert_eq!(decoded, artifact);
+    let round_tripped = decoded
+        .cold_start
+        .expect("cold_start")
+        .kir_prepare
+        .expect("kir_prepare");
+    assert_eq!(
+        round_tripped.classification_lowering_ns
+            + round_tripped.input_serialize_ns
+            + round_tripped.discovery_capability_ns
+            + round_tripped.child_invoke_ns
+            + round_tripped.response_parse_validate_ns
+            + round_tripped.sink_finalize_ns
+            + round_tripped.residual_ns,
+        round_tripped.total_ns
+    );
+    assert_eq!(
+        round_tripped.emit_batch_sizes.values().sum::<u64>(),
+        round_tripped.emit_processes
+    );
+
+    // Older artifact without kir_prepare on cold_start deserializes as None (unavailable).
+    let mut value: Value = serde_json::from_str(&encoded).expect("parse JSON");
+    value
+        .get_mut("cold_start")
+        .and_then(|cs| cs.as_object_mut())
+        .expect("cold_start object")
+        .remove("kir_prepare");
+    let old_decoded: RunStatsArtifact =
+        serde_json::from_value(value).expect("older artifact without kir_prepare");
+    assert_eq!(
+        old_decoded.cold_start.expect("cold_start").kir_prepare,
+        None
+    );
+
+    // Partial older DeviceKirPrepareMetadata defaults missing fields to zero/empty.
+    let partial: run_stats::DeviceKirPrepareMetadata =
+        serde_json::from_str(r#"{"total_ns":42}"#).expect("partial kir_prepare");
+    assert_eq!(partial.total_ns, 42);
+    assert_eq!(partial.emit_processes, 0);
+    assert!(partial.emit_batch_sizes.is_empty());
+    assert_eq!(partial.distinct_launched_entries, 0);
 }

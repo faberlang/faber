@@ -227,6 +227,7 @@ struct JitBuildPhases {
     image_ptx_compile_ns: u64,
     metal_library_compile_ns: u64,
     metal_pipeline_compile_ns: u64,
+    kir_prepare: Option<faber_device_runtime::receipt::KirSessionPrepareReceipt>,
     module_compile_ns: u64,
     step_counts: std::collections::BTreeMap<u32, (String, u64)>,
 }
@@ -745,6 +746,7 @@ fn run_bound_clif_jit_on_device(
         image_ptx_compile_ns: dispatcher.image_timing.ptx_compile_ns,
         metal_library_compile_ns: dispatcher.metal_library_compile_ns,
         metal_pipeline_compile_ns: dispatcher.metal_pipeline_compile_ns,
+        kir_prepare: dispatcher.kir_prepare,
         module_compile_ns: dispatcher.module_compile_ns,
         step_counts: initial_step_counts(&dispatcher.step_ids, validated, interner),
     };
@@ -2102,6 +2104,12 @@ fn emit_jit_device_stats(
     } else {
         DeviceGpuTiming::Partial
     };
+    let kir_launches = crate::device_cli::mir_session::kir_launches(&receipt);
+    let old_path = crate::device_cli::mir_session::old_path(&receipt);
+    let kir_prepare = phases
+        .kir_prepare
+        .clone()
+        .map(|prep| prep.with_launched_entries(&kir_launches, &old_path));
     let device_receipt = DeviceRunReceipt {
         step_counts: phases
             .step_counts
@@ -2154,11 +2162,12 @@ fn emit_jit_device_stats(
                 },
             )
             .collect(),
-        kir_launches: crate::device_cli::mir_session::kir_launches(&receipt),
+        kir_launches,
         kir_not_yet: crate::device_cli::mir_session::kir_not_yet(&receipt),
         kir_stage_launches: receipt.kir_stage_launches,
-        old_path: crate::device_cli::mir_session::old_path(&receipt),
+        old_path,
         stream: receipt.stream.clone(),
+        kir_prepare,
     };
     reporter(device_receipt, None, exit);
 }

@@ -529,6 +529,7 @@ pub fn cmd_run(args: &RunArgs) {
                             cuda_driver_module_load_ns: 0,
                             model_upload_ns: 0,
                             model_bytes_uploaded: 0,
+                            kir_prepare: None,
                             session_reuse: false,
                             execution_ns,
                         };
@@ -844,6 +845,9 @@ fn default_engine_route(
                                 cuda_driver_module_load_ns: device.cuda_driver_module_load_ns,
                                 model_upload_ns: device.model_upload_ns,
                                 model_bytes_uploaded: device.model_bytes_uploaded,
+                                kir_prepare: run_stats::device_kir_prepare_metadata_from_receipt(
+                                    &device,
+                                ),
                                 session_reuse: false,
                                 execution_ns: device.execution_ns,
                             });
