@@ -1400,6 +1400,17 @@ fn prepare_with_options_inner(
     } else {
         None
     };
+    #[cfg(feature = "hir-fhir")]
+    let captured_device_demand = if (cache_capture.is_some() || transport_reuse.is_some())
+        && error_count == 0
+        && hir
+        && mir_omit_edge_guard.is_none()
+        && kir.is_none()
+    {
+        super::ir_cache_driver::capture_device_demand_if_applicable(&package, &config)
+    } else {
+        None
+    };
     for output in [build_output, browser_output].into_iter().flatten() {
         for node in package.nodes.values() {
             emitter_plugin::check_build_collision(output, &node.path)?;
@@ -1425,6 +1436,11 @@ fn prepare_with_options_inner(
             &package,
             &captured_comptime_by_source,
             |path| relative_package_source(root, path).ok(),
+        );
+        session.attach_device_demand_plan_if_relevant(
+            &config,
+            &package,
+            captured_device_demand.as_ref(),
         );
     }
     let entry = match package.entry.as_ref() {
@@ -1900,6 +1916,7 @@ fn prepare_with_options_inner(
         capture.frontend_skip_library_facts = captured_frontend_skip.map(|pkg| pkg.library_facts);
         capture.diagnostic_replay = captured_diagnostic_replay;
         capture.template_deps = captured_template_deps;
+        capture.device_demand = captured_device_demand;
     }
     Ok(temp)
 }

@@ -1307,17 +1307,17 @@ fn template_deps_driver_persists_verifies_and_fails_closed_on_corruption() {
     .unwrap();
     std::fs::write(
         src.join("tc.fab"),
-        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" prov\n@ publica\nfunctio run() → numerus {\n    redde prov.apply_template(1, 2)\n}\n",
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.apply_template(1, 2)\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("oc.fab"),
-        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" prov\n@ publica\nfunctio run() → numerus {\n    redde prov.ordinary_add(3, 4)\n}\n",
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./provider\" sit prov\n@ publica\nfunctio run() → numerus {\n    redde prov.ordinary_add(3, 4)\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./tc\" tc\nimporta ex \"./oc\" oc\n@ publica\nfunctio main_val() → numerus {\n    redde tc.run() + oc.run()\n}\n",
+        "+++\nlocale = \"la\"\n+++\n\nimporta ex \"./tc\" sit tc\nimporta ex \"./oc\" sit oc\n@ publica\nfunctio main_val() → numerus {\n    redde tc.run() + oc.run()\n}\n",
     )
     .unwrap();
 
@@ -1402,5 +1402,212 @@ fn template_deps_driver_persists_verifies_and_fails_closed_on_corruption() {
     assert!(matches!(
         try_analyze_with_frontend_skip(&ctx).unwrap(),
         FrontendSkipLookup::Fallback { .. }
+    ));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn driver_g5_gate_composes_g1_g2_g3_g4_fail_closed() {
+    use radix::program::ir_cache::{
+        CombinedDecision, CombinedReuseClass, ComptimeReuseVerdict, DemandFallbackReason,
+        DeviceDemandReuseVerdict, DiagnosticReplayEligibility, TemplateMissReason,
+        TemplateReuseVerdict,
+    };
+
+    let g1_ok = ComptimeReuseVerdict::Unchanged;
+    let g2_ok = TemplateReuseVerdict::Reusable;
+    let g3_ok = DeviceDemandReuseVerdict::Incremental;
+    let g4_ok = DiagnosticReplayEligibility::Eligible {
+        record_digest: Sha256Hex::of_bytes(b"replay"),
+        diagnostic_count: 1,
+        warning_count: 1,
+        error_count: 0,
+        suppressed_count: 0,
+    };
+
+    let all_ok = evaluate_driver_g5_gate(
+        false,
+        true,
+        false,
+        false,
+        Some(&g1_ok),
+        Some(&g2_ok),
+        Some(&g3_ok),
+        Some(&g4_ok),
+    );
+    match &all_ok {
+        CombinedDecision::Reuse {
+            admitted_classes,
+            warning_bearing_replay,
+        } => {
+            assert!(*warning_bearing_replay);
+            assert!(admitted_classes.contains(&CombinedReuseClass::ComptimeReadClosure));
+            assert!(admitted_classes.contains(&CombinedReuseClass::TemplateAndDefaults));
+            assert!(admitted_classes.contains(&CombinedReuseClass::DeviceDemand));
+            assert!(admitted_classes.contains(&CombinedReuseClass::DiagnosticReplay));
+        }
+        other => panic!("expected combined Reuse, got {other:?}"),
+    }
+    assert!(is_gate_clear_for_core_v1(&all_ok));
+
+    let g2_miss = TemplateReuseVerdict::ConservativeMiss {
+        reasons: vec![TemplateMissReason::InvalidRecord {
+            detail: "corrupt".to_owned(),
+        }],
+    };
+    let g2_blocked = evaluate_driver_g5_gate(
+        false,
+        true,
+        false,
+        false,
+        Some(&g1_ok),
+        Some(&g2_miss),
+        Some(&g3_ok),
+        Some(&g4_ok),
+    );
+    assert!(g2_blocked.is_conservative_miss());
+    assert!(!is_gate_clear_for_core_v1(&g2_blocked));
+
+    let g3_miss = DeviceDemandReuseVerdict::FullFallback {
+        reasons: vec![DemandFallbackReason::PolicyChanged {
+            field: "safe".to_owned(),
+            baseline: "false".to_owned(),
+            current: "true".to_owned(),
+        }],
+    };
+    let g3_blocked = evaluate_driver_g5_gate(
+        false,
+        true,
+        false,
+        false,
+        Some(&g1_ok),
+        Some(&g2_ok),
+        Some(&g3_miss),
+        Some(&g4_ok),
+    );
+    assert!(g3_blocked.is_conservative_miss());
+    assert!(!is_gate_clear_for_core_v1(&g3_blocked));
+
+    let g4_missing = evaluate_driver_g5_gate(
+        false,
+        true,
+        false,
+        false,
+        Some(&g1_ok),
+        Some(&g2_ok),
+        Some(&g3_ok),
+        None,
+    );
+    assert!(g4_missing.is_conservative_miss());
+    assert!(!is_gate_clear_for_core_v1(&g4_missing));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn device_demand_driver_persists_hits_and_fails_closed_on_policy_and_corruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"drv_dev\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[locale]\nlocale = \"en\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("math.fab"),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn scale(f32 x) → f32 ∴ (x * x) / x\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./math\" let math\nmain {\n  let f32 x ← 2.0\n  let f32 ? ← math.scale(x)\n  do eligible {\n    let f32 ? ← math.scale(x)\n  }\n}\n",
+    )
+    .unwrap();
+
+    let pkg_str = pkg.to_str().unwrap();
+    let caps = sample_caps(true, false, false, radix_hir_fhir::SCHEMA_VERSION);
+    let pre = snapshot_pre_prepare(pkg_str, PackageRouteKind::Emit, &caps, None).expect("pre");
+    let mut capture = PreparedCacheCapture::empty_placeholder();
+    capture.policy_digest = pre.initial_policy.compute_digest().ok();
+    let temp = super::super::emitter_package::prepare_with_options_and_cache(
+        pkg_str,
+        None,
+        true,
+        caps.host_float_widen,
+        None,
+        None,
+        None,
+        None,
+        false,
+        "wasm",
+        caps.supports_rational,
+        super::super::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+        super::super::emitter_package::PackageHirLayout::Pretty,
+        Some(&mut capture),
+    )
+    .unwrap();
+    let demand = capture
+        .device_demand
+        .as_ref()
+        .expect("cold capture must attach DeviceDemandSnapshot for kernel package");
+    assert!(demand.evidence_state.is_complete());
+    assert!(demand.verify_digest());
+
+    finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
+    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
+        .expect("publish with device demand");
+
+    let ctx = ExactHitContext {
+        input: pkg_str,
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: None,
+        build_output: None,
+        browser_output: None,
+    };
+    assert!(matches!(try_serve_exact_hit(&ctx), ExactHitLookup::Hit(_)));
+
+    // Device-bearing package stays off the non-device frontend-skip path.
+    assert!(matches!(
+        try_analyze_with_frontend_skip(&ctx).unwrap(),
+        FrontendSkipLookup::Fallback { .. }
+    ));
+
+    // Flipping `deny_kernel_tiers` (`safe`) fails closed via G3 policy check.
+    let mut safe_config = build_analysis_config(Path::new(pkg_str), None);
+    safe_config.deny_kernel_tiers = true;
+    assert!(matches!(
+        try_serve_exact_hit_with_config(&ctx, &safe_config, None),
+        ExactHitLookup::Miss { .. }
+    ));
+
+    let store = GenerationStore::new(cache_store_root(&pkg));
+    let pinned = store.open_pinned_generation().unwrap().unwrap();
+    let meta = load_validated_package_metadata(&pinned).unwrap();
+    let demand_digest = meta
+        .admission_record
+        .device_demand_digest
+        .clone()
+        .expect("device_demand_digest persisted");
+    let loaded =
+        radix::program::ir_cache::load_device_demand_record(&pinned, &meta.admission_record)
+            .unwrap()
+            .expect("device demand snapshot loaded");
+    assert!(loaded.evidence_state.is_complete());
+    drop(pinned);
+
+    // Corrupting the device demand blob forces exact hit to fail closed.
+    let shard = &demand_digest.sha256.as_str()[..2];
+    let blob_path = cache_store_root(&pkg)
+        .join("blobs")
+        .join(shard)
+        .join(format!("{}.blob", demand_digest.sha256));
+    std::fs::write(&blob_path, b"corrupt-device-demand").unwrap();
+    assert!(matches!(
+        try_serve_exact_hit(&ctx),
+        ExactHitLookup::Miss { .. }
     ));
 }

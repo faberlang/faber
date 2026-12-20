@@ -110,8 +110,11 @@ pub use device_demand::{
     DeviceCallRewriteRecord, DeviceCloneIdentity, DeviceDemandAudit, DeviceDemandInvalidationPlan,
     DeviceDemandPolicyProfile, DeviceDemandReuseVerdict, DeviceDemandSnapshot, DeviceRefusalRecord,
     ModuleDeviceDemandSummary, ProviderCloneAction, ProviderDemandDelta, RecomputedDemands,
-    capture_device_demand_snapshot, extract_module_demand_summary, plan_device_demand_invalidation,
-    recompute_effective_demands, reconcile_with_clean_qualification,
+    capture_device_demand_snapshot, capture_device_demand_snapshot_for_package,
+    capture_device_demand_snapshot_if_applicable, extract_all_module_demand_summaries_for_package,
+    extract_module_demand_summary, extract_module_demand_summary_for_package,
+    plan_device_demand_invalidation, recompute_effective_demands,
+    reconcile_with_clean_qualification,
 };
 pub use digest::{
     DerivationInputs, DerivationKey, PackageDerivationInputs, PayloadDigest, PayloadEncoding,
@@ -228,15 +231,17 @@ pub use package_kir::{
 };
 pub use package_record::{
     ADMISSION_RECORD_DISPLAY_NAME, ADMISSION_RECORD_SOURCE_PATH, BlobPublishStats,
-    DIAGNOSTIC_REPLAY_DISPLAY_NAME, DIAGNOSTIC_REPLAY_SOURCE_PATH, LoadedPackageMetadata,
-    LoadedPackageRecord, PACKAGE_JSON_VERSION, PACKAGE_RECORD_SCHEMA_VERSION,
-    PackageManifestMetadata, PackageRecordMissReason, PersistedModuleEntry,
-    PersistedPackageAdmissionRecord, PersistedPolicySummary, PersistedProviderBinding,
-    PreflightAdmissionFacts, PublishPackageError, PublishPackageResult, TEMPLATE_DEPS_DISPLAY_NAME,
-    TEMPLATE_DEPS_SOURCE_PATH, ValidatedModuleDocument, ValidatedPackagePublishInput,
+    DEVICE_DEMAND_DISPLAY_NAME, DEVICE_DEMAND_SOURCE_PATH, DIAGNOSTIC_REPLAY_DISPLAY_NAME,
+    DIAGNOSTIC_REPLAY_SOURCE_PATH, LoadedPackageMetadata, LoadedPackageRecord,
+    PACKAGE_JSON_VERSION, PACKAGE_RECORD_SCHEMA_VERSION, PackageManifestMetadata,
+    PackageRecordMissReason, PersistedModuleEntry, PersistedPackageAdmissionRecord,
+    PersistedPolicySummary, PersistedProviderBinding, PreflightAdmissionFacts, PublishPackageError,
+    PublishPackageResult, TEMPLATE_DEPS_DISPLAY_NAME, TEMPLATE_DEPS_SOURCE_PATH,
+    ValidatedModuleDocument, ValidatedPackagePublishInput, load_device_demand_record,
     load_diagnostic_replay_record, load_template_deps_record, load_validated_package,
     load_validated_package_metadata, publish_validated_package,
-    publish_validated_package_with_diagnostic_replay, publish_validated_package_with_metadata,
+    publish_validated_package_with_all_metadata, publish_validated_package_with_diagnostic_replay,
+    publish_validated_package_with_metadata,
 };
 pub use policy_fingerprint::{
     CommandMode, DiagnosticCapPolicy, DiagnosticLevelPolicy, DiagnosticPolicyRule,
