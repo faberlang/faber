@@ -1,0 +1,69 @@
+{
+  "charon_version": "0.1.343",
+  "crate_name": "charon_iter_closures_fixture",
+  "files": {
+    "neg_escape_mut.llbc.json": {
+      "bytes": 145758,
+      "raw_sha256": "7f076898f624308478065b8574834c8d09a66cd9ede09ce3e1ed6d10ac52d75a",
+      "roots": [
+        "charon_iter_closures_fixture::neg_escaping_return",
+        "charon_iter_closures_fixture::neg_stored_closure",
+        "charon_iter_closures_fixture::neg_mut_capture",
+        "charon_iter_closures_fixture::neg_escaping_mut_capture"
+      ],
+      "sha256": "c230e4694fbbaab532d4157b75d7dee186879839a4a0f94bcdef219b6d112c57"
+    },
+    "neg_indirect_hash.llbc.json": {
+      "bytes": 240424,
+      "raw_sha256": "742e7c6aab8c46fb6157f1e73b63c555ad58a43867f6340cf82eb3ae156fac6d",
+      "roots": [
+        "charon_iter_closures_fixture::neg_dyn_fn",
+        "charon_iter_closures_fixture::neg_fn_ptr",
+        "charon_iter_closures_fixture::neg_hash_map_iter",
+        "charon_iter_closures_fixture::neg_hash_set_iter"
+      ],
+      "sha256": "c52997436bcb23269186df9811a8e23a5c3998f94b89fdb4edb7d632c4e76fca"
+    },
+    "pos_btree.llbc.json": {
+      "bytes": 143378,
+      "raw_sha256": "81966d3aba56b7cce53e0bb62f159c718ccbb814479165add9bee772eb3d428e",
+      "roots": [
+        "charon_iter_closures_fixture::btree_map_filter_keys",
+        "charon_iter_closures_fixture::btree_set_scale_collect"
+      ],
+      "sha256": "9ad5f36f01eee1a3d9632553ccfddeaf1390c40b20e1e82c20520e0ef78ba3e7"
+    },
+    "pos_chain.llbc.json": {
+      "bytes": 156611,
+      "raw_sha256": "65adda74d6a809106addc3dd1595a00299c105c73a07b44304d2735baf64fefd",
+      "roots": [
+        "charon_iter_closures_fixture::chain_readonly_capture"
+      ],
+      "sha256": "940e9ecc2e04410803e23238f3d8877c94ec2e77215ac868e76dd44f9986fccb"
+    },
+    "pos_collect.llbc.json": {
+      "bytes": 177636,
+      "raw_sha256": "7b26acfcc8a53d0d5207d547b35a2d46a032ae1022cf8ea3ef32f9a46cf6290d",
+      "roots": [
+        "charon_iter_closures_fixture::scale_and_filter_collect",
+        "charon_iter_closures_fixture::zip_enum_weighted_collect"
+      ],
+      "sha256": "110260605570212f2e0dcf7bdd0acf99c85096c0a280ffd1584da8238df01e66"
+    },
+    "pos_slice.llbc.json": {
+      "bytes": 147839,
+      "raw_sha256": "fd857a384d383327f1370fd4823a98fe2190d0ea128415f57cd7ab33eb0c805b",
+      "roots": [
+        "charon_iter_closures_fixture::has_item_id",
+        "charon_iter_closures_fixture::all_above_min",
+        "charon_iter_closures_fixture::find_first_above"
+      ],
+      "sha256": "db26f10471b067a4b3f58c03dbc2cdefb99d17dad5ef6cab99ec89e8e0027864"
+    }
+  },
+  "mir_stage": "elaborated",
+  "notice_origin": "First-party synthetic fixture in faberlang/faber (fixtures/charon/iter_closures); Apache-2.0 OR MIT",
+  "overflow_checks": true,
+  "pointer_width_bits": 64,
+  "schema_version": 1
+}
