@@ -51,6 +51,12 @@ const string REASON_UNSUPPORTED_TRY_RESIDUAL = "unsupported_try_residual"
 const string REASON_NONTRIVIAL_UNWIND = "nontrivial_unwind"
 
 @ public
+const string REASON_ESCAPING_TRAIT_OBJECT = "escaping_trait_object"
+
+@ public
+const string REASON_UNRESOLVED_TRAIT = "unresolved_trait_dispatch"
+
+@ public
 class CallPlan {
     let string category
     let string op
@@ -430,7 +436,42 @@ fn is_admitted_stdlib_call_path(string raw_path) → bool {
 # Clause/Dyn trait calls route through this single hook.
 @ public
 fn dispatch_trait_or_clause_call(CallRequest req) → CallOutcome {
-    let _ ? ← req
+    let string p ← normalize_call_path(req.callee_path)
+    let string m ← method_tail_of(p)
+    let list<string> args ← req.arg_exprs
+
+    if (p.contains("AsRef") or m ≡ "as_ref") and args.length() ≽ 1 {
+        return ok_alias_outcome(args[0])
+    }
+
+    if (p.contains("Into") or p.contains("From") or m ≡ "into" or m ≡ "from") and args.length() ≽ 1 {
+        return assign_or_ignore(req, args[0], [], false)
+    }
+
+    if (p.contains("Clone") or m ≡ "clone") and args.length() ≽ 1 {
+        return assign_or_ignore(req, args[0], [], false)
+    }
+
+    if (p.contains("PartialEq") or m ≡ "eq") and m ≡ "eq" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "((§) ≡ (§))"(args[0], args[1]), [], false)
+    }
+
+    if (p.contains("PartialEq") or m ≡ "ne") and m ≡ "ne" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "((§) ≢ (§))"(args[0], args[1]), [], false)
+    }
+
+    if (m ≡ "write_str" or m ≡ "write_fmt" or m ≡ "write_char") and args.length() ≽ 2 {
+        let string sp ← req.indent
+        mut list<string> out_lines ← ["§§ ← (§) + (§)"(sp, args[0], args[0], args[1])]
+
+        if req.dest_expr ≢ null and req.dest_ty ≢ null and req.dest_ty.kind ≡ "result" {
+            let string mk_ok ← when req.type_qual_prefix.length() ≻ 0 then "§.mk_§_Ok()"(req.type_qual_prefix, req.dest_ty.faber_type) else "variant §.Ok"(req.dest_ty.faber_type)
+            out_lines.append("§§ ← §"(sp, req.dest_expr, mk_ok))
+        }
+
+        return ok_lines_outcome(out_lines, [], false)
+    }
+
     return unhandled_outcome()
 }
 
