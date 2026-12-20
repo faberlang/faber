@@ -1,0 +1,4286 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/ir" let ir
+
+import from "norma:lir/program" let program
+
+import from "norma:lir/types" let types
+
+import from "./local_types"
+
+import from "./lib"
+
+@ public
+fn cl_170_p0_fn576(local_types.Tuple1_Tuple2_int_u32 tupled_args) → local_types.Tuple2_int_SlotLoc {
+    mut local_types.Tuple2_int_SlotLoc t0
+    mut local_types.Tuple2_int_u32 t3
+    mut int s ← 0
+    mut u32 off ← 0
+    mut int t6 ← 0
+    mut local_types.SlotLoc t7 ← variant local_types.SlotLoc.PromotedReg { f0 ← 0 }
+    mut u32 t8 ← 0
+    t3 ← tupled_args.f0
+    s ← t3.f0
+    off ← t3.f1
+    t6 ← s
+    t8 ← off
+    t7 ← local_types.mk_SlotLoc_Stack(t8)
+    t0 ← local_types.Tuple2_int_SlotLoc { f0 ← t6, f1 ← t7 }
+    return t0
+}
+
+@ public
+fn cl_171_p0_fn577(local_types.Tuple1_Tuple2_int_u32 tupled_args) → local_types.Tuple2_int_ValLoc {
+    mut local_types.Tuple2_int_ValLoc t0
+    mut local_types.Tuple2_int_u32 t3
+    mut int v ← 0
+    mut u32 off ← 0
+    mut int t6 ← 0
+    mut local_types.ValLoc t7 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u32 t8 ← 0
+    t3 ← tupled_args.f0
+    v ← t3.f0
+    off ← t3.f1
+    t6 ← v
+    t8 ← off
+    t7 ← local_types.mk_ValLoc_Stack(t8)
+    t0 ← local_types.Tuple2_int_ValLoc { f0 ← t6, f1 ← t7 }
+    return t0
+}
+
+@ public
+fn baseline(program.Function func) → local_types.AllocPlan {
+    mut local_types.AllocPlan t0 ← local_types.AllocPlan { slot_locs ← empty, val_locs ← empty, val_types ← empty, promoted_addr_of ← empty, slot_load_alias ← empty, used_callee_saved ← [], val_use_counts ← empty, slots_region_bytes ← 0, frame_size ← 0 }
+    mut local_types.FrameLayout layout ← local_types.FrameLayout { slot_offsets ← empty, val_offsets ← empty, val_types ← empty, slots_region_bytes ← 0, frame_size ← 0 }
+    mut map<int, local_types.SlotLoc> slot_locs ← empty
+    mut map<int, u32> t7 ← empty
+    mut map<int, local_types.ValLoc> val_locs ← empty
+    mut map<int, u32> t12 ← empty
+    mut map<int, local_types.SlotLoc> t14 ← empty
+    mut map<int, local_types.ValLoc> t15 ← empty
+    mut map<int, types.Ty> t16 ← empty
+    mut map<int, int> t17 ← empty
+    mut map<int, u8> t18 ← empty
+    mut list<u8> t19 ← []
+    mut map<int, u64> t20 ← empty
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut bool t23 ← false
+    mut bool t24 ← false
+    mut bool t25 ← false
+    t23 ← false
+    t25 ← false
+    t24 ← false
+    t24 ← true
+    t25 ← true
+    layout ← lib.compute(func)
+    t7 ← layout.slot_offsets
+    let list<int> bm_keys_6 ← sort via asc from t7.keys()
+    mut list<local_types.Tuple2_int_u32> bm_pairs_6 ← []
+
+    for from bm_keys_6 let bm_k_6 {
+        let _ bm_v_6 ← t7.get(bm_k_6)
+
+        if bm_v_6 ≢ null { bm_pairs_6.append(local_types.Tuple2_int_u32 { f0 ← bm_k_6, f1 ← bm_v_6 }) }
+    }
+
+    mut int bm_idx_6 ← 0
+    mut map<int, local_types.SlotLoc> __col_1 ← empty
+
+    for from bm_pairs_6 let __itv_1 {
+        let _ __kv_1 ← cl_170_p0_fn576(local_types.Tuple1_Tuple2_int_u32 { f0 ← __itv_1 })
+        __col_1[__kv_1.f0] ← __kv_1.f1
+    }
+
+    slot_locs ← __col_1
+    t23 ← true
+    t25 ← false
+    t12 ← layout.val_offsets
+    let list<int> bm_keys_11 ← sort via asc from t12.keys()
+    mut list<local_types.Tuple2_int_u32> bm_pairs_11 ← []
+
+    for from bm_keys_11 let bm_k_11 {
+        let _ bm_v_11 ← t12.get(bm_k_11)
+
+        if bm_v_11 ≢ null { bm_pairs_11.append(local_types.Tuple2_int_u32 { f0 ← bm_k_11, f1 ← bm_v_11 }) }
+    }
+
+    mut int bm_idx_11 ← 0
+    mut map<int, local_types.ValLoc> __col_2 ← empty
+
+    for from bm_pairs_11 let __itv_2 {
+        let _ __kv_2 ← cl_171_p0_fn577(local_types.Tuple1_Tuple2_int_u32 { f0 ← __itv_2 })
+        __col_2[__kv_2.f0] ← __kv_2.f1
+    }
+
+    val_locs ← __col_2
+    t23 ← false
+    t14 ← slot_locs
+    t15 ← val_locs
+    t24 ← false
+    t16 ← layout.val_types
+    t17 ← empty
+    t18 ← empty
+    t19 ← []
+    t20 ← empty
+    t21 ← layout.slots_region_bytes
+    t22 ← layout.frame_size
+    t0 ← local_types.AllocPlan { slot_locs ← t14, val_locs ← t15, val_types ← t16, promoted_addr_of ← t17, slot_load_alias ← t18, used_callee_saved ← t19, val_use_counts ← t20, slots_region_bytes ← t21, frame_size ← t22 }
+    t23 ← false
+    t24 ← false
+    t25 ← false
+    return t0
+
+    if ¬ (t23) {
+    }
+    else {
+    }
+
+    if ¬ (t25) {
+    }
+    else {
+    }
+
+    if ¬ (t24) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn cl_172_p0_fn578(local_types.Tuple1_program_StackSlot tupled_args) → bool {
+    mut bool t0 ← false
+    mut program.StackSlot s
+    mut bool t4 ← false
+    mut u32 t7 ← 0
+    mut program.SlotKind t8
+    s ← tupled_args.f0
+    t8 ← local_types.regalloc_optimized_with_config_builtin_Builtin()
+    t4 ← ((s.kind) ≡ (t8))
+
+    for ∞ {
+        if ¬ (t4) {
+            t0 ← false
+            break
+        }
+
+        t7 ← s.size
+        t0 ← ((t7) ≼ (8))
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_173_p0_fn579(local_types.Tuple1_program_StackSlot tupled_args) → int {
+    mut int t0 ← 0
+    mut program.StackSlot s
+    s ← tupled_args.f0
+    t0 ← s.id
+    return t0
+}
+
+@ public
+fn op_used_vals(ir.Op op) → list<int> {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut list<int> t0 ← []
+    mut int v ← 0
+    mut list<int> t3 ← []
+    mut list<int> t4 ← []
+    mut int t5 ← 0
+    mut int lhs ← 0
+    mut int rhs ← 0
+    mut list<int> t8 ← []
+    mut list<int> t9 ← []
+    mut int t10 ← 0
+    mut int t11 ← 0
+    mut int a ← 0
+    mut int b ← 0
+    mut int c ← 0
+    mut list<int> t15 ← []
+    mut list<int> t16 ← []
+    mut int t17 ← 0
+    mut int t18 ← 0
+    mut int t19 ← 0
+    mut int cond ← 0
+    mut int when_true ← 0
+    mut int when_false ← 0
+    mut list<int> t23 ← []
+    mut list<int> t24 ← []
+    mut int t25 ← 0
+    mut int t26 ← 0
+    mut int t27 ← 0
+    mut int base ← 0
+    mut int offset ← 0
+    mut list<int> t30 ← []
+    mut list<int> t31 ← []
+    mut int t32 ← 0
+    mut int t33 ← 0
+    mut int addr ← 0
+    mut list<int> t35 ← []
+    mut list<int> t36 ← []
+    mut int t37 ← 0
+    mut int addr_2 ← 0
+    mut int val ← 0
+    mut list<int> t40 ← []
+    mut list<int> t41 ← []
+    mut int t42 ← 0
+    mut int t43 ← 0
+    mut int dst ← 0
+    mut int src ← 0
+    mut int l_len ← 0
+    mut list<int> t47 ← []
+    mut list<int> t48 ← []
+    mut int t49 ← 0
+    mut int t50 ← 0
+    mut int t51 ← 0
+    mut int dst_2 ← 0
+    mut int l_len_2 ← 0
+    mut list<int> t54 ← []
+    mut list<int> t55 ← []
+    mut int t56 ← 0
+    mut int t57 ← 0
+    mut list<int> l_args ← []
+    mut int callee ← 0
+    mut list<int> l_args_2 ← []
+    mut list<int> v_2 ← []
+    mut u64 t63 ← 0
+    mut u64 t64 ← 0
+    mut u64 t66 ← 0
+    mut int t69 ← 0
+    mut int addr_3 ← 0
+    mut int ∪ none val_2 ← null
+    mut int ∪ none expected ← null
+    mut list<int> v_3 ← []
+    mut list<int> t79 ← []
+    mut list<int> t80 ← []
+    mut int t81 ← 0
+    mut int x ← 0
+    mut int t85 ← 0
+    mut int x_2 ← 0
+    mut int t89 ← 0
+    mut list<int> b_2 ← []
+    mut list<int> x_3 ← []
+    mut list<int> y ← []
+    mut list<int> b_3 ← []
+    mut list<int> x_4 ← []
+    mut list<int> y_2 ← []
+    mut list<int> b_4 ← []
+    mut list<int> x_5 ← []
+    mut list<int> y_3 ← []
+    mut list<int> b_5 ← []
+    mut list<int> x_6 ← []
+    mut list<int> y_4 ← []
+    mut list<int> b_6 ← []
+    mut list<int> x_7 ← []
+    mut list<int> y_5 ← []
+    mut list<int> b_7 ← []
+    mut list<int> x_8 ← []
+    mut list<int> y_6 ← []
+    mut list<int> b_8 ← []
+    mut list<int> x_9 ← []
+    mut list<int> y_7 ← []
+    mut list<int> b_9 ← []
+    mut list<int> x_10 ← []
+    mut list<int> y_8 ← []
+    mut list<int> b_10 ← []
+    mut list<int> x_11 ← []
+    mut list<int> y_9 ← []
+    mut list<int> b_11 ← []
+    mut list<int> x_12 ← []
+    mut list<int> y_10 ← []
+
+    for ∞ {
+        for ∞ {
+            for ∞ {
+                for ∞ {
+                    match op {
+                        case ir.Op.Const let v5_0_0 {
+                            t0 ← []
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                        }
+                        case ir.Op.StackAddr let v5_11_0 {
+                            t0 ← []
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                        }
+                        case ir.Op.DataAddr let v5_12_0 {
+                            t0 ← []
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                        }
+                        case ir.Op.Fence let v5_16_0 {
+                            t0 ← []
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                        }
+                        case ir.Op.IntBin let v5_1_0, v5_1_1, v5_1_2 {
+                            lhs ← v5_1_1
+                            rhs ← v5_1_2
+                            t9 ← []
+                            t10 ← lhs
+                            t11 ← rhs
+                            t9 ← [t10, t11]
+                            t8 ← t9
+                            b_10 ← t8
+                            x_11 ← b_10
+                            y_9 ← x_11
+                            t0 ← y_9
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            break
+                        }
+                        case ir.Op.IntBinOvf let v5_2_0, v5_2_1, v5_2_2 {
+                            lhs ← v5_2_1
+                            rhs ← v5_2_2
+                            t9 ← []
+                            t10 ← lhs
+                            t11 ← rhs
+                            t9 ← [t10, t11]
+                            t8 ← t9
+                            b_10 ← t8
+                            x_11 ← b_10
+                            y_9 ← x_11
+                            t0 ← y_9
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            break
+                        }
+                        case ir.Op.IntBinSat let v5_3_0, v5_3_1, v5_3_2 {
+                            lhs ← v5_3_1
+                            rhs ← v5_3_2
+                            t9 ← []
+                            t10 ← lhs
+                            t11 ← rhs
+                            t9 ← [t10, t11]
+                            t8 ← t9
+                            b_10 ← t8
+                            x_11 ← b_10
+                            y_9 ← x_11
+                            t0 ← y_9
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            break
+                        }
+                        case ir.Op.FloatBin let v5_4_0, v5_4_1, v5_4_2 {
+                            lhs ← v5_4_1
+                            rhs ← v5_4_2
+                            t9 ← []
+                            t10 ← lhs
+                            t11 ← rhs
+                            t9 ← [t10, t11]
+                            t8 ← t9
+                            b_10 ← t8
+                            x_11 ← b_10
+                            y_9 ← x_11
+                            t0 ← y_9
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            break
+                        }
+                        case ir.Op.Fma let v5_5_0, v5_5_1, v5_5_2 {
+                            a ← v5_5_0
+                            b ← v5_5_1
+                            c ← v5_5_2
+                            t16 ← []
+                            t17 ← a
+                            t18 ← b
+                            t19 ← c
+                            t16 ← [t17, t18, t19]
+                            t15 ← t16
+                            b_2 ← t15
+                            x_3 ← b_2
+                            y ← x_3
+                            t0 ← y
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.Bit let v5_6_0, v5_6_1, v5_6_2 {
+                            lhs ← v5_6_1
+                            rhs ← v5_6_2
+                            t9 ← []
+                            t10 ← lhs
+                            t11 ← rhs
+                            t9 ← [t10, t11]
+                            t8 ← t9
+                            b_10 ← t8
+                            x_11 ← b_10
+                            y_9 ← x_11
+                            t0 ← y_9
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            break
+                        }
+                        case ir.Op.BitNot let v5_7_0 {
+                            v ← v5_7_0
+                            break
+                        }
+                        case ir.Op.Cmp let v5_8_0, v5_8_1, v5_8_2 {
+                            lhs ← v5_8_1
+                            rhs ← v5_8_2
+                            t9 ← []
+                            t10 ← lhs
+                            t11 ← rhs
+                            t9 ← [t10, t11]
+                            t8 ← t9
+                            b_10 ← t8
+                            x_11 ← b_10
+                            y_9 ← x_11
+                            t0 ← y_9
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            break
+                        }
+                        case ir.Op.Select let v5_9_0, v5_9_1, v5_9_2 {
+                            cond ← v5_9_0
+                            when_true ← v5_9_1
+                            when_false ← v5_9_2
+                            t24 ← []
+                            t25 ← cond
+                            t26 ← when_true
+                            t27 ← when_false
+                            t24 ← [t25, t26, t27]
+                            t23 ← t24
+                            b_3 ← t23
+                            x_4 ← b_3
+                            y_2 ← x_4
+                            t0 ← y_2
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.Convert let v5_10_0, v5_10_1, v5_10_2 {
+                            v ← v5_10_1
+                            break
+                        }
+                        case ir.Op.PtrAdd let v5_13_0, v5_13_1 {
+                            base ← v5_13_0
+                            offset ← v5_13_1
+                            t31 ← []
+                            t32 ← base
+                            t33 ← offset
+                            t31 ← [t32, t33]
+                            t30 ← t31
+                            b_4 ← t30
+                            x_5 ← b_4
+                            y_3 ← x_5
+                            t0 ← y_3
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.Load let v5_14_0, v5_14_1, v5_14_2, v5_14_3 {
+                            addr ← v5_14_0
+                            t36 ← []
+                            t37 ← addr
+                            t36 ← [t37]
+                            t35 ← t36
+                            b_5 ← t35
+                            x_6 ← b_5
+                            y_4 ← x_6
+                            t0 ← y_4
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.Store let v5_15_0, v5_15_1, v5_15_2, v5_15_3 {
+                            addr_2 ← v5_15_0
+                            val ← v5_15_2
+                            t41 ← []
+                            t42 ← addr_2
+                            t43 ← val
+                            t41 ← [t42, t43]
+                            t40 ← t41
+                            b_6 ← t40
+                            x_7 ← b_6
+                            y_5 ← x_7
+                            t0 ← y_5
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.MemCopy let v5_17_0, v5_17_1, v5_17_2 {
+                            dst ← v5_17_0
+                            src ← v5_17_1
+                            l_len ← v5_17_2
+                            t48 ← []
+                            t49 ← dst
+                            t50 ← src
+                            t51 ← l_len
+                            t48 ← [t49, t50, t51]
+                            t47 ← t48
+                            b_7 ← t47
+                            x_8 ← b_7
+                            y_6 ← x_8
+                            t0 ← y_6
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.MemZero let v5_18_0, v5_18_1 {
+                            dst_2 ← v5_18_0
+                            l_len_2 ← v5_18_1
+                            t55 ← []
+                            t56 ← dst_2
+                            t57 ← l_len_2
+                            t55 ← [t56, t57]
+                            t54 ← t55
+                            b_8 ← t54
+                            x_9 ← b_8
+                            y_7 ← x_9
+                            t0 ← y_7
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.Call let v5_19_0, v5_19_1 {
+                            l_args ← v5_19_1
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                        case ir.Op.CallImport let v5_20_0, v5_20_1 {
+                            l_args ← v5_20_1
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                        case ir.Op.CallIndirect let v5_21_0, v5_21_1, v5_21_2 {
+                            callee ← v5_21_0
+                            l_args_2 ← v5_21_2
+                            t64 ← l_args_2.length() ↦ wrapping<u64>
+                            t66 ← ((t64) + (1))
+                            t63 ← t66
+                            v_2 ← []
+                            t69 ← callee
+                            v_2.append(t69)
+
+                            for from l_args_2 let xe {
+                                v_2.append(xe)
+                            }
+
+                            t0 ← v_2
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        case ir.Op.Atomic let v5_22_0, v5_22_1, v5_22_2, v5_22_3, v5_22_4 {
+                            addr_3 ← v5_22_1
+                            val_2 ← v5_22_2
+                            expected ← v5_22_3
+                            t80 ← []
+                            t81 ← addr_3
+                            t80 ← [t81]
+                            t79 ← t80
+                            b_9 ← t79
+                            x_10 ← b_9
+                            y_8 ← x_10
+                            v_3 ← y_8
+
+                            if (val_2) ≡ null {
+                            }
+                            else {
+                                x ← val_2
+                                t85 ← x
+                                v_3.append(t85)
+                            }
+
+                            if (expected) ≡ null {
+                            }
+                            else {
+                                x_2 ← expected
+                                t89 ← x_2
+                                v_3.append(t89)
+                            }
+
+                            t0 ← v_3
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                        }
+                        default {
+                            panic "unhandled boundary enum variant"
+                        }
+                    }
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                t4 ← []
+                t5 ← v
+                t4 ← [t5]
+                t3 ← t4
+                b_11 ← t3
+                x_12 ← b_11
+                y_10 ← x_12
+                t0 ← y_10
+                __cf_brk ← true
+                __cf_lvl ← 0
+                break
+                __cf_brk ← true
+                __cf_lvl ← 1
+                break
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t0 ← copy l_args
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        return t0
+        break
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn term_used_vals(ir.Term term) → list<int> {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut list<int> t0 ← []
+    mut list<int> l_args ← []
+    mut int cond ← 0
+    mut list<int> then_args ← []
+    mut list<int> else_args ← []
+    mut list<int> v ← []
+    mut u64 t8 ← 0
+    mut u64 t9 ← 0
+    mut u64 t10 ← 0
+    mut u64 t12 ← 0
+    mut u64 t13 ← 0
+    mut u64 t15 ← 0
+    mut int t18 ← 0
+    mut int val ← 0
+    mut list<ir.SwitchCase> cases ← []
+    mut list<int> default_args ← []
+    mut list<int> v_2 ← []
+    mut list<int> t33 ← []
+    mut list<int> t34 ← []
+    mut int t35 ← 0
+    mut list<ir.SwitchCase> t37 ← []
+    mut ir.SwitchCase ∪ none t39 ← null
+    mut ir.SwitchCase c
+    mut list<int> vals ← []
+    mut list<int> b ← []
+    mut list<int> x ← []
+    mut list<int> y ← []
+
+    for ∞ {
+        for ∞ {
+            match term {
+                case ir.Term.Jump let v3_0_0, v3_0_1 {
+                    l_args ← v3_0_1
+                    t0 ← copy l_args
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+                case ir.Term.Branch let v3_1_0, v3_1_1, v3_1_2, v3_1_3, v3_1_4 {
+                    cond ← v3_1_0
+                    then_args ← v3_1_2
+                    else_args ← v3_1_4
+                    t10 ← then_args.length() ↦ wrapping<u64>
+                    t12 ← ((1) + (t10))
+                    t9 ← t12
+                    t13 ← else_args.length() ↦ wrapping<u64>
+                    t15 ← ((t9) + (t13))
+                    t8 ← t15
+                    v ← []
+                    t18 ← cond
+                    v.append(t18)
+
+                    for from then_args let xe {
+                        v.append(xe)
+                    }
+
+                    for from else_args let xe {
+                        v.append(xe)
+                    }
+
+                    t0 ← v
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+                case ir.Term.Switch let v3_2_0, v3_2_1, v3_2_2, v3_2_3 {
+                    val ← v3_2_0
+                    cases ← v3_2_1
+                    default_args ← v3_2_3
+                    t34 ← []
+                    t35 ← val
+                    t34 ← [t35]
+                    t33 ← t34
+                    b ← t33
+                    x ← b
+                    y ← x
+                    v_2 ← y
+                    t37 ← cases
+                    let list<ir.SwitchCase> __its_1 ← copy t37
+                    mut int __it_idx_1 ← 0
+
+                    for ∞ {
+                        if __it_idx_1 ≺ (__its_1).length() {
+                            t39 ← (__its_1)[__it_idx_1]
+                            __it_idx_1 ↑
+                        } else {
+                            t39 ← null
+                        }
+
+                        if (t39) ≡ null {
+                            break
+                        }
+
+                        c ← t39
+
+                        for from c.args let xe {
+                            v_2.append(xe)
+                        }
+
+                        continue
+                    }
+
+                    for from default_args let xe {
+                        v_2.append(xe)
+                    }
+
+                    t0 ← v_2
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                    break
+                }
+                case ir.Term.Return let v3_3_0 {
+                    vals ← v3_3_0
+                    t0 ← copy vals
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Trap let v3_4_0, v3_4_1 {
+                    t0 ← []
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Unreachable {
+                    t0 ← []
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                default {
+                    panic "unhandled boundary enum variant"
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_223_p0_fn744(local_types.Tuple1_ir_Inst tupled_args) → bool {
+    mut bool t0 ← false
+    mut ir.Inst inst
+
+    for ∞ {
+        inst ← tupled_args.f0
+
+        match inst.op {
+            case ir.Op.Call let v2_19_0, v2_19_1 {
+            }
+            case ir.Op.CallImport let v2_20_0, v2_20_1 {
+            }
+            case ir.Op.CallIndirect let v2_21_0, v2_21_1, v2_21_2 {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn cl_174_p0_fn580(local_types.Tuple1_ir_Block tupled_args) → bool {
+    mut bool t0 ← false
+    mut ir.Block b
+    b ← tupled_args.f0
+    let list<ir.Inst> __its_1 ← copy b.insts
+    mut int __it_idx_1 ← 0
+    mut bool __pred_res_2 ← false
+
+    for from __its_1 let __pred_el_2 {
+        let bool __pred_ok_2 ← cl_223_p0_fn744(local_types.Tuple1_ir_Inst { f0 ← __pred_el_2 })
+
+        if __pred_ok_2 {
+            __pred_res_2 ← true
+            break
+        }
+    }
+
+    t0 ← __pred_res_2
+    return t0
+}
+
+@ public
+fn cl_175_p0_fn581(bool cb0_c0, local_types.RegAllocConfig cb0_c1, local_types.Tuple1_u8 tupled_args) → bool {
+    mut bool t0 ← false
+    mut u8 r ← 0
+    mut bool t4 ← false
+
+    for ∞ {
+        r ← tupled_args.f0
+        t4 ← cb0_c0
+
+        if ¬ (t4) {
+            t0 ← true
+            break
+        }
+
+        t0 ← cb0_c1.callee_saved.has(r)
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_176_p0_fn582(map<int, u64> cb0_c0, local_types.Tuple1_int tupled_args) → local_types.Tuple2_u64_int {
+    mut local_types.Tuple2_u64_int t0
+    mut int t3 ← 0
+    mut int s ← 0
+    mut u64 t5 ← 0
+    mut u64 ∪ none t7 ← null
+    mut int t11 ← 0
+    t3 ← tupled_args.f0
+    s ← t3
+    t7 ← (cb0_c0).get(s)
+    t5 ← ((t7) ⁇ (0))
+    t11 ← s
+    t0 ← local_types.Tuple2_u64_int { f0 ← t5, f1 ← t11 }
+    return t0
+}
+
+@ public
+fn cl_224_p0_fn745(local_types.Tuple2_u64_int cb0_c0, local_types.Tuple2_u64_int cb0_c1) → int {
+    mut int t0 ← 0
+
+    if (cb0_c0.f1) ≺ (cb0_c1.f1) {
+        t0 ← -1
+    }
+    elif (cb0_c0.f1) ≻ (cb0_c1.f1) {
+        t0 ← 1
+    }
+    else {
+        t0 ← 0
+    }
+
+    return t0
+}
+
+@ public
+fn cl_177_p0_fn583(local_types.Tuple2_Tuple2_u64_int_Tuple2_u64_int tupled_args) → int {
+    mut int t0 ← 0
+    mut local_types.Tuple2_u64_int a
+    mut local_types.Tuple2_u64_int b
+    mut int t5 ← 0
+    a ← tupled_args.f0
+    b ← tupled_args.f1
+
+    if (b.f0) ≺ (a.f0) {
+        t5 ← -1
+    }
+    elif (b.f0) ≻ (a.f0) {
+        t5 ← 1
+    }
+    else {
+        t5 ← 0
+    }
+
+    if (t5) ≡ 0 { t0 ← cl_224_p0_fn745(a, b) } else { t0 ← t5 }
+
+    return t0
+}
+
+@ public
+fn cl_178_p0_fn584(set<int> cb0_c0, local_types.Tuple1_Tuple2_int_int tupled_args) → bool {
+    mut bool t0 ← false
+    mut local_types.Tuple2_int_int t3
+    t3 ← tupled_args.f0
+    t0 ← cb0_c0.has(t3.f1)
+    return t0
+}
+
+@ public
+fn cl_179_p0_fn585(u64 cb0_c0, mut local_types.Tuple1_u64 tupled_args) → void {
+    mut u64 t4 ← 0
+    mut u64 t5 ← 0
+    mut u64 t6 ← 0
+    t5 ← tupled_args.f0
+    t6 ← cb0_c0
+    t4 ← when (t5) ≽ (t6) then (t5) else (t6)
+    tupled_args.f0 ← t4
+    return
+}
+
+@ public
+fn cl_180_p0_fn586(ir.Block cb0_c0, local_types.Tuple1_set_int_ tupled_args) → bool {
+    mut bool t0 ← false
+    mut set<int> bs ← empty
+    mut bool t4 ← false
+    mut u64 t5 ← 0
+    bs ← tupled_args.f0
+    t5 ← bs.length() ↦ wrapping<u64>
+
+    for ∞ {
+        t4 ← ((t5) ≡ (1))
+
+        if ¬ (t4) {
+            t0 ← false
+            break
+        }
+
+        t0 ← bs.has(cb0_c0.id)
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_225_p0_fn746(u64 cb0_c0, u64 cb0_c1, local_types.Tuple1_u64 tupled_args) → bool {
+    mut bool t0 ← false
+    mut u64 t3 ← 0
+    mut u64 si ← 0
+    mut bool t5 ← false
+    mut u64 t6 ← 0
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut u64 t9 ← 0
+
+    for ∞ {
+        t3 ← tupled_args.f0
+        si ← t3
+        t6 ← si
+        t7 ← cb0_c0
+        t5 ← ((t6) ≻ (t7))
+
+        if ¬ (t5) {
+            t0 ← false
+            break
+        }
+
+        t8 ← si
+        t9 ← cb0_c1
+        t0 ← ((t8) ≺ (t9))
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_181_p0_fn587(u64 cb0_c0, u64 cb0_c1, local_types.Tuple1_list_u64_ tupled_args) → bool {
+    mut bool t0 ← false
+    mut list<u64> stores ← []
+    stores ← tupled_args.f0
+    let list<u64> __its_1 ← copy stores
+    mut int __it_idx_1 ← 0
+    mut bool __pred_res_2 ← false
+
+    for from __its_1 let __pred_el_2 {
+        let bool __pred_ok_2 ← cl_225_p0_fn746(cb0_c0, cb0_c1, local_types.Tuple1_u64 { f0 ← __pred_el_2 })
+
+        if __pred_ok_2 {
+            __pred_res_2 ← true
+            break
+        }
+    }
+
+    t0 ← __pred_res_2
+    return t0
+}
+
+@ public
+fn cl_213_p0_fn724(u64 cb0_c0, mut local_types.Tuple1_u64 tupled_args) → void {
+    mut u64 t4 ← 0
+    mut u64 t5 ← 0
+    mut u64 t6 ← 0
+    t5 ← tupled_args.f0
+    t6 ← cb0_c0
+    t4 ← when (t5) ≼ (t6) then (t5) else (t6)
+    tupled_args.f0 ← t4
+    return
+}
+
+@ public
+fn cl_214_p0_fn725(u64 cb0_c0, mut local_types.Tuple1_u64 tupled_args) → void {
+    mut u64 t4 ← 0
+    mut u64 t5 ← 0
+    mut u64 t6 ← 0
+    t5 ← tupled_args.f0
+    t6 ← cb0_c0
+    t4 ← when (t5) ≽ (t6) then (t5) else (t6)
+    tupled_args.f0 ← t4
+    return
+}
+
+@ public
+fn optimized_with_config_call__cb_182(mut local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ tupled_args) → void {
+    mut int v ← 0
+    mut u64 p ← 0
+    mut int t11 ← 0
+    mut u64 t14 ← 0
+    mut int t19 ← 0
+    mut u64 t22 ← 0
+    v ← tupled_args.f0
+    p ← tupled_args.f1
+    t11 ← v
+
+    if (tupled_args.f2).has(t11) {
+        mut _ __emt_1 ← local_types.Tuple1_u64 { f0 ← tupled_args.f2[t11] }
+        cl_213_p0_fn724(p, mut __emt_1)
+        tupled_args.f2[t11] ← __emt_1.f0
+    }
+
+    t14 ← p
+
+    if ¬ (tupled_args.f2).has(t11) {
+        tupled_args.f2[t11] ← t14
+    }
+
+    t19 ← v
+
+    if (tupled_args.f3).has(t19) {
+        mut _ __emt_2 ← local_types.Tuple1_u64 { f0 ← tupled_args.f3[t19] }
+        cl_214_p0_fn725(p, mut __emt_2)
+        tupled_args.f3[t19] ← __emt_2.f0
+    }
+
+    t22 ← p
+
+    if ¬ (tupled_args.f3).has(t19) {
+        tupled_args.f3[t19] ← t22
+    }
+
+    return
+}
+
+@ public
+fn cl_139_p0_fn539(local_types.Tuple1_ir_SwitchCase tupled_args) → int {
+    mut int t0 ← 0
+    mut ir.SwitchCase c
+    c ← tupled_args.f0
+    t0 ← c.target
+    return t0
+}
+
+@ public
+fn term_targets(ir.Term term) → list<int> {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut list<int> t0 ← []
+    mut int l_target ← 0
+    mut list<int> t3 ← []
+    mut list<int> t4 ← []
+    mut int t5 ← 0
+    mut int then_bb ← 0
+    mut int else_bb ← 0
+    mut list<int> t8 ← []
+    mut list<int> t9 ← []
+    mut int t10 ← 0
+    mut int t11 ← 0
+    mut list<ir.SwitchCase> cases ← []
+    mut int default_bb ← 0
+    mut list<int> v ← []
+    mut int t23 ← 0
+    mut list<int> b ← []
+    mut list<int> x ← []
+    mut list<int> y ← []
+    mut list<int> b_2 ← []
+    mut list<int> x_2 ← []
+    mut list<int> y_2 ← []
+
+    for ∞ {
+        for ∞ {
+            match term {
+                case ir.Term.Jump let v3_0_0, v3_0_1 {
+                    l_target ← v3_0_0
+                    t4 ← []
+                    t5 ← l_target
+                    t4 ← [t5]
+                    t3 ← t4
+                    b ← t3
+                    x ← b
+                    y ← x
+                    t0 ← y
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+                case ir.Term.Branch let v3_1_0, v3_1_1, v3_1_2, v3_1_3, v3_1_4 {
+                    then_bb ← v3_1_1
+                    else_bb ← v3_1_3
+                    t9 ← []
+                    t10 ← then_bb
+                    t11 ← else_bb
+                    t9 ← [t10, t11]
+                    t8 ← t9
+                    b_2 ← t8
+                    x_2 ← b_2
+                    y_2 ← x_2
+                    t0 ← y_2
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+                case ir.Term.Switch let v3_2_0, v3_2_1, v3_2_2, v3_2_3 {
+                    cases ← v3_2_1
+                    default_bb ← v3_2_2
+                    let list<ir.SwitchCase> __its_1 ← copy cases
+                    mut int __it_idx_1 ← 0
+                    mut list<int> __col_2 ← []
+
+                    for from __its_1 let __itv_2 {
+                        let _ __cv_2 ← cl_139_p0_fn539(local_types.Tuple1_ir_SwitchCase { f0 ← __itv_2 })
+                        __col_2.append(__cv_2)
+                    }
+
+                    v ← __col_2
+                    t23 ← default_bb
+                    v.append(t23)
+                    t0 ← v
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Return let v3_3_0 {
+                    t0 ← []
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Trap let v3_4_0, v3_4_1 {
+                    t0 ← []
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case ir.Term.Unreachable {
+                    t0 ← []
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                default {
+                    panic "unhandled boundary enum variant"
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_183_p0_fn588(set<u8> cb0_c0, local_types.Tuple1_u8 tupled_args) → bool {
+    mut bool t0 ← false
+    mut u8 r ← 0
+    mut bool t4 ← false
+    r ← tupled_args.f0
+    t4 ← cb0_c0.has(r)
+    t0 ← ¬ (t4)
+    return t0
+}
+
+@ public
+fn cl_184_p0_fn589(map<int, u64> cb0_c0, local_types.Tuple1_Tuple2_int_u64 tupled_args) → local_types.Tuple3_u64_u64_int {
+    mut local_types.Tuple3_u64_u64_int t0
+    mut local_types.Tuple2_int_u64 t3
+    mut int v ← 0
+    mut u64 d ← 0
+    mut u64 t6 ← 0
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut u64 t9 ← 0
+    mut u64 t13 ← 0
+    mut int t14 ← 0
+    t3 ← tupled_args.f0
+    v ← t3.f0
+    d ← t3.f1
+    t6 ← d
+    t9 ← cb0_c0[v]
+    t8 ← t9
+    t13 ← d
+    t7 ← when (t8) ≽ (t13) then (t8) else (t13)
+    t14 ← v
+    t0 ← local_types.Tuple3_u64_u64_int { f0 ← t6, f1 ← t7, f2 ← t14 }
+    return t0
+}
+
+@ public
+fn cl_185_p0_fn590(local_types.Tuple1_Tuple3_u64_u64_int tupled_args) → local_types.Tuple3_u64_u64_int {
+    mut local_types.Tuple3_u64_u64_int t0
+    mut local_types.Tuple3_u64_u64_int t3
+    mut u64 d ← 0
+    mut u64 lu ← 0
+    mut int v ← 0
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut int t9 ← 0
+    t3 ← tupled_args.f0
+    d ← t3.f0
+    lu ← t3.f1
+    v ← t3.f2
+    t7 ← d
+    t8 ← lu
+    t9 ← v
+    t0 ← local_types.Tuple3_u64_u64_int { f0 ← t7, f1 ← t8, f2 ← t9 }
+    return t0
+}
+
+@ public
+fn cl_186_p0_fn591(u64 cb0_c0, u64 cb0_c1, local_types.Tuple1_u64 tupled_args) → bool {
+    mut bool t0 ← false
+    mut u64 t3 ← 0
+    mut u64 cp ← 0
+    mut bool t5 ← false
+    mut u64 t6 ← 0
+    mut u64 t7 ← 0
+    mut u64 t8 ← 0
+    mut u64 t9 ← 0
+
+    for ∞ {
+        t3 ← tupled_args.f0
+        cp ← t3
+        t6 ← cp
+        t7 ← cb0_c0
+        t5 ← ((t6) ≻ (t7))
+
+        if ¬ (t5) {
+            t0 ← false
+            break
+        }
+
+        t8 ← cp
+        t9 ← cb0_c1
+        t0 ← ((t8) ≼ (t9))
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_187_p0_fn592(bool cb0_c0, local_types.RegAllocConfig cb0_c1, local_types.Tuple1_u8 tupled_args) → bool {
+    mut bool t0 ← false
+    mut u8 t3 ← 0
+    mut u8 r ← 0
+    mut bool t5 ← false
+
+    for ∞ {
+        t3 ← tupled_args.f0
+        r ← t3
+        t5 ← cb0_c0
+
+        if ¬ (t5) {
+            t0 ← true
+            break
+        }
+
+        t0 ← cb0_c1.callee_saved.has(r)
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_189_p0_fn593(local_types.RegAllocConfig cb0_c0, local_types.Tuple1_u8 tupled_args) → bool {
+    mut bool t0 ← false
+    mut u8 r ← 0
+    r ← tupled_args.f0
+    t0 ← cb0_c0.callee_saved.has(r)
+    return t0
+}
+
+@ public
+fn optimized_with_config(program.Function func, list<int> block_order, local_types.RegAllocConfig config) → local_types.AllocPlan {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut local_types.AllocPlan t0 ← local_types.AllocPlan { slot_locs ← empty, val_locs ← empty, val_types ← empty, promoted_addr_of ← empty, slot_load_alias ← empty, used_callee_saved ← [], val_use_counts ← empty, slots_region_bytes ← 0, frame_size ← 0 }
+    mut map<int, types.Ty> val_types ← empty
+    mut ir.Block ∪ none t8 ← null
+    mut ir.Block l_block
+    mut ir.ValBinding ∪ none t15 ← null
+    mut int v ← 0
+    mut types.Ty l_ty
+    mut types.Ty ∪ none t20 ← null
+    mut int t22 ← 0
+    mut types.Ty t23
+    mut ir.Inst ∪ none t27 ← null
+    mut ir.Inst inst
+    mut ir.ValBinding ∪ none t34 ← null
+    mut int v_2 ← 0
+    mut types.Ty l_ty_2
+    mut types.Ty ∪ none t39 ← null
+    mut int t41 ← 0
+    mut types.Ty t42
+    mut map<int, int> stack_addr_vals ← empty
+    mut ir.Block ∪ none t47 ← null
+    mut ir.Block l_block_2
+    mut ir.Inst ∪ none t54 ← null
+    mut ir.Inst inst_2
+    mut int slot_id ← 0
+    mut int ∪ none t59 ← null
+    mut int t61 ← 0
+    mut ir.ValBinding t62
+    mut int t64 ← 0
+    mut set<int> candidate_slots ← empty
+    mut map<int, u32 ∪ none> slot_store_width ← empty
+    mut map<int, u64> slot_access_count ← empty
+    mut ir.Block ∪ none t79 ← null
+    mut ir.Block l_block_3
+    mut ir.Inst ∪ none t86 ← null
+    mut ir.Inst inst_3
+    mut int addr ← 0
+    mut i32 offset ← 0
+    mut types.Ty l_ty_3
+    mut types.MemFlags flags
+    mut int ∪ none t95 ← null
+    mut int s ← 0
+    mut bool t99 ← false
+    mut i32 t100 ← 0
+    mut bool t101 ← false
+    mut bool t102 ← false
+    mut u32 t103 ← 0
+    mut types.Ty t104
+    mut bool t105 ← false
+    mut int t112 ← 0
+    mut u64 t113 ← 0
+    mut int addr_2 ← 0
+    mut i32 offset_2 ← 0
+    mut int val ← 0
+    mut types.MemFlags flags_2
+    mut int ∪ none t118 ← null
+    mut int s_2 ← 0
+    mut bool t122 ← false
+    mut int ∪ none t126 ← null
+    mut int s_3 ← 0
+    mut u32 val_size ← 0
+    mut types.Ty t131
+    mut types.Ty t132
+    mut bool t135 ← false
+    mut i32 t136 ← 0
+    mut bool t137 ← false
+    mut bool t138 ← false
+    mut u32 t139 ← 0
+    mut bool t140 ← false
+    mut int t147 ← 0
+    mut u64 t148 ← 0
+    mut int t152 ← 0
+    mut u32 ∪ none t153 ← null
+    mut u32 t154 ← 0
+    mut bool t155 ← false
+    mut u32 ∪ none t158 ← null
+    mut u32 t159 ← 0
+    mut bool t160 ← false
+    mut ir.Op other
+    mut list<int> t166 ← []
+    mut int ∪ none t169 ← null
+    mut int used ← 0
+    mut int ∪ none t173 ← null
+    mut int s_4 ← 0
+    mut bool t178 ← false
+    mut list<int> t183 ← []
+    mut int ∪ none t187 ← null
+    mut int used_2 ← 0
+    mut int ∪ none t191 ← null
+    mut int s_5 ← 0
+    mut bool t196 ← false
+    mut bool func_has_call ← false
+    mut list<u8> eligible_slot_regs ← []
+    mut u64 max_promoted ← 0
+    mut u64 t218 ← 0
+    mut u64 t219 ← 0
+    mut u64 t221 ← 0
+    mut u64 t222 ← 0
+    mut list<local_types.Tuple2_u64_int> ranked_slots ← []
+    mut map<int, local_types.SlotLoc> slot_locs ← empty
+    mut set<u8> used_regs ← empty
+    mut set<int> promoted_slots ← empty
+    mut list<local_types.Tuple2_u64_int> t242 ← []
+    mut u64 t243 ← 0
+    mut list<u8> t244 ← []
+    mut local_types.Tuple2_Tuple2_u64_int_u8 ∪ none t246 ← null
+    mut int slot_id_2 ← 0
+    mut u8 reg ← 0
+    mut local_types.SlotLoc ∪ none t251 ← null
+    mut int t253 ← 0
+    mut local_types.SlotLoc t254 ← variant local_types.SlotLoc.PromotedReg { f0 ← 0 }
+    mut u8 t255 ← 0
+    mut bool t256 ← false
+    mut u8 t258 ← 0
+    mut bool t259 ← false
+    mut int t261 ← 0
+    mut u32 l_cursor ← 0
+    mut program.StackSlot ∪ none t266 ← null
+    mut program.StackSlot slot
+    mut bool t270 ← false
+    mut u32 align ← 0
+    mut u32 t275 ← 0
+    mut u32 t276 ← 0
+    mut u32 t277 ← 0
+    mut u32 t278 ← 0
+    mut local_types.SlotLoc ∪ none t279 ← null
+    mut int t281 ← 0
+    mut local_types.SlotLoc t282 ← variant local_types.SlotLoc.PromotedReg { f0 ← 0 }
+    mut u32 t283 ← 0
+    mut u32 t284 ← 0
+    mut u32 t285 ← 0
+    mut u32 t286 ← 0
+    mut u32 slots_region_bytes ← 0
+    mut u32 t288 ← 0
+    mut u32 t289 ← 0
+    mut map<int, int> promoted_addr_of ← empty
+    mut map<int, int> t293 ← empty
+    mut map<int, u8> slot_load_alias ← empty
+    mut bool t297 ← false
+    mut bool t298 ← false
+    mut map<int, types.Ty ∪ none> slot_uniform_ty ← empty
+    mut map<int, set<int>> val_use_blocks ← empty
+    mut ir.Block ∪ none t305 ← null
+    mut ir.Block l_block_4
+    mut ir.Inst ∪ none t312 ← null
+    mut ir.Inst inst_4
+    mut int addr_3 ← 0
+    mut int val_2 ← 0
+    mut int ∪ none t319 ← null
+    mut int s_6 ← 0
+    mut types.Ty vty
+    mut types.Ty t324
+    mut int t330 ← 0
+    mut types.Ty ∪ none t331 ← null
+    mut types.Ty t332
+    mut bool t333 ← false
+    mut types.Ty ∪ none t336 ← null
+    mut types.Ty t337
+    mut types.Ty ∪ none t338 ← null
+    mut list<int> t340 ← []
+    mut int ∪ none t344 ← null
+    mut int u ← 0
+    mut bool t348 ← false
+    mut int t353 ← 0
+    mut int t354 ← 0
+    mut list<int> t356 ← []
+    mut int ∪ none t360 ← null
+    mut int u_2 ← 0
+    mut bool t364 ← false
+    mut int t369 ← 0
+    mut int t370 ← 0
+    mut ir.Block ∪ none t374 ← null
+    mut ir.Block l_block_5
+    mut map<int, list<u64>> slot_store_indices ← empty
+    mut map<int, u64> val_last_use_idx ← empty
+    mut u64 term_idx ← 0
+    mut local_types.Tuple2_u64_ir_Inst ∪ none t389 ← null
+    mut u64 idx ← 0
+    mut ir.Inst inst_5
+    mut int addr_4 ← 0
+    mut int ∪ none t396 ← null
+    mut int s_7 ← 0
+    mut int t405 ← 0
+    mut u64 t406 ← 0
+    mut list<int> t408 ← []
+    mut int ∪ none t412 ← null
+    mut int u_3 ← 0
+    mut int t420 ← 0
+    mut u64 t423 ← 0
+    mut list<int> t425 ← []
+    mut int ∪ none t429 ← null
+    mut int u_4 ← 0
+    mut u64 ∪ none t433 ← null
+    mut int t435 ← 0
+    mut u64 t436 ← 0
+    mut local_types.Tuple2_u64_ir_Inst ∪ none t444 ← null
+    mut u64 idx_2 ← 0
+    mut ir.Inst inst_6
+    mut int addr_5 ← 0
+    mut types.Ty l_ty_4
+    mut types.MemFlags flags_3
+    mut bool t453 ← false
+    mut bool t454 ← false
+    mut int ∪ none t455 ← null
+    mut int slot_id_3 ← 0
+    mut local_types.SlotLoc ∪ none t459 ← null
+    mut u8 sreg ← 0
+    mut int res_v ← 0
+    mut ir.ValBinding t465
+    mut bool ty_ok ← false
+    mut types.Ty ∪ none ∪ none t468 ← null
+    mut types.Ty stored_ty
+    mut bool t475 ← false
+    mut bool only_this_block ← false
+    mut set<int> ∪ none t477 ← null
+    mut bool t483 ← false
+    mut u64 last_use ← 0
+    mut u64 ∪ none t486 ← null
+    mut u64 t490 ← 0
+    mut bool clobbered ← false
+    mut list<u64> ∪ none t492 ← null
+    mut bool t499 ← false
+    mut u8 ∪ none t500 ← null
+    mut int t502 ← 0
+    mut u8 t503 ← 0
+    mut map<int, u64> block_start ← empty
+    mut map<int, u64> first_pos ← empty
+    mut map<int, u64> last_use_2 ← empty
+    mut map<int, u64> val_use_counts ← empty
+    mut list<u64> call_positions ← []
+    mut list<local_types.Tuple2_u64_int> edges ← []
+    mut u64 pos ← 0
+    mut list<int> t513 ← []
+    mut int ∪ none t515 ← null
+    mut int bb_id ← 0
+    mut u64 ∪ none t519 ← null
+    mut int t521 ← 0
+    mut u64 t522 ← 0
+    mut ir.Block l_block_6
+    mut ir.Block ∪ none t524 ← null
+    mut int t526 ← 0
+    mut ir.ValBinding ∪ none t532 ← null
+    mut int v_3 ← 0
+    mut local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ t538
+    mut int t539 ← 0
+    mut u64 t540 ← 0
+    mut u64 t545 ← 0
+    mut ir.Inst ∪ none t549 ← null
+    mut ir.Inst inst_7
+    mut int s_8 ← 0
+    mut bool t554 ← false
+    mut u64 t558 ← 0
+    mut bool t559 ← false
+    mut u64 t562 ← 0
+    mut list<int> t564 ← []
+    mut int ∪ none t568 ← null
+    mut int u_5 ← 0
+    mut bool t572 ← false
+    mut int t579 ← 0
+    mut u64 t580 ← 0
+    mut bool t581 ← false
+    mut bool t585 ← false
+    mut local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ t591
+    mut int t592 ← 0
+    mut u64 t593 ← 0
+    mut ir.ValBinding ∪ none t601 ← null
+    mut int v_4 ← 0
+    mut bool t605 ← false
+    mut bool t609 ← false
+    mut local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ t615
+    mut int t616 ← 0
+    mut u64 t617 ← 0
+    mut u64 t622 ← 0
+    mut list<int> t624 ← []
+    mut int ∪ none t628 ← null
+    mut int u_6 ← 0
+    mut bool t632 ← false
+    mut int t639 ← 0
+    mut u64 t640 ← 0
+    mut bool t641 ← false
+    mut bool t645 ← false
+    mut local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ t651
+    mut int t652 ← 0
+    mut u64 t653 ← 0
+    mut list<int> t659 ← []
+    mut int ∪ none t663 ← null
+    mut int l_target ← 0
+    mut local_types.Tuple2_u64_int t669
+    mut u64 t670 ← 0
+    mut int t671 ← 0
+    mut u64 t672 ← 0
+    mut bool changed ← false
+    mut bool t674 ← false
+    mut local_types.Tuple2_u64_int ∪ none t678 ← null
+    mut u64 edge_pos ← 0
+    mut int target_bb ← 0
+    mut u64 target_start ← 0
+    mut u64 t684 ← 0
+    mut bool t688 ← false
+    mut u64 t689 ← 0
+    mut u64 t690 ← 0
+    mut local_types.Tuple2_int_u64 ∪ none t694 ← null
+    mut int v_5 ← 0
+    mut u64 d ← 0
+    mut u64 ∪ none t700 ← null
+    mut string t704 ← ""
+    mut string t705 ← ""
+    mut bool t706 ← false
+    mut u64 t707 ← 0
+    mut u64 t708 ← 0
+    mut bool t709 ← false
+    mut u64 t710 ← 0
+    mut u64 t711 ← 0
+    mut bool t712 ← false
+    mut u64 t713 ← 0
+    mut u64 t714 ← 0
+    mut u64 t715 ← 0
+    mut list<u8> ssa_pool ← []
+    mut list<local_types.Tuple3_u64_u64_int> intervals ← []
+    mut list<local_types.Tuple3_u64_u8_int> active ← []
+    mut list<u8> free_regs ← []
+    mut map<int, local_types.ValLoc> val_locs ← empty
+    mut list<local_types.Tuple3_u64_u64_int> t740 ← []
+    mut local_types.Tuple3_u64_u64_int ∪ none t742 ← null
+    mut u64 start ← 0
+    mut u64 end ← 0
+    mut int v_6 ← 0
+    mut u64 i ← 0
+    mut bool t749 ← false
+    mut u64 t750 ← 0
+    mut u64 t751 ← 0
+    mut bool t753 ← false
+    mut u64 t754 ← 0
+    mut local_types.Tuple3_u64_u8_int t755
+    mut u64 t757 ← 0
+    mut u64 t758 ← 0
+    mut u8 r ← 0
+    mut local_types.Tuple3_u64_u8_int t760
+    mut u64 t762 ← 0
+    mut u8 t765 ← 0
+    mut u64 t766 ← 0
+    mut bool spans_call ← false
+    mut u64 ∪ none candidate_idx ← null
+    mut u64 idx_3 ← 0
+    mut u8 reg_2 ← 0
+    mut u64 t788 ← 0
+    mut bool t789 ← false
+    mut u8 t791 ← 0
+    mut local_types.ValLoc ∪ none t792 ← null
+    mut int t794 ← 0
+    mut local_types.ValLoc t795 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u8 t796 ← 0
+    mut local_types.Tuple3_u64_u8_int t799
+    mut u64 t800 ← 0
+    mut u8 t801 ← 0
+    mut int t802 ← 0
+    mut types.Ty l_ty_5
+    mut types.Ty t804
+    mut u32 l_size ← 0
+    mut u32 t809 ← 0
+    mut types.Ty t810
+    mut u32 align_2 ← 0
+    mut u32 t812 ← 0
+    mut u32 t813 ← 0
+    mut u32 t814 ← 0
+    mut u32 t815 ← 0
+    mut local_types.ValLoc ∪ none t816 ← null
+    mut int t818 ← 0
+    mut local_types.ValLoc t819 ← variant local_types.ValLoc.Reg { f0 ← 0 }
+    mut u32 t820 ← 0
+    mut u32 t821 ← 0
+    mut u32 t822 ← 0
+    mut u32 frame_size ← 0
+    mut u32 t824 ← 0
+    mut list<u8> used_callee_saved ← []
+    mut set<u8> t828 ← empty
+    mut map<int, local_types.SlotLoc> t831 ← empty
+    mut map<int, local_types.ValLoc> t832 ← empty
+    mut map<int, types.Ty> t833 ← empty
+    mut map<int, int> t834 ← empty
+    mut map<int, u8> t835 ← empty
+    mut list<u8> t836 ← []
+    mut map<int, u64> t837 ← empty
+    mut u32 t838 ← 0
+    mut u32 t839 ← 0
+    mut bool t840 ← false
+    mut bool t841 ← false
+    mut bool t842 ← false
+    mut bool t843 ← false
+    mut bool t844 ← false
+    mut bool t845 ← false
+    mut bool t846 ← false
+    mut bool t847 ← false
+    mut bool t848 ← false
+    mut bool t849 ← false
+    mut bool t850 ← false
+    t850 ← false
+    t849 ← false
+    t848 ← false
+    t847 ← false
+    t846 ← false
+    t845 ← false
+    t844 ← false
+    t843 ← false
+    t842 ← false
+    t841 ← false
+    t840 ← false
+    t850 ← true
+    val_types ← empty
+    let list<ir.Block> __its_1 ← copy func.blocks
+    mut int __it_idx_1 ← 0
+
+    for ∞ {
+        if __it_idx_1 ≺ (__its_1).length() {
+            t8 ← (__its_1)[__it_idx_1]
+            __it_idx_1 ↑
+        } else {
+            t8 ← null
+        }
+
+        if (t8) ≡ null {
+            break
+        }
+
+        l_block ← t8
+        let list<ir.ValBinding> __its_3 ← copy l_block.params
+        mut int __it_idx_3 ← 0
+
+        for ∞ {
+            if __it_idx_3 ≺ (__its_3).length() {
+                t15 ← (__its_3)[__it_idx_3]
+                __it_idx_3 ↑
+            } else {
+                t15 ← null
+            }
+
+            if (t15) ≡ null {
+                break
+            }
+
+            v ← t15!val
+            l_ty ← t15!ty
+            t22 ← v
+            t23 ← l_ty
+            let _ prev20 ← val_types.get(t22)
+            val_types.put(t22, t23)
+            t20 ← prev20
+            continue
+        }
+
+        let list<ir.Inst> __its_5 ← copy l_block.insts
+        mut int __it_idx_5 ← 0
+
+        for ∞ {
+            if __it_idx_5 ≺ (__its_5).length() {
+                t27 ← (__its_5)[__it_idx_5]
+                __it_idx_5 ↑
+            } else {
+                t27 ← null
+            }
+
+            if (t27) ≡ null {
+                break
+            }
+
+            inst ← t27
+            let list<ir.ValBinding> __its_7 ← copy inst.results
+            mut int __it_idx_7 ← 0
+
+            for ∞ {
+                if __it_idx_7 ≺ (__its_7).length() {
+                    t34 ← (__its_7)[__it_idx_7]
+                    __it_idx_7 ↑
+                } else {
+                    t34 ← null
+                }
+
+                if (t34) ≡ null {
+                    break
+                }
+
+                v_2 ← t34!val
+                l_ty_2 ← t34!ty
+                t41 ← v_2
+                t42 ← l_ty_2
+                let _ prev39 ← val_types.get(t41)
+                val_types.put(t41, t42)
+                t39 ← prev39
+                continue
+            }
+
+            continue
+        }
+
+        continue
+    }
+
+    stack_addr_vals ← empty
+    t849 ← true
+    let list<ir.Block> __its_9 ← copy func.blocks
+    mut int __it_idx_9 ← 0
+
+    for ∞ {
+        if __it_idx_9 ≺ (__its_9).length() {
+            t47 ← (__its_9)[__it_idx_9]
+            __it_idx_9 ↑
+        } else {
+            t47 ← null
+        }
+
+        if (t47) ≡ null {
+            break
+        }
+
+        l_block_2 ← t47
+        let list<ir.Inst> __its_11 ← copy l_block_2.insts
+        mut int __it_idx_11 ← 0
+
+        for ∞ {
+            if __it_idx_11 ≺ (__its_11).length() {
+                t54 ← (__its_11)[__it_idx_11]
+                __it_idx_11 ↑
+            } else {
+                t54 ← null
+            }
+
+            if (t54) ≡ null {
+                break
+            }
+
+            inst_2 ← t54
+
+            match inst_2.op {
+                case ir.Op.StackAddr let v3_11_0 {
+                    slot_id ← v3_11_0
+                    t62 ← inst_2.results[(0) ↦ int ⊥ 0]
+                    t61 ← t62.val
+                    t64 ← slot_id
+                    let _ prev59 ← stack_addr_vals.get(t61)
+                    stack_addr_vals.put(t61, t64)
+                    t59 ← prev59
+                }
+                default {
+                }
+            }
+
+            continue
+        }
+
+        continue
+    }
+
+    let list<program.StackSlot> __its_13 ← copy func.slots
+    mut int __it_idx_13 ← 0
+    mut list<_> iter_flt_67 ← []
+
+    for from __its_13 let iter_el_67 {
+        if cl_172_p0_fn578(local_types.Tuple1_program_StackSlot { f0 ← iter_el_67 }) { iter_flt_67.append(iter_el_67) }
+    }
+
+    mut int iter_idx_67 ← 0
+    mut set<int> __col_14 ← empty
+
+    for from iter_flt_67 let __itv_14 {
+        let _ __cv_14 ← cl_173_p0_fn579(local_types.Tuple1_program_StackSlot { f0 ← __itv_14 })
+        __col_14.add(__cv_14)
+    }
+
+    candidate_slots ← __col_14
+    slot_store_width ← empty
+    slot_access_count ← empty
+
+    for ∞ {
+        let list<ir.Block> __its_15 ← copy func.blocks
+        mut int __it_idx_15 ← 0
+
+        for ∞ {
+            if __it_idx_15 ≺ (__its_15).length() {
+                t79 ← (__its_15)[__it_idx_15]
+                __it_idx_15 ↑
+            } else {
+                t79 ← null
+            }
+
+            if (t79) ≡ null {
+                break
+            }
+
+            l_block_3 ← t79
+            let list<ir.Inst> __its_17 ← copy l_block_3.insts
+            mut int __it_idx_17 ← 0
+
+            for ∞ {
+                if __it_idx_17 ≺ (__its_17).length() {
+                    t86 ← (__its_17)[__it_idx_17]
+                    __it_idx_17 ↑
+                } else {
+                    t86 ← null
+                }
+
+                if (t86) ≡ null {
+                    break
+                }
+
+                inst_3 ← t86
+
+                match inst_3.op {
+                    case ir.Op.Load let v4_14_0, v4_14_1, v4_14_2, v4_14_3 {
+                        addr ← v4_14_0
+                        offset ← v4_14_1
+                        l_ty_3 ← v4_14_2
+                        flags ← v4_14_3
+                        t95 ← (stack_addr_vals).get(addr)
+
+                        if (t95) ≡ null {
+                        }
+                        else {
+                            for ∞ {
+                                s ← t95
+                                t100 ← offset
+                                t99 ← ((t100) ≢ (0))
+
+                                if ¬ (t99) {
+                                    t101 ← flags.volatile
+
+                                    if ¬ (t101) {
+                                        t104 ← l_ty_3
+                                        t103 ← types.ty_canonical_byte_size(t104)
+                                        t102 ← ((t103) ≻ (8))
+
+                                        if ¬ (t102) {
+                                            t112 ← s
+
+                                            if ¬ (slot_access_count).has(t112) {
+                                                slot_access_count[t112] ← 0
+                                            }
+
+                                            t113 ← ((slot_access_count[t112]) + (1))
+                                            slot_access_count[t112] ← t113
+                                            break
+                                        }
+                                    }
+                                    else {
+                                    }
+                                }
+                                else {
+                                }
+
+                                let bool had105 ← candidate_slots.has(s)
+                                candidate_slots.delete(s)
+                                t105 ← had105
+                                break
+                            }
+                        }
+                    }
+                    case ir.Op.Store let v4_15_0, v4_15_1, v4_15_2, v4_15_3 {
+                        addr_2 ← v4_15_0
+                        offset_2 ← v4_15_1
+                        val ← v4_15_2
+                        flags_2 ← v4_15_3
+                        t118 ← (stack_addr_vals).get(val)
+
+                        if (t118) ≡ null {
+                        }
+                        else {
+                            s_2 ← t118
+                            let bool had122 ← candidate_slots.has(s_2)
+                            candidate_slots.delete(s_2)
+                            t122 ← had122
+                        }
+
+                        t126 ← (stack_addr_vals).get(addr_2)
+
+                        if (t126) ≡ null {
+                        }
+                        else {
+                            s_3 ← t126
+                            t132 ← val_types[val]
+                            t131 ← t132
+                            val_size ← types.ty_canonical_byte_size(t131)
+
+                            for ∞ {
+                                t136 ← offset_2
+                                t135 ← ((t136) ≢ (0))
+
+                                if ¬ (t135) {
+                                    t137 ← flags_2.volatile
+
+                                    if ¬ (t137) {
+                                        t139 ← val_size
+                                        t138 ← ((t139) ≻ (8))
+
+                                        if ¬ (t138) {
+                                            t147 ← s_3
+
+                                            if ¬ (slot_access_count).has(t147) {
+                                                slot_access_count[t147] ← 0
+                                            }
+
+                                            t148 ← ((slot_access_count[t147]) + (1))
+                                            slot_access_count[t147] ← t148
+                                            t152 ← s_3
+                                            t154 ← val_size
+                                            t153 ← t154
+
+                                            if ¬ (slot_store_width).has(t152) {
+                                                slot_store_width[t152] ← t153
+                                            }
+
+                                            t159 ← val_size
+                                            t158 ← t159
+                                            t155 ← ((slot_store_width[t152]) ≢ (t158))
+
+                                            if ¬ (t155) {
+                                            }
+                                            else {
+                                                let bool had160 ← candidate_slots.has(s_3)
+                                                candidate_slots.delete(s_3)
+                                                t160 ← had160
+                                            }
+
+                                            break
+                                        }
+                                    }
+                                    else {
+                                    }
+                                }
+                                else {
+                                }
+
+                                let bool had140 ← candidate_slots.has(s_3)
+                                candidate_slots.delete(s_3)
+                                t140 ← had140
+                                break
+                            }
+                        }
+                    }
+                    default {
+                        other ← inst_3.op
+                        t166 ← op_used_vals(other)
+                        let list<int> __its_19 ← copy t166
+                        mut int __it_idx_19 ← 0
+
+                        for ∞ {
+                            if __it_idx_19 ≺ (__its_19).length() {
+                                t169 ← (__its_19)[__it_idx_19]
+                                __it_idx_19 ↑
+                            } else {
+                                t169 ← null
+                            }
+
+                            if (t169) ≡ null {
+                                break
+                            }
+
+                            used ← t169
+                            t173 ← (stack_addr_vals).get(used)
+
+                            if (t173) ≡ null {
+                            }
+                            else {
+                                s_4 ← t173
+                                let bool had178 ← candidate_slots.has(s_4)
+                                candidate_slots.delete(s_4)
+                                t178 ← had178
+                            }
+
+                            continue
+                            __cf_brk ← true
+                            __cf_lvl ← 2
+                            break
+                            continue
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+                    }
+                }
+
+                continue
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            t183 ← term_used_vals(l_block_3.term)
+            let list<int> __its_21 ← copy t183
+            mut int __it_idx_21 ← 0
+
+            for ∞ {
+                if __it_idx_21 ≺ (__its_21).length() {
+                    t187 ← (__its_21)[__it_idx_21]
+                    __it_idx_21 ↑
+                } else {
+                    t187 ← null
+                }
+
+                if (t187) ≡ null {
+                    break
+                }
+
+                used_2 ← t187
+                t191 ← (stack_addr_vals).get(used_2)
+
+                if (t191) ≡ null {
+                }
+                else {
+                    s_5 ← t191
+                    let bool had196 ← candidate_slots.has(s_5)
+                    candidate_slots.delete(s_5)
+                    t196 ← had196
+                }
+
+                continue
+                __cf_brk ← true
+                __cf_lvl ← 1
+                break
+                continue
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            continue
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        let list<ir.Block> __its_23 ← copy func.blocks
+        mut int __it_idx_23 ← 0
+        mut bool __pred_res_24 ← false
+
+        for from __its_23 let __pred_el_24 {
+            let bool __pred_ok_24 ← cl_174_p0_fn580(local_types.Tuple1_ir_Block { f0 ← __pred_el_24 })
+
+            if __pred_ok_24 {
+                __pred_res_24 ← true
+                break
+            }
+        }
+
+        func_has_call ← __pred_res_24
+        let list<u8> __its_25 ← copy config.reg_pool
+        mut int __it_idx_25 ← 0
+        mut list<_> iter_flt_208 ← []
+
+        for from __its_25 let iter_el_208 {
+            if cl_175_p0_fn581(func_has_call, config, local_types.Tuple1_u8 { f0 ← iter_el_208 }) { iter_flt_208.append(iter_el_208) }
+        }
+
+        mut int iter_idx_208 ← 0
+        eligible_slot_regs ← copy iter_flt_208
+        t848 ← true
+        t219 ← config.reg_pool.length() ↦ wrapping<u64>
+        t221 ← config.min_ssa_regs
+        t218 ← ((t219) - (t221)) ↦ saturating<u64>
+        t222 ← eligible_slot_regs.length() ↦ wrapping<u64>
+        max_promoted ← when (t218) ≼ (t222) then (t218) else (t222)
+        let _ bs_items_226 ← sort via asc from candidate_slots
+        mut int bs_idx_226 ← 0
+        mut list<local_types.Tuple2_u64_int> __col_26 ← []
+
+        for from bs_items_226 let __itv_26 {
+            let _ __cv_26 ← cl_176_p0_fn582(slot_access_count, local_types.Tuple1_int { f0 ← __itv_26 })
+            __col_26.append(__cv_26)
+        }
+
+        ranked_slots ← __col_26
+        t847 ← true
+        mut int __sb_i_27 ← 1
+
+        for ∞ while __sb_i_27 ≺ ranked_slots.length() {
+            let _ __sb_k_27 ← ranked_slots[__sb_i_27]
+            mut int __sb_j_27 ← __sb_i_27
+
+            for ∞ while __sb_j_27 ≻ 0 and cl_177_p0_fn583(local_types.Tuple2_Tuple2_u64_int_Tuple2_u64_int { f0 ← __sb_k_27, f1 ← ranked_slots[__sb_j_27 - 1] }) ≺ 0 {
+                ranked_slots[__sb_j_27] ← ranked_slots[__sb_j_27 - 1]
+                __sb_j_27 ↓
+            }
+
+            ranked_slots[__sb_j_27] ← __sb_k_27
+            __sb_i_27 ↑
+        }
+
+        slot_locs ← empty
+        t846 ← true
+        used_regs ← empty
+        t845 ← true
+        promoted_slots ← empty
+
+        for ∞ {
+            t847 ← false
+            t242 ← ranked_slots
+            let list<local_types.Tuple2_u64_int> __its_28 ← copy t242
+            mut int __it_idx_28 ← 0
+            t243 ← max_promoted
+            t848 ← false
+            t244 ← eligible_slot_regs
+
+            for ∞ {
+                if __it_idx_28 ≺ (__its_28).length() and __it_idx_28 ≺ (t244).length() and __it_idx_28 ≺ ((t243) ↦ int ⊥ 0) {
+                    let _ __it_el_29 ← (__its_28)[__it_idx_28]
+                    let _ __it_zel_29 ← (t244)[__it_idx_28]
+                    t246 ← local_types.Tuple2_Tuple2_u64_int_u8 { f0 ← __it_el_29, f1 ← __it_zel_29 }
+                    __it_idx_28 ↑
+                } else {
+                    t246 ← null
+                }
+
+                if (t246) ≡ null {
+                    break
+                }
+
+                slot_id_2 ← t246!f0.f1
+                reg ← t246!f1
+                t253 ← slot_id_2
+                t255 ← reg
+                t254 ← local_types.mk_SlotLoc_PromotedReg(t255)
+                let _ prev251 ← slot_locs.get(t253)
+                slot_locs.put(t253, t254)
+                t251 ← prev251
+                t258 ← reg
+                let bool had256 ← used_regs.has(t258)
+                used_regs.add(t258)
+                t256 ← ¬ had256
+                t261 ← slot_id_2
+                let bool had259 ← promoted_slots.has(t261)
+                promoted_slots.add(t261)
+                t259 ← ¬ had259
+                continue
+                __cf_brk ← true
+                __cf_lvl ← 0
+                break
+                continue
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            l_cursor ← 0
+            let list<program.StackSlot> __its_30 ← copy func.slots
+            mut int __it_idx_30 ← 0
+
+            for ∞ {
+                if __it_idx_30 ≺ (__its_30).length() {
+                    t266 ← (__its_30)[__it_idx_30]
+                    __it_idx_30 ↑
+                } else {
+                    t266 ← null
+                }
+
+                if (t266) ≡ null {
+                    break
+                }
+
+                slot ← t266
+                t270 ← promoted_slots.has(slot.id)
+
+                if ¬ (t270) {
+                    t275 ← slot.align
+                    align ← when (t275) ≽ (1) then (t275) else (1)
+                    t277 ← l_cursor
+                    t278 ← align
+                    t276 ← lib.align_up(t277, t278)
+                    l_cursor ← t276
+                    t281 ← slot.id
+                    t283 ← l_cursor
+                    t282 ← local_types.mk_SlotLoc_Stack(t283)
+                    let _ prev279 ← slot_locs.get(t281)
+                    slot_locs.put(t281, t282)
+                    t279 ← prev279
+                    t285 ← slot.size
+                    t284 ← when (t285) ≽ (1) then (t285) else (1)
+                    t286 ← ((l_cursor) + (t284))
+                    l_cursor ← t286
+                }
+                else {
+                }
+
+                continue
+            }
+
+            t288 ← l_cursor
+            slots_region_bytes ← lib.align_up(t288, 8)
+            t289 ← slots_region_bytes
+            l_cursor ← t289
+            t849 ← false
+            t293 ← stack_addr_vals
+            let list<int> bm_keys_292 ← sort via asc from t293.keys()
+            mut list<local_types.Tuple2_int_int> bm_pairs_292 ← []
+
+            for from bm_keys_292 let bm_k_292 {
+                let _ bm_v_292 ← t293.get(bm_k_292)
+
+                if bm_v_292 ≢ null { bm_pairs_292.append(local_types.Tuple2_int_int { f0 ← bm_k_292, f1 ← bm_v_292 }) }
+            }
+
+            mut int bm_idx_292 ← 0
+            mut list<local_types.Tuple2_int_int> iter_flt_291 ← []
+
+            for from bm_pairs_292 let iter_el_291 {
+                if cl_178_p0_fn584(promoted_slots, local_types.Tuple1_Tuple2_int_int { f0 ← iter_el_291 }) { iter_flt_291.append(iter_el_291) }
+            }
+
+            mut int iter_idx_291 ← 0
+            mut map<int, int> __col_32 ← empty
+
+            for from iter_flt_291 let __itv_32 {
+                __col_32[__itv_32.f0] ← __itv_32.f1
+            }
+
+            promoted_addr_of ← __col_32
+            t844 ← true
+            slot_load_alias ← empty
+
+            for ∞ {
+                for ∞ {
+                    t843 ← true
+                    t297 ← config.alias_promoted_loads
+
+                    if ¬ (t297) {
+                    }
+                    else {
+                        t298 ← (promoted_addr_of.length() ≡ 0)
+
+                        if ¬ (t298) {
+                            slot_uniform_ty ← empty
+                            val_use_blocks ← empty
+
+                            for ∞ {
+                                let list<ir.Block> __its_33 ← copy func.blocks
+                                mut int __it_idx_33 ← 0
+
+                                for ∞ {
+                                    if __it_idx_33 ≺ (__its_33).length() {
+                                        t305 ← (__its_33)[__it_idx_33]
+                                        __it_idx_33 ↑
+                                    } else {
+                                        t305 ← null
+                                    }
+
+                                    if (t305) ≡ null {
+                                        break
+                                    }
+
+                                    l_block_4 ← t305
+                                    let list<ir.Inst> __its_35 ← copy l_block_4.insts
+                                    mut int __it_idx_35 ← 0
+
+                                    for ∞ {
+                                        if __it_idx_35 ≺ (__its_35).length() {
+                                            t312 ← (__its_35)[__it_idx_35]
+                                            __it_idx_35 ↑
+                                        } else {
+                                            t312 ← null
+                                        }
+
+                                        if (t312) ≡ null {
+                                            break
+                                        }
+
+                                        for ∞ {
+                                            inst_4 ← t312
+
+                                            match inst_4.op {
+                                                case ir.Op.Store let v11_15_0, v11_15_1, v11_15_2, v11_15_3 {
+                                                    addr_3 ← v11_15_0
+                                                    val_2 ← v11_15_2
+                                                    t319 ← (promoted_addr_of).get(addr_3)
+
+                                                    if (t319) ≢ null {
+                                                        s_6 ← t319
+                                                        t324 ← val_types[val_2]
+                                                        vty ← t324
+                                                        t330 ← s_6
+                                                        t332 ← vty
+                                                        t331 ← t332
+
+                                                        if ¬ (slot_uniform_ty).has(t330) {
+                                                            slot_uniform_ty[t330] ← t331
+                                                        }
+
+                                                        t337 ← vty
+                                                        t336 ← t337
+                                                        t333 ← ((slot_uniform_ty[t330]) ≢ (t336))
+
+                                                        if ¬ (t333) {
+                                                        }
+                                                        else {
+                                                            t338 ← null
+                                                            slot_uniform_ty[t330] ← t338
+                                                        }
+
+                                                        break
+                                                    }
+                                                }
+                                                default {
+                                                }
+                                            }
+
+                                            break
+                                        }
+
+                                        t340 ← op_used_vals(inst_4.op)
+                                        let list<int> __its_37 ← copy t340
+                                        mut int __it_idx_37 ← 0
+
+                                        for ∞ {
+                                            if __it_idx_37 ≺ (__its_37).length() {
+                                                t344 ← (__its_37)[__it_idx_37]
+                                                __it_idx_37 ↑
+                                            } else {
+                                                t344 ← null
+                                            }
+
+                                            if (t344) ≡ null {
+                                                break
+                                            }
+
+                                            u ← t344
+                                            t353 ← u
+
+                                            if ¬ (val_use_blocks).has(t353) {
+                                                val_use_blocks[t353] ← empty
+                                            }
+
+                                            t354 ← l_block_4.id
+                                            let bool had348 ← val_use_blocks[t353].has(t354)
+                                            val_use_blocks[t353].add(t354)
+                                            t348 ← ¬ had348
+                                            continue
+                                            __cf_brk ← true
+                                            __cf_lvl ← 2
+                                            break
+                                            continue
+                                        }
+
+                                        if __cf_brk {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_brk ← false
+                                                break
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        if __cf_cont {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_cont ← false
+                                                continue
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        continue
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    t356 ← term_used_vals(l_block_4.term)
+                                    let list<int> __its_39 ← copy t356
+                                    mut int __it_idx_39 ← 0
+
+                                    for ∞ {
+                                        if __it_idx_39 ≺ (__its_39).length() {
+                                            t360 ← (__its_39)[__it_idx_39]
+                                            __it_idx_39 ↑
+                                        } else {
+                                            t360 ← null
+                                        }
+
+                                        if (t360) ≡ null {
+                                            break
+                                        }
+
+                                        u_2 ← t360
+                                        t369 ← u_2
+
+                                        if ¬ (val_use_blocks).has(t369) {
+                                            val_use_blocks[t369] ← empty
+                                        }
+
+                                        t370 ← l_block_4.id
+                                        let bool had364 ← val_use_blocks[t369].has(t370)
+                                        val_use_blocks[t369].add(t370)
+                                        t364 ← ¬ had364
+                                        continue
+                                        __cf_brk ← true
+                                        __cf_lvl ← 1
+                                        break
+                                        continue
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    continue
+                                }
+
+                                if __cf_brk {
+                                    if __cf_lvl ≡ 0 {
+                                        __cf_brk ← false
+                                        break
+                                    }
+
+                                    __cf_lvl ← __cf_lvl - 1
+                                    break
+                                }
+
+                                if __cf_cont {
+                                    if __cf_lvl ≡ 0 {
+                                        __cf_cont ← false
+                                        continue
+                                    }
+
+                                    __cf_lvl ← __cf_lvl - 1
+                                    break
+                                }
+
+                                let list<ir.Block> __its_41 ← copy func.blocks
+                                mut int __it_idx_41 ← 0
+
+                                for ∞ {
+                                    if __it_idx_41 ≺ (__its_41).length() {
+                                        t374 ← (__its_41)[__it_idx_41]
+                                        __it_idx_41 ↑
+                                    } else {
+                                        t374 ← null
+                                    }
+
+                                    if (t374) ≡ null {
+                                        break
+                                    }
+
+                                    l_block_5 ← t374
+                                    slot_store_indices ← empty
+                                    val_last_use_idx ← empty
+
+                                    for ∞ {
+                                        term_idx ← l_block_5.insts.length() ↦ wrapping<u64>
+                                        let list<ir.Inst> __its_43 ← copy l_block_5.insts
+                                        mut int __it_idx_43 ← 0
+
+                                        for ∞ {
+                                            if __it_idx_43 ≺ (__its_43).length() {
+                                                let _ __it_el_44 ← (__its_43)[__it_idx_43]
+                                                t389 ← local_types.Tuple2_u64_ir_Inst { f0 ← __it_idx_43 ↦ u64 ⊥ 0, f1 ← __it_el_44 }
+                                                __it_idx_43 ↑
+                                            } else {
+                                                t389 ← null
+                                            }
+
+                                            if (t389) ≡ null {
+                                                break
+                                            }
+
+                                            for ∞ {
+                                                idx ← t389!f0
+                                                inst_5 ← t389!f1
+
+                                                match inst_5.op {
+                                                    case ir.Op.Store let v12_15_0, v12_15_1, v12_15_2, v12_15_3 {
+                                                        addr_4 ← v12_15_0
+                                                        t396 ← (promoted_addr_of).get(addr_4)
+
+                                                        if (t396) ≢ null {
+                                                            s_7 ← t396
+                                                            t405 ← s_7
+
+                                                            if ¬ (slot_store_indices).has(t405) {
+                                                                slot_store_indices[t405] ← []
+                                                            }
+
+                                                            t406 ← idx
+                                                            slot_store_indices[t405].append(t406)
+                                                            break
+                                                        }
+                                                    }
+                                                    default {
+                                                    }
+                                                }
+
+                                                break
+                                            }
+
+                                            t408 ← op_used_vals(inst_5.op)
+                                            let list<int> __its_45 ← copy t408
+                                            mut int __it_idx_45 ← 0
+
+                                            for ∞ {
+                                                if __it_idx_45 ≺ (__its_45).length() {
+                                                    t412 ← (__its_45)[__it_idx_45]
+                                                    __it_idx_45 ↑
+                                                } else {
+                                                    t412 ← null
+                                                }
+
+                                                if (t412) ≡ null {
+                                                    break
+                                                }
+
+                                                u_3 ← t412
+                                                t420 ← u_3
+
+                                                if (val_last_use_idx).has(t420) {
+                                                    mut _ __emt_47 ← local_types.Tuple1_u64 { f0 ← val_last_use_idx[t420] }
+                                                    cl_179_p0_fn585(idx, mut __emt_47)
+                                                    val_last_use_idx[t420] ← __emt_47.f0
+                                                }
+
+                                                t423 ← idx
+
+                                                if ¬ (val_last_use_idx).has(t420) {
+                                                    val_last_use_idx[t420] ← t423
+                                                }
+
+                                                continue
+                                                __cf_brk ← true
+                                                __cf_lvl ← 1
+                                                break
+                                                continue
+                                            }
+
+                                            if __cf_brk {
+                                                if __cf_lvl ≡ 0 {
+                                                    __cf_brk ← false
+                                                    break
+                                                }
+
+                                                __cf_lvl ← __cf_lvl - 1
+                                                break
+                                            }
+
+                                            if __cf_cont {
+                                                if __cf_lvl ≡ 0 {
+                                                    __cf_cont ← false
+                                                    continue
+                                                }
+
+                                                __cf_lvl ← __cf_lvl - 1
+                                                break
+                                            }
+
+                                            continue
+                                        }
+
+                                        if __cf_brk {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_brk ← false
+                                                break
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        if __cf_cont {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_cont ← false
+                                                continue
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        t425 ← term_used_vals(l_block_5.term)
+                                        let list<int> __its_48 ← copy t425
+                                        mut int __it_idx_48 ← 0
+
+                                        for ∞ {
+                                            if __it_idx_48 ≺ (__its_48).length() {
+                                                t429 ← (__its_48)[__it_idx_48]
+                                                __it_idx_48 ↑
+                                            } else {
+                                                t429 ← null
+                                            }
+
+                                            if (t429) ≡ null {
+                                                break
+                                            }
+
+                                            u_4 ← t429
+                                            t435 ← u_4
+                                            t436 ← term_idx
+                                            let _ prev433 ← val_last_use_idx.get(t435)
+                                            val_last_use_idx.put(t435, t436)
+                                            t433 ← prev433
+                                            continue
+                                            __cf_brk ← true
+                                            __cf_lvl ← 0
+                                            break
+                                            continue
+                                        }
+
+                                        if __cf_brk {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_brk ← false
+                                                break
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        if __cf_cont {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_cont ← false
+                                                continue
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        let list<ir.Inst> __its_50 ← copy l_block_5.insts
+                                        mut int __it_idx_50 ← 0
+
+                                        for ∞ {
+                                            if __it_idx_50 ≺ (__its_50).length() {
+                                                let _ __it_el_51 ← (__its_50)[__it_idx_50]
+                                                t444 ← local_types.Tuple2_u64_ir_Inst { f0 ← __it_idx_50 ↦ u64 ⊥ 0, f1 ← __it_el_51 }
+                                                __it_idx_50 ↑
+                                            } else {
+                                                t444 ← null
+                                            }
+
+                                            if (t444) ≡ null {
+                                                break
+                                            }
+
+                                            for ∞ {
+                                                idx_2 ← t444!f0
+                                                inst_6 ← t444!f1
+
+                                                match inst_6.op {
+                                                    case ir.Op.Load let v12_14_0, v12_14_1, v12_14_2, v12_14_3 {
+                                                        switch v12_14_1 {
+                                                            case 0 {
+                                                                addr_5 ← v12_14_0
+                                                                l_ty_4 ← v12_14_2
+                                                                flags_3 ← v12_14_3
+                                                                t453 ← flags_3.volatile
+
+                                                                if ¬ (t453) {
+                                                                    match l_ty_4 {
+                                                                        case types.Ty.I32 {
+                                                                            t454 ← true
+                                                                        }
+                                                                        case types.Ty.I64 {
+                                                                            t454 ← true
+                                                                        }
+                                                                        case types.Ty.Ptr {
+                                                                            t454 ← true
+                                                                        }
+                                                                        default {
+                                                                            t454 ← false
+                                                                        }
+                                                                    }
+
+                                                                    if ¬ (t454) {
+                                                                    }
+                                                                    else {
+                                                                        t455 ← (promoted_addr_of).get(addr_5)
+
+                                                                        if (t455) ≡ null {
+                                                                        }
+                                                                        else {
+                                                                            slot_id_3 ← t455
+                                                                            t459 ← (slot_locs).get(slot_id_3)
+
+                                                                            if (t459) ≡ null {
+                                                                            }
+                                                                            else {
+                                                                                match t459 {
+                                                                                    case local_types.SlotLoc.PromotedReg let v20_0_0 {
+                                                                                        sreg ← v20_0_0
+                                                                                        t465 ← inst_6.results[(0) ↦ int ⊥ 0]
+                                                                                        res_v ← t465.val
+
+                                                                                        if (slot_uniform_ty).has(slot_id_3) {
+                                                                                            t468 ← (slot_uniform_ty)[slot_id_3]
+                                                                                        } else {
+                                                                                            t468 ← null
+                                                                                        }
+
+                                                                                        if ¬ ((slot_uniform_ty).has(slot_id_3)) {
+                                                                                            ty_ok ← true
+                                                                                        }
+                                                                                        else {
+                                                                                            if (t468) ≡ null {
+                                                                                                ty_ok ← false
+                                                                                            }
+                                                                                            else {
+                                                                                                stored_ty ← t468
+                                                                                                ty_ok ← ((stored_ty) ≡ (l_ty_4))
+                                                                                            }
+                                                                                        }
+
+                                                                                        for ∞ {
+                                                                                            t475 ← ty_ok
+
+                                                                                            if t475 {
+                                                                                                t477 ← (val_use_blocks).get(res_v)
+                                                                                                let _ __opt_t_52 ← t477
+
+                                                                                                if __opt_t_52 ≢ null {
+                                                                                                    let _ __opt_v_52 ← __opt_t_52
+                                                                                                    only_this_block ← cl_180_p0_fn586(l_block_5, local_types.Tuple1_set_int_ { f0 ← __opt_v_52 })
+                                                                                                } else {
+                                                                                                    only_this_block ← true
+                                                                                                }
+
+                                                                                                t483 ← only_this_block
+
+                                                                                                if ¬ (t483) {
+                                                                                                    break
+                                                                                                }
+
+                                                                                                t486 ← (val_last_use_idx).get(res_v)
+                                                                                                t490 ← idx_2
+                                                                                                last_use ← ((t486) ⁇ (t490))
+                                                                                                t492 ← (slot_store_indices).get(slot_id_3)
+                                                                                                let _ __opt_t_53 ← t492
+
+                                                                                                if __opt_t_53 ≢ null {
+                                                                                                    let _ __opt_v_53 ← __opt_t_53
+                                                                                                    clobbered ← cl_181_p0_fn587(idx_2, last_use, local_types.Tuple1_list_u64_ { f0 ← __opt_v_53 })
+                                                                                                } else {
+                                                                                                    clobbered ← false
+                                                                                                }
+
+                                                                                                t499 ← clobbered
+
+                                                                                                if ¬ (t499) {
+                                                                                                    t502 ← res_v
+                                                                                                    t503 ← sreg
+                                                                                                    let _ prev500 ← slot_load_alias.get(t502)
+                                                                                                    slot_load_alias.put(t502, t503)
+                                                                                                    t500 ← prev500
+                                                                                                }
+                                                                                                else {
+                                                                                                }
+
+                                                                                                __cf_brk ← true
+                                                                                                __cf_lvl ← 0
+                                                                                                break
+                                                                                            }
+
+                                                                                            break
+                                                                                        }
+
+                                                                                        if __cf_brk {
+                                                                                            if __cf_lvl ≡ 0 {
+                                                                                                __cf_brk ← false
+                                                                                                break
+                                                                                            }
+
+                                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                                            break
+                                                                                        }
+
+                                                                                        if __cf_cont {
+                                                                                            if __cf_lvl ≡ 0 {
+                                                                                                __cf_cont ← false
+                                                                                                continue
+                                                                                            }
+
+                                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                                            break
+                                                                                        }
+
+                                                                                        __cf_cont ← true
+                                                                                        __cf_lvl ← 0
+                                                                                        break
+                                                                                    }
+                                                                                    case local_types.SlotLoc.Stack let v20_1_0 {
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                else {
+                                                                }
+                                                            }
+                                                            default {
+                                                            }
+                                                        }
+                                                    }
+                                                    default {
+                                                    }
+                                                }
+
+                                                break
+                                            }
+
+                                            if __cf_brk {
+                                                if __cf_lvl ≡ 0 {
+                                                    __cf_brk ← false
+                                                    break
+                                                }
+
+                                                __cf_lvl ← __cf_lvl - 1
+                                                break
+                                            }
+
+                                            if __cf_cont {
+                                                if __cf_lvl ≡ 0 {
+                                                    __cf_cont ← false
+                                                    continue
+                                                }
+
+                                                __cf_lvl ← __cf_lvl - 1
+                                                break
+                                            }
+
+                                            continue
+                                        }
+
+                                        if __cf_brk {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_brk ← false
+                                                break
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        if __cf_cont {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_cont ← false
+                                                continue
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        __cf_cont ← true
+                                        __cf_lvl ← 0
+                                        break
+                                        break
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    __cf_brk ← true
+                                    __cf_lvl ← 0
+                                    break
+                                    continue
+                                }
+
+                                if __cf_brk {
+                                    if __cf_lvl ≡ 0 {
+                                        __cf_brk ← false
+                                        break
+                                    }
+
+                                    __cf_lvl ← __cf_lvl - 1
+                                    break
+                                }
+
+                                if __cf_cont {
+                                    if __cf_lvl ≡ 0 {
+                                        __cf_cont ← false
+                                        continue
+                                    }
+
+                                    __cf_lvl ← __cf_lvl - 1
+                                    break
+                                }
+
+                                __cf_brk ← true
+                                __cf_lvl ← 0
+                                break
+                                break
+                            }
+
+                            if __cf_brk {
+                                if __cf_lvl ≡ 0 {
+                                    __cf_brk ← false
+                                    break
+                                }
+
+                                __cf_lvl ← __cf_lvl - 1
+                                break
+                            }
+
+                            if __cf_cont {
+                                if __cf_lvl ≡ 0 {
+                                    __cf_cont ← false
+                                    continue
+                                }
+
+                                __cf_lvl ← __cf_lvl - 1
+                                break
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                block_start ← empty
+                first_pos ← empty
+                last_use_2 ← empty
+                val_use_counts ← empty
+                t842 ← true
+                call_positions ← []
+                edges ← []
+
+                for ∞ {
+                    pos ← 0
+                    t513 ← block_order
+                    let list<int> __its_54 ← copy t513
+                    mut int __it_idx_54 ← 0
+
+                    for ∞ {
+                        if __it_idx_54 ≺ (__its_54).length() {
+                            t515 ← (__its_54)[__it_idx_54]
+                            __it_idx_54 ↑
+                        } else {
+                            t515 ← null
+                        }
+
+                        if (t515) ≡ null {
+                            break
+                        }
+
+                        bb_id ← t515
+                        t521 ← bb_id
+                        t522 ← pos
+                        let _ prev519 ← block_start.get(t521)
+                        block_start.put(t521, t522)
+                        t519 ← prev519
+                        t526 ← bb_id
+                        t524 ← program.find_block(func, t526)
+
+                        if (t524) ≡ null { panic "block exists" } else { l_block_6 ← t524 }
+
+                        let list<ir.ValBinding> __its_56 ← copy l_block_6.params
+                        mut int __it_idx_56 ← 0
+
+                        for ∞ {
+                            if __it_idx_56 ≺ (__its_56).length() {
+                                t532 ← (__its_56)[__it_idx_56]
+                                __it_idx_56 ↑
+                            } else {
+                                t532 ← null
+                            }
+
+                            if (t532) ≡ null {
+                                break
+                            }
+
+                            v_3 ← t532!val
+                            t539 ← v_3
+                            t540 ← pos
+                            t538 ← local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ { f0 ← t539, f1 ← t540, f2 ← first_pos, f3 ← last_use_2 }
+                            optimized_with_config_call__cb_182(mut t538)
+                            continue
+                        }
+
+                        t545 ← ((pos) + (1))
+                        pos ← t545
+                        let list<ir.Inst> __its_58 ← copy l_block_6.insts
+                        mut int __it_idx_58 ← 0
+
+                        for ∞ {
+                            if __it_idx_58 ≺ (__its_58).length() {
+                                t549 ← (__its_58)[__it_idx_58]
+                                __it_idx_58 ↑
+                            } else {
+                                t549 ← null
+                            }
+
+                            if (t549) ≡ null {
+                                break
+                            }
+
+                            inst_7 ← t549
+
+                            match inst_7.op {
+                                case ir.Op.StackAddr let v7_11_0 {
+                                    s_8 ← v7_11_0
+                                    t554 ← promoted_slots.has(s_8)
+
+                                    if t554 {
+                                        t558 ← ((pos) + (1))
+                                        pos ← t558
+                                        continue
+                                    }
+                                }
+                                default {
+                                }
+                            }
+
+                            match inst_7.op {
+                                case ir.Op.Call let v7_19_0, v7_19_1 {
+                                    t559 ← true
+                                }
+                                case ir.Op.CallImport let v7_20_0, v7_20_1 {
+                                    t559 ← true
+                                }
+                                case ir.Op.CallIndirect let v7_21_0, v7_21_1, v7_21_2 {
+                                    t559 ← true
+                                }
+                                default {
+                                    t559 ← false
+                                }
+                            }
+
+                            if ¬ (t559) {
+                            }
+                            else {
+                                t562 ← pos
+                                call_positions.append(t562)
+                            }
+
+                            t564 ← op_used_vals(inst_7.op)
+                            let list<int> __its_60 ← copy t564
+                            mut int __it_idx_60 ← 0
+
+                            for ∞ {
+                                if __it_idx_60 ≺ (__its_60).length() {
+                                    t568 ← (__its_60)[__it_idx_60]
+                                    __it_idx_60 ↑
+                                } else {
+                                    t568 ← null
+                                }
+
+                                if (t568) ≡ null {
+                                    break
+                                }
+
+                                u_5 ← t568
+                                t572 ← promoted_addr_of.has(u_5)
+
+                                if ¬ (t572) {
+                                    t579 ← u_5
+
+                                    if ¬ (val_use_counts).has(t579) {
+                                        val_use_counts[t579] ← 0
+                                    }
+
+                                    t580 ← ((val_use_counts[t579]) + (1))
+                                    val_use_counts[t579] ← t580
+                                    t581 ← config.elided_vals.has(u_5)
+
+                                    if ¬ (t581) {
+                                        t585 ← slot_load_alias.has(u_5)
+
+                                        if ¬ (t585) {
+                                            t592 ← u_5
+                                            t593 ← pos
+                                            t591 ← local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ { f0 ← t592, f1 ← t593, f2 ← first_pos, f3 ← last_use_2 }
+                                            optimized_with_config_call__cb_182(mut t591)
+                                        }
+                                        else {
+                                        }
+                                    }
+                                    else {
+                                    }
+                                }
+                                else {
+                                }
+
+                                continue
+                                __cf_brk ← true
+                                __cf_lvl ← 2
+                                break
+                                continue
+                            }
+
+                            if __cf_brk {
+                                if __cf_lvl ≡ 0 {
+                                    __cf_brk ← false
+                                    break
+                                }
+
+                                __cf_lvl ← __cf_lvl - 1
+                                break
+                            }
+
+                            if __cf_cont {
+                                if __cf_lvl ≡ 0 {
+                                    __cf_cont ← false
+                                    continue
+                                }
+
+                                __cf_lvl ← __cf_lvl - 1
+                                break
+                            }
+
+                            let list<ir.ValBinding> __its_62 ← copy inst_7.results
+                            mut int __it_idx_62 ← 0
+
+                            for ∞ {
+                                if __it_idx_62 ≺ (__its_62).length() {
+                                    t601 ← (__its_62)[__it_idx_62]
+                                    __it_idx_62 ↑
+                                } else {
+                                    t601 ← null
+                                }
+
+                                if (t601) ≡ null {
+                                    break
+                                }
+
+                                v_4 ← t601!val
+                                t605 ← config.elided_vals.has(v_4)
+
+                                if ¬ (t605) {
+                                    t609 ← slot_load_alias.has(v_4)
+
+                                    if ¬ (t609) {
+                                        t616 ← v_4
+                                        t617 ← pos
+                                        t615 ← local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ { f0 ← t616, f1 ← t617, f2 ← first_pos, f3 ← last_use_2 }
+                                        optimized_with_config_call__cb_182(mut t615)
+                                    }
+                                    else {
+                                    }
+                                }
+                                else {
+                                }
+
+                                continue
+                            }
+
+                            t622 ← ((pos) + (1))
+                            pos ← t622
+                            continue
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        t624 ← term_used_vals(l_block_6.term)
+                        let list<int> __its_64 ← copy t624
+                        mut int __it_idx_64 ← 0
+
+                        for ∞ {
+                            if __it_idx_64 ≺ (__its_64).length() {
+                                t628 ← (__its_64)[__it_idx_64]
+                                __it_idx_64 ↑
+                            } else {
+                                t628 ← null
+                            }
+
+                            if (t628) ≡ null {
+                                break
+                            }
+
+                            u_6 ← t628
+                            t632 ← promoted_addr_of.has(u_6)
+
+                            if ¬ (t632) {
+                                t639 ← u_6
+
+                                if ¬ (val_use_counts).has(t639) {
+                                    val_use_counts[t639] ← 0
+                                }
+
+                                t640 ← ((val_use_counts[t639]) + (1))
+                                val_use_counts[t639] ← t640
+                                t641 ← config.elided_vals.has(u_6)
+
+                                if ¬ (t641) {
+                                    t645 ← slot_load_alias.has(u_6)
+
+                                    if ¬ (t645) {
+                                        t652 ← u_6
+                                        t653 ← pos
+                                        t651 ← local_types.Tuple4_int_u64_map_int__u64__map_int__u64_ { f0 ← t652, f1 ← t653, f2 ← first_pos, f3 ← last_use_2 }
+                                        optimized_with_config_call__cb_182(mut t651)
+                                    }
+                                    else {
+                                    }
+                                }
+                                else {
+                                }
+                            }
+                            else {
+                            }
+
+                            continue
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            continue
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        t659 ← term_targets(l_block_6.term)
+                        let list<int> __its_66 ← copy t659
+                        mut int __it_idx_66 ← 0
+
+                        for ∞ {
+                            if __it_idx_66 ≺ (__its_66).length() {
+                                t663 ← (__its_66)[__it_idx_66]
+                                __it_idx_66 ↑
+                            } else {
+                                t663 ← null
+                            }
+
+                            if (t663) ≡ null {
+                                break
+                            }
+
+                            l_target ← t663
+                            t670 ← pos
+                            t671 ← l_target
+                            t669 ← local_types.Tuple2_u64_int { f0 ← t670, f1 ← t671 }
+                            edges.append(t669)
+                            continue
+                            __cf_brk ← true
+                            __cf_lvl ← 1
+                            break
+                            continue
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        t672 ← ((pos) + (1))
+                        pos ← t672
+                        continue
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    changed ← true
+
+                    for ∞ {
+                        t674 ← changed
+
+                        if ¬ (t674) {
+                            break
+                        }
+
+                        changed ← false
+                        let list<local_types.Tuple2_u64_int> __its_68 ← copy edges
+                        mut int __it_idx_68 ← 0
+
+                        for ∞ {
+                            if __it_idx_68 ≺ (__its_68).length() {
+                                t678 ← (__its_68)[__it_idx_68]
+                                __it_idx_68 ↑
+                            } else {
+                                t678 ← null
+                            }
+
+                            if (t678) ≡ null {
+                                break
+                            }
+
+                            edge_pos ← t678!f0
+                            target_bb ← t678!f1
+                            t684 ← block_start[target_bb]
+                            target_start ← t684
+                            t689 ← target_start
+                            t690 ← edge_pos
+                            t688 ← ((t689) ≼ (t690))
+
+                            if ¬ (t688) {
+                            }
+                            else {
+                                let list<int> bm_keys_691 ← sort via asc from first_pos.keys()
+                                mut list<local_types.Tuple2_int_u64> bm_pairs_691 ← []
+
+                                for from bm_keys_691 let bm_k_691 {
+                                    let _ bm_v_691 ← first_pos.get(bm_k_691)
+
+                                    if bm_v_691 ≢ null { bm_pairs_691.append(local_types.Tuple2_int_u64 { f0 ← bm_k_691, f1 ← bm_v_691 }) }
+                                }
+
+                                mut int bm_idx_691 ← 0
+
+                                for ∞ {
+                                    if bm_idx_691 ≺ (bm_pairs_691).length() {
+                                        t694 ← (bm_pairs_691)[bm_idx_691]
+                                        bm_idx_691 ↑
+                                    } else {
+                                        t694 ← null
+                                    }
+
+                                    if (t694) ≡ null {
+                                        break
+                                    }
+
+                                    v_5 ← t694!f0
+                                    d ← t694!f1
+                                    t700 ← (last_use_2).get(v_5)
+                                    t705 ← "last_use entry"
+                                    t704 ← t705
+
+                                    if ¬ (last_use_2).has(v_5) { panic "called Option::unwrap/expect on None" }
+
+                                    t707 ← d
+                                    t708 ← target_start
+                                    t706 ← ((t707) ≼ (t708))
+
+                                    if ¬ (t706) {
+                                    }
+                                    else {
+                                        t710 ← last_use_2[v_5]
+                                        t711 ← target_start
+                                        t709 ← ((t710) ≽ (t711))
+
+                                        if ¬ (t709) {
+                                        }
+                                        else {
+                                            t713 ← last_use_2[v_5]
+                                            t714 ← edge_pos
+                                            t712 ← ((t713) ≺ (t714))
+
+                                            if ¬ (t712) {
+                                            }
+                                            else {
+                                                t715 ← edge_pos
+                                                last_use_2[v_5] ← t715
+                                                changed ← true
+                                            }
+                                        }
+                                    }
+
+                                    continue
+                                }
+                            }
+
+                            continue
+                        }
+
+                        continue
+                    }
+
+                    let list<u8> __its_71 ← copy config.reg_pool
+                    mut int __it_idx_71 ← 0
+                    mut list<_> iter_flt_717 ← []
+
+                    for from __its_71 let iter_el_717 {
+                        if cl_183_p0_fn588(used_regs, local_types.Tuple1_u8 { f0 ← iter_el_717 }) { iter_flt_717.append(iter_el_717) }
+                    }
+
+                    mut int iter_idx_717 ← 0
+                    ssa_pool ← copy iter_flt_717
+                    t841 ← true
+                    let list<int> bm_keys_727 ← sort via asc from first_pos.keys()
+                    mut list<local_types.Tuple2_int_u64> bm_pairs_727 ← []
+
+                    for from bm_keys_727 let bm_k_727 {
+                        let _ bm_v_727 ← first_pos.get(bm_k_727)
+
+                        if bm_v_727 ≢ null { bm_pairs_727.append(local_types.Tuple2_int_u64 { f0 ← bm_k_727, f1 ← bm_v_727 }) }
+                    }
+
+                    mut int bm_idx_727 ← 0
+                    mut list<local_types.Tuple3_u64_u64_int> __col_72 ← []
+
+                    for from bm_pairs_727 let __itv_72 {
+                        let _ __cv_72 ← cl_184_p0_fn589(last_use_2, local_types.Tuple1_Tuple2_int_u64 { f0 ← __itv_72 })
+                        __col_72.append(__cv_72)
+                    }
+
+                    intervals ← __col_72
+                    t840 ← true
+                    mut int __sk_i_73 ← 1
+
+                    for ∞ while __sk_i_73 ≺ intervals.length() {
+                        let _ __sk_k_73 ← intervals[__sk_i_73]
+                        let _ __sk_kv_73 ← cl_185_p0_fn590(local_types.Tuple1_Tuple3_u64_u64_int { f0 ← __sk_k_73 })
+                        mut int __sk_j_73 ← __sk_i_73
+
+                        for ∞ while __sk_j_73 ≻ 0 {
+                            let _ __sk_pv_73 ← cl_185_p0_fn590(local_types.Tuple1_Tuple3_u64_u64_int { f0 ← intervals[__sk_j_73 - 1] })
+
+                            if ¬ (((__sk_kv_73.f0 ≺ __sk_pv_73.f0) or (__sk_kv_73.f0 ≡ __sk_pv_73.f0 and (__sk_kv_73.f1 ≺ __sk_pv_73.f1)) or (__sk_kv_73.f0 ≡ __sk_pv_73.f0 and __sk_kv_73.f1 ≡ __sk_pv_73.f1 and (__sk_kv_73.f2 ≺ __sk_pv_73.f2)))) {
+                                break
+                            }
+
+                            intervals[__sk_j_73] ← intervals[__sk_j_73 - 1]
+                            __sk_j_73 ↓
+                        }
+
+                        intervals[__sk_j_73] ← __sk_k_73
+                        __sk_i_73 ↑
+                    }
+
+                    active ← []
+                    t841 ← false
+                    free_regs ← ssa_pool
+                    val_locs ← empty
+
+                    for ∞ {
+                        t840 ← false
+                        t740 ← intervals
+                        let list<local_types.Tuple3_u64_u64_int> __its_74 ← copy t740
+                        mut int __it_idx_74 ← 0
+
+                        for ∞ {
+                            if __it_idx_74 ≺ (__its_74).length() {
+                                t742 ← (__its_74)[__it_idx_74]
+                                __it_idx_74 ↑
+                            } else {
+                                t742 ← null
+                            }
+
+                            if (t742) ≡ null {
+                                break
+                            }
+
+                            start ← t742!f0
+                            end ← t742!f1
+                            v_6 ← t742!f2
+                            i ← 0
+
+                            for ∞ {
+                                t750 ← i
+                                t751 ← active.length() ↦ wrapping<u64>
+                                t749 ← ((t750) ≺ (t751))
+
+                                if ¬ (t749) {
+                                    break
+                                }
+
+                                t757 ← i
+                                t755 ← active[(t757) ↦ int ⊥ 0]
+                                t754 ← t755.f0
+                                t758 ← start
+                                t753 ← ((t754) ≺ (t758))
+
+                                if ¬ (t753) {
+                                    t766 ← ((i) + (1))
+                                    i ← t766
+                                }
+                                else {
+                                    t762 ← i
+                                    let int __rm_i_760 ← (t762) ↦ int ⊥ 0
+                                    let _ __rm_v_760 ← active[__rm_i_760]
+                                    mut int __rm_j_760 ← __rm_i_760
+
+                                    for ∞ while __rm_j_760 + 1 ≺ active.length() {
+                                        active[__rm_j_760] ← active[__rm_j_760 + 1]
+                                        __rm_j_760 ↑
+                                    }
+
+                                    let _ ? ← active.remove_last()
+                                    t760 ← __rm_v_760
+                                    r ← t760.f1
+                                    t765 ← r
+                                    free_regs.append(t765)
+                                }
+
+                                continue
+                            }
+
+                            let list<u64> __its_76 ← copy call_positions
+                            mut int __it_idx_76 ← 0
+                            mut bool __pred_res_77 ← false
+
+                            for from __its_76 let __pred_el_77 {
+                                let bool __pred_ok_77 ← cl_186_p0_fn591(start, end, local_types.Tuple1_u64 { f0 ← __pred_el_77 })
+
+                                if __pred_ok_77 {
+                                    __pred_res_77 ← true
+                                    break
+                                }
+                            }
+
+                            spans_call ← __pred_res_77
+                            let list<u8> __its_78 ← copy free_regs
+                            mut int __it_idx_78 ← 0
+                            mut u64 ∪ none __pos_res_79 ← null
+                            mut int __pos_idx_79 ← 0
+
+                            for from __its_78 let __pos_el_79 {
+                                if __pos_res_79 ≡ null and cl_187_p0_fn592(spans_call, config, local_types.Tuple1_u8 { f0 ← __pos_el_79 }) { __pos_res_79 ← __pos_idx_79 ↦ wrapping<u64> }
+
+                                __pos_idx_79 ↑
+                            }
+
+                            candidate_idx ← __pos_res_79
+
+                            if (candidate_idx) ≡ null {
+                                t804 ← val_types[v_6]
+                                l_ty_5 ← t804
+                                t810 ← l_ty_5
+                                t809 ← types.ty_canonical_byte_size(t810)
+                                l_size ← when (t809) ≽ (8) then (t809) else (8)
+                                t812 ← l_size
+                                align_2 ← when (t812) ≼ (16) then (t812) else (16)
+                                t814 ← l_cursor
+                                t815 ← align_2
+                                t813 ← lib.align_up(t814, t815)
+                                l_cursor ← t813
+                                t818 ← v_6
+                                t820 ← l_cursor
+                                t819 ← local_types.mk_ValLoc_Stack(t820)
+                                let _ prev816 ← val_locs.get(t818)
+                                val_locs.put(t818, t819)
+                                t816 ← prev816
+                                t821 ← l_size
+                                t822 ← ((l_cursor) + (t821))
+                                l_cursor ← t822
+                            }
+                            else {
+                                idx_3 ← candidate_idx
+                                t788 ← idx_3
+                                let int __rm_i_786 ← (t788) ↦ int ⊥ 0
+                                let _ __rm_v_786 ← free_regs[__rm_i_786]
+                                mut int __rm_j_786 ← __rm_i_786
+
+                                for ∞ while __rm_j_786 + 1 ≺ free_regs.length() {
+                                    free_regs[__rm_j_786] ← free_regs[__rm_j_786 + 1]
+                                    __rm_j_786 ↑
+                                }
+
+                                let _ ? ← free_regs.remove_last()
+                                reg_2 ← __rm_v_786
+                                t791 ← reg_2
+                                let bool had789 ← used_regs.has(t791)
+                                used_regs.add(t791)
+                                t789 ← ¬ had789
+                                t794 ← v_6
+                                t796 ← reg_2
+                                t795 ← local_types.mk_ValLoc_Reg(t796)
+                                let _ prev792 ← val_locs.get(t794)
+                                val_locs.put(t794, t795)
+                                t792 ← prev792
+                                t800 ← end
+                                t801 ← reg_2
+                                t802 ← v_6
+                                t799 ← local_types.Tuple3_u64_u8_int { f0 ← t800, f1 ← t801, f2 ← t802 }
+                                active.append(t799)
+                            }
+
+                            continue
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                            continue
+                        }
+
+                        if __cf_brk {
+                            if __cf_lvl ≡ 0 {
+                                __cf_brk ← false
+                                break
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        if __cf_cont {
+                            if __cf_lvl ≡ 0 {
+                                __cf_cont ← false
+                                continue
+                            }
+
+                            __cf_lvl ← __cf_lvl - 1
+                            break
+                        }
+
+                        t824 ← l_cursor
+                        frame_size ← lib.align_up(t824, 16)
+                        t845 ← false
+                        t828 ← used_regs
+                        let _ bs_items_827 ← sort via asc from t828
+                        mut int bs_idx_827 ← 0
+                        mut list<u8> iter_flt_826 ← []
+
+                        for from bs_items_827 let iter_el_826 {
+                            if cl_189_p0_fn593(config, local_types.Tuple1_u8 { f0 ← iter_el_826 }) { iter_flt_826.append(iter_el_826) }
+                        }
+
+                        mut int iter_idx_826 ← 0
+                        used_callee_saved ← copy iter_flt_826
+                        t846 ← false
+                        t831 ← slot_locs
+                        t832 ← val_locs
+                        t850 ← false
+                        t833 ← val_types
+                        t844 ← false
+                        t834 ← promoted_addr_of
+                        t843 ← false
+                        t835 ← slot_load_alias
+                        t836 ← used_callee_saved
+                        t842 ← false
+                        t837 ← val_use_counts
+                        t838 ← slots_region_bytes
+                        t839 ← frame_size
+                        t0 ← local_types.AllocPlan { slot_locs ← t831, val_locs ← t832, val_types ← t833, promoted_addr_of ← t834, slot_load_alias ← t835, used_callee_saved ← t836, val_use_counts ← t837, slots_region_bytes ← t838, frame_size ← t839 }
+                        t840 ← false
+                        t841 ← false
+                        t842 ← false
+                        t843 ← false
+                        t844 ← false
+                        t845 ← false
+                        t846 ← false
+                        t847 ← false
+                        t848 ← false
+                        t849 ← false
+                        t850 ← false
+                        return t0
+                        break
+                    }
+
+                    if __cf_brk {
+                        if __cf_lvl ≡ 0 {
+                            __cf_brk ← false
+                            break
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if __cf_cont {
+                        if __cf_lvl ≡ 0 {
+                            __cf_cont ← false
+                            continue
+                        }
+
+                        __cf_lvl ← __cf_lvl - 1
+                        break
+                    }
+
+                    if ¬ (t840) {
+                    }
+                    else {
+                    }
+
+                    if ¬ (t841) {
+                    }
+                    else {
+                    }
+
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if ¬ (t842) {
+                }
+                else {
+                }
+
+                break
+            }
+
+            if __cf_brk {
+                if __cf_lvl ≡ 0 {
+                    __cf_brk ← false
+                    break
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if __cf_cont {
+                if __cf_lvl ≡ 0 {
+                    __cf_cont ← false
+                    continue
+                }
+
+                __cf_lvl ← __cf_lvl - 1
+                break
+            }
+
+            if ¬ (t843) {
+            }
+            else {
+            }
+
+            if ¬ (t844) {
+            }
+            else {
+            }
+
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if ¬ (t845) {
+        }
+        else {
+        }
+
+        if ¬ (t846) {
+        }
+        else {
+        }
+
+        if ¬ (t847) {
+        }
+        else {
+        }
+
+        if ¬ (t848) {
+        }
+        else {
+        }
+
+        break
+    }
+
+    if ¬ (t849) {
+    }
+    else {
+    }
+
+    if ¬ (t850) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}

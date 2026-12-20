@@ -1305,7 +1305,7 @@ fn resolve_header_impl_alias(map<string, string> type_short, string path) → st
     return "§§§"(prefix, short_name, suffix)
 }
 
-fn build_index_from_headers(decl_table.DeclTable tbl) → DeclIndex {
+fn build_index_from_headers(mut decl_table.DeclTable tbl) → DeclIndex {
     mut map<string, string> type_short ← empty
 
     for from tbl.headers let h {
@@ -1330,6 +1330,13 @@ fn build_index_from_headers(decl_table.DeclTable tbl) → DeclIndex {
         if aliased ≢ null and aliased ≢ h.path {
             aliases.append(aliased)
         }
+        elif h.kind ≡ KIND_FUN {
+            let string ∪ none method_alias ← decl_table.resolve_inherent_impl_alias(mut tbl, h.slot_index, h.path, type_short)
+
+            if method_alias ≢ null {
+                aliases.append(method_alias)
+            }
+        }
 
         raw_entries.append(DeclEntry { typed_id ← h.typed_id, kind ← h.kind, id ← h.id, slot_index ← h.slot_index, path ← h.path, name_segments ← segs, alias_paths ← aliases, origin ← h.origin, opacity ← h.opacity, status ← h.status, error_reason ← h.error_reason, body_status ← h.body_status, signature ← null, span ← null, referenced_ids ← [] })
     }
@@ -1340,7 +1347,7 @@ fn build_index_from_headers(decl_table.DeclTable tbl) → DeclIndex {
 @ public
 fn build_index_from_table_with_refs(mut decl_table.DeclTable tbl, bool full_decode) → DeclIndex {
     if ¬ full_decode {
-        return build_index_from_headers(tbl)
+        return build_index_from_headers(mut tbl)
     }
 
     let RawTables tables ← build_raw_tables_from_table(mut tbl)

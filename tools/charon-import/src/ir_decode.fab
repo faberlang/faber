@@ -315,6 +315,7 @@ class IrEnv {
     mut map<string, IrGlobalDecl> global_cache
     mut map<string, IrFunDecl> fun_cache
     mut map<string, string> fun_paths
+    mut map<string, string> fun_alias_paths = empty
     mut map<string, string> type_paths
     mut map<string, string> global_paths
     mut map<string, bool> fun_is_local
@@ -1235,7 +1236,8 @@ fn decode_const_expr(value ce_node) → IrConstExpr {
     let value rep ← unwrap_node(value.get(kind, "Repeat"))
 
     if rep ⊨ map<string, value> {
-        let value val_n ← value.get(rep, "value")
+        let value val_raw ← value.get(rep, "value")
+        let value val_n ← when val_raw ⊭ none then val_raw else value.get(rep, "operand")
         let int cnt ← extract_const_len_int(value.get(rep, "count"))
 
         if val_n ⊭ none and cnt ≽ 0 and cnt ≼ 4096 {
@@ -2788,16 +2790,35 @@ fn build_drop_index_from_lists(list<value> trait_decls, list<value> trait_impls,
 fn build_env_from_table(mut decl_table.DeclTable tbl) → IrEnv {
     let map<string, string> files ← decl_table.get_files_map(mut tbl)
     mut map<string, string> fun_paths ← empty
+    mut map<string, string> fun_alias_paths ← empty
     mut map<string, string> type_paths ← empty
     mut map<string, string> global_paths ← empty
     mut map<string, bool> fun_is_local ← empty
     mut map<string, bool> fun_has_body ← empty
 
+    mut map<string, string> type_short ← empty
+
+    for from tbl.headers let h {
+        if h.kind ≡ "type" and h.path.length() ≻ 0 {
+            let list<string> segs ← h.path.split("::")
+
+            if segs.length() ≻ 0 {
+                type_short["§"(h.id)] ← segs[segs.length() - 1]
+            }
+        }
+    }
+
     for from tbl.headers let h {
         let string k ← "§"(h.id)
 
         if h.kind ≡ "fun" {
+            let string ∪ none aliased ← decl_table.resolve_inherent_impl_alias(mut tbl, h.slot_index, h.path, type_short)
             fun_paths[k] ← h.path
+
+            if aliased ≢ null {
+                fun_alias_paths[k] ← aliased
+            }
+
             fun_is_local[k] ← h.origin ≡ "local"
             fun_has_body[k] ← h.body_status ≡ "structured"
         }
@@ -2841,7 +2862,7 @@ fn build_env_from_table(mut decl_table.DeclTable tbl) → IrEnv {
     let IrDropIndex drops ← build_drop_index_from_lists(trait_decls, trait_impls, type_paths)
     let IrTraitIndex traits ← build_trait_index_from_lists(trait_decls, trait_impls, files)
     let int pw ← when tbl.pointer_width ≻ 0 then tbl.pointer_width else 64
-    return IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
+    return IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, fun_alias_paths ← fun_alias_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
 }
 
 @ public
@@ -2887,6 +2908,7 @@ fn build_env_from_value(value llbc_tree) → IrEnv {
     let value rc ← unwrap_node(value.get(translated, "runtime_checks"))
     let bool overflow ← when rc ⊨ map<string, value> then as_bool(value.get(rc, "overflow_checks"), true) else true
     mut map<string, string> fun_paths ← empty
+    mut map<string, string> fun_alias_paths ← empty
     mut map<string, string> type_paths ← empty
     mut map<string, string> global_paths ← empty
     mut map<string, bool> fun_is_local ← empty

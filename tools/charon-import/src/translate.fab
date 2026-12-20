@@ -933,7 +933,54 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
 
     if boundaries ≢ null and boundaries.active {
         let reach.ReachGraph traced ← reach.trace_reachable_from_table(mut tbl, decl_index, resolved_ids, boundaries)
-        ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← traced.nodes, edges ← traced.edges, bodies ← body_ids, blockers ← [], counts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← traced.counts.intrinsic_count, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← traced.counts.node_count, edge_count ← traced.counts.edge_count, boundary_count ← traced.counts.boundary_count, boundary_unmapped_count ← 0 }, complete ← true, boundary_refs ← traced.boundary_refs }
+        mut list<reach.ReachNode> canon_nodes ← []
+
+        for from traced.nodes let rn {
+            mut string rp ← rn.path
+
+            if rn.kind ≡ "fun" and rn.typed_id.starts_with("fun:") {
+                let string fid_k ← rn.typed_id.slice(4, rn.typed_id.length()) ⊥ ""
+
+                if fid_k.length() ≻ 0 and cenv.ir.fun_alias_paths.has(fid_k) {
+                    rp ← cenv.ir.fun_alias_paths[fid_k]
+                }
+            }
+
+            canon_nodes.append(reach.ReachNode { typed_id ← rn.typed_id, kind ← rn.kind, path ← rp, category ← rn.category, origin ← rn.origin, body_status ← rn.body_status, is_root ← rn.is_root, is_blocker ← rn.is_blocker, blocker_reason ← rn.blocker_reason, root_path ← rn.root_path })
+        }
+
+        mut list<reach.BoundaryRef> canon_brefs ← []
+
+        for from traced.boundary_refs let br {
+            mut string bp ← br.rust_path
+            mut bool mapped ← br.mapped
+            mut string ∪ none fmod ← br.faber_module
+            mut string ∪ none fsym ← br.faber_symbol
+            mut string ∪ none msha ← br.manifest_sha256
+
+            if br.kind ≡ "fun" and br.typed_id.starts_with("fun:") {
+                let string fid_k ← br.typed_id.slice(4, br.typed_id.length()) ⊥ ""
+
+                if fid_k.length() ≻ 0 and cenv.ir.fun_alias_paths.has(fid_k) {
+                    bp ← cenv.ir.fun_alias_paths[fid_k]
+
+                    if ¬ mapped {
+                        let boundary.BoundaryMatch abm ← boundary.match_boundary_path_kind(boundaries, bp, "fun")
+
+                        if abm.is_boundary and ¬ abm.ambiguous and abm.binding ≢ null {
+                            mapped ← true
+                            fmod ← abm.binding.faber_module
+                            fsym ← abm.binding.faber_symbol
+                            msha ← abm.manifest_sha256
+                        }
+                    }
+                }
+            }
+
+            canon_brefs.append(reach.BoundaryRef { typed_id ← br.typed_id, kind ← br.kind, rust_path ← bp, mapped ← mapped, faber_module ← fmod, faber_symbol ← fsym, manifest_sha256 ← msha })
+        }
+
+        ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← canon_nodes, edges ← traced.edges, bodies ← body_ids, blockers ← [], counts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← traced.counts.intrinsic_count, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← traced.counts.node_count, edge_count ← traced.counts.edge_count, boundary_count ← traced.counts.boundary_count, boundary_unmapped_count ← 0 }, complete ← true, boundary_refs ← canon_brefs }
     }
 
     let admit.AdmissionReport ok_adm ← admit.AdmissionReport { admitted ← true, policy_name ← "unified-core", checked_items ← body_ids, refusals ← [], diagnostics ← [] }

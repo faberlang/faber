@@ -144,6 +144,9 @@ class TypeRegistry {
     mut map<string, string> foreign_imports = empty
     mut map<string, string> foreign_binding_kinds = empty
     mut map<string, bool> foreign_enum_is_unit = empty
+    mut map<string, FaberType> foreign_transparent_newtypes = empty
+    mut map<string, FaberType> foreign_tuple_cache = empty
+    mut int next_foreign_tuple_id = 900000
     mut map<string, FaberType> scalar_cache = empty
     mut map<string, FaberType> in_progress_adts = empty
     mut map<string, int> spec_adt_ids = empty
@@ -503,6 +506,11 @@ fn is_hash_set_path(string path) → bool {
     return p ≡ "std::collections::hash::set::HashSet" or p ≡ "std::collections::hash_set::HashSet"
 }
 
+fn is_map_entry_path(string path) → bool {
+    let string p ← strip_adt_path(path)
+    return p ≡ "alloc::collections::btree::map::entry::Entry" or p ≡ "alloc::collections::btree::map::Entry" or p ≡ "std::collections::btree_map::Entry" or p ≡ "std::collections::hash::map::Entry" or p ≡ "std::collections::hash_map::Entry"
+}
+
 @ public
 fn is_nondet_hash_iter_type_path(string path) → bool {
     let string p ← strip_adt_path(path)
@@ -521,7 +529,7 @@ fn is_range_path(string path) → bool {
 
 fn is_iter_carrier_path(string path) → bool {
     let string p ← strip_adt_path(path)
-    return p.contains("core::slice::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("alloc::collections::btree::map::Iter") or p.contains("alloc::collections::btree::map::Keys") or p.contains("alloc::collections::btree::map::Values") or p.contains("alloc::collections::btree::map::IntoIter") or p.contains("alloc::collections::btree::map::entry::") or p.contains("alloc::collections::btree::set::Iter") or p.contains("alloc::collections::btree::set::IntoIter") or p.contains("core::iter::adapters::") or p.contains("core::str::iter::") or p.contains("core::str::pattern::") or p.contains("core::array::iter::") or p.contains("core::option::Iter") or p.contains("core::option::IntoIter")
+    return p.contains("core::slice::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("alloc::vec::splice::") or p.contains("alloc::collections::btree::map::Iter") or p.contains("alloc::collections::btree::map::Keys") or p.contains("alloc::collections::btree::map::Values") or p.contains("alloc::collections::btree::map::IntoIter") or p.contains("alloc::collections::btree::map::entry::") or p.contains("alloc::collections::btree::set::Iter") or p.contains("alloc::collections::btree::set::IntoIter") or p.contains("core::iter::adapters::") or p.contains("core::str::iter::") or p.contains("core::str::pattern::") or p.contains("core::array::iter::") or p.contains("core::option::Iter") or p.contains("core::option::IntoIter")
 }
 
 fn is_std_marker_path(string path) → bool {
@@ -653,6 +661,54 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             elems.append(lr.ty)
         }
 
+        let boundary.BoundarySet ∪ none bset_opt ← reg.boundaries
+
+        if bset_opt ≢ null and bset_opt.active and elems.length() ≽ 2 {
+            let boundary.BoundarySet bset ← bset_opt
+            mut list<string> rparts ← []
+
+            for from elems let el {
+                rparts.append(el.rust_type)
+            }
+
+            let string tuple_key ← "(§)"(rparts.join(", "))
+
+            if reg.foreign_tuple_cache.has(tuple_key) {
+                return TypeLowerResult { ty ← reg.foreign_tuple_cache[tuple_key], error ← null }
+            }
+
+            let string sk ← boundary.binding_symbol_kind_key(tuple_key, "type")
+
+            if bset.bindings_by_symbol_kind.has(sk) {
+                let boundary.BoundaryBinding tb ← bset.bindings_by_symbol_kind[sk]
+
+                if tb.has_fields and tb.fields.length() ≡ elems.length() {
+                    let int syn_id ← reg.next_foreign_tuple_id
+                    reg.next_foreign_tuple_id ↑
+                    let string skey ← "§"(syn_id)
+                    let string talias ← boundary.faber_module_alias(tb.faber_module)
+                    let string qname ← when talias.length() ≻ 0 then "§.§"(talias, tb.faber_symbol) else tb.faber_symbol
+                    mut list<LoweredField> tfields ← []
+                    mut int ti ← 0
+
+                    for from elems let el {
+                        let boundary.BoundaryFieldSpec bf ← tb.fields[ti]
+                        tfields.append(LoweredField { index ← ti, rust_name ← "§"(ti), faber_name ← bf.name, ty ← el, is_positional ← false })
+                        ti ↑
+                    }
+
+                    reg.foreign_imports[tb.faber_module] ← talias
+                    reg.foreign_module_aliases[skey] ← talias
+                    reg.foreign_binding_kinds[skey] ← "struct"
+                    reg.foreign_adts[skey] ← LoweredAdt { def_id ← syn_id, typed_id ← "tuple:§"(syn_id), rust_path ← tuple_key, faber_name ← tb.faber_symbol, adt_kind ← "struct", struct_kind ← "named", is_public ← true, is_recursive ← false, module_key ← talias, fields ← tfields, variants ← [] }
+                    reg.foreign_enum_is_unit[skey] ← false
+                    let FaberType tft ← FaberType { kind ← "struct", faber_type ← qname, rust_type ← tuple_key, def_id ← syn_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← elems, module_key ← talias }
+                    reg.foreign_tuple_cache[tuple_key] ← tft
+                    return TypeLowerResult { ty ← tft, error ← null }
+                }
+            }
+        }
+
         return TypeLowerResult { ty ← ensure_tuple_class(mut reg, elems), error ← null }
     }
 
@@ -757,11 +813,15 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return TypeLowerResult { ty ← make_scalar_type("str", "string", tpath, false, false, false, false, true, 0), error ← null }
         }
 
+        if strip_adt_path(tpath) ≡ "core::cmp::Ordering" or strip_adt_path(tpath) ≡ "std::cmp::Ordering" {
+            return TypeLowerResult { ty ← make_scalar_type("scalar", "int", tpath, false, false, false, false, false, 64), error ← null }
+        }
+
         if is_fmt_carrier_path(tpath) {
             return TypeLowerResult { ty ← FaberType { kind ← "fmt_carrier", faber_type ← "string", rust_type ← tpath, def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← "" }, error ← null }
         }
 
-        if is_iter_carrier_path(tpath) or is_std_marker_path(tpath) {
+        if is_iter_carrier_path(tpath) or is_std_marker_path(tpath) or is_map_entry_path(tpath) {
             return TypeLowerResult { ty ← FaberType { kind ← "iter_carrier", faber_type ← "void", rust_type ← tpath, def_id ← ir_ty.adt_def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← true, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← "" }, error ← null }
         }
 
@@ -958,6 +1018,10 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return TypeLowerResult { ty ← reg.in_progress_adts[dkey], error ← null }
         }
 
+        if reg.foreign_transparent_newtypes.has(dkey) {
+            return TypeLowerResult { ty ← reg.foreign_transparent_newtypes[dkey], error ← null }
+        }
+
         if reg.foreign_adts.has(dkey) {
             let LoweredAdt fadt ← reg.foreign_adts[dkey]
             let string alias ← reg.foreign_module_aliases.get(dkey) ⁇ ""
@@ -1039,6 +1103,10 @@ fn parse_boundary_field_type(string ∪ none raw_ty) → FaberType {
     let string t ← (raw_ty ⁇ "").trim()
 
     if t.length() ≻ 0 {
+        if t ≡ "int" {
+            return make_scalar_type("scalar", "int", "int", false, false, false, false, false, 64)
+        }
+
         let FaberType ∪ none sc ← lower_scalar_name(t, 64)
 
         if sc ≢ null then return sc
@@ -1123,6 +1191,18 @@ fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, int d
         if eerr ≢ null then return record_diag(mut reg, eerr)
     }
 
+    if boundary.is_transparent_primitive_newtype(b) {
+        let FaberType base_ty ← parse_boundary_field_type(b.faber_symbol)
+        let FaberType newtype_ft ← FaberType { kind ← base_ty.kind, faber_type ← base_ty.faber_type, rust_type ← rpath, def_id ← def_id, is_unsigned ← base_ty.is_unsigned, is_float ← base_ty.is_float, is_bool ← base_ty.is_bool, is_char ← base_ty.is_char, is_str ← base_ty.is_str, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← true, bit_width ← base_ty.bit_width, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← "" }
+        reg.foreign_transparent_newtypes[dkey] ← newtype_ft
+        reg.foreign_module_aliases[dkey] ← ""
+        reg.foreign_binding_kinds[dkey] ← b.kind
+        reg.foreign_adts[dkey] ← LoweredAdt { def_id ← def_id, typed_id ← td.meta.typed_id, rust_path ← rpath, faber_name ← b.faber_symbol, adt_kind ← "newtype", struct_kind ← "tuple", is_public ← true, is_recursive ← false, module_key ← "", fields ← [LoweredField { index ← 0, rust_name ← "0", faber_name ← "0", ty ← base_ty, is_positional ← true }], variants ← [] }
+        reg.foreign_enum_is_unit[dkey] ← false
+        reg.visit_state[dkey] ← 2
+        return null
+    }
+
     let string alias ← boundary.faber_module_alias(b.faber_module)
     reg.foreign_imports[b.faber_module] ← alias
     reg.foreign_module_aliases[dkey] ← alias
@@ -1157,7 +1237,8 @@ fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, int d
                 fty ← fr.ty
             }
 
-            lfields.append(LoweredField { index ← f.index, rust_name ← f.rust_name, faber_name ← safe_field_name(f.rust_name, f.index, f.is_positional), ty ← fty, is_positional ← f.is_positional })
+            let string f_fname ← when ¬ f.is_positional and f.rust_name.length() ≻ 0 then f.rust_name else safe_field_name(f.rust_name, f.index, f.is_positional)
+            lfields.append(LoweredField { index ← f.index, rust_name ← f.rust_name, faber_name ← f_fname, ty ← fty, is_positional ← f.is_positional })
         }
     }
     elif td.kind ≡ "enum" {

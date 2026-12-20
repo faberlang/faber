@@ -794,6 +794,263 @@ fn build_subset_llbc_value(mut DeclTable tbl, list<string> reachable_ids) → va
     return root ↦ value
 }
 
+fn scan_json_object_end(string text, int start_pos) → int {
+    let list<b8> raw ↤ text
+    mut int depth ← 0
+    mut bool in_str ← false
+    mut bool esc ← false
+    mut int i ← start_pos
+
+    for ∞ while i ≺ raw.length() {
+        let int b ← (raw[i] ↦ u8) ↦ int
+
+        if in_str {
+            if esc {
+                esc ← false
+            }
+            elif b ≡ 92 {
+                esc ← true
+            }
+            elif b ≡ 34 {
+                in_str ← false
+            }
+
+            i ↑
+            continue
+        }
+
+        if b ≡ 34 {
+            in_str ← true
+        }
+        elif b ≡ 123 or b ≡ 91 {
+            depth ↑
+        }
+        elif b ≡ 125 or b ≡ 93 {
+            depth ↓
+
+            if depth ≡ 0 then return i + 1
+        }
+
+        i ↑
+    }
+
+    return -1
+}
+
+fn extract_item_meta_name_json(mut DeclTable tbl, int slot_index) → string ∪ none {
+    let intake.DeclSlice ∪ none sl ← get_decl_slice(tbl, "fun", slot_index)
+
+    if sl ≡ null or sl.is_null or sl.offset ≺ 0 or sl.length ≼ 0 then return null
+
+    let int probe_len ← when sl.length ≻ 8192 then 8192 else sl.length
+    mut string ∪ none text_opt ← read_slice_text(mut tbl, sl.offset, probe_len)
+
+    if text_opt ≡ null then return null
+
+    mut string tval ← text_opt
+    mut int ∪ none marker ← tval.find(«"name":»)
+
+    if marker ≡ null and probe_len ≺ sl.length {
+        text_opt ← read_slice_text(mut tbl, sl.offset, sl.length)
+
+        if text_opt ≡ null then return null
+
+        tval ← text_opt
+        marker ← tval.find(«"name":»)
+    }
+
+    if marker ≡ null then return null
+
+    let list<b8> raw ↤ tval
+    mut int pos ← marker + 7
+
+    for ∞ while pos ≺ raw.length() {
+        let int b ← (raw[pos] ↦ u8) ↦ int
+
+        if b ≡ 32 or b ≡ 9 or b ≡ 10 or b ≡ 13 {
+            pos ↑
+        }
+        else {
+            break
+        }
+    }
+
+    mut int end_pos ← scan_json_object_end(tval, pos)
+
+    if end_pos ≼ pos and probe_len ≺ sl.length {
+        text_opt ← read_slice_text(mut tbl, sl.offset, sl.length)
+
+        if text_opt ≡ null then return null
+
+        tval ← text_opt
+        marker ← tval.find(«"name":»)
+
+        if marker ≡ null then return null
+
+        pos ← marker + 7
+        let list<b8> full_raw ↤ tval
+
+        for ∞ while pos ≺ full_raw.length() {
+            let int b ← (full_raw[pos] ↦ u8) ↦ int
+
+            if b ≡ 32 or b ≡ 9 or b ≡ 10 or b ≡ 13 {
+                pos ↑
+            }
+            else {
+                break
+            }
+        }
+
+        end_pos ← scan_json_object_end(tval, pos)
+    }
+
+    if end_pos ≼ pos then return null
+
+    do {
+        return tval.slice(pos, end_pos)
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn parse_small_json_val(string snippet) → value {
+    do {
+        let json doc ← json_codec.parse(snippet)
+        return doc ↦ value
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn unwrap_dedup_node(mut DeclTable tbl, int ns_id, value node, int depth) → value {
+    if depth ≻ 16 or node ⊭ map<string, value> then return node
+
+    let value untag ← value.get(node, "Untagged")
+
+    if untag ⊭ none then return unwrap_dedup_node(mut tbl, ns_id, untag, depth + 1)
+
+    let value val_pair ← value.get(node, "Value")
+
+    if val_pair ⊨ list<value> {
+        let list<value> items ↤ val_pair ⊥ []
+
+        if items.length() ≡ 2 then return unwrap_dedup_node(mut tbl, ns_id, items[1], depth + 1)
+    }
+
+    let value did_v ← value.get(node, "Deduplicated")
+
+    if did_v ⊨ int {
+        let int did ↤ did_v ⊥ -1
+        let int off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
+        let int len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
+        let string ∪ none sub_txt ← read_slice_text(mut tbl, off, len)
+
+        if sub_txt ≢ null {
+            return unwrap_dedup_node(mut tbl, ns_id, parse_small_json_val(sub_txt), depth + 1)
+        }
+    }
+
+    return node
+}
+
+@ public
+fn resolve_inherent_impl_type_id(mut DeclTable tbl, int slot_index) → int ∪ none {
+    let string ∪ none name_json ← extract_item_meta_name_json(mut tbl, slot_index)
+
+    if name_json ≡ null then return null
+
+    let value name_node ← unwrap_dedup_node(mut tbl, dedup.NS_ID_NAME, parse_small_json_val(name_json), 0)
+
+    if name_node ⊭ map<string, value> then return null
+
+    let value parent_raw ← value.get(name_node, "parent")
+
+    if parent_raw ⊨ none then return null
+
+    let value parent_node ← unwrap_dedup_node(mut tbl, dedup.NS_ID_NAME, parent_raw, 0)
+
+    if parent_node ⊭ map<string, value> then return null
+
+    let value elem_node ← value.get(parent_node, "elem")
+
+    if elem_node ⊭ map<string, value> then return null
+
+    let value impl_node ← value.get(elem_node, "Impl")
+
+    if impl_node ⊭ map<string, value> then return null
+
+    mut value ty_raw ← null
+    let value ty_impl ← value.get(impl_node, "Ty")
+
+    if ty_impl ⊨ map<string, value> {
+        let value kind_v ← value.get(ty_impl, "kind")
+        let string kind_s ← when kind_v ⊨ string then kind_v ↦ string ⊥ "" else ""
+
+        if kind_s.length() ≻ 0 and kind_s ≢ "InherentImplBlock" then return null
+
+        let value sb ← value.get(ty_impl, "skip_binder")
+        ty_raw ← when sb ⊭ none then sb else ty_impl
+    }
+    else {
+        let value inh ← value.get(impl_node, "Inherent")
+
+        if inh ⊭ map<string, value> then return null
+
+        let value ity ← value.get(inh, "ty")
+        ty_raw ← when ity ⊭ none then ity else inh
+    }
+
+    let value ty_node ← unwrap_dedup_node(mut tbl, dedup.NS_ID_TYPE, ty_raw, 0)
+
+    if ty_node ⊭ map<string, value> then return null
+
+    let value adt_v ← value.get(ty_node, "Adt")
+
+    if adt_v ⊭ map<string, value> then return null
+
+    let value id_v ← value.get(adt_v, "id")
+
+    if id_v ⊨ int then return id_v ↦ int ⊥ -1
+
+    return null
+}
+
+@ public
+fn resolve_inherent_impl_alias(mut DeclTable tbl, int slot_index, string path, map<string, string> type_short) → string ∪ none {
+    if ¬ path.contains("::<impl>::") then return null
+
+    let list<string> segs ← path.split("::")
+
+    if segs.length() ≺ 2 or segs[segs.length() - 2] ≢ "<impl>" then return null
+
+    let int ∪ none impl_tid ← resolve_inherent_impl_type_id(mut tbl, slot_index)
+
+    if impl_tid ≡ null then return null
+
+    let string ∪ none short_name ← type_short.get("§"(impl_tid))
+
+    if short_name ≡ null then return null
+
+    mut list<string> out ← []
+    let int target_idx ← segs.length() - 2
+    mut int i ← 0
+
+    for from segs let seg {
+        out.append(when i ≡ target_idx then short_name else seg)
+        i ↑
+    }
+
+    let string resolved ← out.join("::")
+
+    if resolved ≡ path then return null
+
+    return resolved
+}
+
 +++ faber test
 import from "norma:value"
 
@@ -827,6 +1084,30 @@ describe "DeclTable lazy full-namespace deduplication" {
                 let value tr0 ← value.get(trs[0], "Untagged")
                 assert (value.get(tr0, "trait_decl_ref") ⊨ map<string, value>)
             }
+        }
+    }
+
+    test "resolves Deduplicated InherentImplBlock alias and rejects non-inherent impl blocks" {
+        let list<b8> bytes ↤ «{"charon_version":"0.1.343","has_errors":false,"translated":{"crate_name":"demo","target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"files":[{"id":0,"name":{"Local":"src/lib.rs"}}],"short_names":[],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[10,{"parent":null,"elem":{"Ident":["Widget",0]}}]},"span":{"Value":[1,{"data":{"file_id":0,"beg":{"line":1,"col":0},"end":{"line":1,"col":10}},"generated_from_span":null}]}},"kind":{"Struct":[]},"generics":{"types":[{"Value":[20,{"Adt":{"id":0,"generics":{"regions":[],"types":[],"const_generics":[],"trait_refs":[]}}}]}],"const_generics":[],"trait_refs":[]}}}],"trait_decls":[],"trait_impls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[12,{"parent":{"Value":[11,{"parent":{"Deduplicated":10},"elem":{"Impl":{"Ty":{"kind":"InherentImplBlock","skip_binder":{"Deduplicated":20}}}}}]},"elem":{"Ident":["compute",0]}}]},"span":{"Deduplicated":1}},"signature":{"inputs":[],"output":{"Tuple":[]}},"generics":{"types":[],"const_generics":[],"trait_refs":[]},"body":{"Structured":{"locals":{},"body":{"statements":[]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[14,{"parent":{"Value":[13,{"parent":{"Deduplicated":10},"elem":{"Impl":{"Ty":{"kind":"TraitImplBlock","skip_binder":{"Deduplicated":20}}}}}]},"elem":{"Ident":["other",0]}}]},"span":{"Deduplicated":1}},"signature":{"inputs":[],"output":{"Tuple":[]}},"generics":{"types":[],"const_generics":[],"trait_refs":[]},"body":{"Structured":{"locals":{},"body":{"statements":[]}}}}}]}}»
+        let DeclTableLoadResult loaded ← load_decl_table_from_bytes("mem.json", bytes, 1048576, 64)
+        assert loaded.ok
+        assert loaded.table ≢ null
+
+        if loaded.table ≢ null {
+            mut DeclTable tbl ← copy loaded.table
+            let map<string, string> tshort ← { "0": "Widget" }
+            let int ∪ none inh_tid ← resolve_inherent_impl_type_id(mut tbl, 0)
+            assert (inh_tid ⁇ -1) ≡ 0
+            let string ∪ none alias_ok ← resolve_inherent_impl_alias(mut tbl, 0, "demo::<impl>::compute", tshort)
+            assert (alias_ok ⁇ "") ≡ "demo::Widget::compute"
+            # Non-inherent impl block kind returns null.
+            let int ∪ none trait_tid ← resolve_inherent_impl_type_id(mut tbl, 1)
+            assert trait_tid ≡ null
+            let string ∪ none alias_trait ← resolve_inherent_impl_alias(mut tbl, 1, "demo::<impl>::other", tshort)
+            assert alias_trait ≡ null
+            # Path without `<impl>` returns null early.
+            let string ∪ none alias_plain ← resolve_inherent_impl_alias(mut tbl, 0, "demo::plain", tshort)
+            assert alias_plain ≡ null
         }
     }
 }
