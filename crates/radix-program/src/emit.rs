@@ -585,51 +585,74 @@ pub fn compile_package_clif_with_arguments(
     mir_seams: &crate::mir::MirSeams,
     argumenta: &[String],
 ) -> CompileResult {
+    compile_package_clif_with_arguments_and_host_mir_cache(
+        config, input, mir_seams, argumenta, None,
+    )
+}
+
+/// Compile a package for CLIF with concrete run arguments and an optional plain-host local MIR
+/// cache context.
+///
+/// Passing `None` matches [`compile_package_clif_with_arguments`] exactly. When `Some`, eligible
+/// local sibling modules may reuse validated schema-4 MIR from the cache, relocate symbols,
+/// nominals, variants, closure environments, and function IDs into the merged program, and
+/// revalidate the merged program before whole-program CLIF object or JIT emission.
+#[cfg(feature = "mir-clif")]
+#[must_use]
+pub fn compile_package_clif_with_arguments_and_host_mir_cache(
+    config: &Config,
+    input: &Path,
+    mir_seams: &crate::mir::MirSeams,
+    argumenta: &[String],
+    host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
+) -> CompileResult {
     let mut analysis_diagnostics: Vec<Diagnostic> = Vec::new();
-    let emitted = crate::mir::with_interpreted_lowered_package_mir_and_native_help(
-        config,
-        input,
-        argumenta,
-        mir_seams,
-        |lowered, native_help, retained| {
-            analysis_diagnostics = retained.to_vec();
-            if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
-                return Err(vec![diagnostic]);
-            }
-            let declined =
-                |error: radix_mir_clif::ClifError| vec![clif_refusal_diagnostic(input, error)];
-            match &config.clif_engine {
-                radix_module::ClifEngine::Object => {
-                    // The empty route binds the runtime archive's host-tensor
-                    // entries: dense tensor values and the tensor collection and
-                    // arithmetic operations link against `runtime/clif`, while
-                    // every kernel dispatch stays refused by name.
-                    let route = radix_mir_clif::capability::DeviceRoute::default();
-                    radix_mir_clif::emit_object_with_cli_help(
+    let emitted =
+        crate::mir::with_interpreted_lowered_package_mir_and_native_help_with_host_mir_cache(
+            config,
+            input,
+            argumenta,
+            mir_seams,
+            host_mir_cache,
+            |lowered, native_help, retained| {
+                analysis_diagnostics = retained.to_vec();
+                if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
+                    return Err(vec![diagnostic]);
+                }
+                let declined =
+                    |error: radix_mir_clif::ClifError| vec![clif_refusal_diagnostic(input, error)];
+                match &config.clif_engine {
+                    radix_module::ClifEngine::Object => {
+                        // The empty route binds the runtime archive's host-tensor
+                        // entries: dense tensor values and the tensor collection and
+                        // arithmetic operations link against `runtime/clif`, while
+                        // every kernel dispatch stays refused by name.
+                        let route = radix_mir_clif::capability::DeviceRoute::default();
+                        radix_mir_clif::emit_object_with_cli_help(
+                            &lowered.validated,
+                            &lowered.interner,
+                            &route,
+                            native_help.map(str::to_owned),
+                        )
+                        .map(|object| {
+                            radix_module::Output::ClifObject(radix_module::ClifObjectOutput {
+                                bytes: object.bytes,
+                            })
+                        })
+                        .map_err(declined)
+                    }
+                    radix_module::ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
                         &lowered.validated,
                         &lowered.interner,
-                        &route,
-                        native_help.map(str::to_owned),
+                        &runtime.symbols(),
                     )
-                    .map(|object| {
-                        radix_module::Output::ClifObject(radix_module::ClifObjectOutput {
-                            bytes: object.bytes,
-                        })
+                    .map(|program| {
+                        radix_module::Output::ClifJit(radix_module::ClifJitOutput { program })
                     })
-                    .map_err(declined)
+                    .map_err(declined),
                 }
-                radix_module::ClifEngine::Jit(runtime) => radix_mir_clif::emit_jit(
-                    &lowered.validated,
-                    &lowered.interner,
-                    &runtime.symbols(),
-                )
-                .map(|program| {
-                    radix_module::Output::ClifJit(radix_module::ClifJitOutput { program })
-                })
-                .map_err(declined),
-            }
-        },
-    );
+            },
+        );
     match emitted {
         Ok(Ok(output)) => CompileResult {
             output: Some(output),

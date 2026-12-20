@@ -229,6 +229,29 @@ pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
     seams: &MirSeams,
     run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>, &[Diagnostic]) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
+    with_interpreted_lowered_package_mir_and_native_help_with_host_mir_cache(
+        config, input, argumenta, seams, None, run,
+    )
+}
+
+/// [`with_interpreted_lowered_package_mir_and_native_help`] with an optional plain-host local MIR
+/// cache context so eligible local modules can mix cached schema-4 MIR with freshly lowered units.
+///
+/// Passing `None` matches [`with_interpreted_lowered_package_mir_and_native_help`] exactly.
+///
+/// # Errors
+/// As [`with_interpreted_lowered_package_mir_and_native_help`].
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
+pub fn with_interpreted_lowered_package_mir_and_native_help_with_host_mir_cache<R>(
+    config: &Config,
+    input: &Path,
+    argumenta: &[String],
+    seams: &MirSeams,
+    host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>, &[Diagnostic]) -> R,
+) -> Result<R, Vec<Diagnostic>> {
     #[cfg(feature = "mir-clif")]
     let cli_mode = match &config.clif_engine {
         radix_module::ClifEngine::Object => CliPlanningMode::NativeProcess,
@@ -236,13 +259,15 @@ pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
     };
     #[cfg(not(feature = "mir-clif"))]
     let cli_mode = CliPlanningMode::Parsed;
-    with_prepared_package_mir_with_cli_mode_and_consumer(
+    with_prepared_package_mir_for_consumer(
         config,
         input,
         argumenta,
         cli_mode,
         PackageMirConsumer::Interpreted,
         seams,
+        None,
+        host_mir_cache,
         |prepared, lowered| {
             Ok(run(
                 lowered,
@@ -662,7 +687,7 @@ pub(super) fn with_prepared_package_mir_with_cli_mode_and_consumer<R>(
     run: impl for<'a> FnOnce(&PreparedPackageMir<'a>, &LoweredMirUnit<'a>) -> Result<R, Vec<Diagnostic>>,
 ) -> Result<R, Vec<Diagnostic>> {
     with_prepared_package_mir_for_consumer(
-        config, input, argumenta, cli_mode, consumer, seams, None, run,
+        config, input, argumenta, cli_mode, consumer, seams, None, None, run,
     )
 }
 
@@ -677,6 +702,7 @@ fn with_prepared_package_mir_for_consumer<R>(
     cli_inspector: Option<
         &dyn Fn(&radix_module::driver::AnalyzedModule, &Path) -> Result<(), Vec<Diagnostic>>,
     >,
+    host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
     run: impl for<'a> FnOnce(&PreparedPackageMir<'a>, &LoweredMirUnit<'a>) -> Result<R, Vec<Diagnostic>>,
 ) -> Result<R, Vec<Diagnostic>> {
     // Resolve execution policy before analysis rather than retargeting only the lowered result:
@@ -709,7 +735,7 @@ fn with_prepared_package_mir_for_consumer<R>(
             loaded_links: None,
             analysis_library_cache: Some(analysis_library_cache),
             timing,
-            host_mir_cache: None,
+            host_mir_cache,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -894,6 +920,7 @@ pub(crate) fn with_inspected_cli_package_mir<R>(
         PackageMirConsumer::Interpreted,
         seams,
         Some(inspect),
+        None,
         run,
     )
 }

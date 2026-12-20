@@ -2233,3 +2233,479 @@ main {
         assert_eq!(second, fresh, "{label}: repeat run must match fresh MIR");
     }
 }
+
+#[test]
+fn local_host_mir_diamond_colliding_ids_and_closures_match_fresh() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-diamond-closures");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+
+    let shared_path = pkg_root.join("src").join("shared.fab");
+    let left_path = pkg_root.join("src").join("left.fab");
+    let right_path = pkg_root.join("src").join("right.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+
+    let shared_v1 = r#"+++
+locale = "en"
++++
+
+@ public
+class Item {
+    let int base
+}
+
+@ public
+fn score(Item item) → int {
+    return item.base * 2
+}
+"#;
+    // Intentionally identical local struct, enum, function, and closure structure in both
+    // siblings so their unit-local numeric IDs collide before relocation.
+    let left_source = r#"+++
+locale = "en"
++++
+
+import from "./shared" shared
+
+@ public
+class Box {
+    let int value
+}
+
+@ public
+enum Tag {
+    low,
+    high
+}
+
+fn _apply((int) capture → int f, int x) → int {
+    return f(x)
+}
+
+@ public
+fn compute(Box b) → int {
+    let int bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (int n) capture → int ∴ n + bias, 3)
+}
+
+@ public
+fn label(Tag t) → int {
+    switch t {
+        case Tag.low {
+            return 10
+        }
+        case Tag.high {
+            return 20
+        }
+    }
+}
+"#;
+    let right_source = r#"+++
+locale = "en"
++++
+
+import from "./shared" shared
+
+@ public
+class Box {
+    let int value
+}
+
+@ public
+enum Tag {
+    low,
+    high
+}
+
+fn _apply((int) capture → int f, int x) → int {
+    return f(x)
+}
+
+@ public
+fn compute(Box b) → int {
+    let int bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (int n) capture → int ∴ n + bias + 100, 5)
+}
+
+@ public
+fn label(Tag t) → int {
+    switch t {
+        case Tag.low {
+            return 30
+        }
+        case Tag.high {
+            return 40
+        }
+    }
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./left" left
+import from "./right" right
+
+main {
+    let int a ← left.compute(left.Box { value = 4 })
+    let int b ← right.compute(right.Box { value = 6 })
+    print a + b + left.label(left.Tag.high) + right.label(right.Tag.low)
+}
+"#;
+
+    fs::write(&shared_path, shared_v1).expect("write shared.fab");
+    fs::write(&left_path, left_source).expect("write left.fab");
+    fs::write(&right_path, right_source).expect("write right.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let fresh_v1 = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+    // Cold run lowers shared + left + right (3 sibling units).
+    let cold = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 3);
+    assert_eq!(cold, fresh_v1);
+
+    // Edit only shared.fab's body -> shared lowers freshly while left + right hit cached MIR.
+    let shared_v2 = shared_v1.replace("item.base * 2", "item.base * 3 + 1");
+    fs::write(&shared_path, &shared_v2).expect("edit shared.fab body");
+    let fresh_v2 = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+
+    let mixed = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        2,
+        "unchanged left and right siblings must reuse cached MIR"
+    );
+    assert_eq!(
+        crate::mir::lower::take_local_host_mir_lowering_calls(),
+        1,
+        "only edited shared.fab must lower freshly"
+    );
+    assert_eq!(
+        mixed, fresh_v2,
+        "mixed cached+fresh diamond merge with closures must match fresh lowering"
+    );
+}
+
+#[test]
+fn local_host_mir_rejects_corrupted_callee_and_swapped_function_name_fail_closed() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-corrupt-coherence");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+
+    let helper_path = pkg_root.join("src").join("helper.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    let helper_source = r#"+++
+locale = "en"
++++
+
+@ public
+fn alpha() → int {
+    return 11
+}
+
+@ public
+fn beta() → int {
+    return 29
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.alpha() + helper.beta()
+}
+"#;
+    fs::write(&helper_path, helper_source).expect("write helper.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+    let fresh = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+
+    // Grab the published record + valid blob bytes, then tamper with the symbol table
+    // (swapping alpha/beta names so the document still decodes as valid schema-4 MIR!) and
+    // re-publish under the exact same manifest record digest.
+    let pinned = cache
+        .managed_cache()
+        .store()
+        .open_pinned_generation()
+        .expect("open pinned")
+        .expect("pinned generation");
+    let record = pinned.manifest().artifacts[0].clone();
+    let original_bytes = match pinned.read_artifact(&record).expect("read blob") {
+        crate::ir_cache::BlobReadOutcome::Hit(bytes) => bytes,
+        other => panic!("expected blob hit, got {other:?}"),
+    };
+    drop(pinned);
+
+    let original_text = String::from_utf8(original_bytes).expect("utf8 mir");
+    let swapped_text = original_text
+        .replace("\"alpha\"", "\"__tmp_swap__\"")
+        .replace("\"beta\"", "\"alpha\"")
+        .replace("\"__tmp_swap__\"", "\"beta\"");
+    assert_ne!(
+        swapped_text, original_text,
+        "symbol swap must mutate payload"
+    );
+    assert!(
+        crate::ir_cache::validate_self_contained_mir_bytes(swapped_text.as_bytes()).is_ok(),
+        "swapped document must still be valid standalone schema-4 MIR"
+    );
+
+    let new_digest = match cache
+        .managed_cache()
+        .publish_blob_bytes(
+            swapped_text.as_bytes(),
+            crate::ir_cache::PayloadEncoding::Text,
+        )
+        .expect("publish tampered blob")
+    {
+        crate::ir_cache::CacheOpOutcome::Completed((digest, _)) => digest,
+        other => panic!("expected published blob, got {other:?}"),
+    };
+    let original_manifest = cache
+        .managed_cache()
+        .store()
+        .open_pinned_generation()
+        .expect("reopen pinned")
+        .expect("pinned generation")
+        .manifest()
+        .clone();
+    let mut tampered_artifacts = original_manifest.artifacts.clone();
+    tampered_artifacts[0].payload_digest = new_digest;
+    let tampered_manifest = crate::ir_cache::GenerationManifest::build(
+        original_manifest.package,
+        original_manifest.entry,
+        original_manifest.derivation_inputs_digest,
+        tampered_artifacts,
+        original_manifest.links,
+    )
+    .expect("build tampered manifest");
+    cache
+        .managed_cache()
+        .update_generation(
+            &tampered_manifest,
+            crate::ir_cache::MergeConflictPolicy::PreferIncoming,
+        )
+        .expect("update generation with tampered blob");
+
+    let recovered = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "swapped function name inside cached schema-4 MIR must fail closed"
+    );
+    assert_eq!(
+        crate::mir::lower::take_local_host_mir_lowering_calls(),
+        1,
+        "corrupted cached MIR must fall back to fresh lowering"
+    );
+    assert_eq!(
+        recovered, fresh,
+        "fallback must match fresh lowering exactly"
+    );
+}
+
+#[test]
+fn local_host_mir_rejects_dangling_definition_callee_fail_closed() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-dangling-callee");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+
+    let helper_path = pkg_root.join("src").join("helper.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    let helper_source = r#"+++
+locale = "en"
++++
+
+fn inner(int x) → int {
+    return x + 1
+}
+
+@ public
+fn outer(int x) → int {
+    return inner(x) * 2
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.outer(20)
+}
+"#;
+    fs::write(&helper_path, helper_source).expect("write helper.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+    let fresh = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+
+    // Replace `MirCallee::Function(0)` with a dangling `MirCallee::Definition { source: 999999 }`
+    // inside the cached schema-4 blob and re-publish it under the matching digest.
+    let pinned = cache
+        .managed_cache()
+        .store()
+        .open_pinned_generation()
+        .expect("open pinned")
+        .expect("pinned generation");
+    let record = pinned.manifest().artifacts[0].clone();
+    let original_bytes = match pinned.read_artifact(&record).expect("read blob") {
+        crate::ir_cache::BlobReadOutcome::Hit(bytes) => bytes,
+        other => panic!("expected blob hit, got {other:?}"),
+    };
+    drop(pinned);
+
+    // Mutate the lowered `MirCallee::Definition { source }` to a dangling DefId inside the
+    // cached schema-4 blob and re-publish it under the matching SHA-256 digest.
+    let original_text = String::from_utf8(original_bytes).expect("utf8 mir");
+    let def_marker = "(Definition\n";
+    let alt_marker = "Definition";
+    let source_needle = if original_text.contains(def_marker) || original_text.contains(alt_marker)
+    {
+        original_text
+            .find("Definition")
+            .and_then(|start| {
+                let tail = &original_text[start..];
+                let src_pos = tail.find("(source ")?;
+                let end = tail[src_pos..].find(')')?;
+                Some(tail[src_pos..=src_pos + end].to_owned())
+            })
+            .expect("Definition callee must carry (source N)")
+    } else {
+        panic!("fixture must contain a Definition callee to corrupt");
+    };
+    let mutated_text = original_text.replacen(&source_needle, "(source 999999)", 1);
+    assert_ne!(
+        mutated_text, original_text,
+        "fixture must contain a direct function call to corrupt"
+    );
+    let decoded_ok =
+        crate::ir_cache::validate_self_contained_mir_bytes(mutated_text.as_bytes()).is_ok();
+    assert!(
+        decoded_ok,
+        "dangling definition callee still decodes in standalone schema-4 validation"
+    );
+
+    let new_digest = match cache
+        .managed_cache()
+        .publish_blob_bytes(
+            mutated_text.as_bytes(),
+            crate::ir_cache::PayloadEncoding::Text,
+        )
+        .expect("publish dangling blob")
+    {
+        crate::ir_cache::CacheOpOutcome::Completed((digest, _)) => digest,
+        other => panic!("expected published blob, got {other:?}"),
+    };
+    let original_manifest = cache
+        .managed_cache()
+        .store()
+        .open_pinned_generation()
+        .expect("reopen pinned")
+        .expect("pinned generation")
+        .manifest()
+        .clone();
+    let mut tampered_artifacts = original_manifest.artifacts.clone();
+    tampered_artifacts[0].payload_digest = new_digest;
+    let tampered_manifest = crate::ir_cache::GenerationManifest::build(
+        original_manifest.package,
+        original_manifest.entry,
+        original_manifest.derivation_inputs_digest,
+        tampered_artifacts,
+        original_manifest.links,
+    )
+    .expect("build tampered manifest");
+    cache
+        .managed_cache()
+        .update_generation(
+            &tampered_manifest,
+            crate::ir_cache::MergeConflictPolicy::PreferIncoming,
+        )
+        .expect("update generation with dangling callee");
+
+    let recovered = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "dangling cross-unit definition callee must fail closed"
+    );
+    assert_eq!(
+        crate::mir::lower::take_local_host_mir_lowering_calls(),
+        1,
+        "dangling cached MIR must recover via fresh lowering"
+    );
+    assert_eq!(
+        recovered, fresh,
+        "fallback must match fresh lowering exactly"
+    );
+}
+
+#[test]
+fn append_shifted_parts_rejects_colliding_closure_environment_id() {
+    let mut merged_program = radix_mir::MirProgram {
+        functions: Vec::new(),
+    };
+    let mut merged_envs = vec![radix_mir::MirClosureEnvironment {
+        id: radix_mir::MirClosureEnvironmentId(0),
+        function: radix_mir::MirFunctionId(0),
+        value_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),
+        environment_local: radix_mir::MirLocalId(0),
+        captures: Vec::new(),
+    }];
+    let mut incoming_program = radix_mir::MirProgram {
+        functions: Vec::new(),
+    };
+    let mut incoming_envs = vec![radix_mir::MirClosureEnvironment {
+        id: radix_mir::MirClosureEnvironmentId(0),
+        function: radix_mir::MirFunctionId(0),
+        value_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),
+        environment_local: radix_mir::MirLocalId(0),
+        captures: Vec::new(),
+    }];
+
+    let err = crate::mir::lower::append_shifted_parts(
+        &mut merged_program,
+        &mut merged_envs,
+        &mut incoming_program,
+        &mut incoming_envs,
+        &[],
+        &[],
+        Path::new("fixture.fab"),
+    )
+    .expect_err("colliding closure environment ID must fail closed");
+    assert_eq!(
+        err[0].issue(),
+        Some("package_mir_duplicate_closure_environment")
+    );
+}

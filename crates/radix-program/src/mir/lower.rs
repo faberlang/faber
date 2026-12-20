@@ -3369,6 +3369,26 @@ pub(super) fn append_shifted_parts(
         diagnostic_path,
     )?;
     shift_program_ids(program, closure_environments, offset);
+    let existing_envs: std::collections::BTreeSet<_> = merged_closure_environments
+        .iter()
+        .map(|environment| environment.id.0)
+        .collect();
+    if let Some(duplicate) = closure_environments
+        .iter()
+        .find(|environment| existing_envs.contains(&environment.id.0))
+    {
+        return Err(vec![
+            mir_issue_diag(
+                diagnostic_path,
+                "package_mir_duplicate_closure_environment",
+                format!(
+                    "package MIR append found colliding closure environment id#{}",
+                    duplicate.id.0
+                ),
+            )
+            .with_arg("environment_id", duplicate.id.0.to_string()),
+        ]);
+    }
     // Closure environments are collected on the Vec and folded into a fresh
     // ValidatedMir token after all merges complete (rebuild_merged_validated).
     merged_closure_environments.append(closure_environments);
@@ -3389,6 +3409,7 @@ fn remap_closure_environment_symbols(
     for environment in environments {
         for capture in &mut environment.captures {
             capture.name = remap_symbol(capture.name, source, target);
+            super::remap::remap_place_text_symbols(&mut capture.source_place, source, target);
         }
     }
 }
