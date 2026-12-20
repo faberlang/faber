@@ -33,6 +33,7 @@ fn param(ty: InterfaceTypeSnapshot, mode: SemanticParamMode) -> InterfaceParam {
         optional: false,
         sponte: false,
         axis: false,
+        has_default: false,
     }
 }
 

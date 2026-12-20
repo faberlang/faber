@@ -402,6 +402,7 @@ fn scalar_param() -> InterfaceParam {
         optional: false,
         sponte: false,
         axis: false,
+        has_default: false,
     }
 }
 

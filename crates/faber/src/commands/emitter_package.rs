@@ -1142,6 +1142,9 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         cache_capture,
         #[cfg(feature = "hir-fhir")]
         transport_reuse,
+        #[cfg(feature = "hir-fhir")]
+        &mut write_document_with_digest,
+        #[cfg(not(feature = "hir-fhir"))]
         &mut write_document,
     )
 }
@@ -1185,6 +1188,12 @@ pub(super) fn prepare_with_strategy_and_writer(
         None,
         #[cfg(feature = "hir-fhir")]
         None,
+        #[cfg(feature = "hir-fhir")]
+        &mut |root, doc, tiers, _| {
+            write_doc(root, doc, tiers)?;
+            Ok(None)
+        },
+        #[cfg(not(feature = "hir-fhir"))]
         write_doc,
     )
 }
@@ -1217,7 +1226,20 @@ fn prepare_with_options_inner(
     #[cfg(feature = "hir-fhir")] mut transport_reuse: Option<
         &mut super::ir_cache_driver::TransportReuseSession,
     >,
-    write_doc: &mut dyn FnMut(&Path, &str, &[(Tier, String)]) -> Result<(), Failure>,
+    #[cfg(feature = "hir-fhir")] write_doc: &mut dyn FnMut(
+        &Path,
+        &str,
+        &[(Tier, String)],
+        Option<radix::program::ir_cache::PayloadEncoding>,
+    ) -> Result<
+        Option<radix::program::ir_cache::PayloadDigest>,
+        Failure,
+    >,
+    #[cfg(not(feature = "hir-fhir"))] write_doc: &mut dyn FnMut(
+        &Path,
+        &str,
+        &[(Tier, String)],
+    ) -> Result<(), Failure>,
 ) -> Result<tempfile::TempDir, Failure> {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     let config = package_analysis_config(&input, library_home);
@@ -1366,6 +1388,13 @@ fn prepare_with_options_inner(
     #[cfg(feature = "hir-fhir")]
     let capture_enabled = cache_capture.is_some();
     #[cfg(feature = "hir-fhir")]
+    let expected_encoding = match hir_layout {
+        PackageHirLayout::Compact => radix::program::ir_cache::PayloadEncoding::CompactText,
+        PackageHirLayout::Pretty | PackageHirLayout::BfabV1 => {
+            radix::program::ir_cache::PayloadEncoding::Text
+        }
+    };
+    #[cfg(feature = "hir-fhir")]
     let mut captured_modules = Vec::new();
     #[cfg(feature = "hir-fhir")]
     let mut captured_local_links = Vec::new();
@@ -1442,6 +1471,8 @@ fn prepare_with_options_inner(
                 Vec::new()
             };
         #[cfg(feature = "hir-fhir")]
+        let mut module_expected_digest: Option<radix::program::ir_cache::PayloadDigest> = None;
+        #[cfg(feature = "hir-fhir")]
         let warning_free = error_count == 0 && warning_count == 0;
         #[cfg(feature = "hir-fhir")]
         let mut module_transport_reuse = None;
@@ -1497,6 +1528,13 @@ fn prepare_with_options_inner(
                                 .map_err(|e| transport_error("write", e));
                         pending_bytes.release(doc_bytes);
                         write_result?;
+                        if capture_enabled {
+                            module_expected_digest =
+                                Some(radix::program::ir_cache::PayloadDigest::compute(
+                                    &reused_bytes,
+                                    expected_encoding,
+                                ));
+                        }
                         phase_counts::record_document_write(doc_bytes);
                         phase_counts::record_ir_cache_transport_reused();
                         reused_from_cache = true;
@@ -1546,10 +1584,15 @@ fn prepare_with_options_inner(
                     pending_bytes.push(doc_bytes);
                     if let Some(staging) = temp.as_ref() {
                         let single_tier = [(Tier::Hir, text)];
-                        let write_result = write_doc(staging.path(), &document, &single_tier);
+                        let write_result = write_doc(
+                            staging.path(),
+                            &document,
+                            &single_tier,
+                            capture_enabled.then_some(expected_encoding),
+                        );
                         drop(single_tier);
                         pending_bytes.release(doc_bytes);
-                        write_result?;
+                        module_expected_digest = write_result?;
                     } else {
                         tiers.push((Tier::Hir, text));
                     }
@@ -1576,6 +1619,7 @@ fn prepare_with_options_inner(
                 source: source.clone(),
                 segments: id.segments.clone(),
                 document: document.clone(),
+                expected_digest: module_expected_digest,
                 providers: persisted_providers,
                 transport_reuse: module_transport_reuse,
                 frontend_skip: captured_frontend_skip
@@ -1671,12 +1715,28 @@ fn prepare_with_options_inner(
         None
     };
     let mut module_records = Vec::with_capacity(modules.len());
-    for module in modules {
+    for (index, module) in modules.into_iter().enumerate() {
         if !stream_hir_only && !bfab_mode {
             let tier_bytes: usize = module.tiers.iter().map(|(_, text)| text.len()).sum();
+            #[cfg(feature = "hir-fhir")]
+            let write_result = write_doc(
+                temp.path(),
+                &module.name,
+                &module.tiers,
+                capture_enabled.then_some(expected_encoding),
+            );
+            #[cfg(not(feature = "hir-fhir"))]
             let write_result = write_doc(temp.path(), &module.name, &module.tiers);
             drop(module.tiers);
             pending_bytes.release(tier_bytes);
+            #[cfg(feature = "hir-fhir")]
+            {
+                let digest = write_result?;
+                if capture_enabled && let Some(captured) = captured_modules.get_mut(index) {
+                    captured.expected_digest = digest;
+                }
+            }
+            #[cfg(not(feature = "hir-fhir"))]
             write_result?;
         }
         module_records.push(module.record);
@@ -1794,6 +1854,12 @@ pub(super) fn prepare_from_incremental_package(
 
     let temp = tempfile::tempdir().map_err(|e| transport_error("create", e))?;
     let capture_enabled = cache_capture.is_some();
+    let expected_encoding = match hir_layout {
+        PackageHirLayout::Compact => radix::program::ir_cache::PayloadEncoding::CompactText,
+        PackageHirLayout::Pretty | PackageHirLayout::BfabV1 => {
+            radix::program::ir_cache::PayloadEncoding::Text
+        }
+    };
     let mut captured_modules = Vec::with_capacity(incremental.nodes.len());
     let mut captured_local_links = Vec::new();
     let mut captured_observed_imports = Vec::new();
@@ -1887,6 +1953,11 @@ pub(super) fn prepare_from_incremental_package(
                 phase_counts::record_ir_cache_transport_reused();
 
                 if capture_enabled {
+                    if skipped.artifact.payload_digest.encoding != expected_encoding {
+                        return Err(source_error(format!(
+                            "cached blob encoding mismatch for `{source}`"
+                        )));
+                    }
                     collect_observed_imports_from_contract(
                         &skipped.path,
                         &skipped.evidence.import_contract,
@@ -1896,6 +1967,7 @@ pub(super) fn prepare_from_incremental_package(
                         source: source.clone(),
                         segments: id.segments.clone(),
                         document: document.clone(),
+                        expected_digest: Some(skipped.artifact.payload_digest.clone()),
                         providers: persisted_providers,
                         transport_reuse: Some(skipped.transport_reuse.clone()),
                         frontend_skip: Some(skipped.evidence.clone()),
@@ -1990,10 +2062,15 @@ pub(super) fn prepare_from_incremental_package(
                 let doc_bytes = prepared_text.len();
                 pending_bytes.push(doc_bytes);
                 let single_tier = [(Tier::Hir, prepared_text)];
-                let write_result = write_document(temp.path(), &document, &single_tier);
+                let write_result = write_document_with_digest(
+                    temp.path(),
+                    &document,
+                    &single_tier,
+                    capture_enabled.then_some(expected_encoding),
+                );
                 drop(single_tier);
                 pending_bytes.release(doc_bytes);
-                write_result?;
+                let expected_digest = write_result?;
 
                 if capture_enabled {
                     collect_observed_hir_imports(
@@ -2005,6 +2082,7 @@ pub(super) fn prepare_from_incremental_package(
                         source: source.clone(),
                         segments: id.segments.clone(),
                         document: document.clone(),
+                        expected_digest,
                         providers: persisted_providers,
                         transport_reuse: module_transport_reuse,
                         frontend_skip: incremental.fresh_evidence.get(&analyzed.path).cloned(),
@@ -2196,6 +2274,22 @@ fn write_document(root: &Path, document: &str, tiers: &[(Tier, String)]) -> Resu
     std::fs::write(root.join(document), &text).map_err(|e| transport_error("write", e))?;
     phase_counts::record_document_write(text.len());
     Ok(())
+}
+
+#[cfg(feature = "hir-fhir")]
+fn write_document_with_digest(
+    root: &Path,
+    document: &str,
+    tiers: &[(Tier, String)],
+    digest_encoding: Option<radix::program::ir_cache::PayloadEncoding>,
+) -> Result<Option<radix::program::ir_cache::PayloadDigest>, Failure> {
+    let text = emitter_plugin::bundle(tiers).map_err(Failure::from)?;
+    let digest = digest_encoding.map(|encoding| {
+        radix::program::ir_cache::PayloadDigest::compute(text.as_bytes(), encoding)
+    });
+    std::fs::write(root.join(document), &text).map_err(|e| transport_error("write", e))?;
+    phase_counts::record_document_write(text.len());
+    Ok(digest)
 }
 
 #[cfg(feature = "hir-fhir")]

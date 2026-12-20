@@ -1152,6 +1152,7 @@ fn pure_static_eligibility_contract_fails_closed() {
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         }],
         ret: Box::new(leaf),
         err: None,

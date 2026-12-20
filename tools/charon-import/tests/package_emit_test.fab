@@ -320,6 +320,28 @@ fn assert_report_fields(string report_text, string dest_a, string dest_b, string
     expect_eq_str(value.require_string(files[1], "sha256"), sha256_hex(gen_text), "report file 1 sha256")
 }
 
+fn assert_inventory_fields(string inv_text, string dest_a, string dest_b, string input_a, string input_b, string manifest_text, string gen_text) → void ⇥ string {
+    expect_true(¬ inv_text.contains(dest_a), "inventory excludes dest_a")
+    expect_true(¬ inv_text.contains(dest_b), "inventory excludes dest_b")
+    expect_true(¬ inv_text.contains(input_a), "inventory excludes input_a")
+    expect_true(¬ inv_text.contains(input_b), "inventory excludes input_b")
+    expect_true(¬ inv_text.contains("charon-import-stage-"), "inventory excludes stage path")
+    let value inv ← parse_object(inv_text, "charon-inventory.json")
+    expect_eq_str(value.require_string(inv, "schema_version"), "1", "inventory schema_version")
+    let value pkg ← value.get(inv, "package")
+    expect_eq_str(value.require_string(pkg, "name"), "charon-pkg-demo", "inventory package.name")
+    let value counts ← value.get(inv, "ownership_counts")
+    expect_eq_int(value.get(counts, "generated") ↦ int ⊥ -1, 2, "inventory ownership_counts.generated")
+    let list<value> files ← require_list(inv, "files")
+    expect_eq_int(files.length(), 2, "inventory files count")
+    expect_eq_str(value.require_string(files[0], "path"), "faber.toml", "inventory file 0 path")
+    expect_eq_str(value.require_string(files[0], "ownership"), "generated", "inventory file 0 ownership")
+    expect_eq_str(value.require_string(files[0], "sha256"), sha256_hex(manifest_text), "inventory file 0 sha256")
+    expect_eq_str(value.require_string(files[1], "path"), "src/generated.fab", "inventory file 1 path")
+    expect_eq_str(value.require_string(files[1], "ownership"), "generated", "inventory file 1 ownership")
+    expect_eq_str(value.require_string(files[1], "sha256"), sha256_hex(gen_text), "inventory file 1 sha256")
+}
+
 fn copy_generated_package(string src_pkg, string dst_pkg) → void ⇥ string {
     make_dir(dst_pkg)
     make_dir(fs.join([dst_pkg, "src"]))
@@ -327,6 +349,7 @@ fn copy_generated_package(string src_pkg, string dst_pkg) → void ⇥ string {
     write_text(fs.join([dst_pkg, "faber.toml"]), read_text(fs.join([src_pkg, "faber.toml"])))
     write_text(fs.join([dst_pkg, "src/generated.fab"]), read_text(fs.join([src_pkg, "src/generated.fab"])))
     write_text(fs.join([dst_pkg, "import-report.json"]), read_text(fs.join([src_pkg, "import-report.json"])))
+    write_text(fs.join([dst_pkg, "charon-inventory.json"]), read_text(fs.join([src_pkg, "charon-inventory.json"])))
 }
 
 fn verify_consumer_no_rust(string faber_bin, string generated_pkg, string tmp_dir, map<string, string> restricted_env) → void ⇥ string {
@@ -392,13 +415,17 @@ fn verify_determinism(string fsh_bin, string faber_bin, string entry_path, strin
     let string gen_b ← read_text(fs.join([dest_b, "src/generated.fab"]))
     let string rep_a ← read_text(fs.join([dest_a, "import-report.json"]))
     let string rep_b ← read_text(fs.join([dest_b, "import-report.json"]))
+    let string inv_a ← read_text(fs.join([dest_a, "charon-inventory.json"]))
+    let string inv_b ← read_text(fs.join([dest_b, "charon-inventory.json"]))
     expect_eq_str(manifest_a, manifest_b, "deterministic faber.toml")
     expect_eq_str(gen_a, gen_b, "deterministic src/generated.fab")
     expect_eq_str(rep_a, rep_b, "deterministic import-report.json")
+    expect_eq_str(inv_a, inv_b, "deterministic charon-inventory.json")
     expect_true(fs.is_directory(fs.join([dest_a, "src/adapters"])), "src/adapters dir exists")
     expect_eq_int(list_entries(fs.join([dest_a, "src/adapters"])).length(), 0, "src/adapters empty")
     expect_no_stage_dirs(tmp_dir, "after determinism")
     assert_report_fields(rep_a, dest_a, dest_b, input_a, input_b, manifest_a, gen_a)
+    assert_inventory_fields(inv_a, dest_a, dest_b, input_a, input_b, manifest_a, gen_a)
     let RunResult fmt_res ← run_cmd([faber_bin, "format", "--check", dest_a], tmp_dir, restricted_env)
     expect_eq_int(fmt_res.status, 0, "generated package faber format --check")
     return dest_a

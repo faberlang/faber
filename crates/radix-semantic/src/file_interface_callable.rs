@@ -448,6 +448,9 @@ pub(super) fn snapshot_interface_callable_inner(
                     // declaration's `axis` marker (`set_axis_params`); a
                     // `FuncSig` alone cannot carry the marker.
                     axis: false,
+                    // Producers with HIR access overwrite this via
+                    // `set_default_params` so `sponte` + default is preserved.
+                    has_default: param.optional && !param.sponte,
                 })
             })
             .collect::<FileInterfaceResult<Vec<_>>>()?,

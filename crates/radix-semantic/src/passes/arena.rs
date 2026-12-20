@@ -21,10 +21,11 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr};
 use radix_hir::{
-    DefId, HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
-    HirModule, HirParamMode, HirReceiver,
+    DefId, HirArgMarker, HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirFunction,
+    HirItemKind, HirModule, HirNonNullKind, HirOptionalChainKind, HirParamMode, HirReceiver,
+    HirStatement, HirStatementKind,
 };
-use radix_lexer::{Interner, Span};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_types::{AppliedArg, SemanticMutability};
 
 use super::method_receiver_mutation;
@@ -158,7 +159,10 @@ fn is_arena_boundary_scalar_inner(
 /// Returns `true` if `ty` can be safely promoted out of a child arena on return
 /// or through the `⇥ E` error channel.
 ///
-/// This standalone structural query uses `visiting` for cycle protection.
+/// This standalone structural query uses `visiting` for cycle protection
+/// without retaining newly visited types on return, so failed or
+/// cycle-dependent types never pollute subsequent queries that reuse the same
+/// `HashSet`.
 /// Because `Type::Struct` and `Type::Enum` store only a [`DefId`] in
 /// [`TypeTable`], callers without a declaration graph cannot inspect their
 /// fields or variants, so nominal structs and enums conservatively return
@@ -169,9 +173,8 @@ pub fn is_arena_promotable(types: &TypeTable, ty: TypeId, visiting: &mut HashSet
     if visiting.contains(&ty) {
         return true;
     }
-    let mut fx_visiting: FxHashSet<TypeId> = visiting.iter().copied().collect();
-    let result = classify_promotable(types, ty, None, &mut fx_visiting);
-    visiting.extend(fx_visiting);
+    let mut state = PromotabilityState::new(types, None, visiting);
+    let result = state.classify(ScopedType { ty, env: 0 });
     matches!(result, Promotability::Promotable)
 }
 
@@ -186,18 +189,25 @@ struct ArenaTypeContext {
     meus_def: Option<DefId>,
     tuus_def: Option<DefId>,
     struct_fields: FxHashMap<DefId, Vec<TypeId>>,
+    struct_type_params: FxHashMap<DefId, Vec<Symbol>>,
     enum_payloads: FxHashMap<DefId, Vec<TypeId>>,
+    enum_type_params: FxHashMap<DefId, Vec<Symbol>>,
     unresolved_enums: FxHashSet<DefId>,
 }
 
 impl ArenaTypeContext {
     fn from_module(hir: &HirModule, resolver: &Resolver) -> Self {
         let mut struct_fields: FxHashMap<DefId, Vec<TypeId>> = FxHashMap::default();
+        let mut struct_type_params: FxHashMap<DefId, Vec<Symbol>> = FxHashMap::default();
         let mut enum_payloads: FxHashMap<DefId, Vec<TypeId>> = FxHashMap::default();
+        let mut enum_type_params: FxHashMap<DefId, Vec<Symbol>> = FxHashMap::default();
         let mut unresolved_enums = FxHashSet::default();
 
-        for (def_id, fields, _, _) in resolver.imported_file_structs() {
+        for (def_id, fields, _, type_params) in resolver.imported_file_structs() {
             struct_fields.insert(def_id, fields.into_iter().map(|field| field.ty).collect());
+            if !type_params.is_empty() {
+                struct_type_params.insert(def_id, type_params);
+            }
         }
         for (def_id, _, variants) in resolver.imported_file_enums() {
             let mut payloads: Vec<TypeId> = resolver
@@ -212,6 +222,9 @@ impl ArenaTypeContext {
                 payloads.extend(variant.fields.into_iter().map(|field| field.ty));
             }
             enum_payloads.insert(def_id, payloads);
+            if let Some(params) = resolver.imported_enum_type_params(def_id) {
+                enum_type_params.insert(def_id, params.to_vec());
+            }
         }
 
         for item in &hir.items {
@@ -226,6 +239,14 @@ impl ArenaTypeContext {
                             .map(|field| field.ty)
                             .collect(),
                     );
+                    struct_type_params.insert(
+                        item.def_id,
+                        struct_item
+                            .type_params
+                            .iter()
+                            .map(|param| param.name)
+                            .collect(),
+                    );
                 }
                 HirItemKind::Enum(enum_item) => {
                     let mut payloads: Vec<TypeId> = enum_item
@@ -237,6 +258,14 @@ impl ArenaTypeContext {
                         payloads.extend(variant.fields.iter().map(|field| field.ty));
                     }
                     enum_payloads.insert(item.def_id, payloads);
+                    enum_type_params.insert(
+                        item.def_id,
+                        enum_item
+                            .type_params
+                            .iter()
+                            .map(|param| param.name)
+                            .collect(),
+                    );
                 }
                 HirItemKind::Function(_)
                 | HirItemKind::Interface(_)
@@ -252,7 +281,9 @@ impl ArenaTypeContext {
             meus_def: meus_def_id(resolver),
             tuus_def: tuus_def_id(resolver),
             struct_fields,
+            struct_type_params,
             enum_payloads,
+            enum_type_params,
             unresolved_enums,
         }
     }
@@ -264,8 +295,9 @@ impl ArenaTypeContext {
     }
 
     fn check_promotable(&self, types: &TypeTable, ty: TypeId) -> Promotability {
-        let mut visiting = FxHashSet::default();
-        classify_promotable(types, ty, Some(self), &mut visiting)
+        let empty = HashSet::new();
+        let mut state = PromotabilityState::new(types, Some(self), &empty);
+        state.classify(ScopedType { ty, env: 0 })
     }
 
     fn find_forbidden_input(&self, types: &TypeTable, ty: TypeId) -> Option<&'static str> {
@@ -288,16 +320,130 @@ fn is_error_type(types: &TypeTable, mut ty: TypeId) -> bool {
     }
 }
 
-fn is_borrowed_view_payload(types: &TypeTable, mut ty: TypeId) -> bool {
-    let mut visiting = FxHashSet::default();
-    loop {
-        if !visiting.insert(ty) {
-            return false;
+fn is_mutable_arena_param(types: &TypeTable, mode: HirParamMode, ty: TypeId) -> bool {
+    matches!(mode, HirParamMode::Mut | HirParamMode::From) || types.is_mut_or_own_view(ty)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum NominalKind {
+    Struct,
+    Enum,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ScopedType {
+    ty: TypeId,
+    env: usize,
+}
+
+struct EnvInterner {
+    envs: Vec<Vec<(Symbol, ScopedType)>>,
+    index: FxHashMap<Vec<(Symbol, ScopedType)>, usize>,
+}
+
+impl EnvInterner {
+    fn new() -> Self {
+        let mut envs = Vec::with_capacity(4);
+        envs.push(Vec::new());
+        let mut index = FxHashMap::default();
+        index.insert(Vec::new(), 0);
+        Self { envs, index }
+    }
+
+    fn intern(&mut self, mut bindings: Vec<(Symbol, ScopedType)>) -> usize {
+        bindings.sort_unstable_by_key(|(sym, _)| sym.0);
+        if let Some(&id) = self.index.get(&bindings) {
+            return id;
         }
-        match types.get(ty) {
-            Type::Alias(_, inner) => ty = *inner,
-            Type::Array(element) | Type::BoundedArray { element, .. } => {
-                return matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8));
+        let id = self.envs.len();
+        self.index.insert(bindings.clone(), id);
+        self.envs.push(bindings);
+        id
+    }
+
+    fn lookup(&self, env: usize, param: Symbol) -> Option<ScopedType> {
+        let bindings = self.envs.get(env)?;
+        bindings
+            .binary_search_by_key(&param.0, |(sym, _)| sym.0)
+            .ok()
+            .map(|idx| bindings[idx].1)
+    }
+
+    fn has_non_ground_binding(&self, env: usize) -> bool {
+        self.envs
+            .get(env)
+            .is_some_and(|bindings| bindings.iter().any(|(_, bound)| bound.env != 0))
+    }
+}
+
+fn resolve_scoped(types: &TypeTable, envs: &EnvInterner, mut scoped: ScopedType) -> ScopedType {
+    let mut seen = FxHashSet::default();
+    while seen.insert(scoped) {
+        match types.get(scoped.ty) {
+            Type::Param(sym) => {
+                if let Some(bound) = envs.lookup(scoped.env, *sym) {
+                    scoped = bound;
+                } else {
+                    break;
+                }
+            }
+            Type::Alias(_, inner) => {
+                scoped.ty = *inner;
+            }
+            _ => break,
+        }
+    }
+    scoped
+}
+
+fn bind_type_params(
+    types: &TypeTable,
+    envs: &mut EnvInterner,
+    params: &[Symbol],
+    args: &[AppliedArg],
+    caller_env: usize,
+) -> usize {
+    let bindings: Vec<(Symbol, ScopedType)> = params
+        .iter()
+        .zip(args.iter())
+        .filter_map(|(&param, arg)| match arg {
+            AppliedArg::Type(arg_ty) => {
+                let resolved = resolve_scoped(
+                    types,
+                    envs,
+                    ScopedType {
+                        ty: *arg_ty,
+                        env: caller_env,
+                    },
+                );
+                Some((param, resolved))
+            }
+            AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
+        })
+        .collect();
+    envs.intern(bindings)
+}
+
+fn is_borrowed_view_payload(types: &TypeTable, envs: &EnvInterner, mut scoped: ScopedType) -> bool {
+    let mut visiting = FxHashSet::default();
+    while visiting.insert(scoped) {
+        scoped = resolve_scoped(types, envs, scoped);
+        match types.get(scoped.ty) {
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => {
+                let resolved_elem = resolve_scoped(
+                    types,
+                    envs,
+                    ScopedType {
+                        ty: *element,
+                        env: scoped.env,
+                    },
+                );
+                return matches!(
+                    types.get(resolved_elem.ty),
+                    Type::Bits(radix_types::BitsWidth::B8)
+                );
             }
             Type::Primitive(Primitive::Bytes | Primitive::String | Primitive::Ascii)
             | Type::BoundedBytes { .. }
@@ -306,6 +452,7 @@ fn is_borrowed_view_payload(types: &TypeTable, mut ty: TypeId) -> bool {
             _ => return false,
         }
     }
+    false
 }
 
 fn combine_promotability(results: impl IntoIterator<Item = Promotability>) -> Promotability {
@@ -324,175 +471,262 @@ fn combine_promotability(results: impl IntoIterator<Item = Promotability>) -> Pr
     }
 }
 
-fn classify_promotable(
-    types: &TypeTable,
-    ty: TypeId,
-    ctx: Option<&ArenaTypeContext>,
-    visiting: &mut FxHashSet<TypeId>,
-) -> Promotability {
-    if !visiting.insert(ty) {
-        return Promotability::Promotable;
+struct PromotabilityState<'a> {
+    types: &'a TypeTable,
+    ctx: Option<&'a ArenaTypeContext>,
+    envs: EnvInterner,
+    visiting: FxHashSet<ScopedType>,
+    active_nominals: FxHashSet<(NominalKind, DefId, usize)>,
+    active_nonregular: FxHashSet<(NominalKind, DefId, TypeId)>,
+}
+
+impl<'a> PromotabilityState<'a> {
+    fn new(
+        types: &'a TypeTable,
+        ctx: Option<&'a ArenaTypeContext>,
+        initial_visiting: &HashSet<TypeId>,
+    ) -> Self {
+        Self {
+            types,
+            ctx,
+            envs: EnvInterner::new(),
+            visiting: initial_visiting
+                .iter()
+                .copied()
+                .map(|ty| ScopedType { ty, env: 0 })
+                .collect(),
+            active_nominals: FxHashSet::default(),
+            active_nonregular: FxHashSet::default(),
+        }
     }
-    match types.get(ty) {
-        Type::Primitive(prim) => match prim {
-            Primitive::Void
-            | Primitive::Never
-            | Primitive::Bool
-            | Primitive::None
-            | Primitive::Int
-            | Primitive::Signed
-            | Primitive::Unsigned
-            | Primitive::Float
-            | Primitive::String
-            | Primitive::Ascii
-            | Primitive::Bytes
-            | Primitive::Instant
-            | Primitive::Decimal => Promotability::Promotable,
-            Primitive::Unknown => Promotability::Forbidden("unknown"),
-            Primitive::Value => Promotability::Forbidden("value"),
-            Primitive::Json => Promotability::Forbidden("json"),
-            Primitive::Regex => Promotability::Forbidden("regex"),
-            Primitive::Match => Promotability::Forbidden("match"),
-        },
-        Type::TensorEdgePolicy(_) => Promotability::Forbidden("policy marker"),
-        Type::Array(elem)
-        | Type::BoundedArray { element: elem, .. }
-        | Type::RangedArray { element: elem, .. }
-        | Type::Queue(elem)
-        | Type::BoundedQueue { element: elem, .. }
-        | Type::Stack(elem)
-        | Type::BoundedStack { element: elem, .. }
-        | Type::Heap { element: elem, .. }
-        | Type::Set(elem)
-        | Type::Option(elem)
-        | Type::Range(elem, _)
-        | Type::Tensor(elem, _)
-        | Type::Vector(elem, _)
-        | Type::Matrix(elem, _)
-        | Type::Sparse(elem, _)
-        | Type::Atomic(elem)
-        | Type::Complex(elem) => classify_promotable(types, *elem, ctx, visiting),
-        Type::Map(k, v) | Type::Ledger(k, v) => combine_promotability([
-            classify_promotable(types, *k, ctx, visiting),
-            classify_promotable(types, *v, ctx, visiting),
-        ]),
-        Type::BoundedString { .. } | Type::BoundedAscii { .. } | Type::BoundedBytes { .. } => {
-            Promotability::Promotable
+
+    fn classify_nominal(&mut self, kind: NominalKind, def_id: DefId, env: usize) -> Promotability {
+        let Some(ctx) = self.ctx else {
+            return Promotability::Forbidden(match kind {
+                NominalKind::Struct => "nominal struct",
+                NominalKind::Enum => "nominal enum",
+            });
+        };
+        let member_tys = match kind {
+            NominalKind::Struct => {
+                if ctx.is_conversation_def(def_id) {
+                    return Promotability::Forbidden("conversation handle");
+                }
+                let Some(fields) = ctx.struct_fields.get(&def_id) else {
+                    return Promotability::Forbidden("opaque struct");
+                };
+                fields.clone()
+            }
+            NominalKind::Enum => {
+                if ctx.unresolved_enums.contains(&def_id) {
+                    return Promotability::Forbidden("unresolved enum payload");
+                }
+                let Some(payloads) = ctx.enum_payloads.get(&def_id) else {
+                    return Promotability::Forbidden("opaque enum");
+                };
+                payloads.clone()
+            }
+        };
+        let key = (kind, def_id, env);
+        if !self.active_nominals.insert(key) {
+            return Promotability::Promotable;
         }
-        Type::Record(fields) => {
-            let field_tys: Vec<TypeId> = fields.values().copied().collect();
-            combine_promotability(
-                field_tys
-                    .into_iter()
-                    .map(|field_ty| classify_promotable(types, field_ty, ctx, visiting)),
-            )
+        let result = combine_promotability(
+            member_tys
+                .into_iter()
+                .map(|ty| self.classify(ScopedType { ty, env })),
+        );
+        self.active_nominals.remove(&key);
+        result
+    }
+
+    fn classify_applied(
+        &mut self,
+        applied_ty: TypeId,
+        base: TypeId,
+        args: &[AppliedArg],
+        env: usize,
+    ) -> Promotability {
+        let resolved_base = resolve_scoped(self.types, &self.envs, ScopedType { ty: base, env });
+        let mut results = Vec::with_capacity(args.len() + 1);
+        for arg in args {
+            if let AppliedArg::Type(arg_ty) = arg {
+                results.push(self.classify(ScopedType { ty: *arg_ty, env }));
+            }
         }
-        Type::Tuple(members) | Type::Union(members) | Type::Intersection(members) => {
-            let member_tys: Vec<TypeId> = members.clone();
-            combine_promotability(
-                member_tys
-                    .into_iter()
-                    .map(|member_ty| classify_promotable(types, member_ty, ctx, visiting)),
-            )
-        }
-        Type::SizedNumeric(prim, _) => match prim {
-            Primitive::Int
-            | Primitive::Signed
-            | Primitive::Unsigned
-            | Primitive::Float
-            | Primitive::Decimal => Promotability::Promotable,
-            Primitive::Unknown => Promotability::Forbidden("unknown"),
-            Primitive::Value => Promotability::Forbidden("value"),
-            Primitive::Json => Promotability::Forbidden("json"),
-            Primitive::Regex => Promotability::Forbidden("regex"),
-            Primitive::Match => Promotability::Forbidden("match"),
-            Primitive::Ascii
-            | Primitive::String
-            | Primitive::Bool
-            | Primitive::None
-            | Primitive::Void
-            | Primitive::Never
-            | Primitive::Bytes
-            | Primitive::Instant => Promotability::Promotable,
-        },
-        Type::Bits(_)
-        | Type::Pages { .. }
-        | Type::ModularWord(_)
-        | Type::SaturatingWord(_)
-        | Type::RangedInt { .. }
-        | Type::WitnessRangedInt { .. }
-        | Type::PolicyFloat(_, _)
-        | Type::RangedFloat { .. }
-        | Type::SizedInstant(_)
-        | Type::SymbolicFloat { .. }
-        | Type::SymbolicSigned { .. }
-        | Type::SymbolicUnsigned { .. }
-        | Type::SymbolicBits { .. }
-        | Type::SymbolicDecimal { .. } => Promotability::Promotable,
-        Type::Alias(_, inner) => classify_promotable(types, *inner, ctx, visiting),
-        Type::Ref(mutability, inner) => {
-            if *mutability == SemanticMutability::Immutable
-                && is_borrowed_view_payload(types, *inner)
-            {
-                Promotability::Forbidden("borrowed view")
+        let target = match self.types.get(resolved_base.ty) {
+            Type::Struct(def_id) => Some((NominalKind::Struct, *def_id)),
+            Type::Enum(def_id) => Some((NominalKind::Enum, *def_id)),
+            _ => None,
+        };
+        if let Some((kind, def_id)) = target {
+            let params = self
+                .ctx
+                .and_then(|ctx| match kind {
+                    NominalKind::Struct => ctx.struct_type_params.get(&def_id),
+                    NominalKind::Enum => ctx.enum_type_params.get(&def_id),
+                })
+                .map_or(&[][..], Vec::as_slice);
+            let child_env = bind_type_params(self.types, &mut self.envs, params, args, env);
+            if self.envs.has_non_ground_binding(child_env) {
+                let nonregular_key = (kind, def_id, applied_ty);
+                if !self.active_nonregular.insert(nonregular_key) {
+                    results.push(Promotability::Promotable);
+                } else {
+                    results.push(self.classify_nominal(kind, def_id, child_env));
+                    self.active_nonregular.remove(&nonregular_key);
+                }
             } else {
-                classify_promotable(types, *inner, ctx, visiting)
+                results.push(self.classify_nominal(kind, def_id, child_env));
             }
+        } else {
+            results.push(self.classify(resolved_base));
         }
-        Type::Struct(def_id) => {
-            let Some(ctx) = ctx else {
-                return Promotability::Forbidden("nominal struct");
-            };
-            if ctx.is_conversation_def(*def_id) {
-                return Promotability::Forbidden("conversation handle");
+        combine_promotability(results)
+    }
+
+    fn classify(&mut self, scoped: ScopedType) -> Promotability {
+        if !self.visiting.insert(scoped) {
+            return Promotability::Promotable;
+        }
+        let env = scoped.env;
+        let result = match self.types.get(scoped.ty) {
+            Type::Primitive(prim) => match prim {
+                Primitive::Void
+                | Primitive::Never
+                | Primitive::Bool
+                | Primitive::None
+                | Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::String
+                | Primitive::Ascii
+                | Primitive::Bytes
+                | Primitive::Instant
+                | Primitive::Decimal => Promotability::Promotable,
+                Primitive::Unknown => Promotability::Forbidden("unknown"),
+                Primitive::Value => Promotability::Forbidden("value"),
+                Primitive::Json => Promotability::Forbidden("json"),
+                Primitive::Regex => Promotability::Forbidden("regex"),
+                Primitive::Match => Promotability::Forbidden("match"),
+            },
+            Type::TensorEdgePolicy(_) => Promotability::Forbidden("policy marker"),
+            Type::Array(elem)
+            | Type::BoundedArray { element: elem, .. }
+            | Type::RangedArray { element: elem, .. }
+            | Type::Queue(elem)
+            | Type::BoundedQueue { element: elem, .. }
+            | Type::Stack(elem)
+            | Type::BoundedStack { element: elem, .. }
+            | Type::Heap { element: elem, .. }
+            | Type::Set(elem)
+            | Type::Option(elem)
+            | Type::Range(elem, _)
+            | Type::Tensor(elem, _)
+            | Type::Vector(elem, _)
+            | Type::Matrix(elem, _)
+            | Type::Sparse(elem, _)
+            | Type::Atomic(elem)
+            | Type::Complex(elem) => self.classify(ScopedType { ty: *elem, env }),
+            Type::Map(k, v) | Type::Ledger(k, v) => combine_promotability([
+                self.classify(ScopedType { ty: *k, env }),
+                self.classify(ScopedType { ty: *v, env }),
+            ]),
+            Type::BoundedString { .. } | Type::BoundedAscii { .. } | Type::BoundedBytes { .. } => {
+                Promotability::Promotable
             }
-            let Some(fields) = ctx.struct_fields.get(def_id) else {
-                return Promotability::Forbidden("opaque struct");
-            };
-            let field_tys = fields.clone();
-            combine_promotability(
-                field_tys
-                    .into_iter()
-                    .map(|field_ty| classify_promotable(types, field_ty, Some(ctx), visiting)),
-            )
-        }
-        Type::Enum(def_id) => {
-            let Some(ctx) = ctx else {
-                return Promotability::Forbidden("nominal enum");
-            };
-            if ctx.unresolved_enums.contains(def_id) {
-                return Promotability::Forbidden("unresolved enum payload");
+            Type::Record(fields) => {
+                let field_tys: Vec<TypeId> = fields.values().copied().collect();
+                combine_promotability(
+                    field_tys
+                        .into_iter()
+                        .map(|field_ty| self.classify(ScopedType { ty: field_ty, env })),
+                )
             }
-            let Some(payloads) = ctx.enum_payloads.get(def_id) else {
-                return Promotability::Forbidden("opaque enum");
-            };
-            let payload_tys = payloads.clone();
-            combine_promotability(
-                payload_tys
-                    .into_iter()
-                    .map(|payload_ty| classify_promotable(types, payload_ty, Some(ctx), visiting)),
-            )
-        }
-        Type::Applied(base, args) => {
-            let mut results = Vec::with_capacity(args.len() + 1);
-            results.push(classify_promotable(types, *base, ctx, visiting));
-            for arg in args {
-                if let AppliedArg::Type(arg_ty) = arg {
-                    results.push(classify_promotable(types, *arg_ty, ctx, visiting));
+            Type::Tuple(members) | Type::Union(members) | Type::Intersection(members) => {
+                let member_tys: Vec<TypeId> = members.clone();
+                combine_promotability(
+                    member_tys
+                        .into_iter()
+                        .map(|member_ty| self.classify(ScopedType { ty: member_ty, env })),
+                )
+            }
+            Type::SizedNumeric(prim, _) => match prim {
+                Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::Decimal => Promotability::Promotable,
+                Primitive::Unknown => Promotability::Forbidden("unknown"),
+                Primitive::Value => Promotability::Forbidden("value"),
+                Primitive::Json => Promotability::Forbidden("json"),
+                Primitive::Regex => Promotability::Forbidden("regex"),
+                Primitive::Match => Promotability::Forbidden("match"),
+                Primitive::Ascii
+                | Primitive::String
+                | Primitive::Bool
+                | Primitive::None
+                | Primitive::Void
+                | Primitive::Never
+                | Primitive::Bytes
+                | Primitive::Instant => Promotability::Promotable,
+            },
+            Type::Bits(_)
+            | Type::Pages { .. }
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::RangedFloat { .. }
+            | Type::SizedInstant(_)
+            | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => Promotability::Promotable,
+            Type::Alias(_, inner) => self.classify(ScopedType { ty: *inner, env }),
+            Type::Ref(mutability, inner) => match mutability {
+                SemanticMutability::Mutable => Promotability::Forbidden("mutable reference"),
+                SemanticMutability::Immutable
+                    if is_borrowed_view_payload(
+                        self.types,
+                        &self.envs,
+                        ScopedType { ty: *inner, env },
+                    ) =>
+                {
+                    Promotability::Forbidden("borrowed view")
+                }
+                SemanticMutability::Immutable
+                | SemanticMutability::Own
+                | SemanticMutability::Copy => self.classify(ScopedType { ty: *inner, env }),
+            },
+            Type::Struct(def_id) => self.classify_nominal(NominalKind::Struct, *def_id, 0),
+            Type::Enum(def_id) => self.classify_nominal(NominalKind::Enum, *def_id, 0),
+            Type::Applied(base, args) => {
+                let args = args.clone();
+                self.classify_applied(scoped.ty, *base, &args, env)
+            }
+            Type::Interface(_) => Promotability::Forbidden("interface"),
+            Type::Func(_) => Promotability::Forbidden("closure or function value"),
+            Type::Promise(_) | Type::PromiseFailable(_, _) => Promotability::Forbidden("promise"),
+            Type::Cursor(_) | Type::AsyncCursor(_, _) => Promotability::Forbidden("cursor"),
+            Type::Param(sym) => {
+                if let Some(bound) = self.envs.lookup(env, *sym) {
+                    self.classify(bound)
+                } else {
+                    Promotability::Forbidden("generic parameter")
                 }
             }
-            combine_promotability(results)
-        }
-        Type::Interface(_) => Promotability::Forbidden("interface"),
-        Type::Func(_) => Promotability::Forbidden("closure or function value"),
-        Type::Promise(_) | Type::PromiseFailable(_, _) => Promotability::Forbidden("promise"),
-        Type::Cursor(_) | Type::AsyncCursor(_, _) => Promotability::Forbidden("cursor"),
-        Type::Param(_) => Promotability::Forbidden("generic parameter"),
-        Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } => {
-            Promotability::Forbidden("unresolved type")
-        }
-        Type::Error => Promotability::ContainsError,
-        Type::Rational => Promotability::Forbidden("rational"),
+            Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } => {
+                Promotability::Forbidden("unresolved type")
+            }
+            Type::Error => Promotability::ContainsError,
+            Type::Rational => Promotability::Forbidden("rational"),
+        };
+        self.visiting.remove(&scoped);
+        result
     }
 }
 
@@ -649,13 +883,52 @@ pub(crate) fn check(
     }
 
     let ctx = ArenaTypeContext::from_module(hir, resolver);
-    let mutating_methods = method_receiver_mutation::collect(hir, types, interner);
+    // Seed the fixed point with imported receiver-write summaries, treating
+    // unknown imported methods (`None`) as mutating (fail closed). Only
+    // methods explicitly proven non-mutating (`Some(false)`) may be called on
+    // `self` or its fields inside an `arena` method.
+    let mut imported_mutating = FxHashSet::default();
+    let mut proven_non_mutating_imported = FxHashSet::default();
+    for (def, _fields, methods, _) in resolver.imported_file_structs() {
+        for method in methods {
+            match method.mutates_receiver {
+                Some(false) => {
+                    proven_non_mutating_imported.insert((def, method.name));
+                    proven_non_mutating_imported.insert((def, method.surface_name));
+                }
+                Some(true) | None => {
+                    imported_mutating.insert((def, method.name));
+                    imported_mutating.insert((def, method.surface_name));
+                }
+            }
+        }
+    }
+    let mutating_methods =
+        method_receiver_mutation::collect_with_seed(hir, types, interner, &imported_mutating);
+    let mut local_methods = FxHashMap::default();
+    for item in &hir.items {
+        if let HirItemKind::Struct(struct_item) = &item.kind {
+            for method in &struct_item.methods {
+                local_methods.insert(
+                    (item.def_id, method.func.name),
+                    (&method.func, method.receiver),
+                );
+            }
+        }
+    }
+    let receiver_ctx = ReceiverSafetyCtx {
+        types,
+        interner,
+        mutating_methods: &mutating_methods,
+        proven_non_mutating_imported: &proven_non_mutating_imported,
+        local_methods,
+    };
     let mut checker = ArenaChecker {
         resolver,
         types,
         interner,
         ctx,
-        mutating_methods,
+        receiver_ctx,
         diagnostics: Vec::new(),
     };
 
@@ -699,7 +972,7 @@ struct ArenaChecker<'a> {
     types: &'a TypeTable,
     interner: &'a Interner,
     ctx: ArenaTypeContext,
-    mutating_methods: FxHashSet<(DefId, radix_lexer::Symbol)>,
+    receiver_ctx: ReceiverSafetyCtx<'a>,
     diagnostics: Vec<SemanticError>,
 }
 
@@ -742,9 +1015,19 @@ impl ArenaChecker<'_> {
         }
 
         if let Some((struct_def, recv_mode)) = receiver {
-            if recv_mode == HirReceiver::MutRef
-                || self.mutating_methods.contains(&(struct_def, func.name))
-            {
+            let mut active_methods = FxHashSet::default();
+            let receiver_unsafe = recv_mode == HirReceiver::MutRef
+                || self
+                    .receiver_ctx
+                    .mutating_methods
+                    .contains(&(struct_def, func.name))
+                || !self.receiver_ctx.verify_method_body(
+                    struct_def,
+                    func.name,
+                    func,
+                    &mut active_methods,
+                );
+            if receiver_unsafe {
                 self.diagnostics.push(
                     SemanticError::from_id(
                         DiagnosticId::ArenaMutReceiverForbidden,
@@ -782,7 +1065,9 @@ impl ArenaChecker<'_> {
                 continue;
             }
             let param_name = self.interner.resolve(param.name).to_owned();
-            if param.mode == HirParamMode::Mut && !is_arena_boundary_scalar(self.types, param.ty) {
+            if is_mutable_arena_param(self.types, param.mode, param.ty)
+                && !is_arena_boundary_scalar(self.types, param.ty)
+            {
                 let rendered = self.format_type(param.ty);
                 self.diagnostics.push(
                     SemanticError::from_id(
@@ -888,5 +1173,371 @@ impl HirVisitor for ArenaBodyChecker<'_> {
             _ => {}
         }
         walk_expr(self, expr);
+    }
+}
+
+struct ReceiverSafetyCtx<'a> {
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    mutating_methods: &'a FxHashSet<(DefId, Symbol)>,
+    proven_non_mutating_imported: &'a FxHashSet<(DefId, Symbol)>,
+    local_methods: FxHashMap<(DefId, Symbol), (&'a HirFunction, HirReceiver)>,
+}
+
+impl ReceiverSafetyCtx<'_> {
+    /// Fail-closed check proving `func` neither mutates `self` (directly or
+    /// through an imported/unverified method) nor escapes a non-scalar
+    /// `self`-rooted reference where aliasing could hide mutation.
+    fn verify_method_body(
+        &self,
+        struct_def: DefId,
+        method_name: Symbol,
+        func: &HirFunction,
+        active_methods: &mut FxHashSet<(DefId, Symbol)>,
+    ) -> bool {
+        if self.mutating_methods.contains(&(struct_def, method_name)) {
+            return false;
+        }
+        if method_receiver_mutation::proves_no_receiver_mutation(func) {
+            return true;
+        }
+        if func.body.is_none() {
+            return false;
+        }
+        let key = (struct_def, method_name);
+        if !active_methods.insert(key) {
+            return false;
+        }
+        let mut scan = ReceiverEscapeScan {
+            ctx: self,
+            self_def: struct_def,
+            active_methods,
+            allow_self_read: false,
+            in_closure: false,
+            unsafe_found: false,
+        };
+        scan.visit_function(func);
+        let safe = !scan.unsafe_found;
+        scan.active_methods.remove(&key);
+        safe
+    }
+}
+
+fn is_self_rooted(expr: &HirExpression, self_def: DefId) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Path(def) => *def == self_def,
+        HirExpressionKind::Field(object, _)
+        | HirExpressionKind::Index(object, _)
+        | HirExpressionKind::Deref(object) => is_self_rooted(object, self_def),
+        HirExpressionKind::NonNull(inner, kind) => match kind {
+            HirNonNullKind::Value | HirNonNullKind::Member(_) | HirNonNullKind::Index(_) => {
+                is_self_rooted(inner, self_def)
+            }
+            HirNonNullKind::Call(_) => false,
+        },
+        HirExpressionKind::OptionalChain(inner, kind) => match kind {
+            HirOptionalChainKind::Member(_) | HirOptionalChainKind::Index(_) => {
+                is_self_rooted(inner, self_def)
+            }
+            HirOptionalChainKind::Call(_) => false,
+        },
+        _ => false,
+    }
+}
+
+struct ReceiverEscapeScan<'a, 'b> {
+    ctx: &'a ReceiverSafetyCtx<'b>,
+    self_def: DefId,
+    active_methods: &'a mut FxHashSet<(DefId, Symbol)>,
+    allow_self_read: bool,
+    in_closure: bool,
+    unsafe_found: bool,
+}
+
+impl ReceiverEscapeScan<'_, '_> {
+    fn is_scalar_expr(&self, expr: &HirExpression) -> bool {
+        expr.ty
+            .is_some_and(|ty| is_arena_boundary_scalar(self.ctx.types, ty))
+    }
+
+    fn visit_expr_with_read(&mut self, expr: &HirExpression, allow_self_read: bool) {
+        if self.unsafe_found {
+            return;
+        }
+        let prev = self.allow_self_read;
+        self.allow_self_read = allow_self_read;
+        self.visit_expr(expr);
+        self.allow_self_read = prev;
+    }
+
+    fn arg_mutates_self(&self, arg: &radix_hir::HirCallArg) -> bool {
+        if arg.marker != Some(HirArgMarker::Mut) {
+            return false;
+        }
+        let target = super::tensor_window::writable_window_receiver(
+            &arg.expr,
+            self.ctx.types,
+            self.ctx.interner,
+        )
+        .unwrap_or(&arg.expr);
+        is_self_rooted(target, self.self_def)
+    }
+
+    fn is_proven_non_mutating_method(
+        &mut self,
+        receiver: &HirExpression,
+        name: Symbol,
+        arg_count: usize,
+    ) -> bool {
+        let Some(ty) = receiver.ty else {
+            return false;
+        };
+        if let Some(def) = method_receiver_mutation::class_def(self.ctx.types, ty) {
+            if self.ctx.mutating_methods.contains(&(def, name)) {
+                return false;
+            }
+            if self.ctx.proven_non_mutating_imported.contains(&(def, name)) {
+                return true;
+            }
+            if let Some(&(callee, recv_mode)) = self.ctx.local_methods.get(&(def, name)) {
+                if recv_mode == HirReceiver::MutRef {
+                    return false;
+                }
+                return self
+                    .ctx
+                    .verify_method_body(def, name, callee, self.active_methods);
+            }
+            // Imported or external method without an explicit `Some(false)` proof: fail closed.
+            return false;
+        }
+        radix_intrinsics::lookup_method_for_type_id(
+            ty,
+            self.ctx.types,
+            self.ctx.interner.resolve(name),
+            arg_count,
+        )
+        .is_some_and(|info| !radix_intrinsics::is_mutating_receiver(info))
+    }
+}
+
+impl HirVisitor for ReceiverEscapeScan<'_, '_> {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if self.unsafe_found {
+            return;
+        }
+        match &stmt.kind {
+            HirStatementKind::IncDec(inc_dec) => {
+                if is_self_rooted(&inc_dec.target, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(&inc_dec.target, false);
+            }
+            HirStatementKind::Return(Some(value)) => {
+                let allow = !self.in_closure && is_self_rooted(value, self.self_def);
+                self.visit_expr_with_read(value, allow);
+            }
+            _ => {
+                let prev = self.allow_self_read;
+                self.allow_self_read = false;
+                radix_hir::visit::walk_stmt(self, stmt);
+                self.allow_self_read = prev;
+            }
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if self.unsafe_found {
+            return;
+        }
+        match &expr.kind {
+            HirExpressionKind::Assign(target, value) => {
+                if is_self_rooted(target, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(target, false);
+                self.visit_expr_with_read(value, false);
+            }
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } => {
+                if is_self_rooted(target, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(target, false);
+                self.visit_expr_with_read(source, false);
+                if let Some(recovery) = recovery {
+                    self.visit_expr_with_read(recovery, false);
+                }
+            }
+            HirExpressionKind::CopyInto { target, value, .. } => {
+                let receiver = super::tensor_window::writable_window_receiver(
+                    target,
+                    self.ctx.types,
+                    self.ctx.interner,
+                );
+                if is_self_rooted(receiver.unwrap_or(target), self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(target, false);
+                self.visit_expr_with_read(value, false);
+            }
+            HirExpressionKind::SinkInto { sink, item, .. } => {
+                if is_self_rooted(sink, self.self_def) {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(sink, false);
+                self.visit_expr_with_read(item, false);
+            }
+            HirExpressionKind::Field(object, _) | HirExpressionKind::Deref(object) => {
+                if !self.allow_self_read
+                    && is_self_rooted(expr, self.self_def)
+                    && !self.is_scalar_expr(expr)
+                {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(object, is_self_rooted(object, self.self_def));
+            }
+            HirExpressionKind::Index(object, index) => {
+                if !self.allow_self_read
+                    && is_self_rooted(expr, self.self_def)
+                    && !self.is_scalar_expr(expr)
+                {
+                    self.unsafe_found = true;
+                    return;
+                }
+                self.visit_expr_with_read(object, is_self_rooted(object, self.self_def));
+                self.visit_expr_with_read(index, false);
+            }
+            HirExpressionKind::NonNull(inner, kind) => match kind {
+                HirNonNullKind::Value | HirNonNullKind::Member(_) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                }
+                HirNonNullKind::Index(index) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                    self.visit_expr_with_read(index, false);
+                }
+                HirNonNullKind::Call(args) => {
+                    for arg in args {
+                        if self.arg_mutates_self(arg) {
+                            self.unsafe_found = true;
+                            return;
+                        }
+                        self.visit_expr_with_read(&arg.expr, false);
+                    }
+                    self.visit_expr_with_read(inner, false);
+                }
+            },
+            HirExpressionKind::OptionalChain(inner, kind) => match kind {
+                HirOptionalChainKind::Member(_) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                }
+                HirOptionalChainKind::Index(index) => {
+                    if !self.allow_self_read
+                        && is_self_rooted(expr, self.self_def)
+                        && !self.is_scalar_expr(expr)
+                    {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(inner, is_self_rooted(inner, self.self_def));
+                    self.visit_expr_with_read(index, false);
+                }
+                HirOptionalChainKind::Call(args) => {
+                    for arg in args {
+                        if self.arg_mutates_self(arg) {
+                            self.unsafe_found = true;
+                            return;
+                        }
+                        self.visit_expr_with_read(&arg.expr, false);
+                    }
+                    self.visit_expr_with_read(inner, false);
+                }
+            },
+            HirExpressionKind::Binary(_, lhs, rhs) => {
+                self.visit_expr_with_read(lhs, is_self_rooted(lhs, self.self_def));
+                self.visit_expr_with_read(rhs, is_self_rooted(rhs, self.self_def));
+            }
+            HirExpressionKind::Unary(_, operand) => {
+                self.visit_expr_with_read(operand, is_self_rooted(operand, self.self_def));
+            }
+            HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
+                for arg in args {
+                    if self.arg_mutates_self(arg) {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(&arg.expr, false);
+                }
+                if is_self_rooted(receiver, self.self_def) {
+                    if !self.is_proven_non_mutating_method(receiver, *name, args.len()) {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(receiver, true);
+                } else {
+                    self.visit_expr_with_read(receiver, false);
+                }
+            }
+            HirExpressionKind::Call(callee, _, args, _) => {
+                for arg in args {
+                    if self.arg_mutates_self(arg) {
+                        self.unsafe_found = true;
+                        return;
+                    }
+                    self.visit_expr_with_read(&arg.expr, false);
+                }
+                self.visit_expr_with_read(callee, false);
+            }
+            HirExpressionKind::Path(def) if *def == self.self_def => {
+                if !self.allow_self_read && !self.is_scalar_expr(expr) {
+                    self.unsafe_found = true;
+                }
+            }
+            HirExpressionKind::Closure(..) => {
+                let prev_closure = self.in_closure;
+                let prev_read = self.allow_self_read;
+                self.in_closure = true;
+                self.allow_self_read = false;
+                walk_expr(self, expr);
+                self.in_closure = prev_closure;
+                self.allow_self_read = prev_read;
+            }
+            _ => {
+                let prev = self.allow_self_read;
+                self.allow_self_read = false;
+                walk_expr(self, expr);
+                self.allow_self_read = prev;
+            }
+        }
     }
 }

@@ -31,8 +31,6 @@ const int DEFAULT_MAX_BYTES = 67108864
 @ public
 const int DEFAULT_MAX_DEPTH = 256
 
-const int MAX_SHA256_BYTES = 67108864
-
 @ public
 class JsonScanResult {
     let int max_depth_seen
@@ -59,6 +57,7 @@ class ValidatedInput {
 class ValidationResult {
     let ValidatedInput ∪ none summary
     let value ∪ none llbc_tree
+    let value ∪ none record_tree
     let diagnostic.Diagnostic ∪ none error
     let int exit_code
 }
@@ -116,7 +115,7 @@ class RecordCheck {
 
 fn fail_result(string stage, string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → ValidationResult {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, item, source, message)
-    return ValidationResult { summary ← null, llbc_tree ← null, error ← diag, exit_code ← exit_code }
+    return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← diag, exit_code ← exit_code }
 }
 
 fn load_fail(string stage, string reason, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → LoadedJson {
@@ -316,9 +315,9 @@ fn check_file_accessible(string path, int max_bytes, string label) → LoadedJso
     return null
 }
 
-fn compute_sha256_or_error(list<b8> raw_bytes, string label, string path) → LoadedJson {
-    if raw_bytes.length() ≻ MAX_SHA256_BYTES {
-        return load_fail("intake", "file_too_large", null, "§ size § bytes exceeds SHA-256 verification limit § bytes: §"(label, raw_bytes.length(), MAX_SHA256_BYTES, path), diagnostic.EXIT_DATA_ERR)
+fn compute_sha256_or_error(list<b8> raw_bytes, int max_bytes, string label, string path) → LoadedJson {
+    if raw_bytes.length() ≻ max_bytes {
+        return load_fail("intake", "file_too_large", null, "§ size § bytes exceeds SHA-256 verification limit § bytes: §"(label, raw_bytes.length(), max_bytes, path), diagnostic.EXIT_DATA_ERR)
     }
 
     do {
@@ -380,7 +379,7 @@ fn read_bounded_json(string path, int max_bytes, int max_depth, string label, bo
     mut string digest_hex ← ""
 
     if compute_digest {
-        let LoadedJson hashed ← compute_sha256_or_error(raw_bytes, label, path)
+        let LoadedJson hashed ← compute_sha256_or_error(raw_bytes, max_bytes, label, path)
 
         if hashed.error ⊭ none then return hashed
 
@@ -1010,7 +1009,7 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
     let LoadedJson llbc ← read_bounded_json(input_path, max_bytes, max_depth, "LLBC input", true)
 
     if llbc.error ⊭ none {
-        return ValidationResult { summary ← null, llbc_tree ← null, error ← llbc.error, exit_code ← llbc.exit_code }
+        return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← llbc.error, exit_code ← llbc.exit_code }
     }
 
     let value ∪ none llbc_tree ← llbc.tree
@@ -1022,17 +1021,18 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
     let LlbcFacts facts ← validate_llbc_document(llbc_tree)
 
     if facts.error ⊭ none {
-        return ValidationResult { summary ← null, llbc_tree ← null, error ← facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+        return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
     }
 
     mut string ∪ none schema_ver ← null
     mut bool digest_verified ← false
+    mut value ∪ none validated_record ← null
 
     if record_path ≢ null {
         let LoadedJson rec ← read_bounded_json(record_path, max_bytes, max_depth, "provenance record", false)
 
         if rec.error ⊭ none {
-            return ValidationResult { summary ← null, llbc_tree ← null, error ← rec.error, exit_code ← rec.exit_code }
+            return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← rec.error, exit_code ← rec.exit_code }
         }
 
         let value ∪ none rec_tree ← rec.tree
@@ -1044,15 +1044,16 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
         let RecordCheck rec_check ← validate_against_record(rec_tree, facts, llbc.byte_length, llbc.sha256, roots)
 
         if rec_check.error ⊭ none {
-            return ValidationResult { summary ← null, llbc_tree ← null, error ← rec_check.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+            return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← rec_check.error, exit_code ← diagnostic.EXIT_DATA_ERR }
         }
 
         schema_ver ← rec_check.schema_version
         digest_verified ← true
+        validated_record ← rec_tree
     }
 
     let ValidatedInput summary ← ValidatedInput { input_kind ← "object", charon_version ← facts.charon_version, schema_version ← schema_ver, target ← facts.target, pointer_width ← facts.pointer_width, overflow_checks ← facts.overflow_checks, fun_decl_count ← facts.fun_decl_count, type_decl_count ← facts.type_decl_count, byte_length ← llbc.byte_length, max_depth_seen ← llbc.max_depth_seen, sha256 ← llbc.sha256, digest_verified ← digest_verified }
-    return ValidationResult { summary ← summary, llbc_tree ← llbc_tree, error ← null, exit_code ← diagnostic.EXIT_OK }
+    return ValidationResult { summary ← summary, llbc_tree ← llbc_tree, record_tree ← validated_record, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
 +++ faber test
@@ -1102,5 +1103,26 @@ describe "Charon version matching" {
         assert charon_version_matches_pinned("0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)")
         assert ¬ charon_version_matches_pinned("0.1.342")
         assert ¬ charon_version_matches_pinned("0.1.3430")
+    }
+}
+
+describe "SHA-256 byte limit alignment" {
+    test "aligns SHA-256 check with configured max_bytes" {
+        let string fixture_path ← "fixtures/charon/scalar/scalar.llbc.json"
+        let ValidationResult ok_large ← validate_inputs(fixture_path, null, [], 134217728, DEFAULT_MAX_DEPTH)
+        assert ok_large.error ⊨ none
+        assert ok_large.summary ≢ null
+
+        if ok_large.summary ≢ null {
+            assert ok_large.summary.sha256.length() ≡ 64
+        }
+
+        let ValidationResult too_small ← validate_inputs(fixture_path, null, [], 1, DEFAULT_MAX_DEPTH)
+        let diagnostic.Diagnostic ∪ none err ← too_small.error
+        assert err ≢ null
+
+        if err ≢ null {
+            assert err.reason ≡ "file_too_large"
+        }
     }
 }
