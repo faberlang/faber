@@ -1039,3 +1039,161 @@ fn package_kir_framing_validator_rejects_malformed_envelopes() {
         Ok("(kir-programs)")
     );
 }
+
+#[test]
+fn package_kir_coexists_with_host_mir_and_lir_in_shared_store() {
+    let pkg = tempfile::tempdir().expect("pkg tempdir");
+    let cache_dir = tempfile::tempdir().expect("cache tempdir");
+    write_package(
+        pkg.path(),
+        "shared_store_demo",
+        &[
+            ("src/helpers.fab", HELPER_SOURCE_V1),
+            ("src/main.fab", MAIN_WITH_DEVICE_CALLER),
+        ],
+    );
+    let kir_cache = open_cache(cache_dir.path(), CacheControlMode::Enabled);
+    let (kir_inputs, kir_policy, _) =
+        build_inputs_from_package(pkg.path(), &clif_config(), "metal");
+    let kir_doc = kir_doc_for_profile("metal", "shared_demo");
+
+    kir_cache
+        .publish(&kir_inputs, &kir_policy, &kir_doc, validate_kir_section)
+        .expect("publish kir");
+
+    let mir_cache = crate::ir_cache::HostMirCache::new(ManagedCache::new(
+        GenerationStore::new(cache_dir.path()),
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::Strict,
+    ));
+    let mir_inputs = crate::ir_cache::HostMirCacheKeyInputs {
+        cache_schema_version: crate::ir_cache::HOST_MIR_CACHE_SCHEMA_VERSION,
+        module: LogicalModuleId::new(kir_inputs.package.clone(), "src/helpers.fab")
+            .expect("mir module"),
+        source_digest: Sha256Hex::of_bytes(HELPER_SOURCE_V1.as_bytes()),
+        validated_hir_digest: Sha256Hex::of_bytes(b"hir"),
+        imported_nominal_layouts_digest: Sha256Hex::of_bytes(b"layouts"),
+        imported_interface_digests: BTreeMap::new(),
+        resolved_imports: BTreeMap::new(),
+        producer_version: kir_inputs.producer_version.clone(),
+        producer_build_identity: kir_inputs.producer_build_identity.clone(),
+        edition: kir_inputs.edition.clone(),
+        policy: crate::ir_cache::HostMirLoweringPolicy::plain_host(false, false),
+    };
+    let mir_payload = b"(mir (schema 4) (program ()))";
+    mir_cache
+        .publish(&mir_inputs, mir_payload, PayloadEncoding::Text, |bytes| {
+            if bytes.starts_with(b"(mir ") {
+                Ok(())
+            } else {
+                Err("bad mir".to_owned())
+            }
+        })
+        .expect("publish mir");
+
+    let lir_cache = crate::ir_cache::HostLirCache::new(ManagedCache::new(
+        GenerationStore::new(cache_dir.path()),
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::Strict,
+    ));
+    let lir_inputs = crate::ir_cache::HostLirCacheKeyInputs {
+        cache_schema_version: crate::ir_cache::HOST_LIR_CACHE_SCHEMA_VERSION,
+        lir_schema_version: 1,
+        module: LogicalModuleId::new(kir_inputs.package.clone(), "src/helpers.fab")
+            .expect("lir module"),
+        input_ir_digest: Sha256Hex::of_bytes(b"validated-mir-v1"),
+        imported_interface_digests: BTreeMap::new(),
+        producer_version: kir_inputs.producer_version.clone(),
+        producer_build_identity: kir_inputs.producer_build_identity.clone(),
+        edition: kir_inputs.edition.clone(),
+        target_id: crate::ir_cache::HOST_LIR_PROFILE_CLIF_HOST.to_owned(),
+        abi: crate::ir_cache::HostLirAbiProfile::clif_host(),
+        lowering: crate::ir_cache::HostLirLoweringSettings::default(),
+        package_transport: false,
+    };
+    let lir_payload = b"(lir (schema 1) (target clif-host))";
+    lir_cache
+        .publish(&lir_inputs, lir_payload, PayloadEncoding::Text, |bytes| {
+            if bytes.starts_with(b"(lir ") {
+                Ok(())
+            } else {
+                Err("bad lir".to_owned())
+            }
+        })
+        .expect("publish lir");
+
+    assert!(matches!(
+        kir_cache
+            .lookup(&kir_inputs, &kir_policy, validate_kir_section)
+            .expect("lookup kir"),
+        PackageKirLookupOutcome::Hit(_)
+    ));
+    assert!(matches!(
+        mir_cache
+            .lookup(&mir_inputs, |bytes| {
+                if bytes.starts_with(b"(mir ") {
+                    Ok(())
+                } else {
+                    Err("bad mir".to_owned())
+                }
+            })
+            .expect("lookup mir"),
+        crate::ir_cache::HostMirLookupOutcome::Hit(_)
+    ));
+    assert!(matches!(
+        lir_cache
+            .lookup(&lir_inputs, |bytes| {
+                if bytes.starts_with(b"(lir ") {
+                    Ok(())
+                } else {
+                    Err("bad lir".to_owned())
+                }
+            })
+            .expect("lookup lir"),
+        crate::ir_cache::HostLirLookupOutcome::Hit(_)
+    ));
+}
+
+#[test]
+fn package_kir_read_artifact_io_error_honors_fault_policy() {
+    let io_err =
+        crate::ir_cache::GenerationStoreError::BlobStore(crate::ir_cache::BlobStoreError::Io {
+            path: std::path::PathBuf::from("blobs/aa/fake.blob"),
+            operation: "read",
+            detail: "input/output error".to_owned(),
+        });
+    assert!(matches!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::FailOpen,
+            "read package KIR artifact",
+            io_err.clone()
+        ),
+        Ok(CacheDegradationReason::IoFailure { .. })
+    ));
+    assert!(matches!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::Strict,
+            "read package KIR artifact",
+            io_err
+        ),
+        Err(crate::ir_cache::MaintenanceError::BlobStore(
+            crate::ir_cache::BlobStoreError::Io { .. }
+        ))
+    ));
+
+    let unsafe_err = crate::ir_cache::GenerationStoreError::UnsafePath {
+        path: std::path::PathBuf::from("blobs/aa/link.blob"),
+        detail: "symlink refused".to_owned(),
+    };
+    assert!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::FailOpen,
+            "read package KIR artifact",
+            unsafe_err
+        )
+        .is_err(),
+        "unsafe path errors must never fail open"
+    );
+}

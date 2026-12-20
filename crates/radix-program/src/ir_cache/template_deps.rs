@@ -27,18 +27,27 @@ use radix_module::hir::visit::{
     walk_stmt,
 };
 use radix_module::hir::{
-    DefId, HirBinOp, HirBlock, HirCallArg, HirConst, HirEnum, HirExpression, HirExpressionKind,
-    HirField, HirFunction, HirItemKind, HirLiteral, HirLocal, HirObjectField, HirObjectKey,
-    HirParam, HirStatement, HirStatementKind, HirStruct, HirTypeAlias, HirTypeParam, HirUnOp,
+    DefId, HirArgMarker, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirConst,
+    HirConversionRoute, HirConversionTarget, HirEnum, HirEnumConversionRow, HirExpression,
+    HirExpressionKind, HirField, HirFilum, HirFilumDirective, HirFilumMode, HirForMode,
+    HirFunction, HirItemKind, HirLiteral, HirLocal, HirLoopGuardPolarity, HirNonNullKind,
+    HirObjectField, HirObjectKey, HirOptionalChainKind, HirParam, HirPattern, HirPatternFamily,
+    HirPolicyPattern, HirRangeKind, HirRangeStepFact, HirReductionOp, HirScanGroupDomain,
+    HirScanKeyDomain, HirScanTotal, HirSortDirection, HirSortSource, HirStatement,
+    HirStatementKind, HirStoreKind, HirStoreSite, HirStruct, HirTypeAlias, HirTypeParam,
+    HirTypeParamConstraint, HirTypeParamDomain, HirUnOp,
 };
 use radix_module::lexer::{Interner, Symbol};
+use radix_module::syntax::{GenericParamKind, JsonValue};
 use radix_semantic::file_interface::{
-    FileExportKind, InterfaceLibraryIdentity, snapshot_interface_type_with_identity,
+    FileExportKind, InterfaceLibraryIdentity, snapshot_contract_ref_with_identity,
+    snapshot_interface_type_with_identity,
 };
 use radix_semantic::{Resolver, TypeTable};
+use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp, ShapedFamily};
 use radix_types::{
-    AppliedArg, GenericPolicyArg, GenericWitness, IndexExpr, IndexId, Type, TypeId,
-    find_resolved_generic_call,
+    AppliedArg, GenericPolicyArg, GenericWitness, IndexExpr, IndexId, SemanticGenericParamDefault,
+    Type, TypeId, find_resolved_generic_call,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1157,6 +1166,10 @@ fn index_module<'a>(
             HirItemKind::Enum(enm) => {
                 let ename = interner.resolve(enm.name).to_owned();
                 local_def_names.insert(item.def_id.0, format!("enum:{ename}"));
+                for variant in &enm.variants {
+                    let vname = interner.resolve(variant.name);
+                    local_def_names.insert(variant.def_id.0, format!("variant:{ename}.{vname}"));
+                }
                 enums_by_name.insert(ename, enm);
             }
             HirItemKind::Interface(iface) => {
@@ -1223,22 +1236,35 @@ fn index_module<'a>(
     };
 
     for (name, func) in &functions_by_name {
-        let (digest, _) = hash_function_body(func, analysis, &local_def_names, &identity);
-        bodies
-            .functions
-            .insert(format!("fn:{name}"), digest.clone());
-        if func.field_walk_template {
-            bodies
-                .field_walk_templates
-                .insert(name.clone(), func.body.as_ref().map(|_| digest));
+        match hash_function_body(func, analysis, &local_def_names, &identity) {
+            Ok((digest, _)) => {
+                bodies
+                    .functions
+                    .insert(format!("fn:{name}"), digest.clone());
+                if func.field_walk_template {
+                    bodies
+                        .field_walk_templates
+                        .insert(name.clone(), func.body.as_ref().map(|_| digest));
+                }
+            }
+            Err(_) => {
+                if func.field_walk_template {
+                    bodies.field_walk_templates.insert(name.clone(), None);
+                }
+            }
         }
         let mut pdefaults = BTreeMap::new();
         for param in &func.params {
             let pname = interner.resolve(param.name).to_owned();
             if let Some(default_expr) = &param.default {
-                let (d_digest, _) =
-                    hash_expr_body(default_expr, analysis, &local_def_names, &identity);
-                pdefaults.insert(pname, Some(d_digest));
+                match hash_expr_body(default_expr, analysis, &local_def_names, &identity) {
+                    Ok((d_digest, _)) => {
+                        pdefaults.insert(pname, Some(d_digest));
+                    }
+                    Err(_) => {
+                        pdefaults.insert(pname, None);
+                    }
+                }
             } else if param.optional && !param.sponte {
                 pdefaults.insert(pname, None);
             }
@@ -1250,15 +1276,23 @@ fn index_module<'a>(
 
     for (sname, strukt) in &structs_by_name {
         if !strukt.type_params.is_empty() {
-            let (digest, _) = hash_struct_body(strukt, analysis, &local_def_names, &identity);
-            bodies.generic_types.insert(sname.clone(), digest);
+            if let Ok((digest, _)) = hash_struct_body(strukt, analysis, &local_def_names, &identity)
+            {
+                bodies.generic_types.insert(sname.clone(), digest);
+            }
         }
         let mut fdefaults = BTreeMap::new();
         for field in &strukt.fields {
             if let Some(init) = &field.init {
                 let fname = interner.resolve(field.name).to_owned();
-                let (d_digest, _) = hash_expr_body(init, analysis, &local_def_names, &identity);
-                fdefaults.insert(fname, Some(d_digest));
+                match hash_expr_body(init, analysis, &local_def_names, &identity) {
+                    Ok((d_digest, _)) => {
+                        fdefaults.insert(fname, Some(d_digest));
+                    }
+                    Err(_) => {
+                        fdefaults.insert(fname, None);
+                    }
+                }
             }
         }
         if !fdefaults.is_empty() {
@@ -1270,21 +1304,26 @@ fn index_module<'a>(
 
     for (ename, enm) in &enums_by_name {
         if !enm.type_params.is_empty() {
-            let (digest, _) = hash_enum_body(enm, analysis, &local_def_names, &identity);
-            bodies.generic_types.insert(ename.clone(), digest);
+            if let Ok((digest, _)) = hash_enum_body(enm, analysis, &local_def_names, &identity) {
+                bodies.generic_types.insert(ename.clone(), digest);
+            }
         }
     }
 
     for (aname, alias) in &aliases_by_name {
         if !alias.type_params.is_empty() {
-            let digest = hash_alias_body(alias, analysis, &identity);
-            bodies.generic_types.insert(aname.clone(), digest);
+            if let Ok(digest) = hash_alias_body(alias, analysis, &identity) {
+                bodies.generic_types.insert(aname.clone(), digest);
+            }
         }
     }
 
     for (cname, constant) in &constants_by_name {
-        let (digest, _) = hash_expr_body(&constant.value, analysis, &local_def_names, &identity);
-        bodies.constants.insert(format!("const:{cname}"), digest);
+        if let Ok((digest, _)) =
+            hash_expr_body(&constant.value, analysis, &local_def_names, &identity)
+        {
+            bodies.constants.insert(format!("const:{cname}"), digest);
+        }
     }
 
     IndexedModule {
@@ -1347,7 +1386,19 @@ fn collect_transitive_helpers(
                 continue;
             }
             let (digest, next_refs) =
-                hash_function_body(func, idx.analysis, &idx.local_def_names, &idx.identity);
+                match hash_function_body(func, idx.analysis, &idx.local_def_names, &idx.identity) {
+                    Ok(pair) => pair,
+                    Err(detail) => {
+                        miss_reasons.push(TemplateMissReason::UnresolvedHelperCallee {
+                            provider: root_provider.clone(),
+                            export_name: root_export.to_owned(),
+                            detail: format!(
+                                "helper function `{key}` canonical hash failed: {detail}"
+                            ),
+                        });
+                        continue;
+                    }
+                };
             helpers.insert(key, digest);
             for next in next_refs {
                 if !visited.contains(&(cur_mod.clone(), next)) {
@@ -1365,7 +1416,19 @@ fn collect_transitive_helpers(
                 continue;
             }
             let (digest, next_refs) =
-                hash_function_body(func, idx.analysis, &idx.local_def_names, &idx.identity);
+                match hash_function_body(func, idx.analysis, &idx.local_def_names, &idx.identity) {
+                    Ok(pair) => pair,
+                    Err(detail) => {
+                        miss_reasons.push(TemplateMissReason::UnresolvedHelperCallee {
+                            provider: root_provider.clone(),
+                            export_name: root_export.to_owned(),
+                            detail: format!(
+                                "helper method `{key}` canonical hash failed: {detail}"
+                            ),
+                        });
+                        continue;
+                    }
+                };
             helpers.insert(key, digest);
             for next in next_refs {
                 if !visited.contains(&(cur_mod.clone(), next)) {
@@ -1374,12 +1437,22 @@ fn collect_transitive_helpers(
             }
         } else if let Some((cname, constant)) = idx.constants_by_def.get(&def_id) {
             let key = format!("{}::const:{cname}", idx.logical.canonical_label());
-            let (digest, next_refs) = hash_expr_body(
+            let (digest, next_refs) = match hash_expr_body(
                 &constant.value,
                 idx.analysis,
                 &idx.local_def_names,
                 &idx.identity,
-            );
+            ) {
+                Ok(pair) => pair,
+                Err(detail) => {
+                    miss_reasons.push(TemplateMissReason::UnresolvedHelperCallee {
+                        provider: root_provider.clone(),
+                        export_name: root_export.to_owned(),
+                        detail: format!("helper constant `{key}` canonical hash failed: {detail}"),
+                    });
+                    continue;
+                }
+            };
             helpers.insert(key, digest);
             for next in next_refs {
                 if !visited.contains(&(cur_mod.clone(), next)) {
@@ -1623,21 +1696,41 @@ impl<'a, 'b> ConsumerScanner<'a, 'b> {
 
         let mut refs = BTreeSet::new();
         if let Some(strukt) = provider_idx.structs_by_name.get(export_name) {
-            let (_, r) = hash_struct_body(
+            match hash_struct_body(
                 strukt,
                 provider_idx.analysis,
                 &provider_idx.local_def_names,
                 &provider_idx.identity,
-            );
-            refs.extend(r);
+            ) {
+                Ok((_, r)) => refs.extend(r),
+                Err(detail) => {
+                    self.miss_reasons
+                        .push(TemplateMissReason::UnsupportedSpecializationPath {
+                            provider: provider_idx.logical.clone(),
+                            export_name: export_name.to_owned(),
+                            detail,
+                        });
+                    return;
+                }
+            }
         } else if let Some(enm) = provider_idx.enums_by_name.get(export_name) {
-            let (_, r) = hash_enum_body(
+            match hash_enum_body(
                 enm,
                 provider_idx.analysis,
                 &provider_idx.local_def_names,
                 &provider_idx.identity,
-            );
-            refs.extend(r);
+            ) {
+                Ok((_, r)) => refs.extend(r),
+                Err(detail) => {
+                    self.miss_reasons
+                        .push(TemplateMissReason::UnsupportedSpecializationPath {
+                            provider: provider_idx.logical.clone(),
+                            export_name: export_name.to_owned(),
+                            detail,
+                        });
+                    return;
+                }
+            }
         }
 
         let (helper_digests, helper_misses) = collect_transitive_helpers(
@@ -1784,12 +1877,23 @@ impl<'a, 'b> ConsumerScanner<'a, 'b> {
                 }
             };
 
-            let (own_digest, refs) = hash_function_body(
+            let (own_digest, refs) = match hash_function_body(
                 func,
                 provider_idx.analysis,
                 &provider_idx.local_def_names,
                 &provider_idx.identity,
-            );
+            ) {
+                Ok(pair) => pair,
+                Err(detail) => {
+                    self.miss_reasons
+                        .push(TemplateMissReason::UnsupportedSpecializationPath {
+                            provider: provider_idx.logical.clone(),
+                            export_name: export_name.to_owned(),
+                            detail,
+                        });
+                    return;
+                }
+            };
             let (helper_digests, helper_misses) = collect_transitive_helpers(
                 target_mod,
                 refs,
@@ -1827,12 +1931,24 @@ impl<'a, 'b> ConsumerScanner<'a, 'b> {
                         .resolve(param.name)
                         .to_owned();
                     if let Some(default_expr) = &param.default {
-                        let (own_digest, refs) = hash_expr_body(
+                        let (own_digest, refs) = match hash_expr_body(
                             default_expr,
                             provider_idx.analysis,
                             &provider_idx.local_def_names,
                             &provider_idx.identity,
-                        );
+                        ) {
+                            Ok(pair) => pair,
+                            Err(detail) => {
+                                self.miss_reasons.push(
+                                    TemplateMissReason::UnsupportedSpecializationPath {
+                                        provider: provider_idx.logical.clone(),
+                                        export_name: export_name.to_owned(),
+                                        detail,
+                                    },
+                                );
+                                continue;
+                            }
+                        };
                         let (helper_digests, helper_misses) = collect_transitive_helpers(
                             target_mod,
                             refs,
@@ -1904,12 +2020,23 @@ impl<'a, 'b> ConsumerScanner<'a, 'b> {
             }
             if let Some(init_expr) = &field.init {
                 used_any_default = true;
-                let (own_digest, refs) = hash_expr_body(
+                let (own_digest, refs) = match hash_expr_body(
                     init_expr,
                     provider_idx.analysis,
                     &provider_idx.local_def_names,
                     &provider_idx.identity,
-                );
+                ) {
+                    Ok(pair) => pair,
+                    Err(detail) => {
+                        self.miss_reasons
+                            .push(TemplateMissReason::UnsupportedSpecializationPath {
+                                provider: provider_idx.logical.clone(),
+                                export_name: export_name.clone(),
+                                detail,
+                            });
+                        continue;
+                    }
+                };
                 let (helper_digests, helper_misses) = collect_transitive_helpers(
                     &target_mod,
                     refs,
@@ -2294,27 +2421,22 @@ fn policy_to_concrete_witness(
 // Canonical, span-free, arena-independent HIR body hashing
 // ---------------------------------------------------------------------------
 
-fn hash_type_best_effort(
+fn hash_type_canonical(
     hasher: &mut handroll::Sha256,
     ty_id: TypeId,
     types: &TypeTable,
     interner: &Interner,
     resolver: &Resolver,
     identity: &InterfaceLibraryIdentity,
-) {
-    match snapshot_interface_type_with_identity(ty_id, types, interner, resolver, Some(identity)) {
-        Ok(snapshot) => {
-            if let Ok(json) = serde_json::to_string(&snapshot) {
-                hasher.update(&[1u8]);
-                hash_len_prefixed_str(hasher, &json);
-                return;
-            }
-        }
-        Err(_) => {}
-    }
-    hasher.update(&[0u8]);
-    let debug = format!("{:?}", types.get(ty_id));
-    hash_len_prefixed_str(hasher, &debug);
+) -> Result<(), String> {
+    let snapshot =
+        snapshot_interface_type_with_identity(ty_id, types, interner, resolver, Some(identity))
+            .map_err(|err| format!("non-canonicalizable type in template body: {err:?}"))?;
+    let json = serde_json::to_string(&snapshot)
+        .map_err(|err| format!("failed to encode canonical type snapshot: {err}"))?;
+    hasher.update(&[1u8]);
+    hash_len_prefixed_str(hasher, &json);
+    Ok(())
 }
 
 fn hash_function_body(
@@ -2322,7 +2444,7 @@ fn hash_function_body(
     analysis: &AnalyzedModule,
     local_def_names: &BTreeMap<u32, String>,
     identity: &InterfaceLibraryIdentity,
-) -> (Sha256Hex, BTreeSet<u32>) {
+) -> Result<(Sha256Hex, BTreeSet<u32>), String> {
     let mut ctx = BodyHashCtx::new(analysis, local_def_names, identity);
     ctx.hasher.update(TEMPLATE_BODY_DOMAIN_V1);
     ctx.tag("fn");
@@ -2354,7 +2476,7 @@ fn hash_function_body(
         }
         None => ctx.bool(false),
     }
-    (Sha256Hex::from_hasher(ctx.hasher), ctx.refs)
+    ctx.finish()
 }
 
 fn hash_struct_body(
@@ -2362,7 +2484,7 @@ fn hash_struct_body(
     analysis: &AnalyzedModule,
     local_def_names: &BTreeMap<u32, String>,
     identity: &InterfaceLibraryIdentity,
-) -> (Sha256Hex, BTreeSet<u32>) {
+) -> Result<(Sha256Hex, BTreeSet<u32>), String> {
     let mut ctx = BodyHashCtx::new(analysis, local_def_names, identity);
     ctx.hasher.update(TEMPLATE_BODY_DOMAIN_V1);
     ctx.tag("struct");
@@ -2379,7 +2501,7 @@ fn hash_struct_body(
     for method in &strukt.methods {
         ctx.visit_method(method);
     }
-    (Sha256Hex::from_hasher(ctx.hasher), ctx.refs)
+    ctx.finish()
 }
 
 fn hash_enum_body(
@@ -2387,7 +2509,7 @@ fn hash_enum_body(
     analysis: &AnalyzedModule,
     local_def_names: &BTreeMap<u32, String>,
     identity: &InterfaceLibraryIdentity,
-) -> (Sha256Hex, BTreeSet<u32>) {
+) -> Result<(Sha256Hex, BTreeSet<u32>), String> {
     let mut ctx = BodyHashCtx::new(analysis, local_def_names, identity);
     ctx.hasher.update(TEMPLATE_BODY_DOMAIN_V1);
     ctx.tag("enum");
@@ -2412,14 +2534,14 @@ fn hash_enum_body(
             ctx.ty(field.ty);
         }
     }
-    (Sha256Hex::from_hasher(ctx.hasher), ctx.refs)
+    ctx.finish()
 }
 
 fn hash_alias_body(
     alias: &HirTypeAlias,
     analysis: &AnalyzedModule,
     identity: &InterfaceLibraryIdentity,
-) -> Sha256Hex {
+) -> Result<Sha256Hex, String> {
     let empty = BTreeMap::new();
     let mut ctx = BodyHashCtx::new(analysis, &empty, identity);
     ctx.hasher.update(TEMPLATE_BODY_DOMAIN_V1);
@@ -2430,7 +2552,7 @@ fn hash_alias_body(
         hash_type_param(&mut ctx, tp);
     }
     ctx.ty(alias.ty);
-    Sha256Hex::from_hasher(ctx.hasher)
+    ctx.finish().map(|(digest, _)| digest)
 }
 
 fn hash_expr_body(
@@ -2438,23 +2560,120 @@ fn hash_expr_body(
     analysis: &AnalyzedModule,
     local_def_names: &BTreeMap<u32, String>,
     identity: &InterfaceLibraryIdentity,
-) -> (Sha256Hex, BTreeSet<u32>) {
+) -> Result<(Sha256Hex, BTreeSet<u32>), String> {
     let mut ctx = BodyHashCtx::new(analysis, local_def_names, identity);
     ctx.hasher.update(TEMPLATE_BODY_DOMAIN_V1);
     ctx.tag("expr_root");
     ctx.visit_expr(expr);
-    (Sha256Hex::from_hasher(ctx.hasher), ctx.refs)
+    ctx.finish()
 }
 
 fn hash_type_param(ctx: &mut BodyHashCtx<'_>, tp: &HirTypeParam) {
     ctx.str(ctx.analysis.interner.resolve(tp.name));
-    ctx.str(&format!("{:?}", tp.kind));
-    ctx.str(&format!("{:?}", tp.constraint));
-    if let Some(default) = &tp.default {
-        ctx.bool(true);
-        ctx.str(&format!("{default:?}"));
-    } else {
-        ctx.bool(false);
+    let kind_tag = match tp.kind {
+        GenericParamKind::Type => "type",
+        GenericParamKind::Size => "size",
+        GenericParamKind::Policy => "policy",
+    };
+    ctx.str(kind_tag);
+    match &tp.constraint {
+        HirTypeParamConstraint::Any => ctx.tag("c_any"),
+        HirTypeParamConstraint::OneOf(tys) => {
+            ctx.tag("c_one_of");
+            ctx.usize(tys.len());
+            for ty in tys {
+                ctx.ty(*ty);
+            }
+        }
+        HirTypeParamConstraint::Implements(contracts) => {
+            ctx.tag("c_implements");
+            ctx.usize(contracts.len());
+            for contract in contracts {
+                match snapshot_contract_ref_with_identity(
+                    contract,
+                    &ctx.analysis.types,
+                    &ctx.analysis.interner,
+                    &ctx.analysis.resolver,
+                    Some(ctx.identity),
+                ) {
+                    Ok(snapshot) => match serde_json::to_string(&snapshot) {
+                        Ok(json) => ctx.str(&json),
+                        Err(err) => ctx.record_error(format!(
+                            "failed to encode canonical contract constraint: {err}"
+                        )),
+                    },
+                    Err(err) => ctx.record_error(format!(
+                        "non-canonicalizable contract constraint in template body: {err:?}"
+                    )),
+                }
+            }
+        }
+        HirTypeParamConstraint::Float => ctx.tag("c_float"),
+        HirTypeParamConstraint::Signed => ctx.tag("c_signed"),
+        HirTypeParamConstraint::Unsigned => ctx.tag("c_unsigned"),
+        HirTypeParamConstraint::Bits => ctx.tag("c_bits"),
+        HirTypeParamConstraint::Word => ctx.tag("c_word"),
+        HirTypeParamConstraint::Page => ctx.tag("c_page"),
+        HirTypeParamConstraint::Decimal => ctx.tag("c_decimal"),
+    }
+    match &tp.default {
+        Some(default) => {
+            ctx.bool(true);
+            match default {
+                SemanticGenericParamDefault::Type(ty) => {
+                    ctx.tag("d_type");
+                    ctx.ty(*ty);
+                }
+                SemanticGenericParamDefault::Size(val) => {
+                    ctx.tag("d_size");
+                    ctx.hasher.update(&val.to_be_bytes());
+                }
+                SemanticGenericParamDefault::PolicyName(sym) => {
+                    ctx.tag("d_policy_name");
+                    ctx.str(ctx.analysis.interner.resolve(*sym));
+                }
+                SemanticGenericParamDefault::Policy(arg) => {
+                    ctx.tag("d_policy");
+                    match arg {
+                        GenericPolicyArg::Policy(sym) => {
+                            ctx.tag("pol_concrete");
+                            ctx.str(ctx.analysis.interner.resolve(*sym));
+                        }
+                        GenericPolicyArg::Param(sym) => {
+                            ctx.tag("pol_param");
+                            ctx.str(ctx.analysis.interner.resolve(*sym));
+                        }
+                        GenericPolicyArg::Infer(_) => {
+                            ctx.record_error(
+                                "unsolved policy inference variable in generic param default"
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        None => ctx.bool(false),
+    }
+    match &tp.domain {
+        Some(HirTypeParamDomain::Named { enum_name, members }) => {
+            ctx.bool(true);
+            ctx.tag("dom_named");
+            ctx.str(ctx.analysis.interner.resolve(*enum_name));
+            ctx.usize(members.len());
+            for member in members {
+                ctx.str(ctx.analysis.interner.resolve(*member));
+            }
+        }
+        Some(HirTypeParamDomain::Members(members)) => {
+            ctx.bool(true);
+            ctx.tag("dom_members");
+            ctx.usize(members.len());
+            for member in members {
+                ctx.str(ctx.analysis.interner.resolve(*member));
+            }
+        }
+        None => ctx.bool(false),
     }
 }
 
@@ -2466,6 +2685,7 @@ struct BodyHashCtx<'a> {
     local_slots: BTreeMap<u32, u32>,
     next_slot: u32,
     refs: BTreeSet<u32>,
+    canonical_error: Option<String>,
 }
 
 impl<'a> BodyHashCtx<'a> {
@@ -2482,7 +2702,21 @@ impl<'a> BodyHashCtx<'a> {
             local_slots: BTreeMap::new(),
             next_slot: 0,
             refs: BTreeSet::new(),
+            canonical_error: None,
         }
+    }
+
+    fn record_error(&mut self, detail: String) {
+        if self.canonical_error.is_none() {
+            self.canonical_error = Some(detail);
+        }
+    }
+
+    fn finish(self) -> Result<(Sha256Hex, BTreeSet<u32>), String> {
+        if let Some(err) = self.canonical_error {
+            return Err(err);
+        }
+        Ok((Sha256Hex::from_hasher(self.hasher), self.refs))
     }
 
     fn tag(&mut self, value: &str) {
@@ -2509,14 +2743,16 @@ impl<'a> BodyHashCtx<'a> {
     }
 
     fn ty(&mut self, ty_id: TypeId) {
-        hash_type_best_effort(
+        if let Err(err) = hash_type_canonical(
             &mut self.hasher,
             ty_id,
             &self.analysis.types,
             &self.analysis.interner,
             &self.analysis.resolver,
             self.identity,
-        );
+        ) {
+            self.record_error(err);
+        }
     }
 
     fn opt_type(&mut self, ty_id: Option<TypeId>) {
@@ -2526,6 +2762,15 @@ impl<'a> BodyHashCtx<'a> {
                 self.ty(ty);
             }
             None => self.bool(false),
+        }
+    }
+
+    fn index(&mut self, idx_id: IndexId) {
+        match format_concrete_index(idx_id, &self.analysis.types, &self.analysis.interner) {
+            Ok(text) => self.str(&text),
+            Err(err) => {
+                self.record_error(format!("non-canonicalizable index in template body: {err}"))
+            }
         }
     }
 
@@ -2555,6 +2800,257 @@ impl<'a> BodyHashCtx<'a> {
         }
     }
 
+    fn hash_arg_marker(&mut self, marker: HirArgMarker) {
+        let label = match marker {
+            HirArgMarker::Ref => "ref",
+            HirArgMarker::Mut => "mut",
+            HirArgMarker::Own => "own",
+            HirArgMarker::Copy => "copy",
+            HirArgMarker::Axis => "axis",
+        };
+        self.tag("arg_marker");
+        self.str(label);
+    }
+
+    fn hash_call_args_meta(&mut self, args: &[HirCallArg]) {
+        self.usize(args.len());
+        for arg in args {
+            self.bool(arg.spread);
+            if let Some(name) = arg.name {
+                self.bool(true);
+                self.str(self.analysis.interner.resolve(name));
+            } else {
+                self.bool(false);
+            }
+            if let Some(marker) = arg.marker {
+                self.bool(true);
+                self.hash_arg_marker(marker);
+            } else {
+                self.bool(false);
+            }
+        }
+    }
+
+    fn hash_policy_pattern(&mut self, pattern: &HirPolicyPattern) {
+        match pattern {
+            HirPolicyPattern::Member(sym) => {
+                self.tag("pol_pat_member");
+                self.str(self.analysis.interner.resolve(*sym));
+            }
+            HirPolicyPattern::Wildcard => self.tag("pol_pat_wild"),
+            HirPolicyPattern::Or(alts) => {
+                self.tag("pol_pat_or");
+                self.usize(alts.len());
+                for alt in alts {
+                    self.hash_policy_pattern(alt);
+                }
+            }
+        }
+    }
+
+    fn hash_json_value(&mut self, value: &JsonValue) {
+        match value {
+            JsonValue::Object(members) => {
+                self.tag("json_obj");
+                self.usize(members.len());
+                for member in members {
+                    self.str(self.analysis.interner.resolve(member.key));
+                    self.hash_json_value(&member.value);
+                }
+            }
+            JsonValue::Array(items) => {
+                self.tag("json_arr");
+                self.usize(items.len());
+                for item in items {
+                    self.hash_json_value(item);
+                }
+            }
+            JsonValue::String(sym) => {
+                self.tag("json_str");
+                self.str(self.analysis.interner.resolve(*sym));
+            }
+            JsonValue::Int(v) => {
+                self.tag("json_int");
+                self.hasher.update(&v.to_be_bytes());
+            }
+            JsonValue::Float(v) => {
+                self.tag("json_float");
+                self.hasher.update(&v.to_bits().to_be_bytes());
+            }
+            JsonValue::Bool(v) => {
+                self.tag("json_bool");
+                self.bool(*v);
+            }
+            JsonValue::Null => self.tag("json_null"),
+        }
+    }
+
+    fn hash_reduction_op(&mut self, op: HirReductionOp) {
+        match op {
+            HirReductionOp::Sum => self.tag("red_sum"),
+            HirReductionOp::Product => self.tag("red_product"),
+            HirReductionOp::Max => self.tag("red_max"),
+            HirReductionOp::Min => self.tag("red_min"),
+            HirReductionOp::ArgMax => self.tag("red_argmax"),
+            HirReductionOp::ArgMin => self.tag("red_argmin"),
+            HirReductionOp::All => self.tag("red_all"),
+            HirReductionOp::Any => self.tag("red_any"),
+            HirReductionOp::Count => self.tag("red_count"),
+            HirReductionOp::First => self.tag("red_first"),
+            HirReductionOp::Param(sym) => {
+                self.tag("red_param");
+                self.str(self.analysis.interner.resolve(sym));
+            }
+        }
+    }
+
+    fn hash_sort_direction(&mut self, dir: HirSortDirection) {
+        match dir {
+            HirSortDirection::Ascending => self.tag("sort_asc"),
+            HirSortDirection::Descending => self.tag("sort_desc"),
+            HirSortDirection::Param(sym) => {
+                self.tag("sort_param");
+                self.str(self.analysis.interner.resolve(sym));
+            }
+        }
+    }
+
+    fn hash_filum_mode(&mut self, filum: Option<HirFilum>) {
+        match filum {
+            Some(f) => {
+                self.bool(true);
+                match f.mode {
+                    HirFilumMode::Lane => self.tag("filum_lane"),
+                    HirFilumMode::Group => self.tag("filum_group"),
+                }
+            }
+            None => self.bool(false),
+        }
+    }
+
+    fn hash_filum_directive(&mut self, directive: HirFilumDirective) {
+        match directive {
+            HirFilumDirective::Lane => self.tag("dir_lane"),
+            HirFilumDirective::Ordered => self.tag("dir_ordered"),
+        }
+    }
+
+    fn hash_loop_guard_polarity(&mut self, polarity: Option<HirLoopGuardPolarity>) {
+        match polarity {
+            Some(HirLoopGuardPolarity::While) => self.tag("guard_while"),
+            Some(HirLoopGuardPolarity::Until) => self.tag("guard_until"),
+            None => self.tag("guard_none"),
+        }
+    }
+
+    fn hash_range_kind(&mut self, kind: HirRangeKind) {
+        match kind {
+            HirRangeKind::Exclusive => self.tag("range_exclusive"),
+            HirRangeKind::Inclusive => self.tag("range_inclusive"),
+        }
+    }
+
+    fn hash_range_step_fact(&mut self, fact: HirRangeStepFact) {
+        match fact {
+            HirRangeStepFact::Absent => self.tag("step_absent"),
+            HirRangeStepFact::KnownPositive => self.tag("step_pos"),
+            HirRangeStepFact::KnownNonpositive => self.tag("step_nonpos"),
+            HirRangeStepFact::Unknown => self.tag("step_unknown"),
+        }
+    }
+
+    fn hash_conversion_target(&mut self, target: &HirConversionTarget) {
+        match target {
+            HirConversionTarget::Type(ty) => {
+                self.tag("conv_target_type");
+                self.ty(*ty);
+            }
+        }
+    }
+
+    fn hash_conversion_route(&mut self, route: Option<&HirConversionRoute>) {
+        match route {
+            Some(HirConversionRoute::Enum { row, members }) => {
+                self.tag("conv_route_enum");
+                match row {
+                    HirEnumConversionRow::ToInt => self.tag("row_to_int"),
+                    HirEnumConversionRow::FromInt => self.tag("row_from_int"),
+                    HirEnumConversionRow::ToString => self.tag("row_to_string"),
+                }
+                self.usize(members.len());
+                for member in members {
+                    self.str(self.analysis.interner.resolve(member.name));
+                    match member.value {
+                        Some(v) => {
+                            self.bool(true);
+                            self.hasher.update(&v.to_be_bytes());
+                        }
+                        None => self.bool(false),
+                    }
+                }
+            }
+            Some(HirConversionRoute::Function { def_id, failable }) => {
+                self.tag("conv_route_fn");
+                self.ref_def(*def_id);
+                self.bool(*failable);
+            }
+            None => self.tag("conv_route_none"),
+        }
+    }
+
+    fn hash_store_site(&mut self, site: Option<&HirStoreSite>) {
+        match site {
+            Some(site) => {
+                self.tag("conv_implicit_some");
+                let kind_tag = match site.kind {
+                    HirStoreKind::Declaration => "decl",
+                    HirStoreKind::Assignment => "assign",
+                    HirStoreKind::Argument => "arg",
+                    HirStoreKind::ParameterDefault => "param_default",
+                    HirStoreKind::Return => "return",
+                    HirStoreKind::Yield => "yield",
+                    HirStoreKind::Throw => "throw",
+                    HirStoreKind::Field => "field",
+                    HirStoreKind::Element => "elem",
+                    HirStoreKind::TuplePosition => "tuple_pos",
+                    HirStoreKind::ConversionDefault => "conv_default",
+                    HirStoreKind::AwaitBinding => "await_binding",
+                };
+                self.str(kind_tag);
+                if let Some(slot) = site.slot {
+                    self.bool(true);
+                    self.str(self.analysis.interner.resolve(slot));
+                } else {
+                    self.bool(false);
+                }
+            }
+            None => self.tag("conv_implicit_none"),
+        }
+    }
+
+    fn hash_scan_group_domain(&mut self, domain: Option<&HirScanGroupDomain>) {
+        match domain {
+            Some(domain) => {
+                self.bool(true);
+                self.usize(domain.key_domains.len());
+                for key_domain in &domain.key_domains {
+                    match key_domain {
+                        HirScanKeyDomain::IntegerRange { min, max } => {
+                            self.tag("scan_dom_range");
+                            self.hasher.update(&min.to_be_bytes());
+                            self.hasher.update(&max.to_be_bytes());
+                        }
+                        HirScanKeyDomain::IntegerWidth(width) => {
+                            self.tag("scan_dom_width");
+                            self.str(&format!("{width:?}"));
+                        }
+                    }
+                }
+            }
+            None => self.bool(false),
+        }
+    }
+
     fn hash_literal(&mut self, lit: &HirLiteral) {
         match lit {
             HirLiteral::Int(v) => {
@@ -2580,7 +3076,13 @@ impl<'a> BodyHashCtx<'a> {
                 self.tag("lit_float_text");
                 self.hasher.update(&value.to_bits().to_be_bytes());
                 self.str(self.analysis.interner.resolve(*text));
-                self.str(&format!("{atom:?}"));
+                match atom {
+                    Some(a) => {
+                        self.bool(true);
+                        self.str(&a.glyph().to_string());
+                    }
+                    None => self.bool(false),
+                }
             }
             HirLiteral::String(sym) => {
                 self.tag("lit_str");
@@ -2596,7 +3098,7 @@ impl<'a> BodyHashCtx<'a> {
             }
             HirLiteral::JsonValue(val) => {
                 self.tag("lit_json");
-                self.str(&format!("{val:?}"));
+                self.hash_json_value(val);
             }
             HirLiteral::Regex(pattern, flags) => {
                 self.tag("lit_regex");
@@ -2631,6 +3133,115 @@ impl<'a> BodyHashCtx<'a> {
 impl HirVisitor for BodyHashCtx<'_> {
     fn visit_def(&mut self, def_id: DefId, name: Symbol) {
         self.bind_def(def_id, name);
+    }
+
+    fn visit_pattern(&mut self, pattern: &HirPattern) {
+        match pattern {
+            HirPattern::Wildcard => self.tag("pat_wild"),
+            HirPattern::Binding(def_id, name) => {
+                self.tag("pat_bind");
+                self.bind_def(*def_id, *name);
+            }
+            HirPattern::Alias(def_id, name, inner) => {
+                self.tag("pat_alias");
+                self.bind_def(*def_id, *name);
+                self.visit_pattern(inner);
+            }
+            HirPattern::Variant(def_id, subpatterns) => {
+                self.tag("pat_variant");
+                self.ref_def(*def_id);
+                self.usize(subpatterns.len());
+                for sub in subpatterns {
+                    self.visit_pattern(sub);
+                }
+            }
+            HirPattern::TypeTest {
+                ty,
+                candidate,
+                binding,
+            } => {
+                self.tag("pat_type_test");
+                self.ty(*ty);
+                match candidate {
+                    Some(def_id) => {
+                        self.bool(true);
+                        self.ref_def(*def_id);
+                    }
+                    None => self.bool(false),
+                }
+                match binding {
+                    Some((def_id, name)) => {
+                        self.bool(true);
+                        self.bind_def(*def_id, *name);
+                    }
+                    None => self.bool(false),
+                }
+            }
+            HirPattern::Family {
+                family,
+                binding,
+                resolved,
+            } => {
+                self.tag("pat_family");
+                let family_tag = match family {
+                    HirPatternFamily::Record => "record",
+                    HirPatternFamily::Tensor => "tensor",
+                };
+                self.str(family_tag);
+                match binding {
+                    Some((def_id, name)) => {
+                        self.bool(true);
+                        self.bind_def(*def_id, *name);
+                    }
+                    None => self.bool(false),
+                }
+                self.opt_type(*resolved);
+            }
+            HirPattern::Or(alternatives) => {
+                self.tag("pat_or");
+                self.usize(alternatives.len());
+                for alt in alternatives {
+                    self.visit_pattern(alt);
+                }
+            }
+            HirPattern::Literal(lit) => {
+                self.tag("pat_lit");
+                self.hash_literal(lit);
+            }
+            HirPattern::NegatedLiteral(lit) => {
+                self.tag("pat_neg_lit");
+                self.hash_literal(lit);
+            }
+        }
+    }
+
+    fn visit_object_field(&mut self, field: &HirObjectField) {
+        self.tag("obj_field");
+        match &field.key {
+            HirObjectKey::Ident(sym) => {
+                self.tag("obj_key_ident");
+                self.str(self.analysis.interner.resolve(*sym));
+            }
+            HirObjectKey::String(sym) => {
+                self.tag("obj_key_str");
+                self.str(self.analysis.interner.resolve(*sym));
+            }
+            HirObjectKey::Computed(expr) => {
+                self.tag("obj_key_computed");
+                self.visit_expr(expr);
+            }
+            HirObjectKey::Spread(expr) => {
+                self.tag("obj_key_spread");
+                self.visit_expr(expr);
+            }
+        }
+        match &field.value {
+            Some(value) => {
+                self.bool(true);
+                self.visit_expr(value);
+            }
+            None => self.bool(false),
+        }
     }
 
     fn visit_param(&mut self, param: &HirParam) {
@@ -2724,6 +3335,7 @@ impl HirVisitor for BodyHashCtx<'_> {
         self.tag("stmt_exit");
     }
 
+    #[allow(clippy::too_many_lines)] // WHY: exhaustive canonical hash over every HirExpressionKind payload field.
     fn visit_expr(&mut self, expr: &HirExpression) {
         self.tag("expr_enter");
         self.opt_type(expr.ty);
@@ -2750,16 +3362,7 @@ impl HirVisitor for BodyHashCtx<'_> {
                 for ty in type_args {
                     self.ty(*ty);
                 }
-                self.usize(args.len());
-                for arg in args {
-                    self.bool(arg.spread);
-                    if let Some(name) = arg.name {
-                        self.bool(true);
-                        self.str(self.analysis.interner.resolve(name));
-                    } else {
-                        self.bool(false);
-                    }
-                }
+                self.hash_call_args_meta(args);
                 if let Some(arm) = error_arm {
                     self.bool(true);
                     self.ref_def(*arm);
@@ -2774,16 +3377,7 @@ impl HirVisitor for BodyHashCtx<'_> {
                 for ty in type_args {
                     self.ty(*ty);
                 }
-                self.usize(args.len());
-                for arg in args {
-                    self.bool(arg.spread);
-                    if let Some(name) = arg.name {
-                        self.bool(true);
-                        self.str(self.analysis.interner.resolve(name));
-                    } else {
-                        self.bool(false);
-                    }
-                }
+                self.hash_call_args_meta(args);
                 if let Some(arm) = error_arm {
                     self.bool(true);
                     self.ref_def(*arm);
@@ -2811,84 +3405,422 @@ impl HirVisitor for BodyHashCtx<'_> {
                 self.str("embed");
                 self.str(self.analysis.interner.resolve(*sym));
             }
-            HirExpressionKind::Range { kind, .. } => {
+            HirExpressionKind::Range {
+                step,
+                implied_start,
+                descending,
+                kind,
+                step_fact,
+                ..
+            } => {
                 self.str("range");
-                self.str(&format!("{kind:?}"));
+                self.bool(step.is_some());
+                self.bools(&[*implied_start, *descending]);
+                self.hash_range_kind(*kind);
+                self.hash_range_step_fact(*step_fact);
             }
-            HirExpressionKind::Reduction { op, .. } => {
+            HirExpressionKind::Reduction {
+                op,
+                lockstep,
+                group,
+                filter,
+                body,
+                identity,
+                mutable,
+                filum,
+                ..
+            } => {
                 self.str("reduction");
-                self.str(&format!("{op:?}"));
+                self.hash_reduction_op(*op);
+                self.usize(lockstep.len());
+                self.bools(&[
+                    group.is_some(),
+                    filter.is_some(),
+                    body.is_some(),
+                    identity.is_some(),
+                    *mutable,
+                ]);
+                match filum {
+                    Some(d) => {
+                        self.bool(true);
+                        self.hash_filum_directive(*d);
+                    }
+                    None => self.bool(false),
+                }
             }
-            HirExpressionKind::Sort { direction, .. } => {
+            HirExpressionKind::Sort {
+                direction,
+                source_mode,
+                body,
+                mutable,
+                ..
+            } => {
                 self.str("sort");
-                self.str(&format!("{direction:?}"));
+                self.hash_sort_direction(*direction);
+                let mode_tag = match source_mode {
+                    HirSortSource::Values => "values",
+                    HirSortSource::Keys => "keys",
+                };
+                self.str(mode_tag);
+                self.bools(&[body.is_some(), *mutable]);
             }
             HirExpressionKind::Ref(kind, _) => {
                 self.str("ref");
                 self.str(&format!("{kind:?}"));
             }
-            HirExpressionKind::Conversion { target, route, .. } => {
+            HirExpressionKind::Conversion {
+                target,
+                params,
+                recovery,
+                route,
+                implicit,
+                ..
+            } => {
                 self.str("conversion");
-                self.str(&format!("{target:?}:{route:?}"));
+                self.hash_conversion_target(target);
+                self.usize(params.len());
+                for param in params {
+                    self.str(self.analysis.interner.resolve(*param));
+                }
+                self.bool(recovery.is_some());
+                self.hash_conversion_route(route.as_ref());
+                self.hash_store_site(implicit.as_ref());
             }
             HirExpressionKind::Widen { from, to, .. } => {
                 self.str("widen");
                 self.ty(*from);
                 self.ty(*to);
             }
-            HirExpressionKind::Ascribe { target, .. } => {
+            HirExpressionKind::Ascribe {
+                target, entries, ..
+            } => {
                 self.str("ascribe");
                 self.ty(*target);
+                match entries {
+                    Some(fields) => {
+                        self.bool(true);
+                        self.usize(fields.len());
+                    }
+                    None => self.bool(false),
+                }
             }
             HirExpressionKind::Empty => self.str("empty"),
             HirExpressionKind::Index(_, _) => self.str("index"),
-            HirExpressionKind::OptionalChain(_, _) => self.str("optional_chain"),
-            HirExpressionKind::NonNull(_, _) => self.str("non_null"),
+            HirExpressionKind::OptionalChain(_, kind) => {
+                self.str("optional_chain");
+                match kind {
+                    HirOptionalChainKind::Member(sym) => {
+                        self.tag("opt_member");
+                        self.str(self.analysis.interner.resolve(*sym));
+                    }
+                    HirOptionalChainKind::Index(_) => self.tag("opt_index"),
+                    HirOptionalChainKind::Call(args) => {
+                        self.tag("opt_call");
+                        self.hash_call_args_meta(args);
+                    }
+                }
+            }
+            HirExpressionKind::NonNull(_, kind) => {
+                self.str("non_null");
+                match kind {
+                    HirNonNullKind::Value => self.tag("non_null_value"),
+                    HirNonNullKind::Member(sym) => {
+                        self.tag("non_null_member");
+                        self.str(self.analysis.interner.resolve(*sym));
+                    }
+                    HirNonNullKind::Index(_) => self.tag("non_null_index"),
+                    HirNonNullKind::Call(args) => {
+                        self.tag("non_null_call");
+                        self.hash_call_args_meta(args);
+                    }
+                }
+            }
             HirExpressionKind::Block(_) => self.str("block"),
-            HirExpressionKind::If { .. } => self.str("if"),
-            HirExpressionKind::Match { .. } => self.str("match"),
-            HirExpressionKind::PolicyDispatch { .. } => self.str("policy_dispatch"),
-            HirExpressionKind::PolicyTest { .. } => self.str("policy_test"),
-            HirExpressionKind::For { .. } => self.str("for"),
-            HirExpressionKind::ForLockstep { .. } => self.str("for_lockstep"),
-            HirExpressionKind::ForFields { .. } => self.str("for_fields"),
-            HirExpressionKind::MapFields { .. } => self.str("map_fields"),
-            HirExpressionKind::ForRange { .. } => self.str("for_range"),
+            HirExpressionKind::If {
+                then_catch,
+                else_block,
+                ..
+            } => {
+                self.str("if");
+                match then_catch {
+                    Some(catch) => {
+                        self.bool(true);
+                        self.opt_type(catch.binding_ty);
+                    }
+                    None => self.bool(false),
+                }
+                self.bool(else_block.is_some());
+            }
+            HirExpressionKind::Match {
+                scrutinees,
+                arms,
+                exhaustive,
+            } => {
+                self.str("match");
+                self.bool(*exhaustive);
+                self.usize(scrutinees.len());
+                self.usize(arms.len());
+            }
+            HirExpressionKind::PolicyDispatch {
+                param,
+                param_span: _,
+                arms,
+                exhaustive,
+            } => {
+                self.str("policy_dispatch");
+                self.str(self.analysis.interner.resolve(*param));
+                self.bool(*exhaustive);
+                self.usize(arms.len());
+                for arm in arms {
+                    self.hash_policy_pattern(&arm.pattern);
+                    self.bool(arm.is_default);
+                }
+            }
+            HirExpressionKind::PolicyTest {
+                param,
+                member,
+                negated,
+                member_span: _,
+            } => {
+                self.str("policy_test");
+                self.str(self.analysis.interner.resolve(*param));
+                self.str(self.analysis.interner.resolve(*member));
+                self.bool(*negated);
+            }
+            HirExpressionKind::For {
+                mode,
+                filum,
+                binding_ty,
+                guard,
+                filter,
+                mutable,
+                ..
+            } => {
+                self.str("for");
+                let mode_tag = match mode {
+                    HirForMode::From => "from",
+                    HirForMode::Ref => "ref",
+                    HirForMode::Range => "range",
+                };
+                self.str(mode_tag);
+                self.hash_filum_mode(*filum);
+                self.opt_type(*binding_ty);
+                self.hash_loop_guard_polarity(guard.as_ref().map(|g| g.polarity));
+                self.bools(&[filter.is_some(), *mutable]);
+            }
+            HirExpressionKind::ForLockstep {
+                sources,
+                guard,
+                filter,
+                mutable,
+                thread,
+                ..
+            } => {
+                self.str("for_lockstep");
+                self.usize(sources.len());
+                self.hash_loop_guard_polarity(guard.as_ref().map(|g| g.polarity));
+                self.bools(&[filter.is_some(), *mutable]);
+                self.hash_filum_mode(*thread);
+            }
+            HirExpressionKind::ForFields {
+                guard,
+                filter,
+                steps,
+                ..
+            } => {
+                self.str("for_fields");
+                self.hash_loop_guard_polarity(guard.as_ref().map(|g| g.polarity));
+                self.bool(filter.is_some());
+                self.usize(steps.len());
+                for step in steps {
+                    self.str(self.analysis.interner.resolve(step.name));
+                }
+            }
+            HirExpressionKind::MapFields {
+                additional,
+                name_binding,
+                conversion,
+                steps,
+                ..
+            } => {
+                self.str("map_fields");
+                self.usize(additional.len());
+                self.bool(name_binding.is_some());
+                self.opt_type(*conversion);
+                self.usize(steps.len());
+                for step in steps {
+                    self.str(self.analysis.interner.resolve(step.name));
+                }
+            }
+            HirExpressionKind::ForRange {
+                ranges, mutable, ..
+            } => {
+                self.str("for_range");
+                self.usize(ranges.len());
+                self.bool(*mutable);
+            }
             HirExpressionKind::Assign(_, _) => self.str("assign"),
-            HirExpressionKind::Marked { .. } => self.str("marked"),
-            HirExpressionKind::ConversionAssign { .. } => self.str("conversion_assign"),
-            HirExpressionKind::Array(_) => self.str("array"),
-            HirExpressionKind::Tuple(_, _) => self.str("tuple"),
+            HirExpressionKind::Marked { marker, .. } => {
+                self.str("marked");
+                self.hash_arg_marker(*marker);
+            }
+            HirExpressionKind::ConversionAssign {
+                recovery, params, ..
+            } => {
+                self.str("conversion_assign");
+                self.bool(recovery.is_some());
+                self.usize(params.len());
+                for param in params {
+                    self.str(self.analysis.interner.resolve(*param));
+                }
+            }
+            HirExpressionKind::Array(elements) => {
+                self.str("array");
+                self.usize(elements.len());
+                for elem in elements {
+                    match elem {
+                        HirArrayElement::Expr(_) => self.tag("arr_expr"),
+                        HirArrayElement::Spread(_) => self.tag("arr_spread"),
+                        HirArrayElement::Infer(_) => self.tag("arr_infer"),
+                    }
+                }
+            }
+            HirExpressionKind::Tuple(_, explicit_tys) => {
+                self.str("tuple");
+                match explicit_tys {
+                    Some(tys) => {
+                        self.bool(true);
+                        self.usize(tys.len());
+                        for ty in tys {
+                            self.ty(*ty);
+                        }
+                    }
+                    None => self.bool(false),
+                }
+            }
             HirExpressionKind::ReadLine => self.str("read_line"),
             HirExpressionKind::Comptime(_) => self.str("comptime"),
-            HirExpressionKind::Assert(_, _) => self.str("assert"),
+            HirExpressionKind::Assert(_, message) => {
+                self.str("assert");
+                self.bool(message.is_some());
+            }
             HirExpressionKind::Panic(_) => self.str("panic"),
             HirExpressionKind::Throw(_) => self.str("throw"),
-            HirExpressionKind::Handled { .. } => self.str("handled"),
+            HirExpressionKind::Handled { catch, .. } => {
+                self.str("handled");
+                self.opt_type(catch.binding_ty);
+            }
             HirExpressionKind::Trap(_) => self.str("trap"),
-            HirExpressionKind::CallDefault { .. } => self.str("call_default"),
-            HirExpressionKind::Closure(..) => self.str("closure"),
+            HirExpressionKind::CallDefault { err_ty, .. } => {
+                self.str("call_default");
+                self.opt_type(*err_ty);
+            }
+            HirExpressionKind::Closure(_, ret_ty, err_ty, _) => {
+                self.str("closure");
+                self.opt_type(*ret_ty);
+                self.opt_type(*err_ty);
+            }
             HirExpressionKind::LegacySuspend(_) => self.str("legacy_suspend"),
             HirExpressionKind::ReturnAwait(_) => self.str("return_await"),
             HirExpressionKind::Await(_) => self.str("await"),
             HirExpressionKind::Yield(_) => self.str("yield"),
-            HirExpressionKind::Gradient { .. } => self.str("gradient"),
-            HirExpressionKind::TypeCheck { .. } => self.str("type_check"),
+            HirExpressionKind::Gradient {
+                selected_arguments, ..
+            } => {
+                self.str("gradient");
+                self.usize(selected_arguments.len());
+            }
+            HirExpressionKind::TypeCheck { positive, ty, .. } => {
+                self.str("type_check");
+                self.bool(*positive);
+                self.ty(*ty);
+            }
             HirExpressionKind::CopyInto { .. } => self.str("copy_into"),
             HirExpressionKind::SinkInto { .. } => self.str("sink_into"),
-            HirExpressionKind::Format { .. } => self.str("format"),
-            HirExpressionKind::Error => self.str("error"),
+            HirExpressionKind::Format { spec, .. } => {
+                self.str("format");
+                self.str(self.analysis.interner.resolve(*spec));
+            }
+            HirExpressionKind::Error => {
+                self.str("error");
+                self.record_error("error expression in template body".to_owned());
+            }
             HirExpressionKind::CarriedReduction { .. } => self.str("carried_reduction"),
-            HirExpressionKind::CarriedReduce { .. } => self.str("carried_reduce"),
-            HirExpressionKind::Scan { .. } => self.str("scan"),
-            HirExpressionKind::ShapedCompare(_) => self.str("shaped_compare"),
-            HirExpressionKind::ShapedConversion(_) => self.str("shaped_conversion"),
-            HirExpressionKind::Route { route, .. } => {
+            HirExpressionKind::CarriedReduce {
+                state_ty, levels, ..
+            } => {
+                self.str("carried_reduce");
+                self.opt_type(*state_ty);
+                self.usize(*levels);
+            }
+            HirExpressionKind::Scan {
+                op,
+                total,
+                group,
+                group_domain,
+                order,
+                directive,
+                ..
+            } => {
+                self.str("scan");
+                self.hash_reduction_op(*op);
+                let total_tag = match total {
+                    HirScanTotal::Inclusive => "inclusive",
+                    HirScanTotal::Exclusive => "exclusive",
+                };
+                self.str(total_tag);
+                self.bool(group.is_some());
+                self.hash_scan_group_domain(group_domain.as_ref());
+                self.hash_sort_direction(*order);
+                self.hash_filum_directive(*directive);
+            }
+            HirExpressionKind::ShapedCompare(cmp) => {
+                self.str("shaped_compare");
+                let op_tag = match cmp.op {
+                    ShapedCompareOp::Below => "below",
+                    ShapedCompareOp::BelowEq => "beloweq",
+                    ShapedCompareOp::Above => "above",
+                    ShapedCompareOp::AboveEq => "aboveeq",
+                };
+                let family_tag = match cmp.ty.family {
+                    ShapedFamily::Tensor => "tensor",
+                    ShapedFamily::Vector => "vector",
+                    ShapedFamily::Matrix => "matrix",
+                };
+                let broadcast_tag = match cmp.operands.broadcast() {
+                    ShapedCompareBroadcast::Shapes => "shapes",
+                    ShapedCompareBroadcast::ShapeScalar => "shape_scalar",
+                    ShapedCompareBroadcast::ScalarShape => "scalar_shape",
+                };
+                self.str(op_tag);
+                self.str(family_tag);
+                self.ty(cmp.ty.element);
+                self.index(cmp.ty.shape);
+                self.str(broadcast_tag);
+            }
+            HirExpressionKind::ShapedConversion(conv) => {
+                self.str("shaped_conversion");
+                self.ty(conv.target_element);
+                self.usize(conv.params.len());
+                for param in &conv.params {
+                    self.str(self.analysis.interner.resolve(*param));
+                }
+                self.bool(conv.recovery.is_some());
+            }
+            HirExpressionKind::Route { route, opener } => {
                 self.str("route");
                 self.str(self.analysis.interner.resolve(*route));
+                self.bool(opener.is_some());
             }
             HirExpressionKind::Deref(_) => self.str("deref"),
-            HirExpressionKind::ShapedConversionAssign(_) => self.str("shaped_conversion_assign"),
+            HirExpressionKind::ShapedConversionAssign(assign) => {
+                self.str("shaped_conversion_assign");
+                self.usize(assign.params.len());
+                for param in &assign.params {
+                    self.str(self.analysis.interner.resolve(*param));
+                }
+                self.bool(assign.recovery.is_some());
+            }
         }
         walk_expr(self, expr);
         self.tag("expr_exit");

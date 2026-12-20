@@ -398,6 +398,7 @@ pub fn console_stand_in() -> FileInterface {
                             optional: false,
                             sponte: false,
                             axis: false,
+                            has_default: false,
                         }]
                     })
                     .unwrap_or_default(),

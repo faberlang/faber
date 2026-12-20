@@ -25,7 +25,9 @@ mod protocol_test;
 #[cfg(test)]
 mod server_test;
 
-pub use index::DocumentIndex;
+pub use index::{
+    CachedModuleSummary, DocumentIndex, WorkspaceCacheMetrics, WorkspaceSemanticCache,
+};
 pub use radix_ide::{
     IrStage, IrViewOutput, IrViewProvider, IrViewRequest, UnsupportedIrViewProvider,
     split_ir_document,

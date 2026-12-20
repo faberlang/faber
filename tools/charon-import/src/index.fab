@@ -1307,6 +1307,37 @@ fn resolve_one_root(DeclIndex idx, string selector) → OneRootResult {
     return one_root_ok(target_id)
 }
 
+fn collect_reachable_ids(DeclIndex idx, list<string> roots) → map<string, bool> {
+    mut map<string, bool> visited ← empty
+    mut list<string> queue ← []
+
+    for from roots let root_id {
+        if ¬ visited.has(root_id) {
+            visited[root_id] ← true
+            queue.append(root_id)
+        }
+    }
+
+    mut int head ← 0
+
+    for ∞ while head ≺ queue.length() {
+        let string cur_id ← queue[head]
+        head ↑
+        let DeclEntry ∪ none entry ← lookup_entry(idx, cur_id)
+
+        if entry ≡ null then continue
+
+        for from entry.referenced_ids let next_id {
+            if ¬ visited.has(next_id) {
+                visited[next_id] ← true
+                queue.append(next_id)
+            }
+        }
+    }
+
+    return visited
+}
+
 @ public
 fn resolve_roots(DeclIndex idx, list<string> requested_roots) → RootResolution {
     if idx.duplicate_ids.length() ≻ 0 {
@@ -1331,9 +1362,12 @@ fn resolve_roots(DeclIndex idx, list<string> requested_roots) → RootResolution
         }
     }
 
-    if idx.dangling_ids.length() ≻ 0 {
-        let DanglingRef dangling ← idx.dangling_ids[0]
-        return root_fail("dangling_id", dangling.target_id, "declaration `§` references dangling id `§` in § (reason: §)"(dangling.from_id, dangling.target_id, dangling.context, dangling.reason))
+    let map<string, bool> reachable ← collect_reachable_ids(idx, resolved)
+
+    for from idx.dangling_ids let dangling {
+        if reachable.has(dangling.from_id) {
+            return root_fail("dangling_id", dangling.target_id, "declaration `§` references dangling id `§` in § (reason: §)"(dangling.from_id, dangling.target_id, dangling.context, dangling.reason))
+        }
     }
 
     return RootResolution { resolved_ids ← resolved, error ← null }

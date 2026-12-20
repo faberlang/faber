@@ -2421,6 +2421,139 @@ def test_extra_types_corpus():
             print(f"[PASS] extra-types/{rel_path} -> {len(wasm_bytes)}B .wasm ({mode} parity on host.mjs & browser.mjs)")
 
 
+def test_regex_replace_failable_closure():
+    """Verify emit_replace_loop emits post-failable unwinding for throwing closures (#574).
+
+    `radix-semantic` currently types `regex.replace` callbacks as infallible
+    (`simple_callback_sig`), so we emit HIR from a valid program calling a
+    failable helper under `⊥ ""`, patch the closure signature/body to propagate
+    the error directly, and assert both hosts unwind to `catch`.
+    """
+    import re
+
+    def find_matching_paren(s: str, open_idx: int) -> int:
+        depth = 0
+        in_str = False
+        esc = False
+        for idx in range(open_idx, len(s)):
+            ch = s[idx]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return idx
+        raise AssertionError("unmatched '(' in HIR")
+
+    def top_level_children(s: str, start: int, end: int) -> list[tuple[int, int]]:
+        kids: list[tuple[int, int]] = []
+        idx = start
+        while idx < end:
+            while idx < end and s[idx].isspace():
+                idx += 1
+            if idx >= end:
+                break
+            if s[idx] == "(":
+                close_idx = find_matching_paren(s, idx)
+                kids.append((idx, close_idx + 1))
+                idx = close_idx + 1
+            elif s[idx] == '"':
+                close_idx = idx + 1
+                while close_idx < end:
+                    if s[close_idx] == "\\":
+                        close_idx += 2
+                    elif s[close_idx] == '"':
+                        close_idx += 1
+                        break
+                    else:
+                        close_idx += 1
+                kids.append((idx, close_idx))
+                idx = close_idx
+            else:
+                close_idx = idx
+                while close_idx < end and not s[close_idx].isspace() and s[close_idx] not in "()":
+                    close_idx += 1
+                kids.append((idx, close_idx))
+                idx = close_idx
+        return kids
+
+    src = """import from "norma:console"
+fn maybe_boom(string s) → string ⇥ string {
+    if s ≡ "cd" {
+        throw "replace-boom"
+    }
+    return s
+}
+main {
+    let regex w ← "[a-z]+" ↦ regex
+    do {
+        let string dummy ← maybe_boom("ok")
+        let string s ← w.replace("ab cd", fn (_ m) → string ∴ maybe_boom(m.text()) ⊥ "")
+        console.out ⇇ "ok: § §\\n"(dummy, s)
+    } catch err {
+        console.out ⇇ "caught: §\\n"(err)
+    }
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fab = pathlib.Path(td) / "failable_replace.fab"
+        fab.write_text(src, encoding="utf-8")
+        hir = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+
+        fn_re = re.compile(
+            r"(\(\s*func\s+\(\s*type-params\s*\)\s+\(\s*params\s+\(\s*param-type\s+\d+\s+owned\s+#false\s+#false\s*\)\s*\)\s+)(\d+)(\s+)#nil(\s+#false\s+#false\s+#true\s+#false)"
+        )
+        m = fn_re.search(hir)
+        assert m is not None, "closure func type not found in HIR"
+        str_ty = m.group(2)
+        hir = hir[:m.start()] + m.group(1) + str_ty + m.group(3) + str_ty + m.group(4) + hir[m.end():]
+
+        cm = re.search(r"\(\s*closure\s+\(\s*parameters\b", hir)
+        assert cm is not None, "closure node not found in HIR"
+        c_end = find_matching_paren(hir, cm.start())
+        ckids = top_level_children(hir, cm.start() + 1, c_end)
+        err_s, err_e = ckids[3]
+        assert hir[err_s:err_e] == "#nil", hir[err_s:err_e]
+        body_s, body_e = ckids[4]
+        bkids = top_level_children(hir, body_s + 1, body_e - 1)
+        cd_s, cd_e = bkids[4]
+        cdkids = top_level_children(hir, cd_s + 1, cd_e - 1)
+        assert hir[cdkids[0][0]:cdkids[0][1]] == "call-default"
+        bl_s, bl_e = cdkids[1]
+        blkids = top_level_children(hir, bl_s + 1, bl_e - 1)
+        inner_expr = hir[blkids[2][0]:blkids[2][1]]
+        hir = hir[:body_s] + inner_expr + hir[body_e:]
+        hir = hir[:err_s] + str_ty + hir[err_e:]
+
+        em = subprocess.run([PLUGIN, "emit", "-"], input=hir.encode("utf-8"), capture_output=True)
+        if em.returncode != 0:
+            raise RuntimeError(f"emit failed for failable_replace: rc={em.returncode}\n{em.stderr.decode()}")
+        wasm_path = pathlib.Path(td) / "failable_replace.wasm"
+        wasm_path.write_bytes(em.stdout)
+        expected = "caught: replace-boom\n"
+        out_host = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+        out_browser = run_node_wasm(RUNTIME_DIR / "browser.mjs", wasm_path)
+        assert out_host == expected, f"failable_replace host.mjs mismatch: got {out_host!r}, exp {expected!r}"
+        assert out_browser == expected, f"failable_replace browser.mjs mismatch: got {out_browser!r}, exp {expected!r}"
+        print(f"[PASS] failable regex.replace closure (#574) -> {len(em.stdout)}B .wasm (host.mjs & browser.mjs)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -2456,6 +2589,7 @@ if __name__ == "__main__":
     test_refusal_categories_source()
     test_capabilities()
     test_fixtures_parity()
+    test_regex_replace_failable_closure()
     test_json_genus_corpus()
     test_extra_types_corpus()
     test_refusal()

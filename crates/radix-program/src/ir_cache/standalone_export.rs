@@ -1334,9 +1334,11 @@ fn refuse_signed_destination(path: &Path) -> Result<(), StandaloneExportError> {
         action: "read existing destination",
         detail: error.to_string(),
     })?;
-    let Ok(text) = std::str::from_utf8(&existing) else {
-        return Ok(());
-    };
+    let text = std::str::from_utf8(&existing).map_err(|error| {
+        StandaloneExportError::IntegrityVerificationFailed(ProjectionRefusalReason::InvalidUtf8 {
+            valid_up_to: error.valid_up_to(),
+        })
+    })?;
     match inspect_signature_trailer(text) {
         Ok(Some(trailer)) => Err(StandaloneExportError::SignedTargetRefused {
             path: path.to_path_buf(),

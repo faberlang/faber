@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use radix_module::hir::visit::{HirVisitor, walk_expr};
-use radix_module::hir::{HirExpression, HirExpressionKind, HirItemKind, HirModule};
+use radix_module::hir::{HirExpression, HirExpressionKind, HirItemKind, HirModule, HirParam};
 use serde::{Deserialize, Serialize};
 
 use super::digest::hash_str_map;
@@ -47,9 +47,9 @@ use super::{
     PinnedGeneration, ProviderCarriageMode, ResolvedImportContract, SemanticInterfaceDigest,
     Sha256Hex, StoreContractError, SummaryCallable, SummaryEligibility, SummaryEligibilityProof,
     SummaryExportKind, SummaryFieldDefault, SummaryFieldWalkTemplateState,
-    SummaryPackageCheckOutcome, SummaryStructField, TransportReuseEvidence, UnsupportedSeamReason,
-    check_package_routes_from_summaries, compute_semantic_digest, hash_len_prefixed_str,
-    validate_non_empty_field, validate_normalized_source_path,
+    SummaryPackageCheckOutcome, SummaryParam, SummaryStructField, TransportReuseEvidence,
+    UnsupportedSeamReason, check_package_routes_from_summaries, compute_semantic_digest,
+    hash_len_prefixed_str, validate_non_empty_field, validate_normalized_source_path,
 };
 use crate::route_table::RouteTable;
 
@@ -58,6 +58,8 @@ pub const FRONTEND_SKIP_SCHEMA_VERSION: u32 = 1;
 
 const FRONTEND_SKIP_MODULE_DOMAIN_V1: &[u8] = b"faber.ir-cache.frontend-skip-module.v1\0";
 const FRONTEND_SKIP_LIBRARY_DOMAIN_V1: &[u8] = b"faber.ir-cache.frontend-skip-library.v1\0";
+const FRONTEND_SKIP_DIGEST_ERROR_DOMAIN_V1: &[u8] =
+    b"faber.ir-cache.frontend-skip-digest-error.v1\0";
 
 /// Verified per-module frontend-skip evidence persisted alongside a [`PersistedModuleEntry`].
 #[allow(clippy::struct_excessive_bools)] // WHY: each flag records an independent fail-closed eligibility gate.
@@ -123,7 +125,7 @@ impl FrontendSkipModuleEvidence {
         evidence.export_names.sort();
         evidence.export_names.dedup();
         evidence.external_providers.sort();
-        evidence.evidence_digest = evidence.compute_digest();
+        evidence.evidence_digest = evidence.compute_digest()?;
         evidence.validate()?;
         Ok(evidence)
     }
@@ -176,8 +178,11 @@ impl FrontendSkipModuleEvidence {
     }
 
     /// Recompute the canonical domain-separated SHA-256 digest binding every field.
-    #[must_use]
-    pub fn compute_digest(&self) -> Sha256Hex {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError::InvalidEncoding`] if nested JSON serialization fails.
+    pub fn compute_digest(&self) -> Result<Sha256Hex, StoreContractError> {
         let mut hasher = handroll::Sha256::new();
         hasher.update(FRONTEND_SKIP_MODULE_DOMAIN_V1);
         hasher.update(&self.schema_version.to_be_bytes());
@@ -197,11 +202,19 @@ impl FrontendSkipModuleEvidence {
             u8::from(self.has_cli_metadata),
             u8::from(self.is_test_root),
         ]);
-        let summary_json = serde_json::to_string(&self.declaration_summary).unwrap_or_default();
+        let summary_json = serde_json::to_string(&self.declaration_summary).map_err(|err| {
+            StoreContractError::InvalidEncoding {
+                detail: format!("failed to serialize declaration_summary for digest: {err}"),
+            }
+        })?;
         hash_len_prefixed_str(&mut hasher, &summary_json);
         hash_len_prefixed_str(&mut hasher, self.semantic_digest.as_str());
         hash_len_prefixed_str(&mut hasher, self.import_contract.digest.as_str());
-        let route_json = serde_json::to_string(&self.route_facts).unwrap_or_default();
+        let route_json = serde_json::to_string(&self.route_facts).map_err(|err| {
+            StoreContractError::InvalidEncoding {
+                detail: format!("failed to serialize route_facts for digest: {err}"),
+            }
+        })?;
         hash_len_prefixed_str(&mut hasher, &route_json);
         hash_str_map(&mut hasher, &self.frontmatter_routes);
         hasher.update(&(self.export_names.len() as u64).to_be_bytes());
@@ -222,16 +235,21 @@ impl FrontendSkipModuleEvidence {
             }
             hash_len_prefixed_str(&mut hasher, &provider.visibility);
         }
-        Sha256Hex::from_hasher(hasher)
+        Ok(Sha256Hex::from_hasher(hasher))
     }
 
     /// Verify that [`Self::evidence_digest`] matches the recomputed digest.
     ///
     /// # Errors
     ///
-    /// Returns [`FrontendSkipMissReason::EvidenceDigestMismatch`] on tampering or drift.
+    /// Returns [`FrontendSkipMissReason::InvalidEvidence`] on encoding failure or
+    /// [`FrontendSkipMissReason::EvidenceDigestMismatch`] on tampering or drift.
     pub fn verify_digest(&self) -> Result<(), FrontendSkipMissReason> {
-        let expected = self.compute_digest();
+        let expected =
+            self.compute_digest()
+                .map_err(|err| FrontendSkipMissReason::InvalidEvidence {
+                    detail: err.to_string(),
+                })?;
         if self.evidence_digest != expected {
             return Err(FrontendSkipMissReason::EvidenceDigestMismatch {
                 source: self.source_path.clone(),
@@ -243,8 +261,15 @@ impl FrontendSkipModuleEvidence {
     }
 
     pub(crate) fn hash_into(&self, hasher: &mut handroll::Sha256) {
-        let digest = self.compute_digest();
-        hash_len_prefixed_str(hasher, digest.as_str());
+        match self.compute_digest() {
+            Ok(digest) => hash_len_prefixed_str(hasher, digest.as_str()),
+            Err(err) => {
+                // WHY: never substitute an empty string on encoding failure; use a domain-separated
+                // error sentinel so callers fail closed instead of colliding digests.
+                hasher.update(FRONTEND_SKIP_DIGEST_ERROR_DOMAIN_V1);
+                hash_len_prefixed_str(hasher, &err.to_string());
+            }
+        }
         hash_len_prefixed_str(hasher, self.evidence_digest.as_str());
     }
 }
@@ -265,6 +290,9 @@ pub struct FrontendSkipLibraryFacts {
     /// Per-library-source kernel presence (`source_path -> has_kernels`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub library_has_device_kernels: BTreeMap<String, bool>,
+    /// Per-library-source `comptime` presence (`source_path -> has_comptime`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub library_has_comptime: BTreeMap<String, bool>,
     /// Domain-separated SHA-256 digest binding every field above.
     pub facts_digest: Sha256Hex,
 }
@@ -274,20 +302,22 @@ impl FrontendSkipLibraryFacts {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreContractError`] if any nested summary fails validation.
+    /// Returns [`StoreContractError`] if any nested summary fails validation or digest encoding fails.
     pub fn build(
         library_modules: Vec<ModuleRouteFacts>,
         library_summaries: Vec<DeclarationSummary>,
         library_has_device_kernels: BTreeMap<String, bool>,
+        library_has_comptime: BTreeMap<String, bool>,
     ) -> Result<Self, StoreContractError> {
         let mut facts = Self {
             schema_version: FRONTEND_SKIP_SCHEMA_VERSION,
             library_modules,
             library_summaries,
             library_has_device_kernels,
+            library_has_comptime,
             facts_digest: Sha256Hex::of_bytes(b""),
         };
-        facts.facts_digest = facts.compute_digest();
+        facts.facts_digest = facts.compute_digest()?;
         facts.validate()?;
         Ok(facts)
     }
@@ -315,30 +345,51 @@ impl FrontendSkipLibraryFacts {
     }
 
     /// Recompute the domain-separated SHA-256 digest over these library facts.
-    #[must_use]
-    pub fn compute_digest(&self) -> Sha256Hex {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError::InvalidEncoding`] if nested JSON serialization fails.
+    pub fn compute_digest(&self) -> Result<Sha256Hex, StoreContractError> {
         let mut hasher = handroll::Sha256::new();
         hasher.update(FRONTEND_SKIP_LIBRARY_DOMAIN_V1);
         hasher.update(&self.schema_version.to_be_bytes());
-        let modules_json = serde_json::to_string(&self.library_modules).unwrap_or_default();
+        let modules_json = serde_json::to_string(&self.library_modules).map_err(|err| {
+            StoreContractError::InvalidEncoding {
+                detail: format!("failed to serialize library_modules for digest: {err}"),
+            }
+        })?;
         hash_len_prefixed_str(&mut hasher, &modules_json);
-        let summaries_json = serde_json::to_string(&self.library_summaries).unwrap_or_default();
+        let summaries_json = serde_json::to_string(&self.library_summaries).map_err(|err| {
+            StoreContractError::InvalidEncoding {
+                detail: format!("failed to serialize library_summaries for digest: {err}"),
+            }
+        })?;
         hash_len_prefixed_str(&mut hasher, &summaries_json);
         hasher.update(&(self.library_has_device_kernels.len() as u64).to_be_bytes());
         for (source, has_kernels) in &self.library_has_device_kernels {
             hash_len_prefixed_str(&mut hasher, source);
             hasher.update(&[u8::from(*has_kernels)]);
         }
-        Sha256Hex::from_hasher(hasher)
+        hasher.update(&(self.library_has_comptime.len() as u64).to_be_bytes());
+        for (source, has_comptime) in &self.library_has_comptime {
+            hash_len_prefixed_str(&mut hasher, source);
+            hasher.update(&[u8::from(*has_comptime)]);
+        }
+        Ok(Sha256Hex::from_hasher(hasher))
     }
 
     /// Verify [`Self::facts_digest`].
     ///
     /// # Errors
     ///
-    /// Returns [`FrontendSkipMissReason::LibraryFactsDigestMismatch`] on tampering or drift.
+    /// Returns [`FrontendSkipMissReason::InvalidEvidence`] on encoding failure or
+    /// [`FrontendSkipMissReason::LibraryFactsDigestMismatch`] on tampering or drift.
     pub fn verify_digest(&self) -> Result<(), FrontendSkipMissReason> {
-        let expected = self.compute_digest();
+        let expected =
+            self.compute_digest()
+                .map_err(|err| FrontendSkipMissReason::InvalidEvidence {
+                    detail: err.to_string(),
+                })?;
         if self.facts_digest != expected {
             return Err(FrontendSkipMissReason::LibraryFactsDigestMismatch {
                 expected,
@@ -349,8 +400,15 @@ impl FrontendSkipLibraryFacts {
     }
 
     pub(crate) fn hash_into(&self, hasher: &mut handroll::Sha256) {
-        let digest = self.compute_digest();
-        hash_len_prefixed_str(hasher, digest.as_str());
+        match self.compute_digest() {
+            Ok(digest) => hash_len_prefixed_str(hasher, digest.as_str()),
+            Err(err) => {
+                // WHY: never substitute an empty string on encoding failure; use a domain-separated
+                // error sentinel so callers fail closed instead of colliding digests.
+                hasher.update(FRONTEND_SKIP_DIGEST_ERROR_DOMAIN_V1);
+                hash_len_prefixed_str(hasher, &err.to_string());
+            }
+        }
         hash_len_prefixed_str(hasher, self.facts_digest.as_str());
     }
 }
@@ -732,16 +790,43 @@ impl FrontendSkipBaseline {
                 });
             }
         }
+        for (source, has_comptime) in &lib_facts.library_has_comptime {
+            if *has_comptime {
+                return Err(FrontendSkipMissReason::ComptimeConstructPresent {
+                    source: source.clone(),
+                });
+            }
+        }
         for summary in &lib_facts.library_summaries {
+            let Some(route_facts) = lib_facts
+                .library_modules
+                .iter()
+                .find(|facts| facts.module == summary.module)
+            else {
+                return Err(FrontendSkipMissReason::InvalidEvidence {
+                    detail: format!(
+                        "library summary `{}` missing paired ModuleRouteFacts",
+                        summary.module.canonical_label()
+                    ),
+                });
+            };
+            let lib_key = &route_facts.source_path;
+            let Some(&has_device_kernels) = lib_facts.library_has_device_kernels.get(lib_key)
+            else {
+                return Err(FrontendSkipMissReason::InvalidEvidence {
+                    detail: format!("library `{lib_key}` missing kernel-presence flag"),
+                });
+            };
+            let Some(&has_comptime) = lib_facts.library_has_comptime.get(lib_key) else {
+                return Err(FrontendSkipMissReason::InvalidEvidence {
+                    detail: format!("library `{lib_key}` missing comptime-presence flag"),
+                });
+            };
             check_summary_eligible_for_non_device_skip(
                 summary,
-                lib_facts
-                    .library_has_device_kernels
-                    .get(&summary.module.source_path)
-                    .copied()
-                    .unwrap_or(false),
-                false,
-                false,
+                has_device_kernels,
+                route_facts.unsupported.has_nucleum_items,
+                has_comptime,
                 summary_has_generic_or_default(summary),
             )?;
         }
@@ -992,10 +1077,35 @@ pub fn has_hir_comptime_or_kernel(hir: &HirModule) -> (bool, bool) {
     (scan.has_comptime, scan.has_kernel)
 }
 
+/// Walk `hir` looking for any callable parameter carrying a default expression (`vel`).
+#[must_use]
+pub fn has_hir_param_defaults(hir: &HirModule) -> bool {
+    struct Scan {
+        has_param_default: bool,
+    }
+    impl HirVisitor for Scan {
+        fn visit_param(&mut self, param: &HirParam) {
+            if param.default.is_some() {
+                self.has_param_default = true;
+            }
+        }
+    }
+    let mut scan = Scan {
+        has_param_default: false,
+    };
+    scan.visit_program(hir);
+    scan.has_param_default
+}
+
+fn param_has_default(param: &SummaryParam) -> bool {
+    param.has_default || (param.optional && !param.sponte)
+}
+
 fn callable_has_generic_or_device(callable: &SummaryCallable) -> bool {
     !callable.type_params.is_empty()
         || !callable.tensor_edge_policy_requirements.is_empty()
         || callable.device.is_some()
+        || callable.params.iter().any(param_has_default)
 }
 
 fn field_has_default(field: &SummaryStructField) -> bool {

@@ -633,6 +633,7 @@ functio helper(f32 x) purus generis → f32 {
                 optional: false,
                 sponte: false,
                 axis: false,
+                has_default: false,
             }],
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,
