@@ -1,7 +1,7 @@
 use super::*;
 use crate::{CallableDisciplineKeyWire as Key, CallableDisciplineWire};
 
-pub(super) fn encode_discipline(
+pub(in crate::sexp) fn encode_discipline(
     rows: &[CallableDisciplineWire],
     interner: &Interner,
 ) -> Result<Sexp, HirArtifactError> {
@@ -35,7 +35,7 @@ pub(super) fn encode_discipline(
     Ok(node("callable-discipline", rows))
 }
 
-pub(super) fn decode_discipline(
+pub(in crate::sexp) fn decode_discipline(
     value: &Sexp,
     interner: &mut Interner,
 ) -> Result<Vec<CallableDisciplineWire>, HirArtifactError> {

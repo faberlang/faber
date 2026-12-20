@@ -93,10 +93,14 @@ impl ModuleSideTables<'_> {
     }
 }
 
-fn item(v: &HirItem, i: &Interner) -> Result<Sexp, HirArtifactError> {
+fn item(
+    v: &HirItem,
+    i: &Interner,
+    mode: hir_function::FunctionWireMode,
+) -> Result<Sexp, HirArtifactError> {
     let kind = match &v.kind {
-        HirItemKind::Function(f) => encode_hir_function(f, i)?,
-        HirItemKind::Struct(s) => hir_decl::structure(s, i)?,
+        HirItemKind::Function(f) => hir_function::encode_hir_function_with_mode(f, i, mode)?,
+        HirItemKind::Struct(s) => hir_decl::structure_with_mode(s, i, mode)?,
         HirItemKind::Enum(e) => encode_hir_enum(e, i)?,
         HirItemKind::Interface(c) => hir_decl::interface(c, i)?,
         HirItemKind::TypeAlias(a) => encode_hir_type_alias(a, i)?,
@@ -115,11 +119,18 @@ fn item(v: &HirItem, i: &Interner) -> Result<Sexp, HirArtifactError> {
         ],
     ))
 }
-fn read_item(v: &Sexp, i: &mut Interner, t: &TypeTable) -> Result<HirItem, HirArtifactError> {
+fn read_item(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+    mode: hir_function::FunctionWireMode,
+) -> Result<HirItem, HirArtifactError> {
     let a = children(v, "item", 5)?;
     let kind = match index_tag(&a[3])?.0 {
-        "function" => HirItemKind::Function(Box::new(decode_hir_function(&a[3], i, t)?)),
-        "struct" => HirItemKind::Struct(hir_decl::read_structure(&a[3], i, t)?),
+        "function" => HirItemKind::Function(Box::new(hir_function::decode_hir_function_with_mode(
+            &a[3], i, t, mode,
+        )?)),
+        "struct" => HirItemKind::Struct(hir_decl::read_structure_with_mode(&a[3], i, t, mode)?),
         "enum" => HirItemKind::Enum(decode_hir_enum(&a[3], i, t)?),
         "interface" => HirItemKind::Interface(hir_decl::read_interface(&a[3], i, t)?),
         "type-alias" => HirItemKind::TypeAlias(decode_hir_type_alias(&a[3], i, t)?),
@@ -144,6 +155,14 @@ fn read_item(v: &Sexp, i: &mut Interner, t: &TypeTable) -> Result<HirItem, HirAr
 /// # Panics
 /// Panics if a symbol is absent from the interner.
 pub fn encode_hir_module(v: &HirModule, i: &Interner) -> Result<Sexp, HirArtifactError> {
+    encode_hir_module_with_mode(v, i, hir_function::FunctionWireMode::Legacy169)
+}
+
+pub(crate) fn encode_hir_module_with_mode(
+    v: &HirModule,
+    i: &Interner,
+    mode: hir_function::FunctionWireMode,
+) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "module",
         [
@@ -151,7 +170,7 @@ pub fn encode_hir_module(v: &HirModule, i: &Interner) -> Result<Sexp, HirArtifac
                 "items",
                 v.items
                     .iter()
-                    .map(|v| item(v, i))
+                    .map(|v| item(v, i, mode))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             v.entry.as_ref().map_or(Ok(Sexp::Nil), |b| {
@@ -179,6 +198,16 @@ pub fn decode_hir_module(
     t: &TypeTable,
     tables: &ModuleSideTables<'_>,
 ) -> Result<HirModule, HirArtifactError> {
+    decode_hir_module_with_mode(v, i, t, tables, hir_function::FunctionWireMode::Legacy169)
+}
+
+pub(crate) fn decode_hir_module_with_mode(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+    tables: &ModuleSideTables<'_>,
+    mode: hir_function::FunctionWireMode,
+) -> Result<HirModule, HirArtifactError> {
     let a = children(v, "module", 5)?;
     let (tag, items) = index_tag(&a[0])?;
     if tag != "items" {
@@ -186,7 +215,7 @@ pub fn decode_hir_module(
     }
     let items = items
         .iter()
-        .map(|v| read_item(v, i, t))
+        .map(|v| read_item(v, i, t, mode))
         .collect::<Result<_, _>>()?;
     let entry = if matches!(a[1], Sexp::Nil) {
         None

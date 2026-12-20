@@ -9,6 +9,7 @@ fn library_preparation_rejects_tiers_without_standalone_air() {
         standalone_air: false,
         emit_library: true,
         host_float_widen: false,
+        hir_canonical: false,
         omit_mir_edge_guard: false,
         mir_arena: false,
     };

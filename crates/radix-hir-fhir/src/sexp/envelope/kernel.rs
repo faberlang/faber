@@ -630,7 +630,9 @@ fn read_kernel_target_requirement(
     })
 }
 
-pub(super) fn kernel_requirements(v: &KernelRequirementsWire) -> Result<Sexp, HirArtifactError> {
+pub(in crate::sexp) fn kernel_requirements(
+    v: &KernelRequirementsWire,
+) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "kernel-requirements",
         v.kernels
@@ -665,7 +667,7 @@ pub(super) fn kernel_requirements(v: &KernelRequirementsWire) -> Result<Sexp, Hi
     ))
 }
 
-pub(super) fn read_kernel_requirements(
+pub(in crate::sexp) fn read_kernel_requirements(
     v: &Sexp,
 ) -> Result<(KernelRequirementsWire, Vec<KernelNeutralFactsWire>), HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
@@ -812,7 +814,9 @@ pub(super) fn read_eligibility_reason(v: &Sexp) -> Result<EligibilityReasonWire,
     })
 }
 
-pub(super) fn kernel_eligibility(v: &KernelEligibilityWire) -> Result<Sexp, HirArtifactError> {
+pub(in crate::sexp) fn kernel_eligibility(
+    v: &KernelEligibilityWire,
+) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "kernel-eligibility",
         v.functions
@@ -854,7 +858,9 @@ pub(super) fn kernel_eligibility(v: &KernelEligibilityWire) -> Result<Sexp, HirA
     ))
 }
 
-pub(super) fn read_kernel_eligibility(v: &Sexp) -> Result<KernelEligibilityWire, HirArtifactError> {
+pub(in crate::sexp) fn read_kernel_eligibility(
+    v: &Sexp,
+) -> Result<KernelEligibilityWire, HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
     if tag != "kernel-eligibility" {
         return Err(invalid("expected kernel-eligibility node"));

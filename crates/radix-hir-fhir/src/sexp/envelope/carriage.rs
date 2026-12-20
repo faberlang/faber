@@ -1,7 +1,7 @@
 use super::*;
 use crate::artifact::RadixForwardSavedWire;
 
-pub(super) fn radix_lanes(
+pub(in crate::sexp) fn radix_lanes(
     v: &[RadixLaneEntryWire],
     interner: &Interner,
 ) -> Result<Sexp, HirArtifactError> {
@@ -56,7 +56,7 @@ pub(super) fn radix_lanes(
     ))
 }
 
-pub(super) fn read_radix_lanes(
+pub(in crate::sexp) fn read_radix_lanes(
     v: &Sexp,
     interner: &mut Interner,
 ) -> Result<Vec<RadixLaneEntryWire>, HirArtifactError> {
@@ -115,7 +115,7 @@ pub(super) fn read_radix_lanes(
         .collect()
 }
 
-pub(super) fn resolved_uses(v: &[ResolvedUseWire]) -> Result<Sexp, HirArtifactError> {
+pub(in crate::sexp) fn resolved_uses(v: &[ResolvedUseWire]) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "resolved-uses",
         v.iter()
@@ -151,7 +151,9 @@ pub(super) fn resolved_uses(v: &[ResolvedUseWire]) -> Result<Sexp, HirArtifactEr
     ))
 }
 
-pub(super) fn read_resolved_uses(v: &Sexp) -> Result<Vec<ResolvedUseWire>, HirArtifactError> {
+pub(in crate::sexp) fn read_resolved_uses(
+    v: &Sexp,
+) -> Result<Vec<ResolvedUseWire>, HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
     if tag != "resolved-uses" {
         return Err(invalid("expected resolved-uses node"));
@@ -201,11 +203,11 @@ pub(super) fn read_resolved_uses(v: &Sexp) -> Result<Vec<ResolvedUseWire>, HirAr
         .collect()
 }
 
-pub(super) fn source_identity(v: &SourceIdentity) -> Sexp {
+pub(in crate::sexp) fn source_identity(v: &SourceIdentity) -> Sexp {
     node("source", [text(&v.content_hash), text(&v.relative_path)])
 }
 
-pub(super) fn read_source_identity(v: &Sexp) -> Result<SourceIdentity, HirArtifactError> {
+pub(in crate::sexp) fn read_source_identity(v: &Sexp) -> Result<SourceIdentity, HirArtifactError> {
     let args = children(v, "source", 2)?;
     Ok(SourceIdentity {
         content_hash: read_text(&args[0])?,
@@ -213,7 +215,10 @@ pub(super) fn read_source_identity(v: &Sexp) -> Result<SourceIdentity, HirArtifa
     })
 }
 
-pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, HirArtifactError> {
+pub(in crate::sexp) fn provider_carriage_with_mode(
+    v: &ProviderCarriageEntryWire,
+    mode: hir_function::FunctionWireMode,
+) -> Result<Sexp, HirArtifactError> {
     match v {
         ProviderCarriageEntryWire::Failed { message } => Ok(node("failed", [text(message)])),
         ProviderCarriageEntryWire::Unit(unit) => {
@@ -222,7 +227,7 @@ pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, H
             Ok(node(
                 "unit",
                 [
-                    encode_hir_module(&unit.hir, &unit_interner)?,
+                    hir_module::encode_hir_module_with_mode(&unit.hir, &unit_interner, mode)?,
                     encode_type_table_with_provenance(
                         &unit.types,
                         &unit_interner,
@@ -233,7 +238,7 @@ pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, H
                     resolver_snapshot(&unit.resolver, &unit_interner)?,
                     encode_tensor_edge_policies(&unit.tensor_edge_policies)?,
                     encode_shape_obligations(&unit.shape_obligations)?,
-                    providers(&unit.nested)?,
+                    providers_with_mode(&unit.nested, mode)?,
                     radix_lanes(&unit.radix_lanes, &unit_interner)?,
                     kernel_eligibility(&unit.kernel_eligibility)?,
                     encode_conversion_policy_verdicts(&unit.conversion_policy_verdicts),
@@ -250,7 +255,7 @@ pub(super) fn provider_carriage(v: &ProviderCarriageEntryWire) -> Result<Sexp, H
 
 /// Marked local-constant admission facts, one row per fact with its owner,
 /// local, dependencies, and deferred mark.
-pub(super) fn local_constant_facts(
+pub(in crate::sexp) fn local_constant_facts(
     facts: &[LocalConstantFactWire],
 ) -> Result<Sexp, HirArtifactError> {
     Ok(node(
@@ -278,7 +283,7 @@ pub(super) fn local_constant_facts(
     ))
 }
 
-pub(super) fn read_local_constant_facts(
+pub(in crate::sexp) fn read_local_constant_facts(
     v: &Sexp,
 ) -> Result<Vec<LocalConstantFactWire>, HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
@@ -303,8 +308,16 @@ pub(super) fn read_local_constant_facts(
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn read_provider_carriage(
     v: &Sexp,
+) -> Result<ProviderCarriageEntryWire, HirArtifactError> {
+    read_provider_carriage_with_mode(v, hir_function::FunctionWireMode::Legacy169)
+}
+
+pub(super) fn read_provider_carriage_with_mode(
+    v: &Sexp,
+    mode: hir_function::FunctionWireMode,
 ) -> Result<ProviderCarriageEntryWire, HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
     let expected = match tag {
@@ -345,9 +358,15 @@ pub(super) fn read_provider_carriage(
                 kernel_requirements: None,
                 discard_binding_exprs: &[],
             };
-            let hir = decode_hir_module(&args[0], &mut live_interner, &types, &tables)?;
+            let hir = hir_module::decode_hir_module_with_mode(
+                &args[0],
+                &mut live_interner,
+                &types,
+                &tables,
+                mode,
+            )?;
             let resolver = read_resolver_snapshot(&args[4], &mut live_interner, &types)?;
-            let nested = read_providers(&args[7])?;
+            let nested = read_providers_with_mode(&args[7], mode)?;
             ProviderCarriageEntryWire::Unit(Box::new(ProviderUnitWire {
                 hir,
                 types: types.snapshot(),
@@ -375,16 +394,35 @@ pub(super) fn read_provider_carriage(
 pub(super) fn providers(
     v: &std::collections::BTreeMap<String, ProviderCarriageEntryWire>,
 ) -> Result<Sexp, HirArtifactError> {
+    providers_with_mode(v, hir_function::FunctionWireMode::Legacy169)
+}
+
+pub(in crate::sexp) fn providers_with_mode(
+    v: &std::collections::BTreeMap<String, ProviderCarriageEntryWire>,
+    mode: hir_function::FunctionWireMode,
+) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "providers",
         v.iter()
-            .map(|(path, entry)| Ok(node("provider", [text(path), provider_carriage(entry)?])))
+            .map(|(path, entry)| {
+                Ok(node(
+                    "provider",
+                    [text(path), provider_carriage_with_mode(entry, mode)?],
+                ))
+            })
             .collect::<Result<Vec<_>, _>>()?,
     ))
 }
 
 pub(super) fn read_providers(
     v: &Sexp,
+) -> Result<std::collections::BTreeMap<String, ProviderCarriageEntryWire>, HirArtifactError> {
+    read_providers_with_mode(v, hir_function::FunctionWireMode::Legacy169)
+}
+
+pub(in crate::sexp) fn read_providers_with_mode(
+    v: &Sexp,
+    mode: hir_function::FunctionWireMode,
 ) -> Result<std::collections::BTreeMap<String, ProviderCarriageEntryWire>, HirArtifactError> {
     let mut units = std::collections::BTreeMap::new();
     let (tag, rest) = index_tag(v)?;
@@ -394,7 +432,7 @@ pub(super) fn read_providers(
     for provider in rest {
         let entry = children(provider, "provider", 2)?;
         let path = read_text(&entry[0])?;
-        let carriage = read_provider_carriage(&entry[1])?;
+        let carriage = read_provider_carriage_with_mode(&entry[1], mode)?;
         units.insert(path, carriage);
     }
     Ok(units)

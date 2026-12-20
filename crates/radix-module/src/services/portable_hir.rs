@@ -176,12 +176,53 @@ pub fn try_emit_executable_hir_document(
     Ok((!deferred).then_some(output))
 }
 
+/// Prepare executable Canonical HIR `format 1` for a standalone external emitter input.
+///
+/// Always emits target-neutral Canonical HIR `format 1` (`(hir (format 1) (requires ...) ...)`),
+/// with uniform compile-time initializer evaluation and zero `wire_shape_hash` or legacy
+/// host-float mutation.
+///
+/// # Errors
+/// Returns analysis, initializer evaluation, or encoding diagnostics.
+pub fn emit_executable_canonical_hir_document(
+    config: &Config,
+    name: &str,
+    source: &str,
+) -> Result<PortableHirOutput, Vec<Diagnostic>> {
+    let (output, _) = emit_executable_hir_inner_with_format(config, name, source, false, false, true)?;
+    Ok(output)
+}
+
+/// Canonical HIR `format 1` counterpart to [`try_emit_executable_hir_document`].
+///
+/// # Errors
+/// Returns analysis, initializer evaluation, or encoding diagnostics.
+pub fn try_emit_executable_canonical_hir_document(
+    config: &Config,
+    name: &str,
+    source: &str,
+) -> Result<Option<PortableHirOutput>, Vec<Diagnostic>> {
+    let (output, deferred) = emit_executable_hir_inner_with_format(config, name, source, false, true, true)?;
+    Ok((!deferred).then_some(output))
+}
+
 fn emit_executable_hir_inner(
     config: &Config,
     name: &str,
     source: &str,
     host_float_widen: bool,
     defer_imported: bool,
+) -> Result<(PortableHirOutput, bool), Vec<Diagnostic>> {
+    emit_executable_hir_inner_with_format(config, name, source, host_float_widen, defer_imported, false)
+}
+
+fn emit_executable_hir_inner_with_format(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+    defer_imported: bool,
+    canonical_v1: bool,
 ) -> Result<(PortableHirOutput, bool), Vec<Diagnostic>> {
     let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
     let mut eval_config = config.clone().with_target(Target::HirFhir);
@@ -200,11 +241,18 @@ fn emit_executable_hir_inner(
         .frontmatter
         .as_ref()
         .and_then(crate::driver::FileFrontmatter::edition);
-    let canonical = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
-    let text = if host_float_widen {
-        adapt_portable_hir_document_host_floats_with_roots(name, &canonical, config, &unit.graphics_stage_roots)?
+    let text = if canonical_v1 {
+        let mut artifact = crate::hir::serialize::from_analyzed(&unit, &content_hash, &portable_relative_path(name));
+        artifact.analysis_stamp = 0;
+        let payload = encode_canonical_hir_artifact_payload(name, &artifact, SexpLayout::Pretty)?;
+        format_ir_only_document(edition, &payload)
     } else {
-        canonical
+        let canonical = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
+        if host_float_widen {
+            adapt_portable_hir_document_host_floats_with_roots(name, &canonical, config, &unit.graphics_stage_roots)?
+        } else {
+            canonical
+        }
     };
     Ok((PortableHirOutput { text, diagnostics: unit.diagnostics }, false))
 }
@@ -928,6 +976,111 @@ fn build_and_encode_canonical_payload(
     }
     let payload = encode_hir_artifact_payload(name, &artifact, layout)?;
     Ok((payload, artifact))
+}
+
+/// Encode a package-analyzed module as a target-neutral Canonical HIR `format 1` `.fab` document.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module, any retained provider, or canonical encoding fails.
+pub fn encode_canonical_hir_package_document(
+    name: &str,
+    unit: &AnalyzedModule,
+    omitted_providers: Option<&BTreeSet<String>>,
+    compact: bool,
+) -> Result<String, Vec<Diagnostic>> {
+    prepare_canonical_hir_package_document(name, unit, omitted_providers, compact).map(|prepared| prepared.text)
+}
+
+/// Encode a package-analyzed module as Canonical HIR `format 1` text and return both the
+/// `.fab` document and the serialized [`radix_hir_fhir::HirArtifact`].
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module, any retained provider, or canonical encoding fails.
+pub fn prepare_canonical_hir_package_document(
+    name: &str,
+    unit: &AnalyzedModule,
+    omitted_providers: Option<&BTreeSet<String>>,
+    compact: bool,
+) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
+    let mut unit = unit.clone();
+    if let Some(omitted) = omitted_providers
+        && !omitted.is_empty()
+    {
+        unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted);
+    }
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    let relative_path = portable_relative_path(name);
+    let mut artifact = match omitted_providers {
+        Some(omitted) => {
+            crate::hir::serialize::from_analyzed_with_omitted_providers(&unit, "", &relative_path, omitted)
+        }
+        None => crate::hir::serialize::from_analyzed(&unit, "", &relative_path),
+    };
+    artifact.analysis_stamp = 0;
+    let layout = if compact {
+        SexpLayout::Compact
+    } else {
+        SexpLayout::Pretty
+    };
+    let payload = encode_canonical_hir_artifact_payload(name, &artifact, layout)?;
+    Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
+}
+
+/// Encode a package-analyzed module directly as a BFAB v1 container carrying Canonical HIR
+/// `format 1` (`TOC[0].tier_schema_version = 1` with `SECTION_FLAG_ITEM_INDEX`).
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module, any retained provider, or BFAB encoding fails.
+pub fn prepare_canonical_hir_package_bfab(
+    name: &str,
+    unit: &AnalyzedModule,
+    omitted_providers: Option<&BTreeSet<String>>,
+) -> Result<PreparedPortableHirBfabDocument, Vec<Diagnostic>> {
+    let mut unit = unit.clone();
+    if let Some(omitted) = omitted_providers
+        && !omitted.is_empty()
+    {
+        unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted);
+    }
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    let relative_path = portable_relative_path(name);
+    let mut artifact = match omitted_providers {
+        Some(omitted) => {
+            crate::hir::serialize::from_analyzed_with_omitted_providers(&unit, "", &relative_path, omitted)
+        }
+        None => crate::hir::serialize::from_analyzed(&unit, "", &relative_path),
+    };
+    artifact.analysis_stamp = 0;
+    let bytes = radix_hir_fhir::encode_canonical_bfab(&artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to encode canonical HIR format 1 BFAB: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    Ok(PreparedPortableHirBfabDocument { bytes, artifact })
+}
+
+fn encode_canonical_hir_artifact_payload(
+    name: &str,
+    artifact: &radix_hir_fhir::HirArtifact,
+    layout: SexpLayout,
+) -> Result<String, Vec<Diagnostic>> {
+    let mut payload = match layout {
+        SexpLayout::Pretty => radix_hir_fhir::encode_canonical_sexp(artifact),
+        SexpLayout::Compact => radix_hir_fhir::encode_canonical_sexp_compact(artifact),
+    }
+    .map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to encode canonical HIR format 1: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    if !payload.ends_with('\n') {
+        payload.push('\n');
+    }
+    Ok(payload)
 }
 
 fn encode_hir_artifact_payload(

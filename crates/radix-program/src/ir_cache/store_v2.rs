@@ -2058,8 +2058,13 @@ impl V2Store {
             return Ok(reservation);
         }
 
-        // Over budget: release shared lease, attempt non-blocking exclusive GC, then re-try once.
-        drop(self.collect_garbage_with_policy(budget, protected_routes, now)?);
+        // Over budget: release shared lease, attempt non-blocking exclusive GC targeting headroom
+        // for `incoming_bytes`, then re-try admission once.
+        let gc_budget = StorageBudget::new(
+            budget.max_bytes.saturating_sub(incoming_bytes),
+            budget.stale_tmp_age,
+        );
+        drop(self.collect_garbage_with_policy(gc_budget, protected_routes, now)?);
 
         let now_after = SystemTime::now().max(now);
         if let Some(reservation) =
