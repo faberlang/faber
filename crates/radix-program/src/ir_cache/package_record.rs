@@ -26,6 +26,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::comptime_reads::ComptimeReadManifest;
 use super::diagnostic_replay::DiagnosticReplayRecord;
 use super::frontend_skip::{FrontendSkipLibraryFacts, FrontendSkipModuleEvidence};
 use super::transport_reuse::TransportReuseEvidence;
@@ -154,6 +155,9 @@ pub struct PersistedModuleEntry {
     /// import contract, route facts, and source digest (`#339`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frontend_skip: Option<FrontendSkipModuleEvidence>,
+    /// Optional per-module linked compile-time read manifest and republished folded facts (`#345`, `#601`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comptime_reads: Option<ComptimeReadManifest>,
 }
 
 impl PersistedModuleEntry {
@@ -222,6 +226,24 @@ impl PersistedModuleEntry {
         if let Some(skip) = &self.frontend_skip {
             skip.validate()?;
         }
+        if let Some(comptime) = &self.comptime_reads {
+            comptime.validate()?;
+            if &comptime.module.package != owner {
+                return Err(StoreContractError::PackageInstanceMismatch {
+                    expected: owner.clone(),
+                    found: comptime.module.package.clone(),
+                    context: "package_record.module.comptime_reads",
+                });
+            }
+            if comptime.module.source_path != self.source {
+                return Err(StoreContractError::InvalidManifest {
+                    detail: format!(
+                        "module `{}` comptime_reads source_path `{}` does not match module source",
+                        self.source, comptime.module.source_path
+                    ),
+                });
+            }
+        }
         Ok(())
     }
 
@@ -245,6 +267,10 @@ impl PersistedModuleEntry {
         if let Some(skip) = &self.frontend_skip {
             hasher.update(&[2]);
             skip.hash_into(hasher);
+        }
+        if let Some(comptime) = &self.comptime_reads {
+            hasher.update(&[3]);
+            hash_len_prefixed_str(hasher, comptime.manifest_digest.as_str());
         }
     }
 }
@@ -877,6 +903,8 @@ pub struct ValidatedModuleDocument {
     pub transport_reuse: Option<TransportReuseEvidence>,
     /// Optional per-module frontend-skip evidence captured during preparation (`#339`).
     pub frontend_skip: Option<FrontendSkipModuleEvidence>,
+    /// Optional per-module linked compile-time read manifest captured during preparation (`#345`, `#601`).
+    pub comptime_reads: Option<ComptimeReadManifest>,
 }
 
 /// Complete validated package preparation payload handed to [`publish_validated_package`].
@@ -1412,6 +1440,20 @@ pub fn publish_validated_package_with_diagnostic_replay(
             }
             None => None,
         };
+        let comptime_reads = match &module.comptime_reads {
+            Some(manifest) => {
+                manifest.verify().map_err(|detail| {
+                    PublishPackageError::InvalidPackageMetadata {
+                        detail: format!(
+                            "invalid comptime_reads manifest for `{}`: {detail}",
+                            module.source_path
+                        ),
+                    }
+                })?;
+                Some(manifest.clone())
+            }
+            None => None,
+        };
         module_entries.push(PersistedModuleEntry {
             source: module.source_path.clone(),
             segments: module.segments.clone(),
@@ -1421,6 +1463,7 @@ pub fn publish_validated_package_with_diagnostic_replay(
             providers,
             transport_reuse,
             frontend_skip,
+            comptime_reads,
         });
     }
 
@@ -1668,6 +1711,16 @@ pub fn load_validated_package_metadata(
             });
         };
         verify_module_artifact_matches_entry(manifest_artifact, entry, &record)?;
+        if let Some(comptime) = &entry.comptime_reads {
+            comptime
+                .verify()
+                .map_err(|detail| PackageRecordMissReason::ManifestMismatch {
+                    detail: format!(
+                        "invalid persisted comptime_reads manifest for `{}`: {detail}",
+                        entry.source
+                    ),
+                })?;
+        }
     }
     if let Some((extra_source, _)) = manifest_modules.into_iter().next() {
         return Err(PackageRecordMissReason::ManifestMismatch {

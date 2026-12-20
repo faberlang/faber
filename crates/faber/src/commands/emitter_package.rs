@@ -888,6 +888,11 @@ pub(super) struct AnalyzedPreflightPackage {
     library_cache: radix::program::library::LibraryInterfaceCache,
     #[cfg(feature = "hir-fhir")]
     frontend_skip_package: Option<radix::program::analyze::CapturedFrontendSkipPackage>,
+    #[cfg(feature = "hir-fhir")]
+    comptime_reads: BTreeMap<
+        radix::program::ir_cache::LogicalModuleId,
+        radix::program::ir_cache::ComptimeReadManifest,
+    >,
 }
 
 impl AnalyzedPreflightPackage {
@@ -902,6 +907,8 @@ impl AnalyzedPreflightPackage {
             library_cache,
             #[cfg(feature = "hir-fhir")]
             frontend_skip_package: None,
+            #[cfg(feature = "hir-fhir")]
+            comptime_reads: BTreeMap::new(),
         }
     }
 
@@ -914,6 +921,18 @@ impl AnalyzedPreflightPackage {
         self
     }
 
+    #[cfg(feature = "hir-fhir")]
+    pub(super) fn with_comptime_reads(
+        mut self,
+        comptime_reads: BTreeMap<
+            radix::program::ir_cache::LogicalModuleId,
+            radix::program::ir_cache::ComptimeReadManifest,
+        >,
+    ) -> Self {
+        self.comptime_reads = comptime_reads;
+        self
+    }
+
     #[cfg_attr(
         not(any(test, feature = "hir-fhir", feature = "run")),
         allow(dead_code)
@@ -923,14 +942,23 @@ impl AnalyzedPreflightPackage {
     }
 
     #[cfg(feature = "hir-fhir")]
-    pub(super) fn into_parts_with_skip(
+    pub(super) fn into_parts_with_skip_and_comptime(
         self,
     ) -> (
         radix::program::analyze::AnalyzedProgram,
         radix::program::library::LibraryInterfaceCache,
         Option<radix::program::analyze::CapturedFrontendSkipPackage>,
+        BTreeMap<
+            radix::program::ir_cache::LogicalModuleId,
+            radix::program::ir_cache::ComptimeReadManifest,
+        >,
     ) {
-        (self.package, self.library_cache, self.frontend_skip_package)
+        (
+            self.package,
+            self.library_cache,
+            self.frontend_skip_package,
+            self.comptime_reads,
+        )
     }
 
     #[cfg(not(feature = "hir-fhir"))]
@@ -1261,34 +1289,38 @@ fn prepare_with_options_inner(
         )
     })?;
     #[cfg(feature = "hir-fhir")]
-    let (mut package, library_cache, mut captured_frontend_skip) = match preflight_package {
-        Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts_with_skip(),
-        Some(_) | None => {
-            if cache_capture.is_some()
-                && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&input)
-            {
-                phase_counts::measure_prepare(|| {
-                    radix::program::analyze::analyze_package_capturing_frontend_skip(
-                        &config,
-                        &input,
-                        &faber_cli::package::faber_analysis_seams(),
-                        &pkg_id,
-                    )
-                })
-                .map_err(diagnostics)?
-            } else {
-                let (pkg, cache) = phase_counts::measure_prepare(|| {
-                    radix::program::analyze::analyze_package_retaining_library_cache(
-                        &config,
-                        &input,
-                        &faber_cli::package::faber_analysis_seams(),
-                    )
-                })
-                .map_err(diagnostics)?;
-                (pkg, cache, None)
+    let (mut package, library_cache, mut captured_frontend_skip, captured_comptime_reads) =
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => {
+                reusable.into_parts_with_skip_and_comptime()
             }
-        }
-    };
+            Some(_) | None => {
+                if cache_capture.is_some()
+                    && let Some(pkg_id) =
+                        super::ir_cache_driver::package_instance_id_for_input(&input)
+                {
+                    phase_counts::measure_prepare(|| {
+                        radix::program::analyze::analyze_package_capturing_skip_and_comptime_reads(
+                            &config,
+                            &input,
+                            &faber_cli::package::faber_analysis_seams(),
+                            &pkg_id,
+                        )
+                    })
+                    .map_err(diagnostics)?
+                } else {
+                    let (pkg, cache) = phase_counts::measure_prepare(|| {
+                        radix::program::analyze::analyze_package_retaining_library_cache(
+                            &config,
+                            &input,
+                            &faber_cli::package::faber_analysis_seams(),
+                        )
+                    })
+                    .map_err(diagnostics)?;
+                    (pkg, cache, None, BTreeMap::new())
+                }
+            }
+        };
     #[cfg(not(feature = "hir-fhir"))]
     let (mut package, library_cache) = match preflight_package {
         Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
@@ -1346,6 +1378,23 @@ fn prepare_with_options_inner(
     }
     let root = &package.spec.package_root;
     let relative = |path: &Path| -> Result<String, Failure> { relative_package_source(root, path) };
+    #[cfg(feature = "hir-fhir")]
+    let mut captured_comptime_by_source: BTreeMap<
+        String,
+        radix::program::ir_cache::ComptimeReadManifest,
+    > = captured_comptime_reads
+        .into_iter()
+        .map(|(logical, manifest)| (logical.source_path, manifest))
+        .collect();
+    #[cfg(feature = "hir-fhir")]
+    if let Some(session) = transport_reuse.as_deref_mut() {
+        session.attach_comptime_plan_if_relevant(
+            &config,
+            &package,
+            &captured_comptime_by_source,
+            |path| relative_package_source(root, path).ok(),
+        );
+    }
     let entry = match package.entry.as_ref() {
         Some(entry) => Some(relative(
             &package
@@ -1653,6 +1702,7 @@ fn prepare_with_options_inner(
                 frontend_skip: captured_frontend_skip
                     .as_mut()
                     .and_then(|pkg| pkg.modules.remove(&source)),
+                comptime_reads: captured_comptime_by_source.remove(&source),
             });
         }
         let mut record = serde_json::json!({
@@ -2015,6 +2065,7 @@ pub(super) fn prepare_from_incremental_package(
                         providers: persisted_providers,
                         transport_reuse: Some(skipped.transport_reuse.clone()),
                         frontend_skip: Some(skipped.evidence.clone()),
+                        comptime_reads: None,
                     });
                 }
                 digest
@@ -2140,6 +2191,7 @@ pub(super) fn prepare_from_incremental_package(
                         providers: persisted_providers,
                         transport_reuse: module_transport_reuse,
                         frontend_skip: incremental.fresh_evidence.get(&analyzed.path).cloned(),
+                        comptime_reads: None,
                     });
                 }
                 digest

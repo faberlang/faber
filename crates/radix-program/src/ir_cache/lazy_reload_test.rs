@@ -423,6 +423,7 @@ fn reload_cached_provider_corrupt_blob_after_pin_falls_back_cleanly() {
                 providers: Vec::new(),
                 transport_reuse: None,
                 frontend_skip: None,
+                comptime_reads: None,
             },
             ValidatedModuleDocument {
                 source_path: "src/main.fab".to_owned(),
@@ -434,6 +435,7 @@ fn reload_cached_provider_corrupt_blob_after_pin_falls_back_cleanly() {
                 providers: Vec::new(),
                 transport_reuse: None,
                 frontend_skip: None,
+                comptime_reads: None,
             },
         ],
         links: Vec::new(),

@@ -177,6 +177,7 @@ pub(super) struct CapturedModuleDocument {
     pub(super) providers: Vec<PersistedProviderBinding>,
     pub(super) transport_reuse: Option<TransportReuseEvidence>,
     pub(super) frontend_skip: Option<FrontendSkipModuleEvidence>,
+    pub(super) comptime_reads: Option<radix::program::ir_cache::ComptimeReadManifest>,
 }
 
 /// Cold-path package facts captured during `prepare_with_options` for post-success publication.
@@ -307,6 +308,7 @@ pub(super) struct TransportReuseSession {
     carriage_mode: ProviderCarriageMode,
     expose_module_digests: bool,
     provider_digest_memo: BTreeMap<usize, String>,
+    comptime_plan: Option<super::ir_cache_comptime::ComptimeBaselinePlan>,
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -369,6 +371,7 @@ impl TransportReuseSession {
             carriage_mode: ProviderCarriageMode::OmitCarried,
             expose_module_digests: caps.package_module_digests,
             provider_digest_memo: BTreeMap::new(),
+            comptime_plan: None,
         })
     }
 
@@ -399,7 +402,57 @@ impl TransportReuseSession {
             carriage_mode: ProviderCarriageMode::OmitCarried,
             expose_module_digests: false,
             provider_digest_memo: BTreeMap::new(),
+            comptime_plan: None,
         }
+    }
+
+    /// Evaluate and attach a G1 [`super::ir_cache_comptime::ComptimeBaselinePlan`] when either
+    /// the pinned baseline or the live analysis carries any linked compile-time read manifest.
+    pub(super) fn attach_comptime_plan_if_relevant(
+        &mut self,
+        config: &radix::Config,
+        program: &radix::program::analyze::AnalyzedProgram,
+        live_manifests: &BTreeMap<String, radix::program::ir_cache::ComptimeReadManifest>,
+        relative_source: impl Fn(&Path) -> Option<String>,
+    ) {
+        let Some(baseline) = &self.baseline else {
+            return;
+        };
+        if !super::ir_cache_comptime::ComptimeBaselinePlan::is_relevant(
+            &baseline.admission_record.manifest_metadata.modules,
+            live_manifests,
+        ) {
+            return;
+        }
+        let live_input =
+            faber_cli::package::library_resolver_for_package(config, &program.spec.package_root)
+                .ok()
+                .and_then(|resolver| {
+                    let norma_identity = resolve_norma_identity(&resolver).ok()?;
+                    let observed_imports = observed_imports_from_fingerprint(
+                        &program.spec.package_root,
+                        &baseline.admission_record.input_fingerprint,
+                    );
+                    let capture_ctx = InputCaptureContext {
+                        package: &baseline.admission_record.exact_key.package,
+                        spec: &program.spec,
+                        library_resolver: &resolver,
+                        include_proba: false,
+                        norma_identity,
+                        extra_package_files: &[],
+                        parsed_files: &[],
+                        observed_imports: &observed_imports,
+                    };
+                    PackageInputFingerprint::capture(&capture_ctx).ok()
+                });
+        let plan = super::ir_cache_comptime::ComptimeBaselinePlan::evaluate(
+            &baseline.admission_record,
+            live_input.as_ref(),
+            program,
+            live_manifests,
+            relative_source,
+        );
+        self.comptime_plan = Some(plan);
     }
 
     /// Compute complete [`TransportReuseEvidence`] for one freshly analyzed module.
@@ -453,6 +506,11 @@ impl TransportReuseSession {
         evidence: &TransportReuseEvidence,
     ) -> Option<Vec<u8>> {
         if !warning_free {
+            return None;
+        }
+        if let Some(plan) = &self.comptime_plan
+            && !plan.can_reuse_module(source_path)
+        {
             return None;
         }
         let baseline = self.baseline.as_ref()?;
@@ -1193,6 +1251,14 @@ fn evaluate_exact_hit_candidate(
         }
     };
 
+    if let Err(reason) = super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+        &spec.package_root,
+        &metadata.admission_record.manifest_metadata.modules,
+    ) {
+        drop(pinned);
+        return ExactHitCandidate::Miss { reason };
+    }
+
     let rendered_diagnostics = match replay_diagnostics_from_pinned(
         &pinned,
         &metadata.admission_record,
@@ -1561,6 +1627,7 @@ fn publish_after_cold_prepare_inner(
             providers: module.providers.clone(),
             transport_reuse: module.transport_reuse.clone(),
             frontend_skip: module.frontend_skip.clone(),
+            comptime_reads: module.comptime_reads.clone(),
         });
     }
 
@@ -1619,11 +1686,17 @@ fn publish_after_cold_prepare_inner(
         parsed_files: &[],
         observed_imports: &capture.observed_imports,
     };
+    let untracked_comptime = super::ir_cache_comptime::find_incomplete_comptime_read(
+        capture
+            .modules
+            .iter()
+            .filter_map(|module| module.comptime_reads.as_ref()),
+    );
     let outcome = WholePackageBuildOutcome {
         error_count: 0,
         warning_count: capture.warning_count,
-        untracked_reads_observed: false,
-        untracked_reads_detail: None,
+        untracked_reads_observed: untracked_comptime.is_some(),
+        untracked_reads_detail: untracked_comptime,
     };
     let result = publish_validated_package_with_diagnostic_replay(
         &store,

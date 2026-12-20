@@ -893,6 +893,48 @@ pub fn analyze_package_capturing_comptime_reads(
     Ok((program, library_cache, captured))
 }
 
+/// Analyze a package capturing both `#339` frontend-skip evidence (when eligible) and per-module
+/// G1 linked compile-time read manifests (`#345`, `#601`) in a single analysis pass.
+///
+/// # Errors
+///
+/// Returns the exact same diagnostics as [`analyze_package_retaining_library_cache`].
+pub fn analyze_package_capturing_skip_and_comptime_reads(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &crate::ir_cache::PackageInstanceId,
+) -> Result<
+    (
+        AnalyzedProgram,
+        LibraryInterfaceCache,
+        Option<CapturedFrontendSkipPackage>,
+        BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let config = effective_package_config(config, input, seams.locale_loader)?;
+    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
+    let package_root = package_root_for_input(input);
+    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
+    let mut captured_skip: Option<CapturedFrontendSkipPackage> = None;
+    let mut captured_comptime = BTreeMap::new();
+    let (program, library_cache) = analyze_package_spec_with_captures(
+        &config,
+        spec,
+        &library_resolver,
+        false,
+        None,
+        None,
+        seams,
+        SourceSelection::Automatic,
+        Some((root_package, &mut captured_skip)),
+        Some((root_package, &mut captured_comptime)),
+    )?;
+    Ok((program, library_cache, captured_skip, captured_comptime))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_package_spec_with_optional_skip_capture(
     config: &Config,

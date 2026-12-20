@@ -326,6 +326,7 @@ fn build_and_cache_package(
             providers: Vec::new(),
             transport_reuse: None,
             frontend_skip: None,
+            comptime_reads: None,
         });
         tables.insert(
             (*source_path).to_owned(),

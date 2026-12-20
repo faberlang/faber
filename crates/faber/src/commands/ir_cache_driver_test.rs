@@ -908,6 +908,53 @@ fn write_extlib_provider(home: &Path, body: &str) {
 }
 
 #[cfg(feature = "hir-fhir")]
+fn write_comptime_chain_package(
+    root: &Path,
+    leaf_expr: &str,
+    provider_body: &str,
+    unrelated_val: i64,
+) {
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        root.join("faber.toml"),
+        "[package]\nname = \"ctchain\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("helper.fab"),
+        format!(
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn leaf() → int {{ return {leaf_expr} }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("provider.fab"),
+        format!(
+            "+++\nlocale = \"en\"\n+++\n\nimport from \"./helper\" let helper\n@ public\nfn compute() → int {{ return {provider_body} }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("fold.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./provider\" let provider\n@ public\nconst int ANSWER = comptime {\n  return provider.compute()\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("unrelated.fab"),
+        format!(
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn untouched() → int {{ return {unrelated_val} }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./fold\" let fold\nimport from \"./unrelated\" let unrelated\nimport from \"norma:console\" let console\nconst int TOP = fold.ANSWER + 1\nmain {\n  console.print(\"§\"(TOP + unrelated.untouched()))\n}\n",
+    )
+    .unwrap();
+}
+
+#[cfg(feature = "hir-fhir")]
 #[test]
 fn resolve_norma_identity_is_path_independent_across_homes() {
     let dir = tempfile::tempdir().unwrap();
@@ -1069,4 +1116,174 @@ fn driver_g5_gate_enforces_fail_closed_combined_eligibility() {
     );
     assert!(matches!(admitted, CombinedDecision::Reuse { .. }));
     assert!(is_gate_clear_for_core_v1(&admitted));
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn comptime_reads_fail_closed_gates_and_invalidation_plan() {
+    use radix::program::ir_cache::{
+        COMPTIME_READS_SCHEMA_VERSION, ComptimeEmbeddedInput, ComptimeReadManifest,
+        ComptimeReadValidity, ComptimeUnknownReadReason, LogicalModuleId, MetadataPresence,
+        SummaryConstValue,
+    };
+
+    #[cfg(feature = "mir-clif")]
+    faber_cli::package::register_clif_runtime();
+
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    write_comptime_chain_package(&pkg, "5", "helper.leaf() + 10", 7);
+    let pkg_str = pkg.to_str().unwrap();
+
+    // Cold capture and publish must persist Complete comptime_reads manifest on src/fold.fab.
+    let caps = sample_caps(true, false, false, radix_hir_fhir::SCHEMA_VERSION);
+    let pre = snapshot_pre_prepare(pkg_str, PackageRouteKind::Emit, &caps, None);
+    let mut capture = PreparedCacheCapture::empty_placeholder();
+    let temp = super::super::emitter_package::prepare_with_options_and_cache(
+        pkg_str,
+        None,
+        true,
+        caps.host_float_widen,
+        None,
+        None,
+        None,
+        None,
+        false,
+        "wasm",
+        caps.supports_rational,
+        super::super::emitter_package::PackageProviderCarriage::OmitLocalDocuments,
+        super::super::emitter_package::PackageHirLayout::Pretty,
+        Some(&mut capture),
+    )
+    .unwrap();
+    finalize_initial_snapshot(&mut capture, pre.as_ref(), PackageRouteKind::Emit, &caps);
+    publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture)
+        .expect("comptime chain publish should succeed");
+
+    let store = GenerationStore::new(cache_store_root(&pkg));
+    let pinned = store.open_pinned_generation().unwrap().unwrap();
+    let meta = load_validated_package_metadata(&pinned).unwrap();
+    let fold_entry = meta
+        .admission_record
+        .manifest_metadata
+        .modules
+        .iter()
+        .find(|m| m.source == "src/fold.fab")
+        .expect("src/fold.fab entry persisted");
+    let fold_manifest = fold_entry
+        .comptime_reads
+        .as_ref()
+        .expect("src/fold.fab comptime_reads persisted");
+    assert!(fold_manifest.is_complete());
+    assert!(fold_manifest.is_evaluated_shadow);
+    assert_eq!(
+        fold_manifest.folded_exports.get("ANSWER"),
+        Some(&MetadataPresence::Known(SummaryConstValue::Int(15)))
+    );
+    assert!(
+        fold_manifest
+            .body_reads
+            .iter()
+            .any(|r| r.provider.source_path == "src/helper.fab" && r.symbol == "leaf")
+    );
+    assert!(
+        fold_manifest
+            .body_reads
+            .iter()
+            .any(|r| r.provider.source_path == "src/provider.fab" && r.symbol == "compute")
+    );
+
+    // Exact-hit verification passes for complete manifest and fails closed for Incomplete or
+    // modified embedded input.
+    assert!(
+        super::super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+            &pkg,
+            &meta.admission_record.manifest_metadata.modules,
+        )
+        .is_ok()
+    );
+
+    let owner = meta.admission_record.exact_key.package.clone();
+    let incomplete = ComptimeReadManifest::build(ComptimeReadManifest {
+        schema_version: COMPTIME_READS_SCHEMA_VERSION,
+        module: LogicalModuleId::new(owner.clone(), "src/fold.fab").unwrap(),
+        is_evaluated_shadow: true,
+        validity: ComptimeReadValidity::Incomplete {
+            reasons: vec![ComptimeUnknownReadReason::DynamicOrUntrackedRead {
+                module: "src/fold.fab".to_owned(),
+                detail: "synthetic untracked read".to_owned(),
+            }],
+        },
+        body_reads: std::collections::BTreeSet::new(),
+        embedded_inputs: std::collections::BTreeSet::new(),
+        folded_exports: std::collections::BTreeMap::new(),
+        republished_summary_digest: None,
+        manifest_digest: Sha256Hex::of_bytes(b""),
+    })
+    .unwrap();
+    assert!(
+        super::super::ir_cache_comptime::find_incomplete_comptime_read([&incomplete]).is_some()
+    );
+    let mut bad_modules = meta.admission_record.manifest_metadata.modules.clone();
+    if let Some(m) = bad_modules.iter_mut().find(|m| m.source == "src/fold.fab") {
+        m.comptime_reads = Some(incomplete);
+    }
+    assert!(
+        super::super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+            &pkg,
+            &bad_modules,
+        )
+        .is_err()
+    );
+
+    let mut embed_set = std::collections::BTreeSet::new();
+    embed_set.insert(ComptimeEmbeddedInput {
+        path: "data.txt".to_owned(),
+        sha256: Sha256Hex::of_bytes(b"v1"),
+    });
+    let with_embed = ComptimeReadManifest::build(ComptimeReadManifest {
+        schema_version: COMPTIME_READS_SCHEMA_VERSION,
+        module: LogicalModuleId::new(owner, "src/fold.fab").unwrap(),
+        is_evaluated_shadow: true,
+        validity: ComptimeReadValidity::Complete,
+        body_reads: std::collections::BTreeSet::new(),
+        embedded_inputs: embed_set,
+        folded_exports: std::collections::BTreeMap::new(),
+        republished_summary_digest: None,
+        manifest_digest: Sha256Hex::of_bytes(b""),
+    })
+    .unwrap();
+    let mut embed_modules = meta.admission_record.manifest_metadata.modules.clone();
+    if let Some(m) = embed_modules
+        .iter_mut()
+        .find(|m| m.source == "src/fold.fab")
+    {
+        m.comptime_reads = Some(with_embed);
+    }
+    assert!(
+        super::super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+            &pkg,
+            &embed_modules,
+        )
+        .is_err(),
+        "missing embedded input must fail closed"
+    );
+    std::fs::write(pkg.join("data.txt"), b"v1").unwrap();
+    assert!(
+        super::super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+            &pkg,
+            &embed_modules,
+        )
+        .is_ok()
+    );
+    std::fs::write(pkg.join("data.txt"), b"v2").unwrap();
+    assert!(
+        super::super::ir_cache_comptime::verify_persisted_comptime_reads_for_exact_hit(
+            &pkg,
+            &embed_modules,
+        )
+        .is_err(),
+        "modified embedded input must fail closed"
+    );
+    drop(pinned);
 }

@@ -830,11 +830,11 @@ fn preflight_external_input(
     });
     // Without a typed arena admission cannot be established; never invoke a plugin.
     #[cfg(feature = "hir-fhir")]
-    let (package, library_cache, captured_skip) = if reuse_eligible
+    let (package, library_cache, captured_skip, captured_comptime) = if reuse_eligible
         && let Some(pkg_id) = super::ir_cache_driver::package_instance_id_for_input(&path)
     {
         phase_counts::measure_preflight(|| {
-            radix::program::analyze::analyze_package_capturing_frontend_skip(
+            radix::program::analyze::analyze_package_capturing_skip_and_comptime_reads(
                 &config,
                 &path,
                 &faber_cli::package::faber_analysis_seams(),
@@ -869,7 +869,7 @@ fn preflight_external_input(
                     .join("\n"),
             )
         })?;
-        (pkg, cache, None)
+        (pkg, cache, None, std::collections::BTreeMap::new())
     };
     #[cfg(not(feature = "hir-fhir"))]
     let (package, library_cache) = phase_counts::measure_preflight(|| {
@@ -925,7 +925,9 @@ fn preflight_external_input(
             let preflight =
                 super::emitter_package::AnalyzedPreflightPackage::new(key, package, library_cache);
             #[cfg(feature = "hir-fhir")]
-            let preflight = preflight.with_frontend_skip_package(captured_skip);
+            let preflight = preflight
+                .with_frontend_skip_package(captured_skip)
+                .with_comptime_reads(captured_comptime);
             preflight
         });
     Ok(PreflightResult {

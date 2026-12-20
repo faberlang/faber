@@ -41,7 +41,11 @@ use radix_module::hir::{HirItemKind, HirModule};
 use radix_module::lexer::Interner;
 use serde::{Deserialize, Serialize};
 
-use super::comptime_reads::{ComptimeReadManifest, ComptimeReadValidity};
+use super::comptime_reads::{
+    ComptimeReadManifest, ComptimeReadValidity, ComptimeReuseVerdict, DownstreamFoldVerdict,
+    DownstreamInvalidationReason, decide_downstream_after_republish,
+    evaluate_comptime_reuse_from_manifests,
+};
 use super::declaration_summary::{DeclarationSummary, LiveProviderRequirement, SummaryEligibility};
 use super::import_contract::{
     ContractAccessSeam, ContractVisibilityTier, ImportContractEligibility, ResolvedImportContract,
@@ -723,7 +727,43 @@ pub fn plan_invalidation(
                     frontend_reasons.push(inv.clone());
                     transport_reasons.push(inv);
                 }
+            } else if base_unit.is_some() {
+                let base_manifest = base_unit.and_then(|u| u.comptime_reads.as_ref());
+                match evaluate_comptime_reuse_from_manifests(
+                    base_manifest,
+                    manifest,
+                    source_changed,
+                ) {
+                    ComptimeReuseVerdict::Unchanged => {}
+                    ComptimeReuseVerdict::MustReevaluate { reasons } => {
+                        for reason in reasons {
+                            let inv = InvalidationReason::UnknownBodyRead {
+                                unit: unit_id.clone(),
+                                detail: format!("comptime_reevaluate:{reason:?}"),
+                            };
+                            frontend_reasons.push(inv.clone());
+                            transport_reasons.push(inv);
+                        }
+                    }
+                    ComptimeReuseVerdict::ClosureInvalidation { reasons } => {
+                        for reason in reasons {
+                            let inv = InvalidationReason::UnknownBodyRead {
+                                unit: unit_id.clone(),
+                                detail: format!("comptime_closure_invalidated:{reason}"),
+                            };
+                            frontend_reasons.push(inv.clone());
+                            transport_reasons.push(inv);
+                        }
+                    }
+                }
             }
+        } else if !source_changed && base_unit.is_some_and(|u| u.comptime_reads.is_some()) {
+            let inv = InvalidationReason::UnknownBodyRead {
+                unit: unit_id.clone(),
+                detail: "comptime_manifest_removed".to_owned(),
+            };
+            frontend_reasons.push(inv.clone());
+            transport_reasons.push(inv);
         }
 
         if cur_unit.kind == UnitKind::LocalModule {
@@ -841,6 +881,66 @@ pub fn plan_invalidation(
                         };
                         frontend_reasons.push(inv.clone());
                         transport_reasons.push(inv);
+                    }
+                } else if let Some(prov_base) =
+                    baseline.and_then(|snap| snap.units.get(&edge.target))
+                {
+                    match prov_base.comptime_reads.as_ref() {
+                        Some(base_manifest) => {
+                            match decide_downstream_after_republish(base_manifest, manifest) {
+                                DownstreamFoldVerdict::SkipPermitted { .. } => {}
+                                DownstreamFoldVerdict::MustInvalidate { reason } => {
+                                    let inv = match reason {
+                                        DownstreamInvalidationReason::FoldedExportSetChanged
+                                        | DownstreamInvalidationReason::FoldedValueChanged {
+                                            ..
+                                        }
+                                        | DownstreamInvalidationReason::RepublishedInterfaceDigestChanged => {
+                                            InvalidationReason::ExportedFactsChanged {
+                                                provider: edge.target.clone(),
+                                            }
+                                        }
+                                        DownstreamInvalidationReason::InvalidManifest { detail } => {
+                                            InvalidationReason::UnknownBodyRead {
+                                                unit: edge.target.clone(),
+                                                detail: format!("invalid_comptime_reads:{detail}"),
+                                            }
+                                        }
+                                        DownstreamInvalidationReason::IncompleteReads {
+                                            reasons,
+                                        } => {
+                                            let detail = reasons
+                                                .first()
+                                                .map_or_else(
+                                                    || "incomplete".to_owned(),
+                                                    ToString::to_string,
+                                                );
+                                            InvalidationReason::UnknownBodyRead {
+                                                unit: edge.target.clone(),
+                                                detail: format!("comptime_incomplete:{detail}"),
+                                            }
+                                        }
+                                        DownstreamInvalidationReason::UnprovableRepublishedDigest => {
+                                            InvalidationReason::UnknownBodyRead {
+                                                unit: edge.target.clone(),
+                                                detail: "comptime_unprovable_republished_digest"
+                                                    .to_owned(),
+                                            }
+                                        }
+                                    };
+                                    frontend_reasons.push(inv.clone());
+                                    transport_reasons.push(inv);
+                                }
+                            }
+                        }
+                        None => {
+                            let inv = InvalidationReason::UnknownBodyRead {
+                                unit: edge.target.clone(),
+                                detail: "comptime_manifest_added".to_owned(),
+                            };
+                            frontend_reasons.push(inv.clone());
+                            transport_reasons.push(inv);
+                        }
                     }
                 }
             }
