@@ -269,6 +269,9 @@ pub struct Arena {
     list_buf_live: RefCell<HashMap<usize, usize>>,
     /// Currently active child arena pointer on root, or null when root itself is active.
     active: Cell<*const Arena>,
+    /// Owning stack of live child arenas (active and detached-for-promotion) on root
+    /// so `Arena::drop` reclaims them and runs their `DropNode`s on unwind.
+    active_stack: RefCell<Vec<Box<Arena>>>,
     /// Capped pool of stable-address reusable child arenas owned by root.
     child_pool: RefCell<Vec<Box<Arena>>>,
     /// Test-only counters for `alloc_raw` and `ArenaBuf` growth; gated behind
@@ -335,6 +338,7 @@ impl Arena {
             list_buf_free: UnsafeCell::new([std::ptr::null_mut(); LIST_BUF_CLASSES]),
             list_buf_live: RefCell::new(HashMap::new()),
             active: Cell::new(std::ptr::null()),
+            active_stack: RefCell::new(Vec::new()),
             child_pool: RefCell::new(Vec::new()),
             #[cfg(any(test, feature = "test-counters"))]
             allocations: Cell::new(0),
@@ -707,14 +711,37 @@ impl Arena {
             .remove(&(ptr as usize))
     }
 
-    /// Remove `ptr` from the active arena's live recyclable list-buffer set without
-    /// returning it to a free list. Safe for untracked pointers.
+    /// Remove `ptr` from the live recyclable list-buffer set of the owning arena
+    /// (checking active child, `self`, then any outer active children on unwind/nesting)
+    /// without returning it to a free list. Safe for untracked pointers.
     pub(crate) fn disqualify_list_buf(&self, ptr: *mut u8) {
-        if !ptr.is_null() {
-            self.active_arena()
+        if ptr.is_null() {
+            return;
+        }
+        let addr = ptr as usize;
+        let active = self.active.get();
+        if !active.is_null() {
+            // SAFETY: `active` points to a live child `Box<Arena>` owned by `self.active_stack`.
+            if unsafe { &*active }
                 .list_buf_live
                 .borrow_mut()
-                .remove(&(ptr as usize));
+                .remove(&addr)
+                .is_some()
+            {
+                return;
+            }
+        }
+        if self.list_buf_live.borrow_mut().remove(&addr).is_some() {
+            return;
+        }
+        if !active.is_null() {
+            for child in self.active_stack.borrow().iter().rev() {
+                if std::ptr::from_ref(child.as_ref()) != active
+                    && child.list_buf_live.borrow_mut().remove(&addr).is_some()
+                {
+                    return;
+                }
+            }
         }
     }
 
@@ -1088,9 +1115,13 @@ impl Arena {
 
 impl Drop for Arena {
     fn drop(&mut self) {
-        // Clear any stray active pointer and drop pooled children before
-        // destroying root destructors and chunks.
+        // Reclaim any un-detached active or detached-for-promotion child arenas
+        // LIFO so their `DropNode`s (including `sermo::Slot::drop`) run on unwind
+        // before pooled children, root destructors, and root chunks are destroyed.
         self.active.set(std::ptr::null());
+        while let Some(child) = self.active_stack.get_mut().pop() {
+            drop(child);
+        }
         self.child_pool.borrow_mut().clear();
         // SAFETY: single-threaded runtime; destroy heap-owning payloads while
         // their arena storage is live, then release the chunk chain.
@@ -1421,14 +1452,23 @@ pub(crate) fn arena_enter_child(root: *const Arena) -> *const Arena {
         }
     }
     let child_box = popped.unwrap_or_else(|| Box::new(Arena::new()));
-    let child: *const Arena = Box::into_raw(child_box).cast_const();
+    let child: *const Arena = {
+        let mut stack = root.active_stack.borrow_mut();
+        stack.push(child_box);
+        match stack.last() {
+            Some(entry) => std::ptr::from_ref(entry.as_ref()),
+            None => std::ptr::null(),
+        }
+    };
     root.active.replace(child)
 }
 
 /// Restore `root.active` to `prev` and return the detached child arena pointer.
 ///
 /// Split from [`arena_release_child`] so escape promotion can allocate into
-/// `prev` while the detached child's storage remains live.
+/// `prev` while the detached child's storage remains live. Ownership stays in
+/// `root.active_stack` until [`arena_release_child`] runs so an unwind during
+/// promotion still reclaims the child and executes its `DropNode`s.
 pub(crate) fn arena_detach_active(root: *const Arena, prev: *const Arena) -> *const Arena {
     let root = root_ref(root);
     let child = root.active.replace(prev);
@@ -1452,9 +1492,20 @@ pub(crate) fn arena_release_child(root: *const Arena, child: *const Arena) {
         child,
         "child arena must be detached before release"
     );
-    // SAFETY: `child` came from `Box::into_raw` in `arena_enter_child` and was
-    // detached by `arena_detach_active`, so ownership returns exclusively here.
-    let mut child_box = unsafe { Box::from_raw(child.cast_mut()) };
+    let mut child_box = {
+        let mut stack = root.active_stack.borrow_mut();
+        let idx = stack
+            .iter()
+            .rposition(|entry| std::ptr::from_ref(entry.as_ref()) == child);
+        debug_assert!(
+            idx.is_some(),
+            "child arena must be owned by root active_stack"
+        );
+        let Some(idx) = idx else {
+            return;
+        };
+        stack.remove(idx)
+    };
     child_box.reset_for_pool(root);
     let mut pool = root.child_pool.borrow_mut();
     if pool.len() < CHILD_POOL_CAP {
