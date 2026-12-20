@@ -1,0 +1,172 @@
++++ toml
+locale = "en"
+
++++ faber
+# Smoke and regression coverage for the promoted `faber:emitter/*` Protocol v1
+# modules (`protocol`, `cli`, and `writer`).
+
+import from "faber:emitter/protocol" let proto
+import from "faber:emitter/cli"
+import from "faber:emitter/writer"
+import from "norma:console"
+import from "norma:json" let json_codec
+import from "norma:value"
+
+fn parse_err(list<string> args) → string {
+    do {
+        let _ ? ← cli.parse_args(args)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn check_protocol() → void {
+    assert proto.PROTOCOL_MAJOR ≡ 1
+    assert proto.EXIT_OK ≡ 0
+    assert proto.EXIT_UNSUPPORTED ≡ 2
+    assert proto.EXIT_USAGE ≡ 64
+    assert proto.EXIT_DATA_ERROR ≡ 65
+    assert proto.EXIT_REFUSAL ≡ 65
+    assert proto.EXIT_NO_INPUT ≡ 66
+    assert proto.EXIT_IO_ERROR ≡ 66
+    assert proto.EXIT_UNAVAILABLE ≡ 69
+    assert proto.EXIT_SOFTWARE ≡ 70
+    assert proto.EXIT_CANT_CREATE ≡ 73
+    assert proto.EXIT_CONFIG ≡ 78
+    assert proto.valid_exit_status(64)
+    assert ¬ proto.valid_exit_status(99)
+
+    assert proto.valid_tier("hir")
+    assert proto.valid_tier("kir")
+    assert proto.valid_tier("lir")
+    assert proto.valid_tier("mir")
+    assert proto.valid_tier("air")
+    assert ¬ proto.valid_tier("ptx")
+    assert proto.safe_extension("ptx")
+    assert proto.safe_extension(".metal")
+    assert ¬ proto.safe_extension(".")
+    assert ¬ proto.safe_extension("../bad")
+
+    let proto.TierRequest kir_tier ← proto.TierRequest { tier ← "kir", schema_version ← 1 }
+    let proto.TierRequest hir_tier ← proto.TierRequest { tier ← "hir", schema_version ← 169 }
+    mut map<string, bool> mir_opts ← empty
+    mir_opts.put("range_guard_i64_edges", false)
+    let proto.Capabilities caps ← proto.Capabilities { target ← "demo", description ← "Emitter v1 test", output_extension ← "ptx", supports_package ← true, supports_build ← true, distinct_build_verb ← true, package_bfab_versions ← [1], library_output_extension ← "lib", kir_target ← "cuda", cache_section ← "lean model", mir_settings ← mir_opts, input_tiers ← [kir_tier, hir_tier] }
+    let string caps_wire ← proto.capabilities_json(caps) ⊥ ""
+    let json ∪ none caps_doc ← json_codec.parse(caps_wire) ⊥ null
+    assert caps_doc ≢ null
+    let json parsed_caps ↤ caps_doc
+    let value root ↤ parsed_caps
+    assert value.get(root, "protocol_version") ↦ int ⊥ -1 ≡ 1
+    assert value.get(root, "target") ↦ string ⊥ "" ≡ "demo"
+    assert value.get(root, "output_extension") ↦ string ⊥ "" ≡ "ptx"
+    assert value.get(root, "library_output_extension") ↦ string ⊥ "" ≡ "lib"
+    assert value.get(root, "kir_target") ↦ string ⊥ "" ≡ "cuda"
+    assert value.get(root, "cache_section") ↦ string ⊥ "" ≡ "lean model"
+    assert value.get(root, "supports_package") ↦ bool ⊥ false
+    assert value.get(root, "supports_build") ↦ bool ⊥ false
+    assert value.get(root, "distinct_build_verb") ↦ bool ⊥ false
+    let value schemas ← value.get(root, "schema_versions")
+    assert value.get(schemas, "kir") ↦ int ⊥ -1 ≡ 1
+    assert value.get(schemas, "hir") ↦ int ⊥ -1 ≡ 169
+    let value mir_map ← value.get(root, "mir_options")
+    assert ¬ (value.get(mir_map, "range_guard_i64_edges") ↦ bool ⊥ true)
+
+    let proto.Refusal ny ← proto.not_yet("demo", "Complex", "complex unsupported")
+    let string ny_wire ← proto.refusal_json(ny) ⊥ ""
+    assert ny_wire.contains(«"kind":"target_refusal"»)
+    assert ny_wire.contains(«"category":"not_yet"»)
+    assert ny_wire.contains(«"target":"demo"»)
+    assert ny_wire.contains(«"issue":"demo_unsupported"»)
+    assert ny_wire.contains(«"shape":"Complex"»)
+
+    let proto.Refusal sp ← proto.refusal_with_span("schema", "bad_schema", «bad "2"», "in.kir", 4, 12, "header")
+    let string sp_wire ← proto.refusal_json(sp) ⊥ ""
+    assert sp_wire.contains(«"file":"in.kir"»)
+    assert sp_wire.contains(«"span":{"end":12,"start":4}»)
+    assert sp_wire.contains(«"message":"bad \"2\""»)
+
+    let proto.Refusal mk ← proto.make_refusal("section", "missing_section", "missing")
+    assert mk.category ≡ "section" and mk.code ≡ "missing_section"
+    let proto.Refusal tr ← proto.target_refusal("demo", "unsupported", "demo_bad", "Op", "bad op")
+    assert tr.kind ≡ "target_refusal" and tr.target ≡ "demo"
+
+    mut map<string, value> extras ← empty
+    extras.put("custom", "ok" ↦ value)
+    let string extra_wire ← proto.capabilities_json_with(caps, extras) ⊥ ""
+    assert extra_wire.contains(«"custom":"ok"»)
+}
+
+fn check_cli() → void {
+    assert cli.usage_text("faber-emit-demo").contains("faber-emit-demo")
+    let cli.CliOptions c1 ← cli.parse_args(["capabilities"]) ⊥ cli.CliOptions {}
+    assert c1.command ≡ "capabilities"
+    let cli.CliOptions c2 ← cli.parse_args(["--capabilities"]) ⊥ cli.CliOptions {}
+    assert c2.command ≡ "capabilities"
+    let cli.CliOptions h ← cli.parse_args(["--help"]) ⊥ cli.CliOptions {}
+    assert h.command ≡ "help"
+    let cli.CliOptions v ← cli.parse_args(["--version"]) ⊥ cli.CliOptions {}
+    assert v.command ≡ "version"
+
+    let cli.CliOptions em ← cli.parse_args(["emit", "--json", "-o", "out.ptx", "-"]) ⊥ cli.CliOptions {}
+    assert em.command ≡ "emit" and em.as_json and em.output_path ≡ "out.ptx"
+    assert cli.uses_stdin(em) and ¬ cli.uses_stdout(em)
+
+    let cli.CliOptions bf ← cli.parse_args(["build-files", "-o", "dir", "pkg/"]) ⊥ cli.CliOptions {}
+    assert bf.command ≡ "build-files" and bf.output_path ≡ "dir" and bf.input_path ≡ "pkg/"
+
+    let cli.CliOptions bld ← cli.parse_args(["build", "--output=out.o", "--opt=basic", "--kir", "--module", "--library", "--kir-target", "cuda", "--arch", "aarch64", "in.fab"]) ⊥ cli.CliOptions {}
+    assert bld.command ≡ "build" and bld.output_path ≡ "out.o" and bld.opt_level ≡ "basic"
+    assert bld.include_kir and bld.as_module and bld.as_library
+    assert bld.kir_target ≡ "cuda" and bld.arch ≡ "aarch64" and bld.input_path ≡ "in.fab"
+
+    assert parse_err([]) ≢ ""
+    assert parse_err(["bogus"]) ≢ ""
+    assert parse_err(["emit", "-o"]) ≢ ""
+    assert parse_err(["emit", "--output="]) ≢ ""
+    assert parse_err(["emit", "--nope"]) ≢ ""
+    assert parse_err(["emit", "a.kir", "b.kir"]) ≢ ""
+    assert parse_err(["capabilities", "--json"]) ≢ ""
+}
+
+fn check_writer() → void {
+    let writer.IndentWriter out ← writer.new_writer_with("  ")
+    assert out.is_empty()
+    out.dedent()
+    out.line("fn demo() {")
+    out.indent()
+    out.push("a\r\nb\r")
+    out.line("c")
+    out.blank()
+    out.raw("#raw\r\n")
+    out.line("")
+    out.push("x")
+    out.ensure_line_start()
+    out.dedent()
+    out.line("}")
+    assert out.finish() ≡ "fn demo() {\n  a\n  b\n  c\n\n#raw\n\n  x\n}\n"
+
+    assert writer.sanitize_ident("") ≡ "_"
+    assert writer.sanitize_ident("9a.b-c") ≡ "_9a_b_c"
+    assert writer.quote_string("hi\n\"\\") ≡ "\"hi\\n\\\"\\\\\""
+    assert writer.hex_prefixed(42) ≡ "0x2a"
+    assert writer.hex_byte(15) ≡ "0f"
+    assert writer.hex_int(-16) ≡ "-10"
+
+    let writer.IndentWriter def_w ← writer.new_writer()
+    def_w.indent()
+    def_w.line("x")
+    assert def_w.finish() ≡ "    x\n"
+}
+
+main {
+    check_protocol()
+    check_cli()
+    check_writer()
+    console.out ⇇ "ok\n"
+}
+
++++ text stdout
+ok

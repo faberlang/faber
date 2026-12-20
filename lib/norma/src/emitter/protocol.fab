@@ -8,62 +8,62 @@ locale = "en"
 # pure-Faber emitters share identical exit codes, capability descriptors, and
 # structured refusal envelopes.
 #
-# Self-contained (Norma-only imports; no relative `./` imports) so consumers
-# can import `shared:protocol` directly via `library_home`.
+# Self-contained (Norma-only imports; no relative `./` imports) so external
+# emitter plugins can import `faber:emitter/protocol` directly.
 
 import from "norma:console"
-import from "norma:json"
+import from "norma:json" let json_codec
 
 # =============================================================================
 # CONSTANTS
 # =============================================================================
-@ public {}
+@ public
 const int PROTOCOL_MAJOR = 1
 
 # POSIX sysexits.h-style exit codes matching `crates/faber-emitter-protocol`.
-@ public {}
+@ public
 const int EXIT_OK = 0
 
-@ public {}
+@ public
 const int EXIT_UNSUPPORTED = 2
 
-@ public {}
+@ public
 const int EXIT_USAGE = 64
 
-@ public {}
+@ public
 const int EXIT_DATA_ERROR = 65
 
-@ public {}
+@ public
 const int EXIT_REFUSAL = 65
 
-@ public {}
+@ public
 const int EXIT_NO_INPUT = 66
 
-@ public {}
+@ public
 const int EXIT_IO_ERROR = 66
 
-@ public {}
+@ public
 const int EXIT_UNAVAILABLE = 69
 
-@ public {}
+@ public
 const int EXIT_SOFTWARE = 70
 
-@ public {}
+@ public
 const int EXIT_CANT_CREATE = 73
 
-@ public {}
+@ public
 const int EXIT_CONFIG = 78
 
 # =============================================================================
 # TYPES
 # =============================================================================
-@ public {}
+@ public
 class TierRequest {
     let string tier
     let int schema_version
 }
 
-@ public {}
+@ public
 class Capabilities {
     let int protocol_version = 1
     let string target
@@ -89,7 +89,7 @@ class Capabilities {
     let string ∪ none cache_section = null
 }
 
-@ public {}
+@ public
 class Refusal {
     let string kind = "refusal"
     let string category
@@ -106,12 +106,12 @@ class Refusal {
 # =============================================================================
 # VALIDATION & CONSTRUCTORS
 # =============================================================================
-@ public {}
+@ public
 fn valid_tier(string tier) → bool {
     return tier ≡ "hir" or tier ≡ "air" or tier ≡ "mir" or tier ≡ "lir" or tier ≡ "kir"
 }
 
-@ public {}
+@ public
 fn valid_exit_status(int code) → bool {
     return code ≡ EXIT_OK or code ≡ EXIT_UNSUPPORTED or code ≡ EXIT_USAGE or code ≡ EXIT_DATA_ERROR or code ≡ EXIT_NO_INPUT or code ≡ EXIT_UNAVAILABLE or code ≡ EXIT_SOFTWARE or code ≡ EXIT_CANT_CREATE or code ≡ EXIT_CONFIG
 }
@@ -120,11 +120,9 @@ fn is_safe_ext_byte(int b) → bool {
     return (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95 or b ≡ 45
 }
 
-@ public {}
+@ public
 fn safe_extension(string ext) → bool {
-    if ext ≡ "." {
-        return false
-    }
+    if ext ≡ "." then return false
 
     mut string stripped ← ext
 
@@ -137,30 +135,28 @@ fn safe_extension(string ext) → bool {
     for from bytes let raw {
         let int b ↤ raw ↦ u8
 
-        if ¬ is_safe_ext_byte(b) {
-            return false
-        }
+        if ¬ is_safe_ext_byte(b) then return false
     }
 
     return true
 }
 
-@ public {}
+@ public
 fn make_refusal(string category, string code, string message, string item coalesce "", string span_text coalesce "") → Refusal {
     return Refusal { kind ← "refusal", category ← category, code ← code, message ← message, item ← item, span_text ← span_text }
 }
 
-@ public {}
+@ public
 fn target_refusal(string target, string category, string code, string item, string message) → Refusal {
     return Refusal { kind ← "target_refusal", category ← category, code ← code, target ← target, item ← item, message ← message }
 }
 
-@ public {}
+@ public
 fn not_yet(string target, string item, string message) → Refusal {
     return Refusal { kind ← "target_refusal", category ← "not_yet", code ← "§_unsupported"(target), target ← target, item ← item, message ← message }
 }
 
-@ public {}
+@ public
 fn refusal_with_span(string category, string code, string message, string file, int span_start, int span_end, string item coalesce "") → Refusal {
     return Refusal { kind ← "refusal", category ← category, code ← code, message ← message, item ← item, file ← file, span_start ← span_start, span_end ← span_end }
 }
@@ -172,7 +168,7 @@ fn value_map_to_json(map<string, value> doc) → string ⇥ string {
     do {
         let value boxed ↤ doc
         let json encoded ↤ boxed
-        return json.stringify(encoded)
+        return json_codec.stringify(encoded)
     }
     catch err {
         let _ ? ← err
@@ -181,22 +177,16 @@ fn value_map_to_json(map<string, value> doc) → string ⇥ string {
 }
 
 fn put_capabilities_tiers(mut map<string, value> out, list<TierRequest> input_tiers) → void ⇥ string {
-    if input_tiers.length() ≡ 0 {
-        throw "capabilities input_tiers must not be empty"
-    }
+    if input_tiers.length() ≡ 0 then throw "capabilities input_tiers must not be empty"
 
     mut list<value> tiers ← empty
     mut map<string, value> schemas ← empty
     mut map<string, bool> seen ← empty
 
     for from input_tiers let req {
-        if ¬ valid_tier(req.tier) {
-            throw "unknown input tier `§`"(req.tier)
-        }
+        if ¬ valid_tier(req.tier) then throw "unknown input tier `§`"(req.tier)
 
-        if seen.has(req.tier) {
-            throw "duplicate input tier `§`"(req.tier)
-        }
+        if seen.has(req.tier) then throw "duplicate input tier `§`"(req.tier)
 
         seen.put(req.tier, true)
         tiers.append(req.tier ↦ value)
@@ -221,9 +211,7 @@ fn put_optional_capabilities(mut map<string, value> out, Capabilities caps) → 
     if caps.library_output_extension ≢ null {
         let string lib_ext ↤ caps.library_output_extension
 
-        if ¬ safe_extension(lib_ext) {
-            throw "unsafe library_output_extension `§`"(lib_ext)
-        }
+        if ¬ safe_extension(lib_ext) then throw "unsafe library_output_extension `§`"(lib_ext)
 
         out.put("library_output_extension", lib_ext ↦ value)
     }
@@ -250,15 +238,11 @@ fn put_optional_capabilities(mut map<string, value> out, Capabilities caps) → 
     }
 }
 
-@ public {}
+@ public
 fn capabilities_to_map(Capabilities caps) → map<string, value> ⇥ string {
-    if caps.protocol_version ≢ PROTOCOL_MAJOR {
-        throw "unsupported protocol_version §"(caps.protocol_version)
-    }
+    if caps.protocol_version ≢ PROTOCOL_MAJOR then throw "unsupported protocol_version §"(caps.protocol_version)
 
-    if caps.target ≡ "" {
-        throw "capabilities target must not be empty"
-    }
+    if caps.target ≡ "" then throw "capabilities target must not be empty"
 
     if caps.output_extension ≢ "" and ¬ safe_extension(caps.output_extension) {
         throw "unsafe output_extension `§`"(caps.output_extension)
@@ -286,13 +270,13 @@ fn capabilities_to_map(Capabilities caps) → map<string, value> ⇥ string {
     return out
 }
 
-@ public {}
+@ public
 fn capabilities_json(Capabilities caps) → string ⇥ string {
     let map<string, value> doc ← capabilities_to_map(caps)
     return value_map_to_json(doc)
 }
 
-@ public {}
+@ public
 fn capabilities_json_with(Capabilities caps, map<string, value> extras) → string ⇥ string {
     mut map<string, value> doc ← capabilities_to_map(caps)
 
@@ -303,7 +287,7 @@ fn capabilities_json_with(Capabilities caps, map<string, value> extras) → stri
     return value_map_to_json(doc)
 }
 
-@ public {}
+@ public
 fn refusal_to_map(Refusal r) → map<string, value> {
     mut map<string, value> out ← empty
     mut string kind ← r.kind
@@ -345,12 +329,12 @@ fn refusal_to_map(Refusal r) → map<string, value> {
     return out
 }
 
-@ public {}
+@ public
 fn refusal_json(Refusal r) → string ⇥ string {
     return value_map_to_json(refusal_to_map(r))
 }
 
-@ public {}
+@ public
 fn write_refusal(Refusal r) → void {
     do {
         let string line ← refusal_json(r)
@@ -361,13 +345,13 @@ fn write_refusal(Refusal r) → void {
     }
 }
 
-@ public {}
+@ public
 fn write_refusal_fields(string kind, string category, string code, string target, string item, string message) → void {
     let Refusal r ← Refusal { kind ← kind, category ← category, code ← code, target ← target, item ← item, message ← message }
     write_refusal(r)
 }
 
-@ public {}
+@ public
 fn write_capabilities(Capabilities caps) → void ⇥ string {
     let string text ← capabilities_json(caps)
 
