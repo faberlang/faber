@@ -537,6 +537,7 @@ pub fn lower_kernel_on_tier(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

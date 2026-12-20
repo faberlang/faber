@@ -192,6 +192,7 @@ fn a_u64_cell_read_as_a_wrapping_word_is_multiplied_in_the_ring_and_stored_back(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

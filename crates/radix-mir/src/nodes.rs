@@ -500,6 +500,9 @@ pub struct MirFunction {
     pub is_async: bool,
     /// Source stream posture, including legacy `@ cursor`.
     pub is_generator: bool,
+    /// Function-level arena allocation scope (`arena`).
+    #[serde(default)]
+    pub is_arena: bool,
     /// Shader stage attached to this body from source stage annotations when applicable.
     /// `None` means no stage is attached here; separate device metadata may still classify
     /// a synthetic helper. This field alone proves neither visibility nor launch eligibility.

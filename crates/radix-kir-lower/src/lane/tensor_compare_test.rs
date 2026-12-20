@@ -79,6 +79,7 @@ fn elementwise_gt_zero_fixture(count: u64) -> (MirFunction, MirKernelSignature, 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

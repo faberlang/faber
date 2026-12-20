@@ -657,6 +657,7 @@ fn generator(types: &TypeTable, bounded: bool) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     }
@@ -677,6 +678,7 @@ fn helper(types: &TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     }
@@ -824,6 +826,7 @@ fn consumer_of(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     }
@@ -983,6 +986,7 @@ fn evens(types: &mut TypeTable) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     }
@@ -1815,6 +1819,7 @@ fn abandoning_over_one_thousand_stepped_generators_reclaims_threads_and_frames()
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1901,6 +1906,7 @@ fn ad_answer_generator_route_cancels_at_yield_and_preserves_exhaustion() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }

@@ -71,6 +71,7 @@ fn sample_program() -> MirProgram {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: test_span(),
         }],

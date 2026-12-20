@@ -185,6 +185,7 @@ fn reduction_conversion_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -228,6 +229,7 @@ fn reduction_conversion_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -655,6 +657,7 @@ fn d64_reduction_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -697,6 +700,7 @@ fn d64_reduction_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1224,6 +1228,7 @@ fn returned_arg_extremum_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1258,6 +1263,7 @@ fn returned_arg_extremum_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1566,6 +1572,7 @@ fn boolean_quantifier_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1659,6 +1666,7 @@ fn boolean_quantifier_emission(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

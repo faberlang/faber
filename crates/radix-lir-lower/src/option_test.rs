@@ -336,6 +336,7 @@ fn option_some_none_is_nil_unwrap_and_nullable_union_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -367,6 +368,7 @@ fn option_some_none_is_nil_unwrap_and_nullable_union_parity() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         };
@@ -427,6 +429,7 @@ fn option_unwrap_none_traps_program_logic() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],
@@ -604,6 +607,7 @@ fn option_coalesce_scalar_nil_and_short_circuit_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -632,6 +636,7 @@ fn option_coalesce_scalar_nil_and_short_circuit_parity() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         };
@@ -730,6 +735,7 @@ fn option_record_payload_params_returns_and_nested_field_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -959,6 +965,7 @@ fn option_record_payload_params_returns_and_nested_field_parity() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -988,6 +995,7 @@ fn option_record_payload_params_returns_and_nested_field_parity() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         };
@@ -1050,6 +1058,7 @@ fn option_classified_refusals() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],
@@ -1082,6 +1091,7 @@ fn option_classified_refusals() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],
@@ -1114,6 +1124,7 @@ fn option_classified_refusals() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: span(),
         }],

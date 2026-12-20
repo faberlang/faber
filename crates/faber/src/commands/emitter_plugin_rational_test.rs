@@ -36,6 +36,7 @@ fn plugin_mir_rational_requires_explicit_opt_in_before_spawn() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: Default::default(),
         }],

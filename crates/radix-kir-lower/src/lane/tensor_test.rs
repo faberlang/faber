@@ -663,6 +663,7 @@ fn computed_operand_reduction_fixture(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -1625,6 +1626,7 @@ fn transpose_tail_fixture_with_shape(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -2450,6 +2452,7 @@ fn direct_reduction_tail_fixture_of_length(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -3276,6 +3279,7 @@ fn elementwise_xor_i32_fixture(count: u64) -> (MirFunction, MirKernelSignature, 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -3899,6 +3903,7 @@ fn whole_tensor_shift_diff_fixture(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(radix_mir::MirKernelShaderStage::Compute),
         span: radix_lexer::Span::default(),
     };
@@ -4503,6 +4508,7 @@ fn tensor_fma_refuses_bf16_and_lowers_f16_and_f32() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span,
         };

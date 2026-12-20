@@ -166,6 +166,7 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -184,6 +185,7 @@ fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -489,6 +491,7 @@ fn rank_two_arg_extremum_jit_with_branch(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -512,6 +515,7 @@ fn rank_two_arg_extremum_jit_with_branch(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };

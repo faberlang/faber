@@ -53,6 +53,7 @@ fn checked_u64_arithmetic_return_keeps_the_high_bit() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

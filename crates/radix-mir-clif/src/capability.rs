@@ -2997,6 +2997,7 @@ mod generator_materialization_tests {
             error_ty,
             is_async: false,
             is_generator: true,
+            is_arena: false,
             shader_stage: None,
             span: Span::default(),
         }

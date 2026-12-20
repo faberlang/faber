@@ -59,6 +59,7 @@ fn identity_function(id: u32, source: DefId, ty: MirType) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     }
@@ -100,6 +101,7 @@ fn kernel_calling_fragment(ty: MirType) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     }

@@ -103,6 +103,7 @@ fn class_field_written_cpu_reflection_uses_binding_not_resource_order() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

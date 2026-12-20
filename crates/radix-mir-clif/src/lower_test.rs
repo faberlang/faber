@@ -127,6 +127,7 @@ fn single_function(shape: FunctionShape) -> MirProgram {
             error_ty: shape.error_ty,
             is_async: shape.is_async,
             is_generator: shape.is_generator,
+            is_arena: false,
             shader_stage: None,
             span: sample_span(),
         }],
@@ -185,6 +186,7 @@ fn mutable_u64_parameter_program(types: &mut TypeTable) -> MirProgram {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: sample_span(),
     };
@@ -2031,6 +2033,7 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: sample_span(),
         }],
@@ -3004,6 +3007,7 @@ fn region_recovery_program(
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: sample_span(),
         }],
@@ -3436,6 +3440,7 @@ fn resolved_call_handler_lowers_to_a_native_conversation_and_direct_call() {
         error_ty: Some(text),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: sample_span(),
     };
@@ -4081,6 +4086,7 @@ fn decimal_switch_promotes_exact_literals_to_the_decimal_carrier() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: sample_span(),
         }],
@@ -5104,6 +5110,7 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: sample_span(),
         }
@@ -5375,6 +5382,7 @@ fn optional_chain_calls_a_direct_method_only_on_the_present_path() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: sample_span(),
     });

@@ -465,6 +465,7 @@ fn run_with_mut(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span: test_span(),
     };
@@ -1173,6 +1174,7 @@ fn signature_instantiates_specialized_genus_fields_at_the_device_abi() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span,
     };
@@ -1350,6 +1352,7 @@ fn signature_refuses_a_specialized_genus_with_a_non_admitted_uniform_field() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: Some(MirKernelShaderStage::Compute),
         span,
     };

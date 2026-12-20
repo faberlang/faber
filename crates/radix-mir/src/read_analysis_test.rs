@@ -330,6 +330,7 @@ fn temp_directly_read_traces_extent_read_of_temp() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -374,6 +375,7 @@ fn index_operand_function(statements: Vec<MirStatement>, terminator: MirTerminat
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }

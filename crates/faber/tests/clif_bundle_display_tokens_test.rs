@@ -71,6 +71,7 @@ fn build_shared_tuple_program() -> (TypeTable, Interner, MirProgram) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         locals: vec![
             MirLocal {
@@ -186,6 +187,7 @@ fn build_shared_tuple_program() -> (TypeTable, Interner, MirProgram) {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         locals: Vec::new(),
         temps: Vec::new(),

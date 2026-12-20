@@ -116,6 +116,7 @@ fn compile_compare_kernel_with_elem(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -523,6 +524,7 @@ fn mir_clif_host_lowers_tensor_vector_and_matrix_shaped_compare_without_mask_sym
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
+                is_arena: false,
                 shader_stage: None,
                 span,
             };

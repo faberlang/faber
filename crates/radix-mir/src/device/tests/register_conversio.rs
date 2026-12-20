@@ -82,6 +82,7 @@ fn runtime_conversio_is_named_in_kernel_policy_rejection() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

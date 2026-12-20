@@ -175,6 +175,7 @@ fn run_text_view(kind: TextReceiverKind, literal: &str, index: i64) -> (i32, i64
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         blocks: vec![MirBlock {
             id: MirBlockId(0),

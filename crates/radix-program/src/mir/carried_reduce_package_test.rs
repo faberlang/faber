@@ -36,6 +36,7 @@ fn function(id: u32, source: u32) -> MirFunction {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: radix_module::lexer::Span::default(),
     }

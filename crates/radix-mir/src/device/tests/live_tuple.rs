@@ -177,6 +177,7 @@ fn tuple_returning_source_with_live_unrelated_tuple_temp(types: &mut TypeTable) 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -376,6 +377,7 @@ fn tuple_returning_source_with_live_unrelated_tuple(types: &mut TypeTable) -> Mi
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }

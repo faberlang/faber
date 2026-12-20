@@ -85,6 +85,7 @@ fn host_lane_body(integer: MirType, void: MirType, failable: bool) -> MirFunctio
         error_ty: failable.then_some(integer),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -146,6 +147,7 @@ fn host_lane_program(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -232,6 +234,7 @@ fn host_lane_runtime_extent_program(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -491,6 +494,7 @@ fn host_lane_launch_snapshots_an_owned_capture_before_the_first_lane() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -549,6 +553,7 @@ fn host_lane_launch_snapshots_an_owned_capture_before_the_first_lane() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

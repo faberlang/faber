@@ -598,6 +598,7 @@ fn chained_companion_template(id: u32, source: u32, ty: crate::mir::MirType) -> 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }
@@ -678,6 +679,7 @@ fn chained_companion_call_reads_the_rewritten_destination_type() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     };

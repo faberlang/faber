@@ -209,6 +209,7 @@ fn compile_probe_kernel_projected(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -378,6 +379,7 @@ pub(super) fn lane_decimal_kernel(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -682,6 +684,7 @@ fn vector_lane_stores_decline_without_a_writable_vector_binding() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: span(),
     };
@@ -1248,6 +1251,7 @@ fn row_stripes_invalidates_loop_bounds_after_counter_modification() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: s,
     };
@@ -1447,6 +1451,7 @@ fn row_stripes_requires_loop_guard_to_dominate_body_blocks() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: s,
     };
@@ -1635,6 +1640,7 @@ fn row_stripes_rejects_singly_assigned_local_capturing_mutable_counter() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: s,
     };
@@ -1734,6 +1740,7 @@ fn row_stripes_rejects_reassigned_lane_local() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: s,
     };
@@ -1904,6 +1911,7 @@ fn kernel_fma_refuses_narrow_bf16_and_f16_scalar_and_tensor() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: s,
         };
@@ -2062,6 +2070,7 @@ fn kernel_fma_refuses_narrow_bf16_and_f16_scalar_and_tensor() {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             span: s,
         };

@@ -67,6 +67,10 @@ mod detach_tests;
 mod aggregate_tests;
 
 #[cfg(test)]
+#[path = "arena_test.rs"]
+mod arena_tests;
+
+#[cfg(test)]
 #[path = "encoded_bytes_test.rs"]
 mod encoded_bytes_test;
 #[cfg(test)]

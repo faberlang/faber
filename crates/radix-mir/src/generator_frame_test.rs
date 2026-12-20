@@ -28,6 +28,7 @@ fn function(blocks: Vec<MirBlock>, params: Vec<MirParam>, locals: Vec<MirLocal>)
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
@@ -233,6 +234,7 @@ fn lazy_generator() -> (MirFunction, TypeTable, GeneratorFrameLayout) {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -466,6 +468,7 @@ fn lowering_restores_temps_and_assigns_the_cede_destination() {
         error_ty: None,
         is_async: false,
         is_generator: true,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

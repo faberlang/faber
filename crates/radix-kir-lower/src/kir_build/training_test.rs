@@ -52,6 +52,7 @@ fn tuple_trace_rejects_unsupported_projection_as_copy() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -145,6 +146,7 @@ fn tuple_return_rejects_untraceable_fields_without_shifting_slots() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -221,6 +223,7 @@ fn projected_companion_selection_preserves_refusal_gate() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

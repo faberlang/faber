@@ -175,6 +175,7 @@ impl MirLowerer<'_> {
                     error_ty: None,
                     is_async: variant_body.is_async,
                     is_generator: variant_body.is_generator,
+                    is_arena: false,
                     shader_stage: Some(MirKernelShaderStage::Compute),
                     span,
                 },

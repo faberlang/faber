@@ -47,6 +47,7 @@ fn mlp_shape_mismatch_program(types: &mut TypeTable) -> MirProgram {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -97,6 +98,7 @@ fn mlp_shape_mismatch_program(types: &mut TypeTable) -> MirProgram {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -377,6 +379,7 @@ fn runtime_shape_call_program(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -415,6 +418,7 @@ fn runtime_shape_call_program(
         error_ty: try_call.then_some(text),
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -825,6 +829,7 @@ fn expression_axis_destination_program(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -970,6 +975,7 @@ fn nullable_call_program(types: &mut TypeTable, formal: TypeId, actual: TypeId) 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };
@@ -1009,6 +1015,7 @@ fn nullable_call_program(types: &mut TypeTable, formal: TypeId, actual: TypeId) 
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     };

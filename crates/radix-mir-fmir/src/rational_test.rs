@@ -36,6 +36,7 @@ fn rational_program_roundtrips_and_rejects_invalid_components() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     });

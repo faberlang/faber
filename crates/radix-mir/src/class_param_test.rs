@@ -124,6 +124,7 @@ fn class_param_use_strips_dead_fields_and_separates_tensors_from_uniforms() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -561,6 +562,7 @@ fn resource_tensor_type_returns_instantiated_field_types_for_applied_class_param
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };
@@ -621,6 +623,7 @@ fn class_function(
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     }
@@ -1246,6 +1249,7 @@ fn class_param_use_tracks_instantiated_fields_of_specialized_params() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span,
     };

@@ -11,6 +11,7 @@
 //! This is a lossy inspection view, not target code, a parser contract, or the FMIR wire format.
 //! Source names, spans, parameter modes, async/generator posture, and shader stages are omitted,
 //! along with some operation payloads. Dump equality is not semantic or artifact identity.
+//! Functions with `is_arena = true` print with an `arena ` prefix before `function`.
 //!
 //! No validation or reference resolution occurs, so invalid MIR can still be inspected. Success
 //! does not establish well-formedness or backend support; `crate::validate` owns those structural
@@ -95,13 +96,15 @@ impl MirVisitor for MirDumper {
             self.out.push('\n');
         }
 
+        let arena_prefix = if function.is_arena { "arena " } else { "" };
         let error_ty = function
             .error_ty
             .map(|error_ty| format!(" ⇥ {}", ty(error_ty)))
             .unwrap_or_default();
         push_line!(
             self.out,
-            "function {} -> {}{} {{",
+            "{}function {} -> {}{} {{",
+            arena_prefix,
             function_id(function.id),
             ty(function.return_ty),
             error_ty

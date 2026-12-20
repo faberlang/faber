@@ -72,6 +72,7 @@ fn make_kernel_fn(types: &Types, body: Body, in_tensor: TypeId, out_tensor: Type
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }

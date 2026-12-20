@@ -2105,6 +2105,7 @@ fn collection_op_kernel_function(op: MirCollectionOp, return_ty: MirType) -> Mir
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: test_span(),
     }

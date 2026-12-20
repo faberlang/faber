@@ -457,6 +457,7 @@ impl TestFixture {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             blocks: vec![MirBlock {
                 id: MirBlockId(0),
@@ -512,6 +513,7 @@ impl TestFixture {
             error_ty: None,
             is_async: false,
             is_generator: false,
+            is_arena: false,
             shader_stage: None,
             blocks: vec![MirBlock {
                 id: MirBlockId(0),
@@ -609,6 +611,7 @@ fn escaping_mutable_and_branching_controls_keep_record_runtime_calls() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         blocks: vec![MirBlock {
             id: MirBlockId(0),
@@ -696,6 +699,7 @@ fn escaping_mutable_and_branching_controls_keep_record_runtime_calls() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         blocks: vec![
             MirBlock {
@@ -832,6 +836,7 @@ fn reversed_field_order_evaluates_in_schema_order_and_snapshots() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         blocks: vec![MirBlock {
             id: MirBlockId(0),
@@ -902,6 +907,7 @@ fn reversed_field_order_evaluates_in_schema_order_and_snapshots() {
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         blocks: vec![MirBlock {
             id: MirBlockId(0),

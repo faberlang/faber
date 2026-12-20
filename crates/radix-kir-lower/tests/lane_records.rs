@@ -151,6 +151,7 @@ fn make_function(params: Vec<MirParam>, body: &Body, return_ty: TypeId) -> MirFu
         error_ty: None,
         is_async: false,
         is_generator: false,
+        is_arena: false,
         shader_stage: None,
         span: Span::default(),
     }
