@@ -5,12 +5,17 @@
 //! section, the `+++ faber` program, the `+++ faber test` tests, IR sections
 //! `+++ sexp <hir|mir|kir> [sha256:<hex>]`, Lean verification sections
 //! `+++ lean model [sha256:<hex>]` and `+++ lean proof`, license sections
-//! `+++ license <type>`, and stream sections `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`.
+//! `+++ license <type>`, stream sections `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>`,
+//! and repeatable terminal whole-document signature trailers
+//! `+++ signature <signing_alg> <digest_alg>:<hex>`.
 //! A `base64` section carries its decoded bytes' digest as a third word, `sha256:<hex>`, checked here.
 //! Every marker opens a section that runs to the next marker or the end of the file; the one empty
 //! line immediately before a marker is a separator and is not part of the section, while any earlier
-//! empty lines remain in the section. Each section, and each stream, appears at most once, in any
-//! order; a license section appears once per distinct `<type>`. The legacy bare `+++` pair on line 1
+//! empty lines remain in the section. For the first `+++ signature` marker, the Single-EOL Separator
+//! Law strips exactly the one line ending immediately preceding the marker so unsigned prefix bytes
+//! are recovered verbatim (even when lacking a trailing newline). Each ordinary section, and each
+//! stream, appears at most once, in any order; a license section appears once per distinct `<type>`;
+//! signature sections are repeatable and terminal-only (no non-signature section may follow one). The legacy bare `+++` pair on line 1
 //! reads exactly as `+++ toml` … `+++ faber`; it is still accepted while files migrate, and
 //! `faber format` rewrites it to the labelled form.
 //!
@@ -48,7 +53,6 @@ pub const BASE64_SECTION_CAP: usize = 64 * 1024;
 enum Multiplicity {
     AtMostOne,
     UniqueBySubname,
-    #[allow(dead_code)] // Reserved for a future language ruling; no current format is repeatable.
     Repeatable,
 }
 
@@ -59,7 +63,6 @@ enum EmptyPolicy {
     Sexp,
     Lean,
     License,
-    #[allow(dead_code)] // Used by future registered nonempty formats.
     Generic,
 }
 
@@ -125,6 +128,7 @@ enum MarkerParser {
     Sexp,
     Lean,
     License,
+    Signature,
     Stream(SectionFormat),
     #[allow(dead_code)] // No new format is admitted until a language ruling.
     Generic,
@@ -244,6 +248,16 @@ const SECTION_SPECS: &[SectionSpec] = &[
         multiplicity: Multiplicity::UniqueBySubname,
         ranks: &[("model", 13), ("proof", 14)],
     },
+    SectionSpec {
+        empty: EmptyPolicy::Generic,
+        format: "signature",
+        parser: MarkerParser::Signature,
+        subname: SubnamePolicy::AnyToken,
+        digest: DigestPolicy::Required,
+        group: "signature",
+        multiplicity: Multiplicity::Repeatable,
+        ranks: &[("*", 15)],
+    },
 ];
 
 fn section_spec(format: &str) -> Option<&'static SectionSpec> {
@@ -281,6 +295,13 @@ fn section_rank_with_specs(marker: &str, specs: &'static [SectionSpec]) -> Optio
         MarkerParser::License => parse_license_marker_with_spec(marker, 0, spec).is_ok(),
         MarkerParser::Sexp => parse_sexp_marker_with_spec(marker, 0, spec).is_ok(),
         MarkerParser::Lean => parse_lean_marker_with_spec(marker, 0, spec).is_ok(),
+        MarkerParser::Signature => match parse_signature_marker_with_spec(marker, 0, spec) {
+            Ok((signing_alg, _)) => {
+                name = signing_alg;
+                true
+            }
+            Err(_) => false,
+        },
         MarkerParser::Stream(SectionFormat::Base64) => {
             words
                 .next()
@@ -386,6 +407,38 @@ impl LicenseSection<'_> {
     #[must_use]
     pub fn parse_marker(text: &str) -> Option<&str> {
         parse_license_marker(text, 0).ok()
+    }
+}
+
+/// Borrowed terminal `+++ signature <signing_alg> <digest_alg>:<hex>` payload and its position.
+///
+/// Signature sections never supply executable code, TOML metadata, locale overrides, or diagnostic
+/// expectations. See `docs/design/document-signing-v1.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignatureSection<'a> {
+    /// Signing algorithm token (for example `"ed25519"`).
+    pub signing_alg: &'a str,
+    /// Digest algorithm token (for example `"sha256"`).
+    pub digest_alg: &'a str,
+    /// Declared lowercase hex digest, without the `<digest_alg>:` prefix.
+    pub digest: &'a str,
+    /// Exact payload after the marker line, excluding the one empty-line separator before the
+    /// next signature marker; original line endings and any further trailing empty lines are kept.
+    pub content: &'a str,
+    /// Byte offset at which `content` begins in the original file.
+    pub byte_offset: u32,
+    /// One-based physical line of the `+++ signature` marker.
+    pub line: usize,
+}
+
+impl SignatureSection<'_> {
+    /// Parse a complete `+++ signature <signing_alg> <digest_alg>:<hex>` marker line (without its
+    /// line ending), returning `(signing_alg, digest_alg, digest_hex)`.
+    #[must_use]
+    pub fn parse_marker(text: &str) -> Option<(&str, &str, &str)> {
+        let (signing_alg, digest_word) = parse_signature_marker(text, 0).ok()?;
+        let (digest_alg, digest_hex) = digest_word.split_once(':')?;
+        Some((signing_alg, digest_alg, digest_hex))
     }
 }
 
@@ -691,7 +744,7 @@ pub struct DocumentSection<'a> {
     pub format: &'static str,
     /// Marker subname, or the empty string when absent.
     pub name: &'a str,
-    /// Digest hex without its prefix, if present.
+    /// Digest hex without its prefix, if present; for `signature` sections retains `<digest_alg>:<hex>`.
     pub digest: Option<&'a str>,
     /// Unmodified payload.
     pub content: &'a str,
@@ -754,6 +807,22 @@ impl<'a> DocumentSection<'a> {
     #[must_use]
     pub fn as_explain(&self) -> Option<ExplainSection<'a>> {
         (self.format == "latex" && self.name == "explain").then_some(ExplainSection {
+            content: self.content,
+            byte_offset: self.byte_offset,
+            line: self.line,
+        })
+    }
+    /// Project a terminal signature section to its typed view.
+    #[must_use]
+    pub fn as_signature(&self) -> Option<SignatureSection<'a>> {
+        if self.format != "signature" {
+            return None;
+        }
+        let (digest_alg, digest) = self.digest?.split_once(':')?;
+        Some(SignatureSection {
+            signing_alg: self.name,
+            digest_alg,
+            digest,
             content: self.content,
             byte_offset: self.byte_offset,
             line: self.line,
@@ -830,6 +899,14 @@ impl<'a> SplitFrontmatter<'a> {
     #[must_use]
     pub fn explain_section(&self) -> Option<ExplainSection<'a>> {
         self.sections.iter().find_map(DocumentSection::as_explain)
+    }
+    /// Typed terminal signature sections in document order.
+    #[must_use]
+    pub fn signature_sections(&self) -> Vec<SignatureSection<'a>> {
+        self.sections
+            .iter()
+            .filter_map(DocumentSection::as_signature)
+            .collect()
     }
     /// Whether this file has IR but no source program or test.
     #[must_use]
@@ -950,6 +1027,10 @@ pub enum FrontmatterError {
     Base64HashMismatch { line: usize, actual: String },
     /// A `base64` payload does not decode.
     InvalidBase64 { line: usize, reason: String },
+    /// A non-signature section marker appeared after a terminal `+++ signature` marker.
+    SectionAfterSignature { line: usize, section: String },
+    /// An in-place section splice refused to mutate a document carrying a `+++ signature` trailer.
+    SignedDocumentImmutable { line: usize },
 }
 
 impl FrontmatterError {
@@ -978,6 +1059,8 @@ impl FrontmatterError {
             Self::Base64HashMissing { .. } => "base64_hash_missing",
             Self::Base64HashMismatch { .. } => "base64_hash_mismatch",
             Self::InvalidBase64 { .. } => "invalid_base64",
+            Self::SectionAfterSignature { .. } => "section_after_signature",
+            Self::SignedDocumentImmutable { .. } => "signed_document_immutable",
         }
     }
 
@@ -1001,7 +1084,9 @@ impl FrontmatterError {
             | Self::EmptySection { line, .. }
             | Self::Base64HashMissing { line, .. }
             | Self::Base64HashMismatch { line, .. }
-            | Self::InvalidBase64 { line, .. } => Some(*line),
+            | Self::InvalidBase64 { line, .. }
+            | Self::SectionAfterSignature { line, .. }
+            | Self::SignedDocumentImmutable { line } => Some(*line),
             Self::ByteOrderMark | Self::UnterminatedLegacyHeader | Self::SourceTooLarge | Self::MissingProgram => None,
         }
     }
@@ -1018,6 +1103,7 @@ impl FrontmatterError {
                 vec![("actual", actual.clone())]
             }
             Self::InvalidBase64 { reason, .. } => vec![("reason", reason.clone())],
+            Self::SectionAfterSignature { section, .. } => vec![("section", section.clone())],
             Self::ByteOrderMark
             | Self::UnterminatedLegacyHeader
             | Self::SourceTooLarge
@@ -1030,7 +1116,8 @@ impl FrontmatterError {
             | Self::EmptyTest { .. }
             | Self::EmptySexpIrSection { .. }
             | Self::EmptyLeanSection { .. }
-            | Self::EmptyLicenseSection { .. } => Vec::new(),
+            | Self::EmptyLicenseSection { .. }
+            | Self::SignedDocumentImmutable { .. } => Vec::new(),
         }
     }
 
@@ -1044,10 +1131,10 @@ impl FrontmatterError {
             }
             Self::SourceTooLarge => "split the file; sections must start within the first 4 GiB".to_owned(),
             Self::MalformedMarker { .. } | Self::StrayBareMarker { .. } => format!(
-                "write a marker as +++ toml, +++ license <type>, +++ latex explain, +++ faber, +++ lean <model|proof>, or +++ <text|json|jsonl|base64> <stdin|stdout|stderr>, with single spaces and sha256:<hex> after a base64 stream; {STRING_HINT}"
+                "write a marker as +++ toml, +++ license <type>, +++ latex explain, +++ faber, +++ lean <model|proof>, +++ <text|json|jsonl|base64> <stdin|stdout|stderr>, or +++ signature <signing_alg> <digest_alg>:<hex>, with single spaces and sha256:<hex> after a base64 stream; {STRING_HINT}"
             ),
             Self::UnknownFormat { .. } => {
-                format!("section formats are toml, license, latex, faber, lean, sexp, text, json, jsonl and base64; {STRING_HINT}")
+                format!("section formats are toml, license, latex, faber, lean, sexp, text, json, jsonl, base64 and signature; {STRING_HINT}")
             }
             Self::UnknownName { .. } => {
                 "stream sections are named stdin, stdout or stderr; toml takes no name, license takes one identifier such as mit, latex takes only explain, faber takes only test, and lean takes model or proof"
@@ -1078,6 +1165,12 @@ impl FrontmatterError {
             }
             Self::InvalidBase64 { .. } => {
                 "write standard Base64 with = padding, wrapped at 76 characters per line".to_owned()
+            }
+            Self::SectionAfterSignature { .. } => {
+                "signature trailers must be terminal; only additional +++ signature sections may follow".to_owned()
+            }
+            Self::SignedDocumentImmutable { .. } => {
+                "remove signatures explicitly or write an unsigned out-of-place copy before modifying sections".to_owned()
             }
         }
     }
@@ -1121,6 +1214,19 @@ impl std::fmt::Display for FrontmatterError {
                 write!(f, "line {line}: base64 section digest does not match its payload")
             }
             Self::InvalidBase64 { line, reason } => write!(f, "line {line}: invalid base64: {reason}"),
+            Self::SectionAfterSignature { line, section } => {
+                if section.is_empty() {
+                    write!(f, "line {line}: section marker `+++` cannot follow a signature trailer")
+                } else {
+                    write!(f, "line {line}: section `+++ {section}` cannot follow a signature trailer")
+                }
+            }
+            Self::SignedDocumentImmutable { line } => {
+                write!(
+                    f,
+                    "line {line}: cannot splice sections into a document with a signature trailer"
+                )
+            }
         }
     }
 }
@@ -1271,14 +1377,23 @@ fn split_frontmatter_with_specs<'a>(
     } else {
         if !source[content_start..first.start].trim().is_empty() {
             // EDGE: code before the first marker is the program; a later `+++ faber` duplicates it.
-            split.program = Some((content_start, content_end(source, content_start, first.start)));
+            let end = if is_signature_marker(first.kind) {
+                unsigned_end_before_signature(source, content_start, first.start)
+            } else {
+                content_end(source, content_start, first.start)
+            };
+            split.program = Some((content_start, end));
         }
         &markers[..]
     };
     for (index, marker) in rest.iter().copied().enumerate() {
-        let end = rest
-            .get(index + 1)
-            .map_or(source.len(), |next| content_end(source, marker.after_line, next.start));
+        let end = rest.get(index + 1).map_or(source.len(), |next| {
+            if !is_signature_marker(marker.kind) && is_signature_marker(next.kind) {
+                unsigned_end_before_signature(source, marker.after_line, next.start)
+            } else {
+                content_end(source, marker.after_line, next.start)
+            }
+        });
         split.section(marker, end, first.kind == MarkerKind::Toml)?;
     }
     split.finish()
@@ -1297,6 +1412,7 @@ struct SectionCollector<'a> {
     sections: Vec<DocumentSection<'a>>,
     warnings: Vec<SectionWarning>,
     seen: Vec<(&'static str, &'a str)>,
+    saw_signature: bool,
 }
 
 impl<'a> SectionCollector<'a> {
@@ -1317,6 +1433,7 @@ impl<'a> SectionCollector<'a> {
             sections: Vec::new(),
             warnings: Vec::new(),
             seen: Vec::new(),
+            saw_signature: false,
         }
     }
 
@@ -1333,9 +1450,13 @@ impl<'a> SectionCollector<'a> {
         }
         let header_end = content_end(self.source, opener.after_line, close.start);
         self.frontmatter_text = Some(&self.source[opener.after_line..header_end]);
-        let end = after
-            .first()
-            .map_or(self.source.len(), |next| content_end(self.source, close.after_line, next.start));
+        let end = after.first().map_or(self.source.len(), |next| {
+            if is_signature_marker(next.kind) {
+                unsigned_end_before_signature(self.source, close.after_line, next.start)
+            } else {
+                content_end(self.source, close.after_line, next.start)
+            }
+        });
         self.set_program(*close, end)?;
         Ok(after)
     }
@@ -1343,6 +1464,9 @@ impl<'a> SectionCollector<'a> {
     /// Record one labelled section running from `marker` to `end`, where `end` already excludes
     /// a preceding separator line when one was present.
     fn section(&mut self, marker: Marker<'a>, end: usize, opened_with_toml: bool) -> Result<(), FrontmatterError> {
+        if self.saw_signature && !is_signature_marker(marker.kind) {
+            return Err(FrontmatterError::SectionAfterSignature { line: marker.line, section: marker.kind.section() });
+        }
         // Core sections retain their special handling (including implicit and legacy programs).
         // Auxiliary multiplicity is shared across encodings through the registry group.
         if let MarkerKind::Auxiliary { format, name, .. } = marker.kind {
@@ -1360,6 +1484,9 @@ impl<'a> SectionCollector<'a> {
                 }
             }
             self.seen.push((spec.group, name));
+        }
+        if is_signature_marker(marker.kind) {
+            self.saw_signature = true;
         }
         match marker.kind {
             MarkerKind::Bare if opened_with_toml && self.program.is_none() => {
@@ -1480,6 +1607,23 @@ fn content_end(source: &str, start: usize, end: usize) -> usize {
         .strip_suffix('\r')
         .unwrap_or(&source[line_start..ending_start]);
     if line.is_empty() { ending_start } else { end }
+}
+
+/// Recover the exact unsigned prefix end before the first `+++ signature` marker line under the
+/// Single-EOL Separator Law (`docs/design/document-signing-v1.md` §1.3).
+fn unsigned_end_before_signature(source: &str, start: usize, m0: usize) -> usize {
+    let eol_len = if source[start..m0].ends_with("\r\n") {
+        2
+    } else if source[start..m0].ends_with('\n') {
+        1
+    } else {
+        0
+    };
+    m0 - eol_len
+}
+
+fn is_signature_marker(kind: MarkerKind<'_>) -> bool {
+    matches!(kind, MarkerKind::Auxiliary { format: "signature", .. })
 }
 
 fn duplicate(marker: Marker<'_>) -> FrontmatterError {
@@ -1672,6 +1816,10 @@ fn parse_marker<'a>(
                     digest: None,
                 });
             }
+            MarkerParser::Signature => {
+                let (signing_alg, digest_word) = parse_signature_marker_with_spec(text, line, spec)?;
+                return Ok(MarkerKind::Auxiliary { format: spec.format, name: signing_alg, digest: Some(digest_word) });
+            }
             _ => {}
         }
     }
@@ -1788,6 +1936,61 @@ fn parse_license_marker_with_spec<'a>(
     Ok(license_type)
 }
 
+/// Whether a signature algorithm or digest algorithm token matches `[a-z][a-z0-9-]*`.
+fn is_signature_alg_token(token: &str) -> bool {
+    let mut bytes = token.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_lowercase() && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Classify a signature trailer marker (`+++ signature <signing_alg> <digest_alg>:<hex>`),
+/// returning `(signing_alg, digest_word)`.
+fn parse_signature_marker(text: &str, line: usize) -> Result<(&str, &str), FrontmatterError> {
+    let spec =
+        section_spec("signature").ok_or_else(|| FrontmatterError::MalformedMarker { line, marker: text.to_owned() })?;
+    parse_signature_marker_with_spec(text, line, spec)
+}
+
+fn parse_signature_marker_with_spec<'a>(
+    text: &'a str,
+    line: usize,
+    spec: &SectionSpec,
+) -> Result<(&'a str, &'a str), FrontmatterError> {
+    let malformed = || FrontmatterError::MalformedMarker { line, marker: text.to_owned() };
+    let rest = text.strip_prefix("+++ signature ").ok_or_else(malformed)?;
+    if rest.ends_with(' ') {
+        return Err(malformed());
+    }
+    let mut words = rest.split(' ');
+    let signing_alg = words.next().ok_or_else(malformed)?;
+    let digest_word = words.next().ok_or_else(malformed)?;
+    if words.next().is_some() {
+        return Err(malformed());
+    }
+    if !spec.subname.accepts(signing_alg) || !is_signature_alg_token(signing_alg) {
+        return Err(malformed());
+    }
+    let (digest_alg, digest_hex) = digest_word.split_once(':').ok_or_else(malformed)?;
+    if !is_signature_alg_token(digest_alg) {
+        return Err(malformed());
+    }
+    let valid_len = if digest_alg == "sha256" {
+        digest_hex.len() == 64
+    } else {
+        (32..=256).contains(&digest_hex.len()) && digest_hex.len().is_multiple_of(2)
+    };
+    if !valid_len
+        || !digest_hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(malformed());
+    }
+    Ok((signing_alg, digest_word))
+}
+
 fn sexp_name(name: &str) -> Option<SexpIrKind> {
     match name {
         "hir" => Some(SexpIrKind::Hir),
@@ -1876,6 +2079,13 @@ pub fn splice_hir_section(source: &str, stamp: &str, payload: &str) -> Result<St
     splice_hir_cache_section(source, Some(stamp), payload)
 }
 
+fn refuse_signed_splice(split: &SplitFrontmatter<'_>) -> Result<(), FrontmatterError> {
+    if let Some(first) = split.signature_sections().first() {
+        return Err(FrontmatterError::SignedDocumentImmutable { line: first.line });
+    }
+    Ok(())
+}
+
 /// Insert or replace a dual document's HIR section, without claiming freshness
 /// when `stamp` is `None`. The driver uses the authored body for unstamped caches.
 ///
@@ -1883,6 +2093,7 @@ pub fn splice_hir_section(source: &str, stamp: &str, payload: &str) -> Result<St
 /// Returns [`FrontmatterError`] under the same conditions as [`splice_hir_section`].
 pub fn splice_hir_cache_section(source: &str, stamp: Option<&str>, payload: &str) -> Result<String, FrontmatterError> {
     let split = split_frontmatter(source)?;
+    refuse_signed_splice(&split)?;
     if payload.trim().is_empty() {
         return Err(FrontmatterError::EmptySexpIrSection { line: 1 });
     }
@@ -1999,6 +2210,7 @@ pub fn body_after_lean_model_splice<'a>(source: &'a str, split: &SplitFrontmatte
 /// contains only whitespace.
 pub fn splice_lean_model_section(source: &str, stamp: Option<&str>, payload: &str) -> Result<String, FrontmatterError> {
     let split = split_frontmatter(source)?;
+    refuse_signed_splice(&split)?;
     if payload.trim().is_empty() {
         return Err(FrontmatterError::EmptyLeanSection { line: 1 });
     }
@@ -2110,6 +2322,7 @@ pub fn body_after_air_splice<'a>(source: &'a str, split: &SplitFrontmatter<'a>) 
 /// or if `payload` contains only whitespace.
 pub fn splice_air_section(source: &str, stamp: Option<&str>, payload: &str) -> Result<String, FrontmatterError> {
     let split = split_frontmatter(source)?;
+    refuse_signed_splice(&split)?;
     if payload.trim().is_empty() {
         return Err(FrontmatterError::EmptySexpIrSection { line: 1 });
     }
@@ -2225,6 +2438,7 @@ pub fn body_after_lir_splice<'a>(source: &'a str, split: &SplitFrontmatter<'a>) 
 /// or if `payload` contains only whitespace.
 pub fn splice_lir_section(source: &str, stamp: Option<&str>, payload: &str) -> Result<String, FrontmatterError> {
     let split = split_frontmatter(source)?;
+    refuse_signed_splice(&split)?;
     if payload.trim().is_empty() {
         return Err(FrontmatterError::EmptySexpIrSection { line: 1 });
     }
