@@ -116,6 +116,7 @@ fn normalize_locale(string locale) → string {
     return eff
 }
 
+@ public
 fn build_reserved_set(string locale) → map<string, bool> {
     let string ? ← normalize_locale(locale)
     mut map<string, bool> reserved ← empty
@@ -141,159 +142,294 @@ fn is_reserved_en_word(string name) → bool {
     if n ≡ 2 {
         ref list<b8> bs ← name.bytes()
         let int b0 ← (bs[0] ↦ u8) ↦ int
+
         if b0 ≡ 97 then return name ≡ "as" or name ≡ "at"
+
         if b0 ≡ 98 then return name ≡ "b8" or name ≡ "be"
+
         if b0 ≡ 100 then return name ≡ "do"
+
         if b0 ≡ 102 then return name ≡ "fn"
+
         if b0 ≡ 105 then return name ≡ "i8" or name ≡ "if" or name ≡ "in" or name ≡ "is"
+
         if b0 ≡ 108 then return name ≡ "le"
+
         if b0 ≡ 111 then return name ≡ "or"
+
         if b0 ≡ 117 then return name ≡ "u8"
+
         return false
     }
+
     if n ≡ 3 {
         ref list<b8> bs ← name.bytes()
         let int b0 ← (bs[0] ↦ u8) ↦ int
+
         if b0 ≡ 78 then return name ≡ "NaN"
+
         if b0 ≡ 97 then return name ≡ "air" or name ≡ "all" or name ≡ "and" or name ≡ "any" or name ≡ "asc"
+
         if b0 ≡ 98 then return name ≡ "b16" or name ≡ "b32" or name ≡ "b64" or name ≡ "bin" or name ≡ "box"
+
         if b0 ≡ 99 then return name ≡ "cli"
+
         if b0 ≡ 100 then return name ≡ "d64" or name ≡ "dyn"
+
         if b0 ≡ 102 then return name ≡ "f16" or name ≡ "f32" or name ≡ "f64" or name ≡ "for"
+
         if b0 ≡ 103 then return name ≡ "gen"
+
         if b0 ≡ 104 then return name ≡ "hex"
+
         if b0 ≡ 105 then return name ≡ "i16" or name ≡ "i32" or name ≡ "i64" or name ≡ "inf" or name ≡ "int"
+
         if b0 ≡ 108 then return name ≡ "let"
+
         if b0 ≡ 109 then return name ≡ "map" or name ≡ "max" or name ≡ "min" or name ≡ "mir" or name ≡ "mod" or name ≡ "mut"
+
         if b0 ≡ 110 then return name ≡ "not"
+
         if b0 ≡ 111 then return name ≡ "oct" or name ≡ "own"
+
         if b0 ≡ 112 then return name ≡ "per" or name ≡ "pub"
+
         if b0 ≡ 114 then return name ≡ "raw" or name ≡ "ref"
+
         if b0 ≡ 115 then return name ≡ "set" or name ≡ "sum"
+
         if b0 ≡ 116 then return name ≡ "tag" or name ≡ "try"
+
         if b0 ≡ 117 then return name ≡ "u16" or name ≡ "u32" or name ≡ "u64" or name ≡ "use"
+
         if b0 ≡ 118 then return name ≡ "via"
+
         return false
     }
+
     if n ≡ 4 {
         ref list<b8> bs ← name.bytes()
         let int b0 ← (bs[0] ↦ u8) ↦ int
+
         if b0 ≡ 83 then return name ≡ "Self"
+
         if b0 ≡ 97 then return name ≡ "args" or name ≡ "axis"
+
         if b0 ≡ 98 then return name ≡ "b128" or name ≡ "b256" or name ≡ "b512" or name ≡ "bf16" or name ≡ "bits" or name ≡ "bool"
+
         if b0 ≡ 99 then return name ≡ "call" or name ≡ "case" or name ≡ "ceil" or name ≡ "cf32" or name ≡ "cf64" or name ≡ "code" or name ≡ "copy"
+
         if b0 ≡ 100 then return name ≡ "deny" or name ≡ "desc"
+
         if b0 ≡ 101 then return name ≡ "each" or name ≡ "elif" or name ≡ "else" or name ≡ "enum" or name ≡ "exit"
+
         if b0 ≡ 102 then return name ≡ "from" or name ≡ "full"
+
         if b0 ≡ 104 then return name ≡ "half" or name ≡ "heap"
+
         if b0 ≡ 105 then return name ≡ "i128" or name ≡ "i256" or name ≡ "i512" or name ≡ "impl"
+
         if b0 ≡ 106 then return name ≡ "json"
+
         if b0 ≡ 108 then return name ≡ "lane" or name ≡ "line" or name ≡ "list" or name ≡ "long" or name ≡ "loop"
+
         if b0 ≡ 109 then return name ≡ "main" or name ≡ "meta" or name ≡ "move"
+
         if b0 ≡ 110 then return name ≡ "name" or name ≡ "none" or name ≡ "note" or name ≡ "null"
+
         if b0 ≡ 111 then return name ≡ "only" or name ≡ "open"
+
         if b0 ≡ 112 then return name ≡ "page" or name ≡ "pass" or name ≡ "priv" or name ≡ "pure"
+
         if b0 ≡ 114 then return name ≡ "read" or name ≡ "rest" or name ≡ "role"
+
         if b0 ≡ 115 then return name ≡ "safe" or name ≡ "scan" or name ≡ "self" or name ≡ "send" or name ≡ "size" or name ≡ "skip" or name ≡ "sort" or name ≡ "step" or name ≡ "stop"
+
         if b0 ≡ 116 then return name ≡ "test" or name ≡ "tf32" or name ≡ "then" or name ≡ "tier" or name ≡ "todo" or name ≡ "trap" or name ≡ "true" or name ≡ "type"
+
         if b0 ≡ 117 then return name ≡ "u128" or name ≡ "u256" or name ≡ "u512"
+
         if b0 ≡ 118 then return name ≡ "void"
+
         if b0 ≡ 119 then return name ≡ "warn" or name ≡ "when" or name ≡ "with" or name ≡ "word" or name ≡ "wrap"
+
         return false
     }
+
     if n ≡ 5 {
         ref list<b8> bs ← name.bytes()
         let int b0 ← (bs[0] ↦ u8) ↦ int
+
         if b0 ≡ 97 then return name ≡ "alias" or name ≡ "allow" or name ≡ "arena" or name ≡ "ascii" or name ≡ "async" or name ≡ "await"
+
         if b0 ≡ 98 then return name ≡ "batch" or name ≡ "bench" or name ≡ "break"
+
         if b0 ≡ 99 then return name ≡ "carry" or name ≡ "catch" or name ≡ "clamp" or name ≡ "class" or name ≡ "const" or name ≡ "count" or name ≡ "crate"
+
         if b0 ≡ 100 then return name ≡ "debug"
+
         if b0 ≡ 101 then return name ≡ "embed" or name ≡ "empty" or name ≡ "error"
+
         if b0 ≡ 102 then return name ≡ "faber" or name ≡ "false" or name ≡ "field" or name ≡ "final" or name ≡ "first" or name ≡ "flaky" or name ≡ "float" or name ≡ "floor" or name ≡ "forma" or name ≡ "frame"
+
         if b0 ≡ 103 then return name ≡ "guard"
+
         if b0 ≡ 108 then return name ≡ "lower"
+
         if b0 ≡ 109 then return name ≡ "macro" or name ≡ "match"
+
         if b0 ≡ 110 then return name ≡ "never"
+
         if b0 ≡ 111 then return name ≡ "order"
+
         if b0 ≡ 112 then return name ≡ "pages" or name ≡ "panic" or name ≡ "param" or name ≡ "print"
+
         if b0 ≡ 113 then return name ≡ "queue"
+
         if b0 ≡ 114 then return name ≡ "radix" or name ≡ "range" or name ≡ "ratio" or name ≡ "regex" or name ≡ "route"
+
         if b0 ≡ 115 then return name ≡ "setup" or name ≡ "short" or name ≡ "since" or name ≡ "stack" or name ≡ "super"
+
         if b0 ≡ 116 then return name ≡ "throw" or name ≡ "total" or name ≡ "trait" or name ≡ "trunc" or name ≡ "tuple"
+
         if b0 ≡ 117 then return name ≡ "union" or name ≡ "until" or name ≡ "upper"
+
         if b0 ≡ 118 then return name ≡ "value"
+
         if b0 ≡ 119 then return name ≡ "where" or name ≡ "while" or name ≡ "words" or name ≡ "write"
+
         if b0 ≡ 121 then return name ≡ "yield"
+
         return false
     }
+
     if n ≡ 6 {
         ref list<b8> bs ← name.bytes()
         let int b0 ← (bs[0] ↦ u8) ↦ int
+
         if b0 ≡ 97 then return name ≡ "answer" or name ≡ "argmax" or name ≡ "argmin" or name ≡ "assert" or name ≡ "atomic"
+
         if b0 ≡ 98 then return name ≡ "become"
+
         if b0 ≡ 99 then return name ≡ "causal" or name ≡ "census" or name ≡ "column" or name ≡ "cursor"
+
         if b0 ≡ 100 then return name ≡ "device"
+
         if b0 ≡ 101 then return name ≡ "errors" or name ≡ "extern"
+
         if b0 ≡ 102 then return name ≡ "filter" or name ≡ "format" or name ≡ "future"
+
         if b0 ≡ 103 then return name ≡ "global"
+
         if b0 ≡ 105 then return name ≡ "import"
+
         if b0 ≡ 107 then return name ≡ "kernel"
+
         if b0 ≡ 108 then return name ≡ "lambda" or name ≡ "ledger"
+
         if b0 ≡ 109 then return name ≡ "matrix" or name ≡ "module"
+
         if b0 ≡ 111 then return name ≡ "object" or name ≡ "option"
+
         if b0 ≡ 112 then return name ≡ "public"
+
         if b0 ≡ 114 then return name ≡ "record" or name ≡ "reduce" or name ≡ "reject" or name ≡ "rename" or name ≡ "repeat" or name ≡ "return"
+
         if b0 ≡ 115 then return name ≡ "schema" or name ≡ "series" or name ≡ "shared" or name ≡ "signed" or name ≡ "sparse" or name ≡ "spread" or name ≡ "static" or name ≡ "stream" or name ≡ "string" or name ≡ "struct" or name ≡ "switch"
+
         if b0 ≡ 116 then return name ≡ "target" or name ≡ "tensor" or name ≡ "thread" or name ≡ "throws" or name ≡ "typeof"
+
         if b0 ≡ 117 then return name ≡ "unsafe"
+
         if b0 ≡ 118 then return name ≡ "vector"
+
         if b0 ≡ 119 then return name ≡ "within"
+
         return false
     }
+
     if n ≡ 7 {
         ref list<b8> bs ← name.bytes()
         let int b0 ← (bs[0] ↦ u8) ↦ int
+
         if b0 ≡ 97 then return name ≡ "allowed"
+
         if b0 ≡ 98 then return name ≡ "between" or name ≡ "binding"
+
         if b0 ≡ 99 then return name ≡ "capture" or name ≡ "channel" or name ≡ "closing" or name ≡ "command" or name ≡ "complex"
+
         if b0 ≡ 100 then return name ≡ "decimal" or name ≡ "default"
+
         if b0 ≡ 105 then return name ≡ "instant"
+
         if b0 ≡ 111 then return name ≡ "only_in" or name ≡ "operand" or name ≡ "options"
+
         if b0 ≡ 112 then return name ≡ "private" or name ≡ "product"
+
         if b0 ≡ 114 then return name ≡ "receive" or name ≡ "reflect" or name ≡ "relaxed" or name ≡ "replace" or name ≡ "require" or name ≡ "retired" or name ≡ "reverse"
+
         if b0 ≡ 115 then return name ≡ "sinking"
+
         if b0 ≡ 116 then return name ≡ "timeout" or name ≡ "trapped"
+
         if b0 ≡ 117 then return name ≡ "unknown" or name ≡ "unsized"
+
         if b0 ≡ 118 then return name ≡ "variant" or name ≡ "varying" or name ≡ "version" or name ≡ "virtual"
+
         return false
     }
+
     if n ≡ 8 {
         ref list<b8> bs ← name.bytes()
         let int b0 ← (bs[0] ↦ u8) ↦ int
+
         if b0 ≡ 77 then return name ≡ "MapFault"
+
         if b0 ≡ 97 then return name ≡ "abstract"
+
         if b0 ≡ 98 then return name ≡ "backward"
+
         if b0 ≡ 99 then return name ≡ "coalesce" or name ≡ "commands" or name ≡ "comptime" or name ≡ "continue" or name ≡ "contract"
+
         if b0 ≡ 100 then return name ≡ "describe"
+
         if b0 ≡ 101 then return name ≡ "eligible" or name ≡ "external"
+
         if b0 ≡ 102 then return name ≡ "fragment"
+
         if b0 ≡ 105 then return name ≡ "internal"
+
         if b0 ≡ 109 then return name ≡ "methodus"
+
         if b0 ≡ 111 then return name ≡ "optional" or name ≡ "ordering" or name ≡ "override"
+
         if b0 ≡ 112 then return name ≡ "pipeline"
+
         if b0 ≡ 114 then return name ≡ "rational" or name ≡ "readonly"
+
         if b0 ≡ 116 then return name ≡ "teardown" or name ≡ "trapping"
+
         if b0 ≡ 117 then return name ≡ "unsigned" or name ≡ "unstable"
+
         if b0 ≡ 119 then return name ≡ "wrapping"
+
         return false
     }
+
     if n ≡ 9 then return name ≡ "exclusive" or name ≡ "generator" or name ≡ "half_even" or name ≡ "inclusive" or name ≡ "interface" or name ≡ "protected"
+
     if n ≡ 10 then return name ≡ "IndexFault" or name ≡ "RangeFault" or name ≡ "annotation" or name ≡ "conversion" or name ≡ "deprecated" or name ≡ "hir-direct" or name ≡ "implements" or name ≡ "saturating" or name ≡ "visibility"
+
     if n ≡ 11 then return name ≡ "async_setup" or name ≡ "description" or name ≡ "interleaved" or name ≡ "macro_rules" or name ≡ "wrapping_ty"
+
     if n ≡ 13 then return name ≡ "vertex_layout"
+
     if n ≡ 14 then return name ≡ "async_teardown" or name ≡ "expect_failure"
+
     if n ≡ 15 then return name ≡ "ArithmeticFault" or name ≡ "ConversionFault" or name ≡ "fragment_output" or name ≡ "shader_contract"
+
     if n ≡ 16 then return name ≡ "resource_binding"
+
     if n ≡ 22 then return name ≡ "bound_resource_binding"
 
     return false

@@ -1359,10 +1359,17 @@ fn rc_read_int_after_marker(ref list<b8> bv, int start_pos, int end_pos, string 
 
     if plen ≡ 0 or start_pos + plen ≻ end_pos then return null
 
+    let int p0 ← (pat[0] ↦ u8) ↦ int
     mut int i ← start_pos
+    let int limit ← end_pos - plen
 
-    for ∞ while i + plen ≼ end_pos {
-        mut int j ← 0
+    for ∞ while i ≼ limit {
+        if ((bv[i] ↦ u8) ↦ int) ≢ p0 {
+            i ↑
+            continue
+        }
+
+        mut int j ← 1
         mut bool matched ← true
 
         for ∞ while j ≺ plen {
@@ -1411,10 +1418,17 @@ fn rc_has_marker(ref list<b8> bv, int start_pos, int end_pos, string marker) →
 
     if plen ≡ 0 or start_pos + plen ≻ end_pos then return false
 
+    let int p0 ← (pat[0] ↦ u8) ↦ int
     mut int i ← start_pos
+    let int limit ← end_pos - plen
 
-    for ∞ while i + plen ≼ end_pos {
-        mut int j ← 0
+    for ∞ while i ≼ limit {
+        if ((bv[i] ↦ u8) ↦ int) ≢ p0 {
+            i ↑
+            continue
+        }
+
+        mut int j ← 1
         mut bool matched ← true
 
         for ∞ while j ≺ plen {
@@ -1476,12 +1490,40 @@ fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
         let int vs ← c.pos
         rc_skip_value(bv, mut c)
         let int ve ← c.pos
+        mut RefCursor ic ← RefCursor { end_pos ← ve, pos ← vs }
+        rc_skip_ws(bv, mut ic)
+        mut int kind ← 0
 
-        if rc_has_marker(bv, vs, ve, «"Inherent"») or rc_has_marker(bv, vs, ve, «"InherentImplBlock"») or rc_has_marker(bv, vs, ve, «"Ty"») {
+        if rc_byte(bv, ic.pos, ve) ≡ 123 {
+            ic.pos ↑
+            let int iks ← rc_read_str_span(bv, mut ic)
+
+            if iks ≽ 0 {
+                let int ike ← ic.pos - 1
+
+                if rc_key_eq(bv, iks, ike, "Inherent") or rc_key_eq(bv, iks, ike, "InherentImplBlock") or rc_key_eq(bv, iks, ike, "Ty") {
+                    kind ← 1
+                }
+                elif rc_key_eq(bv, iks, ike, "Trait") {
+                    kind ← 2
+                }
+            }
+        }
+
+        if kind ≡ 0 {
+            if rc_has_marker(bv, vs, ve, «"Inherent"») or rc_has_marker(bv, vs, ve, «"InherentImplBlock"») or rc_has_marker(bv, vs, ve, «"Ty"») {
+                kind ← 1
+            }
+            elif rc_has_marker(bv, vs, ve, «"Trait"») {
+                kind ← 2
+            }
+        }
+
+        if kind ≡ 1 {
             let int ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"Adt":{"id":»)
             result ← when tid ≢ null then "<impl type:§>"(tid) else "<impl>"
         }
-        elif rc_has_marker(bv, vs, ve, «"Trait"») {
+        elif kind ≡ 2 {
             let int ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"id":»)
             result ← when tid ≢ null and tid ≽ 0 then "<impl trait:§>"(tid) else "<impl Trait>"
         }
