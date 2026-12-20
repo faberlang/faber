@@ -1,0 +1,650 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end two-field tuple construction and local projection test suite for `charon-import` (Issue #457).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `lower_scalar.fab`, and `lower_tuple.fab`
+# into a temp directory with a driver harness (respecting E0570 no-parent-import), then:
+# 1. Lowers unequal scalar pairs `(u64, bool)` (overflow-style), `(i32, u8)`, `(usize, bool)`
+#    via the TypeEnv hook, swapped pairs `(a, b)` -> `(b, a)`, repeated Copy reads of a field,
+#    two ordered moves from distinct fields of a non-Copy pair `(OwnedA, OwnedB)`, field updates,
+#    tuple reassignment, parameter shadowing, and ordered left-to-right operand evaluation.
+# 2. Runs live `faber check --lower`, `faber format --check`, `faber run`, and `fsh` on the
+#    generated Faber module and executable driver.
+# 3. Verifies byte-for-byte identical output after stripping embedded source text/comments.
+# 4. Verifies fail-closed stage "lower" diagnostics on reduced negative LLBC fixtures:
+#    out-of-range field projection (`2`, `-1`), reuse/second move of a consumed non-Copy field
+#    (asserting both `place` and `field_index` in `diagnostic.Diagnostic`), escaping field borrow
+#    (`&t.0` / `&mut t.1`), packed / 1-field / 3-field / non-positional / nested layouts,
+#    uninitialized tuple/field reads, dead-field reads, non-Copy `Copy`, and aggregate operand order.
+# 5. Decodes real Charon 0.1.343 tuple encodings from `scalar.llbc.json` and `hamming/specialized.llbc.json`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn harness_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "norma:process"»)
+    lines.append(«import from "./index"»)
+    lines.append(«import from "./naming"»)
+    lines.append(«import from "./lower_tuple"»)
+    lines.append("")
+    lines.append("fn read_json(string path) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to read JSON: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void ⇥ string {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to write: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn parse_doc(string raw) → value {")
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad fixture JSON: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn wrap_llbc(string type_decls_json, string fun_decls_json, bool with_source) → value {")
+    lines.append(«    let string files_part ← when with_source then «[{"id":0,"name":{"Local":"src/secret.rs"},"contents":"fn secret() {}"}]» else "[]"»)
+    lines.append(«    return parse_doc(«{"charon_version":"0.1.343","has_errors":false,"translated":{"files":§,"type_decls":[§],"global_decls":[],"fun_decls":[§]}}»(files_part, type_decls_json, fun_decls_json))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_bool() → string {")
+    lines.append(«    return «{"Untagged":{"Scalar":"Bool"}}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_signed(string tag) → string {")
+    lines.append(«    return «{"Untagged":{"Scalar":{"Integer":{"Signed":"§"}}}}»(tag)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_unsigned(string tag) → string {")
+    lines.append(«    return «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}}»(tag)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_named(int id) → string {")
+    lines.append(«    return «{"Untagged":{"Adt":{"builtin":null,"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"id":§}}}»(id)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn adt_tuple(int id, string types_json) → string {")
+    lines.append(«    return «{"builtin":"Tuple","generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[§]},"id":§}»(types_json, id)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_tuple(int id, string t0, string t1) → string {")
+    lines.append(«    return «{"Untagged":{"Adt":§}}»(adt_tuple(id, "§,§"(t0, t1)))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn ty_spec_tuple(int id) → string {")
+    lines.append(«    return «{"Untagged":{"Adt":§}}»(adt_tuple(id, ""))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn place_local(int id, string ty_json) → string {")
+    lines.append(«    return «{"kind":{"Local":§},"ty":§}»(id, ty_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn place_field(int base_id, string base_ty, int field_idx, string field_ty) → string {")
+    lines.append(«    return «{"kind":{"Projection":[§,{"Field":[null,§]}]},"ty":§}»(place_local(base_id, base_ty), field_idx, field_ty)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn op_copy(string place_json) → string {")
+    lines.append(«    return «{"Copy":[§,{}]}»(place_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn op_move(string place_json) → string {")
+    lines.append(«    return «{"Move":§}»(place_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn op_const_u64(string dec) → string {")
+    lines.append(«    return «{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U64","§"]}},"ty":§}}}»(dec, ty_unsigned("U64"))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn op_const_usize(string dec) → string {")
+    lines.append(«    return «{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["Usize","§"]}},"ty":§}}}»(dec, ty_unsigned("Usize"))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn op_const_bool(bool b) → string {")
+    lines.append(«    let string bv ← when b then "true" else "false"»)
+    lines.append(«    return «{"Const":{"Untagged":{"kind":{"Bool":§},"ty":§}}}»(bv, ty_bool())»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn rv_use(string op_json) → string {")
+    lines.append(«    return «{"Use":[§,"Yes"]}»(op_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn rv_agg_tuple(int id, string types_json, string ops_json) → string {")
+    lines.append(«    return «{"Aggregate":[{"Adt":[§,null,null]},[§]]}»(adt_tuple(id, types_json), ops_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn rv_ref(string kind, string place_json) → string {")
+    lines.append(«    return «{"Ref":{"kind":"§","place":§}}»(kind, place_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn st_live(int id) → string {")
+    lines.append(«    return «{"id":§,"comments_before":[],"kind":{"StorageLive":§}}»(id, id)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn st_dead(int id) → string {")
+    lines.append(«    return «{"id":§,"comments_before":[],"kind":{"StorageDead":§}}»(id, id)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn st_assign(int stmt_id, string place_json, string rv_json) → string {")
+    lines.append(«    return «{"id":§,"comments_before":[],"kind":{"Assign":[§,§]}}»(stmt_id, place_json, rv_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn st_return() → string {")
+    lines.append(«    return «{"id":99,"comments_before":[],"kind":"Return"}»»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn fun_entry(int def_id, string fn_name, string inputs_json, string output_json, int arg_count, string locals_json, string stmts_json, bool with_source) → string {")
+    lines.append(«    let string src_field ← when with_source then «,"source_text":"// rust source"» else ""»)
+    lines.append(«    let string cmt_field ← when with_source then «"comments":[{"text":"// body comment"}],» else ""»)
+    lines.append(«    let string name_node ← «{"Untagged":{"elem":{"Ident":["§",0]},"parent":{"Untagged":{"elem":{"Ident":["demo",0]},"parent":null}}}}»(fn_name)»)
+    lines.append(«    return «{"Ok":{"def_id":§,"item_meta":{"is_local":true,"opacity":"Transparent","name":§§,"span":{"Untagged":{"data":{"file_id":0,"beg":{"line":1,"col":0},"end":{"line":4,"col":1}}}}},"signature":{"inputs":[§],"output":§},"generics":{},"body":{"Structured":{§"locals":{"arg_count":§,"locals":[§]},"body":{"statements":[§]}}}}}»(def_id, name_node, src_field, inputs_json, output_json, cmt_field, arg_count, locals_json, stmts_json)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn spec_tuple_decl(int def_id, string f0_ty, string f1_ty, string attr_json, bool is_pos) → string {")
+    lines.append(«    let string pv ← when is_pos then "true" else "false"»)
+    lines.append(«    return «{"Ok":{"def_id":§,"item_meta":{"attr_info":{"attributes":[§]}},"kind":{"Struct":[{"is_positional":§,"name":"_0","ty":§},{"is_positional":§,"name":"_1","ty":§}]}}}»(def_id, attr_json, pv, f0_ty, pv, f1_ty)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn build_positive_suite(bool with_source) → string {")
+    lines.append(«    let string t_u64 ← ty_unsigned("U64")»)
+    lines.append(«    let string t_usize ← ty_unsigned("Usize")»)
+    lines.append("    let string t_bool ← ty_bool()")
+    lines.append(«    let string t_i32 ← ty_signed("I32")»)
+    lines.append(«    let string t_u8 ← ty_unsigned("U8")»)
+    lines.append("    let string t_own_a ← ty_named(100)")
+    lines.append("    let string t_own_b ← ty_named(101)")
+    lines.append("    let string tup_u64_bool ← ty_tuple(1, t_u64, t_bool)")
+    lines.append("    let string tup_usize_bool ← ty_tuple(2, t_usize, t_bool)")
+    lines.append("    let string tup_i32_u8 ← ty_tuple(3, t_i32, t_u8)")
+    lines.append("    let string tup_u8_i32 ← ty_tuple(4, t_u8, t_i32)")
+    lines.append("    let string tup_bool_u64 ← ty_tuple(5, t_bool, t_u64)")
+    lines.append("    let string tup_own_ab ← ty_tuple(6, t_own_a, t_own_b)")
+    lines.append("    let string tup_own_ba ← ty_tuple(7, t_own_b, t_own_a)")
+    lines.append("    let string tup_u64_u64 ← ty_tuple(8, t_u64, t_u64)")
+    lines.append("    let string tup_spec_u64_bool ← ty_spec_tuple(50)")
+    lines.append("    mut list<string> fns ← []")
+    lines.append(«    let string l0 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"val","ty":§},{"index":2,"name":"ovf","ty":§}»(tup_u64_bool, t_u64, t_bool)»)
+    lines.append(«    let string s0 ← "§,§,§"(st_live(0), st_assign(1, place_local(0, tup_u64_bool), rv_agg_tuple(1, "§,§"(t_u64, t_bool), "§,§"(op_copy(place_local(1, t_u64)), op_copy(place_local(2, t_bool))))), st_return())»)
+    lines.append(«    fns.append(fun_entry(0, "make_overflow_pair", "§,§"(t_u64, t_bool), tup_u64_bool, 2, l0, s0, with_source))»)
+    lines.append(«    let string l1 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"val","ty":§},{"index":2,"name":"ovf","ty":§}»(tup_usize_bool, t_usize, t_bool)»)
+    lines.append(«    let string s1 ← "§,§,§"(st_live(0), st_assign(1, place_local(0, tup_usize_bool), rv_agg_tuple(2, "§,§"(t_usize, t_bool), "§,§"(op_copy(place_local(1, t_usize)), op_copy(place_local(2, t_bool))))), st_return())»)
+    lines.append(«    fns.append(fun_entry(1, "make_usize_overflow", "§,§"(t_usize, t_bool), tup_usize_bool, 2, l1, s1, with_source))»)
+    lines.append(«    let string l2 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"pair","ty":§},{"index":2,"name":null,"ty":§},{"index":3,"name":null,"ty":§}»(tup_u8_i32, tup_i32_u8, t_i32, t_u8)»)
+    lines.append(«    let string s2 ← "§,§,§,§,§,§,§"(st_live(2), st_assign(1, place_field(1, tup_i32_u8, 0, t_i32), rv_use(op_copy(place_field(1, tup_i32_u8, 0, t_i32)))), st_assign(2, place_local(2, t_i32), rv_use(op_copy(place_field(1, tup_i32_u8, 0, t_i32)))), st_live(3), st_assign(3, place_local(3, t_u8), rv_use(op_copy(place_field(1, tup_i32_u8, 1, t_u8)))), st_assign(0, place_local(0, tup_u8_i32), rv_agg_tuple(4, "§,§"(t_u8, t_i32), "§,§"(op_move(place_local(3, t_u8)), op_move(place_local(2, t_i32))))), st_return())»)
+    lines.append(«    fns.append(fun_entry(2, "swap_i32_u8", tup_i32_u8, tup_u8_i32, 1, l2, s2, with_source))»)
+    lines.append(«    let string l3 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"pair","ty":§},{"index":2,"name":null,"ty":§},{"index":3,"name":null,"ty":§}»(tup_u64_u64, tup_u64_bool, t_u64, t_u64)»)
+    lines.append(«    let string s3 ← "§,§,§,§,§"(st_live(2), st_assign(2, place_local(2, t_u64), rv_use(op_copy(place_field(1, tup_u64_bool, 0, t_u64)))), st_assign(3, place_local(3, t_u64), rv_use(op_copy(place_field(1, tup_u64_bool, 0, t_u64)))), st_assign(0, place_local(0, tup_u64_u64), rv_agg_tuple(8, "§,§"(t_u64, t_u64), "§,§"(op_copy(place_local(2, t_u64)), op_copy(place_local(3, t_u64))))), st_return())»)
+    lines.append(«    fns.append(fun_entry(3, "dup_copy_field", tup_u64_bool, tup_u64_u64, 1, l3, s3, with_source))»)
+    lines.append(«    let string l4 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"pair","ty":§},{"index":2,"name":null,"ty":§},{"index":3,"name":null,"ty":§}»(tup_own_ba, tup_own_ab, t_own_a, t_own_b)»)
+    lines.append(«    let string s4 ← "§,§,§,§,§"(st_live(2), st_assign(2, place_local(2, t_own_a), rv_use(op_move(place_field(1, tup_own_ab, 0, t_own_a)))), st_assign(3, place_local(3, t_own_b), rv_use(op_move(place_field(1, tup_own_ab, 1, t_own_b)))), st_assign(0, place_local(0, tup_own_ba), rv_agg_tuple(7, "§,§"(t_own_b, t_own_a), "§,§"(op_move(place_local(3, t_own_b)), op_move(place_local(2, t_own_a))))), st_return())»)
+    lines.append(«    fns.append(fun_entry(4, "move_both_swap_owned", tup_own_ab, tup_own_ba, 1, l4, s4, with_source))»)
+    lines.append(«    let string l5 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"pair","ty":§}»(tup_bool_u64, tup_u64_bool)»)
+    lines.append(«    let string s5 ← "§,§,§"(st_live(0), st_assign(0, place_local(0, tup_bool_u64), rv_agg_tuple(5, "§,§"(t_bool, t_u64), "§,§"(op_copy(place_field(1, tup_u64_bool, 1, t_bool)), op_copy(place_field(1, tup_u64_bool, 0, t_u64))))), st_return())»)
+    lines.append(«    fns.append(fun_entry(5, "ordered_swap_direct", tup_u64_bool, tup_bool_u64, 1, l5, s5, with_source))»)
+    lines.append(«    let string l6 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"pair","ty":§},{"index":2,"name":"next","ty":§}»(tup_u64_bool, tup_u64_bool, t_u64)»)
+    lines.append(«    let string s6 ← "§,§,§,§"(st_live(0), st_assign(1, place_field(1, tup_u64_bool, 0, t_u64), rv_use(op_copy(place_local(2, t_u64)))), st_assign(0, place_local(0, tup_u64_bool), rv_use(op_copy(place_local(1, tup_u64_bool)))), st_return())»)
+    lines.append(«    fns.append(fun_entry(6, "replace_first", "§,§"(tup_u64_bool, t_u64), tup_u64_bool, 2, l6, s6, with_source))»)
+    lines.append(«    let string l7 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"pair","ty":§}»(tup_u64_bool, tup_spec_u64_bool)»)
+    lines.append(«    let string s7 ← "§,§,§"(st_live(0), st_assign(0, place_local(0, tup_u64_bool), rv_use(op_copy(place_local(1, tup_spec_u64_bool)))), st_return())»)
+    lines.append(«    fns.append(fun_entry(7, "from_specialized_tuple", tup_spec_u64_bool, tup_u64_bool, 1, l7, s7, with_source))»)
+    lines.append(«    let string l8 ← «{"index":0,"name":null,"ty":§}»(tup_usize_bool)»)
+    lines.append(«    let string s8 ← "§,§,§"(st_live(0), st_assign(0, place_local(0, tup_usize_bool), rv_agg_tuple(2, "§,§"(t_usize, t_bool), "§,§"(op_const_usize("42"), op_const_bool(true)))), st_return())»)
+    lines.append(«    fns.append(fun_entry(8, "const_usize_pair", "", tup_usize_bool, 0, l8, s8, with_source))»)
+    lines.append(«    let string tdecls ← spec_tuple_decl(50, t_u64, t_bool, "", true)»)
+    lines.append(«    let value root ← wrap_llbc(tdecls, fns.join(","), with_source)»)
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append("    mut list<string> ids ← []")
+    lines.append("    mut int k ← 0")
+    lines.append("    for ∞ while k ≼ 8 {")
+    lines.append(«        ids.append("fun:§"(k))»)
+    lines.append("        k ↑")
+    lines.append("    }")
+    lines.append(«    let naming.ItemNameTable names ← naming.allocate_item_names(idx, ids, "en")»)
+    lines.append(«    let lower_tuple.TypeEnv env ← lower_tuple.make_type_env(root, [lower_tuple.AdmittedTypeEntry { def_id ← 100, faber_name ← "OwnedA", is_copy ← false }, lower_tuple.AdmittedTypeEntry { def_id ← 101, faber_name ← "OwnedB", is_copy ← false }], true)»)
+    lines.append("    mut list<lower_tuple.LoweredTupleFn> lowered ← []")
+    lines.append("    for from ids let fid {")
+    lines.append("        let lower_tuple.TupleLowerResult res ← lower_tuple.lower_tuple_function(root, idx, names, fid, true, env)")
+    lines.append("        if ¬ res.ok {")
+    lines.append(«            let string emsg ← when res.error ≢ null then res.error.message else "unknown"»)
+    lines.append(«            panic "positive case § failed: §"(fid, emsg)»)
+    lines.append("        }")
+    lines.append("        if res.func ≢ null {")
+    lines.append("            lowered.append(res.func)")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    return lower_tuple.render_lowered_tuple_module(lowered)")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_refused(string label, value root, string fun_id, lower_tuple.TypeEnv env, string expected_reason, string expected_place_sub, int ∪ none expected_field_idx) → void {")
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append(«    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")»)
+    lines.append("    let lower_tuple.TupleLowerResult res ← lower_tuple.lower_tuple_function(root, idx, names, fun_id, true, env)")
+    lines.append("    if res.ok or res.error ⊨ none {")
+    lines.append(«        panic "expected refusal for §, got ok"(label)»)
+    lines.append("    }")
+    lines.append("    if res.error ≢ null {")
+    lines.append("        if res.error.stage ≢ lower_tuple.STAGE_LOWER {")
+    lines.append(«            panic "expected stage lower for §, got §"(label, res.error.stage)»)
+    lines.append("        }")
+    lines.append("        if res.error.reason ≢ expected_reason {")
+    lines.append(«            panic "expected reason § for §, got § (§)"(expected_reason, label, res.error.reason, res.error.message)»)
+    lines.append("        }")
+    lines.append("        if expected_place_sub.length() ≻ 0 and ¬ res.error.message.contains(expected_place_sub) {")
+    lines.append(«            panic "expected diagnostic message for § to contain `§`, got `§`"(label, expected_place_sub, res.error.message)»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    if expected_field_idx ≢ null {")
+    lines.append("        let int ∪ none got_idx ← res.error_field_index")
+    lines.append("        if got_idx ≡ null or got_idx ≢ expected_field_idx {")
+    lines.append(«            panic "expected error_field_index § for §, got §"(expected_field_idx, label, got_idx ⁇ -99)»)
+    lines.append("        }")
+    lines.append("        if res.error_place ≡ null or res.error ≡ null or ¬ res.error.message.contains(«field_index: §»(expected_field_idx)) {")
+    lines.append(«            panic "expected structured field_index § in diagnostic for §"(expected_field_idx, label)»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_refusals() → void {")
+    lines.append(«    let string t_u64 ← ty_unsigned("U64")»)
+    lines.append(«    let string t_usize ← ty_unsigned("Usize")»)
+    lines.append("    let string t_bool ← ty_bool()")
+    lines.append(«    let string t_i32 ← ty_signed("I32")»)
+    lines.append(«    let string t_u8 ← ty_unsigned("U8")»)
+    lines.append("    let string t_own_a ← ty_named(100)")
+    lines.append("    let string t_own_b ← ty_named(101)")
+    lines.append("    let string tup_u64_bool ← ty_tuple(1, t_u64, t_bool)")
+    lines.append("    let string tup_own_ab ← ty_tuple(6, t_own_a, t_own_b)")
+    lines.append("    let list<lower_tuple.AdmittedTypeEntry> owned_entries ← [lower_tuple.AdmittedTypeEntry { def_id ← 100, faber_name ← «OwnedA», is_copy ← false }, lower_tuple.AdmittedTypeEntry { def_id ← 101, faber_name ← «OwnedB», is_copy ← false }]")
+    lines.append(«    let string oob2_locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"p","ty":§}»(t_u64, tup_u64_bool)»)
+    lines.append(«    let string oob2_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_u64), rv_use(op_copy(place_field(1, tup_u64_bool, 2, t_u64)))), st_return())»)
+    lines.append(«    let value oob2_root ← wrap_llbc("", fun_entry(0, "bad_oob2", tup_u64_bool, t_u64, 1, oob2_locals, oob2_stmts, false), false)»)
+    lines.append(«    expect_refused("oob_field_2", oob2_root, "fun:0", lower_tuple.empty_type_env(oob2_root), "out_of_range_projection", "_1.2", 2)»)
+    lines.append(«    let string oobn_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_u64), rv_use(op_copy(place_field(1, tup_u64_bool, -1, t_u64)))), st_return())»)
+    lines.append(«    let value oobn_root ← wrap_llbc("", fun_entry(0, "bad_oob_neg", tup_u64_bool, t_u64, 1, oob2_locals, oobn_stmts, false), false)»)
+    lines.append(«    expect_refused("oob_field_neg", oobn_root, "fun:0", lower_tuple.empty_type_env(oobn_root), "out_of_range_projection", "_1.-1", -1)»)
+    lines.append(«    let string dm_locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"p","ty":§},{"index":2,"name":null,"ty":§}»(t_own_a, tup_own_ab, t_own_a)»)
+    lines.append(«    let string dm_stmts ← "§,§,§,§"(st_live(2), st_assign(1, place_local(2, t_own_a), rv_use(op_move(place_field(1, tup_own_ab, 0, t_own_a)))), st_assign(2, place_local(0, t_own_a), rv_use(op_move(place_field(1, tup_own_ab, 0, t_own_a)))), st_return())»)
+    lines.append(«    let value dm_root ← wrap_llbc("", fun_entry(0, "double_move_f0", tup_own_ab, t_own_a, 1, dm_locals, dm_stmts, false), false)»)
+    lines.append(«    expect_refused("double_move_field_0", dm_root, "fun:0", lower_tuple.make_type_env(dm_root, owned_entries, false), "consumed_field_reuse", "_1.0", 0)»)
+    lines.append(«    let string dm1_locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"p","ty":§},{"index":2,"name":null,"ty":§}»(t_own_b, tup_own_ab, t_own_b)»)
+    lines.append(«    let string dm1_stmts ← "§,§,§,§"(st_live(2), st_assign(1, place_local(2, t_own_b), rv_use(op_move(place_field(1, tup_own_ab, 1, t_own_b)))), st_assign(2, place_local(0, t_own_b), rv_use(op_move(place_field(1, tup_own_ab, 1, t_own_b)))), st_return())»)
+    lines.append(«    let value dm1_root ← wrap_llbc("", fun_entry(0, "double_move_f1", tup_own_ab, t_own_b, 1, dm1_locals, dm1_stmts, false), false)»)
+    lines.append(«    expect_refused("double_move_field_1", dm1_root, "fun:0", lower_tuple.make_type_env(dm1_root, owned_entries, false), "consumed_field_reuse", "_1.1", 1)»)
+    lines.append(«    let string pm_locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"p","ty":§},{"index":2,"name":null,"ty":§}»(tup_own_ab, tup_own_ab, t_own_a)»)
+    lines.append(«    let string pm_stmts ← "§,§,§,§"(st_live(2), st_assign(1, place_local(2, t_own_a), rv_use(op_move(place_field(1, tup_own_ab, 0, t_own_a)))), st_assign(2, place_local(0, tup_own_ab), rv_use(op_move(place_local(1, tup_own_ab)))), st_return())»)
+    lines.append(«    let value pm_root ← wrap_llbc("", fun_entry(0, "use_partial_tuple", tup_own_ab, tup_own_ab, 1, pm_locals, pm_stmts, false), false)»)
+    lines.append(«    expect_refused("use_after_partial_move", pm_root, "fun:0", lower_tuple.make_type_env(pm_root, owned_entries, false), "consumed_field_reuse", "_1.0", 0)»)
+    lines.append(«    let string agg_dbl_locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(ty_tuple(9, t_own_a, t_own_a), t_own_a)»)
+    lines.append(«    let string agg_dbl_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, ty_tuple(9, t_own_a, t_own_a)), rv_agg_tuple(9, "§,§"(t_own_a, t_own_a), "§,§"(op_move(place_local(1, t_own_a)), op_move(place_local(1, t_own_a))))), st_return())»)
+    lines.append(«    let value agg_dbl_root ← wrap_llbc("", fun_entry(0, "agg_double_move", t_own_a, ty_tuple(9, t_own_a, t_own_a), 1, agg_dbl_locals, agg_dbl_stmts, false), false)»)
+    lines.append(«    expect_refused("agg_ordered_double_move", agg_dbl_root, "fun:0", lower_tuple.make_type_env(agg_dbl_root, owned_entries, false), "consumed_field_reuse", "_1", null)»)
+    lines.append(«    let string cp_nc_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_own_a), rv_use(op_copy(place_field(1, tup_own_ab, 0, t_own_a)))), st_return())»)
+    lines.append(«    let value cp_nc_root ← wrap_llbc("", fun_entry(0, "copy_non_copy_field", tup_own_ab, t_own_a, 1, dm_locals, cp_nc_stmts, false), false)»)
+    lines.append(«    expect_refused("copy_non_copy_field", cp_nc_root, "fun:0", lower_tuple.make_type_env(cp_nc_root, owned_entries, false), "non_copy_type", "_1.0", 0)»)
+    lines.append(«    let string br0_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_u64), rv_ref("Shared", place_field(1, tup_u64_bool, 0, t_u64))), st_return())»)
+    lines.append(«    let value br0_root ← wrap_llbc("", fun_entry(0, "borrow_f0", tup_u64_bool, t_u64, 1, oob2_locals, br0_stmts, false), false)»)
+    lines.append(«    expect_refused("escaping_shared_borrow", br0_root, "fun:0", lower_tuple.empty_type_env(br0_root), "escaping_field_borrow", "_1.0", 0)»)
+    lines.append(«    let string br1_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_u64), rv_ref("Mut", place_field(1, tup_u64_bool, 1, t_bool))), st_return())»)
+    lines.append(«    let value br1_root ← wrap_llbc("", fun_entry(0, "borrow_mut_f1", tup_u64_bool, t_u64, 1, oob2_locals, br1_stmts, false), false)»)
+    lines.append(«    expect_refused("escaping_mut_borrow", br1_root, "fun:0", lower_tuple.empty_type_env(br1_root), "escaping_field_borrow", "_1.1", 1)»)
+    lines.append(«    let string t3 ← «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[§,§,§]},"id":10}}}»(t_i32, t_bool, t_u8)»)
+    lines.append(«    let string t3_locals ← «{"index":0,"name":null,"ty":§}»(t3)»)
+    lines.append(«    let value t3_root ← wrap_llbc("", fun_entry(0, "bad_triple", "", t3, 0, t3_locals, st_return(), false), false)»)
+    lines.append(«    expect_refused("triple_tuple_layout", t3_root, "fun:0", lower_tuple.empty_type_env(t3_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string t1 ← «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[§]},"id":11}}}»(t_bool)»)
+    lines.append(«    let string t1_locals ← «{"index":0,"name":null,"ty":§}»(t1)»)
+    lines.append(«    let value t1_root ← wrap_llbc("", fun_entry(0, "bad_single", "", t1, 0, t1_locals, st_return(), false), false)»)
+    lines.append(«    expect_refused("single_tuple_layout", t1_root, "fun:0", lower_tuple.empty_type_env(t1_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string pk_decl ← spec_tuple_decl(60, t_u64, t_bool, «{"RawAttribute":{"path":"repr(packed)"}}», true)»)
+    lines.append("    let string pk_ty ← ty_spec_tuple(60)")
+    lines.append(«    let string pk_locals ← «{"index":0,"name":null,"ty":§}»(pk_ty)»)
+    lines.append(«    let value pk_root ← wrap_llbc(pk_decl, fun_entry(0, "bad_packed", "", pk_ty, 0, pk_locals, st_return(), false), false)»)
+    lines.append(«    expect_refused("packed_tuple_attr", pk_root, "fun:0", lower_tuple.empty_type_env(pk_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string pk_lay_decl ← «{"Ok":{"def_id":61,"item_meta":{"attr_info":{"attributes":[]}},"layout":[{"key":"aarch64-apple-darwin","value":{"packed":true}}],"kind":{"Struct":[{"is_positional":true,"name":"_0","ty":§},{"is_positional":true,"name":"_1","ty":§}]}}}»(t_u64, t_bool)»)
+    lines.append("    let string pk_lay_ty ← ty_spec_tuple(61)")
+    lines.append(«    let string pk_lay_locals ← «{"index":0,"name":null,"ty":§}»(pk_lay_ty)»)
+    lines.append(«    let value pk_lay_root ← wrap_llbc(pk_lay_decl, fun_entry(0, "bad_packed_layout", "", pk_lay_ty, 0, pk_lay_locals, st_return(), false), false)»)
+    lines.append(«    expect_refused("packed_tuple_layout", pk_lay_root, "fun:0", lower_tuple.empty_type_env(pk_lay_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string np_decl ← spec_tuple_decl(62, t_u64, t_bool, "", false)»)
+    lines.append("    let string np_ty ← ty_spec_tuple(62)")
+    lines.append(«    let string np_locals ← «{"index":0,"name":null,"ty":§}»(np_ty)»)
+    lines.append(«    let value np_root ← wrap_llbc(np_decl, fun_entry(0, "bad_named_struct", "", np_ty, 0, np_locals, st_return(), false), false)»)
+    lines.append(«    expect_refused("non_positional_struct", np_root, "fun:0", lower_tuple.empty_type_env(np_root), "unsupported_tuple_layout", "", null)»)
+    lines.append("    let string nest_ty ← ty_tuple(12, tup_u64_bool, t_bool)")
+    lines.append(«    let string nest_locals ← «{"index":0,"name":null,"ty":§}»(nest_ty)»)
+    lines.append(«    let value nest_root ← wrap_llbc("", fun_entry(0, "bad_nested", "", nest_ty, 0, nest_locals, st_return(), false), false)»)
+    lines.append(«    expect_refused("nested_tuple_layout", nest_root, "fun:0", lower_tuple.empty_type_env(nest_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string agg3_locals ← «{"index":0,"name":null,"ty":§}»(tup_u64_bool)»)
+    lines.append(«    let string agg3_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, tup_u64_bool), rv_agg_tuple(1, "§,§"(t_u64, t_bool), "§,§,§"(op_const_u64("1"), op_const_bool(true), op_const_bool(false)))), st_return())»)
+    lines.append(«    let value agg3_root ← wrap_llbc("", fun_entry(0, "bad_agg3", "", tup_u64_bool, 0, agg3_locals, agg3_stmts, false), false)»)
+    lines.append(«    expect_refused("agg_three_operands", agg3_root, "fun:0", lower_tuple.empty_type_env(agg3_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string var_agg ← «{"Aggregate":[{"Adt":[§,0,null]},[§,§]]}»(adt_tuple(1, "§,§"(t_u64, t_bool)), op_const_u64("1"), op_const_bool(true))»)
+    lines.append(«    let string var_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, tup_u64_bool), var_agg), st_return())»)
+    lines.append(«    let value var_root ← wrap_llbc("", fun_entry(0, "bad_variant_agg", "", tup_u64_bool, 0, agg3_locals, var_stmts, false), false)»)
+    lines.append(«    expect_refused("agg_with_variant_id", var_root, "fun:0", lower_tuple.empty_type_env(var_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string un_locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"u","ty":§}»(t_u64, tup_u64_bool)»)
+    lines.append(«    let string un_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_u64), rv_use(op_copy(place_field(1, tup_u64_bool, 0, t_u64)))), st_return())»)
+    lines.append(«    let value un_root ← wrap_llbc("", fun_entry(0, "uninit_field_read", "", t_u64, 0, un_locals, un_stmts, false), false)»)
+    lines.append(«    expect_refused("uninit_field_read", un_root, "fun:0", lower_tuple.empty_type_env(un_root), "uninitialized_read", "_1.0", 0)»)
+    lines.append(«    let string dead_stmts ← "§,§,§,§"(st_live(1), st_dead(1), st_assign(1, place_local(0, t_u64), rv_use(op_copy(place_field(1, tup_u64_bool, 1, t_bool)))), st_return())»)
+    lines.append(«    let value dead_root ← wrap_llbc("", fun_entry(0, "dead_field_read", "", t_u64, 0, un_locals, dead_stmts, false), false)»)
+    lines.append(«    expect_refused("dead_field_read", dead_root, "fun:0", lower_tuple.empty_type_env(dead_root), "uninitialized_read", "_1.1", 1)»)
+    lines.append(«    let string usz_locals ← «{"index":0,"name":null,"ty":§}»(ty_tuple(2, t_usize, t_bool))»)
+    lines.append(«    let value usz_root ← wrap_llbc("", fun_entry(0, "unadmitted_usize", "", ty_tuple(2, t_usize, t_bool), 0, usz_locals, st_return(), false), false)»)
+    lines.append(«    expect_refused("unadmitted_usize", usz_root, "fun:0", lower_tuple.empty_type_env(usz_root), "unsupported_type", "", null)»)
+    lines.append(«    let string bad_fk ← «{"kind":{"Projection":[§,{"Field":[{"Adt":{"id":1}},"0"]}]},"ty":§}»(place_local(1, tup_u64_bool), t_u64)»)
+    lines.append(«    let string bad_fk_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_u64), rv_use(op_copy(bad_fk))), st_return())»)
+    lines.append(«    let value bad_fk_root ← wrap_llbc("", fun_entry(0, "non_tuple_field_kind", tup_u64_bool, t_u64, 1, oob2_locals, bad_fk_stmts, false), false)»)
+    lines.append(«    expect_refused("non_tuple_field_kind", bad_fk_root, "fun:0", lower_tuple.empty_type_env(bad_fk_root), "unsupported_tuple_layout", "", null)»)
+    lines.append(«    let string nested_proj ← «{"kind":{"Projection":[§,{"Field":[null,0]}]},"ty":§}»(place_field(1, tup_u64_bool, 0, t_u64), t_u64)»)
+    lines.append(«    let string np_stmts ← "§,§,§"(st_live(0), st_assign(1, place_local(0, t_u64), rv_use(op_copy(nested_proj))), st_return())»)
+    lines.append(«    let value np_proj_root ← wrap_llbc("", fun_entry(0, "nested_proj", tup_u64_bool, t_u64, 1, oob2_locals, np_stmts, false), false)»)
+    lines.append(«    expect_refused("nested_projection", np_proj_root, "fun:0", lower_tuple.empty_type_env(np_proj_root), "unsupported_projection", "", null)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_real_fixtures(string scalar_path, string hamming_path) → void ⇥ string {")
+    lines.append("    let value scalar_root ← read_json(scalar_path)")
+    lines.append("    let lower_tuple.TypeEnv s_env ← lower_tuple.empty_type_env(scalar_root)")
+    lines.append(«    let value s_ty ← parse_doc(«{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},{"Untagged":{"Scalar":"Bool"}}]},"id":1}}}»)»)
+    lines.append(«    let lower_tuple.FieldTypeResult s_res ← lower_tuple.decode_field_type(s_ty, s_env, "fun:0", null)»)
+    lines.append("    assert s_res.error ⊨ none")
+    lines.append("    assert s_res.ty ≢ null")
+    lines.append("    if s_res.ty ≢ null {")
+    lines.append(«        assert s_res.ty.name ≡ "tuple<i32, bool>"»)
+    lines.append("        assert s_res.ty.is_copy")
+    lines.append("    }")
+    lines.append("    let value hamming_root ← read_json(hamming_path)")
+    lines.append(«    let lower_tuple.TypeEnv h_env ← lower_tuple.make_type_env(hamming_root, [lower_tuple.AdmittedTypeEntry { def_id ← 4, faber_name ← "CharsIter", is_copy ← false }, lower_tuple.AdmittedTypeEntry { def_id ← 7, faber_name ← "OptionChar", is_copy ← false }], false)»)
+    lines.append(«    let value h_chars_pair ← parse_doc(«{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":5}}}»)»)
+    lines.append(«    let lower_tuple.FieldTypeResult hc_res ← lower_tuple.decode_field_type(h_chars_pair, h_env, "fun:2", null)»)
+    lines.append("    assert hc_res.error ⊨ none")
+    lines.append("    if hc_res.ty ≢ null {")
+    lines.append(«        assert hc_res.ty.name ≡ "tuple<CharsIter, CharsIter>"»)
+    lines.append("        assert ¬ hc_res.ty.is_copy")
+    lines.append("    }")
+    lines.append(«    let value h_opt_pair ← parse_doc(«{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":6}}}»)»)
+    lines.append(«    let lower_tuple.FieldTypeResult ho_res ← lower_tuple.decode_field_type(h_opt_pair, h_env, "fun:2", null)»)
+    lines.append("    assert ho_res.error ⊨ none")
+    lines.append("    if ho_res.ty ≢ null {")
+    lines.append(«        assert ho_res.ty.name ≡ "tuple<OptionChar, OptionChar>"»)
+    lines.append("        assert ¬ ho_res.ty.is_copy")
+    lines.append("    }")
+    lines.append("    let lower_tuple.TypeEnv h_empty ← lower_tuple.empty_type_env(hamming_root)")
+    lines.append(«    let lower_tuple.FieldTypeResult h_fail ← lower_tuple.decode_field_type(h_opt_pair, h_empty, "fun:2", null)»)
+    lines.append("    assert h_fail.ty ⊨ none")
+    lines.append("    assert h_fail.error ≢ null")
+    lines.append("    if h_fail.error ≢ null {")
+    lines.append(«        assert h_fail.error.reason ≡ "unsupported_type"»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn owned_type_defs() → string {")
+    lines.append("    mut list<string> t ← []")
+    lines.append(«    t.append("")»)
+    lines.append(«    t.append("class OwnedA {")»)
+    lines.append(«    t.append("    let u64 tag")»)
+    lines.append(«    t.append("}")»)
+    lines.append(«    t.append("")»)
+    lines.append(«    t.append("class OwnedB {")»)
+    lines.append(«    t.append("    let bool flag")»)
+    lines.append(«    t.append("}")»)
+    lines.append(«    return t.join("\n") + "\n"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn driver_footer() → string {")
+    lines.append("    mut list<string> d ← []")
+    lines.append(«    d.append("")»)
+    lines.append(«    d.append("main {")»)
+    lines.append(«    d.append("    let tuple<u64, bool> ov ← make_overflow_pair(18446744073709551615, true)")»)
+    lines.append(«    d.append("    let [ov_v, ov_b] ← ov")»)
+    lines.append(«    d.append("    assert ov_v ≡ 18446744073709551615")»)
+    lines.append(«    d.append("    assert ov_b ≡ true")»)
+    lines.append(«    d.append("    let tuple<u64, bool> uz ← make_usize_overflow(9223372036854775808, false)")»)
+    lines.append(«    d.append("    let [uz_v, uz_b] ← uz")»)
+    lines.append(«    d.append("    assert uz_v ≡ 9223372036854775808")»)
+    lines.append(«    d.append("    assert uz_b ≡ false")»)
+    lines.append(«    d.append("    let i32 sw_in_0 ← -7")»)
+    lines.append(«    d.append("    let u8 sw_in_1 ← 255")»)
+    lines.append(«    d.append("    let tuple<u8, i32> sw ← swap_i32_u8([sw_in_0, sw_in_1])")»)
+    lines.append(«    d.append("    let [sw_0, sw_1] ← sw")»)
+    lines.append(«    d.append("    assert sw_0 ≡ 255")»)
+    lines.append(«    d.append("    assert sw_1 ≡ -7")»)
+    lines.append(«    d.append("    let tuple<u64, u64> dp ← dup_copy_field(ov)")»)
+    lines.append(«    d.append("    let [dp_0, dp_1] ← dp")»)
+    lines.append(«    d.append("    assert dp_0 ≡ 18446744073709551615")»)
+    lines.append(«    d.append("    assert dp_1 ≡ 18446744073709551615")»)
+    lines.append(«    d.append("    let tuple<OwnedB, OwnedA> ob ← move_both_swap_owned([OwnedA { tag ← 77 }, OwnedB { flag ← true }])")»)
+    lines.append(«    d.append("    let [ob_0, ob_1] ← ob")»)
+    lines.append(«    d.append("    assert ob_0.flag ≡ true")»)
+    lines.append(«    d.append("    assert ob_1.tag ≡ 77")»)
+    lines.append(«    d.append("    let tuple<bool, u64> os ← ordered_swap_direct(ov)")»)
+    lines.append(«    d.append("    let [os_0, os_1] ← os")»)
+    lines.append(«    d.append("    assert os_0 ≡ true")»)
+    lines.append(«    d.append("    assert os_1 ≡ 18446744073709551615")»)
+    lines.append(«    d.append("    let tuple<u64, bool> rf ← replace_first(ov, 123)")»)
+    lines.append(«    d.append("    let [rf_0, rf_1] ← rf")»)
+    lines.append(«    d.append("    assert rf_0 ≡ 123")»)
+    lines.append(«    d.append("    assert rf_1 ≡ true")»)
+    lines.append(«    d.append("    let u64 sp_in_0 ← 9")»)
+    lines.append(«    d.append("    let tuple<u64, bool> sp ← from_specialized_tuple([sp_in_0, false])")»)
+    lines.append(«    d.append("    let [sp_0, sp_1] ← sp")»)
+    lines.append(«    d.append("    assert sp_0 ≡ 9")»)
+    lines.append(«    d.append("    assert sp_1 ≡ false")»)
+    lines.append(«    d.append("    let tuple<u64, bool> cu ← const_usize_pair()")»)
+    lines.append(«    d.append("    let [cu_0, cu_1] ← cu")»)
+    lines.append(«    d.append("    assert cu_0 ≡ 42")»)
+    lines.append(«    d.append("    assert cu_1 ≡ true")»)
+    lines.append(«    d.append("}")»)
+    lines.append(«    return d.join("\n") + "\n"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let list<string> args ← process.argv()")
+    lines.append("    do {")
+    lines.append("        let string work_dir ← args[0]")
+    lines.append("        let string scalar_path ← args[1]")
+    lines.append("        let string hamming_path ← args[2]")
+    lines.append("        let string gen_with_src ← build_positive_suite(true)")
+    lines.append("        let string gen_no_src ← build_positive_suite(false)")
+    lines.append("        assert gen_with_src ≡ gen_no_src")
+    lines.append(«        assert ¬ gen_with_src.contains("secret")»)
+    lines.append(«        assert ¬ gen_with_src.contains("rust source")»)
+    lines.append(«        assert ¬ gen_with_src.contains("body comment")»)
+    lines.append(«        assert gen_with_src.contains("let u64 eval_0 ← val\n    let bool eval_1 ← ovf\n    let tuple<u64, bool> ret_0 ← [eval_0, eval_1]")»)
+    lines.append(«        assert gen_with_src.contains("let [?, eval_0] ← pair\n    let [eval_1, ?] ← pair\n    let tuple<bool, u64> ret_0 ← [eval_0, eval_1]")»)
+    lines.append("        let string full_mod ← gen_with_src + owned_type_defs()")
+    lines.append(«        write_out(fs.join([work_dir, "gen_mod.fab"]), full_mod)»)
+    lines.append(«        write_out(fs.join([work_dir, "gen_driver.fab"]), full_mod + driver_footer())»)
+    lines.append("        test_refusals()")
+    lines.append("        test_real_fixtures(scalar_path, hamming_path)")
+    lines.append(«        console.write_line("ok: lower_tuple harness")»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        console.warn_line("harness error: §"(err))»)
+    lines.append("        process.exit_process(1)")
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn run_suite(string tmp_dir, string pkg_dir, string scalar_fixture, string hamming_fixture) → void ⇥ string {
+    let string fsh_bin ← find_binary("fsh")
+    let string faber_bin ← find_binary("faber")
+    make_dir(tmp_dir)
+    make_dir(pkg_dir)
+    copy_text_file(fs.resolve("tools/charon-import/src/diagnostic.fab"), fs.join([pkg_dir, "diagnostic.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/index.fab"), fs.join([pkg_dir, "index.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/naming.fab"), fs.join([pkg_dir, "naming.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_scalar.fab"), fs.join([pkg_dir, "lower_scalar.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_tuple.fab"), fs.join([pkg_dir, "lower_tuple.fab"]))
+    write_text(fs.join([pkg_dir, "harness.fab"]), harness_source())
+    let RunResult h_res ← run_cmd([fsh_bin, fs.join([pkg_dir, "harness.fab"]), tmp_dir, scalar_fixture, hamming_fixture])
+
+    if h_res.status ≢ 0 {
+        throw "lower_tuple harness failed:\n§\n§"(h_res.stdout, h_res.stderr)
+    }
+
+    let string mod_path ← fs.join([tmp_dir, "gen_mod.fab"])
+    let string drv_path ← fs.join([tmp_dir, "gen_driver.fab"])
+    let RunResult chk_mod ← run_cmd([faber_bin, "check", "--lower", mod_path])
+
+    if chk_mod.status ≢ 0 {
+        throw "generated module failed `faber check --lower`:\n§\n§"(chk_mod.stdout, chk_mod.stderr)
+    }
+
+    let RunResult fmt_mod ← run_cmd([faber_bin, "format", "--check", mod_path])
+
+    if fmt_mod.status ≢ 0 {
+        throw "generated module failed `faber format --check`:\n§\n§"(fmt_mod.stdout, fmt_mod.stderr)
+    }
+
+    let RunResult chk_drv ← run_cmd([faber_bin, "check", "--lower", drv_path])
+
+    if chk_drv.status ≢ 0 {
+        throw "generated driver failed `faber check --lower`:\n§\n§"(chk_drv.stdout, chk_drv.stderr)
+    }
+
+    let RunResult fmt_drv ← run_cmd([faber_bin, "format", "--check", drv_path])
+
+    if fmt_drv.status ≢ 0 {
+        throw "generated driver failed `faber format --check`:\n§\n§"(fmt_drv.stdout, fmt_drv.stderr)
+    }
+
+    let RunResult run_res ← run_cmd([faber_bin, "run", drv_path])
+
+    if run_res.status ≢ 0 {
+        throw "generated driver failed `faber run`:\n§\n§"(run_res.stdout, run_res.stderr)
+    }
+
+    let RunResult fsh_res ← run_cmd([fsh_bin, drv_path])
+
+    if fsh_res.status ≢ 0 {
+        throw "generated driver failed `fsh`:\n§\n§"(fsh_res.stdout, fsh_res.stderr)
+    }
+}
+
+main {
+    let string scalar_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string hamming_fixture ← fs.resolve("fixtures/charon/hamming/specialized.llbc.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-lower-tuple-§"(process.pid())])
+    let string pkg_dir ← fs.join([tmp_dir, "pkg"])
+    mut int exit_code ← 0
+
+    do {
+        run_suite(tmp_dir, pkg_dir, scalar_fixture, hamming_fixture)
+        console.write_line("ok: charon-import lower_tuple tests passed (2-tuple construction, swap, Copy reuse, distinct moves, eval order, check+format+run+fsh, refusals, real fixtures)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

@@ -68,15 +68,23 @@ pub struct SkippedProgramNode {
     pub artifact: ModuleArtifactRecord,
 }
 
-/// One node in an [`IncrementalPackageProgram`]: either freshly analyzed or skipped.
+/// One node in an [`IncrementalPackageProgram`]: freshly analyzed, summary-skipped, or lazily
+/// reloaded from its verified cached `.fab` blob (`#344`).
 pub enum IncrementalPackageNode {
     /// Freshly analyzed module carrying a real [`AnalyzedModule`].
     Analyzed(Box<AnalyzedProgramNode>),
-    /// Unchanged module satisfied by verified summaries and a cached transport blob handle.
+    /// Unchanged module satisfied by verified summaries and a cached transport blob handle
+    /// (zero frontend analysis and zero HIR decode).
     Skipped(Box<SkippedProgramNode>),
+    /// Unchanged module lazily reloaded via `#343` F5 / `#341` F4 solely because a freshly
+    /// analyzed consumer demanded its live `FileInterface` / `ProviderUnit` handle.
+    ///
+    /// Its verified cached `.fab` bytes are still forwarded unchanged in transport staging
+    /// (never re-encoded).
+    ReloadedLazy(Box<SkippedProgramNode>),
 }
 
-/// Result of a successful summary-backed incremental package analysis (F2, #339).
+/// Result of a successful summary-backed incremental package analysis (F2, #339; F6, #344).
 pub struct IncrementalPackageProgram {
     /// Discovered package specification.
     pub spec: PackageSpec,
@@ -96,8 +104,10 @@ pub struct IncrementalPackageProgram {
     pub library_cache: LibraryInterfaceCache,
     /// Number of local modules freshly analyzed in this run.
     pub fresh_count: usize,
-    /// Number of local modules skipped without frontend semantic analysis.
+    /// Number of local modules skipped without frontend semantic analysis or HIR decode.
     pub skipped_count: usize,
+    /// Number of unchanged local modules lazily reloaded from validated cached HIR blobs (`#344`).
+    pub reloaded_lazy_count: usize,
     /// Freshly captured `#339` evidence for every freshly analyzed local module.
     pub fresh_evidence: BTreeMap<PathBuf, FrontendSkipModuleEvidence>,
     /// Verified library route facts and summaries for publishing the new generation.
@@ -221,6 +231,62 @@ pub fn analyze_package_with_frontend_skip(
     root_package: &PackageInstanceId,
     baseline: &FrontendSkipBaseline,
     norma_identity: NormaIdentity,
+) -> Result<FrontendSkipAttempt, Vec<Diagnostic>> {
+    analyze_package_with_frontend_skip_inner(
+        config,
+        input,
+        seams,
+        root_package,
+        baseline,
+        norma_identity,
+        #[cfg(feature = "hir-fhir")]
+        None,
+    )
+}
+
+/// Attempt summary-backed incremental package analysis with on-demand lazy body reload of
+/// demanded unchanged providers (F6, #344).
+///
+/// Unchanged modules that are not needed by any freshly analyzed consumer remain summary-only
+/// skipped with zero HIR decode and zero frontend analysis. When a freshly analyzed consumer
+/// imports an unchanged local provider, only that demanded provider (and its transitive local
+/// dependencies) is lazily reconstructed via F5 `unit_reconstruct` / F4 `hir_validation` instead
+/// of falling back to full analysis.
+///
+/// # Errors
+///
+/// Returns compile diagnostics directly when fresh analysis or target admission genuinely fails.
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn analyze_package_with_frontend_skip_and_lazy_reload(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &PackageInstanceId,
+    baseline: &FrontendSkipBaseline,
+    norma_identity: NormaIdentity,
+    lazy_reload: Option<&crate::ir_cache::LazyReloadContext<'_>>,
+) -> Result<FrontendSkipAttempt, Vec<Diagnostic>> {
+    analyze_package_with_frontend_skip_inner(
+        config,
+        input,
+        seams,
+        root_package,
+        baseline,
+        norma_identity,
+        lazy_reload,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn analyze_package_with_frontend_skip_inner(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &PackageInstanceId,
+    baseline: &FrontendSkipBaseline,
+    norma_identity: NormaIdentity,
+    #[cfg(feature = "hir-fhir")] lazy_reload: Option<&crate::ir_cache::LazyReloadContext<'_>>,
 ) -> Result<FrontendSkipAttempt, Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
     let mut spec = crate::discovery::discover_package(input).map_err(|diag| vec![*diag])?;
@@ -368,6 +434,15 @@ pub fn analyze_package_with_frontend_skip(
     let mut fresh_semantic_digests: BTreeMap<String, crate::ir_cache::SemanticInterfaceDigest> =
         BTreeMap::new();
     let mut skipped_sources: BTreeMap<String, PathBuf> = BTreeMap::new();
+    #[cfg(feature = "hir-fhir")]
+    let mut reloaded_lazy_sources: BTreeSet<String> = BTreeSet::new();
+    #[cfg(feature = "hir-fhir")]
+    let mut skipped_ids_by_source: BTreeMap<String, ModuleId> = BTreeMap::new();
+    #[cfg(feature = "hir-fhir")]
+    let mut live_provider_units_by_path: BTreeMap<
+        PathBuf,
+        radix_module::driver::CarriedProviderUnit,
+    > = BTreeMap::new();
     let mut fresh_evidence: BTreeMap<PathBuf, FrontendSkipModuleEvidence> = BTreeMap::new();
     let mut route_facts_by_source: BTreeMap<String, ModuleRouteFacts> = BTreeMap::new();
     let mut summaries_for_check: Vec<DeclarationSummary> = Vec::new();
@@ -376,6 +451,7 @@ pub fn analyze_package_with_frontend_skip(
         baseline.library_facts.library_has_device_kernels.clone();
     let mut fresh_count = 0usize;
     let mut skipped_count = 0usize;
+    let mut reloaded_lazy_count = 0usize;
     let mut analyzed_nodes_for_route_fallback: BTreeMap<ModuleId, AnalyzedProgramNode> =
         BTreeMap::new();
 
@@ -437,7 +513,11 @@ pub fn analyze_package_with_frontend_skip(
         // Verify every direct local provider preserves its verified SemanticInterfaceDigest.
         if can_skip {
             for target_source in local_edges.values() {
-                if skipped_sources.contains_key(target_source) {
+                #[cfg(feature = "hir-fhir")]
+                let is_reloaded = reloaded_lazy_sources.contains(target_source);
+                #[cfg(not(feature = "hir-fhir"))]
+                let is_reloaded = false;
+                if skipped_sources.contains_key(target_source) || is_reloaded {
                     continue;
                 }
                 let Some(fresh_digest) = fresh_semantic_digests.get(target_source) else {
@@ -518,10 +598,11 @@ pub fn analyze_package_with_frontend_skip(
         }
 
         if can_skip && let Some(_contract) = live_import_contract {
-            // SKIP frontend semantic analysis for this unchanged caller!
-            phase_counts::record_module_skipped_frontend();
+            // Defer recording final disjoint phase counts until after demand-driven lazy reloads.
             skipped_count += 1;
             skipped_sources.insert(source_path.clone(), file.path.clone());
+            #[cfg(feature = "hir-fhir")]
+            skipped_ids_by_source.insert(source_path.clone(), module_id.clone());
             has_device_kernels_by_source.insert(source_path.clone(), false);
             route_facts_by_source
                 .insert(source_path.clone(), base_entry.evidence.route_facts.clone());
@@ -545,10 +626,48 @@ pub fn analyze_package_with_frontend_skip(
         }
 
         // If this module MUST be freshly analyzed, ensure every local provider it depends on
-        // already has a live `FileInterface` (never fabricate a partial `FileInterface` for a
-        // skipped provider).
+        // already has a live `FileInterface` (lazily reloading only demanded unchanged providers
+        // when `#344` lazy reload is enabled; never fabricating partial interfaces).
         for target_source in local_edges.values() {
             if skipped_sources.contains_key(target_source) {
+                #[cfg(feature = "hir-fhir")]
+                if let Some(lazy_ctx) = lazy_reload {
+                    let mut visiting = BTreeSet::new();
+                    let mut reload_state = LazyReloadLoopState {
+                        lazy_ctx,
+                        spec: &spec,
+                        files_by_path: &files_by_path,
+                        export_surfaces_by_path: &export_surfaces_by_path,
+                        imports: &imports,
+                        real_nodes: &real_nodes,
+                        library_resolver: &library_resolver,
+                        session: &session,
+                        package_name: package_name.as_deref(),
+                        skipped_sources: &mut skipped_sources,
+                        reloaded_lazy_sources: &mut reloaded_lazy_sources,
+                        skipped_ids_by_source: &mut skipped_ids_by_source,
+                        nodes: &mut nodes,
+                        analyzed_interfaces_by_path: &mut analyzed_interfaces_by_path,
+                        live_provider_units_by_path: &mut live_provider_units_by_path,
+                        provider_carriage_minted: &mut provider_carriage_minted,
+                        skipped_count: &mut skipped_count,
+                        reloaded_lazy_count: &mut reloaded_lazy_count,
+                    };
+                    match ensure_provider_reloaded_lazy(
+                        target_source,
+                        &mut reload_state,
+                        &mut visiting,
+                    ) {
+                        Ok(()) => continue,
+                        Err(LazyEnsureOutcome::Fallback(reason)) => {
+                            phase_counts::record_lazy_reload_fallback();
+                            return Ok(FrontendSkipAttempt::Fallback { reason });
+                        }
+                        Err(LazyEnsureOutcome::Diagnostics(diags)) => {
+                            return Err(diags);
+                        }
+                    }
+                }
                 return Ok(FrontendSkipAttempt::Fallback {
                     reason: FrontendSkipMissReason::FreshCallerRequiresSkippedProvider {
                         caller: source_path,
@@ -831,6 +950,15 @@ pub fn analyze_package_with_frontend_skip(
         };
         crate::file_interface::attach_device_source_bodies(&mut file_interface, &analysis);
         analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
+        #[cfg(feature = "hir-fhir")]
+        if lazy_reload.is_some() {
+            live_provider_units_by_path.insert(
+                file.path.clone(),
+                radix_module::driver::CarriedProviderUnit::Unit(std::sync::Arc::new(
+                    std::sync::Mutex::new(crate::ir_cache::provider_unit_from_analyzed(&analysis)),
+                )),
+            );
+        }
         if !radix_module::driver::keeps_authored_form(file_session.config.target)
             && !file_session
                 .config
@@ -893,7 +1021,7 @@ pub fn analyze_package_with_frontend_skip(
             ) {
                 Ok(ev) => {
                     if let Err(reason) = check_evidence_eligible(&ev) {
-                        if skipped_count > 0 {
+                        if skipped_count > 0 || reloaded_lazy_count > 0 {
                             return Ok(FrontendSkipAttempt::Fallback { reason });
                         }
                         None
@@ -909,14 +1037,14 @@ pub fn analyze_package_with_frontend_skip(
                     }
                 }
                 Err(reason) => {
-                    if skipped_count > 0 {
+                    if skipped_count > 0 || reloaded_lazy_count > 0 {
                         return Ok(FrontendSkipAttempt::Fallback { reason });
                     }
                     None
                 }
             }
         } else {
-            if skipped_count > 0 {
+            if skipped_count > 0 || reloaded_lazy_count > 0 {
                 return Ok(FrontendSkipAttempt::Fallback {
                     reason: FrontendSkipMissReason::WarningBearingBuild,
                 });
@@ -939,7 +1067,7 @@ pub fn analyze_package_with_frontend_skip(
             expanded_library_imports,
             locale_pack: file.locale_pack.clone(),
         };
-        if skipped_count == 0 {
+        if skipped_count == 0 && reloaded_lazy_count == 0 {
             analyzed_nodes_for_route_fallback.insert(module_id.clone(), program_node.clone());
         }
         nodes.insert(
@@ -948,10 +1076,10 @@ pub fn analyze_package_with_frontend_skip(
         );
     }
 
-    // If zero modules were skipped (e.g., provider public signature changed so every caller was
-    // freshly analyzed in this exact pass!), finish route checking on the real analyzed nodes
-    // and return exact errors/diagnostics without double-analyzing any module!
-    if skipped_count == 0 {
+    // If zero modules were skipped or lazily reloaded (e.g., provider public signature changed so
+    // every caller was freshly analyzed in this exact pass!), finish route checking on the real
+    // analyzed nodes and return exact errors/diagnostics without double-analyzing any module!
+    if skipped_count == 0 && reloaded_lazy_count == 0 {
         let routes = match program_route_table(
             &analyzed_nodes_for_route_fallback,
             package_name.as_ref(),
@@ -1014,9 +1142,19 @@ pub fn analyze_package_with_frontend_skip(
         .map(|file| ModuleId::for_spec(&spec, file.module_segments.clone()))
         .filter(|id| match nodes.get(id) {
             Some(IncrementalPackageNode::Analyzed(node)) => node.is_entry,
-            Some(IncrementalPackageNode::Skipped(node)) => node.is_entry,
+            Some(
+                IncrementalPackageNode::Skipped(node) | IncrementalPackageNode::ReloadedLazy(node),
+            ) => node.is_entry,
             None => false,
         });
+
+    for node in nodes.values() {
+        match node {
+            IncrementalPackageNode::Skipped(_) => phase_counts::record_module_skipped_frontend(),
+            IncrementalPackageNode::ReloadedLazy(_) => phase_counts::record_module_reloaded_lazy(),
+            IncrementalPackageNode::Analyzed(_) => {}
+        }
+    }
 
     Ok(FrontendSkipAttempt::Incremental(Box::new(
         IncrementalPackageProgram {
@@ -1030,6 +1168,7 @@ pub fn analyze_package_with_frontend_skip(
             library_cache,
             fresh_count,
             skipped_count,
+            reloaded_lazy_count,
             fresh_evidence,
             library_facts: baseline.library_facts.clone(),
         },
@@ -1387,6 +1526,301 @@ fn relative_source_path(root: &Path, path: &Path) -> String {
                 |n| n.to_string_lossy().into_owned(),
             )
         })
+}
+
+#[cfg(feature = "hir-fhir")]
+struct LazyReloadLoopState<'a> {
+    lazy_ctx: &'a crate::ir_cache::LazyReloadContext<'a>,
+    spec: &'a PackageSpec,
+    files_by_path: &'a BTreeMap<PathBuf, &'a PackageFile>,
+    export_surfaces_by_path: &'a BTreeMap<PathBuf, BTreeMap<String, VisibilityTier>>,
+    imports: &'a ModuleGraph,
+    real_nodes: &'a BTreeMap<ModuleId, PathBuf>,
+    library_resolver: &'a LibraryResolver,
+    session: &'a Session,
+    package_name: Option<&'a str>,
+    skipped_sources: &'a mut BTreeMap<String, PathBuf>,
+    reloaded_lazy_sources: &'a mut BTreeSet<String>,
+    skipped_ids_by_source: &'a mut BTreeMap<String, ModuleId>,
+    nodes: &'a mut BTreeMap<ModuleId, IncrementalPackageNode>,
+    analyzed_interfaces_by_path: &'a mut BTreeMap<PathBuf, FileInterface>,
+    live_provider_units_by_path:
+        &'a mut BTreeMap<PathBuf, radix_module::driver::CarriedProviderUnit>,
+    provider_carriage_minted:
+        &'a mut BTreeMap<(PathBuf, bool), radix_module::driver::CarriedProviderUnit>,
+    skipped_count: &'a mut usize,
+    reloaded_lazy_count: &'a mut usize,
+}
+
+#[cfg(feature = "hir-fhir")]
+enum LazyEnsureOutcome {
+    Fallback(FrontendSkipMissReason),
+    Diagnostics(Vec<Diagnostic>),
+}
+
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_lines)]
+fn ensure_provider_reloaded_lazy(
+    provider_source: &str,
+    state: &mut LazyReloadLoopState<'_>,
+    visiting: &mut BTreeSet<String>,
+) -> Result<(), LazyEnsureOutcome> {
+    if !state.skipped_sources.contains_key(provider_source) {
+        return Ok(());
+    }
+    if !visiting.insert(provider_source.to_owned()) {
+        return Err(LazyEnsureOutcome::Fallback(
+            FrontendSkipMissReason::LazyReloadFailed {
+                source: provider_source.to_owned(),
+                detail: "cyclic local dependency encountered during lazy reload".to_owned(),
+            },
+        ));
+    }
+
+    let Some(provider_path) = state.skipped_sources.get(provider_source).cloned() else {
+        visiting.remove(provider_source);
+        return Ok(());
+    };
+    let Some(provider_id) = state.skipped_ids_by_source.get(provider_source).cloned() else {
+        visiting.remove(provider_source);
+        return Err(LazyEnsureOutcome::Fallback(
+            FrontendSkipMissReason::LazyReloadFailed {
+                source: provider_source.to_owned(),
+                detail: "missing skipped module id".to_owned(),
+            },
+        ));
+    };
+    let Some(provider_file) = state.files_by_path.get(&provider_path).copied() else {
+        visiting.remove(provider_source);
+        return Err(LazyEnsureOutcome::Fallback(
+            FrontendSkipMissReason::LazyReloadFailed {
+                source: provider_source.to_owned(),
+                detail: "missing loaded PackageFile for skipped provider".to_owned(),
+            },
+        ));
+    };
+
+    // Ensure every direct local dependency is live first (providers before consumers).
+    let local_edges = collect_local_edges_map(
+        &state.spec.package_root,
+        state.imports,
+        &provider_id,
+        state.real_nodes,
+    )
+    .map_err(|reason| {
+        visiting.remove(provider_source);
+        LazyEnsureOutcome::Fallback(reason)
+    })?;
+    for dep_source in local_edges.values() {
+        if state.skipped_sources.contains_key(dep_source)
+            && let Err(err) = ensure_provider_reloaded_lazy(dep_source, state, visiting)
+        {
+            visiting.remove(provider_source);
+            return Err(err);
+        }
+    }
+
+    let mut current_providers = radix_module::driver::ProviderUnitView::default();
+    let mut allowed_external_providers = BTreeSet::new();
+    for stmt in &provider_file.program.statements {
+        let radix_module::syntax::StmtKind::Import(decl) = &stmt.kind else {
+            continue;
+        };
+        if decl.target.is_some() {
+            continue;
+        }
+        let import_path = provider_file.interner.resolve(decl.path);
+        match super::resolve_import(
+            state.spec,
+            state.library_resolver,
+            &provider_file.path,
+            import_path,
+        ) {
+            super::ImportResolution::Local(dep_path)
+            | super::ImportResolution::Template { path: dep_path, .. } => {
+                let Some(carried) = state.live_provider_units_by_path.get(&dep_path) else {
+                    visiting.remove(provider_source);
+                    return Err(LazyEnsureOutcome::Fallback(
+                        FrontendSkipMissReason::LazyReloadFailed {
+                            source: provider_source.to_owned(),
+                            detail: format!(
+                                "missing live provider handle for local import `{import_path}`"
+                            ),
+                        },
+                    ));
+                };
+                current_providers.insert(import_path, carried.clone());
+            }
+            super::ImportResolution::Library(_) => {
+                allowed_external_providers.insert(import_path.to_owned());
+            }
+            super::ImportResolution::Unsupported | super::ImportResolution::Error(_) => {
+                visiting.remove(provider_source);
+                return Err(LazyEnsureOutcome::Fallback(
+                    FrontendSkipMissReason::LazyReloadFailed {
+                        source: provider_source.to_owned(),
+                        detail: format!("unresolved import `{import_path}` during lazy reload"),
+                    },
+                ));
+            }
+        }
+    }
+
+    let mut file_config = match provider_file.locale_pack.as_ref() {
+        Some(pack) if provider_file.locale_declared => state
+            .session
+            .config
+            .clone()
+            .with_resolved_locale_pack(pack.clone()),
+        Some(pack) => state.session.config.clone().with_locale_pack(pack.clone()),
+        None => state.session.config.clone(),
+    }
+    .with_explicit_edition(provider_file.edition);
+    if let Some(routes_res) = provider_file
+        .frontmatter
+        .as_ref()
+        .and_then(radix_module::driver::FileFrontmatter::routes_result)
+    {
+        match routes_res {
+            Ok(file_routes) => file_config.route_aliases.extend(file_routes),
+            Err(message) => {
+                visiting.remove(provider_source);
+                return Err(LazyEnsureOutcome::Fallback(
+                    FrontendSkipMissReason::LazyReloadFailed {
+                        source: provider_source.to_owned(),
+                        detail: format!("invalid frontmatter routes: {message}"),
+                    },
+                ));
+            }
+        }
+    }
+    let library_roots: BTreeSet<PathBuf> = provider_file
+        .library_imports
+        .iter()
+        .chain(provider_file.expanded_library_imports.iter())
+        .filter_map(|import| {
+            import
+                .module
+                .interface_path
+                .ancestors()
+                .find(|ancestor| ancestor.join(crate::MANIFEST_FILE).is_file())
+                .map(Path::to_path_buf)
+        })
+        .collect();
+    for (route, symbols) in
+        radix_module::program::compile::load_library_annotation_bindings_for_config(
+            &file_config,
+            &library_roots,
+            None,
+        )
+    {
+        file_config
+            .lint_annotation_bindings
+            .entry(route)
+            .or_default()
+            .extend(symbols);
+    }
+    #[cfg(feature = "mir-clif")]
+    let file_config = file_config.with_defer_imported_praefixum();
+    let numeric_policy = crate::qualify::package_numeric_specialize_policy(file_config.target);
+    let file_config = file_config.with_cross_module_numeric_specialize_policy(numeric_policy);
+    let file_session = state.session.re_wrap(file_config);
+    let kernel_template_admissions = state
+        .export_surfaces_by_path
+        .get(&provider_file.path)
+        .map(PackageKernelTemplateAdmissions::from_export_surface)
+        .unwrap_or_default();
+    let request = AnalyzeRequest {
+        cli_program: None,
+        contract: ModuleImportContract::default(),
+    };
+    let reload_req = crate::ir_cache::LazyProviderReloadRequest {
+        session: &file_session,
+        request: &request,
+        admissions: &kernel_template_admissions,
+        source_text: &provider_file.raw_source,
+        current_providers: &current_providers,
+        allowed_external_providers: &allowed_external_providers,
+    };
+
+    let reconstructed =
+        match crate::ir_cache::reload_cached_provider(state.lazy_ctx, provider_source, &reload_req)
+        {
+            Ok(unit) => unit,
+            Err(crate::ir_cache::LazyReloadFailure::Fallback { source, detail }) => {
+                visiting.remove(provider_source);
+                return Err(LazyEnsureOutcome::Fallback(
+                    FrontendSkipMissReason::LazyReloadFailed { source, detail },
+                ));
+            }
+            Err(crate::ir_cache::LazyReloadFailure::Diagnostics(diags)) => {
+                visiting.remove(provider_source);
+                return Err(LazyEnsureOutcome::Diagnostics(diags));
+            }
+        };
+
+    let mut analysis = reconstructed.unit;
+    let export_identity = crate::file_interface::ExportIdentityContext {
+        provider: "package".to_owned(),
+        package: state.package_name.map(str::to_owned),
+        module_path: provider_file.module_segments.clone(),
+    };
+    analysis.module_identity = Some(radix_module::file_interface::InterfaceLibraryIdentity {
+        provider: export_identity.provider.clone(),
+        package: export_identity.package.clone(),
+        module_path: export_identity.module_path.clone(),
+    });
+    let export_names = match state.nodes.get(&provider_id) {
+        Some(IncrementalPackageNode::Skipped(node)) => node.export_names.clone(),
+        _ => Vec::new(),
+    };
+    let mut file_interface = match crate::file_interface::extract_file_interface_with_identity(
+        &analysis,
+        &export_names,
+        &provider_file.path.display().to_string(),
+        Some(&export_identity),
+    ) {
+        Ok(interface) => interface,
+        Err(diag) => {
+            visiting.remove(provider_source);
+            return Err(LazyEnsureOutcome::Fallback(
+                FrontendSkipMissReason::LazyReloadFailed {
+                    source: provider_source.to_owned(),
+                    detail: format!("failed to extract reloaded interface: {}", diag.message),
+                },
+            ));
+        }
+    };
+    crate::file_interface::attach_device_source_bodies(&mut file_interface, &analysis);
+    let carried = radix_module::driver::CarriedProviderUnit::Unit(std::sync::Arc::new(
+        std::sync::Mutex::new(crate::ir_cache::provider_unit_from_analyzed(&analysis)),
+    ));
+    state
+        .analyzed_interfaces_by_path
+        .insert(provider_file.path.clone(), file_interface);
+    state
+        .live_provider_units_by_path
+        .insert(provider_file.path.clone(), carried.clone());
+    state
+        .provider_carriage_minted
+        .insert((provider_file.path.clone(), false), carried);
+    state.skipped_sources.remove(provider_source);
+    state.skipped_ids_by_source.remove(provider_source);
+    state
+        .reloaded_lazy_sources
+        .insert(provider_source.to_owned());
+
+    if let Some(IncrementalPackageNode::Skipped(skipped_node)) = state.nodes.remove(&provider_id) {
+        state.nodes.insert(
+            provider_id,
+            IncrementalPackageNode::ReloadedLazy(skipped_node),
+        );
+        *state.skipped_count = state.skipped_count.saturating_sub(1);
+        *state.reloaded_lazy_count += 1;
+    }
+
+    visiting.remove(provider_source);
+    Ok(())
 }
 
 fn portable_relative_path(name: &str) -> String {

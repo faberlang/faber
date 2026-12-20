@@ -1756,7 +1756,8 @@ pub(super) fn prepare_from_incremental_package(
     for (id, node) in &incremental.nodes {
         let path = match node {
             IncrementalPackageNode::Analyzed(analyzed) => &analyzed.path,
-            IncrementalPackageNode::Skipped(skipped) => &skipped.path,
+            IncrementalPackageNode::Skipped(skipped)
+            | IncrementalPackageNode::ReloadedLazy(skipped) => &skipped.path,
         };
         let source = relative(path)?;
         module_sources.insert(id, source);
@@ -1828,7 +1829,8 @@ pub(super) fn prepare_from_incremental_package(
 
         let expanded_libs = match node {
             IncrementalPackageNode::Analyzed(analyzed) => &analyzed.expanded_library_imports,
-            IncrementalPackageNode::Skipped(skipped) => &skipped.expanded_library_imports,
+            IncrementalPackageNode::Skipped(skipped)
+            | IncrementalPackageNode::ReloadedLazy(skipped) => &skipped.expanded_library_imports,
         };
         let providers: Vec<serde_json::Value> = expanded_libs
             .iter()
@@ -1865,7 +1867,8 @@ pub(super) fn prepare_from_incremental_package(
             };
 
         match node {
-            IncrementalPackageNode::Skipped(skipped) => {
+            IncrementalPackageNode::Skipped(skipped)
+            | IncrementalPackageNode::ReloadedLazy(skipped) => {
                 let bytes =
                     read_reusable_module_blob(&frontend_skip.pinned, &skipped.artifact, &source)
                         .map_err(|err| source_error(format!("cached blob invalid: {err}")))?;

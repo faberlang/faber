@@ -26,6 +26,8 @@ mod identity;
 mod import_contract;
 mod input_fingerprint;
 mod invalidation_plan;
+#[cfg(feature = "hir-fhir")]
+mod lazy_reload;
 mod maintenance;
 mod manifest;
 mod package_checks;
@@ -135,6 +137,11 @@ pub use invalidation_plan::{
     StageAuditCounts, StagePrediction, UnitAuditEntry, UnitGroundTruth, UnitKind, UnitPlan,
     UnitSnapshot, audit_plan_against_fresh_builds, capture_snapshot_from_analyzed_program,
     plan_invalidation,
+};
+#[cfg(feature = "hir-fhir")]
+pub use lazy_reload::{
+    LazyProviderReloadRequest, LazyReloadContext, LazyReloadFailure, NodeExecutionPlan,
+    plan_mixed_build_nodes, provider_unit_from_analyzed, reload_cached_provider,
 };
 pub use maintenance::{
     CacheControlMode, CacheDegradationReason, CacheOpOutcome, CleanReport, DEFAULT_MAX_BYTES,
