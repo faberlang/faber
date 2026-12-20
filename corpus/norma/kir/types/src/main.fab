@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:kir"
+import from "norma:kir/types"
+
+fn scalar_is(types.ScalarType ∪ none opt, types.ScalarType expected) → bool {
+    if opt ≢ null then return opt ≡ expected
+
+    return false
+}
+
+main {
+    assert types.KIR_SCHEMA_VERSION ≡ 1
+    assert types.DECIMAL128_BYTES ≡ 24
+    assert types.DECIMAL_STORED_SCALE ≡ 8
+    assert scalar_is(types.parse_scalar_type("f32"), types.ScalarType.F32)
+    assert scalar_is(types.parse_scalar_type("F64"), types.ScalarType.F64)
+    assert scalar_is(types.parse_scalar_type("bf16"), types.ScalarType.Bf16)
+    assert scalar_is(types.parse_scalar_type("B32"), types.ScalarType.B32)
+    assert types.parse_scalar_type("bogus") ≡ null
+    assert types.scalar_canonical_name(types.ScalarType.Bf16) ≡ "bf16"
+    assert types.scalar_wire_name(types.ScalarType.U64) ≡ "U64"
+    assert kir.scalar_size_bytes(types.ScalarType.I8) ≡ 1
+    assert types.scalar_size_bytes(types.ScalarType.F16) ≡ 2
+    assert types.scalar_size_bytes(types.ScalarType.F32) ≡ 4
+    assert types.scalar_size_bytes(types.ScalarType.F64) ≡ 8
+    assert types.scalar_size_bytes(types.ScalarType.B64) ≡ 8
+    assert types.scalar_is_float(types.ScalarType.F16)
+    assert types.scalar_is_float(types.ScalarType.Bf16)
+    assert ¬ types.scalar_is_float(types.ScalarType.I32)
+    assert types.scalar_is_signed_int(types.ScalarType.I64)
+    assert types.scalar_is_unsigned_int(types.ScalarType.U8)
+    assert types.scalar_is_int(types.ScalarType.U32)
+    assert types.scalar_is_raw_bits(types.ScalarType.B64)
+    assert ¬ types.scalar_is_int(types.ScalarType.B32)
+    assert types.vector_lanes(types.VectorWidth.W2) ≡ 2
+    assert types.vector_lanes(types.VectorWidth.W4) ≡ 4
+    assert types.access_lanes(types.AccessWidth.W1) ≡ 1
+    assert types.access_lanes(types.AccessWidth.W2) ≡ 2
+    assert types.access_lanes(types.AccessWidth.W4) ≡ 4
+    let types.KirType f16_ty ← variant Scalar { scalar ← types.ScalarType.F16 }
+    let types.KirType v4_f32 ← variant Vector { elem ← types.ScalarType.F32, width ← types.VectorWidth.W4 }
+    let types.KirType v2_f64 ← variant Vector { elem ← types.ScalarType.F64, width ← types.VectorWidth.W2 }
+    let types.KirType dec_ty ← variant Decimal128
+    let types.KirType q4_ty ← variant Packed { packed ← types.PackedType { bits ← 4, block ← 32 } }
+    let types.KirType q3_ty ← variant Packed { packed ← types.PackedType { bits ← 3, block ← 3 } }
+    let types.KirType rec_ty ← variant Record { layout ← types.RecordLayout { name ← "Pair", size ← 16, align ← 8, fields ← [types.RecordField { name ← "x", offset ← 0, size_bytes ← 8, align_bytes ← 8, mentions_f64 ← true }] } }
+    assert kir.kir_type_size_bytes(f16_ty) ≡ 2
+    assert kir.kir_type_align_bytes(f16_ty) ≡ 2
+    assert types.kir_type_size_bytes(v4_f32) ≡ 16
+    assert types.kir_type_align_bytes(v4_f32) ≡ 16
+    assert types.kir_type_size_bytes(dec_ty) ≡ 24
+    assert types.kir_type_align_bytes(dec_ty) ≡ 8
+    assert types.kir_type_size_bytes(q4_ty) ≡ 16
+    assert types.kir_type_size_bytes(q3_ty) ≡ 2
+    assert types.kir_type_align_bytes(q4_ty) ≡ 1
+    assert types.kir_type_size_bytes(rec_ty) ≡ 16
+    assert types.kir_type_align_bytes(rec_ty) ≡ 8
+    assert types.kir_type_mentions_f64(v2_f64)
+    assert types.kir_type_mentions_f64(rec_ty)
+    assert ¬ types.kir_type_mentions_f64(v4_f32)
+    assert ¬ types.kir_type_mentions_f64(dec_ty)
+    assert kir.fault_code_name(types.FAULT_FATAL_BOUNDS) ≡ "FAULT_FATAL_BOUNDS"
+    assert types.fault_code_name(types.FAULT_FATAL_ARITHMETIC) ≡ "FAULT_FATAL_ARITHMETIC"
+    assert types.fault_code_name(types.FAULT_FATAL_GATHER_BOUNDS) ≡ "FAULT_FATAL_GATHER_BOUNDS"
+    assert types.fault_code_name(types.FAULT_FATAL_GATHER_SIGNED_BOUNDS) ≡ "FAULT_FATAL_GATHER_SIGNED_BOUNDS"
+    assert types.fault_code_name(types.FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT) ≡ "FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT"
+    assert types.fault_code_name(7) ≡ "FAULT_RECOVERABLE"
+    assert types.decimal_rounding_code(types.DecimalRounding.Trunc) ≡ 0
+    assert types.decimal_rounding_code(types.DecimalRounding.Floor) ≡ 1
+    assert types.decimal_rounding_code(types.DecimalRounding.Ceil) ≡ 2
+    assert types.decimal_rounding_code(types.DecimalRounding.HalfEven) ≡ 3
+}
+
++++ text stdout

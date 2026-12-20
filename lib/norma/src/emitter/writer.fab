@@ -8,40 +8,36 @@ locale = "en"
 # clamping at zero, and provides reusable identifier-escaping, string-quoting,
 # and hexadecimal formatting helpers for all text emitters.
 #
-# Self-contained (zero imports) so consumers can import `shared:writer`
-# directly via `library_home`.
+# Self-contained (zero imports) so external emitter plugins can import
+# `faber:emitter/writer` directly.
 
 # =============================================================================
 # HELPERS
 # =============================================================================
 
-@ public {}
+@ public
 fn normalize_newlines(string text) → string {
-    if ¬ text.contains("\r") {
-        return text
-    }
+    if ¬ text.contains("\r") then return text
 
     return text.replace("\r\n", "\n").replace("\r", "\n")
 }
 
-@ public {}
+@ public
 fn hex_nibble(int v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
     let int idx ← v % 16
     return digits[idx]
 }
 
-@ public {}
+@ public
 fn hex_byte(int b) → string {
     let int masked ← b % 256
     return "§{hi}§{lo}"(hi: hex_nibble(masked / 16), lo: hex_nibble(masked % 16))
 }
 
-@ public {}
+@ public
 fn hex_int(int v) → string {
-    if v ≡ 0 {
-        return "0"
-    }
+    if v ≡ 0 then return "0"
 
     mut bool neg ← false
     mut int n ← v
@@ -67,18 +63,14 @@ fn hex_int(int v) → string {
 
     let string body ← ordered.join("")
 
-    if neg {
-        return "-§"(body)
-    }
+    if neg then return "-§"(body)
 
     return body
 }
 
-@ public {}
+@ public
 fn hex_prefixed(int v) → string {
-    if v ≺ 0 {
-        return "-0x§"(hex_int(0 - v))
-    }
+    if v ≺ 0 then return "-0x§"(hex_int(0 - v))
 
     return "0x§"(hex_int(v))
 }
@@ -91,13 +83,11 @@ fn is_ident_part(int b) → bool {
     return is_ident_start(b) or (b ≽ 48 and b ≼ 57)
 }
 
-@ public {}
+@ public
 fn sanitize_ident(string raw) → string {
     let list<b8> bytes ↤ raw
 
-    if bytes.length() ≡ 0 {
-        return "_"
-    }
+    if bytes.length() ≡ 0 then return "_"
 
     mut list<string> parts ← empty
 
@@ -121,37 +111,19 @@ fn sanitize_ident(string raw) → string {
 
 fn escape_control(int b) → string {
     switch b {
-        case 0 {
-            return "\\0"
-        }
-        case 8 {
-            return "\\b"
-        }
-        case 9 {
-            return "\\t"
-        }
-        case 10 {
-            return "\\n"
-        }
-        case 12 {
-            return "\\f"
-        }
-        case 13 {
-            return "\\r"
-        }
-        case 34 {
-            return «\"»
-        }
-        case 92 {
-            return "\\\\"
-        }
-        default {
-            return "\\x§"(hex_byte(b))
-        }
+        case 0 then return "\\0"
+        case 8 then return "\\b"
+        case 9 then return "\\t"
+        case 10 then return "\\n"
+        case 12 then return "\\f"
+        case 13 then return "\\r"
+        case 34 then return «\"»
+        case 92 then return "\\\\"
+        default then return "\\x§"(hex_byte(b))
     }
 }
 
-@ public {}
+@ public
 fn escape_string(string raw) → string {
     mut list<string> parts ← empty
     let list<b8> bytes ↤ raw
@@ -177,7 +149,7 @@ fn escape_string(string raw) → string {
     return parts.join("")
 }
 
-@ public {}
+@ public
 fn quote_string(string raw) → string {
     return «"§"»(escape_string(raw))
 }
@@ -185,7 +157,7 @@ fn quote_string(string raw) → string {
 # =============================================================================
 # INDENT WRITER
 # =============================================================================
-@ public {}
+@ public
 class IndentWriter {
     mut list<string> chunks = empty
     mut string indent_unit = "    "
@@ -203,9 +175,7 @@ class IndentWriter {
     }
 
     fn pad() → string {
-        if self.depth ≼ 0 {
-            return ""
-        }
+        if self.depth ≼ 0 then return ""
 
         mut list<string> parts ← empty
 
@@ -217,9 +187,7 @@ class IndentWriter {
     }
 
     fn push(string text) → void {
-        if text ≡ "" {
-            return
-        }
+        if text ≡ "" then return
 
         let string normalized ← normalize_newlines(text)
         let list<b8> bytes ↤ normalized
@@ -280,9 +248,7 @@ class IndentWriter {
     }
 
     fn raw(string text) → void {
-        if text ≡ "" {
-            return
-        }
+        if text ≡ "" then return
 
         let string normalized ← normalize_newlines(text)
         self.chunks.append(normalized)
@@ -305,12 +271,12 @@ class IndentWriter {
     }
 }
 
-@ public {}
+@ public
 fn new_writer() → IndentWriter {
     return IndentWriter {}
 }
 
-@ public {}
+@ public
 fn new_writer_with(string indent_unit) → IndentWriter {
     return IndentWriter { indent_unit ← indent_unit }
 }

@@ -79,7 +79,7 @@ fn assert_no_plugin_activity(counts: &serde_json::Value) {
 }
 
 fn check_cache_dir(pkg: &Path) -> PathBuf {
-    pkg.join("target/faber/ir/v1/check")
+    pkg.join("target/faber/ir/v2")
 }
 
 fn write_diamond_package(root: &Path, base_val: i64, main_offset: i64) {
@@ -200,7 +200,7 @@ fn check_ir_cache_warm_noop_leaf_edits_revert_and_corrupt_recovery() {
     assert_eq!(clean.status.code(), Some(0));
     assert!(!check_cache_dir(&pkg).exists());
 
-    // 1. Cold opt-in run populates `target/faber/ir/v1/check/` without touching build/emit head.
+    // 1. Cold opt-in run populates `target/faber/ir/v2/heads/check.json` without touching build/emit heads.
     let c1 = counts_dir.join("cold.json");
     let (cold, cold_counts) = run_check(&home, &[], &pkg, true, false, Some(&c1));
     let cold_counts = cold_counts.expect("cold phase counts");
@@ -208,8 +208,10 @@ fn check_ir_cache_warm_noop_leaf_edits_revert_and_corrupt_recovery() {
     assert_no_plugin_activity(&cold_counts);
     assert_eq!(cold_counts["preflight"]["modules_analyzed"], 4);
     assert_eq!(cold_counts["ir_cache"]["generations_published"], 1);
-    assert!(check_cache_dir(&pkg).join("head.json").is_file());
-    assert!(!pkg.join("target/faber/ir/v1/head.json").exists());
+    assert!(check_cache_dir(&pkg).join("heads/check.json").is_file());
+    assert!(!check_cache_dir(&pkg).join("check").exists());
+    assert!(!check_cache_dir(&pkg).join("heads/wasm-build.json").exists());
+    assert!(!check_cache_dir(&pkg).join("heads/wasm-emit.json").exists());
 
     // 2. Warm no-op achieves 0 module analyses and exact hit.
     let c2 = counts_dir.join("warm.json");

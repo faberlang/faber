@@ -51,7 +51,7 @@ import oracle_clean_vs_reuse as oracle  # noqa: E402
 import provider_mutation_matrix as pmm  # noqa: E402
 
 SCHEMA_VERSION = 1
-CACHE_REL_ROOT = pathlib.Path("target") / "faber" / "ir" / "v1"
+CACHE_REL_ROOT = pathlib.Path("target") / "faber" / "ir" / "v2"
 PHASE_COUNTS_ENV = "FABER_PHASE_COUNTS_PATH"
 IR_CACHE_ENV = "FABER_IR_CACHE"
 IR_CACHE_BYPASS_ENV = "FABER_IR_CACHE_BYPASS"
@@ -132,7 +132,7 @@ def snapshot_cache_store(package_dir: pathlib.Path) -> StoreSnapshot:
             return ()
         return tuple(sorted(p.name for p in sub.iterdir() if p.is_file()))
 
-    head_path = root / "head.json"
+    head_path = root / "heads" / "wasm-build.json"
     head_present = head_path.is_file()
     head_sha = hashlib.sha256(head_path.read_bytes()).hexdigest() if head_present else None
 
@@ -796,7 +796,7 @@ def run_fault_matrix(
         env = _setup_plugin_home(root / "home", plugin_path)
         out = root / "out"
         _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
-        (pkg / CACHE_REL_ROOT / "head.json").write_text('{"schema_version":1,"broken":', encoding="utf-8")
+        (pkg / CACHE_REL_ROOT / "heads" / "wasm-build.json").write_text('{"schema_version":2,"broken":', encoding="utf-8")
         heal = _common_build(pkg, vhome, env, out, {IR_CACHE_ENV: "1"})
         ref = _make_clean_oracle_result(
             faber_path=faber_path, plugin_path=plugin_path, package_dir=pkg, vendor_home=vhome,
@@ -1058,6 +1058,7 @@ def run_fault_matrix(
 
             pins_dir = pkg / CACHE_REL_ROOT / "pins"
             active_pins = sorted(p.name for p in pins_dir.iterdir() if p.is_file()) if pins_dir.is_dir() else []
+            lock_held = (pkg / CACHE_REL_ROOT / "lifetime.lock").is_file()
             # Verify staged transport view and active pin coexist while plugin runs.
             # Delete unpinned tmp/ files while leaving pinned generation & blobs intact.
             tmp_dir = pkg / CACHE_REL_ROOT / "tmp"
@@ -1078,7 +1079,7 @@ def run_fault_matrix(
         wic = warm["phase_counts"]["ir_cache"]
         passed = (
             ok
-            and bool(active_pins)
+            and (bool(active_pins) or lock_held)
             and not snap_after.pins
             and wic["exact_hits"] == 1
             and wic["blobs_written"] == 0

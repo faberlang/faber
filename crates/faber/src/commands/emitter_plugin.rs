@@ -425,6 +425,7 @@ pub(crate) fn emit(
             preflight_package: preflight.package,
             deferred_preflight,
             cache_mode,
+            program_requires: &[],
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -484,6 +485,7 @@ pub(crate) fn emit_cache(
             preflight_package: None,
             deferred_preflight: None,
             cache_mode: None,
+            program_requires: &[],
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
@@ -512,6 +514,7 @@ pub(crate) fn emit_cache_with(
             preflight_package: None,
             deferred_preflight: None,
             cache_mode: None,
+            program_requires: &[],
         },
         |_| true,
         prepare,
@@ -532,6 +535,7 @@ struct EmitRequest<'a> {
     preflight_package: Option<super::emitter_package::AnalyzedPreflightPackage>,
     deferred_preflight: Option<radix::program::ir_cache::PackageRouteKind>,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+    program_requires: &'a [(Tier, &'a [RequiredFeature])],
 }
 
 struct PreparedCacheTarget {
@@ -739,6 +743,38 @@ fn emit_with_mode(
     )
 }
 
+/// [`emit`] with injected tier preparation and explicit per-tier `requires` feature tags.
+#[cfg(all(test, feature = "private-tests"))]
+pub(crate) fn emit_with_requirements(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    output: Option<&Path>,
+    program_requires: &[(Tier, &[RequiredFeature])],
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin,
+            output,
+            build_dir: None,
+            cache: false,
+            package: false,
+            emit_library: false,
+            library_home: None,
+            rational: None,
+            preflight_package: None,
+            deferred_preflight: None,
+            cache_mode: None,
+            program_requires,
+        },
+        |_| true,
+        prepare,
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn emit_with_mode_checked(
@@ -768,6 +804,7 @@ fn emit_with_mode_checked(
             preflight_package: None,
             deferred_preflight: None,
             cache_mode: None,
+            program_requires: &[],
         },
         tier_available,
         prepare,
@@ -1024,6 +1061,7 @@ fn emit_with_artifact(
         preflight_package,
         deferred_preflight,
         cache_mode,
+        program_requires,
     } = request;
     let target = canonical_external_target(target);
     let path = discover(target)
@@ -1039,7 +1077,13 @@ fn emit_with_artifact(
             "--library is not supported for this target",
         ));
     }
-    let extension = caps.check_dispatch(package, build_dir.is_some(), tier_available)?;
+    let (extension, negotiated_tiers) = caps.check_dispatch_negotiated(
+        package,
+        build_dir.is_some(),
+        tier_available,
+        HostTierSupport::current,
+        program_requires,
+    )?;
     if runnable {
         caps.check_host_run(package, tier_available)?;
     }
@@ -1542,6 +1586,28 @@ fn emit_with_artifact(
         let kir_profile = caps.kir_profile();
         let mut documents = Vec::with_capacity(caps.input_tiers.len());
         for request in &caps.input_tiers {
+            let negotiated = negotiated_tiers
+                .iter()
+                .find(|entry| entry.tier == request.tier)
+                .copied();
+            let mir_arena = request.tier == Tier::Mir
+                && matches!(
+                    negotiated,
+                    Some(NegotiatedTier {
+                        family: WireFamily::Legacy,
+                        version: PACKAGE_MIR_SCHEMA,
+                        ..
+                    })
+                );
+            let mir_legacy_standalone = request.tier == Tier::Mir
+                && matches!(
+                    negotiated,
+                    Some(NegotiatedTier {
+                        family: WireFamily::Legacy,
+                        version: MIR_SCHEMA,
+                        ..
+                    })
+                );
             let tier_input = TierInput {
                 input,
                 stdin,
@@ -1549,8 +1615,7 @@ fn emit_with_artifact(
                 emit_library: emit_library && request.tier == Tier::Air && caps.standalone_air,
                 host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
                 omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
-                mir_arena: request.tier == Tier::Mir
-                    && request.schema_version == PACKAGE_MIR_SCHEMA,
+                mir_arena,
                 kir_profile: if request.tier == Tier::Kir {
                     kir_profile
                 } else {
@@ -1563,7 +1628,7 @@ fn emit_with_artifact(
                 // Schema 2 omits type and layout arenas, so its type IDs cannot
                 // establish absence of rational. Inspect a companion arena document
                 // made from the same input before handing the legacy payload off.
-                if request.tier == Tier::Mir && request.schema_version == MIR_SCHEMA {
+                if mir_legacy_standalone {
                     let arena_input = TierInput {
                         mir_arena: true,
                         ..tier_input
@@ -2289,6 +2354,7 @@ pub(super) fn external_build(
             preflight_package: preflight.package,
             deferred_preflight,
             cache_mode,
+            program_requires: &[],
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),

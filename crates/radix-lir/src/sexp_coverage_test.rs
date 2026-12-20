@@ -266,6 +266,16 @@ fn term_name(term: &Term) -> &'static str {
     }
 }
 
+fn codec_error_name(err: &CodecError) -> &'static str {
+    match err {
+        CodecError::Syntax(_) => "syntax",
+        CodecError::InvalidEnvelope => "invalid-envelope",
+        CodecError::UnsupportedSchema(_) => "unsupported-schema",
+        CodecError::LegacyTargetField => "legacy-target-field",
+        CodecError::Malformed(_) => "malformed",
+    }
+}
+
 fn error_name(err: &ValidationError) -> &'static str {
     match err {
         ValidationError::DuplicateFunction(_) => "duplicate-function",
@@ -1117,14 +1127,22 @@ fn codec_accept_agrees_with_named_validation() {
     }
 
     let rejected = "(lir (schema 99) (name \"x\") (functions))";
-    assert!(decode(rejected).is_err());
+    let err = decode(rejected).expect_err("unsupported schema rejected");
+    assert_eq!(codec_error_name(&err), "unsupported-schema");
+    assert_eq!(err, CodecError::UnsupportedSchema(99));
+
+    let legacy = "(lir (schema 1) (name \"x\") (target \"clif-host\"))";
+    let err = decode(legacy).expect_err("legacy target rejected");
+    assert_eq!(codec_error_name(&err), "legacy-target-field");
+    assert_eq!(err, CodecError::LegacyTargetField);
 }
 
 #[test]
-fn decode_envelope_any_order_duplicates_and_omitted_functions() {
-    // Doc §1: decoder accepts fields after `(schema 1)` in any order,
-    // duplicate `name` overwrite, duplicate sections append,
-    // and `functions` may be omitted. Unknown heads are rejected.
+fn decode_envelope_any_order_and_omitted_functions() {
+    // Doc §1: decoder accepts `name`, `data`, `imports`, `entries`, and
+    // `functions` after `(schema 1)` in any order, and `functions` may be
+    // omitted. Duplicate envelope fields, legacy `(target ...)`, and unknown
+    // heads are rejected.
     let omitted = decode("(lir (schema 1) (name \"x\"))").expect("omitted functions decodes");
     assert_eq!(omitted.name, "x");
     assert!(omitted.functions.is_empty());
@@ -1135,19 +1153,43 @@ fn decode_envelope_any_order_duplicates_and_omitted_functions() {
         )
     };
     let reordered = format!(
-        "(lir (schema 1) (functions {}) (name \"first\") (name \"second\") (functions {}))",
+        "(lir (schema 1) (functions {} {}) (name \"reordered\"))",
         leaf_text(0, "f0"),
         leaf_text(1, "f1")
     );
-    let decoded = decode(&reordered).expect("reordered/duplicate heads decode");
-    assert_eq!(decoded.name, "second");
+    let decoded = decode(&reordered).expect("reordered heads decode");
+    assert_eq!(decoded.name, "reordered");
     assert_eq!(
         decoded.functions.iter().map(|f| f.id).collect::<Vec<_>>(),
         vec![FuncId(0), FuncId(1)]
     );
 
+    let duplicate_name = "(lir (schema 1) (name \"first\") (name \"second\"))";
+    assert_eq!(
+        decode(duplicate_name),
+        Err(CodecError::Malformed("duplicate field `name`".to_owned()))
+    );
+
+    let duplicate_functions = format!(
+        "(lir (schema 1) (name \"x\") (functions {}) (functions {}))",
+        leaf_text(0, "f0"),
+        leaf_text(1, "f1")
+    );
+    assert_eq!(
+        decode(&duplicate_functions),
+        Err(CodecError::Malformed(
+            "duplicate field `functions`".to_owned()
+        ))
+    );
+
+    let legacy = "(lir (schema 1) (name \"x\") (target \"clif-host\"))";
+    assert_eq!(decode(legacy), Err(CodecError::LegacyTargetField));
+
     let unknown = "(lir (schema 1) (name \"x\") (bogus))";
-    assert!(decode(unknown).is_err());
+    assert_eq!(
+        decode(unknown),
+        Err(CodecError::Malformed("unknown field `bogus`".to_owned()))
+    );
 }
 
 fn agree(program: &Program) {

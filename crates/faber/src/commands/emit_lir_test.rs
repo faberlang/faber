@@ -470,12 +470,12 @@ fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() 
 fn host_lir_cache_route_hits_emits_byte_identical_and_respects_opt_out_and_bypass() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use radix::program::ir_cache::{CacheControlMode, STORE_RELATIVE_ROOT};
+    use radix::program::ir_cache::{CacheControlMode, STORE_V2_RELATIVE_ROOT};
 
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("probe.fab");
     fs::write(&src, LIR_FIXTURE).expect("write fixture");
-    let store_root = dir.path().join(STORE_RELATIVE_ROOT);
+    let store_root = dir.path().join(STORE_V2_RELATIVE_ROOT);
     let config = test_config();
     let target = radix_lir::Target::clif_host();
     let build_id = Some("git:test-612".to_owned());
@@ -1018,7 +1018,7 @@ fn host_lir_cache_route_recovers_from_corrupt_blobs_and_unknown_build_identity()
     // 2. Store a wrong-schema payload with intact SHA-256 (Gate 3 validator rejection).
     let wrong_schema = fresh.replacen("(schema 1)", "(schema 2)", 1);
     let cache = HostLirCache::new(ManagedCache::new(
-        GenerationStore::new(&store_root),
+        GenerationStore::for_v2_route(&store_root, radix::program::ir_cache::V2HeadRoute::lir()),
         CacheControlMode::Enabled,
         StorageBudget::default(),
         StoreFaultPolicy::FailOpen,

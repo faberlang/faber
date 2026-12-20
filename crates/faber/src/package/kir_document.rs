@@ -13,9 +13,9 @@ use radix::program::ir_cache::{
     PACKAGE_KIR_CACHE_SCHEMA_VERSION, POLICY_FINGERPRINT_SCHEMA_VERSION, PackageKirAssociations,
     PackageKirCache, PackageKirCacheError, PackageKirCacheKeyInputs, PackageKirComputeOutcome,
     PackageKirKernelGraph, PackageKirOptions, PackageKirValidationMode, ProducerIdentity,
-    ProviderCarriageMode, ReaderPackFingerprint, STORE_RELATIVE_ROOT, Sha256Hex,
-    SourcePolicyInputs, StorageBudget, StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy,
-    TierPolicy, TierProfile, capture_device_demand_snapshot, is_supported_kir_profile,
+    ProviderCarriageMode, ReaderPackFingerprint, STORE_V2_RELATIVE_ROOT, Sha256Hex,
+    SourcePolicyInputs, StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy, TierPolicy,
+    TierProfile, V2HeadRoute, capture_device_demand_snapshot, is_supported_kir_profile,
     normalize_source_path, reader_pack_rows_digest,
 };
 use radix::program::library::LibraryInterfaceCache;
@@ -63,8 +63,8 @@ pub fn emit_documents(
 /// `cache_mode`.
 ///
 /// Only `Some(CacheControlMode::Enabled)` consults [`PackageKirCache`] under
-/// `<package_root>/target/faber/ir/v1`; `None` and `Some(CacheControlMode::Bypass)`
-/// compile cold without touching the cache store.
+/// `<package_root>/target/faber/ir/v2` (head `heads/kir.json`); `None` and
+/// `Some(CacheControlMode::Bypass)` compile cold without touching the cache store.
 ///
 /// # Errors
 /// Source/package diagnostics, device-program construction diagnostics, or a
@@ -159,11 +159,12 @@ pub fn emit_documents_with_cache_mode(
         return Ok((doc, None));
     };
 
-    let store = GenerationStore::new(request.store_root);
+    let store = GenerationStore::for_v2_route(request.store_root, V2HeadRoute::kir());
+    let budget = super::ir_cache_control::resolve_storage_budget_from_env();
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
-        StorageBudget::default(),
+        budget,
         StoreFaultPolicy::FailOpen,
     );
     let cache = PackageKirCache::new(managed);
@@ -386,7 +387,7 @@ fn build_cache_request(
     )?;
 
     Some(PackageKirCacheRequest {
-        store_root: package.spec.package_root.join(STORE_RELATIVE_ROOT),
+        store_root: package.spec.package_root.join(STORE_V2_RELATIVE_ROOT),
         inputs,
         policy,
     })

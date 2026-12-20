@@ -12,7 +12,7 @@ const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
 const FRAG_DIR_ENV: &str = "FABER_WASM_FRAGMENT_CACHE_DIR";
 const FRAG_STATS_ENV: &str = "FABER_WASM_FRAGMENT_STATS_FILE";
-const STORE_REL: &str = "target/faber/ir/v1";
+const STORE_REL: &str = "target/faber/ir/v2";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EntryMeta {
@@ -683,13 +683,22 @@ fn check_test_run_no_ir_cache_ignore_opt_in_and_preseeded_store() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    assert!(store.join("check").exists(), "check cache must be seeded");
     assert!(
-        test_store.join("test").exists(),
+        store.join("heads/check.json").is_file(),
+        "check cache must be seeded"
+    );
+    assert!(
+        store.join("heads/run.json").is_file(),
+        "run cache must be seeded"
+    );
+    assert!(
+        test_store.join("heads/test.json").is_file(),
         "test cache must be seeded"
     );
-    corrupt_one_blob(&store.join("check"));
-    corrupt_one_blob(&test_store.join("test"));
+    assert!(!store.join("check").exists(), "no nested check/ store");
+    assert!(!test_store.join("test").exists(), "no nested test/ store");
+    corrupt_one_blob(&store);
+    corrupt_one_blob(&test_store);
     let before_pkg = snapshot_tree(&store);
     let before_test = snapshot_tree(&test_store);
     pause_for_mtime_granularity();

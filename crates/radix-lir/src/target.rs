@@ -161,8 +161,9 @@ impl Target {
 
     /// 4-byte-pointer consumer profile (`wasm32`). Not a LIR target: canonical LIR pointers
     /// stay 8 bytes and this consumer narrows (`Ptr <-> I64`, `PtrAdd`, `Load`/`Store` of
-    /// `Ty::Ptr`) at its own lowering/oracle run. Omits [`Feature::Simd128`],
-    /// [`Feature::I128Arith`], [`Feature::Fma`], and [`Feature::MulOvf64`] so
+    /// `Ty::Ptr`) at its own lowering/oracle run. Omits [`Feature::I128Arith`],
+    /// [`Feature::Fma`], [`Feature::Simd128`], [`Feature::Atomics`],
+    /// [`Feature::SaturatingArith`], and [`Feature::MulOvf64`] so
     /// [`crate::capability::report`] names them missing for this consumer.
     pub fn wasm32() -> Self {
         Self {

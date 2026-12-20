@@ -25,6 +25,7 @@ pub enum CodecError {
     Syntax(SexpError),
     InvalidEnvelope,
     UnsupportedSchema(u64),
+    LegacyTargetField,
     Malformed(String),
 }
 
@@ -34,6 +35,9 @@ impl fmt::Display for CodecError {
             Self::Syntax(err) => write!(f, "{err}"),
             Self::InvalidEnvelope => f.write_str("invalid LIR S-expression envelope"),
             Self::UnsupportedSchema(v) => write!(f, "unsupported LIR schema {v}"),
+            Self::LegacyTargetField => f.write_str(
+                "legacy LIR `(target ...)` envelope field is refused in target-free schema 1",
+            ),
             Self::Malformed(msg) => f.write_str(msg),
         }
     }
@@ -1073,6 +1077,10 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
     }
 
     let mut name: Option<String> = None;
+    let mut seen_data = false;
+    let mut seen_imports = false;
+    let mut seen_entries = false;
+    let mut seen_functions = false;
     let mut data = Vec::new();
     let mut imports = Vec::new();
     let mut entries = Vec::new();
@@ -1084,8 +1092,21 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
             return Err(CodecError::Malformed("empty top-level field".to_owned()));
         }
         match expect_sym(&items[0], "field")? {
-            "name" if items.len() == 2 => name = Some(expect_str(&items[1], "name")?.to_owned()),
+            "target" => return Err(CodecError::LegacyTargetField),
+            "name" => {
+                if items.len() != 2 {
+                    return Err(CodecError::Malformed("malformed name".to_owned()));
+                }
+                if name.is_some() {
+                    return Err(CodecError::Malformed("duplicate field `name`".to_owned()));
+                }
+                name = Some(expect_str(&items[1], "name")?.to_owned());
+            }
             "data" => {
+                if seen_data {
+                    return Err(CodecError::Malformed("duplicate field `data`".to_owned()));
+                }
+                seen_data = true;
                 for obj in &items[1..] {
                     let o = expect_list(obj, "data obj")?;
                     if (o.len() != 6 && o.len() != 7) || expect_sym(&o[0], "obj")? != "obj" {
@@ -1137,6 +1158,12 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
                 }
             }
             "imports" => {
+                if seen_imports {
+                    return Err(CodecError::Malformed(
+                        "duplicate field `imports`".to_owned(),
+                    ));
+                }
+                seen_imports = true;
                 for imp in &items[1..] {
                     let il = expect_list(imp, "import")?;
                     if il.len() != 4 || expect_sym(&il[0], "import")? != "import" {
@@ -1150,6 +1177,12 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
                 }
             }
             "entries" => {
+                if seen_entries {
+                    return Err(CodecError::Malformed(
+                        "duplicate field `entries`".to_owned(),
+                    ));
+                }
+                seen_entries = true;
                 for ent in &items[1..] {
                     let el = expect_list(ent, "entry")?;
                     if el.len() != 4 || expect_sym(&el[0], "entry")? != "entry" {
@@ -1166,6 +1199,12 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
                 }
             }
             "functions" => {
+                if seen_functions {
+                    return Err(CodecError::Malformed(
+                        "duplicate field `functions`".to_owned(),
+                    ));
+                }
+                seen_functions = true;
                 for f in &items[1..] {
                     functions.push(parse_function(f)?);
                 }

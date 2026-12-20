@@ -18,7 +18,7 @@ use radix::program::ir_cache::{
     NegotiatedCapabilities, NormaIdentity, ObservedImport, POLICY_FINGERPRINT_SCHEMA_VERSION,
     PackageInputFingerprint, PackageInstanceId, PackageLinkKind, PackageLinkRecord,
     PackageRouteKind, PayloadDigest, PayloadEncoding, PreflightAdmissionFacts, ProducerIdentity,
-    ProviderCarriageMode, ReaderPackFingerprint, STORE_RELATIVE_ROOT, Sha256Hex,
+    ProviderCarriageMode, ReaderPackFingerprint, STORE_V2_RELATIVE_ROOT, Sha256Hex,
     SourcePolicyInputs, TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile,
     TierSchemaSpec, ValidatedModuleDocument, ValidatedPackagePublishInput, WASM_TARGET_NAME,
     WholePackageBuildOutcome, WholePackageReuseRequest, inspect_signature_trailer,
@@ -322,7 +322,10 @@ fn publish_reduced_nested_package(pkg_root: &Path, smuggle_local_provider: bool)
         frontend_skip_library_facts: None,
     };
 
-    let store = radix::program::ir_cache::GenerationStore::new(pkg_root.join(STORE_RELATIVE_ROOT));
+    let store = radix::program::ir_cache::GenerationStore::for_v2_route(
+        pkg_root.join(STORE_V2_RELATIVE_ROOT),
+        radix::program::ir_cache::V2HeadRoute::wasm_build(),
+    );
     publish_validated_package(
         &store,
         &reuse_request,
@@ -788,11 +791,11 @@ fn ir_export_standalone_exports_complete_carriage_deterministically_and_fails_cl
     ]);
     assert!(!no_cache_res.status.success());
     assert!(!no_cache_out.exists());
-    assert!(!uncached.join(STORE_RELATIVE_ROOT).exists());
+    assert!(!uncached.join(STORE_V2_RELATIVE_ROOT).exists());
 
     // 2. Publish validated reduced package cache with nested same-spelling ./util imports.
     publish_reduced_nested_package(&pkg_root, false);
-    let store_root = pkg_root.join(STORE_RELATIVE_ROOT);
+    let store_root = pkg_root.join(STORE_V2_RELATIVE_ROOT);
     let store_before = collect_store_snapshot(&store_root);
 
     let out_a = isolated_dir.join("standalone_a.fab");

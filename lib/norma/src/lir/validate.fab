@@ -1,0 +1,1045 @@
++++ toml
+locale = "en"
+
++++ faber
+# Structural, SSA, dominance, type, and ABI validation for target-free LIR schema 1.
+#
+# Matches crates/radix-lir/src/validate.rs (all 21 named ValidationErrors,
+# zero Target dependency).
+import from "norma:lir/types"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+
+@ public
+class ValidatedLir {
+    let program.Program program
+}
+
+@ public
+union ValidationError {
+    DuplicateFunction {
+        int id
+    },
+    DuplicateImport {
+        int id
+    },
+    DuplicateData {
+        int id
+    },
+    UnknownEntryFunction {
+        string entry
+        int func
+    },
+    TooManyReturns {
+        string func
+        types.CallConv cc
+        int count
+        int limit
+    },
+    EmptyFunction {
+        string func
+    },
+    EntryBlockNotZero {
+        string func
+        int first
+    },
+    EntryParamsMismatch {
+        string func
+    },
+    DuplicateBlock {
+        string func
+        int block
+    },
+    DuplicateSlot {
+        string func
+        int slot
+    },
+    InvalidSlotAlign {
+        string func
+        int slot
+        int align
+    },
+    InvalidMemAlign {
+        string func
+        int block
+        int align
+    },
+    DuplicateValueDef {
+        string func
+        int val
+    },
+    UndefinedValue {
+        string func
+        int block
+        int val
+    },
+    UnknownBlock {
+        string func
+        int from_bb
+        int target
+    },
+    BlockArgMismatch {
+        string func
+        int from_bb
+        int target
+    },
+    UnknownSlot {
+        string func
+        int block
+        int slot
+    },
+    UnknownData {
+        string func
+        int block
+        int data
+    },
+    UnknownCallee {
+        string func
+        int block
+        int callee
+    },
+    UnknownImport {
+        string func
+        int block
+        int import_id
+    },
+    TypeMismatch {
+        string func
+        int block
+        string detail
+    }
+}
+
+@ public
+fn error_name(ValidationError err) → string {
+    match err {
+        case DuplicateFunction let ? then return "duplicate-function"
+        case DuplicateImport let ? then return "duplicate-import"
+        case DuplicateData let ? then return "duplicate-data"
+        case UnknownEntryFunction let ?, ? then return "unknown-entry-function"
+        case TooManyReturns let ?, ?, ?, ? then return "too-many-returns"
+        case EmptyFunction let ? then return "empty-function"
+        case EntryBlockNotZero let ?, ? then return "entry-block-not-zero"
+        case EntryParamsMismatch let ? then return "entry-params-mismatch"
+        case DuplicateBlock let ?, ? then return "duplicate-block"
+        case DuplicateSlot let ?, ? then return "duplicate-slot"
+        case InvalidSlotAlign let ?, ?, ? then return "invalid-slot-align"
+        case InvalidMemAlign let ?, ?, ? then return "invalid-mem-align"
+        case DuplicateValueDef let ?, ? then return "duplicate-value-def"
+        case UndefinedValue let ?, ?, ? then return "undefined-value"
+        case UnknownBlock let ?, ?, ? then return "unknown-block"
+        case BlockArgMismatch let ?, ?, ? then return "block-arg-mismatch"
+        case UnknownSlot let ?, ?, ? then return "unknown-slot"
+        case UnknownData let ?, ?, ? then return "unknown-data"
+        case UnknownCallee let ?, ?, ? then return "unknown-callee"
+        case UnknownImport let ?, ?, ? then return "unknown-import"
+        case TypeMismatch let ?, ?, ? then return "type-mismatch"
+    }
+}
+
+@ public
+fn format_error(ValidationError err) → string {
+    match err {
+        case DuplicateFunction let id then return "duplicate function id fn§"(id)
+        case DuplicateImport let id then return "duplicate import id imp§"(id)
+        case DuplicateData let id then return "duplicate data id data§"(id)
+        case UnknownEntryFunction let entry, func then return "entry `§` references unknown function fn§"(entry, func)
+        case TooManyReturns let func, cc, count, limit then return "fn `§` (§) returns § values; max is §"(func, types.cc_name(cc), count, limit)
+        case EmptyFunction let func then return "fn `§` has no basic blocks"(func)
+        case EntryBlockNotZero let func, first then return "fn `§` entry block must be bb0, found bb§"(func, first)
+        case EntryParamsMismatch let func then return "fn `§` bb0 params do not match signature params"(func)
+        case DuplicateBlock let func, block then return "fn `§` defines duplicate block bb§"(func, block)
+        case DuplicateSlot let func, slot then return "fn `§` defines duplicate slot s§"(func, slot)
+        case InvalidSlotAlign let func, slot, align then return "fn `§` slot s§ has non-power-of-two align §"(func, slot, align)
+        case InvalidMemAlign let func, block, align then return "fn `§` bb§ has non-power-of-two memory align §"(func, block, align)
+        case DuplicateValueDef let func, val then return "fn `§` defines SSA value v§ more than once"(func, val)
+        case UndefinedValue let func, block, val then return "fn `§` bb§ uses undefined or non-dominating v§"(func, block, val)
+        case UnknownBlock let func, from_bb, target then return "fn `§` bb§ branches to unknown bb§"(func, from_bb, target)
+        case BlockArgMismatch let func, from_bb, target then return "fn `§` bb§ -> bb§ block argument count/type mismatch"(func, from_bb, target)
+        case UnknownSlot let func, block, slot then return "fn `§` bb§ references unknown slot s§"(func, block, slot)
+        case UnknownData let func, block, data then return "fn `§` bb§ references unknown data data§"(func, block, data)
+        case UnknownCallee let func, block, callee then return "fn `§` bb§ calls unknown fn§"(func, block, callee)
+        case UnknownImport let func, block, import_id then return "fn `§` bb§ calls unknown imp§"(func, block, import_id)
+        case TypeMismatch let func, block, detail then return "fn `§` bb§: §"(func, block, detail)
+    }
+}
+
+fn is_power_of_two(int n) → bool {
+    if n ≼ 0 then return false
+
+    mut int x ← n
+
+    for ∞ while x ≻ 1 {
+        if x % 2 ≢ 0 then return false
+
+        x ← x / 2
+    }
+
+    return true
+}
+
+fn ty_lists_eq(list<types.Ty> a, list<types.Ty> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        if ¬ types.ty_eq(a[i], b[i]) then return false
+    }
+
+    return true
+}
+
+fn term_successors(ir.Term term) → list<int> {
+    match term {
+        case Jump let target, ? then return [target]
+        case Branch let ?, then_bb, ?, else_bb, ? then return [then_bb, else_bb]
+        case Switch let ?, cases, default_bb, ? {
+            mut list<int> out ← []
+
+            for from cases let c {
+                out.append(c.target)
+            }
+
+            out.append(default_bb)
+            return out
+        }
+        case Return let ? then return []
+        case Trap let ?, ? then return []
+        case Unreachable then return []
+    }
+}
+
+fn get_int_list(map<int, list<int>> m, int key) → list<int> {
+    let list<int> ∪ none found ← m.get(key)
+
+    if found ≢ null then return found
+
+    return []
+}
+
+fn get_bool_map(map<int, map<int, bool>> m, int key) → map<int, bool> {
+    let map<int, bool> ∪ none found ← m.get(key)
+
+    if found ≢ null then return found
+
+    return empty
+}
+
+fn get_binding_list(map<int, list<ir.ValBinding>> m, int key) → list<ir.ValBinding> {
+    let list<ir.ValBinding> ∪ none found ← m.get(key)
+
+    if found ≢ null then return found
+
+    return []
+}
+
+fn compute_dominators(program.Function func) → map<int, map<int, bool>> {
+    mut map<int, bool> valid_blocks ← empty
+
+    for from func.blocks let b {
+        valid_blocks[b.id] ← true
+    }
+
+    mut map<int, list<int>> preds ← empty
+    mut map<int, list<int>> succs ← empty
+
+    for from func.blocks let b {
+        mut list<int> s ← []
+
+        for from term_successors(b.term) let target {
+            if valid_blocks.has(target) {
+                s.append(target)
+                mut list<int> pl ← get_int_list(preds, target)
+                pl.append(b.id)
+                preds[target] ← pl
+            }
+        }
+
+        succs[b.id] ← s
+    }
+
+    mut map<int, bool> reachable ← empty
+
+    if valid_blocks.has(0) {
+        mut list<int> queue ← [0]
+        mut int qhead ← 0
+
+        for ∞ while qhead ≺ queue.length() {
+            let int cur ← queue[qhead]
+            qhead ↑
+
+            if ¬ reachable.has(cur) {
+                reachable[cur] ← true
+                let list<int> nexts ← get_int_list(succs, cur)
+
+                for from nexts let nx {
+                    if ¬ reachable.has(nx) then queue.append(nx)
+                }
+            }
+        }
+    }
+
+    mut map<int, map<int, bool>> doms ← empty
+    let list<int> reach_keys ← reachable.keys()
+
+    for from reach_keys let b {
+        mut map<int, bool> initial ← empty
+
+        if b ≡ 0 {
+            initial[0] ← true
+        }
+        else {
+            for from reach_keys let rk {
+                initial[rk] ← true
+            }
+        }
+
+        doms[b] ← initial
+    }
+
+    mut bool changed ← true
+
+    for ∞ while changed {
+        changed ← false
+
+        for from func.blocks let block {
+            let int b ← block.id
+
+            if b ≡ 0 or ¬ reachable.has(b) then continue
+
+            let list<int> p_list ← get_int_list(preds, b)
+            mut list<int> reach_preds ← []
+
+            for from p_list let p {
+                if reachable.has(p) then reach_preds.append(p)
+            }
+
+            if reach_preds.length() ≡ 0 then continue
+
+            let map<int, bool> first_dom ← get_bool_map(doms, reach_preds[0])
+            mut map<int, bool> next_dom ← empty
+
+            for from first_dom.keys() let cand {
+                mut bool in_all ← true
+
+                for range 1 ‥ reach_preds.length() let pi {
+                    let map<int, bool> other ← get_bool_map(doms, reach_preds[pi])
+
+                    if ¬ other.has(cand) {
+                        in_all ← false
+                        break
+                    }
+                }
+
+                if in_all then next_dom[cand] ← true
+            }
+
+            next_dom[b] ← true
+            let map<int, bool> old_dom ← get_bool_map(doms, b)
+
+            if next_dom.length() ≢ old_dom.length() {
+                doms[b] ← next_dom
+                changed ← true
+            }
+            else {
+                mut bool diff ← false
+
+                for from next_dom.keys() let k {
+                    if ¬ old_dom.has(k) {
+                        diff ← true
+                        break
+                    }
+                }
+
+                if diff {
+                    doms[b] ← next_dom
+                    changed ← true
+                }
+            }
+        }
+    }
+
+    return doms
+}
+
+fn lookup_val(string fname, int bid, int v, map<int, types.Ty> available, mut list<ValidationError> errors) → types.Ty ∪ none {
+    let types.Ty ∪ none found ← available.get(v)
+
+    if found ≢ null then return found
+
+    errors.append(variant UndefinedValue { func ← fname, block ← bid, val ← v })
+    return null
+}
+
+fn check_single_res(string fname, int bid, ir.Inst inst, types.Ty expected, mut list<ValidationError> errors) {
+    if inst.results.length() ≢ 1 or ¬ types.ty_eq(inst.results[0].ty, expected) {
+        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "expected single result of type §"(types.ty_name(expected)) })
+    }
+}
+
+fn check_no_res(string fname, int bid, ir.Inst inst, string op_label, mut list<ValidationError> errors) {
+    if inst.results.length() ≢ 0 {
+        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ produces no results"(op_label) })
+    }
+}
+
+fn check_mem_align(string fname, int bid, types.MemFlags flags, mut list<ValidationError> errors) {
+    match flags.align {
+        case Bytes let align {
+            if ¬ is_power_of_two(align) {
+                errors.append(variant InvalidMemAlign { func ← fname, block ← bid, align ← align })
+            }
+        }
+        case _ then pass
+    }
+}
+
+fn check_call_sig(string fname, int bid, ir.Inst inst, types.Sig sig, list<int> args, string label, map<int, types.Ty> available, mut list<ValidationError> errors) {
+    mut list<types.Ty ∪ none> arg_tys ← []
+
+    for from args let a {
+        arg_tys.append(lookup_val(fname, bid, a, available, mut errors))
+    }
+
+    mut bool sig_match ← arg_tys.length() ≡ sig.params.length()
+
+    if sig_match {
+        for exclusive arg_tys.length() let i {
+            let types.Ty ∪ none got ← arg_tys[i]
+
+            if got ≡ null or ¬ types.ty_eq(got, sig.params[i]) {
+                sig_match ← false
+                break
+            }
+        }
+    }
+
+    mut list<types.Ty> ret_tys ← []
+
+    for from inst.results let r {
+        ret_tys.append(r.ty)
+    }
+
+    if ¬ sig_match or ¬ ty_lists_eq(ret_tys, sig.rets) {
+        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← label })
+    }
+}
+
+fn check_convert(string fname, int bid, ir.Inst inst, ir.ConvertOp cop, int src, types.Ty dst, map<int, types.Ty> available, mut list<ValidationError> errors) → void {
+    let types.Ty ∪ none st ← lookup_val(fname, bid, src, available, mut errors)
+
+    if st ≡ null then return
+
+    mut bool ok ← false
+
+    match cop {
+        case SExt {
+            let int ∪ none a ← types.ty_int_bits(st)
+            let int ∪ none b ← types.ty_int_bits(dst)
+            ok ← a ≢ null and b ≢ null and b ≻ a
+        }
+        case ZExt {
+            let int ∪ none a ← types.ty_int_bits(st)
+            let int ∪ none b ← types.ty_int_bits(dst)
+            ok ← a ≢ null and b ≢ null and b ≻ a
+        }
+        case ir.ConvertOp.Trunc {
+            let int ∪ none a ← types.ty_int_bits(st)
+            let int ∪ none b ← types.ty_int_bits(dst)
+            ok ← a ≢ null and b ≢ null and b ≺ a
+        }
+        case SIntToFloat then ok ← types.ty_is_int(st) and types.ty_is_float(dst)
+        case UIntToFloat then ok ← types.ty_is_int(st) and types.ty_is_float(dst)
+        case FloatToSInt let ? then ok ← types.ty_is_float(st) and types.ty_is_int(dst)
+        case FloatToUInt let ? then ok ← types.ty_is_float(st) and types.ty_is_int(dst)
+        case FloatPromote then ok ← types.ty_eq(st, variant types.Ty.F32) and types.ty_eq(dst, variant types.Ty.F64)
+        case FloatDemote then ok ← types.ty_eq(st, variant types.Ty.F64) and types.ty_eq(dst, variant types.Ty.F32)
+        case Bitcast {
+            let string sn ← types.ty_name(st)
+            let string dn ← types.ty_name(dst)
+            ok ← (sn ≡ "f32" and dn ≡ "i32") or (sn ≡ "i32" and dn ≡ "f32") or (sn ≡ "f64" and dn ≡ "i64") or (sn ≡ "i64" and dn ≡ "f64") or (sn ≡ "ptr" and dn ≡ "i64") or (sn ≡ "i64" and dn ≡ "ptr")
+        }
+    }
+
+    if ok {
+        check_single_res(fname, bid, inst, dst, mut errors)
+    }
+    else {
+        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "invalid convert from § to §"(types.ty_name(st), types.ty_name(dst)) })
+    }
+}
+
+fn check_atomic(string fname, int bid, ir.Inst inst, ir.AtomicOp aop, int addr, int ∪ none val, int ∪ none expected, map<int, types.Ty> available, mut list<ValidationError> errors) {
+    let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
+
+    if at ≢ null and ¬ types.ty_eq(at, variant types.Ty.Ptr) {
+        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic addr must be ptr, got §"(types.ty_name(at)) })
+    }
+
+    match aop {
+        case ir.AtomicOp.Load {
+            if val ≢ null or expected ≢ null {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic load takes no val or expected" })
+            }
+
+            if inst.results.length() ≢ 1 or ¬ types.ty_is_int(inst.results[0].ty) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic load must produce one int result" })
+            }
+        }
+        case ir.AtomicOp.Store {
+            if expected ≢ null {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic store takes no expected" })
+            }
+
+            if val ≡ null {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic store requires val" })
+            }
+            else {
+                let types.Ty ∪ none vt ← lookup_val(fname, bid, val, available, mut errors)
+
+                if vt ≢ null and ¬ types.ty_is_int(vt) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic store val must be int, got §"(types.ty_name(vt)) })
+                }
+            }
+
+            check_no_res(fname, bid, inst, "atomic store", mut errors)
+        }
+        case ir.AtomicOp.Add {
+            check_atomic_rmw(fname, bid, inst, "atomic add", val, expected, available, mut errors)
+        }
+        case ir.AtomicOp.Exchange {
+            check_atomic_rmw(fname, bid, inst, "atomic xchg", val, expected, available, mut errors)
+        }
+        case ir.AtomicOp.CompareExchange {
+            if val ≢ null and expected ≢ null {
+                let types.Ty ∪ none vt ← lookup_val(fname, bid, val, available, mut errors)
+                let types.Ty ∪ none et ← lookup_val(fname, bid, expected, available, mut errors)
+
+                if vt ≢ null and et ≢ null {
+                    if ¬ types.ty_is_int(vt) or ¬ types.ty_eq(vt, et) {
+                        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic cmpxchg val/expected must be the same int type, got (§, §)"(types.ty_name(vt), types.ty_name(et)) })
+                    }
+                    elif inst.results.length() ≢ 1 or ¬ types.ty_eq(inst.results[0].ty, vt) {
+                        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic cmpxchg must produce one result of type §"(types.ty_name(vt)) })
+                    }
+                }
+            }
+            else {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic cmpxchg requires both val and expected" })
+
+                if val ≢ null then lookup_val(fname, bid, val, available, mut errors)
+
+                if expected ≢ null then lookup_val(fname, bid, expected, available, mut errors)
+            }
+        }
+    }
+}
+
+fn check_atomic_rmw(string fname, int bid, ir.Inst inst, string name, int ∪ none val, int ∪ none expected, map<int, types.Ty> available, mut list<ValidationError> errors) → void {
+    if expected ≢ null {
+        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ takes no expected"(name) })
+    }
+
+    if val ≡ null {
+        errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ requires val"(name) })
+        return
+    }
+
+    let types.Ty ∪ none vt ← lookup_val(fname, bid, val, available, mut errors)
+
+    if vt ≢ null {
+        if ¬ types.ty_is_int(vt) {
+            errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ val must be int, got §"(name, types.ty_name(vt)) })
+        }
+        elif inst.results.length() ≢ 1 or ¬ types.ty_eq(inst.results[0].ty, vt) {
+            errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ must produce one result of type §"(name, types.ty_name(vt)) })
+        }
+    }
+}
+
+fn validate_inst(program.Function func, int bid, ir.Inst inst, map<int, types.Ty> available, map<int, bool> slots, map<int, program.Function> funcs, map<int, program.Import> imports, map<int, bool> datas, mut list<ValidationError> errors) {
+    let string fname ← func.name
+
+    match inst.op {
+        case Const let c then check_single_res(fname, bid, inst, ir.constant_ty(c), mut errors)
+        case IntBin let ?, lhs, rhs {
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
+            let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
+
+            if lt ≢ null and rt ≢ null {
+                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "integer binary op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
+                }
+                else {
+                    check_single_res(fname, bid, inst, lt, mut errors)
+                }
+            }
+        }
+        case IntBinSat let ?, lhs, rhs {
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
+            let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
+
+            if lt ≢ null and rt ≢ null {
+                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "integer binary op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
+                }
+                else {
+                    check_single_res(fname, bid, inst, lt, mut errors)
+                }
+            }
+        }
+        case Bit let ?, lhs, rhs {
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
+            let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
+
+            if lt ≢ null and rt ≢ null {
+                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "integer binary op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
+                }
+                else {
+                    check_single_res(fname, bid, inst, lt, mut errors)
+                }
+            }
+        }
+        case IntBinOvf let ?, lhs, rhs {
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
+            let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
+
+            if lt ≢ null and rt ≢ null {
+                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "overflow op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
+                }
+                elif inst.results.length() ≢ 2 or ¬ types.ty_eq(inst.results[0].ty, lt) or ¬ types.ty_eq(inst.results[1].ty, variant types.Ty.I8) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "overflow op must produce (§, i8)"(types.ty_name(lt)) })
+                }
+            }
+        }
+        case FloatBin let ?, lhs, rhs {
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
+            let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
+
+            if lt ≢ null and rt ≢ null {
+                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_float(lt) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "float binary op requires matching float operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
+                }
+                else {
+                    check_single_res(fname, bid, inst, lt, mut errors)
+                }
+            }
+        }
+        case Fma let a, b, c {
+            let types.Ty ∪ none ta ← lookup_val(fname, bid, a, available, mut errors)
+            let types.Ty ∪ none tb ← lookup_val(fname, bid, b, available, mut errors)
+            let types.Ty ∪ none tc ← lookup_val(fname, bid, c, available, mut errors)
+
+            if ta ≢ null and tb ≢ null and tc ≢ null {
+                if ¬ types.ty_eq(ta, tb) or ¬ types.ty_eq(tb, tc) or ¬ types.ty_is_float(ta) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "fma requires matching float operands, got §, §, §"(types.ty_name(ta), types.ty_name(tb), types.ty_name(tc)) })
+                }
+                else {
+                    check_single_res(fname, bid, inst, ta, mut errors)
+                }
+            }
+        }
+        case BitNot let v {
+            let types.Ty ∪ none t ← lookup_val(fname, bid, v, available, mut errors)
+
+            if t ≢ null {
+                if types.ty_is_int(t) {
+                    check_single_res(fname, bid, inst, t, mut errors)
+                }
+                else {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "bitnot requires integer operand, got §"(types.ty_name(t)) })
+                }
+            }
+        }
+        case Cmp let cop, lhs, rhs {
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
+            let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
+
+            if lt ≢ null and rt ≢ null {
+                let bool ok ← types.ty_eq(lt, rt) and (when ir.cmp_is_float(cop) then types.ty_is_float(lt) else (types.ty_is_int(lt) or types.ty_eq(lt, variant Ptr)))
+
+                if ok {
+                    check_single_res(fname, bid, inst, variant types.Ty.I8, mut errors)
+                }
+                else {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "cmp `§` invalid for § and §"(ir.cmp_name(cop), types.ty_name(lt), types.ty_name(rt)) })
+                }
+            }
+        }
+        case Select let cond, when_true, when_false {
+            let types.Ty ∪ none ct ← lookup_val(fname, bid, cond, available, mut errors)
+            let types.Ty ∪ none tt ← lookup_val(fname, bid, when_true, available, mut errors)
+            let types.Ty ∪ none ft ← lookup_val(fname, bid, when_false, available, mut errors)
+
+            if ct ≢ null and tt ≢ null and ft ≢ null {
+                if ¬ types.ty_eq(ct, variant types.Ty.I8) or ¬ types.ty_eq(tt, ft) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "select requires i8 cond and matching branches, got §, §, §"(types.ty_name(ct), types.ty_name(tt), types.ty_name(ft)) })
+                }
+                else {
+                    check_single_res(fname, bid, inst, tt, mut errors)
+                }
+            }
+        }
+        case Convert let cop, src, dst then check_convert(fname, bid, inst, cop, src, dst, available, mut errors)
+        case StackAddr let slot {
+            if ¬ slots.has(slot) then errors.append(variant UnknownSlot { func ← fname, block ← bid, slot ← slot })
+
+            check_single_res(fname, bid, inst, variant Ptr, mut errors)
+        }
+        case DataAddr let data {
+            if ¬ datas.has(data) then errors.append(variant UnknownData { func ← fname, block ← bid, data ← data })
+
+            check_single_res(fname, bid, inst, variant Ptr, mut errors)
+        }
+        case PtrAdd let base, offset {
+            let types.Ty ∪ none bt ← lookup_val(fname, bid, base, available, mut errors)
+            let types.Ty ∪ none ot ← lookup_val(fname, bid, offset, available, mut errors)
+
+            if bt ≢ null and ot ≢ null {
+                if ¬ types.ty_eq(bt, variant types.Ty.Ptr) or ¬ types.ty_eq(ot, variant types.Ty.I64) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "ptr.add requires (ptr, i64), got (§, §)"(types.ty_name(bt), types.ty_name(ot)) })
+                }
+                else {
+                    check_single_res(fname, bid, inst, variant Ptr, mut errors)
+                }
+            }
+        }
+        case Fence let ? then check_no_res(fname, bid, inst, "fence", mut errors)
+        case ir.Op.Load let addr, ?, ty, flags {
+            check_mem_align(fname, bid, flags, mut errors)
+            let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
+
+            if at ≢ null and ¬ types.ty_eq(at, variant Ptr) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "load addr must be ptr, got §"(types.ty_name(at)) })
+            }
+
+            check_single_res(fname, bid, inst, ty, mut errors)
+        }
+        case ir.Op.Store let addr, ?, val, flags {
+            check_mem_align(fname, bid, flags, mut errors)
+            let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
+
+            if at ≢ null and ¬ types.ty_eq(at, variant Ptr) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "store addr must be ptr, got §"(types.ty_name(at)) })
+            }
+
+            lookup_val(fname, bid, val, available, mut errors)
+            check_no_res(fname, bid, inst, "store", mut errors)
+        }
+        case MemCopy let dst, src, len {
+            let types.Ty ∪ none dt ← lookup_val(fname, bid, dst, available, mut errors)
+            let types.Ty ∪ none st ← lookup_val(fname, bid, src, available, mut errors)
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, len, available, mut errors)
+
+            if dt ≢ null and st ≢ null and lt ≢ null and (¬ types.ty_eq(dt, variant Ptr) or ¬ types.ty_eq(st, variant Ptr) or ¬ types.ty_is_int(lt)) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "memcpy requires (ptr, ptr, int), got (§, §, §)"(types.ty_name(dt), types.ty_name(st), types.ty_name(lt)) })
+            }
+
+            check_no_res(fname, bid, inst, "memcpy", mut errors)
+        }
+        case MemZero let dst, len {
+            let types.Ty ∪ none dt ← lookup_val(fname, bid, dst, available, mut errors)
+            let types.Ty ∪ none lt ← lookup_val(fname, bid, len, available, mut errors)
+
+            if dt ≢ null and lt ≢ null and (¬ types.ty_eq(dt, variant Ptr) or ¬ types.ty_is_int(lt)) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "memzero requires (ptr, int), got (§, §)"(types.ty_name(dt), types.ty_name(lt)) })
+            }
+
+            check_no_res(fname, bid, inst, "memzero", mut errors)
+        }
+        case Call let callee, args {
+            let program.Function ∪ none target_fn ← funcs.get(callee)
+
+            if target_fn ≡ null {
+                errors.append(variant UnknownCallee { func ← fname, block ← bid, callee ← callee })
+            }
+            else {
+                check_call_sig(fname, bid, inst, target_fn.sig, args, "call to `§` signature mismatch"(target_fn.name), available, mut errors)
+            }
+        }
+        case CallImport let import_id, args {
+            let program.Import ∪ none imp ← imports.get(import_id)
+
+            if imp ≡ null {
+                errors.append(variant UnknownImport { func ← fname, block ← bid, import_id ← import_id })
+            }
+            else {
+                check_call_sig(fname, bid, inst, imp.sig, args, "call to import `§` signature mismatch"(imp.name), available, mut errors)
+            }
+        }
+        case CallIndirect let callee, sig, args {
+            let types.Ty ∪ none ct ← lookup_val(fname, bid, callee, available, mut errors)
+
+            if ct ≢ null and ¬ types.ty_eq(ct, variant Ptr) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "indirect callee must be ptr, got §"(types.ty_name(ct)) })
+            }
+
+            let int ret_limit ← types.cc_max_returns(sig.cc)
+
+            if sig.rets.length() ≻ ret_limit {
+                errors.append(variant TooManyReturns { func ← "§ (call.indirect)"(fname), cc ← sig.cc, count ← sig.rets.length(), limit ← ret_limit })
+            }
+
+            check_call_sig(fname, bid, inst, sig, args, "call.indirect argument or return types do not match call-site sig", available, mut errors)
+        }
+        case Atomic let aop, addr, val, expected, ? then check_atomic(fname, bid, inst, aop, addr, val, expected, available, mut errors)
+    }
+}
+
+fn check_edge(string fname, int from_bb, int target, list<int> args, map<int, types.Ty> available, map<int, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+    let list<types.Ty> ∪ none expected ← block_params.get(target)
+
+    if expected ≡ null {
+        errors.append(variant UnknownBlock { func ← fname, from_bb ← from_bb, target ← target })
+        return
+    }
+
+    if args.length() ≢ expected.length() {
+        errors.append(variant BlockArgMismatch { func ← fname, from_bb ← from_bb, target ← target })
+        return
+    }
+
+    for exclusive args.length() let i {
+        let int arg ← args[i]
+        let types.Ty ∪ none got ← available.get(arg)
+
+        if got ≡ null {
+            errors.append(variant UndefinedValue { func ← fname, block ← from_bb, val ← arg })
+        }
+        elif ¬ types.ty_eq(got, expected[i]) {
+            errors.append(variant BlockArgMismatch { func ← fname, from_bb ← from_bb, target ← target })
+        }
+    }
+}
+
+fn validate_term(program.Function func, int bid, ir.Term term, map<int, types.Ty> available, map<int, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match term {
+        case Jump let target, args then check_edge(fname, bid, target, args, available, block_params, mut errors)
+        case Branch let cond, then_bb, then_args, else_bb, else_args {
+            let types.Ty ∪ none ct ← available.get(cond)
+
+            if ct ≡ null {
+                errors.append(variant UndefinedValue { func ← fname, block ← bid, val ← cond })
+            }
+            elif ¬ types.ty_eq(ct, variant types.Ty.I8) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "branch condition must be i8, got §"(types.ty_name(ct)) })
+            }
+
+            check_edge(fname, bid, then_bb, then_args, available, block_params, mut errors)
+            check_edge(fname, bid, else_bb, else_args, available, block_params, mut errors)
+        }
+        case Switch let val, cases, default_bb, default_args {
+            let types.Ty ∪ none vt ← available.get(val)
+
+            if vt ≡ null {
+                errors.append(variant UndefinedValue { func ← fname, block ← bid, val ← val })
+            }
+            elif ¬ types.ty_is_int(vt) {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "switch scrutinee must be int, got §"(types.ty_name(vt)) })
+            }
+
+            for from cases let c {
+                check_edge(fname, bid, c.target, c.args, available, block_params, mut errors)
+            }
+
+            check_edge(fname, bid, default_bb, default_args, available, block_params, mut errors)
+        }
+        case Return let vals {
+            if vals.length() ≢ func.sig.rets.length() {
+                errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "return count § does not match signature §"(vals.length(), func.sig.rets.length()) })
+                return
+            }
+
+            for exclusive vals.length() let i {
+                let int v ← vals[i]
+                let types.Ty ∪ none got ← available.get(v)
+
+                if got ≡ null {
+                    errors.append(variant UndefinedValue { func ← fname, block ← bid, val ← v })
+                }
+                elif ¬ types.ty_eq(got, func.sig.rets[i]) {
+                    errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "return value v§ has type §, expected §"(v, types.ty_name(got), types.ty_name(func.sig.rets[i])) })
+                }
+            }
+        }
+        case Trap let ?, ? then pass
+        case Unreachable then pass
+    }
+}
+
+fn validate_function(program.Function func, map<int, program.Function> funcs, map<int, program.Import> imports, map<int, bool> datas, mut list<ValidationError> errors) → void {
+    let int ret_limit ← types.cc_max_returns(func.sig.cc)
+
+    if func.sig.rets.length() ≻ ret_limit {
+        errors.append(variant TooManyReturns { func ← func.name, cc ← func.sig.cc, count ← func.sig.rets.length(), limit ← ret_limit })
+    }
+
+    mut map<int, bool> slots ← empty
+
+    for from func.slots let s {
+        if slots.has(s.id) {
+            errors.append(variant DuplicateSlot { func ← func.name, slot ← s.id })
+        }
+
+        slots[s.id] ← true
+
+        if ¬ is_power_of_two(s.align) {
+            errors.append(variant InvalidSlotAlign { func ← func.name, slot ← s.id, align ← s.align })
+        }
+    }
+
+    if func.blocks.length() ≡ 0 {
+        errors.append(variant EmptyFunction { func ← func.name })
+        return
+    }
+
+    let ir.Block first ← func.blocks[0]
+
+    if first.id ≢ 0 {
+        errors.append(variant EntryBlockNotZero { func ← func.name, first ← first.id })
+    }
+
+    mut list<types.Ty> entry_param_tys ← []
+
+    for from first.params let p {
+        entry_param_tys.append(p.ty)
+    }
+
+    if ¬ ty_lists_eq(entry_param_tys, func.sig.params) {
+        errors.append(variant EntryParamsMismatch { func ← func.name })
+    }
+
+    mut map<int, list<types.Ty>> block_params ← empty
+    mut map<int, bool> all_val_defs ← empty
+    mut map<int, list<ir.ValBinding>> block_defs ← empty
+
+    for from func.blocks let block {
+        if block_params.has(block.id) {
+            errors.append(variant DuplicateBlock { func ← func.name, block ← block.id })
+        }
+
+        mut list<types.Ty> ptys ← []
+        mut list<ir.ValBinding> defs ← get_binding_list(block_defs, block.id)
+
+        for from block.params let p {
+            ptys.append(p.ty)
+
+            if all_val_defs.has(p.val) {
+                errors.append(variant DuplicateValueDef { func ← func.name, val ← p.val })
+            }
+
+            all_val_defs[p.val] ← true
+            defs.append(p)
+        }
+
+        block_params[block.id] ← ptys
+
+        for from block.insts let inst {
+            for from inst.results let r {
+                if all_val_defs.has(r.val) {
+                    errors.append(variant DuplicateValueDef { func ← func.name, val ← r.val })
+                }
+
+                all_val_defs[r.val] ← true
+                defs.append(r)
+            }
+        }
+
+        block_defs[block.id] ← defs
+    }
+
+    let map<int, map<int, bool>> doms ← compute_dominators(func)
+
+    for from func.blocks let block {
+        mut map<int, types.Ty> available ← empty
+        let map<int, bool> ∪ none bdoms ← doms.get(block.id)
+
+        if bdoms ≢ null {
+            for from bdoms.keys() let dom {
+                if dom ≡ block.id then continue
+
+                let list<ir.ValBinding> defs ← get_binding_list(block_defs, dom)
+
+                for from defs let d {
+                    available[d.val] ← d.ty
+                }
+            }
+        }
+
+        for from block.params let p {
+            available[p.val] ← p.ty
+        }
+
+        for from block.insts let inst {
+            validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
+
+            for from inst.results let r {
+                available[r.val] ← r.ty
+            }
+        }
+
+        validate_term(func, block.id, block.term, available, block_params, mut errors)
+    }
+}
+
+@ public
+fn validate(program.Program prog) → list<ValidationError> {
+    mut list<ValidationError> errors ← []
+    mut map<int, program.Function> funcs ← empty
+
+    for from prog.functions let f {
+        if funcs.has(f.id) {
+            errors.append(variant DuplicateFunction { id ← f.id })
+        }
+
+        funcs[f.id] ← f
+    }
+
+    mut map<int, program.Import> imports ← empty
+
+    for from prog.imports let imp {
+        if imports.has(imp.id) {
+            errors.append(variant DuplicateImport { id ← imp.id })
+        }
+
+        imports[imp.id] ← imp
+
+        if imp.sig.rets.length() ≻ 1 {
+            errors.append(variant TooManyReturns { func ← imp.name, cc ← imp.sig.cc, count ← imp.sig.rets.length(), limit ← 1 })
+        }
+    }
+
+    mut map<int, bool> datas ← empty
+
+    for from prog.data let d {
+        if datas.has(d.id) {
+            errors.append(variant DuplicateData { id ← d.id })
+        }
+
+        datas[d.id] ← true
+    }
+
+    for from prog.entries let e {
+        if ¬ funcs.has(e.func) {
+            errors.append(variant UnknownEntryFunction { entry ← e.name, func ← e.func })
+        }
+    }
+
+    for from prog.functions let f {
+        validate_function(f, funcs, imports, datas, mut errors)
+    }
+
+    return errors
+}
+
+@ public
+fn validate_proof(program.Program prog) → ValidatedLir ⇥ list<ValidationError> {
+    let list<ValidationError> errors ← validate(prog)
+
+    if errors.length() ≻ 0 then throw errors
+
+    return ValidatedLir { program ← prog }
+}

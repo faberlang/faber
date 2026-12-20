@@ -317,7 +317,7 @@ pub struct MirInputArgs {
 /// Clean disposable compiler or cache artifacts for a package.
 #[derive(clap::Args, Debug, Clone)]
 pub struct CleanArgs {
-    /// Clean the package-local IR and emitted-output cache (`target/faber/ir/v1`),
+    /// Clean the package-local IR and emitted-output cache (`target/faber/ir/v2` and legacy `v1`),
     /// preserving entries referenced by active reader pins and never touching authored
     /// sources or unrelated `target/` files.
     #[arg(long = "ir-cache", required = true)]

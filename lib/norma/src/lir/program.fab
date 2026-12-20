@@ -1,0 +1,154 @@
++++ toml
+locale = "en"
+
++++ faber
+# Program container: functions, stack slots, static data, imports, and entries.
+#
+# Matches crates/radix-lir/src/program.rs.
+import from "norma:lir/types"
+import from "norma:lir/ir"
+
+@ public
+class DataObject {
+    let int id
+    let string name
+    let int align
+    let bool readonly
+    let string ∪ none section
+    let list<b8> bytes
+}
+
+@ public
+class Import {
+    let int id
+    let string name
+    let types.Sig sig
+}
+
+@ public
+enum SlotKind {
+    Local,
+    OutParam
+}
+
+@ public
+class StackSlot {
+    let int id
+    let int size
+    let int align
+    let SlotKind kind
+}
+
+@ public
+class Function {
+    let int id
+    let string name
+    let types.Sig sig
+    let string ∪ none section
+    let list<StackSlot> slots
+    let list<ir.Block> blocks
+}
+
+@ public
+enum EntryKind {
+    Main,
+    Test,
+    Export
+}
+
+@ public
+class Entry {
+    let string name
+    let int func
+    let EntryKind kind
+}
+
+@ public
+class Program {
+    let string name
+    let list<DataObject> data
+    let list<Import> imports
+    let list<Function> functions
+    let list<Entry> entries
+}
+
+@ public
+fn slot_kind_name(SlotKind kind) → string {
+    match kind {
+        case Local then return "local"
+        case OutParam then return "out-param"
+    }
+}
+
+@ public
+fn parse_slot_kind(string name) → SlotKind ∪ none {
+    switch name {
+        case "local" then return SlotKind.Local
+        case "out-param" then return SlotKind.OutParam
+        default then return null
+    }
+}
+
+@ public
+fn entry_kind_name(EntryKind kind) → string {
+    match kind {
+        case Main then return "main"
+        case Test then return "test"
+        case Export then return "export"
+    }
+}
+
+@ public
+fn parse_entry_kind(string name) → EntryKind ∪ none {
+    switch name {
+        case "main" then return EntryKind.Main
+        case "test" then return EntryKind.Test
+        case "export" then return EntryKind.Export
+        default then return null
+    }
+}
+
+@ public
+fn find_function(Program prog, int id) → Function ∪ none {
+    for from prog.functions let f {
+        if f.id ≡ id then return f
+    }
+
+    return null
+}
+
+@ public
+fn find_import(Program prog, int id) → Import ∪ none {
+    for from prog.imports let imp {
+        if imp.id ≡ id then return imp
+    }
+
+    return null
+}
+
+@ public
+fn find_data(Program prog, int id) → DataObject ∪ none {
+    for from prog.data let d {
+        if d.id ≡ id then return d
+    }
+
+    return null
+}
+
+@ public
+fn find_slot(Function func, int id) → StackSlot ∪ none {
+    for from func.slots let s {
+        if s.id ≡ id then return s
+    }
+
+    return null
+}
+
+@ public
+fn find_block(Function func, int id) → ir.Block ∪ none {
+    for from func.blocks let b {
+        if b.id ≡ id then return b
+    }
+
+    return null
+}

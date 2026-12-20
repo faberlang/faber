@@ -220,10 +220,7 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
         library_output_extension: None,
         supports_emit_library: false,
         supports_run: false,
-        input_tiers: vec![TierRequest {
-            tier: Tier::Hir,
-            schema_version: HIR_SCHEMA,
-        }],
+        input_tiers: vec![TierRequest::legacy(Tier::Hir, HIR_SCHEMA)],
         host_float_widen: false,
         standalone_air: false,
         mir_options: None,
@@ -234,24 +231,15 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
     caps.protocol_version = PROTOCOL_MAJOR;
     caps.input_tiers.clear();
     assert!(caps.validate().is_err());
-    caps.input_tiers = vec![TierRequest {
-        tier: Tier::Mir,
-        schema_version: 9,
-    }];
+    caps.input_tiers = vec![TierRequest::legacy(Tier::Mir, 9)];
     assert!(caps.validate().is_err());
-    caps.input_tiers = vec![TierRequest {
-        tier: Tier::Air,
-        schema_version: 99,
-    }];
+    caps.input_tiers = vec![TierRequest::legacy(Tier::Air, 99)];
     let error = caps.validate().unwrap_err();
     assert!(
         error.contains("air") && error.contains("schema version"),
         "{error}"
     );
-    caps.input_tiers = vec![TierRequest {
-        tier: Tier::Lir,
-        schema_version: 99,
-    }];
+    caps.input_tiers = vec![TierRequest::legacy(Tier::Lir, 99)];
     let error = caps.validate().unwrap_err();
     assert!(
         error.contains("lir")
@@ -282,10 +270,7 @@ fn lir_tier_spelling_schema_and_document_target() {
     .expect("explicit lir descriptor");
     assert_eq!(
         explicit.input_tiers,
-        vec![TierRequest {
-            tier: Tier::Lir,
-            schema_version: LIR_SCHEMA,
-        }]
+        vec![TierRequest::legacy(Tier::Lir, LIR_SCHEMA)]
     );
     explicit.validate().expect("valid lir descriptor");
     let missing = serde_json::from_str::<Capabilities>(
@@ -387,10 +372,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         library_output_extension: None,
         supports_emit_library: false,
         supports_run: false,
-        input_tiers: vec![TierRequest {
-            tier: Tier::Hir,
-            schema_version: HIR_SCHEMA,
-        }],
+        input_tiers: vec![TierRequest::legacy(Tier::Hir, HIR_SCHEMA)],
         host_float_widen: true,
         standalone_air: false,
         mir_options: None,
@@ -400,10 +382,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
     caps.check_profiles()
         .expect("host float widening is supported");
     caps.host_float_widen = false;
-    caps.input_tiers = vec![TierRequest {
-        tier: Tier::Mir,
-        schema_version: MIR_SCHEMA,
-    }];
+    caps.input_tiers = vec![TierRequest::legacy(Tier::Mir, MIR_SCHEMA)];
     caps.mir_options = Some(MirOptions::Names(vec!["range_guard_i64_edges".to_owned()]));
     caps.check_profiles()
         .expect("default MIR edge guard is supported");
@@ -420,10 +399,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
     caps.mir_options = Some(MirOptions::Settings([("unknown".to_owned(), false)].into()));
     assert!(caps.check_profiles().unwrap_err().contains("unknown"));
     caps.mir_options = None;
-    caps.input_tiers = vec![TierRequest {
-        tier: Tier::Kir,
-        schema_version: 1,
-    }];
+    caps.input_tiers = vec![TierRequest::legacy(Tier::Kir, 1)];
     // A KIR request without a profile is refused: the builtin route requires one.
     assert!(caps.check_profiles().is_err());
     caps.kir_target = Some("cranelift".to_owned());
@@ -1599,6 +1575,7 @@ fn lean_plugin_requesting_hir_and_air_caches_lean_model() {
                 preflight_package: None,
                 deferred_preflight: None,
                 cache_mode: None,
+                program_requires: &[],
             },
             Tier::preparation_available,
             &canned_prepare,
@@ -2397,4 +2374,122 @@ fn wasm_browser_package_build_publishes_glue_and_refuses_unknown_import() {
         assert!(error.rendered);
         assert_eq!(std::fs::read(out.join("browser.mjs")).unwrap(), previous);
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_required_features_refuse_before_prepare_or_plugin_stdin() {
+    use std::cell::Cell;
+
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = schema_fixture(&caps_json(
+        "featmock",
+        r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE,"formats":[1],"features":["partial-output-v1"]}"#,
+        "",
+    ));
+    install_mock_plugin(dir.path(), "featmock", &descriptor);
+    let received = dir.path().join("received.fab");
+    let output = dir.path().join("out.txt");
+
+    // 1. Missing required features fail BEFORE calling prepare or launching the plugin binary.
+    let prepare_calls = Cell::new(0usize);
+    let prepare = |tier: Tier, request: &TierInput<'_>| {
+        prepare_calls.set(prepare_calls.get() + 1);
+        canned_prepare(tier, request)
+    };
+    let missing_reqs = [
+        RequiredFeature::new("targeted-break-v1").with_location(
+            Some("src/calc.fab"),
+            Some(radix::diagnostics::Span::new(30, 42)),
+        ),
+        RequiredFeature::new("rational-v1").with_location(
+            Some("src/calc.fab"),
+            Some(radix::diagnostics::Span::new(10, 19)),
+        ),
+    ];
+    let (result, counts) = phase_counts::capture("emit", "featmock", || {
+        with_mock_env(dir.path(), &received, None, |stdin| {
+            emit_with_requirements(
+                "featmock",
+                "input.fab",
+                stdin,
+                Some(&output),
+                &[(Tier::Hir, &missing_reqs)],
+                &prepare,
+            )
+        })
+    });
+    let err = result.unwrap_err();
+    assert_eq!(err.status, faber_cli::exit_status::DATA_ERROR);
+    assert!(err.rendered);
+    assert!(
+        err.message.contains("rational-v1") && err.message.contains("targeted-break-v1"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        prepare_calls.get(),
+        0,
+        "prepare must not run on missing features"
+    );
+    assert_eq!(counts.plugin.launches, 0, "plugin emit must not launch");
+    assert!(!received.exists(), "plugin stdin must never be opened");
+    assert!(!output.exists(), "output artifact must not be created");
+
+    // 2. Empty requires passes and opens plugin stdin normally.
+    let (empty_ok, empty_counts) = phase_counts::capture("emit", "featmock", || {
+        with_mock_env(dir.path(), &received, None, |stdin| {
+            emit_with_requirements("featmock", "input.fab", stdin, Some(&output), &[], &prepare)
+        })
+    });
+    empty_ok.expect("empty requires must pass");
+    assert_eq!(prepare_calls.get(), 1);
+    assert_eq!(empty_counts.plugin.launches, 1);
+    assert!(received.exists());
+
+    // 3. Supported requires passes and opens plugin stdin normally.
+    std::fs::remove_file(&received).unwrap();
+    let supported_reqs = [RequiredFeature::new("partial-output-v1")];
+    let (ok_res, ok_counts) = phase_counts::capture("emit", "featmock", || {
+        with_mock_env(dir.path(), &received, None, |stdin| {
+            emit_with_requirements(
+                "featmock",
+                "input.fab",
+                stdin,
+                Some(&output),
+                &[(Tier::Hir, &supported_reqs)],
+                &prepare,
+            )
+        })
+    });
+    ok_res.expect("supported requires must pass");
+    assert_eq!(prepare_calls.get(), 2);
+    assert_eq!(ok_counts.plugin.launches, 1);
+    assert!(received.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn transitional_mir_multi_version_negotiates_highest_mutual_schema() {
+    use std::cell::Cell;
+
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = schema_fixture(&caps_json(
+        "mirmulti",
+        r#"{"tier":"mir","schema_versions":[MIR_SCHEMA_FIXTURE,PACKAGE_MIR_SCHEMA_FIXTURE]}"#,
+        r#","supports_rational":true"#,
+    ));
+    let saw_arena = Cell::new(false);
+    let prepare = |tier: Tier, request: &TierInput<'_>| {
+        assert_eq!(tier, Tier::Mir);
+        saw_arena.set(request.mir_arena);
+        canned_prepare(tier, request)
+    };
+    let received = run_mock_emit(dir.path(), "mirmulti", &descriptor, &prepare, None)
+        .expect("multi-version MIR descriptor negotiates");
+    assert!(
+        saw_arena.get(),
+        "should negotiate schema 4 (arena) over schema 2"
+    );
+    assert!(received.contains("+++ sexp mir"));
 }

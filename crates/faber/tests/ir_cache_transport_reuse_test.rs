@@ -378,14 +378,14 @@ fn replace_once(path: &Path, old: &str, new: &str) {
 }
 
 fn cache_root(pkg: &Path) -> PathBuf {
-    pkg.join("target/faber/ir/v1")
+    pkg.join("target/faber/ir/v2")
 }
 
 /// Find the cached blob path backing a specific module source in the current head generation.
 fn blob_path_for_module(pkg: &Path, source: &str) -> PathBuf {
     let root = cache_root(pkg);
     let head: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("head.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(root.join("heads/wasm-emit.json")).unwrap()).unwrap();
     let gen_id = head["generation_id"].as_str().unwrap();
     let manifest: serde_json::Value = serde_json::from_slice(
         &fs::read(root.join("generations").join(format!("{gen_id}.json"))).unwrap(),

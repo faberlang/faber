@@ -2059,3 +2059,4 @@ E1975	ArenaThreadForbidden	Error	SEM018	arena_thread_forbidden	active
 E1976	ArenaDoDeviceForbidden	Error	SEM018	arena_do_device_forbidden	active
 E1977	SectionAfterSignature	Error	PARSE052	section_after_signature	active
 E1978	SignedDocumentImmutable	Error	PARSE052	signed_document_immutable	active
+E1979	EmitterMissingFeatures	Error			active

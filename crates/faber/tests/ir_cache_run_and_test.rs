@@ -111,15 +111,15 @@ fn assert_test_json_matches(actual: &Output, expected: &Output, context: &str) {
 }
 
 fn ir_cache_root(pkg: &Path) -> PathBuf {
-    pkg.join("target/faber/ir/v1")
+    pkg.join("target/faber/ir/v2")
 }
 
 fn test_cache_dir(pkg: &Path) -> PathBuf {
-    ir_cache_root(pkg).join("test")
+    ir_cache_root(pkg)
 }
 
 fn check_cache_dir(pkg: &Path) -> PathBuf {
-    ir_cache_root(pkg).join("check")
+    ir_cache_root(pkg)
 }
 
 fn write_diamond_run_package(root: &Path, base_val: i64, main_offset: i64) {
@@ -244,7 +244,8 @@ fn test_ir_cache_cold_warm_invalidation_corrupt_and_parity() {
         run_faber(&home, &["test", "--json", pkg_str], true, false, Some(&c1));
     let cold_counts = cold_counts.expect("cold counts");
     assert_test_json_matches(&cold_out, &default_out, "test cold vs default");
-    assert!(test_cache_dir(&pkg).is_dir());
+    assert!(test_cache_dir(&pkg).join("heads/test.json").is_file());
+    assert!(!test_cache_dir(&pkg).join("test").exists());
     assert_eq!(cold_counts["command"], "test");
     assert_eq!(cold_counts["ir_cache"]["enabled"], true);
     assert_eq!(cold_counts["ir_cache"]["exact_hits"], 0);
@@ -584,7 +585,8 @@ fn run_ir_cache_cold_warm_edit_warning_error_bypass_and_standalone() {
     let (cold_out, cold_counts) = run_faber(&home, &["run", pkg_str], true, false, Some(&c_cold));
     let cold_counts = cold_counts.expect("run cold counts");
     assert_output_matches(&cold_out, &default_out, "run cold vs default");
-    assert!(check_cache_dir(&pkg).is_dir());
+    assert!(check_cache_dir(&pkg).join("heads/run.json").is_file());
+    assert!(!check_cache_dir(&pkg).join("check").exists());
     assert_eq!(cold_counts["command"], "run");
     assert_eq!(cold_counts["ir_cache"]["exact_hits"], 0);
     assert_eq!(cold_counts["ir_cache"]["generations_published"], 1);

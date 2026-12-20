@@ -9,7 +9,7 @@ use std::process::Command;
 
 use radix::program::ir_cache::{
     ArtifactTier, CachedIrSectionSpec, CachedSectionDigest, ProjectionRefusalReason,
-    STORE_RELATIVE_ROOT, Sha256Hex, SignedInputPolicy, SourceProjectionPlan,
+    STORE_V2_RELATIVE_ROOT, Sha256Hex, SignedInputPolicy, SourceProjectionPlan,
     inspect_signature_trailer, merge_cached_sections,
 };
 
@@ -97,7 +97,7 @@ fn signed_package_wasm_build_matches_clean_and_preserves_exact_bytes() {
     let main_path = pkg.join("src/main.fab");
     let helper_sha_before = handroll::sha256_hex(&fs::read(&helper_path).unwrap());
     let main_sha_before = handroll::sha256_hex(&fs::read(&main_path).unwrap());
-    let store_root = pkg.join(STORE_RELATIVE_ROOT);
+    let store_root = pkg.join(STORE_V2_RELATIVE_ROOT);
 
     // 1. Default opt-out build: succeeds, creates no cache store, preserves exact signed bytes.
     fs::create_dir_all(&out_clean).unwrap();
@@ -277,7 +277,7 @@ fn misplaced_section_after_signature_fails_with_e1977() {
         .unwrap();
     assert_eq!(cached.status.code(), clean.status.code());
     assert_eq!(cached.stderr, clean.stderr);
-    assert!(!pkg.join(STORE_RELATIVE_ROOT).exists());
+    assert!(!pkg.join(STORE_V2_RELATIVE_ROOT).exists());
     assert_eq!(
         handroll::sha256_hex(&fs::read(&main_path).unwrap()),
         sha_before

@@ -243,7 +243,7 @@ def read_stats(path: pathlib.Path) -> dict:
 
 
 def find_frag_dir(pkg_dir: pathlib.Path) -> pathlib.Path:
-    root = pkg_dir / "target" / "faber" / "ir" / "v1" / "wasm-fragments"
+    root = pkg_dir / "target" / "faber" / "ir" / "v2" / "wasm-fragments"
     assert root.is_dir(), f"missing wasm-fragments root: {root}"
     subs = [p for p in root.iterdir() if p.is_dir()]
     assert len(subs) == 1, f"expected 1 emitter-scoped frag dir, got {subs}"
@@ -303,7 +303,7 @@ def main() -> None:
         # 1. Default build WITHOUT FABER_IR_CACHE=1: zero fragment cache I/O
         base_clean_wasm = root / "base_clean.wasm"
         base_clean_bytes = faber_build_wasm(clean_dir, base_clean_wasm, build_env(home_dir, ir_cache=False))
-        assert not (clean_dir / "target" / "faber" / "ir" / "v1" / "wasm-fragments").exists(), (
+        assert not (clean_dir / "target" / "faber" / "ir" / "v2" / "wasm-fragments").exists(), (
             "default build without FABER_IR_CACHE=1 must not create wasm-fragments/"
         )
         base_out = run_node_wasm(base_clean_wasm)
@@ -476,7 +476,7 @@ def main() -> None:
         )
         assert bypass_bytes == base_clean_bytes
         assert not stats.exists(), "FABER_IR_CACHE_BYPASS=1 must bypass L3 fragment cache"
-        assert not (bypass_pkg / "target" / "faber" / "ir" / "v1" / "wasm-fragments").exists()
+        assert not (bypass_pkg / "target" / "faber" / "ir" / "v2" / "wasm-fragments").exists()
         print("[PASS] 10. FABER_IR_CACHE_BYPASS=1 bypasses L3 cleanly")
 
     print("ALL IR CACHE L3 WASM FRAGMENT VERIFICATION TESTS PASSED!")

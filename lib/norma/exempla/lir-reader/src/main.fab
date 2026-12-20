@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
++++ faber
+# Standalone example: decode, validate, and canonically round-trip a target-free
+# schema-1 LIR module using `norma:lir`.
+import from "norma:lir" let lir
+import from "norma:lir/program" let program
+import from "norma:lir/validate" let validator
+
+main {
+    let string golden ← «(
+  lir
+  (schema 1)
+  (name "add_checked")
+  (entries (entry export "add_checked" fn0))
+  (
+    functions
+    (
+      fn
+      fn0
+      "add_checked"
+      (sig (cc fast) (params ptr i64 i64) (rets i64 i32))
+      (
+        block
+        bb0
+        (params (v0 ptr) (v1 i64) (v2 i64))
+        (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))
+        (br v4 (bb2) (bb1 v3))
+      )
+      (
+        block
+        bb1
+        (params (v5 i64))
+        (inst (res (v6 i32)) (const (i32 +0)))
+        (ret v5 v6)
+      )
+      (block bb2 (hint cold) (trap store-overflow 1))
+    )
+  )
+)»
+
+    do {
+        let program.Program decoded ← lir.decode(golden)
+        let validator.ValidatedLir proof ← lir.validate_proof(decoded)
+        let string printed ← lir.encode(proof.program)
+        assert printed ≡ golden
+    }
+    catch err {
+        panic "LIR reader example failed"
+    }
+}

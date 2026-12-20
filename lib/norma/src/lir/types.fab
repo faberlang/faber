@@ -1,0 +1,364 @@
++++ toml
+locale = "en"
+
++++ faber
+# Machine-level value types, alignment facts, calling conventions, trap classes,
+# resource limits, and codec errors for target-free LIR schema 1.
+#
+# Matches crates/radix-lir/src/types.rs and crates/radix-lir/src/sexp.rs.
+import from "norma:sexp"
+
+@ public
+const int SCHEMA_VERSION = 1
+
+@ public
+const int CANONICAL_PTR_BYTES = 8
+
+@ public
+const int MAX_FAST_RETURNS = 2
+
+@ public
+enum LaneTy {
+    I8,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64
+}
+
+@ public
+union Ty {
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    F32,
+    F64,
+    Ptr,
+    V128 {
+        LaneTy lane
+    }
+}
+
+@ public
+union AlignFact {
+    Unaligned,
+    Natural,
+    Bytes {
+        int n
+    }
+}
+
+@ public
+class MemFlags {
+    let AlignFact align
+    let bool volatile
+}
+
+@ public
+enum CallConv {
+    FaberFast,
+    PlatformC
+}
+
+@ public
+class Sig {
+    let list<Ty> params
+    let list<Ty> rets
+    let CallConv cc
+}
+
+@ public
+enum RoundingMode {
+    HalfEven,
+    Floor,
+    Ceil,
+    Trunc
+}
+
+@ public
+enum TrapKind {
+    ProgramLogic,
+    StoreOverflow,
+    DivisionByZero,
+    IndexOutOfBounds,
+    ConversionFailed,
+    UnhandledError
+}
+
+@ public
+class LirLimits {
+    let sexp.Limits wire
+}
+
+@ public
+union CodecError {
+    Syntax {
+        int line
+        int column
+        int offset
+        string reason
+    },
+    InvalidEnvelope,
+    UnsupportedSchema {
+        int version
+    },
+    LegacyTargetField,
+    Malformed {
+        string reason
+    },
+    LimitExceeded {
+        string reason
+    }
+}
+
+@ public
+fn default_limits() → LirLimits {
+    return LirLimits { wire ← sexp.Limits { bytes ← 16777216, nodes ← 262144, children ← 262144, atom_bytes ← 65536, depth ← 128 } }
+}
+
+@ public
+fn lane_name(LaneTy lane) → string {
+    match lane {
+        case LaneTy.I8 then return "i8"
+        case LaneTy.I16 then return "i16"
+        case LaneTy.I32 then return "i32"
+        case LaneTy.I64 then return "i64"
+        case LaneTy.F32 then return "f32"
+        case LaneTy.F64 then return "f64"
+    }
+}
+
+@ public
+fn lane_lanes_in_128(LaneTy lane) → int {
+    match lane {
+        case LaneTy.I8 then return 16
+        case LaneTy.I16 then return 8
+        case LaneTy.I32 then return 4
+        case LaneTy.F32 then return 4
+        case LaneTy.I64 then return 2
+        case LaneTy.F64 then return 2
+    }
+}
+
+@ public
+fn ty_name(Ty ty) → string {
+    match ty {
+        case Ty.I8 then return "i8"
+        case Ty.I16 then return "i16"
+        case Ty.I32 then return "i32"
+        case Ty.I64 then return "i64"
+        case Ty.I128 then return "i128"
+        case Ty.F32 then return "f32"
+        case Ty.F64 then return "f64"
+        case Ty.Ptr then return "ptr"
+        case Ty.V128 let lane then return "v128." + lane_name(lane)
+    }
+}
+
+@ public
+fn parse_ty(string name) → Ty ∪ none {
+    switch name {
+        case "i8" then return variant Ty.I8
+        case "i16" then return variant Ty.I16
+        case "i32" then return variant Ty.I32
+        case "i64" then return variant Ty.I64
+        case "i128" then return variant Ty.I128
+        case "f32" then return variant Ty.F32
+        case "f64" then return variant Ty.F64
+        case "ptr" then return variant Ty.Ptr
+        case "v128.i8" then return variant Ty.V128 { lane ← LaneTy.I8 }
+        case "v128.i16" then return variant Ty.V128 { lane ← LaneTy.I16 }
+        case "v128.i32" then return variant Ty.V128 { lane ← LaneTy.I32 }
+        case "v128.i64" then return variant Ty.V128 { lane ← LaneTy.I64 }
+        case "v128.f32" then return variant Ty.V128 { lane ← LaneTy.F32 }
+        case "v128.f64" then return variant Ty.V128 { lane ← LaneTy.F64 }
+        default then return null
+    }
+}
+
+@ public
+fn ty_eq(Ty a, Ty b) → bool {
+    return ty_name(a) ≡ ty_name(b)
+}
+
+@ public
+fn ty_is_int(Ty ty) → bool {
+    match ty {
+        case Ty.I8 then return true
+        case Ty.I16 then return true
+        case Ty.I32 then return true
+        case Ty.I64 then return true
+        case Ty.I128 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn ty_is_float(Ty ty) → bool {
+    match ty {
+        case Ty.F32 then return true
+        case Ty.F64 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn ty_int_bits(Ty ty) → int ∪ none {
+    match ty {
+        case Ty.I8 then return 8
+        case Ty.I16 then return 16
+        case Ty.I32 then return 32
+        case Ty.I64 then return 64
+        case Ty.I128 then return 128
+        case _ then return null
+    }
+}
+
+@ public
+fn ty_byte_size(Ty ty, int ptr_bytes) → int {
+    match ty {
+        case Ty.I8 then return 1
+        case Ty.I16 then return 2
+        case Ty.I32 then return 4
+        case Ty.F32 then return 4
+        case Ty.I64 then return 8
+        case Ty.F64 then return 8
+        case Ty.I128 then return 16
+        case Ty.V128 let ? then return 16
+        case Ty.Ptr then return ptr_bytes
+    }
+}
+
+@ public
+fn ty_canonical_byte_size(Ty ty) → int {
+    return ty_byte_size(ty, CANONICAL_PTR_BYTES)
+}
+
+@ public
+fn ty_ptr_int_ty(int ptr_bytes) → Ty {
+    if ptr_bytes ≡ 4 then return variant Ty.I32
+
+    return variant Ty.I64
+}
+
+@ public
+fn align_effective_bytes(AlignFact align, Ty ty, int ptr_bytes) → int {
+    match align {
+        case Unaligned then return 1
+        case Natural then return ty_byte_size(ty, ptr_bytes)
+        case Bytes let n then return n
+    }
+}
+
+@ public
+fn mem_natural() → MemFlags {
+    return MemFlags { align ← variant Natural, volatile ← false }
+}
+
+@ public
+fn mem_unaligned() → MemFlags {
+    return MemFlags { align ← variant Unaligned, volatile ← false }
+}
+
+@ public
+fn mem_volatile(AlignFact align) → MemFlags {
+    return MemFlags { align ← align, volatile ← true }
+}
+
+@ public
+fn cc_name(CallConv cc) → string {
+    match cc {
+        case FaberFast then return "fast"
+        case PlatformC then return "c"
+    }
+}
+
+@ public
+fn parse_cc(string name) → CallConv ∪ none {
+    switch name {
+        case "fast" then return CallConv.FaberFast
+        case "c" then return CallConv.PlatformC
+        default then return null
+    }
+}
+
+@ public
+fn cc_max_returns(CallConv cc) → int {
+    match cc {
+        case FaberFast then return MAX_FAST_RETURNS
+        case PlatformC then return 1
+    }
+}
+
+@ public
+fn rounding_name(RoundingMode mode) → string {
+    match mode {
+        case HalfEven then return "half-even"
+        case Floor then return "floor"
+        case Ceil then return "ceil"
+        case Trunc then return "trunc"
+    }
+}
+
+@ public
+fn parse_rounding(string name) → RoundingMode ∪ none {
+    switch name {
+        case "half-even" then return RoundingMode.HalfEven
+        case "floor" then return RoundingMode.Floor
+        case "ceil" then return RoundingMode.Ceil
+        case "trunc" then return RoundingMode.Trunc
+        default then return null
+    }
+}
+
+@ public
+fn trap_name(TrapKind kind) → string {
+    match kind {
+        case ProgramLogic then return "program-logic"
+        case StoreOverflow then return "store-overflow"
+        case DivisionByZero then return "div-by-zero"
+        case IndexOutOfBounds then return "index-oob"
+        case ConversionFailed then return "conversion-failed"
+        case UnhandledError then return "unhandled-error"
+    }
+}
+
+@ public
+fn parse_trap(string name) → TrapKind ∪ none {
+    switch name {
+        case "program-logic" then return TrapKind.ProgramLogic
+        case "store-overflow" then return TrapKind.StoreOverflow
+        case "div-by-zero" then return TrapKind.DivisionByZero
+        case "index-oob" then return TrapKind.IndexOutOfBounds
+        case "conversion-failed" then return TrapKind.ConversionFailed
+        case "unhandled-error" then return TrapKind.UnhandledError
+        default then return null
+    }
+}
+
+@ public
+fn codec_error_name(CodecError err) → string {
+    match err {
+        case Syntax let ?, ?, ?, ? then return "syntax"
+        case InvalidEnvelope then return "invalid-envelope"
+        case UnsupportedSchema let ? then return "unsupported-schema"
+        case LegacyTargetField then return "legacy-target-field"
+        case Malformed let ? then return "malformed"
+        case LimitExceeded let ? then return "limit-exceeded"
+    }
+}
+
+@ public
+fn format_codec_error(CodecError err) → string {
+    match err {
+        case Syntax let line, column, offset, reason then return "line §, column § (offset §): §"(line, column, offset, reason)
+        case InvalidEnvelope then return "invalid LIR S-expression envelope"
+        case UnsupportedSchema let version then return "unsupported LIR schema §"(version)
+        case LegacyTargetField then return "legacy LIR `(target ...)` envelope field is refused in target-free schema 1"
+        case Malformed let reason then return reason
+        case LimitExceeded let reason then return reason
+    }
+}
