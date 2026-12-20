@@ -894,3 +894,130 @@ fn warning_bearing_driver_differential_locales_deny_warnings_and_fail_closed() {
         ExactHitLookup::Miss { .. }
     ));
 }
+
+#[cfg(feature = "hir-fhir")]
+fn write_extlib_provider(home: &Path, body: &str) {
+    let ext = home.join("extlib/src");
+    std::fs::create_dir_all(&ext).unwrap();
+    std::fs::write(
+        home.join("extlib/faber.toml"),
+        "[package]\nname = \"extlib\"\nversion = \"0.1.0\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n[library]\nprovider = \"extlib\"\n",
+    )
+    .unwrap();
+    std::fs::write(ext.join("badge.fab"), body).unwrap();
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn resolve_norma_identity_is_path_independent_across_homes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home_a = dir.path().join("home-a");
+    let home_b = dir.path().join("home-b");
+    for home in [&home_a, &home_b] {
+        let src = home.join("norma/src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            home.join("norma/faber.toml"),
+            "[package]\nname = \"norma\"\nversion = \"0.1.0\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n[library]\nprovider = \"norma\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("io.fab"),
+            "+++\nlocale = \"en\"\n+++\n@ public\nfn ok() → int { return 1 }\n",
+        )
+        .unwrap();
+    }
+
+    let id_a = resolve_norma_identity(&LibraryResolver::new(&home_a)).expect("norma id a");
+    let id_b = resolve_norma_identity(&LibraryResolver::new(&home_b)).expect("norma id b");
+    assert_eq!(id_a, id_b);
+    assert_eq!(id_a.source_id, "home");
+
+    std::fs::write(
+        home_b.join("norma/src/io.fab"),
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn ok() → int { return 2 }\n",
+    )
+    .unwrap();
+    let id_b_mut = resolve_norma_identity(&LibraryResolver::new(&home_b)).expect("norma id b mut");
+    assert_ne!(id_a.digest, id_b_mut.digest);
+}
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn exact_hit_reuses_across_identical_homes_and_invalidates_on_change_or_collision() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let home_a = dir.path().join("home-a");
+    let home_b = dir.path().join("home-b");
+    let home_c = dir.path().join("home-c");
+
+    let ext_v1 = "+++\nlocale = \"en\"\n+++\n@ public\nfn val() → int { return 7 }\n";
+    let ext_v2 = "+++\nlocale = \"en\"\n+++\n@ public\nfn val() → int { return 9 }\n";
+    write_extlib_provider(&home_a, ext_v1);
+    write_extlib_provider(&home_b, ext_v1);
+    write_extlib_provider(&home_c, ext_v2);
+
+    write_minimal_en_pkg(
+        &pkg,
+        "+++\nlocale = \"en\"\n+++\nimport from \"extlib:badge\" let badge\nmain {\n  let int x ← badge.val()\n}\n",
+    );
+
+    let (temp, pre, mut capture, caps) = prepare_simple_pkg(&pkg, Some(&home_a));
+    finalize_initial_snapshot(&mut capture, Some(&pre), PackageRouteKind::Emit, &caps);
+    let published =
+        publish_after_cold_prepare_checked(temp.path(), PackageRouteKind::Emit, &caps, &capture);
+    assert!(
+        published.is_ok(),
+        "expected publish under home_a: {:?}",
+        published.err()
+    );
+
+    // Identical dependency tree under a different HOME path produces an exact hit.
+    let hit_b = try_serve_exact_hit(&ExactHitContext {
+        input: pkg.to_str().unwrap(),
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: Some(&home_b),
+        build_output: None,
+        browser_output: None,
+    });
+    assert!(
+        matches!(hit_b, ExactHitLookup::Hit(_)),
+        "expected exact hit across identical home_b"
+    );
+
+    // Output collision against the resolved external library file under home_b is still caught.
+    let lib_iface_b = home_b.join("extlib/src/badge.fab");
+    let collision_b = try_serve_exact_hit(&ExactHitContext {
+        input: pkg.to_str().unwrap(),
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: Some(&home_b),
+        build_output: Some(&lib_iface_b),
+        browser_output: None,
+    });
+    assert!(
+        matches!(collision_b, ExactHitLookup::Collision(_)),
+        "expected output collision check to resolve live home_b interface path"
+    );
+
+    // Modified dependency under home_c fails closed with a miss.
+    let miss_c = try_serve_exact_hit(&ExactHitContext {
+        input: pkg.to_str().unwrap(),
+        target: "wasm",
+        route: PackageRouteKind::Emit,
+        package_mode: true,
+        caps: &caps,
+        library_home: Some(&home_c),
+        build_output: None,
+        browser_output: None,
+    });
+    assert!(
+        matches!(miss_c, ExactHitLookup::Miss { .. }),
+        "expected miss when resolved dependency under home_c differs"
+    );
+}
