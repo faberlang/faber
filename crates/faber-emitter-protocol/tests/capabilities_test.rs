@@ -272,3 +272,296 @@ fn package_module_digests_defaults_false_and_is_independent() {
         "schema mismatch must still fail validation"
     );
 }
+
+#[test]
+fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
+    use faber_emitter_protocol::{
+        HostTierSupport, MIR_SCHEMA, NegotiatedTier, PACKAGE_MIR_SCHEMA, Tier, WireFamily,
+    };
+
+    // Legacy-only descriptor keeps working unchanged.
+    let legacy_caps: Capabilities = serde_json::from_str(&descriptor("")).expect("legacy parses");
+    let negotiated = legacy_caps
+        .negotiate_tiers(false, HostTierSupport::current)
+        .expect("legacy negotiates");
+    assert_eq!(
+        negotiated,
+        vec![NegotiatedTier {
+            tier: Tier::Hir,
+            family: WireFamily::Legacy,
+            version: HIR_SCHEMA,
+        }]
+    );
+    assert_eq!(legacy_caps.input_tiers[0].schema_version, HIR_SCHEMA);
+    assert_eq!(legacy_caps.input_tiers[0].schema_versions, vec![HIR_SCHEMA]);
+    assert!(legacy_caps.input_tiers[0].formats.is_empty());
+    assert!(legacy_caps.input_tiers[0].features.is_empty());
+
+    // Legacy multi-version map chooses highest mutual legacy version.
+    let multi_legacy: Capabilities = serde_json::from_str(&format!(
+        r#"{{"protocol_version":1,"target":"example","input_tiers":["hir"],"schema_versions":{{"hir":[{prev},{HIR_SCHEMA},{next}]}}}}"#,
+        prev = HIR_SCHEMA - 1,
+        next = HIR_SCHEMA + 1,
+    ))
+    .expect("multi legacy parses");
+    assert_eq!(
+        multi_legacy.input_tiers[0].schema_versions,
+        vec![HIR_SCHEMA - 1, HIR_SCHEMA, HIR_SCHEMA + 1]
+    );
+    assert_eq!(
+        multi_legacy
+            .negotiate_tiers(false, |tier, pkg| {
+                let _ = (tier, pkg);
+                HostTierSupport {
+                    legacy_schemas: vec![HIR_SCHEMA - 1, HIR_SCHEMA],
+                    canonical_formats: vec![],
+                }
+            })
+            .expect("multi legacy negotiates"),
+        vec![NegotiatedTier {
+            tier: Tier::Hir,
+            family: WireFamily::Legacy,
+            version: HIR_SCHEMA,
+        }]
+    );
+
+    // Canonical-only descriptor parses cleanly, fails on legacy-only host, passes on canonical host.
+    let canonical_only: Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{"tier":"hir","formats":[1,2],"features":["targeted-break-v1","rational-v1"]}]}"#,
+    )
+    .expect("canonical-only parses");
+    assert_eq!(canonical_only.input_tiers[0].schema_version, 0);
+    assert!(canonical_only.input_tiers[0].legacy_versions().is_empty());
+    assert_eq!(canonical_only.input_tiers[0].formats, vec![1, 2]);
+    assert_eq!(
+        canonical_only.input_tiers[0].features,
+        vec!["rational-v1".to_owned(), "targeted-break-v1".to_owned()]
+    );
+    assert!(canonical_only.validate().is_err());
+    assert_eq!(
+        canonical_only
+            .negotiate_tiers(false, |_, _| HostTierSupport {
+                legacy_schemas: vec![HIR_SCHEMA],
+                canonical_formats: vec![1],
+            })
+            .expect("canonical negotiates on canonical host"),
+        vec![NegotiatedTier {
+            tier: Tier::Hir,
+            family: WireFamily::Canonical,
+            version: 1,
+        }]
+    );
+    assert_eq!(
+        canonical_only
+            .negotiate_tiers(false, |_, _| HostTierSupport {
+                legacy_schemas: vec![],
+                canonical_formats: vec![1, 2],
+            })
+            .expect("canonical picks highest mutual version"),
+        vec![NegotiatedTier {
+            tier: Tier::Hir,
+            family: WireFamily::Canonical,
+            version: 2,
+        }]
+    );
+
+    // AIR legacy 1 and AIR canonical 1 must never alias on a legacy-only host.
+    let air_canonical: Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"stablehlo","output_extension":"mlir","standalone_air":true,"input_tiers":[{"tier":"air","formats":[1]}]}"#,
+    )
+    .expect("air canonical parses");
+    let air_err = air_canonical
+        .negotiate_tiers(false, HostTierSupport::current)
+        .expect_err("canonical AIR format 1 must not alias legacy AIR schema 1");
+    assert!(
+        air_err.contains("E1933") && air_err.contains("family=canonical"),
+        "{air_err}"
+    );
+
+    // Overlapping transitional descriptor prefers canonical on dual host, falls back to legacy on current host.
+    let transitional: Capabilities = serde_json::from_str(&format!(
+        r#"{{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{{"tier":"hir","schema_version":{HIR_SCHEMA},"formats":[1],"features":["partial-output-v1","rational-v1"]}}]}}"#
+    ))
+    .expect("transitional parses");
+    transitional
+        .validate()
+        .expect("transitional validates via legacy");
+    assert_eq!(
+        transitional
+            .negotiate_tiers(false, HostTierSupport::current)
+            .expect("falls back to legacy on legacy-only host"),
+        vec![NegotiatedTier {
+            tier: Tier::Hir,
+            family: WireFamily::Legacy,
+            version: HIR_SCHEMA,
+        }]
+    );
+    assert_eq!(
+        transitional
+            .negotiate_tiers(false, |_, _| HostTierSupport {
+                legacy_schemas: vec![HIR_SCHEMA],
+                canonical_formats: vec![1],
+            })
+            .expect("prefers canonical on dual host"),
+        vec![NegotiatedTier {
+            tier: Tier::Hir,
+            family: WireFamily::Canonical,
+            version: 1,
+        }]
+    );
+
+    // Mixed-tier descriptor negotiates canonical for HIR and legacy for MIR independently.
+    let mixed: Capabilities = serde_json::from_str(&format!(
+        r#"{{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{{"tier":"hir","schema_version":{HIR_SCHEMA},"formats":[1]}},{{"tier":"mir","schema_versions":[{MIR_SCHEMA},{PACKAGE_MIR_SCHEMA}]}}]}}"#
+    ))
+    .expect("mixed parses");
+    let mixed_result = mixed
+        .negotiate_tiers(false, |tier, pkg| match tier {
+            Tier::Hir => HostTierSupport {
+                legacy_schemas: vec![HIR_SCHEMA],
+                canonical_formats: vec![1],
+            },
+            _ => HostTierSupport::current(tier, pkg),
+        })
+        .expect("mixed negotiates");
+    assert_eq!(
+        mixed_result,
+        vec![
+            NegotiatedTier {
+                tier: Tier::Hir,
+                family: WireFamily::Canonical,
+                version: 1,
+            },
+            NegotiatedTier {
+                tier: Tier::Mir,
+                family: WireFamily::Legacy,
+                version: PACKAGE_MIR_SCHEMA,
+            },
+        ]
+    );
+
+    // Disjoint canonical versions fail closed with E1933.
+    let disjoint: Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{"tier":"hir","formats":[3]}]}"#,
+    )
+    .expect("disjoint parses");
+    let err = disjoint
+        .negotiate_tiers(false, |_, _| HostTierSupport {
+            legacy_schemas: vec![],
+            canonical_formats: vec![1, 2],
+        })
+        .expect_err("disjoint versions must fail closed");
+    assert!(
+        err.contains("E1933") && err.contains("family=canonical"),
+        "{err}"
+    );
+
+    // Dual-capable transitional mismatch prefers reporting the canonical mismatch.
+    let dual_disjoint: Capabilities = serde_json::from_str(&format!(
+        r#"{{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{{"tier":"hir","schema_version":{prev},"formats":[3]}}]}}"#,
+        prev = HIR_SCHEMA - 1,
+    ))
+    .expect("dual disjoint parses");
+    let dual_err = dual_disjoint
+        .negotiate_tiers(false, |_, _| HostTierSupport {
+            legacy_schemas: vec![HIR_SCHEMA],
+            canonical_formats: vec![1, 2],
+        })
+        .expect_err("dual disjoint must fail closed");
+    assert!(
+        dual_err.contains("E1933")
+            && dual_err.contains("family=canonical")
+            && dual_err.contains("plugin_schema=3")
+            && dual_err.contains("host_schema=2"),
+        "{dual_err}"
+    );
+}
+
+#[test]
+fn feature_admission_checks_subset_and_rejects_invalid_descriptors() {
+    use faber_emitter_protocol::{HostTierSupport, RequiredFeature, Tier};
+
+    let caps: Capabilities = serde_json::from_str(
+        r#"{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{"tier":"hir","formats":[1],"features":["partial-output-v1","partial-output-v1"]}]}"#,
+    )
+    .expect("valid canonical descriptor with duplicate feature deduplicates");
+    assert_eq!(
+        caps.input_tiers[0].features,
+        vec!["partial-output-v1".to_owned()]
+    );
+
+    // Empty requires passes on any format-matching emitter.
+    let dual_host = |_, _| HostTierSupport {
+        legacy_schemas: vec![],
+        canonical_formats: vec![1],
+    };
+    caps.check_dispatch_negotiated(false, false, |_| true, dual_host, &[])
+        .expect("empty requires passes");
+    let ok_req = [RequiredFeature::new("partial-output-v1")];
+    caps.check_dispatch_negotiated(false, false, |_| true, dual_host, &[(Tier::Hir, &ok_req)])
+        .expect("supported requires passes");
+
+    let missing_req = [
+        RequiredFeature::new("targeted-break-v1").with_location(
+            Some("src/calc.fab"),
+            Some(radix::diagnostics::Span::new(10, 20)),
+        ),
+        RequiredFeature::new("rational-v1").with_location(
+            Some("src/calc.fab"),
+            Some(radix::diagnostics::Span::new(1, 5)),
+        ),
+    ];
+    let negotiated = caps
+        .negotiate_tiers(false, dual_host)
+        .expect("canonical negotiates");
+    let diag = caps
+        .check_tier_features(negotiated[0], &missing_req)
+        .expect_err("missing features must produce diagnostic");
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(radix::diagnostics::DiagnosticId::EmitterMissingFeatures)
+    );
+    assert_eq!(diag.code, Some("E1979"));
+    assert_eq!(
+        radix::diagnostics::parse_arg_value(&diag.args, "missing").as_deref(),
+        Some("rational-v1,targeted-break-v1")
+    );
+    assert_eq!(diag.file, "src/calc.fab");
+    assert_eq!(diag.span, Some(radix::diagnostics::Span::new(1, 5)));
+
+    let err = caps
+        .check_dispatch_negotiated(
+            false,
+            false,
+            |_| true,
+            dual_host,
+            &[(Tier::Hir, &missing_req)],
+        )
+        .expect_err("missing features must fail before dispatch");
+    assert!(err.rendered);
+    assert!(
+        err.message.contains("rational-v1") && err.message.contains("targeted-break-v1"),
+        "{}",
+        err.message
+    );
+
+    // Reject invalid feature tag grammar, zero/empty formats, empty schema_versions, and conflicts.
+    for bad in [
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","formats":[1],"features":["Rational-v1"]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","formats":[1],"features":["rational"]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","formats":[1],"features":["rational-v0"]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","formats":[1],"features":["bad_tag-v1"]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","formats":[0]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","formats":[]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","format":0}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","format":1,"formats":[2]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir","schema_versions":[]}]}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":["hir"],"schema_versions":{"hir":[]}}"#,
+        r#"{"protocol_version":1,"target":"ex","input_tiers":[{"tier":"hir"}]}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Capabilities>(bad).is_err(),
+            "malformed descriptor must fail: {bad}"
+        );
+    }
+}

@@ -552,10 +552,10 @@ pub(super) fn synthetic_check_capabilities() -> Capabilities {
         supports_run: false,
         standalone_air: false,
         kir_target: None,
-        input_tiers: vec![super::emitter_plugin::TierRequest {
-            tier: Tier::Hir,
-            schema_version: radix_hir_fhir::SCHEMA_VERSION,
-        }],
+        input_tiers: vec![super::emitter_plugin::TierRequest::legacy(
+            Tier::Hir,
+            radix_hir_fhir::SCHEMA_VERSION,
+        )],
         cache_section: None,
         mir_options: None,
         package_files_v1: true,
