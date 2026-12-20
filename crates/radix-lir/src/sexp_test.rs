@@ -76,7 +76,10 @@ fn roundtrip_fast_store_and_multi_return() {
     assert!(validate(&program).is_ok());
     let text = to_string_pretty(&program);
     assert!(!text.contains("(target"));
-    assert!(decode("(lir (schema 1) (name \"n\") (target \"wasm32\"))").is_err());
+    assert_eq!(
+        decode("(lir (schema 1) (name \"n\") (target \"wasm32\"))"),
+        Err(CodecError::LegacyTargetField)
+    );
     let decoded = decode(&text).expect("decode sexp lir");
     assert_eq!(decoded, program);
     let section = format_section(&program);
@@ -327,4 +330,116 @@ fn validator_rejects_use_before_def_and_non_dominating_uses_and_accepts_loop_par
         }],
     };
     assert!(validate(&loop_carried).is_ok());
+}
+
+#[test]
+fn decode_envelope_negative_matrix() {
+    // 1. Legacy (target ...) envelopes are explicitly refused with LegacyTargetField.
+    for legacy in [
+        "(lir (schema 1) (name \"n\") (target \"wasm32\"))",
+        "(lir (schema 1) (name \"n\") (target \"clif-host\"))",
+        "(lir (schema 1) (target \"aarch64-apple-darwin\") (name \"n\"))",
+        "(lir (schema 1) (name \"n\") (target clif-host))",
+        "(lir (schema 1) (name \"n\") (target))",
+        "(lir (schema 1) (name \"n\") (target \"a\" \"b\"))",
+    ] {
+        let err = decode(legacy).expect_err("legacy target field must be refused");
+        assert_eq!(err, CodecError::LegacyTargetField, "input: {legacy}");
+        assert!(err.to_string().contains("target"), "display: {err}");
+    }
+
+    // 2. Unsupported numeric schema versions are refused with UnsupportedSchema(v).
+    for (version, input) in [
+        (0, "(lir (schema 0) (name \"n\"))"),
+        (2, "(lir (schema 2) (name \"n\"))"),
+        (99, "(lir (schema 99) (name \"n\") (functions))"),
+    ] {
+        assert_eq!(
+            decode(input),
+            Err(CodecError::UnsupportedSchema(version)),
+            "input: {input}"
+        );
+    }
+
+    // 3. Missing, misplaced, or malformed schema/envelope headers are InvalidEnvelope.
+    for invalid in [
+        "42",
+        "lir",
+        "()",
+        "(lir)",
+        "(mir (schema 1) (name \"n\"))",
+        "(lir (name \"n\"))",
+        "(lir (target \"clif-host\") (name \"n\"))",
+        "(lir (not-schema 1) (name \"n\"))",
+        "(lir (schema) (name \"n\"))",
+        "(lir (schema 1 2) (name \"n\"))",
+        "(lir (schema \"1\") (name \"n\"))",
+        "(lir (schema -1) (name \"n\"))",
+    ] {
+        assert_eq!(
+            decode(invalid),
+            Err(CodecError::InvalidEnvelope),
+            "input: {invalid}"
+        );
+    }
+
+    // 4. Missing or malformed required name is rejected.
+    assert_eq!(
+        decode("(lir (schema 1))"),
+        Err(CodecError::Malformed("missing `name`".to_owned()))
+    );
+    assert_eq!(
+        decode("(lir (schema 1) (functions))"),
+        Err(CodecError::Malformed("missing `name`".to_owned()))
+    );
+    for malformed_name in [
+        "(lir (schema 1) (name))",
+        "(lir (schema 1) (name \"a\" \"b\"))",
+    ] {
+        assert_eq!(
+            decode(malformed_name),
+            Err(CodecError::Malformed("malformed name".to_owned())),
+            "input: {malformed_name}"
+        );
+    }
+
+    // 5. Duplicate top-level envelope fields are rejected.
+    for (field, input) in [
+        ("name", "(lir (schema 1) (name \"a\") (name \"b\"))"),
+        ("data", "(lir (schema 1) (name \"n\") (data) (data))"),
+        (
+            "imports",
+            "(lir (schema 1) (name \"n\") (imports) (imports))",
+        ),
+        (
+            "entries",
+            "(lir (schema 1) (name \"n\") (entries) (entries))",
+        ),
+        (
+            "functions",
+            "(lir (schema 1) (name \"n\") (functions) (functions))",
+        ),
+    ] {
+        assert_eq!(
+            decode(input),
+            Err(CodecError::Malformed(format!("duplicate field `{field}`"))),
+            "input: {input}"
+        );
+    }
+
+    // 6. Unknown and empty top-level fields are rejected.
+    assert_eq!(
+        decode("(lir (schema 1) (name \"n\") (bogus))"),
+        Err(CodecError::Malformed("unknown field `bogus`".to_owned()))
+    );
+    assert_eq!(
+        decode("(lir (schema 1) (name \"n\") ())"),
+        Err(CodecError::Malformed("empty top-level field".to_owned()))
+    );
+
+    // 7. Malformed S-expression syntax fails with Syntax.
+    assert!(matches!(
+        decode("(lir (schema 1)"),
+        Err(CodecError::Syntax(_))
+    ));
 }
