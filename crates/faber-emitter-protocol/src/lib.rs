@@ -25,6 +25,9 @@ pub const PACKAGE_BFAB_V1: u16 = 1;
 /// Mutually negotiable BFAB container format versions for HIR-only package transport.
 pub const SUPPORTED_PACKAGE_BFAB_VERSIONS: &[u16] = &[PACKAGE_BFAB_V1];
 
+/// Version of the opt-in test-emission capability contract (`test_emission` in protocol v1).
+pub const TEST_EMISSION_VERSION_V1: u32 = 1;
+
 /// Expected schema version for each prepared tier.
 pub const HIR_SCHEMA: u32 = radix_hir_fhir::SCHEMA_VERSION;
 /// AIR codec schema, or the discovery schema when AIR support is unavailable.
@@ -303,6 +306,287 @@ impl CacheSection {
     }
 }
 
+/// Test output layout advertised by an external emitter plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TestOutputLayout {
+    /// Tests are emitted inside the owning target artifact (for example Rust `#[cfg(test)] mod`).
+    Inline,
+    /// Tests are emitted as separate companion files in a bundle directory.
+    Companion,
+}
+
+impl TestOutputLayout {
+    #[must_use]
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Self::Inline => "inline",
+            Self::Companion => "companion",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "inline" => Some(Self::Inline),
+            "companion" => Some(Self::Companion),
+            _ => None,
+        }
+    }
+}
+
+/// Versioned test-emission capability descriptor (`test_emission` on protocol v1 descriptors).
+///
+/// Plugins omitting this field remain backwards-compatible and default to test emission
+/// unsupported (failing closed whenever `--with-tests` is requested).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestEmissionCapabilities {
+    /// Test-emission contract version (`TEST_EMISSION_VERSION_V1`).
+    pub version: u32,
+    /// Whether the plugin supports `--with-tests` emission.
+    pub supported: bool,
+    /// Supported test output layouts (`inline`, `companion`, or both).
+    pub layouts: Vec<TestOutputLayout>,
+    /// Whether entryless `--library --with-tests` output is supported.
+    pub supports_entryless_library: bool,
+    /// Whether test-only inputs (`*.proba` or test-only `.fab`) are supported.
+    pub supports_test_only_inputs: bool,
+    /// Optional target manifest filenames the plugin may emit alongside source/test artifacts
+    /// (for example `Cargo.toml` or `Package.swift`).
+    pub manifest_filenames: Vec<String>,
+}
+
+impl TestEmissionCapabilities {
+    /// Construct an explicit v1 descriptor advertising that test emission is unsupported.
+    #[must_use]
+    pub fn unsupported() -> Self {
+        Self {
+            version: TEST_EMISSION_VERSION_V1,
+            supported: false,
+            layouts: Vec::new(),
+            supports_entryless_library: false,
+            supports_test_only_inputs: false,
+            manifest_filenames: Vec::new(),
+        }
+    }
+
+    /// Whether this capability descriptor supports the given output layout.
+    #[must_use]
+    pub fn supports_layout(&self, layout: TestOutputLayout) -> bool {
+        self.supported && self.layouts.contains(&layout)
+    }
+
+    /// Whether `filename` is explicitly allowlisted as a target manifest for this plugin.
+    #[must_use]
+    pub fn allows_manifest(&self, filename: &str) -> bool {
+        self.supported
+            && self
+                .manifest_filenames
+                .iter()
+                .any(|allowed| allowed == filename)
+    }
+
+    /// Validate all standalone test-emission capability invariants.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != TEST_EMISSION_VERSION_V1 {
+            return Err(format!(
+                "unsupported test_emission version {}; expected {TEST_EMISSION_VERSION_V1}",
+                self.version
+            ));
+        }
+        if !self.supported {
+            if !self.layouts.is_empty()
+                || self.supports_entryless_library
+                || self.supports_test_only_inputs
+                || !self.manifest_filenames.is_empty()
+            {
+                return Err(
+                    "test_emission with supported=false must not declare layouts, entryless/test-only support, or manifest_filenames"
+                        .to_owned(),
+                );
+            }
+            return Ok(());
+        }
+        if self.layouts.is_empty() {
+            return Err(
+                "test_emission with supported=true must declare at least one layout".to_owned(),
+            );
+        }
+        let mut seen_layouts = std::collections::BTreeSet::new();
+        for &layout in &self.layouts {
+            if !seen_layouts.insert(layout) {
+                return Err(format!(
+                    "duplicate test_emission layout `{}`",
+                    layout.spelling()
+                ));
+            }
+        }
+        let mut seen_manifests = std::collections::BTreeSet::new();
+        for name in &self.manifest_filenames {
+            if !safe_manifest_filename(name) {
+                return Err(format!("unsafe test_emission manifest filename `{name}`"));
+            }
+            if !seen_manifests.insert(name.to_ascii_lowercase()) {
+                return Err(format!(
+                    "duplicate test_emission manifest filename `{name}`"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Input transport envelope selected for an emitter invocation.
+///
+/// Negotiated separately from [`OutputDestination`] and [`TestOutputLayout`]:
+/// even single-artifact `inline` output requires the package envelope when a
+/// named source file carries a sibling `+++ faber test` section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputTransport {
+    /// Single standalone IR document.
+    SingleDocument,
+    /// Multi-unit package envelope (`package.json` plus unit documents).
+    PackageEnvelope,
+}
+
+/// Output destination requested for an emitter invocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputDestination {
+    /// Write a single complete artifact to stdout.
+    Stdout,
+    /// Write a single complete artifact to an explicit file (`-o <file>`).
+    SingleFile,
+    /// Publish output into a directory (`--out-dir <dir>`).
+    BundleDir,
+}
+
+/// Input and destination shape for a `--with-tests` invocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TestEmissionRequest {
+    /// Whether the input is a package build.
+    pub is_package: bool,
+    /// Whether the input carries multiple units (for example a file with a sibling test section).
+    pub has_multiple_units: bool,
+    /// Whether the input is an entryless library (`--library --with-tests`).
+    pub entryless_library: bool,
+    /// Whether the input is test-only (`*.proba` or test-only `.fab`).
+    pub test_only: bool,
+    /// Explicitly requested output layout, or `None` to pick a compatible default.
+    pub requested_layout: Option<TestOutputLayout>,
+    /// Requested output destination.
+    pub destination: OutputDestination,
+}
+
+/// Outcome of negotiating test emission against a plugin's [`Capabilities`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NegotiatedTestEmission {
+    /// Negotiated test-emission contract version.
+    pub version: u32,
+    /// Input transport envelope (negotiated independently of output layout).
+    pub input_transport: InputTransport,
+    /// Selected test output layout.
+    pub output_layout: TestOutputLayout,
+    /// Whether the invocation uses the multi-file bundle verb (`build-files`).
+    pub use_bundle_verb: bool,
+}
+
+/// Structured refusal produced when test-emission negotiation fails closed.
+#[derive(Debug)]
+pub struct TestEmissionRefusal {
+    /// POSIX `sysexits.h`-style exit status owning this refusal.
+    pub status: i32,
+    /// Structured refusal record suitable for diagnostic rendering or JSON stderr emission.
+    pub refusal: Refusal,
+}
+
+impl TestEmissionRefusal {
+    fn new(
+        status: i32,
+        target: &str,
+        category: &str,
+        issue: impl Into<String>,
+        shape: Option<&str>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            status,
+            refusal: Refusal {
+                kind: "target_refusal".to_owned(),
+                category: category.to_owned(),
+                target: serde_json::Value::String(target.to_owned()),
+                issue: serde_json::Value::String(issue.into()),
+                shape: shape.map(str::to_owned),
+                message: message.into(),
+                span: None,
+                file: None,
+            },
+        }
+    }
+
+    /// Convert into the protocol [`Failure`] wrapper used by CLI dispatch.
+    #[must_use]
+    pub fn into_failure(self) -> Failure {
+        Failure::refusal(self.status, &self.refusal)
+    }
+}
+
+impl std::fmt::Display for TestEmissionRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.refusal.render().fmt(f)
+    }
+}
+
+/// Resolve an output destination flag combination, failing closed on conflicting flags.
+pub fn resolve_output_destination(
+    single_file: bool,
+    bundle_dir: bool,
+) -> Result<OutputDestination, TestEmissionRefusal> {
+    if single_file && bundle_dir {
+        return Err(TestEmissionRefusal::new(
+            crate::exit_status::USAGE,
+            "",
+            "destination",
+            "test_conflicting_destinations",
+            Some("destination"),
+            "cannot combine single-file `-o` output with `--out-dir` bundle directory",
+        ));
+    }
+    if bundle_dir {
+        Ok(OutputDestination::BundleDir)
+    } else if single_file {
+        Ok(OutputDestination::SingleFile)
+    } else {
+        Ok(OutputDestination::Stdout)
+    }
+}
+
+/// Validate a target manifest filename declared in `test_emission.manifest_filenames`.
+///
+/// Accepts plain ASCII root-level filenames with optional interior dots (for example
+/// `Cargo.toml`, `Package.swift`, `go.mod`, `tsconfig.test.json`) while rejecting empty names,
+/// path separators, traversal, leading/trailing/repeated dots, colons, whitespace, Faber
+/// source/test extensions (`.fab`, `.proba`), `faber.toml`, and `.faber-*` ownership indices.
+#[must_use]
+pub fn safe_manifest_filename(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('.') || name.ends_with('.') {
+        return false;
+    }
+    if name
+        .split('.')
+        .any(|segment| segment.is_empty() || !segment.bytes().all(is_safe_manifest_byte))
+    {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    !(lower == "faber.toml"
+        || lower.starts_with("faber-") && lower.ends_with("-modules.json")
+        || lower.ends_with(".fab")
+        || lower.ends_with(".proba"))
+}
+
+fn is_safe_manifest_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+}
+
 /// Versioned JSON descriptor returned by `<plugin> capabilities`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "RawCapabilities")]
@@ -362,6 +646,9 @@ pub struct Capabilities {
     /// Optional in-file `.fab` section this plugin can splice with `emit --cache`.
     #[serde(default)]
     pub cache_section: Option<CacheSection>,
+    /// Optional versioned test-emission capability descriptor (`--with-tests`).
+    #[serde(default)]
+    pub test_emission: Option<TestEmissionCapabilities>,
 }
 
 /// MIR profile, accepting legacy option names or a map of explicit boolean settings.
@@ -404,6 +691,45 @@ where
         }
     }
     deserializer.deserialize_map(UniqueMapVisitor(std::marker::PhantomData))
+}
+
+#[derive(Deserialize)]
+struct RawTestEmissionCapabilities {
+    version: u32,
+    #[serde(default)]
+    supported: bool,
+    #[serde(default)]
+    layouts: Vec<String>,
+    #[serde(default)]
+    supports_entryless_library: bool,
+    #[serde(default)]
+    supports_test_only_inputs: bool,
+    #[serde(default)]
+    manifest_filenames: Vec<String>,
+}
+
+impl TryFrom<RawTestEmissionCapabilities> for TestEmissionCapabilities {
+    type Error = String;
+
+    fn try_from(raw: RawTestEmissionCapabilities) -> Result<Self, Self::Error> {
+        let mut layouts = Vec::with_capacity(raw.layouts.len());
+        for word in raw.layouts {
+            let layout = TestOutputLayout::parse(&word).ok_or_else(|| {
+                format!("unknown test_emission layout `{word}`; expected `inline` or `companion`")
+            })?;
+            layouts.push(layout);
+        }
+        let caps = Self {
+            version: raw.version,
+            supported: raw.supported,
+            layouts,
+            supports_entryless_library: raw.supports_entryless_library,
+            supports_test_only_inputs: raw.supports_test_only_inputs,
+            manifest_filenames: raw.manifest_filenames,
+        };
+        caps.validate()?;
+        Ok(caps)
+    }
 }
 
 #[derive(Deserialize)]
@@ -451,6 +777,8 @@ struct RawCapabilities {
     kir_target: Option<String>,
     #[serde(default)]
     cache_section: Option<String>,
+    #[serde(default)]
+    test_emission: Option<RawTestEmissionCapabilities>,
 }
 
 impl TryFrom<RawCapabilities> for Capabilities {
@@ -579,6 +907,10 @@ impl TryFrom<RawCapabilities> for Capabilities {
                 format!("unsupported cache_section `{word}`; expected `lean model`")
             })?),
         };
+        let test_emission = raw
+            .test_emission
+            .map(TestEmissionCapabilities::try_from)
+            .transpose()?;
         Ok(Self {
             protocol_version: raw.protocol_version,
             target: raw.target,
@@ -602,6 +934,7 @@ impl TryFrom<RawCapabilities> for Capabilities {
             mir_options: raw.mir_options,
             kir_target: raw.kir_target,
             cache_section,
+            test_emission,
         })
     }
 }
@@ -619,6 +952,227 @@ impl Capabilities {
     /// Whether the descriptor supplies a safe single-file build artifact extension.
     pub fn build_extension(&self) -> Option<&str> {
         safe_extension(&self.output_extension)
+    }
+
+    /// Whether this plugin explicitly advertises `--with-tests` support.
+    #[must_use]
+    pub fn supports_tests(&self) -> bool {
+        self.test_emission
+            .as_ref()
+            .is_some_and(|tests| tests.supported)
+    }
+
+    /// Negotiate `--with-tests` input transport, output layout, and bundle-verb dispatch
+    /// separately against this plugin's capability descriptor, failing closed with a structured
+    /// [`TestEmissionRefusal`] for unsupported targets, layouts, or destination conflicts.
+    pub fn negotiate_test_emission(
+        &self,
+        request: TestEmissionRequest,
+    ) -> Result<NegotiatedTestEmission, TestEmissionRefusal> {
+        use crate::exit_status::{CONFIG, UNAVAILABLE, USAGE};
+        let Some(tests) = self.test_emission.as_ref().filter(|caps| caps.supported) else {
+            return Err(TestEmissionRefusal::new(
+                UNAVAILABLE,
+                &self.target,
+                "unsupported",
+                format!("{}_test_emission_unsupported", self.target),
+                Some("test_emission"),
+                format!(
+                    "plugin `{}` does not advertise test-emission support for `--with-tests`",
+                    self.target
+                ),
+            ));
+        };
+        if let Err(err) = tests.validate() {
+            return Err(TestEmissionRefusal::new(
+                CONFIG,
+                &self.target,
+                "config",
+                "invalid_test_emission_capability",
+                Some("test_emission"),
+                err,
+            ));
+        }
+
+        // Negotiate input transport independently of output layout and destination:
+        // even inline single-artifact output needs the package envelope when a named
+        // source file carries a sibling `+++ faber test` section.
+        let input_transport = if request.is_package
+            || request.has_multiple_units
+            || request.entryless_library
+            || request.test_only
+        {
+            InputTransport::PackageEnvelope
+        } else {
+            InputTransport::SingleDocument
+        };
+        if input_transport == InputTransport::PackageEnvelope {
+            if !self.supports_package {
+                return Err(TestEmissionRefusal::new(
+                    UNAVAILABLE,
+                    &self.target,
+                    "unsupported",
+                    "test_package_envelope_unsupported",
+                    Some("input_transport"),
+                    format!(
+                        "plugin `{}` does not support package envelope input transport required for `--with-tests`",
+                        self.target
+                    ),
+                ));
+            }
+            if let Some(tier_req) = self
+                .input_tiers
+                .iter()
+                .find(|tier_req| matches!(tier_req.tier, Tier::Air | Tier::Lir))
+            {
+                return Err(TestEmissionRefusal::new(
+                    UNAVAILABLE,
+                    &self.target,
+                    "unsupported",
+                    "test_package_tier_unsupported",
+                    Some(tier_req.tier.spelling()),
+                    format!(
+                        "external {} tier preparation does not support package envelope transport for `--with-tests`",
+                        tier_req.tier.spelling()
+                    ),
+                ));
+            }
+        }
+
+        if request.entryless_library && !tests.supports_entryless_library {
+            return Err(TestEmissionRefusal::new(
+                UNAVAILABLE,
+                &self.target,
+                "unsupported",
+                "test_entryless_library_unsupported",
+                Some("supports_entryless_library"),
+                format!(
+                    "plugin `{}` does not support entryless `--library --with-tests` output",
+                    self.target
+                ),
+            ));
+        }
+        if request.test_only && !tests.supports_test_only_inputs {
+            return Err(TestEmissionRefusal::new(
+                UNAVAILABLE,
+                &self.target,
+                "unsupported",
+                "test_only_input_unsupported",
+                Some("supports_test_only_inputs"),
+                format!(
+                    "plugin `{}` does not support test-only inputs (`*.proba` / test-only `.fab`)",
+                    self.target
+                ),
+            ));
+        }
+
+        let output_layout = match request.requested_layout {
+            Some(layout) => {
+                if !tests.supports_layout(layout) {
+                    return Err(TestEmissionRefusal::new(
+                        UNAVAILABLE,
+                        &self.target,
+                        "unsupported",
+                        format!("test_layout_{}_unsupported", layout.spelling()),
+                        Some(layout.spelling()),
+                        format!(
+                            "plugin `{}` does not support `{}` test output layout",
+                            self.target,
+                            layout.spelling()
+                        ),
+                    ));
+                }
+                layout
+            }
+            None => match request.destination {
+                OutputDestination::Stdout | OutputDestination::SingleFile => {
+                    if tests.supports_layout(TestOutputLayout::Inline) {
+                        TestOutputLayout::Inline
+                    } else {
+                        return Err(TestEmissionRefusal::new(
+                            USAGE,
+                            &self.target,
+                            "destination",
+                            "test_companion_requires_out_dir",
+                            Some("companion"),
+                            "companion test output requires `--out-dir`; stdout and `-o` are only valid for inline single-artifact output",
+                        ));
+                    }
+                }
+                OutputDestination::BundleDir => {
+                    if tests.supports_layout(TestOutputLayout::Companion) && self.package_files_v1 {
+                        TestOutputLayout::Companion
+                    } else if tests.supports_layout(TestOutputLayout::Inline) {
+                        TestOutputLayout::Inline
+                    } else {
+                        return Err(TestEmissionRefusal::new(
+                            UNAVAILABLE,
+                            &self.target,
+                            "unsupported",
+                            "test_companion_requires_bundle_transport",
+                            Some("companion"),
+                            format!(
+                                "plugin `{}` requires `package_files_v1` bundle transport for companion test output",
+                                self.target
+                            ),
+                        ));
+                    }
+                }
+            },
+        };
+
+        let use_bundle_verb = match output_layout {
+            TestOutputLayout::Companion => {
+                if request.destination != OutputDestination::BundleDir {
+                    return Err(TestEmissionRefusal::new(
+                        USAGE,
+                        &self.target,
+                        "destination",
+                        "test_companion_requires_out_dir",
+                        Some("companion"),
+                        "companion test output requires `--out-dir`; stdout and `-o` are only valid for inline single-artifact output",
+                    ));
+                }
+                if !self.package_files_v1 || !self.supports_build || !self.distinct_build_verb {
+                    return Err(TestEmissionRefusal::new(
+                        UNAVAILABLE,
+                        &self.target,
+                        "unsupported",
+                        "test_companion_requires_bundle_transport",
+                        Some("companion"),
+                        format!(
+                            "plugin `{}` requires `package_files_v1` with distinct build verb for companion test output",
+                            self.target
+                        ),
+                    ));
+                }
+                true
+            }
+            TestOutputLayout::Inline => {
+                request.destination == OutputDestination::BundleDir
+                    && self.package_files_v1
+                    && (request.is_package
+                        || request.entryless_library
+                        || request.test_only
+                        || request.has_multiple_units)
+            }
+        };
+
+        Ok(NegotiatedTestEmission {
+            version: tests.version,
+            input_transport,
+            output_layout,
+            use_bundle_verb,
+        })
+    }
+
+    /// CLI dispatch wrapper around [`Self::negotiate_test_emission`] returning [`Failure`].
+    pub fn check_test_emission(
+        &self,
+        request: TestEmissionRequest,
+    ) -> Result<NegotiatedTestEmission, Failure> {
+        self.negotiate_test_emission(request)
+            .map_err(TestEmissionRefusal::into_failure)
     }
 
     /// Highest mutually supported BFAB container format version for HIR-only package transport.
@@ -785,14 +1339,42 @@ impl Capabilities {
         if self.target == "python" && (!self.package_files_v1 || self.output_extension != "py") {
             return Err("Python requires a package_files_v1 emitter with py extension".to_owned());
         }
+        let allows_library_bundle = self
+            .test_emission
+            .as_ref()
+            .is_some_and(|tests| tests.supported && tests.supports_entryless_library);
         if self.package_files_v1
             && (!self.supports_package
                 || !self.supports_build
                 || !self.distinct_build_verb
-                || self.library_output_extension.is_some()
+                || (self.library_output_extension.is_some() && !allows_library_bundle)
                 || self.input_tiers.iter().all(|r| r.tier == Tier::Kir))
         {
-            return Err("package_files_v1 requires a distinct package build without library mode and a per-module tier".to_owned());
+            return Err("package_files_v1 requires a distinct package build without library mode (unless test_emission.supports_entryless_library is enabled) and a per-module tier".to_owned());
+        }
+        if let Some(tests) = &self.test_emission {
+            tests.validate()?;
+            if tests.supported {
+                if tests.supports_layout(TestOutputLayout::Companion)
+                    && (!self.package_files_v1
+                        || !self.supports_package
+                        || !self.supports_build
+                        || !self.distinct_build_verb)
+                {
+                    return Err("test_emission companion layout requires package_files_v1 with distinct package build support".to_owned());
+                }
+                if !tests.manifest_filenames.is_empty() && !self.package_files_v1 {
+                    return Err(
+                        "test_emission manifest_filenames requires package_files_v1 support"
+                            .to_owned(),
+                    );
+                }
+                if tests.supports_entryless_library
+                    && (!self.supports_package || !self.supports_build || !self.distinct_build_verb)
+                {
+                    return Err("test_emission supports_entryless_library requires package and distinct build support".to_owned());
+                }
+            }
         }
         if self.protocol_version != PROTOCOL_MAJOR {
             return Err(format!(
@@ -1296,6 +1878,15 @@ impl Failure {
         Self {
             message: radix::module::diagnostics::render_plain(diagnostic),
             status: crate::exit_status::DATA_ERROR,
+            rendered: true,
+        }
+    }
+
+    /// Wrap a structured [`Refusal`] record with its owning CLI exit status.
+    pub fn refusal(status: i32, refusal: &Refusal) -> Self {
+        Self {
+            message: refusal.render(),
+            status,
             rendered: true,
         }
     }

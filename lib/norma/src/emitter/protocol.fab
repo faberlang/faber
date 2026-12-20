@@ -20,6 +20,15 @@ import from "norma:json" let json_codec
 @ public
 const int PROTOCOL_MAJOR = 1
 
+@ public
+const int TEST_EMISSION_VERSION_V1 = 1
+
+@ public
+const string TEST_LAYOUT_INLINE = "inline"
+
+@ public
+const string TEST_LAYOUT_COMPANION = "companion"
+
 # POSIX sysexits.h-style exit codes matching `crates/faber-emitter-protocol`.
 @ public
 const int EXIT_OK = 0
@@ -64,6 +73,16 @@ class TierRequest {
 }
 
 @ public
+class TestEmissionCapabilities {
+    let int version = 1
+    let bool supported = false
+    let list<string> layouts = empty
+    let bool supports_entryless_library = false
+    let bool supports_test_only_inputs = false
+    let list<string> manifest_filenames = empty
+}
+
+@ public
 class Capabilities {
     let int protocol_version = 1
     let string target
@@ -87,6 +106,7 @@ class Capabilities {
     let map<string, bool> mir_settings = empty
     let string ∪ none kir_target = null
     let string ∪ none cache_section = null
+    let TestEmissionCapabilities ∪ none test_emission = null
 }
 
 @ public
@@ -109,6 +129,153 @@ class Refusal {
 @ public
 fn valid_tier(string tier) → bool {
     return tier ≡ "hir" or tier ≡ "air" or tier ≡ "mir" or tier ≡ "lir" or tier ≡ "kir"
+}
+
+@ public
+fn valid_test_layout(string layout) → bool {
+    return layout ≡ TEST_LAYOUT_INLINE or layout ≡ TEST_LAYOUT_COMPANION
+}
+
+fn ascii_lower(string text) → string {
+    let list<string> lowers ← ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
+    let list<b8> bytes ↤ text
+    mut list<string> parts ← empty
+
+    for from bytes at [i] let raw {
+        let int b ↤ raw ↦ u8
+
+        if b ≽ 65 and b ≼ 90 {
+            parts.append(lowers[b - 65])
+        }
+        else {
+            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
+        }
+    }
+
+    return parts.join("")
+}
+
+fn has_safe_manifest_segments(string name) → bool {
+    let list<b8> bytes ↤ name
+    mut int segment_len ← 0
+
+    for from bytes let raw {
+        let int b ↤ raw ↦ u8
+
+        if b ≡ 46 {
+            if segment_len ≡ 0 then return false
+
+            segment_len ← 0
+        }
+        elif is_safe_ext_byte(b) {
+            segment_len ← segment_len + 1
+        }
+        else {
+            return false
+        }
+    }
+
+    return segment_len ≻ 0
+}
+
+@ public
+fn safe_manifest_filename(string name) → bool {
+    if name ≡ "" or name.starts_with(".") or name.ends_with(".") then return false
+
+    if ¬ has_safe_manifest_segments(name) then return false
+
+    let string lower ← ascii_lower(name)
+
+    if lower ≡ "faber.toml" then return false
+
+    if lower.starts_with("faber-") and lower.ends_with("-modules.json") then return false
+
+    return ¬ (lower.ends_with(".fab") or lower.ends_with(".proba"))
+}
+
+fn validate_test_layouts(list<string> layouts) → void ⇥ string {
+    if layouts.length() ≡ 0 then throw "test_emission with supported=true must declare at least one layout"
+
+    mut map<string, bool> seen ← empty
+
+    for from layouts let layout {
+        if ¬ valid_test_layout(layout) then throw "unknown test_emission layout `§`; expected `inline` or `companion`"(layout)
+
+        if seen.has(layout) then throw "duplicate test_emission layout `§`"(layout)
+
+        seen.put(layout, true)
+    }
+}
+
+fn validate_manifest_filenames(list<string> names) → void ⇥ string {
+    mut map<string, bool> seen ← empty
+
+    for from names let name {
+        if ¬ safe_manifest_filename(name) then throw "unsafe test_emission manifest filename `§`"(name)
+
+        let string lower ← ascii_lower(name)
+
+        if seen.has(lower) then throw "duplicate test_emission manifest filename `§`"(name)
+
+        seen.put(lower, true)
+    }
+}
+
+@ public
+fn validate_test_emission(TestEmissionCapabilities tests) → void ⇥ string {
+    if tests.version ≢ TEST_EMISSION_VERSION_V1 {
+        throw "unsupported test_emission version §; expected §"(tests.version, TEST_EMISSION_VERSION_V1)
+    }
+
+    if ¬ tests.supported {
+        if tests.layouts.length() ≻ 0 or tests.supports_entryless_library or tests.supports_test_only_inputs or tests.manifest_filenames.length() ≻ 0 {
+            throw "test_emission with supported=false must not declare layouts, entryless/test-only support, or manifest_filenames"
+        }
+
+        return
+    }
+
+    validate_test_layouts(tests.layouts)
+    validate_manifest_filenames(tests.manifest_filenames)
+}
+
+fn has_distinct_package_build(Capabilities caps) → bool {
+    return caps.supports_package and caps.supports_build and caps.distinct_build_verb
+}
+
+fn validate_test_emission_for_caps(Capabilities caps, TestEmissionCapabilities tests) → void ⇥ string {
+    let bool has_bundle_build ← caps.package_files_v1 and has_distinct_package_build(caps)
+
+    if tests.layouts.contains(TEST_LAYOUT_COMPANION) and ¬ has_bundle_build {
+        throw "test_emission companion layout requires package_files_v1 with distinct package build support"
+    }
+
+    if tests.manifest_filenames.length() ≻ 0 and ¬ caps.package_files_v1 {
+        throw "test_emission manifest_filenames requires package_files_v1 support"
+    }
+
+    if tests.supports_entryless_library and ¬ has_distinct_package_build(caps) {
+        throw "test_emission supports_entryless_library requires package and distinct build support"
+    }
+}
+
+@ public
+fn validate_capabilities(Capabilities caps) → void ⇥ string {
+    mut bool allows_library_bundle ← false
+
+    if caps.test_emission ≢ null {
+        let TestEmissionCapabilities tests ↤ caps.test_emission
+        validate_test_emission(tests)
+
+        if tests.supported {
+            allows_library_bundle ← tests.supports_entryless_library
+            validate_test_emission_for_caps(caps, tests)
+        }
+    }
+
+    if caps.package_files_v1 and caps.library_output_extension ≢ null and ¬ allows_library_bundle {
+        throw "package_files_v1 requires a distinct package build without library mode (unless test_emission.supports_entryless_library is enabled)"
+    }
 }
 
 @ public
@@ -197,6 +364,31 @@ fn put_capabilities_tiers(mut map<string, value> out, list<TierRequest> input_ti
     out.put("schema_versions", schemas ↦ value)
 }
 
+fn strings_to_values(list<string> items) → list<value> {
+    mut list<value> out ← empty
+
+    for from items let item {
+        out.append(item ↦ value)
+    }
+
+    return out
+}
+
+fn put_test_emission(mut map<string, value> out, Capabilities caps) → void ⇥ string {
+    if caps.test_emission ≡ null then return
+
+    let TestEmissionCapabilities tests ↤ caps.test_emission
+    validate_capabilities(caps)
+    mut map<string, value> test_obj ← empty
+    test_obj.put("version", tests.version ↦ value)
+    test_obj.put("supported", tests.supported ↦ value)
+    test_obj.put("layouts", strings_to_values(tests.layouts) ↦ value)
+    test_obj.put("supports_entryless_library", tests.supports_entryless_library ↦ value)
+    test_obj.put("supports_test_only_inputs", tests.supports_test_only_inputs ↦ value)
+    test_obj.put("manifest_filenames", strings_to_values(tests.manifest_filenames) ↦ value)
+    out.put("test_emission", test_obj ↦ value)
+}
+
 fn put_optional_capabilities(mut map<string, value> out, Capabilities caps) → void ⇥ string {
     if caps.package_bfab_versions.length() ≻ 0 {
         mut list<value> versions ← empty
@@ -236,6 +428,8 @@ fn put_optional_capabilities(mut map<string, value> out, Capabilities caps) → 
 
         out.put("mir_options", mir_opts ↦ value)
     }
+
+    put_test_emission(mut out, caps)
 }
 
 @ public
@@ -434,5 +628,33 @@ describe "protocol JSON serialization" {
         assert wire.contains("\"target\":\"metal\"")
         assert wire.contains("\"issue\":\"metal_unsupported\"")
         assert wire.contains("\"shape\":\"Complex\"")
+    }
+
+    test "serializes and validates test_emission capability descriptor" {
+        assert proto.TEST_EMISSION_VERSION_V1 ≡ 1
+        assert proto.valid_test_layout("inline")
+        assert proto.valid_test_layout("companion")
+        assert ¬ proto.valid_test_layout("nested")
+        assert proto.safe_manifest_filename("Cargo.toml")
+        assert proto.safe_manifest_filename("Package.swift")
+        assert proto.safe_manifest_filename("tsconfig.test.json")
+        assert ¬ proto.safe_manifest_filename("../Cargo.toml")
+        assert ¬ proto.safe_manifest_filename("FABER.TOML")
+        assert ¬ proto.safe_manifest_filename(".faber-rust-modules.json")
+        assert ¬ proto.safe_manifest_filename("suite.proba")
+
+        let proto.TierRequest hir ← proto.TierRequest { tier ← "hir", schema_version ← 1 }
+        let proto.TestEmissionCapabilities tests ← proto.TestEmissionCapabilities { version ← 1, supported ← true, layouts ← ["inline", "companion"], supports_entryless_library ← true, supports_test_only_inputs ← true, manifest_filenames ← ["Cargo.toml"] }
+        let proto.Capabilities caps ← proto.Capabilities { target ← "rust", output_extension ← "rs", supports_package ← true, supports_build ← true, distinct_build_verb ← true, package_files_v1 ← true, library_output_extension ← "rs", input_tiers ← [hir], test_emission ← tests }
+        let string wire ← proto.capabilities_json(caps) ⊥ ""
+        assert wire.contains(«"test_emission":{»)
+        assert wire.contains(«"layouts":["inline","companion"]»)
+        assert wire.contains(«"manifest_filenames":["Cargo.toml"]»)
+        assert wire.contains(«"supports_entryless_library":true»)
+        assert wire.contains(«"supports_test_only_inputs":true»)
+
+        let proto.Capabilities legacy ← proto.Capabilities { target ← "c", output_extension ← "c", input_tiers ← [hir] }
+        let string legacy_wire ← proto.capabilities_json(legacy) ⊥ ""
+        assert ¬ legacy_wire.contains("test_emission")
     }
 }

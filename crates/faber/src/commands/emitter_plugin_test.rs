@@ -226,6 +226,7 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
         mir_options: None,
         kir_target: None,
         cache_section: None,
+        test_emission: None,
     };
     assert!(caps.validate().is_err());
     caps.protocol_version = PROTOCOL_MAJOR;
@@ -378,6 +379,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         mir_options: None,
         kir_target: None,
         cache_section: None,
+        test_emission: None,
     };
     caps.check_profiles()
         .expect("host float widening is supported");
