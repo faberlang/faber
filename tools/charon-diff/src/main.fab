@@ -1,0 +1,216 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# charon-diff — Differential runner for a Rust reference driver and a Faber candidate driver.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "./cases"
+
+import from "./report"
+
+import from "./runner"
+
+const string USAGE = "usage: charon-diff --cases <json> --rust-driver <path> --faber-driver <path> [--report <json>] [--timeout-ms <ms>] [--work-dir <dir>] [--keep-artifacts]"
+
+fn usage_error(string message) → never {
+    let void ? ← console.warn_line("charon-diff: §"(message)) ⊥ pass
+    let void ? ← console.warn_line(USAGE) ⊥ pass
+    process.exit_process(64)
+}
+
+fn require_arg(list<string> args, int next_index, string flag) → string {
+    if next_index ≽ args.length() then usage_error("`§` requires a value"(flag))
+
+    return args[next_index]
+}
+
+fn parse_non_negative_int(string raw, string flag) → int {
+    do {
+        let int parsed ↤ raw
+
+        if parsed ≺ 0 then usage_error("`§` must be non-negative"(flag))
+
+        return parsed
+    }
+    catch err {
+        let _ ? ← err
+        usage_error("`§` must be an integer, got `§`"(flag, raw))
+    }
+}
+
+fn make_default_work_dir() → string {
+    let string base ← fs.temp_dir()
+    let int stamp ← time.monotonic()
+    let int pid ← process.pid()
+    return fs.join([base, "charon-diff-§-§"(pid, stamp)])
+}
+
+main {
+    let list<string> args ← process.argv()
+    mut string cases_path ← ""
+    mut string rust_driver ← ""
+    mut string faber_driver ← ""
+    mut string report_path ← ""
+    mut int timeout_ms ← -1
+    mut string work_dir ← ""
+    mut bool keep_artifacts ← false
+    mut int i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--help" or arg ≡ "-h" {
+            let void ? ← console.write_line(USAGE) ⊥ pass
+            process.exit_process(0)
+        }
+        elif arg ≡ "--cases" {
+            cases_path ← require_arg(args, i + 1, "--cases")
+            i ← i + 2
+        }
+        elif arg.starts_with("--cases=") {
+            cases_path ← arg.slice(8, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--rust-driver" {
+            rust_driver ← require_arg(args, i + 1, "--rust-driver")
+            i ← i + 2
+        }
+        elif arg.starts_with("--rust-driver=") {
+            rust_driver ← arg.slice(14, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--faber-driver" {
+            faber_driver ← require_arg(args, i + 1, "--faber-driver")
+            i ← i + 2
+        }
+        elif arg.starts_with("--faber-driver=") {
+            faber_driver ← arg.slice(15, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--report" {
+            report_path ← require_arg(args, i + 1, "--report")
+            i ← i + 2
+        }
+        elif arg.starts_with("--report=") {
+            report_path ← arg.slice(9, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--timeout-ms" {
+            timeout_ms ← parse_non_negative_int(require_arg(args, i + 1, "--timeout-ms"), "--timeout-ms")
+            i ← i + 2
+        }
+        elif arg.starts_with("--timeout-ms=") {
+            timeout_ms ← parse_non_negative_int(arg.slice(13, arg.length()) ⊥ "", "--timeout-ms")
+            i ↑
+        }
+        elif arg ≡ "--work-dir" {
+            work_dir ← require_arg(args, i + 1, "--work-dir")
+            i ← i + 2
+        }
+        elif arg.starts_with("--work-dir=") {
+            work_dir ← arg.slice(11, arg.length()) ⊥ ""
+            i ↑
+        }
+        elif arg ≡ "--keep-artifacts" {
+            keep_artifacts ← true
+            i ↑
+        }
+        else {
+            usage_error("unknown argument `§`"(arg))
+        }
+    }
+
+    if cases_path ≡ "" then usage_error("missing required `--cases`")
+
+    if rust_driver ≡ "" then usage_error("missing required `--rust-driver`")
+
+    if faber_driver ≡ "" then usage_error("missing required `--faber-driver`")
+
+    mut cases.CaseManifest manifest ← cases.CaseManifest { cases ← [], default_timeout_ms ← -1 }
+
+    do {
+        manifest ← cases.load_manifest(cases_path)
+    }
+    catch err {
+        let void ? ← console.warn_line("charon-diff: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+
+    mut int effective_timeout ← timeout_ms
+
+    if effective_timeout ≺ 0 {
+        if manifest.default_timeout_ms ≽ 0 then effective_timeout ← manifest.default_timeout_ms
+        else then effective_timeout ← 5000
+    }
+
+    mut bool created_work_dir ← false
+
+    if work_dir ≡ "" {
+        work_dir ← make_default_work_dir()
+        created_work_dir ← true
+    }
+
+    do {
+        fs.create_dir(work_dir)
+    }
+    catch err {
+        let void ? ← console.warn_line("charon-diff: failed to create work dir `§`: §"(work_dir, err)) ⊥ pass
+        process.exit_process(1)
+    }
+
+    let runner.RunOutput run ← runner.run_suite(cases_path, manifest.cases, rust_driver, faber_driver, effective_timeout, work_dir)
+
+    if created_work_dir and ¬ keep_artifacts {
+        let void ? ← fs.remove_tree(work_dir) ⊥ pass
+    }
+
+    mut string report_json ← ""
+
+    do {
+        report_json ← report.render_json(run)
+    }
+    catch err {
+        let void ? ← console.warn_line("charon-diff: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+
+    if report_path ≢ "" {
+        do {
+            fs.write_file(report_path, report_json)
+        }
+        catch err {
+            let void ? ← console.warn_line("charon-diff: failed to write report `§`: §"(report_path, err)) ⊥ pass
+            process.exit_process(1)
+        }
+
+        let void ? ← console.write_line(report.format_summary_line(run)) ⊥ pass
+    }
+    else {
+        let void ? ← console.write_partial(report_json) ⊥ pass
+    }
+
+    let report.ReportSummary summary ← report.build_summary(run)
+
+    if report.all_passed(run, summary) then process.exit_process(0)
+
+    for from run.results let item {
+        if item.verdict ≢ "pass" {
+            let runner.DiffDetail ∪ none detail ← item.diff
+
+            if detail ⊨ runner.DiffDetail {
+                let void ? ← console.warn_line(detail.summary) ⊥ pass
+            }
+        }
+    }
+
+    process.exit_process(1)
+}

@@ -1,0 +1,320 @@
++++ toml
+locale = "en"
+
++++ faber
+# runner.fab — Compile and differentially execute Rust and Faber drivers.
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+import from "./cases" let { DiffCase, ExpectedOutcome }
+
+@ public
+@ json
+class SideResult {
+    let int status
+    let string stdout
+    let string stderr
+    let bool timed_out
+    let int elapsed_ms
+    let string classification
+}
+
+@ public
+class CompileOutcome {
+    let bool ok
+    let string binary
+    let SideResult result
+}
+
+@ public
+@ json
+class DiffDetail {
+    let string summary
+    let string expected
+    let string rust
+    let string faber
+}
+
+@ public
+@ json
+class CaseReport {
+    let string case_id
+    let ExpectedOutcome expected
+    let SideResult rust
+    let SideResult faber
+    let string verdict
+    let DiffDetail ∪ none diff
+}
+
+@ public
+class RunOutput {
+    let string cases_path
+    let string rust_driver
+    let string faber_driver
+    let int timeout_ms
+    let SideResult rust_compile
+    let SideResult faber_compile
+    let list<CaseReport> results
+}
+
+@ public
+fn strip_trailing_eol(string text) → string {
+    if text.ends_with("\r\n") {
+        let int end ← text.length() - 2
+        return text.slice(0, end) ⊥ text
+    }
+
+    if text.ends_with("\n") {
+        let int end ← text.length() - 1
+        return text.slice(0, end) ⊥ text
+    }
+
+    return text
+}
+
+fn capture_command(list<string> argv, string stdin_text, int timeout_ms) → SideResult {
+    let int start_ns ← time.monotonic()
+
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { stdin ← stdin_text, timeout_ms ← timeout_ms })
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let string stdout_text ← value.get(raw, "stdout") ↦ string ⊥ ""
+        let string stderr_text ← value.get(raw, "stderr") ↦ string ⊥ ""
+        let bool timed_out ← timeout_ms ≽ 0 and status ≡ -1 and elapsed_ms ≽ timeout_ms
+        return SideResult { status ← status, stdout ← stdout_text, stderr ← stderr_text, timed_out ← timed_out, elapsed_ms ← elapsed_ms, classification ← "" }
+    }
+    catch err {
+        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        return SideResult { status ← -1, stdout ← "", stderr ← "failed to invoke process: §"(err), timed_out ← false, elapsed_ms ← elapsed_ms, classification ← "execution_failure" }
+    }
+}
+
+fn resolve_rust_source(string path) → string ⇥ string {
+    if fs.is_directory(path) {
+        let string driver_rs ← fs.join([path, "driver.rs"])
+
+        if fs.exists(driver_rs) then return driver_rs
+
+        let string main_rs ← fs.join([path, "main.rs"])
+
+        if fs.exists(main_rs) then return main_rs
+
+        throw "no driver.rs or main.rs found under `§`"(path)
+    }
+
+    if fs.exists(path) then return path
+
+    throw "rust driver path does not exist: `§`"(path)
+}
+
+fn compile_rust(string driver_path, string work_dir) → CompileOutcome {
+    mut string source_file ← ""
+
+    do {
+        source_file ← resolve_rust_source(driver_path)
+    }
+    catch err {
+        return CompileOutcome { ok ← false, binary ← "", result ← SideResult { status ← -1, stdout ← "", stderr ← err, timed_out ← false, elapsed_ms ← 0, classification ← "compiler_refusal" } }
+    }
+
+    let string out_bin ← fs.join([work_dir, "rust_driver"])
+    let SideResult raw ← capture_command(["rustc", source_file, "-o", out_bin], "", -1)
+    let bool ok ← raw.status ≡ 0 and ¬ raw.timed_out and fs.exists(out_bin)
+    mut string cls ← "compiler_refusal"
+
+    if ok then cls ← "ok"
+    elif raw.timed_out then cls ← "timeout"
+
+    return CompileOutcome { ok ← ok, binary ← when ok then out_bin else "", result ← SideResult { status ← raw.status, stdout ← raw.stdout, stderr ← raw.stderr, timed_out ← raw.timed_out, elapsed_ms ← raw.elapsed_ms, classification ← cls } }
+}
+
+fn find_built_binary(string out_dir) → string ⇥ string {
+    let list<string> entries ← fs.list_dir(out_dir) ⊥ []
+
+    for from entries let entry {
+        let string full ← fs.join([out_dir, entry])
+
+        if fs.is_regular(full) and ¬ entry.ends_with(".d") and ¬ entry.ends_with(".o") and ¬ entry.ends_with(".json") and ¬ entry.ends_with(".toml") and ¬ entry.ends_with(".fab") {
+            return full
+        }
+    }
+
+    throw "no executable artifact found under `§`"(out_dir)
+}
+
+fn compile_faber(string driver_path, string work_dir) → CompileOutcome {
+    if ¬ fs.exists(driver_path) {
+        return CompileOutcome { ok ← false, binary ← "", result ← SideResult { status ← -1, stdout ← "", stderr ← "faber driver path does not exist: `§`"(driver_path), timed_out ← false, elapsed_ms ← 0, classification ← "compiler_refusal" } }
+    }
+
+    let string out_dir ← fs.join([work_dir, "faber_out"])
+
+    do {
+        fs.create_dir(out_dir)
+    }
+    catch err {
+        return CompileOutcome { ok ← false, binary ← "", result ← SideResult { status ← -1, stdout ← "", stderr ← "failed to create faber output directory `§`: §"(out_dir, err), timed_out ← false, elapsed_ms ← 0, classification ← "compiler_refusal" } }
+    }
+
+    let SideResult raw ← capture_command(["faber", "build", "--target", "clif", "--out-dir", out_dir, driver_path], "", -1)
+
+    if raw.timed_out {
+        return CompileOutcome { ok ← false, binary ← "", result ← SideResult { status ← raw.status, stdout ← raw.stdout, stderr ← raw.stderr, timed_out ← true, elapsed_ms ← raw.elapsed_ms, classification ← "timeout" } }
+    }
+
+    if raw.status ≢ 0 {
+        return CompileOutcome { ok ← false, binary ← "", result ← SideResult { status ← raw.status, stdout ← raw.stdout, stderr ← raw.stderr, timed_out ← false, elapsed_ms ← raw.elapsed_ms, classification ← "compiler_refusal" } }
+    }
+
+    mut string built_bin ← ""
+
+    do {
+        built_bin ← find_built_binary(out_dir)
+    }
+    catch err {
+        return CompileOutcome { ok ← false, binary ← "", result ← SideResult { status ← raw.status, stdout ← raw.stdout, stderr ← "§\n§"(raw.stderr, err), timed_out ← false, elapsed_ms ← raw.elapsed_ms, classification ← "compiler_refusal" } }
+    }
+
+    return CompileOutcome { ok ← true, binary ← built_bin, result ← SideResult { status ← raw.status, stdout ← raw.stdout, stderr ← raw.stderr, timed_out ← false, elapsed_ms ← raw.elapsed_ms, classification ← "ok" } }
+}
+
+fn classify_execution(SideResult raw, ExpectedOutcome expected) → SideResult {
+    mut string cls ← ""
+
+    if raw.timed_out {
+        cls ← "timeout"
+    }
+    elif expected.kind ≡ "ok" {
+        if raw.status ≢ 0 {
+            cls ← "execution_failure"
+        }
+        else {
+            let string norm_out ← strip_trailing_eol(raw.stdout)
+            let string norm_expected ← strip_trailing_eol(expected.value)
+
+            if norm_out ≡ "" and norm_expected ≢ "" then cls ← "missing_output"
+            elif norm_out ≢ norm_expected then cls ← "wrong_output"
+            else then cls ← "ok"
+        }
+    }
+    else {
+        if raw.status ≡ 0 then cls ← "unexpected_success"
+        else then cls ← "execution_failure"
+    }
+
+    return SideResult { status ← raw.status, stdout ← raw.stdout, stderr ← raw.stderr, timed_out ← raw.timed_out, elapsed_ms ← raw.elapsed_ms, classification ← cls }
+}
+
+fn side_matches_expected(SideResult side, ExpectedOutcome expected) → bool {
+    if expected.kind ≡ "ok" then return side.classification ≡ "ok"
+
+    return side.classification ≡ expected.failure_class
+}
+
+fn matches_unmet_class(SideResult side, bool ok, string target) → bool {
+    return ¬ ok and side.classification ≡ target
+}
+
+fn any_unmet(SideResult rust_res, bool rust_ok, SideResult faber_res, bool faber_ok, string target) → bool {
+    return matches_unmet_class(faber_res, faber_ok, target) or matches_unmet_class(rust_res, rust_ok, target)
+}
+
+fn pick_failure_verdict(SideResult rust_res, SideResult faber_res, ExpectedOutcome expected) → string {
+    let bool rust_ok ← side_matches_expected(rust_res, expected)
+    let bool faber_ok ← side_matches_expected(faber_res, expected)
+
+    if rust_res.classification ≡ "compiler_refusal" or faber_res.classification ≡ "compiler_refusal" then return "compiler_refusal"
+
+    if rust_res.classification ≡ "timeout" or faber_res.classification ≡ "timeout" then return "timeout"
+
+    for from ["unexpected_success", "missing_output", "execution_failure", "wrong_output"] let cls {
+        if any_unmet(rust_res, rust_ok, faber_res, faber_ok, cls) then return cls
+    }
+
+    return "wrong_output"
+}
+
+fn describe_side(SideResult side, ExpectedOutcome expected) → string {
+    if side.classification ≡ "compiler_refusal" then return "<compiler_refusal status=§>"(side.status)
+
+    if side.timed_out then return "<timeout elapsed_ms=§>"(side.elapsed_ms)
+
+    if expected.kind ≡ "ok" {
+        if side.classification ≡ "missing_output" then return "<missing>"
+
+        if side.status ≢ 0 then return "<execution_failure status=§>"(side.status)
+
+        return strip_trailing_eol(side.stdout)
+    }
+
+    if side.status ≡ 0 then return "<unexpected_success status=0 stdout=§>"(strip_trailing_eol(side.stdout))
+
+    return "<§ status=§>"(side.classification, side.status)
+}
+
+fn describe_expected(ExpectedOutcome expected) → string {
+    if expected.kind ≡ "ok" then return strip_trailing_eol(expected.value)
+
+    return "error(§)"(expected.failure_class)
+}
+
+fn evaluate_case(DiffCase item, CompileOutcome rust_build, CompileOutcome faber_build, int default_timeout_ms) → CaseReport {
+    let int effective_timeout ← when item.timeout_ms ≽ 0 then item.timeout_ms else default_timeout_ms
+    mut SideResult rust_res ← rust_build.result
+    mut SideResult faber_res ← faber_build.result
+
+    if rust_build.ok {
+        let list<string> rust_argv ← [rust_build.binary, spread item.args]
+        let SideResult rust_raw ← capture_command(rust_argv, item.stdin, effective_timeout)
+        rust_res ← classify_execution(rust_raw, item.expected)
+    }
+
+    if faber_build.ok {
+        let list<string> faber_argv ← [faber_build.binary, spread item.args]
+        let SideResult faber_raw ← capture_command(faber_argv, item.stdin, effective_timeout)
+        faber_res ← classify_execution(faber_raw, item.expected)
+    }
+
+    let bool rust_ok ← side_matches_expected(rust_res, item.expected)
+    let bool faber_ok ← side_matches_expected(faber_res, item.expected)
+
+    if rust_ok and faber_ok {
+        if item.expected.kind ≡ "ok" {
+            let string rn ← strip_trailing_eol(rust_res.stdout)
+            let string fn_out ← strip_trailing_eol(faber_res.stdout)
+
+            if rn ≢ fn_out {
+                let string exp ← describe_expected(item.expected)
+                return CaseReport { case_id ← item.case_id, expected ← item.expected, rust ← rust_res, faber ← faber_res, verdict ← "wrong_output", diff ← DiffDetail { summary ← "case `§`: rust=§ faber=§ expected=§"(item.case_id, rn, fn_out, exp), expected ← exp, rust ← rn, faber ← fn_out } }
+            }
+        }
+
+        return CaseReport { case_id ← item.case_id, expected ← item.expected, rust ← rust_res, faber ← faber_res, verdict ← "pass", diff ← null }
+    }
+
+    let string verdict ← pick_failure_verdict(rust_res, faber_res, item.expected)
+    let string exp_desc ← describe_expected(item.expected)
+    let string rust_desc ← describe_side(rust_res, item.expected)
+    let string faber_desc ← describe_side(faber_res, item.expected)
+    return CaseReport { case_id ← item.case_id, expected ← item.expected, rust ← rust_res, faber ← faber_res, verdict ← verdict, diff ← DiffDetail { summary ← "case `§` [§]: expected=§ rust=§ faber=§"(item.case_id, verdict, exp_desc, rust_desc, faber_desc), expected ← exp_desc, rust ← rust_desc, faber ← faber_desc } }
+}
+
+@ public
+fn run_suite(string cases_path, list<DiffCase> cases, string rust_driver, string faber_driver, int timeout_ms, string work_dir) → RunOutput {
+    let CompileOutcome rust_build ← compile_rust(rust_driver, work_dir)
+    let CompileOutcome faber_build ← compile_faber(faber_driver, work_dir)
+    mut list<CaseReport> results ← []
+
+    for from cases let item {
+        results.append(evaluate_case(item, rust_build, faber_build, timeout_ms))
+    }
+
+    return RunOutput { cases_path ← cases_path, rust_driver ← rust_driver, faber_driver ← faber_driver, timeout_ms ← timeout_ms, rust_compile ← rust_build.result, faber_compile ← faber_build.result, results ← results }
+}
