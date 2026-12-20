@@ -1,0 +1,730 @@
++++ toml
+locale = "en"
+
++++ faber
+# Structural, CFG, value-ordering, arena-bounds, cycle-detection, and metadata
+# coherence validator for canonical MIR schema-2 and schema-4 documents.
+#
+# Matches crates/radix-mir/src/sexp/serde_codec/{context,arena_document,
+# metadata}.rs and core structural checks of crates/radix-mir/src/validate/.
+import from "norma:mir/types"
+import from "norma:mir/ir"
+import from "norma:mir/arena"
+
+@ public
+union ValidationError {
+    DuplicateFunction {
+        int id
+    },
+    DuplicateBlock {
+        int func
+        int block
+    },
+    DuplicateLocal {
+        int func
+        int local
+    },
+    DuplicateTemp {
+        int func
+        int temp
+    },
+    DuplicateParam {
+        int func
+        int local
+    },
+    DuplicateValue {
+        int func
+        int value
+    },
+    MissingEntryBlock {
+        int func
+    },
+    DanglingBlock {
+        int func
+        int block
+    },
+    DanglingLocal {
+        int func
+        int local
+    },
+    DanglingTemp {
+        int func
+        int temp
+    },
+    DanglingValue {
+        int func
+        int value
+    },
+    DanglingFunction {
+        int func
+        int target
+    },
+    UnexpectedReturnError {
+        int func
+    },
+    InvalidTypeRef {
+        string kind
+        int id
+        int count
+    },
+    InvalidIndexRef {
+        string kind
+        int id
+        int count
+    },
+    InvalidLayoutRef {
+        string kind
+        int id
+        int count
+    },
+    InvalidSymbolRef {
+        string kind
+        int id
+        int count
+    },
+    ArenaCycle {
+        string kind
+    },
+    IncoherentMetadata {
+        string reason
+    }
+}
+
+@ public
+class ValidatedMir {
+    let arena.MirDocument document
+}
+
+class ArenaBounds {
+    let bool active
+    let int type_count
+    let int index_count
+    let int layout_count
+    let int ∪ none symbol_count
+}
+
+fn no_bounds() → ArenaBounds {
+    return ArenaBounds { active ← false, type_count ← 0, index_count ← 0, layout_count ← 0, symbol_count ← null }
+}
+
+fn arena_bounds(arena.ArenaDocument doc) → ArenaBounds {
+    mut int ∪ none sym_count ← null
+
+    if doc.symbols ≢ null {
+        let list<string> syms ← doc.symbols
+        sym_count ← syms.length()
+    }
+
+    return ArenaBounds { active ← true, type_count ← doc.types.types.length(), index_count ← doc.types.indices.length(), layout_count ← doc.layouts.kinds.length(), symbol_count ← sym_count }
+}
+
+fn check_type_ref(ArenaBounds bounds, types.MirTypeRef ty, string ctx, mut list<ValidationError> errs) → void {
+    if ¬ bounds.active then return
+
+    if ty.semantic ≺ 0 or ty.semantic ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← ctx, id ← ty.semantic, count ← bounds.type_count })
+
+    if ty.layout ≢ null {
+        let int lay ← ty.layout
+
+        if lay ≺ 0 or lay ≽ bounds.layout_count then errs.append(variant ValidationError.InvalidLayoutRef { kind ← ctx, id ← lay, count ← bounds.layout_count })
+    }
+}
+
+fn check_index_id(ArenaBounds bounds, int id, string ctx, mut list<ValidationError> errs) → void {
+    if ¬ bounds.active then return
+
+    if id ≺ 0 or id ≽ bounds.index_count then errs.append(variant ValidationError.InvalidIndexRef { kind ← ctx, id ← id, count ← bounds.index_count })
+}
+
+fn check_symbol_id(ArenaBounds bounds, int id, string ctx, mut list<ValidationError> errs) → void {
+    if ¬ bounds.active then return
+
+    if bounds.symbol_count ≡ null then return
+
+    let int count ← bounds.symbol_count
+
+    if id ≺ 0 or id ≽ count then errs.append(variant ValidationError.InvalidSymbolRef { kind ← ctx, id ← id, count ← count })
+}
+
+fn check_constant(int func_id, ir.MirConstant c, set<int> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
+    match c {
+        case String let sym then check_symbol_id(bounds, sym, "constant string", mut errs)
+        case Ascii let sym then check_symbol_id(bounds, sym, "constant ascii", mut errs)
+        case Regex let pattern, flags {
+            check_symbol_id(bounds, pattern, "regex pattern", mut errs)
+
+            if flags ≢ null then check_symbol_id(bounds, flags, "regex flags", mut errs)
+        }
+        case ir.MirConstant.Function let target {
+            if ¬ func_ids.has(target) then errs.append(variant ValidationError.DanglingFunction { func ← func_id, target ← target })
+        }
+        case ShapeSize let shape, ? {
+            check_index_id(bounds, shape, "shape size", mut errs)
+        }
+        case _ then pass
+    }
+}
+
+fn check_place(int func_id, ir.MirPlace place, set<int> local_ids, set<int> temp_ids, set<int> visible_values, set<int> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
+    match place.base {
+        case ir.MirPlaceBase.Local let id {
+            if ¬ local_ids.has(id) then errs.append(variant ValidationError.DanglingLocal { func ← func_id, local ← id })
+        }
+        case ir.MirPlaceBase.Temp let id {
+            if ¬ temp_ids.has(id) then errs.append(variant ValidationError.DanglingTemp { func ← func_id, temp ← id })
+        }
+    }
+
+    for from place.projections let proj {
+        match proj {
+            case ir.MirProjection.Field let sym then check_symbol_id(bounds, sym, "field projection", mut errs)
+            case ir.MirProjection.VariantField let ?, field then check_symbol_id(bounds, field, "variant field projection", mut errs)
+            case ir.MirProjection.Index let op then check_operand(func_id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+            case ir.MirProjection.ProvenIndex let op then check_operand(func_id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+            case _ then pass
+        }
+    }
+}
+
+fn check_operand(int func_id, ir.MirOperand op, set<int> local_ids, set<int> temp_ids, set<int> visible_values, set<int> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
+    match op {
+        case Place let place then check_place(func_id, place, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+        case ir.MirOperand.Temp let id {
+            if ¬ temp_ids.has(id) then errs.append(variant ValidationError.DanglingTemp { func ← func_id, temp ← id })
+        }
+        case ir.MirOperand.Value let id {
+            if ¬ visible_values.has(id) then errs.append(variant ValidationError.DanglingValue { func ← func_id, value ← id })
+        }
+        case Constant let c then check_constant(func_id, c, func_ids, bounds, mut errs)
+    }
+}
+
+fn check_callee(int func_id, ir.MirCallee callee, set<int> local_ids, set<int> temp_ids, set<int> visible_values, set<int> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
+    match callee {
+        case ir.MirCallee.Function let target {
+            if ¬ func_ids.has(target) then errs.append(variant ValidationError.DanglingFunction { func ← func_id, target ← target })
+        }
+        case Definition let ?, type_args {
+            for from type_args let ty {
+                check_type_ref(bounds, ty, "callee type arg", mut errs)
+            }
+        }
+        case ir.MirCallee.Closure let target, env, ? {
+            if ¬ func_ids.has(target) then errs.append(variant ValidationError.DanglingFunction { func ← func_id, target ← target })
+
+            check_operand(func_id, env, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+        }
+        case ir.MirCallee.Value let op then check_operand(func_id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+    }
+}
+
+fn check_option_op(int func_id, ir.MirOptionOp op, set<int> local_ids, set<int> temp_ids, set<int> visible_values, set<int> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
+    match op {
+        case None then pass
+        case Some let val then check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+        case IsNil let val then check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+        case IsNotNil let val then check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+        case Unwrap let val, ? then check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+        case Coalesce let val, fb {
+            check_operand(func_id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+            check_operand(func_id, fb, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+        }
+        case Chain let base, link {
+            check_operand(func_id, base, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+            match link {
+                case ir.MirOptionChainLink.Field let sym then check_symbol_id(bounds, sym, "option chain field", mut errs)
+                case ir.MirOptionChainLink.VariantField let ?, field then check_symbol_id(bounds, field, "option chain variant field", mut errs)
+                case ir.MirOptionChainLink.Index let idx then check_operand(func_id, idx, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                case ir.MirOptionChainLink.Call let callee, args {
+                    check_callee(func_id, callee, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                    for from args let a {
+                        check_operand(func_id, a, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn check_block_target(int func_id, int target, set<int> block_ids, mut list<ValidationError> errs) → void {
+    if ¬ block_ids.has(target) then errs.append(variant ValidationError.DanglingBlock { func ← func_id, block ← target })
+}
+
+fn validate_function(ir.MirFunction func, set<int> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
+    check_type_ref(bounds, func.return_ty, "function return", mut errs)
+
+    if func.error_ty ≢ null {
+        let types.MirTypeRef et ← func.error_ty
+        check_type_ref(bounds, et, "function error", mut errs)
+    }
+
+    if func.name ≢ null {
+        let int fn_name ← func.name
+        check_symbol_id(bounds, fn_name, "function name", mut errs)
+    }
+
+    mut set<int> local_ids ← empty
+    mut set<int> temp_ids ← empty
+    mut set<int> block_ids ← empty
+    mut set<int> param_locals ← empty
+
+    for from func.locals let local {
+        if local_ids.has(local.id) {
+            errs.append(variant ValidationError.DuplicateLocal { func ← func.id, local ← local.id })
+        }
+        else {
+            local_ids.add(local.id)
+        }
+
+        check_type_ref(bounds, local.ty, "local", mut errs)
+
+        if local.name ≢ null then check_symbol_id(bounds, local.name, "local name", mut errs)
+    }
+
+    for from func.params let param {
+        if param_locals.has(param.local) {
+            errs.append(variant ValidationError.DuplicateParam { func ← func.id, local ← param.local })
+        }
+        else {
+            param_locals.add(param.local)
+        }
+
+        if ¬ local_ids.has(param.local) then errs.append(variant ValidationError.DanglingLocal { func ← func.id, local ← param.local })
+
+        check_type_ref(bounds, param.ty, "param", mut errs)
+
+        if param.name ≢ null then check_symbol_id(bounds, param.name, "param name", mut errs)
+    }
+
+    for from func.temps let temp {
+        if temp_ids.has(temp.id) {
+            errs.append(variant ValidationError.DuplicateTemp { func ← func.id, temp ← temp.id })
+        }
+        else {
+            temp_ids.add(temp.id)
+        }
+
+        check_type_ref(bounds, temp.ty, "temp", mut errs)
+    }
+
+    for from func.blocks let blk {
+        if block_ids.has(blk.id) {
+            errs.append(variant ValidationError.DuplicateBlock { func ← func.id, block ← blk.id })
+        }
+        else {
+            block_ids.add(blk.id)
+        }
+    }
+
+    if func.blocks.length() ≻ 0 and ¬ block_ids.has(0) then errs.append(variant ValidationError.MissingEntryBlock { func ← func.id })
+
+    for from func.blocks let blk {
+        mut set<int> visible_values ← empty
+
+        for from blk.statements let stmt {
+            match stmt.kind {
+                case Assign let place, value {
+                    check_place(func.id, place, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                    check_type_ref(bounds, value.ty, "value", mut errs)
+
+                    match value.kind {
+                        case Operand let op then check_operand(func.id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                        case ir.MirValueKind.Closure let target, env, ? {
+                            if ¬ func_ids.has(target) then errs.append(variant ValidationError.DanglingFunction { func ← func.id, target ← target })
+
+                            check_operand(func.id, env, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                        }
+                        case Unary let ?, op then check_operand(func.id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                        case Binary let ?, ?, lhs, rhs {
+                            check_operand(func.id, lhs, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                            check_operand(func.id, rhs, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                        }
+                        case Option let op then check_option_op(func.id, op, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                        case TensorExtent let tensor, ? then check_operand(func.id, tensor, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                    }
+
+                    if visible_values.has(value.id) {
+                        errs.append(variant ValidationError.DuplicateValue { func ← func.id, value ← value.id })
+                    }
+                    else {
+                        visible_values.add(value.id)
+                    }
+                }
+                case ir.MirStatementKind.Call let dest, callee, args {
+                    if dest ≢ null then check_place(func.id, dest, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                    check_callee(func.id, callee, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                    for from args let a {
+                        check_operand(func.id, a, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                    }
+                }
+                case RuntimeCall let dest, call {
+                    if dest ≢ null then check_place(func.id, dest, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                    check_type_ref(bounds, call.return_ty, "runtime call return", mut errs)
+
+                    for from call.args let a {
+                        check_operand(func.id, a, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                    }
+
+                    for from call.type_refs let tr {
+                        check_type_ref(bounds, tr, "intrinsic", mut errs)
+                    }
+
+                    for from call.index_refs let ir_id {
+                        check_index_id(bounds, ir_id, "intrinsic", mut errs)
+                    }
+
+                    for from call.symbol_refs let sym {
+                        check_symbol_id(bounds, sym, "intrinsic", mut errs)
+                    }
+
+                    if call.referenced_function ≢ null {
+                        let int rf ← call.referenced_function
+
+                        if ¬ func_ids.has(rf) then errs.append(variant ValidationError.DanglingFunction { func ← func.id, target ← rf })
+                    }
+
+                    if call.conversion ≢ null {
+                        let ir.MirConversion conv ← call.conversion
+                        check_type_ref(bounds, conv.source_ty, "conversion source", mut errs)
+                        check_type_ref(bounds, conv.target_ty, "conversion target", mut errs)
+
+                        for from conv.params let ps {
+                            check_symbol_id(bounds, ps, "conversion param", mut errs)
+                        }
+
+                        if conv.recovery ≢ null then check_operand(func.id, conv.recovery, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                        if conv.recovery_block ≢ null then check_block_target(func.id, conv.recovery_block, block_ids, mut errs)
+
+                        for from conv.default_symbols let ds {
+                            check_symbol_id(bounds, ds, "conversion default", mut errs)
+                        }
+
+                        for from conv.default_operands let dop {
+                            check_operand(func.id, dop, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                        }
+                    }
+                }
+                case Construct let dest, agg {
+                    check_place(func.id, dest, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                    check_type_ref(bounds, agg.ty, "aggregate", mut errs)
+
+                    for from agg.fields let entry {
+                        match entry {
+                            case Ordered let val, ? then check_operand(func.id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                            case Named let sym, val {
+                                check_symbol_id(bounds, sym, "aggregate field", mut errs)
+                                check_operand(func.id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                            }
+                            case Keyed let key, val {
+                                check_operand(func.id, key, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                                check_operand(func.id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        match blk.terminator.kind {
+            case Return let val {
+                if val ≢ null then check_operand(func.id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+            }
+            case ReturnError let val {
+                if func.error_ty ≡ null then errs.append(variant ValidationError.UnexpectedReturnError { func ← func.id })
+
+                check_operand(func.id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+            }
+            case TryCall let dest, callee, args, ok_block, err_place, err_block {
+                if dest ≢ null then check_place(func.id, dest, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                check_callee(func.id, callee, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                for from args let a {
+                    check_operand(func.id, a, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                }
+
+                check_place(func.id, err_place, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                check_block_target(func.id, ok_block, block_ids, mut errs)
+                check_block_target(func.id, err_block, block_ids, mut errs)
+            }
+            case Goto let target then check_block_target(func.id, target, block_ids, mut errs)
+            case Branch let cond, then_blk, else_blk {
+                check_operand(func.id, cond, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+                check_block_target(func.id, then_blk, block_ids, mut errs)
+                check_block_target(func.id, else_blk, block_ids, mut errs)
+            }
+            case Switch let val, cases, default_blk {
+                check_operand(func.id, val, local_ids, temp_ids, visible_values, func_ids, bounds, mut errs)
+
+                for from cases let sw {
+                    check_constant(func.id, sw.value, func_ids, bounds, mut errs)
+                    check_block_target(func.id, sw.target, block_ids, mut errs)
+                }
+
+                check_block_target(func.id, default_blk, block_ids, mut errs)
+            }
+            case Unreachable then pass
+        }
+    }
+}
+
+# Iterative DFS cycle detection matching crates/radix-mir/src/sexp/serde_codec/context.rs.
+fn check_graph_cycles(list<list<int>> edges, string kind, mut list<ValidationError> errs) → void {
+    let int n ← edges.length()
+    mut list<int> state ← []
+
+    for exclusive n let ? {
+        state.append(0)
+    }
+
+    for exclusive n let root {
+        if state[root] ≢ 0 then continue
+
+        state[root] ← 1
+        mut list<int> stack_node ← [root]
+        mut list<int> stack_next ← [0]
+
+        for ∞ while stack_node.length() ≻ 0 {
+            let int top ← stack_node.length() - 1
+            let int node ← stack_node[top]
+            let int next ← stack_next[top]
+
+            if next ≡ edges[node].length() {
+                state[node] ← 2
+                let _ ? ← stack_node.remove_last()
+                let _ ? ← stack_next.remove_last()
+                continue
+            }
+
+            stack_next[top] ← next + 1
+            let int target ← edges[node][next]
+
+            if target ≺ 0 or target ≽ n then continue
+
+            if state[target] ≡ 0 {
+                state[target] ← 1
+                stack_node.append(target)
+                stack_next.append(0)
+            }
+            elif state[target] ≡ 1 {
+                errs.append(variant ValidationError.ArenaCycle { kind ← kind })
+                return
+            }
+        }
+    }
+}
+
+fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs) → void {
+    let ArenaBounds bounds ← arena_bounds(doc)
+    mut list<list<int>> type_edges ← []
+
+    for from doc.types.types let entry {
+        type_edges.append(entry.type_refs)
+
+        for from entry.type_refs let target {
+            if target ≺ 0 or target ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← "type arena " + entry.tag, id ← target, count ← bounds.type_count })
+        }
+
+        for from entry.index_refs let target {
+            check_index_id(bounds, target, "type arena " + entry.tag, mut errs)
+        }
+
+        for from entry.symbol_refs let target {
+            check_symbol_id(bounds, target, "type arena " + entry.tag, mut errs)
+        }
+    }
+
+    mut list<list<int>> index_edges ← []
+
+    for from doc.types.indices let entry {
+        index_edges.append(entry.index_refs)
+
+        for from entry.index_refs let target {
+            check_index_id(bounds, target, "index arena " + entry.tag, mut errs)
+        }
+
+        for from entry.symbol_refs let target {
+            check_symbol_id(bounds, target, "index arena " + entry.tag, mut errs)
+        }
+    }
+
+    if doc.types.unspecified_shape ≢ null {
+        let int us ← doc.types.unspecified_shape
+        check_index_id(bounds, us, "unspecified_shape", mut errs)
+    }
+
+    for from doc.types.assoc_size_indices let idx_id {
+        check_index_id(bounds, idx_id, "assoc_size_value_indices", mut errs)
+    }
+
+    check_graph_cycles(type_edges, "type", mut errs)
+    check_graph_cycles(index_edges, "index", mut errs)
+
+    for from doc.layouts.by_type let entry {
+        if entry.type_id ≺ 0 or entry.type_id ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout by_type", id ← entry.type_id, count ← bounds.type_count })
+
+        if entry.layout_id ≺ 0 or entry.layout_id ≽ bounds.layout_count then errs.append(variant ValidationError.InvalidLayoutRef { kind ← "layout by_type", id ← entry.layout_id, count ← bounds.layout_count })
+    }
+
+    for from doc.layouts.kinds let entry {
+        for from entry.type_refs let target {
+            if target ≺ 0 or target ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout " + entry.tag, id ← target, count ← bounds.type_count })
+        }
+    }
+
+    let int dt_count ← doc.metadata.display_tokens.length()
+
+    for from doc.metadata.display_by_function let fd {
+        if fd.tokens_id ≺ 0 or fd.tokens_id ≽ dt_count then errs.append(variant ValidationError.IncoherentMetadata { reason ← "display_by_function tokens id § out of range (count §)"(fd.tokens_id, dt_count) })
+    }
+
+    mut map<int, int> vp_map ← empty
+
+    for from doc.metadata.variant_parents let vp {
+        vp_map[vp.variant] ← vp.parent
+    }
+
+    mut set<int> seen_variants ← empty
+
+    for from doc.metadata.enum_variants let ev {
+        for from ev.variants let v {
+            if seen_variants.has(v) {
+                errs.append(variant ValidationError.IncoherentMetadata { reason ← "duplicate enum variant §"(v) })
+            }
+            else {
+                seen_variants.add(v)
+            }
+
+            if ¬ vp_map.has(v) or vp_map[v] ≢ ev.parent then errs.append(variant ValidationError.IncoherentMetadata { reason ← "incoherent variant parent for §"(v) })
+        }
+    }
+
+    for from doc.metadata.type_refs let tr {
+        check_type_ref(bounds, tr, "metadata", mut errs)
+    }
+
+    for from doc.metadata.index_refs let ir_id {
+        check_index_id(bounds, ir_id, "metadata", mut errs)
+    }
+
+    for from doc.metadata.symbol_refs let sym {
+        check_symbol_id(bounds, sym, "metadata", mut errs)
+    }
+
+    for from doc.metadata.closure_environments let ce {
+        check_type_ref(bounds, ce.value_ty, "closure env value_ty", mut errs)
+
+        for from ce.capture_types let ct {
+            check_type_ref(bounds, ct, "closure capture", mut errs)
+        }
+
+        for from ce.capture_symbols let cs {
+            check_symbol_id(bounds, cs, "closure capture name", mut errs)
+        }
+    }
+}
+
+fn validate_program_inner(ir.MirProgram program, ArenaBounds bounds, mut list<ValidationError> errs) → void {
+    mut set<int> func_ids ← empty
+
+    for from program.functions let func {
+        if func_ids.has(func.id) {
+            errs.append(variant ValidationError.DuplicateFunction { id ← func.id })
+        }
+        else {
+            func_ids.add(func.id)
+        }
+    }
+
+    for from program.functions let func {
+        validate_function(func, func_ids, bounds, mut errs)
+    }
+}
+
+@ public
+fn validate_program(ir.MirProgram program) → list<ValidationError> {
+    mut list<ValidationError> errs ← []
+    validate_program_inner(program, no_bounds(), mut errs)
+    return errs
+}
+
+@ public
+fn validate_arena(arena.ArenaDocument doc) → list<ValidationError> {
+    mut list<ValidationError> errs ← []
+    validate_arena_tables(doc, mut errs)
+    validate_program_inner(doc.program, arena_bounds(doc), mut errs)
+    return errs
+}
+
+@ public
+fn validate(arena.MirDocument doc) → list<ValidationError> {
+    match doc {
+        case arena.MirDocument.ProgramV2 let program then return validate_program(program)
+        case arena.MirDocument.ArenaV4 let document then return validate_arena(document)
+    }
+}
+
+@ public
+fn validate_proof(arena.MirDocument doc) → ValidatedMir ⇥ list<ValidationError> {
+    let list<ValidationError> errs ← validate(doc)
+
+    if errs.length() ≻ 0 then throw errs
+
+    return ValidatedMir { document ← doc }
+}
+
+@ public
+fn error_name(ValidationError err) → string {
+    match err {
+        case DuplicateFunction let ? then return "duplicate-function"
+        case DuplicateBlock let ?, ? then return "duplicate-block"
+        case DuplicateLocal let ?, ? then return "duplicate-local"
+        case DuplicateTemp let ?, ? then return "duplicate-temp"
+        case DuplicateParam let ?, ? then return "duplicate-param"
+        case DuplicateValue let ?, ? then return "duplicate-value"
+        case MissingEntryBlock let ? then return "missing-entry-block"
+        case DanglingBlock let ?, ? then return "dangling-block"
+        case DanglingLocal let ?, ? then return "dangling-local"
+        case DanglingTemp let ?, ? then return "dangling-temp"
+        case DanglingValue let ?, ? then return "dangling-value"
+        case DanglingFunction let ?, ? then return "dangling-function"
+        case UnexpectedReturnError let ? then return "unexpected-return-error"
+        case InvalidTypeRef let ?, ?, ? then return "invalid-type-ref"
+        case InvalidIndexRef let ?, ?, ? then return "invalid-index-ref"
+        case InvalidLayoutRef let ?, ?, ? then return "invalid-layout-ref"
+        case InvalidSymbolRef let ?, ?, ? then return "invalid-symbol-ref"
+        case ArenaCycle let ? then return "arena-cycle"
+        case IncoherentMetadata let ? then return "incoherent-metadata"
+    }
+}
+
+@ public
+fn format_error(ValidationError err) → string {
+    match err {
+        case DuplicateFunction let id then return "duplicate MIR function id §"(id)
+        case DuplicateBlock let func, block then return "duplicate block bb§ in function f§"(block, func)
+        case DuplicateLocal let func, local then return "duplicate local _§ in function f§"(local, func)
+        case DuplicateTemp let func, temp then return "duplicate temp t§ in function f§"(temp, func)
+        case DuplicateParam let func, local then return "duplicate param local _§ in function f§"(local, func)
+        case DuplicateValue let func, value then return "duplicate value v§ in function f§"(value, func)
+        case MissingEntryBlock let func then return "missing entry block bb0 in function f§"(func)
+        case DanglingBlock let func, block then return "dangling block bb§ in function f§"(block, func)
+        case DanglingLocal let func, local then return "dangling local _§ in function f§"(local, func)
+        case DanglingTemp let func, temp then return "dangling temp t§ in function f§"(temp, func)
+        case DanglingValue let func, value then return "dangling value v§ in function f§"(value, func)
+        case DanglingFunction let func, target then return "dangling function target f§ in function f§"(target, func)
+        case UnexpectedReturnError let func then return "ReturnError without error_ty in function f§"(func)
+        case InvalidTypeRef let kind, id, count then return "type id § out of range in § (count §)"(id, kind, count)
+        case InvalidIndexRef let kind, id, count then return "index id § out of range in § (count §)"(id, kind, count)
+        case InvalidLayoutRef let kind, id, count then return "layout id § out of range in § (count §)"(id, kind, count)
+        case InvalidSymbolRef let kind, id, count then return "symbol id § out of range in § (count §)"(id, kind, count)
+        case ArenaCycle let kind then return "cyclic § references in arena"(kind)
+        case IncoherentMetadata let reason then return "incoherent MIR metadata: §"(reason)
+    }
+}

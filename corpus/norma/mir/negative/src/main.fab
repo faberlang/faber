@@ -1,0 +1,194 @@
++++ toml
+locale = "en"
+
++++ faber
+# Negative conformance suite for canonical schema-2/4 MIR reader and validator.
+import from "norma:mir" let mir
+import from "norma:mir/types" let types
+import from "norma:mir/decode" let decoder
+import from "norma:mir/validate" let validator
+import from "norma:ir/wire" let wire
+import from "norma:sexp" let sexp
+import from "norma:console"
+
+fn expect_codec_err(string input, string expected_name) → void {
+    do {
+        let _ ? ← mir.decode(input)
+        panic "expected codec error § but decode succeeded"(expected_name)
+    }
+    catch err {
+        let string name ← mir.codec_error_name(err)
+        let string msg ← mir.format_codec_error(err)
+        assert name ≡ expected_name
+        assert msg.length() ≻ 0
+        assert types.codec_error_name(err) ≡ expected_name
+        assert types.format_codec_error(err).length() ≻ 0
+    }
+}
+
+fn expect_bounded_err(string input, types.MirLimits limits, string expected_name) → void {
+    do {
+        let _ ? ← mir.decode_bounded(input ↦ list<b8>, limits)
+        panic "expected bounded error § but decode succeeded"(expected_name)
+    }
+    catch err {
+        assert mir.codec_error_name(err) ≡ expected_name
+        assert mir.format_codec_error(err).length() ≻ 0
+    }
+}
+
+fn expect_validation_err(string input, string expected_name) → void {
+    do {
+        let _ doc ← mir.decode(input)
+        let list<validator.ValidationError> errs ← mir.validate(doc)
+        assert errs.length() ≻ 0
+        assert mir.error_name(errs[0]) ≡ expected_name
+        assert mir.format_error(errs[0]).length() ≻ 0
+        assert validator.error_name(errs[0]) ≡ expected_name
+        assert validator.format_error(errs[0]).length() ≻ 0
+    }
+    catch err {
+        panic "expected validation error §, got codec error: §"(expected_name, mir.format_codec_error(err))
+    }
+}
+
+fn minimal_fn(string blocks_sexp, string locals_sexp, string temps_sexp, string ret_ty, string err_ty) → string {
+    let string n ← "#nil"
+    let string f ← "#false"
+    return «((blocks §) (error_ty §) (id 0) (is_arena §) (is_async §) (is_generator §) (locals §) (name §) (params ()) (return_ty §) (shader_stage §) (source §) (span ((end 1) (start 0))) (temps §))»(blocks_sexp, err_ty, f, f, f, locals_sexp, n, ret_ty, n, n, temps_sexp)
+}
+
+fn wrap_v2(string func_sexp) → string {
+    return «(mir (schema 2) (program ((functions (§)))))»(func_sexp)
+}
+
+fn wrap_v4(string func_sexp, string types_sexp, string layouts_sexp, string meta_sexp, string symbols_sexp) → string {
+    return «(mir (schema 4) (program ((functions (§)))) (types §) (layouts §) (metadata §) (symbols §))»(func_sexp, types_sexp, layouts_sexp, meta_sexp, symbols_sexp)
+}
+
+fn empty_meta() → string {
+    let string n ← "#nil"
+    return «((ad_routes ()) (closing_contract §) (closure_environments ()) (contract_method_defs ()) (conversion_faults ()) (conversion_policy_verdicts ()) (display_by_function ()) (display_names ()) (display_tokens ()) (enum_type_params ()) (enum_variants ()) (external_function_identities ()) (field_walk_instance_names ()) (field_walk_instance_templates ()) (functions ()) (json_struct_field_keys ()) (method_defs ()) (meus_def §) (mutable_struct_fields ()) (nullable_struct_fields ()) (opaque_structs ()) (optional_struct_fields ()) (ordering_contract §) (ordering_contract_bindings ()) (package_product §) (resolved_generic_calls ()) (scalar_value_domains ()) (sermo_def §) (sinking_contract §) (sinking_contract_bindings ()) (struct_contracts ()) (struct_field_order ()) (struct_fields ()) (struct_type_params ()) (tuus_def §) (type_variant_parent ()) (variant_field_order ()) (variant_fields ()) (variant_parents ()))»(n, n, n, n, n, n, n)
+}
+
+main {
+    let string n ← "#nil"
+    let string f ← "#false"
+    let string unit_ty ← «((layout §) (semantic 0))»(n)
+    let string ok_block ← «((id 0) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (Return (newtype §))) (span ((end 1) (start 0))))))»(n)
+    let string ok_fn ← minimal_fn("(" + ok_block + ")", "()", "()", unit_ty, n)
+    let string ok_v2 ← wrap_v2(ok_fn)
+    let string ok_types ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
+    let string ok_layouts ← "((by_type ((0 0))) (kinds (Void)))"
+    let string ok_v4 ← wrap_v4(ok_fn, ok_types, ok_layouts, empty_meta(), "()")
+
+    # Unsupported schema versions (1, 3, 5).
+    expect_codec_err("(mir (schema 1) (program ((functions ()))))", "unsupported-schema")
+    expect_codec_err("(mir (schema 3) (program ((functions ()))))", "unsupported-schema")
+    expect_codec_err("(mir (schema 5) (program ((functions ()))))", "unsupported-schema")
+
+    # Cross-profile refusal via decode_program / decode_arena.
+    do {
+        let _ ? ← mir.decode_program(ok_v4)
+        panic "decode_program must reject schema 4"
+    }
+    catch err {
+        assert mir.codec_error_name(err) ≡ "unsupported-schema"
+    }
+
+    do {
+        let _ ? ← mir.decode_arena(ok_v2)
+        panic "decode_arena must reject schema 2"
+    }
+    catch err {
+        assert mir.codec_error_name(err) ≡ "unsupported-schema"
+    }
+
+    # Malformed envelopes and syntax.
+    expect_codec_err("(mir (schema 2)", "syntax")
+    expect_codec_err("(hir (schema 2) (program ((functions ()))))", "invalid-envelope")
+    expect_codec_err("(mir (bad 2) (program ((functions ()))))", "invalid-envelope")
+    expect_codec_err("(mir (schema \"2\") (program ((functions ()))))", "malformed")
+    expect_codec_err("(mir (schema 2))", "missing-field")
+    expect_codec_err("(mir (schema 2) (program ((functions ()))) (extra 1))", "unknown-field")
+    expect_codec_err("(mir (schema 2) (program ((functions ()))) (program ((functions ()))))", "duplicate-field")
+    expect_codec_err("(mir (schema 4) (program ((functions ()))))", "missing-field")
+    expect_codec_err("(mir (schema 4) (program ((functions ()))) (types " + ok_types + ") (layouts " + ok_layouts + ") (metadata " + empty_meta() + "))", "missing-field")
+
+    # Direct wire helper check.
+    do {
+        let sexp.Tree t ← wire.parse_mir("(mir (schema 2))" ↦ list<b8>, sexp.Limits { bytes ← 64, nodes ← 16, children ← 16, atom_bytes ← 16, depth ← 8 })
+        assert wire.arity(t, t.root) ≡ 2
+    }
+    catch err {
+        panic "wire.parse_mir failed on valid input"
+    }
+
+    # Resource limits exceeded.
+    let types.MirLimits tiny_bytes ← types.MirLimits { wire ← sexp.Limits { bytes ← 8, nodes ← 1024, children ← 1024, atom_bytes ← 64, depth ← 64 }, max_functions ← 8, max_blocks ← 8, max_statements ← 8, max_locals ← 8, max_temps ← 8, max_types ← 8, max_indices ← 8, max_layouts ← 8, max_symbols ← 8, max_fields ← 64, max_depth ← 64 }
+    expect_bounded_err(ok_v2, tiny_bytes, "limit-exceeded")
+
+    let types.MirLimits tiny_funcs ← types.MirLimits { wire ← sexp.Limits { bytes ← 4096, nodes ← 1024, children ← 1024, atom_bytes ← 64, depth ← 64 }, max_functions ← 0, max_blocks ← 8, max_statements ← 8, max_locals ← 8, max_temps ← 8, max_types ← 8, max_indices ← 8, max_layouts ← 8, max_symbols ← 8, max_fields ← 64, max_depth ← 64 }
+    expect_bounded_err(ok_v2, tiny_funcs, "limit-exceeded")
+
+    let types.MirLimits tiny_syms ← types.MirLimits { wire ← sexp.Limits { bytes ← 8192, nodes ← 2048, children ← 2048, atom_bytes ← 64, depth ← 64 }, max_functions ← 8, max_blocks ← 8, max_statements ← 8, max_locals ← 8, max_temps ← 8, max_types ← 8, max_indices ← 8, max_layouts ← 8, max_symbols ← 0, max_fields ← 64, max_depth ← 64 }
+    expect_bounded_err(wrap_v4(ok_fn, ok_types, ok_layouts, empty_meta(), "(\"x\")"), tiny_syms, "limit-exceeded")
+
+    # Duplicate symbol rejected in schema 4.
+    expect_codec_err(wrap_v4(ok_fn, ok_types, ok_layouts, empty_meta(), "(\"dup\" \"dup\")"), "malformed")
+
+    # Dangling block target.
+    let string bad_goto ← "((id 0) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (Goto (newtype 99))) (span ((end 1) (start 0))))))"
+    expect_validation_err(wrap_v2(minimal_fn("(" + bad_goto + ")", "()", "()", unit_ty, "#nil")), "dangling-block")
+
+    # Dangling local reference.
+    let string bad_ret_local ← "((id 0) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (Return (newtype (Place (newtype ((base (Local (newtype 7))) (projections ()))))))) (span ((end 1) (start 0))))))"
+    expect_validation_err(wrap_v2(minimal_fn("(" + bad_ret_local + ")", "()", "()", unit_ty, n)), "dangling-local")
+
+    # Dangling temp reference.
+    let string bad_ret_temp ← "((id 0) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (Return (newtype (Temp (newtype 5))))) (span ((end 1) (start 0))))))"
+    expect_validation_err(wrap_v2(minimal_fn("(" + bad_ret_temp + ")", "()", "()", unit_ty, n)), "dangling-temp")
+
+    # Dangling type reference in schema 4.
+    let string bad_ty_fn ← minimal_fn("(" + ok_block + ")", "()", "()", «((layout §) (semantic 99))»(n), n)
+    expect_validation_err(wrap_v4(bad_ty_fn, ok_types, ok_layouts, empty_meta(), "()"), "invalid-type-ref")
+
+    # Dangling layout reference in schema 4.
+    let string bad_lay_fn ← minimal_fn("(" + ok_block + ")", "()", "()", "((layout 99) (semantic 0))", n)
+    expect_validation_err(wrap_v4(bad_lay_fn, ok_types, ok_layouts, empty_meta(), "()"), "invalid-layout-ref")
+
+    # Cyclic type arena rejected.
+    let string cyc_types ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Option (newtype 1)) (Option (newtype 0)))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, cyc_types, "((by_type ()) (kinds ()))", empty_meta(), "()"), "arena-cycle")
+
+    # Duplicate function id rejected.
+    let string dup_funcs ← "(mir (schema 2) (program ((functions (" + ok_fn + " " + ok_fn + ")))))"
+    expect_validation_err(dup_funcs, "duplicate-function")
+
+    # Unexpected ReturnError without error_ty.
+    let string bad_ret_err ← "((id 0) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (ReturnError (newtype (Constant (newtype Nil))))) (span ((end 1) (start 0))))))"
+    expect_validation_err(wrap_v2(minimal_fn("(" + bad_ret_err + ")", "()", "()", unit_ty, n)), "unexpected-return-error")
+
+    # decode_validated_bounded failure path.
+    do {
+        let _ ? ← mir.decode_validated_bounded(ok_v2 ↦ list<b8>, tiny_bytes)
+        panic "decode_validated_bounded must reject tiny limit"
+    }
+    catch err {
+        assert err.length() ≻ 0
+    }
+
+    # Explicit coverage check on decoder submodule.
+    do {
+        let _ ? ← decoder.decode("(mir (schema 9) (program ((functions ()))))")
+        panic "decoder.decode must reject schema 9"
+    }
+    catch err {
+        assert mir.codec_error_name(err) ≡ "unsupported-schema"
+    }
+
+    console.out ⇇ "mir-negative ok\n"
+}
+
++++ text stdout
+mir-negative ok
