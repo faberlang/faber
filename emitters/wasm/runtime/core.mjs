@@ -1322,6 +1322,15 @@ function descHostKindCode(desc) {
   return 1;
 }
 
+function descStructFieldKind(field) {
+  if (field.opt) return "h";
+  const desc = field.desc;
+  if (desc === "f64" || desc === "f32") return "f";
+  if (desc === "bool" || desc === "str") return "s";
+  if (intRangeOfDesc(desc)) return "i";
+  return "h";
+}
+
 function createMemoryStdin(input) {
   const bytes =
     input instanceof Uint8Array
@@ -1613,7 +1622,7 @@ export function buildFaberHost({
         const mv = (inner === "f64" || inner === "f32") ? i64BitsToF64(res.raw) : res.raw;
         entries.set(BigInt(texts.intern(k)), mv);
       }
-      return { ok: true, raw: BigInt(handles.alloc({ kind: "map", keyKind: 3, valKind: vk, entries })) };
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "map", keyKind: descHostKindCode("str"), valKind: vk, entries })) };
     }
     if (desc.startsWith("rec:")) {
       if (v.tag !== "map") return { ok: false, raw: 0n };
@@ -1621,8 +1630,10 @@ export function buildFaberHost({
       const schema = structSchemas.get(gid);
       if (!schema) return { ok: false, raw: 0n };
       const fields = [];
+      let fieldKinds = "";
       for (let i = 0; i < schema.fields.length; i += 1) {
         const f = schema.fields[i];
+        fieldKinds += descStructFieldKind(f);
         const has = v.v.has(f.wire);
         const fval = has ? v.v.get(f.wire) : null;
         if (f.opt) {
@@ -1659,7 +1670,7 @@ export function buildFaberHost({
           else fields.push(Number(res.raw));
         }
       }
-      return { ok: true, raw: BigInt(handles.alloc({ kind: "struct", genusId: gid, fields })) };
+      return { ok: true, raw: BigInt(handles.alloc({ kind: "struct", genusId: gid, fields, fieldKinds })) };
     }
     return { ok: false, raw: 0n };
   }
@@ -2536,6 +2547,9 @@ export function buildFaberHost({
       return handles.alloc({ kind: "option", elemKind, present: false, value: 0n });
     },
     __faber_rt_v1_option_some(val, elemKind) {
+      // WHY: Faber's `value` and `option` share a single absent/null state
+      // (`radix-mir-values::Value::Nil`); on clif-jit, wrapping `value(null)`
+      // into `value ∪ none` yields `none` (see `fixtures/json_and_instant.fab`).
       if (elemKind === 3) {
         const obj = handles.tryGet(Number(val));
         if (obj?.kind === "value" && obj.v.tag === "null") {
