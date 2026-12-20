@@ -13,6 +13,7 @@ use super::{
 };
 use crate::arena::Arena;
 use crate::list::{__faber_clif_v1_list_new_wide, __faber_clif_v1_list_push_wide};
+use crate::packed_byte_list::{PackedByteList, packed_new_from, packed_ref};
 use crate::wide_limbs::{read_wide_bits_limbs, wide_slot_words, write_wide_bits_slot};
 use radix_runtime_contract::trap::TrapKind;
 use std::sync::atomic::Ordering;
@@ -400,6 +401,181 @@ pub extern "C" fn __faber_clif_v1_b8_list_to_list_bits(
         for (idx, &(_, bits)) in chunk.iter().enumerate() {
             let pos = if big_endian != 0 { n - 1 - idx } else { idx };
             write_byte_into_limbs(&mut limbs, pos, (bits as u64) as u8);
+        }
+        unsafe {
+            write_wide_bits_slot(slot.as_mut_ptr().cast::<u8>(), bit_width, &limbs);
+            __faber_clif_v1_list_push_wide(
+                arena,
+                out,
+                TAG_WIDE_BITS,
+                slot.as_ptr().cast::<u8>(),
+                i32::from(bit_width),
+            );
+        }
+    }
+    PARSE_STATUS.store(0, Ordering::Relaxed);
+    out
+}
+
+/// Convert small `bits[8..=64]` (`byte_count` in `1..=8`) to a packed `b8` list (`le` or `be`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_bits_small_to_packed_b8(
+    arena: *const Arena,
+    value: i64,
+    byte_count: i64,
+    big_endian: i8,
+) -> *mut PackedByteList {
+    let n = usize::try_from(byte_count).unwrap_or(0).min(8);
+    let raw = value as u64;
+    let mut bytes = Vec::with_capacity(n);
+    for idx in 0..n {
+        let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+        bytes.push(((raw >> (8 * pos)) & 0xff) as u8);
+    }
+    packed_new_from(arena, &bytes)
+}
+
+/// Convert wide `bits[W]` (`W % 8 == 0`, `byte_count = W / 8`) to a packed `b8` list (`le` or `be`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_bits_wide_to_packed_b8(
+    arena: *const Arena,
+    ptr: *const u8,
+    byte_count: i64,
+    big_endian: i8,
+) -> *mut PackedByteList {
+    let (_, limbs) = unsafe { read_wide_bits_limbs(ptr) };
+    let n = usize::try_from(byte_count).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(n);
+    for idx in 0..n {
+        let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+        bytes.push(byte_from_limbs(limbs, pos));
+    }
+    packed_new_from(arena, &bytes)
+}
+
+/// Convert a packed `b8` list to small `bits[8..=64]`; sets `PARSE_STATUS` on length mismatch.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_bits_small_from_packed_b8(
+    _arena: *const Arena,
+    list: *const PackedByteList,
+    byte_count: i64,
+    big_endian: i8,
+) -> i64 {
+    let n = usize::try_from(byte_count).unwrap_or(0);
+    let bytes = unsafe { packed_ref(list) }.items.as_slice();
+    if n > 8 || bytes.len() != n {
+        PARSE_STATUS.store(1, Ordering::Relaxed);
+        return 0;
+    }
+    let mut out = 0u64;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+        out |= u64::from(byte) << (8 * pos);
+    }
+    PARSE_STATUS.store(0, Ordering::Relaxed);
+    out as i64
+}
+
+/// Convert a packed `b8` list to wide `bits[W]` (`byte_count = W / 8`) into `out`; sets `PARSE_STATUS`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_bits_wide_from_packed_b8(
+    _arena: *const Arena,
+    list: *const PackedByteList,
+    byte_count: i64,
+    big_endian: i8,
+    out: *mut u8,
+) -> *mut u8 {
+    let n = usize::try_from(byte_count).unwrap_or(0);
+    let bit_width = u16::try_from(n * 8).unwrap_or(0);
+    let limb_count = usize::from(bit_width).div_ceil(64);
+    let bytes = unsafe { packed_ref(list) }.items.as_slice();
+    if bytes.len() != n {
+        PARSE_STATUS.store(1, Ordering::Relaxed);
+        unsafe { write_wide_bits_slot(out, bit_width, &[]) };
+        return out;
+    }
+    let mut limbs = vec![0u64; limb_count];
+    for (idx, &byte) in bytes.iter().enumerate() {
+        let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+        write_byte_into_limbs(&mut limbs, pos, byte);
+    }
+    unsafe { write_wide_bits_slot(out, bit_width, &limbs) };
+    PARSE_STATUS.store(0, Ordering::Relaxed);
+    out
+}
+
+/// Convert `list<bits[W]>` (`byte_count = W / 8`) to a flat packed `b8` list (`le` or `be`).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_list_bits_to_packed_b8(
+    arena: *const Arena,
+    list: *const List,
+    byte_count: i64,
+    big_endian: i8,
+) -> *mut PackedByteList {
+    let n = usize::try_from(byte_count).unwrap_or(0);
+    let items = unsafe { list_ref(list) }.items.as_slice();
+    let mut out = Vec::with_capacity(items.len() * n);
+    if n <= 8 {
+        for &(_, raw) in items {
+            let val = raw as u64;
+            for idx in 0..n {
+                let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+                out.push(((val >> (8 * pos)) & 0xff) as u8);
+            }
+        }
+    } else {
+        for &(_, ptr) in items {
+            let (_, limbs) = unsafe { read_wide_bits_limbs(ptr as usize as *const u8) };
+            for idx in 0..n {
+                let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+                out.push(byte_from_limbs(limbs, pos));
+            }
+        }
+    }
+    packed_new_from(arena, &out)
+}
+
+/// Convert a packed `b8` list to `list<bits[W]>` (`byte_count = W / 8`); sets `PARSE_STATUS` on mismatch.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_packed_b8_to_list_bits(
+    arena: *const Arena,
+    list: *const PackedByteList,
+    byte_count: i64,
+    big_endian: i8,
+) -> *mut List {
+    let n = usize::try_from(byte_count).unwrap_or(0);
+    let bytes = unsafe { packed_ref(list) }.items.as_slice();
+    if n == 0 || !bytes.len().is_multiple_of(n) {
+        PARSE_STATUS.store(1, Ordering::Relaxed);
+        return std::ptr::null_mut();
+    }
+    let elem_count = bytes.len() / n;
+    if n <= 8 {
+        let tag = small_bits_tag(n);
+        let mut out = Vec::with_capacity(elem_count);
+        for chunk in bytes.chunks_exact(n) {
+            let mut val = 0u64;
+            for (idx, &byte) in chunk.iter().enumerate() {
+                let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+                val |= u64::from(byte) << (8 * pos);
+            }
+            out.push((tag, val as i64));
+        }
+        PARSE_STATUS.store(0, Ordering::Relaxed);
+        return list_new_from(arena, &out);
+    }
+    let bit_width = u16::try_from(n * 8).unwrap_or(0);
+    let slot_words = wide_slot_words(bit_width);
+    let limb_count = usize::from(bit_width).div_ceil(64);
+    let out =
+        __faber_clif_v1_list_new_wide(arena, elem_count as i64, (elem_count * slot_words) as i64);
+    let mut slot = vec![0u64; slot_words];
+    let mut limbs = vec![0u64; limb_count];
+    for chunk in bytes.chunks_exact(n) {
+        limbs.fill(0);
+        for (idx, &byte) in chunk.iter().enumerate() {
+            let pos = if big_endian != 0 { n - 1 - idx } else { idx };
+            write_byte_into_limbs(&mut limbs, pos, byte);
         }
         unsafe {
             write_wide_bits_slot(slot.as_mut_ptr().cast::<u8>(), bit_width, &limbs);

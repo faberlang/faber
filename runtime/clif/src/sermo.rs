@@ -704,6 +704,16 @@ fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
 /// `lista<b8>` takes [`byte_list_arguments`] instead, so a positional frame of
 /// small integers is never mistaken for its bytes.
 fn opener_arguments(present: &super::Present) -> Vec<Arg> {
+    if present.tag == super::TAG_PACKED_BYTES {
+        return unsafe {
+            super::packed_byte_list::packed_bytes(
+                present.bits as *const super::packed_byte_list::PackedByteList,
+            )
+        }
+        .iter()
+        .map(|&byte| Arg::Int(i64::from(byte)))
+        .collect();
+    }
     if present.tag == super::TAG_LIST {
         return list_elements(present.bits)
             .iter()
@@ -729,6 +739,17 @@ fn opener_arguments(present: &super::Present) -> Vec<Arg> {
 /// payload, an empty list, or an element outside `0..=255` returns `None` and
 /// leaves the caller's positional crossing in place.
 fn byte_list_arguments(present: &super::Present) -> Option<Vec<Arg>> {
+    if present.tag == super::TAG_PACKED_BYTES {
+        let bytes = unsafe {
+            super::packed_byte_list::packed_bytes(
+                present.bits as *const super::packed_byte_list::PackedByteList,
+            )
+        };
+        if bytes.is_empty() {
+            return None;
+        }
+        return Some(vec![Arg::Bytes(bytes.to_vec())]);
+    }
     if present.tag != super::TAG_LIST {
         return None;
     }
@@ -766,6 +787,16 @@ fn unbox_open_element(mut tag: i32, mut bits: i64) -> Option<(i32, i64)> {
 /// `Arg::List` (never coerced to `Arg::Strs` or `Arg::Bytes`), and `null`
 /// (`TAG_OPT` with null pointer) crosses as `Arg::Nil` rather than being dropped.
 fn db_opener_arguments(present: &super::Present) -> Vec<Arg> {
+    if present.tag == super::TAG_PACKED_BYTES {
+        return unsafe {
+            super::packed_byte_list::packed_bytes(
+                present.bits as *const super::packed_byte_list::PackedByteList,
+            )
+        }
+        .iter()
+        .map(|&byte| Arg::Int(i64::from(byte)))
+        .collect();
+    }
     if present.tag == super::TAG_LIST {
         return list_elements(present.bits)
             .iter()
@@ -798,6 +829,16 @@ fn db_element_arg(tag: i32, bits: i64) -> Option<Arg> {
             };
             db_element_arg(present.tag, present.bits)
         }
+        super::TAG_PACKED_BYTES => Some(Arg::List(
+            unsafe {
+                super::packed_byte_list::packed_bytes(
+                    bits as *const super::packed_byte_list::PackedByteList,
+                )
+            }
+            .iter()
+            .map(|&byte| Arg::Int(i64::from(byte)))
+            .collect(),
+        )),
         super::TAG_LIST => Some(Arg::List(
             list_elements(bits)
                 .iter()
@@ -844,6 +885,14 @@ fn db_tagged_blob_arg(bits: i64) -> Option<Arg> {
         return None;
     }
     let (val_tag, val_bits) = unbox_open_element(raw_value?.0, raw_value?.1)?;
+    if val_tag == super::TAG_PACKED_BYTES {
+        let bytes = unsafe {
+            super::packed_byte_list::packed_bytes(
+                val_bits as *const super::packed_byte_list::PackedByteList,
+            )
+        };
+        return Some(Arg::Bytes(bytes.to_vec()));
+    }
     if val_tag != super::TAG_LIST {
         return None;
     }
@@ -879,6 +928,14 @@ fn element_arg(tag: i32, bits: i64) -> Option<Arg> {
             };
             element_arg(present.tag, present.bits)
         }
+        super::TAG_PACKED_BYTES => Some(Arg::Bytes(
+            unsafe {
+                super::packed_byte_list::packed_bytes(
+                    bits as *const super::packed_byte_list::PackedByteList,
+                )
+            }
+            .to_vec(),
+        )),
         super::TAG_LIST => list_arg(list_elements(bits)),
         super::values::TAG_MATRIX => list_arg(&matrix_elements(bits)),
         super::TAG_MAP => Some(map_arg(bits)),
@@ -1145,6 +1202,14 @@ fn leaf_reply_from_tagged(tag: i32, bits: i64) -> Option<Reply> {
         super::TAG_TEXT | super::TAG_CHAR => Some(Reply::Str(unsafe {
             super::text_str(super::text_bytes(bits as *const u8)).into_owned()
         })),
+        super::TAG_PACKED_BYTES => Some(Reply::Bytes(
+            unsafe {
+                super::packed_byte_list::packed_bytes(
+                    bits as *const super::packed_byte_list::PackedByteList,
+                )
+            }
+            .to_vec(),
+        )),
         super::TAG_UNIT => Some(Reply::Unit),
         super::TAG_OPT => match unsafe { (bits as *const super::Present).as_ref() } {
             None => Some(Reply::Nil),
@@ -1472,7 +1537,10 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
         Some(present) if is_db => (db_opener_arguments(present), false),
         Some(present) => (
             opener_arguments(present),
-            matches!(present.tag, super::TAG_LIST | super::values::TAG_MATRIX),
+            matches!(
+                present.tag,
+                super::TAG_LIST | super::TAG_PACKED_BYTES | super::values::TAG_MATRIX
+            ),
         ),
         None => (vec![Arg::Nil], false),
     };
@@ -1510,7 +1578,10 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
             Some(arguments) => (arguments, false),
             None => (
                 opener_arguments(present),
-                matches!(present.tag, super::TAG_LIST | super::values::TAG_MATRIX),
+                matches!(
+                    present.tag,
+                    super::TAG_LIST | super::TAG_PACKED_BYTES | super::values::TAG_MATRIX
+                ),
             ),
         },
         None => (vec![Arg::Nil], false),
@@ -1843,6 +1914,15 @@ fn materialize_handler_list(
         clear_fault(handle);
         return Some(Ok(super::list_new_from(arena, &[])));
     }
+    if tag == super::TAG_PACKED_BYTES && expected_tag == super::TAG_BITS {
+        let bytes = unsafe {
+            super::packed_byte_list::packed_bytes(
+                bits as *const super::packed_byte_list::PackedByteList,
+            )
+        };
+        clear_fault(handle);
+        return Some(Ok(byte_list(arena, bytes)));
+    }
     if tag == super::TAG_LIST {
         if bits == 0 {
             clear_fault(handle);
@@ -1930,6 +2010,13 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
                         bytes.extend_from_slice(part.as_bytes());
                     }
                 }
+                _ if tag == super::TAG_PACKED_BYTES => {
+                    bytes.extend_from_slice(unsafe {
+                        super::packed_byte_list::packed_bytes(
+                            bits as *const super::packed_byte_list::PackedByteList,
+                        )
+                    });
+                }
                 _ if tag == super::TAG_BITS => {
                     let Ok(byte) = u8::try_from(bits) else {
                         record_invalid_argument(handle);
@@ -1944,13 +2031,7 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
             }
         }
         clear_fault(handle);
-        return super::list_new_from(
-            arena,
-            &bytes
-                .iter()
-                .map(|byte| (super::TAG_BITS, i64::from(*byte)))
-                .collect::<Vec<(i32, i64)>>(),
-        );
+        return byte_list(arena, &bytes);
     }
     if !single_text && let Some(result) = materialize_handler_list(arena, handle, super::TAG_BITS) {
         return result.unwrap_or(fallback);
@@ -1965,13 +2046,147 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
     let Some(bytes) = bytes else {
         return fallback;
     };
-    super::list_new_from(
-        arena,
-        &bytes
-            .iter()
-            .map(|byte| (super::TAG_BITS, i64::from(*byte)))
-            .collect::<Vec<(i32, i64)>>(),
-    )
+    byte_list(arena, &bytes)
+}
+
+/// Materialize conversation `handle` directly into a 1 B/byte [`PackedByteList`],
+/// avoiding the 16 B/cell polymorphic list expansion.
+///
+/// A leaf fault is recorded on the slot and answers `fallback`; an unknown handle
+/// answers `fallback` and records nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_materialize_packed_bytes(
+    arena: *const super::Arena,
+    handle: i64,
+    fallback: *mut super::packed_byte_list::PackedByteList,
+) -> *mut super::packed_byte_list::PackedByteList {
+    let single_text = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot(&mut table, handle).is_some_and(|open| {
+            !open.generator
+                && matches!(
+                    open.handler_reply,
+                    Some((super::TAG_TEXT | super::TAG_CHAR, _))
+                )
+        })
+    };
+    if let Some(drained) = drain_generator(arena, handle) {
+        let Ok(items) = drained else {
+            return fallback;
+        };
+        let mut bytes = Vec::new();
+        for (tag, bits) in items {
+            match leaf_reply_from_tagged(tag, bits) {
+                Some(Reply::Bytes(chunk)) => bytes.extend_from_slice(&chunk),
+                Some(Reply::Str(text)) => bytes.extend_from_slice(text.as_bytes()),
+                Some(Reply::Strs(parts)) => {
+                    for part in parts {
+                        bytes.extend_from_slice(part.as_bytes());
+                    }
+                }
+                _ if tag == super::TAG_PACKED_BYTES => {
+                    bytes.extend_from_slice(unsafe {
+                        super::packed_byte_list::packed_bytes(
+                            bits as *const super::packed_byte_list::PackedByteList,
+                        )
+                    });
+                }
+                _ if tag == super::TAG_BITS => {
+                    let Ok(byte) = u8::try_from(bits) else {
+                        record_invalid_argument(handle);
+                        return fallback;
+                    };
+                    bytes.push(byte);
+                }
+                _ => {
+                    record_invalid_argument(handle);
+                    return fallback;
+                }
+            }
+        }
+        clear_fault(handle);
+        return super::packed_byte_list::packed_new_from(arena, &bytes);
+    }
+    if !single_text && let Some(result) = materialize_handler_packed_bytes(arena, handle) {
+        return result.unwrap_or(fallback);
+    }
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bytes = match slot(&mut table, handle) {
+        Some(open) => record(open, Conversation::bytes).ok(),
+        None => None,
+    };
+    let Some(bytes) = bytes else {
+        return fallback;
+    };
+    super::packed_byte_list::packed_new_from(arena, &bytes)
+}
+
+fn materialize_handler_packed_bytes(
+    arena: *const super::Arena,
+    handle: i64,
+) -> Option<Result<*mut super::packed_byte_list::PackedByteList, ()>> {
+    let handler_state = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let open = slot(&mut table, handle)?;
+        if let Some(message) = open.handler_error.clone() {
+            open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
+            return Some(Err(()));
+        }
+        open.handler_reply
+    };
+    let (tag, bits) = handler_state?;
+    match tag {
+        super::TAG_UNIT => {
+            clear_fault(handle);
+            Some(Ok(super::packed_byte_list::packed_new_from(arena, &[])))
+        }
+        super::TAG_PACKED_BYTES => {
+            clear_fault(handle);
+            let bytes = unsafe {
+                super::packed_byte_list::packed_bytes(
+                    bits as *const super::packed_byte_list::PackedByteList,
+                )
+            };
+            Some(Ok(super::packed_byte_list::packed_new_from(arena, bytes)))
+        }
+        super::TAG_LIST => {
+            let items = list_elements(bits);
+            let mut out = super::arena::ArenaBuf::<u8>::with_capacity(arena, items.len());
+            for &(item_tag, item_bits) in items {
+                let Some(byte) = (if item_tag == super::TAG_BITS {
+                    u8::try_from(item_bits).ok()
+                } else {
+                    None
+                }) else {
+                    record_invalid_argument(handle);
+                    return Some(Err(()));
+                };
+                out.push(arena, byte);
+            }
+            clear_fault(handle);
+            Some(Ok(
+                arena.put(super::packed_byte_list::PackedByteList { items: out })
+            ))
+        }
+        super::TAG_BITS => {
+            let Ok(byte) = u8::try_from(bits) else {
+                record_invalid_argument(handle);
+                return Some(Err(()));
+            };
+            clear_fault(handle);
+            Some(Ok(super::packed_byte_list::packed_new_from(arena, &[byte])))
+        }
+        _ => {
+            record_invalid_argument(handle);
+            Some(Err(()))
+        }
+    }
 }
 
 /// Materialize conversation `handle` as a `lista<textus>`.
@@ -2180,14 +2395,8 @@ fn reply_aggregate_values(shape: &FaberClifReplyAggregate) -> &[FaberClifReplyVa
 }
 
 fn byte_list(arena: *const super::Arena, bytes: &[u8]) -> *mut super::List {
-    let values = bytes
-        .iter()
-        .map(|byte| FaberClifReplyValue {
-            tag: super::TAG_BITS,
-            bits: i64::from(*byte),
-        })
-        .collect::<Vec<_>>();
-    materialize_reply_aggregate(arena, &values)
+    // Write directly into a single exact-sized ArenaBuf (no transient Vec copies).
+    super::packed_byte_list::packed_to_list_handle(arena, bytes)
 }
 
 fn text_list(arena: *const super::Arena, texts: &[String]) -> *mut super::List {

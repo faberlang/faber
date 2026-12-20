@@ -14,13 +14,15 @@ use radix_runtime_contract::clif_shapes::FaberClifRecordField;
 use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::list::{List, list_ref};
 use crate::map::{Map, rebase_map_entries};
+use crate::packed_byte_list::{PackedByteList, packed_new_from, packed_ref};
 use crate::tensor::{self, Cells, DenseKind};
 use crate::text::{text_bytes, text_new};
 use crate::values::{
     Matrix, Present, Record, TAG_BOOL, TAG_CHAR, TAG_COMPLEX, TAG_DEC, TAG_FLOAT, TAG_FLOAT32,
     TAG_FUNCTION_CODE, TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_MATCH,
-    TAG_MATRIX, TAG_OPT, TAG_PAGES, TAG_REGEX, TAG_STRUCT, TAG_TENSOR, TAG_TENSOR_VALUE, TAG_TEXT,
-    TAG_TUPLE, TAG_U64, TAG_UNIT, TAG_WIDE_BITS, TAG_WIDE_INT, is_bits_tag,
+    TAG_MATRIX, TAG_OPT, TAG_PACKED_BYTES, TAG_PAGES, TAG_REGEX, TAG_STRUCT, TAG_TENSOR,
+    TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_UNIT, TAG_WIDE_BITS, TAG_WIDE_INT,
+    is_bits_tag,
 };
 use crate::wide_limbs::{
     __faber_clif_v1_wide_limbs_box, alloc_present_wide, append_to_storage, rebase_wide_ptr,
@@ -52,6 +54,7 @@ const fn is_promotable_ptr_tag(tag: i32) -> bool {
             | TAG_CHAR
             | TAG_STRUCT
             | TAG_LIST
+            | TAG_PACKED_BYTES
             | TAG_TUPLE
             | TAG_TENSOR_VALUE
             | TAG_MAP
@@ -146,6 +149,10 @@ fn promote_memo(
         TAG_TEXT | TAG_CHAR => Ok(promote_text_bits(root, child, tag, bits, memo)),
         TAG_STRUCT => promote_record(root, child, tag, bits, memo),
         TAG_LIST | TAG_TUPLE | TAG_TENSOR_VALUE => promote_list(root, child, tag, bits, memo),
+        TAG_PACKED_BYTES => Ok(promote_leaf(child, tag, bits, memo, |src| {
+            let packed = unsafe { packed_ref(src.cast::<PackedByteList>()) };
+            packed_new_from(root, packed.items.as_slice()) as i64
+        })),
         TAG_MAP | TAG_LEDGER => promote_map(root, child, tag, bits, memo),
         TAG_OPT => promote_opt(root, child, tag, bits, memo),
         TAG_MATRIX => promote_matrix(root, child, tag, bits, memo),

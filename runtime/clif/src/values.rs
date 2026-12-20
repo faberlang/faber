@@ -14,6 +14,7 @@ use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::list::{List, list_new_from, list_order, list_ref};
 use crate::map::{Map, map_equal, map_new_from_entries, map_text_with};
 use crate::numeric::f64_to_f32;
+use crate::packed_byte_list::{PackedByteList, packed_new_from, packed_order, packed_ref};
 use crate::text::{text_bytes, text_new, text_str, text_string};
 use crate::wide_limbs::{
     __faber_clif_v1_wide_limbs_box, alloc_present_wide, append_to_storage, rebase_wide_ptr,
@@ -56,6 +57,8 @@ pub(crate) const fn is_bits_tag(tag: i32) -> bool {
     bits_tag_width(tag).is_some()
 }
 pub(crate) const TAG_LIST: i32 = 8;
+/// A 1-byte-per-element packed byte list (`PackedByteList` handle).
+pub(crate) const TAG_PACKED_BYTES: i32 = 33;
 pub(crate) const TAG_TUPLE: i32 = 23;
 pub(crate) const TAG_MATRIX: i32 = 25;
 pub(crate) const TAG_STRUCT: i32 = 9;
@@ -215,6 +218,10 @@ pub(crate) fn element_text_with(
         TAG_LIST | TAG_TENSOR_VALUE => {
             list_text_with(unsafe { list_ref(bits as *const List) }, dynamic, tokens)
         }
+        TAG_PACKED_BYTES => packed_bytes_text_with(
+            unsafe { packed_ref(bits as *const PackedByteList) },
+            dynamic,
+        ),
         TAG_MATRIX => matrix_flat_text_with(unsafe { &*(bits as *const Matrix) }, dynamic, tokens),
         TAG_TUPLE => format!(
             "{} {}",
@@ -260,6 +267,25 @@ pub(crate) fn list_text_with(list: &List, dynamic: bool, tokens: &DisplayTokens)
         .items
         .iter()
         .map(|&(tag, bits)| element_text_with(tag, bits, dynamic, tokens))
+        .collect();
+    format!("[{}]", parts.join(", "))
+}
+
+/// Format a packed byte list: typed mode renders `b8` patterns (`bits_text`),
+/// while dynamic (`valor`/`json`) mode renders decimal byte integers matching
+/// `dynamic.rs`'s `TAG_BITS -> TAG_INT` list boxing rule.
+pub(crate) fn packed_bytes_text_with(list: &PackedByteList, dynamic: bool) -> String {
+    let parts: Vec<String> = list
+        .items
+        .as_slice()
+        .iter()
+        .map(|&byte| {
+            if dynamic {
+                byte.to_string()
+            } else {
+                bits_text(i64::from(byte), 8)
+            }
+        })
         .collect();
     format!("[{}]", parts.join(", "))
 }
@@ -325,6 +351,7 @@ const fn needs_deep_duplicate(tag: i32) -> bool {
             | TAG_LEDGER
             | TAG_OPT
             | TAG_LIST
+            | TAG_PACKED_BYTES
             | TAG_TUPLE
             | TAG_MATRIX
             | TAG_STRUCT
@@ -470,7 +497,14 @@ fn duplicate_memo(
     let tracked = bits != 0
         && matches!(
             tag,
-            TAG_MAP | TAG_LEDGER | TAG_OPT | TAG_LIST | TAG_TUPLE | TAG_STRUCT | TAG_MATRIX
+            TAG_MAP
+                | TAG_LEDGER
+                | TAG_OPT
+                | TAG_LIST
+                | TAG_PACKED_BYTES
+                | TAG_TUPLE
+                | TAG_STRUCT
+                | TAG_MATRIX
         );
     if tracked && let Some(&copy) = memo.get(&(tag, bits)) {
         return copy;
@@ -497,6 +531,10 @@ fn duplicate_memo(
         TAG_LIST | TAG_TUPLE => {
             let source = unsafe { list_ref(bits as *const List) };
             duplicate_list(arena, source, memo) as i64
+        }
+        TAG_PACKED_BYTES => {
+            let source = unsafe { packed_ref(bits as *const PackedByteList) };
+            packed_new_from(arena, source.items.as_slice()) as i64
         }
         TAG_MATRIX => {
             let source = unsafe { &*(bits as *const Matrix) };
@@ -649,7 +687,7 @@ pub unsafe extern "C" fn __faber_clif_v1_opt_eq(
 ) -> i8 {
     match unsafe { (left.as_ref(), right.as_ref()) } {
         (None, None) => 1,
-        (Some(a), Some(b)) => i8::from(a.tag == b.tag && element_equal(a.tag, a.bits, b.bits)),
+        (Some(a), Some(b)) => i8::from(tagged_value_equal(a.tag, a.bits, b.tag, b.bits)),
         _ => 0,
     }
 }
@@ -772,7 +810,7 @@ fn record_equal(left: &Record, right: &Record) -> bool {
             .fields
             .iter()
             .zip(&right.fields)
-            .all(|(a, b)| a.tag == b.tag && element_equal(a.tag, a.bits, b.bits))
+            .all(|(a, b)| tagged_value_equal(a.tag, a.bits, b.tag, b.bits))
 }
 
 /// Structural equality of two records or variants.
@@ -1075,7 +1113,14 @@ pub(crate) fn element_equal(tag: i32, left: i64, right: i64) -> bool {
                     .items
                     .iter()
                     .zip(&right.items)
-                    .all(|(a, b)| a.0 == b.0 && element_equal(a.0, a.1, b.1))
+                    .all(|(a, b)| tagged_value_equal(a.0, a.1, b.0, b.1))
+        },
+        TAG_PACKED_BYTES => unsafe {
+            let (left, right) = (
+                packed_ref(left as *const PackedByteList),
+                packed_ref(right as *const PackedByteList),
+            );
+            left.items.as_slice() == right.items.as_slice()
         },
         TAG_OPT => unsafe {
             match (
@@ -1083,12 +1128,44 @@ pub(crate) fn element_equal(tag: i32, left: i64, right: i64) -> bool {
                 (right as *const Present).as_ref(),
             ) {
                 (None, None) => true,
-                (Some(a), Some(b)) => a.tag == b.tag && element_equal(a.tag, a.bits, b.bits),
+                (Some(a), Some(b)) => tagged_value_equal(a.tag, a.bits, b.tag, b.bits),
                 _ => false,
             }
         },
         _ => left == right,
     }
+}
+
+/// Compare two tagged runtime values, treating `TAG_PACKED_BYTES` and a
+/// `TAG_LIST` of matching `TAG_BITS` byte cells as structurally equal.
+pub(crate) fn tagged_value_equal(left_tag: i32, left: i64, right_tag: i32, right: i64) -> bool {
+    if left_tag == right_tag {
+        return element_equal(left_tag, left, right);
+    }
+    match (left_tag, right_tag) {
+        (TAG_PACKED_BYTES, TAG_LIST) => unsafe {
+            packed_equals_list(
+                packed_ref(left as *const PackedByteList),
+                list_ref(right as *const List),
+            )
+        },
+        (TAG_LIST, TAG_PACKED_BYTES) => unsafe {
+            packed_equals_list(
+                packed_ref(right as *const PackedByteList),
+                list_ref(left as *const List),
+            )
+        },
+        _ => false,
+    }
+}
+
+fn packed_equals_list(packed: &PackedByteList, list: &List) -> bool {
+    let bytes = packed.items.as_slice();
+    bytes.len() == list.items.len()
+        && bytes
+            .iter()
+            .zip(list.items.as_slice())
+            .all(|(&byte, &(tag, bits))| tag == TAG_BITS && bits == i64::from(byte))
 }
 
 pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Ordering {
@@ -1141,6 +1218,12 @@ pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Orderi
             list_order(
                 list_ref(left as *const List),
                 list_ref(right as *const List),
+            )
+        },
+        TAG_PACKED_BYTES => unsafe {
+            packed_order(
+                packed_ref(left as *const PackedByteList),
+                packed_ref(right as *const PackedByteList),
             )
         },
         _ => left.cmp(&right),
