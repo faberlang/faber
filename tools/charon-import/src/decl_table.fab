@@ -306,6 +306,11 @@ fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, int ns_id, value n
             return wrap_untagged(tbl.resolved_cache[ck])
         }
 
+        if tbl.in_progress.get(ck) ⁇ false {
+            tbl.stats.cycle_guards ↑
+            return node
+        }
+
         tbl.in_progress[ck] ← true
         let value inner ← resolve_node_rec(mut tbl, parent_key, eff_ns, pair[1], resolve_spans, depth + 1)
         tbl.in_progress[ck] ← false

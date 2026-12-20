@@ -912,7 +912,7 @@ fn fc_skip_value_and_capture(mut FastCursor c) → string {
         }
     }
 
-    return c.src.slice(start, c.pos) ⊥ ""
+    return fc_slice_bytes(c, start, c.pos)
 }
 
 fn fc_expect_byte(mut FastCursor c, int expected) → bool {
@@ -926,32 +926,87 @@ fn fc_expect_byte(mut FastCursor c, int expected) → bool {
     return false
 }
 
+fn read_int_after_ascii_marker(string raw, string marker) → int ∪ none {
+    let ref list<b8> hay ← raw.bytes()
+    let ref list<b8> pat ← marker.bytes()
+    let int hlen ← hay.length()
+    let int plen ← pat.length()
+
+    if plen ≡ 0 or plen ≻ hlen then return null
+
+    mut int i ← 0
+
+    for ∞ while i + plen ≼ hlen {
+        mut int j ← 0
+        mut bool matched ← true
+
+        for ∞ while j ≺ plen {
+            let int hidx ← i + j
+            let int hb ← (hay[hidx] ↦ u8) ↦ int
+            let int pb ← (pat[j] ↦ u8) ↦ int
+
+            if hb ≢ pb {
+                matched ← false
+                break
+            }
+
+            j ↑
+        }
+
+        if matched {
+            mut int p ← i + plen
+
+            for ∞ while p ≺ hlen {
+                let int ws ← (hay[p] ↦ u8) ↦ int
+
+                if ws ≡ 32 or ws ≡ 9 or ws ≡ 10 or ws ≡ 13 {
+                    p ↑
+                }
+                else {
+                    break
+                }
+            }
+
+            mut int acc ← 0
+            mut bool saw_digit ← false
+
+            for ∞ while p ≺ hlen {
+                let int d ← (hay[p] ↦ u8) ↦ int
+
+                if d ≽ 48 and d ≼ 57 {
+                    saw_digit ← true
+                    acc ← acc * 10 + (d - 48)
+                    p ↑
+                }
+                else {
+                    break
+                }
+            }
+
+            if saw_digit then return acc
+
+            return null
+        }
+
+        i ↑
+    }
+
+    return null
+}
+
 fn extract_impl_label_from_raw(string raw_elem) → string {
     if raw_elem.contains(«"Inherent"») or raw_elem.contains(«"InherentImplBlock"») or raw_elem.contains(«"Ty"») {
-        let int ∪ none adt_pos ← raw_elem.find(«"Adt":{"id":»)
+        let int ∪ none tid ← read_int_after_ascii_marker(raw_elem, «"Adt":{"id":»)
 
-        if adt_pos ≢ null {
-            let int start ← adt_pos + 12
-            let string tail ← raw_elem.slice(start, raw_elem.length()) ⊥ ""
-            mut FastCursor tc ← make_cursor(tail, 0)
-            let int tid ← fc_read_int(mut tc)
-            return "<impl type:§>"(tid)
-        }
+        if tid ≢ null then return "<impl type:§>"(tid)
 
         return "<impl>"
     }
 
     if raw_elem.contains(«"Trait"») {
-        let int ∪ none id_pos ← raw_elem.find(«"id":»)
+        let int ∪ none tid ← read_int_after_ascii_marker(raw_elem, «"id":»)
 
-        if id_pos ≢ null {
-            let int start ← id_pos + 5
-            let string tail ← raw_elem.slice(start, raw_elem.length()) ⊥ ""
-            mut FastCursor tc ← make_cursor(tail, 0)
-            let int tid ← fc_read_int(mut tc)
-
-            if tid ≽ 0 then return "<impl trait:§>"(tid)
-        }
+        if tid ≢ null and tid ≽ 0 then return "<impl trait:§>"(tid)
 
         return "<impl Trait>"
     }
@@ -1147,8 +1202,30 @@ fn register_raw_name_bytes_pos(mut DedupTable tbl, list<b8> raw_bytes, int start
     return start + 1
 }
 
+fn fc_slice_bytes(FastCursor c, int s, int e) → string {
+    let ref list<b8> bv ← c.src.bytes()
+    let int blen ← bv.length()
+    let int hi ← when e ≼ blen then e else blen
+
+    if s ≺ 0 or hi ≼ s then return ""
+
+    # UTF-8 encodes every non-ASCII scalar as >= 2 bytes, so byte length == char length
+    # iff the entire string is pure ASCII (making byte offsets and char indices identical).
+    if blen ≡ c.src.length() then return c.src.slice(s, hi) ⊥ ""
+
+    mut list<b8> out ← []
+    mut int i ← s
+
+    for ∞ while i ≺ hi {
+        out.append(bv[i])
+        i ↑
+    }
+
+    return out ↦ string ⊥ ""
+}
+
 fn fc_slice_ascii(FastCursor c, int s, int e) → string {
-    return c.src.slice(s, e) ⊥ ""
+    return fc_slice_bytes(c, s, e)
 }
 
 fn fc_skip_val_range(mut FastCursor c) → list<int> {

@@ -825,7 +825,20 @@ fn run_translate_checked(cli.CliOptions opts, validate.ValidatedInput summary, v
     }
 
     let value subset_tree ← decl_table.build_subset_llbc_value(mut tbl, reach_ids)
-    return run_scalar_translate(opts, summary, subset_tree, record_tree, decl_index, resolution.resolved_ids)
+    let index.DeclIndex eff_index ← when decl_index.index_mode ≡ index.INDEX_MODE_FULL then decl_index else index.build_index(subset_tree)
+
+    if decl_index.index_mode ≢ index.INDEX_MODE_FULL {
+        let index.RootResolution eff_res ← index.resolve_roots(eff_index, opts.roots)
+        let diagnostic.Diagnostic ∪ none eff_err ← eff_res.error
+
+        if eff_err ≢ null {
+            return translate_fail(opts.command, eff_err, diagnostic.EXIT_DATA_ERR)
+        }
+
+        return run_scalar_translate(opts, summary, subset_tree, record_tree, eff_index, eff_res.resolved_ids)
+    }
+
+    return run_scalar_translate(opts, summary, subset_tree, record_tree, eff_index, resolution.resolved_ids)
 }
 
 @ public
