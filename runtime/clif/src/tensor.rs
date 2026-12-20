@@ -1982,27 +1982,28 @@ impl RootStack {
     }
 }
 
-/// The tensor host one arena owns, created on first use.
+/// The tensor host one root arena owns, created on first use.
 ///
 /// # Safety
 ///
 /// The pointer is the run's live root arena, and programs on this target are
 /// single-threaded, so the returned borrow is exclusive in practice.
 pub(crate) unsafe fn host(arena: *const Arena) -> &'static mut TensorHost {
-    // SAFETY: the field lives as long as the arena; the borrow is unchecked and
-    // exclusive by the single-threaded run contract.
+    // SAFETY: the field lives as long as the root arena; the borrow is unchecked
+    // and exclusive by the single-threaded run contract.
     let slot = unsafe { &*std::ptr::addr_of!((*arena).tensors) };
     let current = unsafe { &mut *slot.get() };
     if current.is_null() {
-        // SAFETY: the host and its region allocations are destroyed by this
-        // stationary arena before its bump chunks are released.
+        // SAFETY: the host and its region allocations live directly in the
+        // stationary root arena (bypassing any active child arena) and are
+        // destroyed before root bump chunks are released.
         let alloc = unsafe { RegionAllocator::new(arena) };
-        *current = unsafe { &*arena }.put_drop(TensorHost::new(alloc));
+        *current = unsafe { &*arena }.put_drop_root(TensorHost::new(alloc));
     }
     unsafe { &mut **current }
 }
 
-/// The explicit recyclable-region capability for this run.
+/// The explicit recyclable-region capability for this run's root arena.
 ///
 /// # Safety
 /// The root arena stays live and stationary until every returned allocation drops.

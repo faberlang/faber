@@ -463,6 +463,9 @@ struct Slot {
     /// Outbound `(tag, bits)` frames queued via `meus.sink(...)` / `out ⇇ ...`.
     /// Builtin `runtime:echo` drains these in FIFO order after the opener frame.
     outgoing: VecDeque<(i32, i64)>,
+    /// Global table coordinates `(generation, slot_index)` recorded on registration
+    /// so `Drop` can tombstone the matching entry before its arena resets or frees.
+    registered: Option<(u32, usize)>,
 }
 
 impl Slot {
@@ -484,6 +487,7 @@ impl Slot {
             inbound_terminal: None,
             meus_closed: false,
             outgoing: VecDeque::new(),
+            registered: None,
         }
     }
 
@@ -502,12 +506,43 @@ impl Slot {
     }
 }
 
-/// The process-global conversation table. Handles combine a run generation
-/// with a one-based slot index, so a reset cannot make an old handle resolve
-/// to a slot installed by a later run.
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Some((generation, index)) = self.registered.take() {
+            let slot_addr = std::ptr::from_mut(self) as usize;
+            let mut table = CONVERSATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            table.tombstone(generation, index, slot_addr);
+        }
+        self.closed = true;
+        if let Some((producer, _, _)) = self.producer.take() {
+            // SAFETY: `producer_finish` ignores `_arena`, cancels outside the
+            // `CONVERSATIONS` lock, and joins the worker thread before the
+            // arena's chunks (including the copied producer env) are reset or freed.
+            unsafe {
+                super::producer::__faber_clif_v1_producer_finish(std::ptr::null(), producer);
+            }
+        }
+    }
+}
+
+/// One entry in [`ConversationTable`].
+struct TableEntry {
+    /// Generation encoded into the handle issued for this slot. Strictly
+    /// increases on every reuse of an index so stale handles never alias.
+    generation: u32,
+    /// Address of the live arena-owned [`Slot`], or `0` when tombstoned/free.
+    slot: usize,
+}
+
+/// The process-global conversation table. Handles combine a generation with a
+/// one-based slot index, so neither a run reset nor child-slot reuse can make
+/// an old handle resolve to a slot installed later.
 struct ConversationTable {
     generation: u32,
-    slots: Vec<usize>,
+    slots: Vec<TableEntry>,
+    free: Vec<usize>,
 }
 
 const HANDLE_INDEX_MASK: u64 = u32::MAX as u64;
@@ -518,6 +553,7 @@ impl ConversationTable {
         Self {
             generation: 1,
             slots: Vec::new(),
+            free: Vec::new(),
         }
     }
 
@@ -526,6 +562,7 @@ impl ConversationTable {
     /// allowing an old generation to be reused.
     fn reset(&mut self) {
         self.slots.clear();
+        self.free.clear();
         self.generation = if self.generation == 0 || self.generation == MAX_HANDLE_GENERATION {
             0
         } else {
@@ -536,21 +573,66 @@ impl ConversationTable {
     /// Register an arena-owned slot and return its run-scoped handle, or 0 if
     /// the generation or slot index cannot be represented by the ABI handle.
     fn register(&mut self, slot: *mut Slot) -> i64 {
-        if self.generation == 0 {
+        if self.generation == 0 || slot.is_null() {
             return 0;
         }
-        let Some(index) = u32::try_from(self.slots.len())
+        let (slot_idx, slot_gen, bump_gen) = if let Some(&free_idx) = self.free.last() {
+            let prev_gen = self.slots[free_idx].generation;
+            if prev_gen == self.generation {
+                if self.generation == MAX_HANDLE_GENERATION {
+                    return 0;
+                }
+                (free_idx, self.generation + 1, true)
+            } else {
+                (free_idx, self.generation, false)
+            }
+        } else {
+            (self.slots.len(), self.generation, false)
+        };
+        let Some(index) = u32::try_from(slot_idx)
             .ok()
-            .and_then(|length| length.checked_add(1))
+            .and_then(|idx| idx.checked_add(1))
         else {
             return 0;
         };
-        let encoded = (u64::from(self.generation) << 32) | u64::from(index);
+        let encoded = (u64::from(slot_gen) << 32) | u64::from(index);
         let Ok(handle) = i64::try_from(encoded) else {
             return 0;
         };
-        self.slots.push(slot as usize);
+        if bump_gen {
+            self.generation = slot_gen;
+        }
+        if slot_idx == self.slots.len() {
+            self.slots.push(TableEntry {
+                generation: slot_gen,
+                slot: slot as usize,
+            });
+        } else {
+            self.free.pop();
+            self.slots[slot_idx] = TableEntry {
+                generation: slot_gen,
+                slot: slot as usize,
+            };
+        }
+        // SAFETY: `slot` is freshly allocated and exclusively referenced here.
+        unsafe {
+            (*slot).registered = Some((slot_gen, slot_idx));
+        }
         handle
+    }
+
+    /// Tombstone `index` when it still matches `(generation, slot_addr)`,
+    /// leaving `entry.generation` intact so the next reuse bumps past it.
+    fn tombstone(&mut self, generation: u32, index: usize, slot_addr: usize) -> bool {
+        let Some(entry) = self.slots.get_mut(index) else {
+            return false;
+        };
+        if entry.generation != generation || entry.slot != slot_addr {
+            return false;
+        }
+        entry.slot = 0;
+        self.free.push(index);
+        true
     }
 }
 
@@ -566,19 +648,24 @@ pub(crate) fn reset_conversations() {
 /// The slot a run-scoped handle names.
 ///
 /// Both signs identify the same slot; negative handles are inbound views. Zero, `i64::MIN`,
-/// a handle from another generation, or a handle past the table end are invalid.
+/// a handle from another generation, a tombstoned slot, or a handle past the table end are invalid.
 #[allow(dead_code)]
 fn slot(table: &mut ConversationTable, handle: i64) -> Option<&mut Slot> {
     let encoded = handle.checked_abs().and_then(|h| u64::try_from(h).ok())?;
     let generation = u32::try_from(encoded >> 32).ok()?;
-    if generation == 0 || generation != table.generation {
+    if generation == 0 {
         return None;
     }
     let index = usize::try_from(encoded & HANDLE_INDEX_MASK)
         .ok()?
         .checked_sub(1)?;
-    let slot = *table.slots.get(index)? as *mut Slot;
-    // SAFETY: every entry is installed from a `Slot` allocated by the arena.
+    let entry = table.slots.get(index)?;
+    if entry.slot == 0 || entry.generation != generation {
+        return None;
+    }
+    let slot = entry.slot as *mut Slot;
+    // SAFETY: every non-zero entry is installed from a live `Slot` allocated by
+    // the arena and tombstoned to `0` by `Slot::drop` before its arena resets or drops.
     Some(unsafe { &mut *slot })
 }
 
@@ -925,10 +1012,10 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
     if !leaf::is_route(route) && !is_builtin_route(route) && !route.starts_with('@') {
         return 0;
     }
+    let slot = arena.put_drop(Slot::new(Conversation::open(route)));
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let slot = arena.put_drop(Slot::new(Conversation::open(route)));
     table.register(slot)
 }
 
@@ -953,10 +1040,10 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open_handler(
     let Ok(route) = std::str::from_utf8(bytes) else {
         return 0;
     };
+    let slot = arena.put_drop(Slot::new(Conversation::open(route)));
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let slot = arena.put_drop(Slot::new(Conversation::open(route)));
     table.register(slot)
 }
 
@@ -2680,3 +2767,7 @@ mod integer_test;
 #[cfg(test)]
 #[path = "sermo_handler_test.rs"]
 mod handler_test;
+
+#[cfg(test)]
+#[path = "sermo_child_test.rs"]
+mod sermo_child_test;
