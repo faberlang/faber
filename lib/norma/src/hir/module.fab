@@ -1307,7 +1307,19 @@ fn test_metadata(types.Tables tables, int node) → TestMetadata ∪ none ⇥ en
 fn function(types.Tables tables, int node, envelope.DefId def, int annotations, mut map<int, bool> seen) → Function ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
-    shape(tree, node, "function", 11)
+    let bool canonical ← envelope.is_canonical(tables.artifact)
+    mut int fn_arity ← 0
+
+    if canonical {
+        shape(tree, node, "function", -1)
+        fn_arity ← arity(tree, node)
+
+        if fn_arity ≢ 11 and fn_arity ≢ 12 then throw variant Malformed { reason = "invalid canonical function arity", node = node }
+    }
+    else {
+        shape(tree, node, "function", 11)
+    }
+
     let list<TypeParam> type_params ← generic_parameters(tables, child(tree, node, 2), mut seen)
 
     let int params_node ← child(tree, node, 3)
@@ -1323,12 +1335,25 @@ fn function(types.Tables tables, int node, envelope.DefId def, int annotations, 
     if ¬ nil(tree, cli) then parameter(tables, cli, mut seen)
 
     let int flags ← child(tree, node, 9)
-    shape(tree, flags, "flags", 11)
+    mut int flag_count ← 11
+
+    if canonical then flag_count ← 10
+
+    shape(tree, flags, "flags", flag_count)
 
     mut list<bool> decoded_flags ← []
 
-    for range 1 ‥ 11 let i {
+    for range 1 ‥ flag_count let i {
         decoded_flags.append(boolean(tree, child(tree, flags, i)))
+    }
+
+    mut bool is_arena ← false
+
+    if canonical {
+        if fn_arity ≡ 12 then is_arena ← envelope.read_meta_bool(tree, child(tree, node, 11), "is-arena", false)
+    }
+    else {
+        is_arena ← decoded_flags[9]
     }
 
     let string posture ← tag(tree, child(tree, node, 8))
@@ -1344,7 +1369,7 @@ fn function(types.Tables tables, int node, envelope.DefId def, int annotations, 
     let envelope.SymbolId name ← symbol_id(tables, child(tree, node, 1))
     let TestMetadata ∪ none decoded_test ← test_metadata(tables, child(tree, node, 10))
 
-    return Function { definition = def, name = name, parameters = params, return_index = result, error_index = error, return_type = envelope.TypeId { owner = tables.artifact.owner, index = result }, error_type = envelope.TypeId { owner = tables.artifact.owner, index = error }, annotations = annotations, body = child(tree, node, 7), cli_parameter = cli, posture = posture, flags = decoded_flags, is_arena = decoded_flags[9], is_async = decoded_flags[0], test_metadata = child(tree, node, 10), test_case = decoded_test, type_params = type_params }
+    return Function { definition = def, name = name, parameters = params, return_index = result, error_index = error, return_type = envelope.TypeId { owner = tables.artifact.owner, index = result }, error_type = envelope.TypeId { owner = tables.artifact.owner, index = error }, annotations = annotations, body = child(tree, node, 7), cli_parameter = cli, posture = posture, flags = decoded_flags, is_arena = is_arena, is_async = decoded_flags[0], test_metadata = child(tree, node, 10), test_case = decoded_test, type_params = type_params }
 }
 
 fn import_decl(types.Tables tables, int node, envelope.DefId def, mut map<int, bool> seen) → Import ⇥ envelope.HirError {
@@ -1998,7 +2023,7 @@ fn decode_cli_program_table(sexp.Tree tree, int node) → CliProgram ⇥ envelop
     return CliProgram { present = true, name = text(tree, child(tree, node, 1)), entry_args = text(tree, child(tree, node, 2)), mode = tag(tree, child(tree, node, 3)), version = opt_text(tree, child(tree, node, 4)), description = opt_text(tree, child(tree, node, 5)), global_options = decode_cli_options(tree, child(tree, node, 6)), global_operands = decode_cli_operands(tree, child(tree, node, 7)), options = decode_cli_options(tree, child(tree, node, 8)), operands = decode_cli_operands(tree, child(tree, node, 9)), commands = commands, exit_kind = exit_kind, exit_node = exit_node }
 }
 
-fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, int libraries) → Libraries ⇥ envelope.HirError {
+fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, int libraries, bool canonical) → Libraries ⇥ envelope.HirError {
     if libraries ≺ 0 then return Libraries {}
 
     shape(tree, libraries, "libraries", 5)
@@ -2009,29 +2034,40 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, int libraries)
 
     for range 1 ‥ arity(tree, library_rows) let i {
         let int row ← child(tree, library_rows, i)
-        shape(tree, row, "binding", 6)
+        mut int binding_arity ← 6
+
+        if canonical then binding_arity ← 4
+
+        shape(tree, row, "binding", binding_arity)
         let envelope.DefId key ← envelope.decode_def(tree, child(tree, row, 1), owner)
 
         if binding_keys.has(key.raw) then throw variant Malformed { reason = "duplicate library binding", node = row }
 
         binding_keys[key.raw] ← true
-        let int methods ← child(tree, row, 5)
-        shape(tree, methods, "methods", -1)
-        mut map<string, bool> method_names ← empty
+        mut string rt_mod ← ""
+        mut bool has_rt_mod ← false
 
-        for range 1 ‥ arity(tree, methods) let j {
-            let int method ← child(tree, methods, j)
-            shape(tree, method, "method", 3)
-            let string name ← text(tree, child(tree, method, 1))
+        if ¬ canonical {
+            let int methods ← child(tree, row, 5)
+            shape(tree, methods, "methods", -1)
+            mut map<string, bool> method_names ← empty
 
-            if method_names.has(name) then throw variant Malformed { reason = "duplicate library method", node = method }
+            for range 1 ‥ arity(tree, methods) let j {
+                let int method ← child(tree, methods, j)
+                shape(tree, method, "method", 3)
+                let string name ← text(tree, child(tree, method, 1))
 
-            method_names[name] ← true
+                if method_names.has(name) then throw variant Malformed { reason = "duplicate library method", node = method }
+
+                method_names[name] ← true
+            }
+
+            let int rt_mod_node ← child(tree, row, 4)
+            has_rt_mod ← ¬ nil(tree, rt_mod_node)
+            rt_mod ← opt_text(tree, rt_mod_node)
         }
 
-        let int rt_mod_node ← child(tree, row, 4)
-        let bool has_rt_mod ← ¬ nil(tree, rt_mod_node)
-        library_bindings.append(LibraryBinding { definition = key, local_definition = envelope.decode_def(tree, child(tree, row, 2), owner), identity = identity(tree, child(tree, row, 3)), rust_runtime_module = opt_text(tree, rt_mod_node), has_rust_runtime_module = has_rt_mod })
+        library_bindings.append(LibraryBinding { definition = key, local_definition = envelope.decode_def(tree, child(tree, row, 2), owner), identity = identity(tree, child(tree, row, 3)), rust_runtime_module = rt_mod, has_rust_runtime_module = has_rt_mod })
     }
 
     let int items ← child(tree, libraries, 2)
@@ -2041,15 +2077,28 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, int libraries)
 
     for range 1 ‥ arity(tree, items) let i {
         let int row ← child(tree, items, i)
-        shape(tree, row, "item", 10)
+        mut int item_arity ← 10
+
+        if canonical then item_arity ← 8
+
+        shape(tree, row, "item", item_arity)
         let envelope.DefId key ← envelope.decode_def(tree, child(tree, row, 1), owner)
 
         if item_keys.has(key.raw) then throw variant Malformed { reason = "duplicate library item", node = row }
 
         item_keys[key.raw] ← true
-        let int rt_ty_node ← child(tree, row, 8)
-        let bool has_rt_ty ← ¬ nil(tree, rt_ty_node)
-        library_items.append(LibraryItem { definition = key, item_definition = envelope.decode_def(tree, child(tree, row, 2), owner), identity = identity(tree, child(tree, row, 3)), name = text(tree, child(tree, row, 4)), kind = tag(tree, child(tree, row, 5)), is_failable = boolean(tree, child(tree, row, 6)), is_async = boolean(tree, child(tree, row, 7)), rust_runtime_type = opt_text(tree, rt_ty_node), has_rust_runtime_type = has_rt_ty, elide_rust_decl = boolean(tree, child(tree, row, 9)) })
+        mut string rt_ty ← ""
+        mut bool has_rt_ty ← false
+        mut bool elide_rust_decl ← false
+
+        if ¬ canonical {
+            let int rt_ty_node ← child(tree, row, 8)
+            has_rt_ty ← ¬ nil(tree, rt_ty_node)
+            rt_ty ← opt_text(tree, rt_ty_node)
+            elide_rust_decl ← boolean(tree, child(tree, row, 9))
+        }
+
+        library_items.append(LibraryItem { definition = key, item_definition = envelope.decode_def(tree, child(tree, row, 2), owner), identity = identity(tree, child(tree, row, 3)), name = text(tree, child(tree, row, 4)), kind = tag(tree, child(tree, row, 5)), is_failable = boolean(tree, child(tree, row, 6)), is_async = boolean(tree, child(tree, row, 7)), rust_runtime_type = rt_ty, has_rust_runtime_type = has_rt_ty, elide_rust_decl = elide_rust_decl })
     }
 
     let int exports ← child(tree, libraries, 3)
@@ -2418,7 +2467,7 @@ fn unit(types.Tables tables, int module, int resolver, int libraries, int generi
         bindings.append(Binding { definition = envelope.decode_def(tree, child(tree, row, 1), owner), path = symbol_id(tables, child(tree, row, 2)) })
     }
 
-    let Libraries libs ← decode_libraries_table(tree, owner, libraries)
+    let Libraries libs ← decode_libraries_table(tree, owner, libraries, envelope.is_canonical(tables.artifact))
     annotations(tables, child(tree, module, 3))
 
     for range 0 ‥ opaque_declarations.length() let i {
@@ -2484,12 +2533,14 @@ fn decode(envelope.Envelope artifact, int max_depth, int max_providers) → Modu
 
     let sexp.Tree tree ← artifact.tree
     let envelope.OwnerId root_owner ← artifact.owner
+    let int off ← envelope.payload_offset(artifact)
+    let bool canonical ← envelope.is_canonical(artifact)
     let types.Tables root_tables ← types.decode(artifact)
-    let Unit root ← unit(root_tables, child(tree, tree.root, 11), child(tree, tree.root, 14), child(tree, tree.root, 15), child(tree, tree.root, 5), child(tree, tree.root, 30), child(tree, tree.root, 29), -1, "")
+    let Unit root ← unit(root_tables, child(tree, tree.root, 11 + off), child(tree, tree.root, 14 + off), child(tree, tree.root, 15 + off), child(tree, tree.root, 5 + off), child(tree, tree.root, 30 + off), child(tree, tree.root, 29 + off), -1, "")
     mut string unsupported_reason ← ""
     mut list<Unit> units ← [root]
     mut int provider_count ← 0
-    mut list<int> containers ← [child(tree, tree.root, 20)]
+    mut list<int> containers ← [child(tree, tree.root, 20 + off)]
     mut list<int> parents ← [0]
     mut list<int> depths ← [0]
     mut int cursor ← 0
@@ -2522,7 +2573,7 @@ fn decode(envelope.Envelope artifact, int max_depth, int max_providers) → Modu
 
                 if root_owner.value ≻ 9223372036854775807 - units.length() then throw variant LimitExceeded { reason = "owner range overflow" }
 
-                let envelope.Envelope own ← envelope.Envelope { tree = tree, owner = envelope.OwnerId { value = root_owner.value + units.length() }, spans_folded = artifact.spans_folded }
+                let envelope.Envelope own ← envelope.Envelope { tree = tree, owner = envelope.OwnerId { value = root_owner.value + units.length() }, spans_folded = artifact.spans_folded, wire_family = artifact.wire_family, format_version = artifact.format_version, requires = artifact.requires }
                 let types.Tables table ← types.decode_at(own, child(tree, carriage, 4), child(tree, carriage, 2))
                 let int index ← units.length()
                 let Unit decoded ← unit(table, child(tree, carriage, 1), child(tree, carriage, 5), -1, child(tree, carriage, 3), child(tree, carriage, 12), child(tree, carriage, 11), parent, path)
@@ -2536,15 +2587,15 @@ fn decode(envelope.Envelope artifact, int max_depth, int max_providers) → Modu
         cursor ↑
     }
 
-    let int source ← child(tree, tree.root, 2)
+    let int source ← child(tree, tree.root, 2 + off)
     shape(tree, source, "source", 3)
     let string source_digest ← text(tree, child(tree, source, 1))
     let string source_path ← text(tree, child(tree, source, 2))
 
     if unsupported_reason ≢ "" then throw variant UnsupportedConstruct { reason = unsupported_reason }
 
-    let Resolver raw_resolver ← decode_resolver_table(tree, root_owner, child(tree, tree.root, 14))
+    let Resolver raw_resolver ← decode_resolver_table(tree, root_owner, child(tree, tree.root, 14 + off))
     let Resolver resolver ← Resolver { node = raw_resolver.node, namespace_exports = raw_resolver.namespace_exports, file_interface_count = raw_resolver.file_interface_count, used_namespaces = raw_resolver.used_namespaces, imported_nominal_types = raw_resolver.imported_nominal_types, ambiguous_nominal_types = raw_resolver.ambiguous_nominal_types, conversions = raw_resolver.conversions, module_bindings = root.bindings, shader_roles = raw_resolver.shader_roles }
-    let Libraries libs ← decode_libraries_table(tree, root_owner, child(tree, tree.root, 15))
-    return Module { source_digest = source_digest, source_path = source_path, units = units, cli_program = decode_cli_program_table(tree, child(tree, tree.root, 13)), display_tokens = decode_display_tokens_table(tree, child(tree, tree.root, 23)), resolved_generic_calls = root.resolved_generic_calls, function_facts = decode_function_facts_table(tree, root_owner, child(tree, tree.root, 16)), callable_discipline = decode_callable_discipline_table(tree, root_owner, child(tree, tree.root, 28)), resolved_uses = decode_resolved_uses_table(tree, root_owner, child(tree, tree.root, 17)), resolver = resolver, libraries = libs, contract_roles = decode_contract_roles_table(tree, root_owner, child(tree, tree.root, 21)), local_constant_facts = root.local_constant_facts, deprecations = decode_deprecations_table(tree, root_owner, child(tree, tree.root, 25)), discard_binding_exprs = decode_discard_exprs(tree, child(tree, tree.root, 10)), presentation = decode_presentation_table(tree, root_owner, child(tree, tree.root, 12)) }
+    let Libraries libs ← decode_libraries_table(tree, root_owner, child(tree, tree.root, 15 + off), canonical)
+    return Module { source_digest = source_digest, source_path = source_path, units = units, cli_program = decode_cli_program_table(tree, child(tree, tree.root, 13 + off)), display_tokens = decode_display_tokens_table(tree, child(tree, tree.root, 23 + off)), resolved_generic_calls = root.resolved_generic_calls, function_facts = decode_function_facts_table(tree, root_owner, child(tree, tree.root, 16 + off)), callable_discipline = decode_callable_discipline_table(tree, root_owner, child(tree, tree.root, 28 + off)), resolved_uses = decode_resolved_uses_table(tree, root_owner, child(tree, tree.root, 17 + off)), resolver = resolver, libraries = libs, contract_roles = decode_contract_roles_table(tree, root_owner, child(tree, tree.root, 21 + off)), local_constant_facts = root.local_constant_facts, deprecations = decode_deprecations_table(tree, root_owner, child(tree, tree.root, 25 + off)), discard_binding_exprs = decode_discard_exprs(tree, child(tree, tree.root, 10 + off)), presentation = decode_presentation_table(tree, root_owner, child(tree, tree.root, 12 + off)) }
 }
