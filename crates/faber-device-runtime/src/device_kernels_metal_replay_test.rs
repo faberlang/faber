@@ -378,3 +378,273 @@ fn replay_metrics_track_single_module_refusal_and_no_emitter_invariants() {
         combined.emit_processes
     );
 }
+
+#[cfg(unix)]
+fn count_logged_lines(log: &Path, expected: &str) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| *line == expected)
+        .count()
+}
+
+#[cfg(unix)]
+#[test]
+fn session_reuses_metal_capabilities_across_program_and_module_emits() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join("invocations.log");
+    let caps = r#"{"protocol_version":1,"target":"metal","output_extension":"metal","input_tiers":["kir"],"schema_versions":{"kir":1},"kir_target":"metal"}"#;
+    let script_body = |extra: &str| {
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n\
+             if [ \"$1\" = \"capabilities\" ]; then printf '%s\\n' '{caps}'; exit 0; fi\n\
+             {extra}\n\
+             printf '%s' \"$*\"\n",
+            log.display()
+        )
+    };
+    let plugin = write_mock_plugin(dir.path(), &script_body(""));
+
+    let mut session = crate::emitter_session::EmitterSession::default();
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+    let taken = vec!["kir_same".to_owned()];
+
+    let out1 = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &[] },
+        1,
+        &mut metrics,
+        &mut session,
+    )
+    .expect("first metal program emit");
+    let out2 = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &taken },
+        1,
+        &mut metrics,
+        &mut session,
+    )
+    .expect("second metal program emit");
+    let out_mod = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ModuleJson,
+        2,
+        &mut metrics,
+        &mut session,
+    )
+    .expect("metal module finalization emit");
+    assert_eq!(out1, "emit --json");
+    assert_eq!(out2, "emit --json --taken kir_same");
+    assert_eq!(out_mod, "emit --module --json");
+    assert_eq!(metrics.capability_processes, 1);
+    assert_eq!(metrics.emit_processes, 3);
+    assert_eq!(metrics.emit_batch_sizes.get(&1), Some(&2));
+    assert_eq!(metrics.emit_batch_sizes.get(&2), Some(&1));
+    assert_eq!(count_logged_lines(&log, "capabilities"), 1);
+    assert_eq!(count_logged_lines(&log, "emit"), 3);
+
+    // Standalone call without a session always validates fresh.
+    let mut standalone = crate::receipt::KirEmitterMetrics::default();
+    let _ = super::protocol::invoke_at(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &[] },
+        1,
+        &mut standalone,
+    )
+    .expect("standalone metal emit");
+    assert_eq!(standalone.capability_processes, 1);
+    assert_eq!(standalone.emit_processes, 1);
+    assert_eq!(count_logged_lines(&log, "capabilities"), 2);
+
+    // New session validates again (no global leak).
+    let mut fresh_session = crate::emitter_session::EmitterSession::default();
+    let mut fresh_metrics = crate::receipt::KirEmitterMetrics::default();
+    let _ = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ModuleJson,
+        2,
+        &mut fresh_metrics,
+        &mut fresh_session,
+    )
+    .expect("fresh session module emit");
+    assert_eq!(fresh_metrics.capability_processes, 1);
+    assert_eq!(fresh_metrics.emit_processes, 1);
+    assert_eq!(count_logged_lines(&log, "capabilities"), 3);
+
+    // Changing profile from metal -> metal4 re-validates.
+    let mut profile_metrics = crate::receipt::KirEmitterMetrics::default();
+    let _ = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal4",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &[] },
+        1,
+        &mut profile_metrics,
+        &mut session,
+    )
+    .expect("metal4 profile re-validates");
+    assert_eq!(profile_metrics.capability_processes, 1);
+    assert_eq!(profile_metrics.emit_processes, 1);
+
+    // Repeated metal4 reuses the updated binding.
+    let _ = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal4",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ModuleJson,
+        2,
+        &mut profile_metrics,
+        &mut session,
+    )
+    .expect("metal4 module reuses binding");
+    assert_eq!(profile_metrics.capability_processes, 1);
+    assert_eq!(profile_metrics.emit_processes, 2);
+
+    // Incompatible profile bypasses cached binding and preserves exact error.
+    let mut incompatible = crate::receipt::KirEmitterMetrics::default();
+    let err = super::protocol::invoke_at_with_session(
+        &plugin,
+        "vulkan",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &[] },
+        1,
+        &mut incompatible,
+        &mut session,
+    )
+    .err()
+    .expect("incompatible metal profile must fail");
+    match err {
+        super::protocol::InvokeError::Other(message) => {
+            assert_eq!(
+                message,
+                "Metal emitter requires an incompatible KIR tier or profile for vulkan"
+            );
+        }
+        other => panic!("unexpected error variant: {other:?}"),
+    }
+    assert_eq!(incompatible.capability_processes, 1);
+    assert_eq!(incompatible.emit_processes, 0);
+
+    // Atomic replacement invalidates the cached binding.
+    let mut replaced_metrics = crate::receipt::KirEmitterMetrics::default();
+    let _ = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &[] },
+        1,
+        &mut replaced_metrics,
+        &mut session,
+    )
+    .expect("re-establish metal binding");
+    assert_eq!(replaced_metrics.capability_processes, 1);
+
+    let replacement = dir.path().join("faber-emit-metal.new");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&replacement, script_body("# replaced")).expect("write replacement");
+        let mut perms = std::fs::metadata(&replacement)
+            .expect("metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&replacement, perms).expect("chmod replacement");
+    }
+    std::fs::rename(&replacement, &plugin).expect("atomic rename");
+    let _ = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ModuleJson,
+        2,
+        &mut replaced_metrics,
+        &mut session,
+    )
+    .expect("re-validate after replacement");
+    assert_eq!(replaced_metrics.capability_processes, 2);
+    assert_eq!(replaced_metrics.emit_processes, 2);
+
+    // Structured refusal on exit 0 after cache hit preserves refusal and keeps capabilities cached.
+    let refusing_dir = tempfile::tempdir().expect("refusing tempdir");
+    let refusing = write_mock_plugin(
+        refusing_dir.path(),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = \"capabilities\" ]; then printf '%s\\n' '{caps}'; exit 0; fi\n\
+             printf 'unpublished\\n'\n\
+             printf '%s\\n' '{{\"kind\":\"target_refusal\",\"category\":\"not_yet\",\"issue\":\"metal_not_yet\",\"shape\":\"mock_op\",\"message\":\"refused\"}}' >&2\n\
+             exit 0\n"
+        ),
+    );
+    let mut refuse_session = crate::emitter_session::EmitterSession::default();
+    let mut refuse_metrics = crate::receipt::KirEmitterMetrics::default();
+    for _ in 0..2 {
+        let err = super::protocol::invoke_at_with_session(
+            &refusing,
+            "metal",
+            "+++ sexp kir\n(kir)\n".to_owned(),
+            super::protocol::Mode::ProgramJson { taken: &[] },
+            1,
+            &mut refuse_metrics,
+            &mut refuse_session,
+        )
+        .err()
+        .expect("refusal must fail closed");
+        assert!(matches!(
+            err,
+            super::protocol::InvokeError::Refusal(r) if r.category == "not_yet"
+        ));
+    }
+    assert_eq!(refuse_metrics.capability_processes, 1);
+    assert_eq!(refuse_metrics.emit_processes, 2);
+
+    // Malformed capabilities overwrite invalidates binding and fails closed before emit.
+    let _ = write_mock_plugin(dir.path(), "#!/bin/sh\nprintf '{not json'\nexit 0\n");
+    let mut malformed = crate::receipt::KirEmitterMetrics::default();
+    let err = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &[] },
+        1,
+        &mut malformed,
+        &mut session,
+    )
+    .err()
+    .expect("malformed capabilities must fail");
+    assert!(matches!(
+        err,
+        super::protocol::InvokeError::Other(msg) if msg.contains("invalid capabilities JSON")
+    ));
+    assert_eq!(malformed.capability_processes, 1);
+    assert_eq!(malformed.emit_processes, 0);
+
+    // Unavailable executable invalidates binding and fails closed before emit.
+    std::fs::remove_file(&plugin).expect("remove plugin");
+    let mut missing = crate::receipt::KirEmitterMetrics::default();
+    let err = super::protocol::invoke_at_with_session(
+        &plugin,
+        "metal",
+        "+++ sexp kir\n(kir)\n".to_owned(),
+        super::protocol::Mode::ProgramJson { taken: &[] },
+        1,
+        &mut missing,
+        &mut session,
+    )
+    .err()
+    .expect("missing executable must fail");
+    assert!(matches!(
+        err,
+        super::protocol::InvokeError::Other(msg) if msg.contains("cannot run")
+    ));
+    assert_eq!(missing.capability_processes, 1);
+    assert_eq!(missing.emit_processes, 0);
+}
