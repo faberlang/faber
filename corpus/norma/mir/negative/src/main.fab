@@ -196,6 +196,15 @@ main {
     let string bad_affine_off ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Literal (newtype 1)) (Affine (struct ((base 0) (offset "bad")))))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
     expect_codec_err(wrap_v4(ok_fn, bad_affine_off, ok_layouts, empty_meta(), "()"), "malformed")
 
+    let string bad_applied_size ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (Applied (tuple 0 ((Size (newtype 9))))))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, bad_applied_size, ok_layouts, empty_meta(), "()"), "invalid-index-ref")
+
+    let string bad_applied_policy ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (Applied (tuple 0 ((Policy (newtype (Policy (newtype 4))))))))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, bad_applied_policy, ok_layouts, empty_meta(), "()"), "invalid-symbol-ref")
+
+    let string bad_applied_var ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (Applied (tuple 0 ((Bogus (newtype 0))))))) (unspecified_shape §))»(f, n)
+    expect_codec_err(wrap_v4(ok_fn, bad_applied_var, ok_layouts, empty_meta(), "()"), "invalid-variant")
+
     # Duplicate function id rejected.
     let string dup_funcs ← "(mir (schema 2) (program ((functions (" + ok_fn + " " + ok_fn + ")))))"
     expect_validation_err(dup_funcs, "duplicate-function")

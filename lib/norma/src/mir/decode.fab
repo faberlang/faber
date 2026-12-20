@@ -1439,7 +1439,7 @@ fn decode_program_node(sexp.Tree tree, int id, types.MirLimits limits) → ir.Mi
 
 # Collect `TypeId`, `IndexId`, and `Symbol` references from a `Type` entry in
 # `TypeTableSnapshot`.
-fn collect_applied_args(sexp.Tree tree, int id, types.MirLimits limits, mut list<int> type_refs, mut list<int> index_refs) → void ⇥ types.CodecError {
+fn collect_applied_args(sexp.Tree tree, int id, types.MirLimits limits, mut list<int> type_refs, mut list<int> index_refs, mut list<int> symbol_refs) → void ⇥ types.CodecError {
     let int n ← w_arity(tree, id, "Applied.args")
 
     for exclusive n let i {
@@ -1449,10 +1449,26 @@ fn collect_applied_args(sexp.Tree tree, int id, types.MirLimits limits, mut list
             case "Type" {
                 type_refs.append(w_u32(tree, require_newtype(vp, "AppliedArg.Type"), "AppliedArg.Type"))
             }
-            case "Index" {
-                index_refs.append(w_u32(tree, require_newtype(vp, "AppliedArg.Index"), "AppliedArg.Index"))
+            case "Size" {
+                index_refs.append(w_u32(tree, require_newtype(vp, "AppliedArg.Size"), "AppliedArg.Size"))
             }
-            default then pass
+            case "Policy" {
+                let VariantParts pol ← read_variant(tree, require_newtype(vp, "AppliedArg.Policy"), "GenericPolicyArg")
+
+                switch pol.name {
+                    case "Policy" {
+                        symbol_refs.append(w_u32(tree, require_newtype(pol, "GenericPolicyArg.Policy"), "GenericPolicyArg.Policy"))
+                    }
+                    case "Param" {
+                        symbol_refs.append(w_u32(tree, require_newtype(pol, "GenericPolicyArg.Param"), "GenericPolicyArg.Param"))
+                    }
+                    case "Infer" {
+                        let int ? ← w_u32(tree, require_newtype(pol, "GenericPolicyArg.Infer"), "GenericPolicyArg.Infer")
+                    }
+                    default then throw invalid_variant(pol.name, "GenericPolicyArg")
+                }
+            }
+            default then throw invalid_variant(vp.name, "AppliedArg")
         }
     }
 }
@@ -1958,7 +1974,7 @@ fn decode_type_entry(sexp.Tree tree, int id, int index, types.MirLimits limits) 
         case "Applied" {
             let list<int> items ← require_tuple_items(tree, vp, 2, "Type.Applied")
             type_refs.append(w_u32(tree, items[0], "Applied.base"))
-            collect_applied_args(tree, items[1], limits, mut type_refs, mut index_refs)
+            collect_applied_args(tree, items[1], limits, mut type_refs, mut index_refs, mut symbol_refs)
         }
         case "Func" {
             collect_func_sig_refs(tree, require_newtype(vp, "Type.Func"), limits, mut type_refs, mut index_refs, mut symbol_refs)
