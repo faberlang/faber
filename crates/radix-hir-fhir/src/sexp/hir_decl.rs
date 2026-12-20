@@ -119,12 +119,16 @@ fn read_field(v: &Sexp, i: &mut Interner, t: &TypeTable) -> Result<HirField, Hir
         span: decode_span(&a[7])?,
     })
 }
-fn method(v: &HirMethod, i: &Interner) -> Result<Sexp, HirArtifactError> {
+fn method(
+    v: &HirMethod,
+    i: &Interner,
+    mode: hir_function::FunctionWireMode,
+) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "method",
         [
             encode_def_id(v.def_id)?,
-            encode_hir_function(&v.func, i)?,
+            hir_function::encode_hir_function_with_mode(&v.func, i, mode)?,
             annotations(&v.annotations, i)?,
             symbol(match v.receiver {
                 HirReceiver::None => "none",
@@ -136,7 +140,12 @@ fn method(v: &HirMethod, i: &Interner) -> Result<Sexp, HirArtifactError> {
         ],
     ))
 }
-fn read_method(v: &Sexp, i: &mut Interner, t: &TypeTable) -> Result<HirMethod, HirArtifactError> {
+fn read_method(
+    v: &Sexp,
+    i: &mut Interner,
+    t: &TypeTable,
+    mode: hir_function::FunctionWireMode,
+) -> Result<HirMethod, HirArtifactError> {
     let a = children(v, "method", 5)?;
     let receiver = match &a[3] {
         Sexp::Symbol(s) => match s.as_str() {
@@ -150,13 +159,17 @@ fn read_method(v: &Sexp, i: &mut Interner, t: &TypeTable) -> Result<HirMethod, H
     };
     Ok(HirMethod {
         def_id: decode_def_id(&a[0])?,
-        func: decode_hir_function(&a[1], i, t)?,
+        func: hir_function::decode_hir_function_with_mode(&a[1], i, t, mode)?,
         annotations: read_annotations(&a[2], i, t)?,
         receiver,
         span: decode_span(&a[4])?,
     })
 }
-pub(super) fn structure(v: &HirStruct, i: &Interner) -> Result<Sexp, HirArtifactError> {
+pub(super) fn structure_with_mode(
+    v: &HirStruct,
+    i: &Interner,
+    mode: hir_function::FunctionWireMode,
+) -> Result<Sexp, HirArtifactError> {
     Ok(node(
         "struct",
         [
@@ -173,7 +186,7 @@ pub(super) fn structure(v: &HirStruct, i: &Interner) -> Result<Sexp, HirArtifact
                 "methods",
                 v.methods
                     .iter()
-                    .map(|m| method(m, i))
+                    .map(|m| method(m, i, mode))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             node(
@@ -186,10 +199,11 @@ pub(super) fn structure(v: &HirStruct, i: &Interner) -> Result<Sexp, HirArtifact
         ],
     ))
 }
-pub(super) fn read_structure(
+pub(super) fn read_structure_with_mode(
     v: &Sexp,
     i: &mut Interner,
     t: &TypeTable,
+    mode: hir_function::FunctionWireMode,
 ) -> Result<HirStruct, HirArtifactError> {
     let a = children(v, "struct", 5)?;
     let implements = rows(&a[4], "implements")?
@@ -213,7 +227,7 @@ pub(super) fn read_structure(
             .collect::<Result<_, _>>()?,
         methods: rows(&a[3], "methods")?
             .iter()
-            .map(|v| read_method(v, i, t))
+            .map(|v| read_method(v, i, t, mode))
             .collect::<Result<_, _>>()?,
         implements,
     })

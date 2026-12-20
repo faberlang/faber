@@ -735,7 +735,12 @@ pub struct FrontendSkipBaseline {
     pub encoding: PayloadEncoding,
     /// Active HIR wire schema version.
     pub hir_schema_version: u32,
-    /// Active wire shape hash.
+    /// Active wire shape hash for legacy schema-169 artifacts.
+    ///
+    /// Canonical HIR `format 1` retires `wire_shape_hash` from the external wire contract;
+    /// internal cache soundness remains fail-closed on `policy_digest` (which binds
+    /// `producer_build_identity`) plus `hir_schema_version` and `encoding`, without requiring
+    /// a non-zero external wire hash (`0` is accepted for canonical format-1 keys).
     pub wire_shape_hash: u64,
     /// Active host-float widening flag.
     pub host_float_widen: bool,

@@ -175,7 +175,13 @@ fn cmd_emit_portable_hir_document(
         no_package: args.routing.no_package,
         library_home: args.library.library_home.as_deref(),
     });
-    let result = emit_executable_hir(&config, &name, &source, args.internal_hir_host_float_widen);
+    let result = emit_executable_hir(
+        &config,
+        &name,
+        &source,
+        args.internal_hir_host_float_widen,
+        args.internal_hir_canonical,
+    );
     match result {
         Ok(output) => {
             if !output.diagnostics.is_empty() {
@@ -210,11 +216,15 @@ fn emit_executable_hir(
     name: &str,
     source: &str,
     widen: bool,
+    canonical_v1: bool,
 ) -> Result<radix::services::PortableHirOutput, Vec<radix::diagnostics::Diagnostic>> {
     if Path::new(name).is_file() {
-        if let Some(output) =
+        let standalone = if canonical_v1 {
+            radix::services::try_emit_executable_canonical_hir_document(config, name, source)?
+        } else {
             radix::services::try_emit_executable_hir_document(config, name, source, widen)?
-        {
+        };
+        if let Some(output) = standalone {
             return Ok(output);
         }
         let mut package = radix::program::analyze::analyze_package(
@@ -232,16 +242,27 @@ fn emit_executable_hir(
                     "package entry is missing",
                 )]
             })?;
-        let text = radix::services::encode_portable_hir_package_document(
-            name,
-            &node.analysis,
-            config,
-            widen,
-        )?;
+        let text = if canonical_v1 {
+            radix::services::encode_canonical_hir_package_document(
+                name,
+                &node.analysis,
+                None,
+                false,
+            )?
+        } else {
+            radix::services::encode_portable_hir_package_document(
+                name,
+                &node.analysis,
+                config,
+                widen,
+            )?
+        };
         Ok(radix::services::PortableHirOutput {
             text,
             diagnostics: package.diagnostics,
         })
+    } else if canonical_v1 {
+        radix::services::emit_executable_canonical_hir_document(config, name, source)
     } else {
         radix::services::emit_executable_hir_document(config, name, source, widen)
     }
@@ -253,8 +274,13 @@ fn emit_executable_hir(
     name: &str,
     source: &str,
     widen: bool,
+    canonical_v1: bool,
 ) -> Result<radix::services::PortableHirOutput, Vec<radix::diagnostics::Diagnostic>> {
-    radix::services::emit_executable_hir_document(config, name, source, widen)
+    if canonical_v1 {
+        radix::services::emit_executable_canonical_hir_document(config, name, source)
+    } else {
+        radix::services::emit_executable_hir_document(config, name, source, widen)
+    }
 }
 
 #[cfg(not(feature = "hir-fhir"))]

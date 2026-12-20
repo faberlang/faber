@@ -337,7 +337,29 @@ fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
         canonical_only.input_tiers[0].features,
         vec!["rational-v1".to_owned(), "targeted-break-v1".to_owned()]
     );
-    assert!(canonical_only.validate().is_err());
+    assert!(
+        canonical_only.validate().is_ok(),
+        "canonical HIR format 1 must validate on dual-capable host"
+    );
+    assert_eq!(
+        canonical_only
+            .negotiate_tiers(false, HostTierSupport::current)
+            .expect("canonical HIR negotiates on current host"),
+        vec![NegotiatedTier {
+            tier: Tier::Hir,
+            family: WireFamily::Canonical,
+            version: 1,
+        }]
+    );
+    assert!(
+        canonical_only
+            .negotiate_tiers(false, |_, _| HostTierSupport {
+                legacy_schemas: vec![HIR_SCHEMA],
+                canonical_formats: vec![],
+            })
+            .is_err(),
+        "canonical-only descriptor must still fail on a legacy-only host"
+    );
     assert_eq!(
         canonical_only
             .negotiate_tiers(false, |_, _| HostTierSupport {
@@ -378,17 +400,19 @@ fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
         "{air_err}"
     );
 
-    // Overlapping transitional descriptor prefers canonical on dual host, falls back to legacy on current host.
+    // Overlapping transitional descriptor prefers canonical on current dual-capable host,
+    // and falls back to legacy on a legacy-only host.
     let transitional: Capabilities = serde_json::from_str(&format!(
         r#"{{"protocol_version":1,"target":"example","output_extension":"ex","input_tiers":[{{"tier":"hir","schema_version":{HIR_SCHEMA},"formats":[1],"features":["partial-output-v1","rational-v1"]}}]}}"#
     ))
     .expect("transitional parses");
-    transitional
-        .validate()
-        .expect("transitional validates via legacy");
+    transitional.validate().expect("transitional validates");
     assert_eq!(
         transitional
-            .negotiate_tiers(false, HostTierSupport::current)
+            .negotiate_tiers(false, |_, _| HostTierSupport {
+                legacy_schemas: vec![HIR_SCHEMA],
+                canonical_formats: vec![],
+            })
             .expect("falls back to legacy on legacy-only host"),
         vec![NegotiatedTier {
             tier: Tier::Hir,
@@ -398,11 +422,8 @@ fn negotiate_legacy_canonical_overlapping_mixed_and_disjoint_tiers() {
     );
     assert_eq!(
         transitional
-            .negotiate_tiers(false, |_, _| HostTierSupport {
-                legacy_schemas: vec![HIR_SCHEMA],
-                canonical_formats: vec![1],
-            })
-            .expect("prefers canonical on dual host"),
+            .negotiate_tiers(false, HostTierSupport::current)
+            .expect("prefers canonical on current dual-capable host"),
         vec![NegotiatedTier {
             tier: Tier::Hir,
             family: WireFamily::Canonical,

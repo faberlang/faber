@@ -896,6 +896,15 @@ pub use envelope::{
     decode_sexp_with_kernel_facts, encode_bfab, encode_sexp, encode_sexp_compact,
 };
 
+mod canonical;
+pub use canonical::{
+    CANONICAL_FORMAT_VERSION, CanonicalHirDocument, CanonicalHirHeader, FEATURE_RATIONAL_V1,
+    compute_required_feature_tags, compute_required_features, decode_canonical_bfab,
+    decode_canonical_bfab_with_external_defs, decode_canonical_header_bfab,
+    decode_canonical_header_sexp, decode_canonical_sexp, decode_canonical_sexp_with_external_defs,
+    encode_canonical_bfab, encode_canonical_sexp, encode_canonical_sexp_compact,
+};
+
 #[cfg(test)]
 #[path = "sexp_envelope_test.rs"]
 mod envelope_test;

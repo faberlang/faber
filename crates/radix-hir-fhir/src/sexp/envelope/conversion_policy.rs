@@ -1,7 +1,7 @@
 use super::*;
 use radix_hir::HirId;
 
-pub(super) fn encode_conversion_policy_verdicts(rows: &[(HirId, u16)]) -> Sexp {
+pub(in crate::sexp) fn encode_conversion_policy_verdicts(rows: &[(HirId, u16)]) -> Sexp {
     node(
         "conversion-policy-verdicts",
         rows.iter()
@@ -9,7 +9,7 @@ pub(super) fn encode_conversion_policy_verdicts(rows: &[(HirId, u16)]) -> Sexp {
     )
 }
 
-pub(super) fn decode_conversion_policy_verdicts(
+pub(in crate::sexp) fn decode_conversion_policy_verdicts(
     value: &Sexp,
 ) -> Result<Vec<(HirId, u16)>, HirArtifactError> {
     let (tag, rows) = index_tag(value)?;

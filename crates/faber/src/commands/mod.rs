@@ -841,11 +841,17 @@ fn dispatch(command: Command) {
                 eprintln!("error: internal MIR lowering option requires `--target mir`");
                 exit_status::exit_usage();
             }
-            if args.internal_hir_host_float_widen
+            if (args.internal_hir_host_float_widen || args.internal_hir_canonical)
                 && (target != crate::cli::FaberCliTarget::HirDocument || args.cache)
             {
                 eprintln!(
                     "error: internal HIR lowering option requires `--target hir` without `--cache`"
+                );
+                exit_status::exit_usage();
+            }
+            if args.internal_hir_host_float_widen && args.internal_hir_canonical {
+                eprintln!(
+                    "error: `--internal-hir-canonical` cannot be combined with `--internal-hir-host-float-widen`"
                 );
                 exit_status::exit_usage();
             }
