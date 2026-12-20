@@ -9,8 +9,8 @@
 use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
-    numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, sermo, tensor,
-    tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text, values, wide_limbs,
+    numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, rt_v1_provider, sermo,
+    tensor, tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -662,5 +662,22 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1, __faber_rt_v1_sermo_materialize_text),
         sym!(rt_v1, __faber_rt_v1_sermo_materialize_valor),
         sym!(rt_v1, __faber_rt_v1_sermo_release_storage),
+        // `faber-rt-v1` provider dispatch, argv, and checked CLI entry adapters.
+        sym!(rt_v1_provider, __faber_rt_v1_arguments),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_help),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_dispatch),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_entry_record),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_subcommand_record),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_record_field_tag),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_record_field_bits),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_record_field_opt_tag),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_record_field_opt_bits),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_record_field_bytes),
+        sym!(rt_v1_provider, __faber_rt_v1_cli_record_field_array),
+        sym!(rt_v1_provider, __faber_rt_v1_provider_call),
+        sym!(rt_v1_provider, __faber_rt_v1_provider_call_text_or),
+        sym!(rt_v1_provider, __faber_rt_v1_provider_call_i64_or),
+        sym!(rt_v1_provider, __faber_rt_v1_provider_call_f64_or),
+        sym!(rt_v1_provider, __faber_rt_v1_provider_call_i1_or),
     ]
 }

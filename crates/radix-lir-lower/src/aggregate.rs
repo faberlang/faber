@@ -1,7 +1,9 @@
 //! Physical aggregate construction, typed place projections, overlap-safe copies,
 //! and neutral `faber-rt-v1` runtime-backed array operations.
 
-use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, RuntimeArrayInfo, ValueRepr};
+use crate::layout::{
+    AggregateLayoutKind, HandleKind, PhysicalLayout, RuntimeArrayElem, RuntimeArrayInfo, ValueRepr,
+};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
 use radix_lir::{
     BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, TrapKind, Ty,
@@ -730,8 +732,17 @@ impl FnLowerer<'_> {
                 info,
             } => {
                 let raw = self.emit_array_get(&mut cursor.insts, handle, index);
-                let val = self.decode_runtime_elem(&mut cursor.insts, raw, info.elem);
-                LoweredValue::Scalar(val, info.elem)
+                match info.elem {
+                    RuntimeArrayElem::Scalar(s) => {
+                        let val = self.decode_runtime_elem(&mut cursor.insts, raw, s);
+                        LoweredValue::Scalar(val, s)
+                    }
+                    RuntimeArrayElem::Handle(kind) => {
+                        let ptr =
+                            self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, raw, Ty::Ptr);
+                        LoweredValue::Handle { ptr, kind }
+                    }
+                }
             }
             ResolvedPlace::HandleSlot { addr, offset, kind } => {
                 let ptr = self.alloc_val();
@@ -820,7 +831,10 @@ impl FnLowerer<'_> {
                     ResolvedPlace::Scalar { info, .. } => ValueRepr::Scalar(*info),
                     ResolvedPlace::Physical { layout, .. } => ValueRepr::Physical(layout.clone()),
                     ResolvedPlace::RuntimeArraySlot { info, .. } => ValueRepr::RuntimeArray(*info),
-                    ResolvedPlace::RuntimeArrayElem { info, .. } => ValueRepr::Scalar(info.elem),
+                    ResolvedPlace::RuntimeArrayElem { info, .. } => match info.elem {
+                        RuntimeArrayElem::Scalar(s) => ValueRepr::Scalar(s),
+                        RuntimeArrayElem::Handle(kind) => ValueRepr::Handle(kind),
+                    },
                     ResolvedPlace::HandleSlot { kind, .. } => ValueRepr::Handle(*kind),
                 };
                 let narrowed = self.extract_union_member(
@@ -916,8 +930,27 @@ impl FnLowerer<'_> {
                 },
                 LoweredValue::Scalar(val, val_info),
             ) => {
-                let val = self.finish_scalar_to_dst(cursor, completed, val, val_info, info.elem);
-                let encoded = self.encode_runtime_elem(&mut cursor.insts, val, info.elem);
+                let RuntimeArrayElem::Scalar(elem_info) = info.elem else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
+                let val = self.finish_scalar_to_dst(cursor, completed, val, val_info, elem_info);
+                let encoded = self.encode_runtime_elem(&mut cursor.insts, val, elem_info);
+                self.emit_array_set(&mut cursor.insts, handle, index, encoded);
+                Ok(())
+            }
+            (
+                ResolvedPlace::RuntimeArrayElem {
+                    handle,
+                    index,
+                    info,
+                },
+                LoweredValue::Handle { ptr, kind },
+            ) => {
+                if info.elem != RuntimeArrayElem::Handle(kind) {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                }
+                let encoded =
+                    self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, ptr, Ty::I64);
                 self.emit_array_set(&mut cursor.insts, handle, index, encoded);
                 Ok(())
             }
@@ -1206,19 +1239,33 @@ impl FnLowerer<'_> {
                 ValueRepr::RuntimeArray(info),
             ) => {
                 let mut handle = self.emit_array_new(&mut cursor.insts, info.value_kind);
-                let elem_repr = ValueRepr::Scalar(info.elem);
+                let elem_repr = match info.elem {
+                    RuntimeArrayElem::Scalar(s) => ValueRepr::Scalar(s),
+                    RuntimeArrayElem::Handle(kind) => ValueRepr::Handle(kind),
+                };
                 for item in items {
                     let MirAggregateItem::Operand(op) = item else {
                         return Err(refuse("runtime-array-spread", &self.name));
                     };
-                    let LoweredValue::Scalar(val, val_info) =
-                        self.lower_typed_operand(op, cursor, completed, Some(&elem_repr))?
-                    else {
-                        return Err(refuse("runtime-array-non-scalar-element", &self.name));
+                    let lowered =
+                        self.lower_typed_operand(op, cursor, completed, Some(&elem_repr))?;
+                    let encoded = match (info.elem, lowered) {
+                        (
+                            RuntimeArrayElem::Scalar(elem_info),
+                            LoweredValue::Scalar(val, val_info),
+                        ) => {
+                            let val = self
+                                .finish_scalar_to_dst(cursor, completed, val, val_info, elem_info);
+                            self.encode_runtime_elem(&mut cursor.insts, val, elem_info)
+                        }
+                        (
+                            RuntimeArrayElem::Handle(expected_kind),
+                            LoweredValue::Handle { ptr, kind },
+                        ) if expected_kind == kind => {
+                            self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, ptr, Ty::I64)
+                        }
+                        _ => return Err(refuse("runtime-array-non-scalar-element", &self.name)),
                     };
-                    let val =
-                        self.finish_scalar_to_dst(cursor, completed, val, val_info, info.elem);
-                    let encoded = self.encode_runtime_elem(&mut cursor.insts, val, info.elem);
                     handle = self.emit_array_push(&mut cursor.insts, handle, encoded);
                 }
                 let dest = self.resolve_place_typed(destination, cursor, completed)?;
@@ -1359,7 +1406,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn emit_array_new(&mut self, insts: &mut Vec<Inst>, value_kind: u32) -> ValId {
+    pub(crate) fn emit_array_new(&mut self, insts: &mut Vec<Inst>, value_kind: u32) -> ValId {
         let import = self.imports.array_new();
         let kind_i32 = i32::try_from(value_kind).unwrap_or(0);
         let kind_val = self.emit_const(insts, Constant::I32(kind_i32));
@@ -1376,7 +1423,12 @@ impl FnLowerer<'_> {
         handle
     }
 
-    fn emit_array_push(&mut self, insts: &mut Vec<Inst>, handle: ValId, val_i64: ValId) -> ValId {
+    pub(crate) fn emit_array_push(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        handle: ValId,
+        val_i64: ValId,
+    ) -> ValId {
         let import = self.imports.array_push();
         let mut args = Vec::with_capacity(3);
         if let Some(arena) = self.arena_val {

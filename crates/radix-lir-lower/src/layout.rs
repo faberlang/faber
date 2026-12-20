@@ -5,11 +5,16 @@
 
 use crate::{LowerError, ScalarInfo, ScalarPolicy, classify_scalar_type, refuse};
 use radix_abi::{
-    SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH, SYMBOL_ARRAY_SET,
-    SYMBOL_ASCII_EQ, SYMBOL_ASCII_NE, SYMBOL_MAP_GET, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
-    SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN,
-    SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_EQ,
-    SYMBOL_TEXT_F64, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_NE, SYMBOL_TRAP,
+    SYMBOL_ARGUMENTS, SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH,
+    SYMBOL_ARRAY_SET, SYMBOL_ASCII_EQ, SYMBOL_ASCII_NE, SYMBOL_CLI_DISPATCH,
+    SYMBOL_CLI_ENTRY_RECORD, SYMBOL_CLI_HELP, SYMBOL_CLI_RECORD_FIELD_ARRAY,
+    SYMBOL_CLI_RECORD_FIELD_BITS, SYMBOL_CLI_RECORD_FIELD_BYTES, SYMBOL_CLI_RECORD_FIELD_OPT_BITS,
+    SYMBOL_CLI_RECORD_FIELD_OPT_TAG, SYMBOL_CLI_RECORD_FIELD_TAG, SYMBOL_CLI_SUBCOMMAND_RECORD,
+    SYMBOL_MAP_GET, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT, SYMBOL_PROVIDER_CALL,
+    SYMBOL_PROVIDER_CALL_F64_OR, SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR,
+    SYMBOL_PROVIDER_CALL_TEXT_OR, SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR,
+    SYMBOL_SERMO_OPEN, SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_TEXT_CONCAT,
+    SYMBOL_TEXT_EQ, SYMBOL_TEXT_F64, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_NE, SYMBOL_TRAP,
     SYMBOL_TRAP_FLOAT_STORE, SYMBOL_TRAP_STORE, SYMBOL_TRAP_STORE_WIDE, SYMBOL_VALOR_ARRAY,
     SYMBOL_VALOR_ASCII, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR, SYMBOL_VALOR_GET_I1_OR,
     SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1,
@@ -92,10 +97,17 @@ impl ValueRepr {
     }
 }
 
-/// Scalar element carrier metadata for a runtime-backed `Type::Array(T)`.
+/// Element carrier stored inside a runtime-backed `Type::Array(T)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuntimeArrayElem {
+    Scalar(ScalarInfo),
+    Handle(HandleKind),
+}
+
+/// Element carrier metadata for a runtime-backed `Type::Array(T)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RuntimeArrayInfo {
-    pub(crate) elem: ScalarInfo,
+    pub(crate) elem: RuntimeArrayElem,
     pub(crate) value_kind: u32,
 }
 
@@ -517,6 +529,120 @@ impl ImportTable {
     pub(crate) fn channel_release_storage(&mut self) -> ImportId {
         self.intern(SYMBOL_SERMO_RELEASE_STORAGE, vec![Ty::Ptr], vec![])
     }
+
+    pub(crate) fn arguments(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARGUMENTS, vec![], vec![Ty::Ptr])
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn cli_help(&mut self) -> ImportId {
+        self.intern(SYMBOL_CLI_HELP, vec![Ty::Ptr, Ty::I64], vec![Ty::I32])
+    }
+
+    pub(crate) fn cli_dispatch(&mut self) -> ImportId {
+        self.intern(SYMBOL_CLI_DISPATCH, vec![Ty::Ptr, Ty::I64], vec![Ty::I64])
+    }
+
+    pub(crate) fn cli_entry_record(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_ENTRY_RECORD,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn cli_subcommand_record(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_SUBCOMMAND_RECORD,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn cli_record_field_tag(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_RECORD_FIELD_TAG,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::I32],
+        )
+    }
+
+    pub(crate) fn cli_record_field_bits(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_RECORD_FIELD_BITS,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::I64],
+        )
+    }
+
+    pub(crate) fn cli_record_field_opt_tag(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_RECORD_FIELD_OPT_TAG,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::I32],
+        )
+    }
+
+    pub(crate) fn cli_record_field_opt_bits(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_RECORD_FIELD_OPT_BITS,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::I64],
+        )
+    }
+
+    pub(crate) fn cli_record_field_bytes(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_RECORD_FIELD_BYTES,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn cli_record_field_array(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_CLI_RECORD_FIELD_ARRAY,
+            vec![Ty::Ptr, Ty::I64, Ty::I32],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn provider_call(&mut self) -> ImportId {
+        self.intern(SYMBOL_PROVIDER_CALL, vec![Ty::Ptr, Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn provider_call_text_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_PROVIDER_CALL_TEXT_OR,
+            vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn provider_call_i64_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_PROVIDER_CALL_I64_OR,
+            vec![Ty::Ptr, Ty::Ptr, Ty::I64],
+            vec![Ty::I64],
+        )
+    }
+
+    pub(crate) fn provider_call_f64_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_PROVIDER_CALL_F64_OR,
+            vec![Ty::Ptr, Ty::Ptr, Ty::F64],
+            vec![Ty::F64],
+        )
+    }
+
+    pub(crate) fn provider_call_i1_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_PROVIDER_CALL_I1_OR,
+            vec![Ty::Ptr, Ty::Ptr, Ty::I8],
+            vec![Ty::I8],
+        )
+    }
 }
 
 /// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.
@@ -647,7 +773,8 @@ fn classify_type_id(
         Type::RangedArray { .. } => Err(refuse("ranged-array-type", context)),
         Type::Ledger(_, _) => Err(refuse("map-type", context)),
         Type::Set(_) => Err(refuse("set-type", context)),
-        Type::BoundedString { .. } | Type::BoundedAscii { .. } => Err(refuse("text-type", context)),
+        Type::BoundedString { .. } => Ok(ValueRepr::Handle(HandleKind::Text)),
+        Type::BoundedAscii { .. } => Ok(ValueRepr::Handle(HandleKind::Ascii)),
         Type::Applied(_, _) => Err(refuse("applied-type", context)),
         _ => Err(refuse("non-scalar-type", context)),
     }
@@ -1237,12 +1364,27 @@ fn classify_runtime_array(
     let Some(elem_id) = peel_aliases(ctx, elem_raw) else {
         return Err(refuse("recursive-type-alias", context));
     };
+    match ctx.types.as_table().get(elem_id) {
+        Type::Primitive(Primitive::String) => {
+            return Ok(ValueRepr::RuntimeArray(RuntimeArrayInfo {
+                elem: RuntimeArrayElem::Handle(HandleKind::Text),
+                value_kind: VALUE_KIND_TEXT,
+            }));
+        }
+        Type::Primitive(Primitive::Value | Primitive::Json) => {
+            return Ok(ValueRepr::RuntimeArray(RuntimeArrayInfo {
+                elem: RuntimeArrayElem::Handle(HandleKind::Value),
+                value_kind: VALUE_KIND_VALOR,
+            }));
+        }
+        _ => {}
+    }
     let elem = classify_scalar_type(ctx.types.as_table(), elem_id, context)
         .map_err(|_| refuse("runtime-array-non-scalar-element", context))?;
     let value_kind = scalar_abi_value_kind(elem)
         .ok_or_else(|| refuse("runtime-array-unsupported-element", context))?;
     Ok(ValueRepr::RuntimeArray(RuntimeArrayInfo {
-        elem,
+        elem: RuntimeArrayElem::Scalar(elem),
         value_kind,
     }))
 }

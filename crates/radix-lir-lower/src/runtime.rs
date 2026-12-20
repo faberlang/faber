@@ -3,7 +3,8 @@
 
 use crate::aggregate::{LoweredValue, ResolvedPlace};
 use crate::layout::{
-    HandleKind, ValueRepr, classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
+    AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, classify_repr_with_channels,
+    peel_aliases, repr_abi_value_kind,
 };
 use crate::{
     BlockCursor, FnLowerer, FnSigInfo, LowerError, ScalarInfo, ScalarPolicy, func_name, refuse,
@@ -17,7 +18,8 @@ use radix_lexer::{
     Interner, Symbol, ascii_literal::decode_ascii_literal, string_literal::decode_textus_literal,
 };
 use radix_lir::{
-    Block, Constant, ConvertOp, DataId, Entry, EntryKind, ImportId, Inst, Op, TrapKind, Ty, ValId,
+    Block, BlockHint, CmpOp, Constant, ConvertOp, DataId, Entry, EntryKind, ImportId, Inst,
+    MemFlags, Op, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_program, walk_value};
 use radix_mir::{
@@ -306,21 +308,26 @@ impl FnLowerer<'_> {
         {
             return Err(refuse("runtime-call-panic-format", &self.name));
         }
-        let ptr = self
-            .render_operand_to_text(arg, cursor, completed)
-            .map_err(|err| {
-                if matches!(
-                    err,
-                    LowerError::Unsupported {
-                        feature: "runtime-call-format",
-                        ..
+        let ptr = match self.lower_typed_operand(arg, cursor, completed, None)? {
+            LoweredValue::Physical { addr, layout, .. } => {
+                self.render_physical_panic_text(addr, &layout, cursor, completed)?
+            }
+            val => self
+                .render_lowered_value_to_text(val, cursor)
+                .map_err(|err| {
+                    if matches!(
+                        err,
+                        LowerError::Unsupported {
+                            feature: "runtime-call-format",
+                            ..
+                        }
+                    ) {
+                        refuse("runtime-call-panic-format", &self.name)
+                    } else {
+                        err
                     }
-                ) {
-                    refuse("runtime-call-panic-format", &self.name)
-                } else {
-                    err
-                }
-            })?;
+                })?,
+        };
         let import = self.imports.trap();
         let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(TRAP_KIND_ABORT));
         let mut call_args = Vec::with_capacity(3);
@@ -502,6 +509,14 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        self.render_lowered_value_to_text(val, cursor)
+    }
+
+    fn render_lowered_value_to_text(
+        &mut self,
+        val: LoweredValue,
+        cursor: &mut BlockCursor,
+    ) -> Result<ValId, LowerError> {
         match val {
             LoweredValue::Handle {
                 ptr,
@@ -531,6 +546,158 @@ impl FnLowerer<'_> {
                 }
             },
             _ => Err(refuse("runtime-call-format", &self.name)),
+        }
+    }
+
+    fn display_name_for_repr(&self, repr: &ValueRepr, fallback: &str) -> String {
+        match repr {
+            ValueRepr::Physical(PhysicalLayout {
+                kind:
+                    AggregateLayoutKind::Struct { def, .. } | AggregateLayoutKind::Enum { def, .. },
+                ..
+            }) => self
+                .mir_ctx
+                .display_names
+                .get(def)
+                .cloned()
+                .unwrap_or_else(|| fallback.to_owned()),
+            ValueRepr::Handle(HandleKind::Text) => "string".to_owned(),
+            ValueRepr::Handle(HandleKind::Ascii) => "ascii".to_owned(),
+            ValueRepr::Handle(HandleKind::Bytes) => "bytes".to_owned(),
+            ValueRepr::Nil => "null".to_owned(),
+            _ => fallback.to_owned(),
+        }
+    }
+
+    fn render_tagged_names(
+        &mut self,
+        addr: ValId,
+        entries: Vec<(i32, String)>,
+        fallback: &str,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> ValId {
+        let fallback_id = self.data.intern_text(fallback);
+        if entries.is_empty() {
+            return self.emit_data_addr(&mut cursor.insts, fallback_id);
+        }
+        let tag_val = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(tag_val, Ty::I32)],
+            op: Op::Load {
+                addr,
+                offset: 0,
+                ty: Ty::I32,
+                flags: MemFlags::natural(),
+            },
+        });
+        let merge_bb = self.alloc_block();
+        let merge_msg = self.alloc_val();
+        for (tag, label) in entries {
+            let label_id = self.data.intern_text(&label);
+            let target_tag = self.emit_const(&mut cursor.insts, Constant::I32(tag));
+            let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
+            let hit_bb = self.alloc_block();
+            let next_bb = self.alloc_block();
+            let cur_insts = std::mem::take(&mut cursor.insts);
+            let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: cur_params,
+                insts: cur_insts,
+                term: Term::Branch {
+                    cond: matches,
+                    then_bb: hit_bb,
+                    then_args: vec![],
+                    else_bb: next_bb,
+                    else_args: vec![],
+                },
+            });
+            cursor.cur_bb_id = hit_bb;
+            let hit_ptr = self.emit_data_addr(&mut cursor.insts, label_id);
+            let hit_insts = std::mem::take(&mut cursor.insts);
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Cold,
+                params: vec![],
+                insts: hit_insts,
+                term: Term::Jump {
+                    target: merge_bb,
+                    args: vec![hit_ptr],
+                },
+            });
+            cursor.cur_bb_id = next_bb;
+            cursor.cur_bb_params = vec![];
+        }
+        let fb_ptr = self.emit_data_addr(&mut cursor.insts, fallback_id);
+        let tail_insts = std::mem::take(&mut cursor.insts);
+        let tail_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Cold,
+            params: tail_params,
+            insts: tail_insts,
+            term: Term::Jump {
+                target: merge_bb,
+                args: vec![fb_ptr],
+            },
+        });
+        cursor.cur_bb_id = merge_bb;
+        cursor.cur_bb_params = vec![(merge_msg, Ty::Ptr)];
+        cursor.insts = vec![];
+        merge_msg
+    }
+
+    fn render_physical_panic_text(
+        &mut self,
+        addr: ValId,
+        layout: &PhysicalLayout,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match &layout.kind {
+            AggregateLayoutKind::Union { members, .. } => {
+                let entries = members
+                    .iter()
+                    .map(|m| (m.tag, self.display_name_for_repr(&m.repr, "fault")))
+                    .collect();
+                Ok(self.render_tagged_names(addr, entries, "fault", cursor, completed))
+            }
+            AggregateLayoutKind::Enum { def, variants, .. } => {
+                let fallback = self
+                    .mir_ctx
+                    .display_names
+                    .get(def)
+                    .map_or("enum", String::as_str);
+                let entries = variants
+                    .iter()
+                    .map(|v| {
+                        let name = self
+                            .mir_ctx
+                            .display_names
+                            .get(&v.def)
+                            .cloned()
+                            .unwrap_or_else(|| fallback.to_owned());
+                        (v.tag, name)
+                    })
+                    .collect();
+                Ok(self.render_tagged_names(addr, entries, fallback, cursor, completed))
+            }
+            AggregateLayoutKind::Struct { def, .. } => {
+                let name = self
+                    .mir_ctx
+                    .display_names
+                    .get(def)
+                    .map_or("struct", String::as_str);
+                let data_id = self.data.intern_text(name);
+                Ok(self.emit_data_addr(&mut cursor.insts, data_id))
+            }
+            AggregateLayoutKind::Record(_) => {
+                let data_id = self.data.intern_text("record");
+                Ok(self.emit_data_addr(&mut cursor.insts, data_id))
+            }
+            _ => Err(refuse("runtime-call-panic-format", &self.name)),
         }
     }
 
@@ -897,6 +1064,63 @@ impl FnLowerer<'_> {
                     LoweredValue::Handle {
                         ptr,
                         kind: HandleKind::Value,
+                    }
+                }
+                ValueRepr::Scalar(info) => {
+                    let mat = self.imports.channel_materialize_value();
+                    let val_ptr =
+                        self.call_rt_import_val(&mut cursor.insts, mat, &[channel_ptr], Ty::Ptr);
+                    match info.policy {
+                        ScalarPolicy::Bool => {
+                            let fb = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                            let get = self.imports.value_get_i1_or();
+                            let v = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                get,
+                                &[val_ptr, fb],
+                                Ty::I8,
+                            );
+                            LoweredValue::Scalar(v, info)
+                        }
+                        ScalarPolicy::Float => {
+                            let fb = self.emit_const(&mut cursor.insts, Constant::F64(0.0));
+                            let get = self.imports.value_get_f64_or();
+                            let v64 = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                get,
+                                &[val_ptr, fb],
+                                Ty::F64,
+                            );
+                            let f64_info = ScalarInfo {
+                                ty: Ty::F64,
+                                policy: ScalarPolicy::Float,
+                                bit_width: 64,
+                            };
+                            let v =
+                                self.finish_scalar_to_dst(cursor, completed, v64, f64_info, info);
+                            LoweredValue::Scalar(v, info)
+                        }
+                        _ => {
+                            if info.ty == Ty::I128 || (info.is_unsigned() && info.bit_width >= 64) {
+                                return Err(refuse("runtime-call-convert", &self.name));
+                            }
+                            let fb = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                            let get = self.imports.value_get_i64_or();
+                            let v64 = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                get,
+                                &[val_ptr, fb],
+                                Ty::I64,
+                            );
+                            let i64_info = ScalarInfo {
+                                ty: Ty::I64,
+                                policy: ScalarPolicy::TrappingSigned,
+                                bit_width: 64,
+                            };
+                            let v =
+                                self.finish_scalar_to_dst(cursor, completed, v64, i64_info, info);
+                            LoweredValue::Scalar(v, info)
+                        }
                     }
                 }
                 _ => return Err(refuse("runtime-call-convert", &self.name)),

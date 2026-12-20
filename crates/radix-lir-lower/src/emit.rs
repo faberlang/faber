@@ -713,6 +713,14 @@ impl FnLowerer<'_> {
                 self.lower_channel_set_opener(&call.args, cursor, completed)
             }
             MirIntrinsic::Channel(op) => self.lower_channel_op(op, &call.args, cursor, completed),
+            MirIntrinsic::Provider(provider) => self.lower_provider(
+                destination,
+                provider,
+                &call.args,
+                call.return_ty,
+                cursor,
+                completed,
+            ),
             MirIntrinsic::Collection(op) => self.lower_collection_op(
                 destination,
                 op,

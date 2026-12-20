@@ -643,6 +643,47 @@ abi_string_family! {
         // report a failed trapping-float store (`error: <display_fractus(value)><suffix>`)
         // and exit 70.
         SYMBOL_TRAP_FLOAT_STORE = "__faber_rt_v1_trap_float_store",
+        // `(ctx, text: ptr, length: i64) -> i32`: emit generated `--help` text when
+        // captured arguments request `-h` / `--help` before `--`.
+        SYMBOL_CLI_HELP = "__faber_rt_v1_cli_help",
+        // `(ctx, descriptor: ptr, length: i64) -> i64`: select subcommand index from
+        // the compiler's native CLI dispatch descriptor.
+        SYMBOL_CLI_DISPATCH = "__faber_rt_v1_cli_dispatch",
+        // `(ctx, descriptor: ptr, length: i64) -> ptr`: parse captured argv into an
+        // arena-owned runtime record for the program's CLI entry.
+        SYMBOL_CLI_ENTRY_RECORD = "__faber_rt_v1_cli_entry_record",
+        // `(ctx, descriptor: ptr, length: i64) -> ptr`: parse captured argv after
+        // consuming the selected subcommand token.
+        SYMBOL_CLI_SUBCOMMAND_RECORD = "__faber_rt_v1_cli_subcommand_record",
+        // `(ctx, record: ptr, slot: i64) -> i32`: CLIF cell tag at sorted field `slot`.
+        SYMBOL_CLI_RECORD_FIELD_TAG = "__faber_rt_v1_cli_record_field_tag",
+        // `(ctx, record: ptr, slot: i64) -> i64`: raw cell bits at sorted field `slot`.
+        SYMBOL_CLI_RECORD_FIELD_BITS = "__faber_rt_v1_cli_record_field_bits",
+        // `(ctx, record: ptr, slot: i64) -> i32`: inner tag if `TAG_OPT` present, else `-1`.
+        SYMBOL_CLI_RECORD_FIELD_OPT_TAG = "__faber_rt_v1_cli_record_field_opt_tag",
+        // `(ctx, record: ptr, slot: i64) -> i64`: inner bits if `TAG_OPT` present, else `0`.
+        SYMBOL_CLI_RECORD_FIELD_OPT_BITS = "__faber_rt_v1_cli_record_field_opt_bits",
+        // `(ctx, record: ptr, slot: i64) -> ptr`: materialize a `TAG_LIST` of byte cells
+        // into an arena-owned length-prefixed bytes handle.
+        SYMBOL_CLI_RECORD_FIELD_BYTES = "__faber_rt_v1_cli_record_field_bytes",
+        // `(ctx, record: ptr, slot: i64, elem_kind: i32) -> ptr`: wrap a `TAG_LIST`
+        // cell into an arena-owned `*mut RtArray`.
+        SYMBOL_CLI_RECORD_FIELD_ARRAY = "__faber_rt_v1_cli_record_field_array",
+        // `(ctx, route: ptr, args: ptr) -> ptr`: dispatch a `faber-leaf` route via
+        // `sermo` and return the materialized boxed `Present` (null on nihil/fault).
+        SYMBOL_PROVIDER_CALL = "__faber_rt_v1_provider_call",
+        // `(ctx, route: ptr, args: ptr, fallback: ptr) -> ptr`: dispatch a `faber-leaf`
+        // route and materialize its reply as a text handle.
+        SYMBOL_PROVIDER_CALL_TEXT_OR = "__faber_rt_v1_provider_call_text_or",
+        // `(ctx, route: ptr, args: ptr, fallback: i64) -> i64`: dispatch a `faber-leaf`
+        // route and materialize its reply as a signed 64-bit integer.
+        SYMBOL_PROVIDER_CALL_I64_OR = "__faber_rt_v1_provider_call_i64_or",
+        // `(ctx, route: ptr, args: ptr, fallback: f64) -> f64`: dispatch a `faber-leaf`
+        // route and materialize its reply as a 64-bit float.
+        SYMBOL_PROVIDER_CALL_F64_OR = "__faber_rt_v1_provider_call_f64_or",
+        // `(ctx, route: ptr, args: ptr, fallback: i8) -> i8`: dispatch a `faber-leaf`
+        // route and materialize its reply as a boolean byte (`0` or `1`).
+        SYMBOL_PROVIDER_CALL_I1_OR = "__faber_rt_v1_provider_call_i1_or",
     }
 }
 

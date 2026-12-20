@@ -12,12 +12,12 @@ radix-hir = { path = "../radix-hir" }
 radix-lexer = { path = "../radix-lexer" }
 radix-lir = { path = "../radix-lir" }
 radix-mir = { path = "../radix-mir" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
 radix-lir-oracle = { path = "../radix-lir-oracle" }
 radix-mir-clif = { path = "../radix-mir-clif" }
-radix-runtime-contract = { path = "../radix-runtime-contract" }
 
 [lints]
 workspace = true

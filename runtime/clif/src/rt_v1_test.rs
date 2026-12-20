@@ -147,9 +147,21 @@ fn parse_import_table_signatures(
 fn parse_rt_v1_signatures(
     repo_root: &Path,
 ) -> BTreeMap<String, (Vec<&'static str>, Option<&'static str>)> {
-    let src = std::fs::read_to_string(repo_root.join("runtime/clif/src/rt_v1.rs"))
-        .expect("read rt_v1.rs");
     let mut result = BTreeMap::new();
+    for rel in [
+        "runtime/clif/src/rt_v1.rs",
+        "runtime/clif/src/rt_v1_provider.rs",
+    ] {
+        parse_rt_v1_signatures_from(&repo_root.join(rel), &mut result);
+    }
+    result
+}
+
+fn parse_rt_v1_signatures_from(
+    path: &Path,
+    result: &mut BTreeMap<String, (Vec<&'static str>, Option<&'static str>)>,
+) {
+    let src = std::fs::read_to_string(path).expect("read rt_v1 source");
     let lines: Vec<&str> = src.lines().collect();
     let mut i = 0;
     while i < lines.len() {
@@ -192,7 +204,6 @@ fn parse_rt_v1_signatures(
         result.insert(fn_name.trim().to_owned(), (params, ret));
         i += 1;
     }
-    result
 }
 
 #[test]
