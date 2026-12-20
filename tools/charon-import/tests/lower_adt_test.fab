@@ -1,0 +1,544 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end concrete ADT lowering test suite for `charon-import` (Issue #458).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `generics.fab`, `lower_scalar.fab`,
+# and `lower_adt.fab` into a temp directory with a driver harness (respecting E0570
+# no-parent-import), then:
+# 1. Lowers real Charon 0.1.343 `type_decls` (`Option<char>`, `StrSimError`,
+#    `Result<usize, StrSimError>`) from `fixtures/charon/hamming/specialized.llbc.json`
+#    on both 64-bit (`u64`) and synthetic 32-bit (`u32`) targets.
+# 2. Lowers real `Aggregate` nodes from `generic_hamming` plus all 4 concrete cases
+#    (`Some(0)` NUL, `Some('λ')`, `Some('🦀')`, `None`, `Ok(0)`, `Err(DifferentLengthArgs)`).
+# 3. Checks the generated module with live `faber check --lower` and `faber format --check`,
+#    then runs a SEPARATE Faber consumer importing the generated module via both `faber run`
+#    and `fsh` to prove zero sentinel conflation (`Some(0) ≢ None`, `Ok(0) ≢ Err(...)`).
+# 4. Verifies runtime Unicode scalar validation rejects surrogates and out-of-range code points.
+# 5. Verifies manifest determinism, source-text-strip invariance, variant collision handling,
+#    and fail-closed `adt_payload_mismatch`, `unknown_variant_tag`, and `unsupported_adt_layout`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn consumer_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "./generated_adts"»)
+    lines.append("")
+    lines.append("fn show_opt(generated_adts.OptionChar v) → string {")
+    lines.append("    match v {")
+    lines.append("        case None {")
+    lines.append(«            return "none"»)
+    lines.append("        }")
+    lines.append("        case Some let c {")
+    lines.append(«            return "some(§)"(c)»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn show_res(generated_adts.ResultU64StrSimError v) → string {")
+    lines.append("    match v {")
+    lines.append("        case Ok let n {")
+    lines.append(«            return "ok(§)"(n)»)
+    lines.append("        }")
+    lines.append("        case Err let e {")
+    lines.append("            match e {")
+    lines.append("                case generated_adts.StrSimError.DifferentLengthArgs {")
+    lines.append(«                    return "err(DifferentLengthArgs)"»)
+    lines.append("                }")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let generated_adts.OptionChar some_nul ← generated_adts.option_char_some(0)")
+    lines.append("    let generated_adts.OptionChar some_a ← generated_adts.option_char_some(97)")
+    lines.append("    let generated_adts.OptionChar some_max ← generated_adts.option_char_some(1114111)")
+    lines.append("    let generated_adts.OptionChar none_val ← generated_adts.option_char_none()")
+    lines.append("    let generated_adts.ResultU64StrSimError ok_zero ← generated_adts.result_u64_str_sim_error_ok(0)")
+    lines.append("    let generated_adts.ResultU64StrSimError ok_five ← generated_adts.result_u64_str_sim_error_ok(5)")
+    lines.append("    let generated_adts.StrSimError err_tag ← generated_adts.str_sim_error_different_length_args()")
+    lines.append("    let generated_adts.ResultU64StrSimError err_val ← generated_adts.result_u64_str_sim_error_err(err_tag)")
+    lines.append("    assert some_nul ≢ none_val")
+    lines.append("    assert some_nul ≢ some_a")
+    lines.append("    assert ok_zero ≢ err_val")
+    lines.append("    assert ok_zero ≢ ok_five")
+    lines.append("    assert some_nul ≡ generated_adts.option_char_some(0)")
+    lines.append("    assert none_val ≡ generated_adts.option_char_none()")
+    lines.append("    assert ok_zero ≡ generated_adts.result_u64_str_sim_error_ok(0)")
+    lines.append("    assert err_val ≡ generated_adts.result_u64_str_sim_error_err(generated_adts.StrSimError.DifferentLengthArgs)")
+    lines.append("    console.write_line(show_opt(some_nul))")
+    lines.append("    console.write_line(show_opt(some_a))")
+    lines.append("    console.write_line(show_opt(some_max))")
+    lines.append("    console.write_line(show_opt(none_val))")
+    lines.append("    console.write_line(show_res(ok_zero))")
+    lines.append("    console.write_line(show_res(ok_five))")
+    lines.append("    console.write_line(show_res(err_val))")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn bad_scalar_source(int code_point) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "./generated_adts"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let generated_adts.OptionChar ? ← generated_adts.option_char_some(§)"(code_point))
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn harness_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "norma:process"»)
+    lines.append(«import from "norma:value"»)
+    lines.append(«import from "./diagnostic"»)
+    lines.append(«import from "./lower_adt"»)
+    lines.append("")
+    lines.append("fn read_json(string path) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json parsed ← json_codec.parse(raw)")
+    lines.append("        return parsed ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to read JSON §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn parse_json(string raw) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        let json parsed ← json_codec.parse(raw)")
+    lines.append("        return parsed ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to parse JSON"»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void ⇥ string {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to write §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn assert_agg_err(lower_adt.AdtLoweringResult res, string agg_json, string expected_reason) → void ⇥ string {")
+    lines.append("    let value agg ← parse_json(agg_json)")
+    lines.append("    let lower_adt.AggregateLowerResult r ← lower_adt.lower_aggregate(res, agg, empty, null, null)")
+    lines.append("    assert ¬ r.ok")
+    lines.append("    let diagnostic.Diagnostic ∪ none err ← r.error")
+    lines.append("    assert err ≢ null")
+    lines.append(«    assert err.stage ≡ "lower"»)
+    lines.append("    assert err.reason ≡ expected_reason")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn assert_layout_err(string llbc_json, list<int> ids, string expected_reason) → void ⇥ string {")
+    lines.append("    let value doc ← parse_json(llbc_json)")
+    lines.append("    let lower_adt.AdtLoweringResult r ← lower_adt.lower_adts(doc, ids, null)")
+    lines.append("    assert ¬ r.ok")
+    lines.append("    assert r.diagnostics.length() ≽ 1")
+    lines.append(«    assert r.diagnostics[0].stage ≡ "lower"»)
+    lines.append("    assert r.diagnostics[0].reason ≡ expected_reason")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_real_hamming_fixture(string work_dir, string fixture_path) → lower_adt.AdtLoweringResult ⇥ string {")
+    lines.append("    let value doc ← read_json(fixture_path)")
+    lines.append("    let lower_adt.AdtLoweringResult r64 ← lower_adt.lower_adts(doc, [7, 2], 64)")
+    lines.append("    assert r64.ok")
+    lines.append("    assert r64.diagnostics.length() ≡ 0")
+    lines.append("    assert r64.adts.length() ≡ 3")
+    lines.append(«    assert r64.adts[0].faber_name ≡ "OptionChar"»)
+    lines.append(«    assert r64.adts[1].faber_name ≡ "StrSimError"»)
+    lines.append(«    assert r64.adts[2].faber_name ≡ "ResultU64StrSimError"»)
+    lines.append("    let lower_adt.AdtLoweringResult r_auto ← lower_adt.lower_adts(doc, [], 64)")
+    lines.append("    assert r_auto.ok")
+    lines.append("    assert r_auto.faber_source ≡ r64.faber_source or r_auto.adts.length() ≡ 3")
+    lines.append("    assert r_auto.manifest_json.contains(\"ResultU64StrSimError\")")
+    lines.append("    let lower_adt.AdtLoweringResult r_repeat ← lower_adt.lower_adts(doc, [7, 2], 64)")
+    lines.append("    assert r_repeat.ok")
+    lines.append("    assert r_repeat.faber_source ≡ r64.faber_source")
+    lines.append("    assert r_repeat.manifest_json ≡ r64.manifest_json")
+    lines.append("    let string raw_doc ← fs.read_file<string>(fixture_path) ⊥ \"\"")
+    lines.append("    let value doc_no_src ← parse_json(raw_doc.replace(\"source_text\", \"_ignored_source_text\"))")
+    lines.append("    let lower_adt.AdtLoweringResult r_no_src ← lower_adt.lower_adts(doc_no_src, [7, 2], 64)")
+    lines.append("    assert r_no_src.ok")
+    lines.append("    assert r_no_src.faber_source ≡ r64.faber_source")
+    lines.append("    assert r_no_src.manifest_json ≡ r64.manifest_json")
+    lines.append("    assert r64.manifest_json.contains(\"\\\"is_unicode_scalar\\\":true\")")
+    lines.append("    assert r64.manifest_json.contains(\"\\\"faber_type\\\":\\\"u32\\\"\")")
+    lines.append("    assert r64.manifest_json.contains(\"\\\"faber_type\\\":\\\"u64\\\"\")")
+    lines.append("    assert r64.manifest_json.contains(\"\\\"DifferentLengthArgs\\\"\")")
+    lines.append("    assert r64.manifest_json.contains(\"\\\"schema_version\\\":1\")")
+    lines.append("    assert r64.manifest_json.contains(\"\\\"pointer_width_bits\\\":64\")")
+    lines.append(«    write_out(fs.join([work_dir, "generated_adts.fab"]), r64.faber_source)»)
+    lines.append(«    write_out(fs.join([work_dir, "manifest.json"]), r64.manifest_json)»)
+    lines.append("    return r64")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_32bit_resolution(string fixture_path) → void ⇥ string {")
+    lines.append("    let string raw ← fs.read_file<string>(fixture_path) ⊥ \"\"")
+    lines.append(«    let string raw32 ← raw.replace("\"target_pointer_size\":8", "\"target_pointer_size\":4").replace("\"target_pointer_size\": 8", "\"target_pointer_size\": 4")»)
+    lines.append("    let value doc32 ← parse_json(raw32)")
+    lines.append("    let lower_adt.AdtLoweringResult r32 ← lower_adt.lower_adts(doc32, [7, 2], 32)")
+    lines.append("    assert r32.ok")
+    lines.append(«    assert r32.adts[2].faber_name ≡ "ResultU32StrSimError"»)
+    lines.append("    assert r32.faber_source.contains(\"u32 v0\")")
+    lines.append("    assert r32.manifest_json.contains(\"\\\"pointer_width_bits\\\":32\")")
+    lines.append("    assert r32.manifest_json.contains(\"\\\"usize_type\\\":\\\"u32\\\"\")")
+    lines.append("    let lower_adt.AdtLoweringResult r_mismatch ← lower_adt.lower_adts(doc32, [7, 2], 64)")
+    lines.append("    assert ¬ r_mismatch.ok")
+    lines.append(«    assert r_mismatch.diagnostics[0].reason ≡ "pointer_width_mismatch"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_four_concrete_aggregates(lower_adt.AdtLoweringResult r64) → void ⇥ string {")
+    lines.append("    let value agg_some_nul ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":\"\\u0000\"},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]»)")
+    lines.append("    let lower_adt.AggregateLowerResult s_nul ← lower_adt.lower_aggregate(r64, agg_some_nul, empty, null, null)")
+    lines.append("    assert s_nul.ok")
+    lines.append("    assert s_nul.agg ≢ null")
+    lines.append(«    assert s_nul.agg.faber_expr ≡ "option_char_some(0)"»)
+    lines.append("    let value agg_some_lambda ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":\"λ\"},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]»)")
+    lines.append("    let lower_adt.AggregateLowerResult s_lam ← lower_adt.lower_aggregate(r64, agg_some_lambda, empty, null, null)")
+    lines.append("    assert s_lam.ok")
+    lines.append(«    assert s_lam.agg!faber_expr ≡ "option_char_some(955)"»)
+    lines.append("    let value agg_some_crab ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":\"🦀\"},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]»)")
+    lines.append("    let lower_adt.AggregateLowerResult s_crab ← lower_adt.lower_aggregate(r64, agg_some_crab, empty, null, null)")
+    lines.append("    assert s_crab.ok")
+    lines.append(«    assert s_crab.agg!faber_expr ≡ "option_char_some(129408)"»)
+    lines.append("    let value agg_none ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},0,null]},[]]»)")
+    lines.append("    let lower_adt.AggregateLowerResult s_none ← lower_adt.lower_aggregate(r64, agg_none, empty, null, null)")
+    lines.append("    assert s_none.ok")
+    lines.append(«    assert s_none.agg!faber_expr ≡ "option_char_none()"»)
+    lines.append("    let value agg_ok0 ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":2},0,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Integer\":{\"Unsigned\":[\"Usize\",\"0\"]}},\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"Usize\"}}}}}}}]]»)")
+    lines.append("    let lower_adt.AggregateLowerResult r_ok0 ← lower_adt.lower_aggregate(r64, agg_ok0, empty, null, null)")
+    lines.append("    assert r_ok0.ok")
+    lines.append(«    assert r_ok0.agg!faber_expr ≡ "result_u64_str_sim_error_ok(0)"»)
+    lines.append("    let value agg_err_unit ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":3},0,null]},[]]»)")
+    lines.append("    let lower_adt.AggregateLowerResult r_unit ← lower_adt.lower_aggregate(r64, agg_err_unit, empty, null, null)")
+    lines.append("    assert r_unit.ok")
+    lines.append(«    assert r_unit.agg!faber_expr ≡ "str_sim_error_different_length_args()"»)
+    lines.append("    mut map<string, string> locals ← empty")
+    lines.append(«    locals["26"] ← "err_tag"»)
+    lines.append("    let value agg_err ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":2},1,null]},[{\"Move\":{\"kind\":{\"Local\":26},\"ty\":{\"Untagged\":{\"Adt\":{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":3}}}}}]]»)")
+    lines.append("    let lower_adt.AggregateLowerResult r_err ← lower_adt.lower_aggregate(r64, agg_err, locals, null, null)")
+    lines.append("    assert r_err.ok")
+    lines.append(«    assert r_err.agg!faber_expr ≡ "result_u64_str_sim_error_err(err_tag)"»)
+    lines.append("    assert s_nul.agg!faber_expr ≢ s_none.agg!faber_expr")
+    lines.append("    assert r_ok0.agg!faber_expr ≢ r_err.agg!faber_expr")
+    lines.append("    let value agg_move_char ← parse_json(«[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Move\":{\"kind\":{\"Local\":5},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}]]»)")
+    lines.append("    mut map<string, string> char_locals ← empty")
+    lines.append(«    char_locals["5"] ← "ch_val"»)
+    lines.append("    let lower_adt.AggregateLowerResult s_mv ← lower_adt.lower_aggregate(r64, agg_move_char, char_locals, null, null)")
+    lines.append("    assert s_mv.ok")
+    lines.append(«    assert s_mv.agg!faber_expr ≡ "option_char_some(ch_val)"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_real_body_aggregates(lower_adt.AdtLoweringResult r64, string fixture_path) → void ⇥ string {")
+    lines.append("    let value doc ← read_json(fixture_path)")
+    lines.append("    let value translated ← value.get(doc, \"translated\")")
+    lines.append("    let list<value> funs ← value.get(translated, \"fun_decls\") ↦ list<value> ⊥ []")
+    lines.append("    let value ok2 ← value.get(funs[2], \"Ok\")")
+    lines.append("    let value body_blk ← value.get(value.get(value.get(ok2, \"body\"), \"Structured\"), \"body\")")
+    lines.append("    let list<value> top_stmts ← value.get(body_blk, \"statements\") ↦ list<value> ⊥ []")
+    lines.append("    let value loop_node ← value.get(value.get(top_stmts[40], \"kind\"), \"Loop\")")
+    lines.append("    let list<value> loop_stmts ← value.get(loop_node, \"statements\") ↦ list<value> ⊥ []")
+    lines.append("    let value sw1 ← value.get(value.get(loop_stmts[19], \"kind\"), \"Switch\")")
+    lines.append("    let list<value> br1 ← value.get(sw1, \"branches\") ↦ list<value> ⊥ []")
+    lines.append("    let list<value> br1_0_stmts ← value.get(br1[0], \"statements\") ↦ list<value> ⊥ []")
+    lines.append("    let value sw2 ← value.get(value.get(br1_0_stmts[1], \"kind\"), \"Switch\")")
+    lines.append("    let list<value> br2 ← value.get(sw2, \"branches\") ↦ list<value> ⊥ []")
+    lines.append("    let list<value> br2_0_stmts ← value.get(br2[0], \"statements\") ↦ list<value> ⊥ []")
+    lines.append("    let value ok_assign ← value.get(value.get(br2_0_stmts[2], \"kind\"), \"Assign\")")
+    lines.append("    let list<value> ok_pair ← ok_assign ↦ list<value> ⊥ []")
+    lines.append("    let value ok_agg ← value.get(ok_pair[1], \"Aggregate\")")
+    lines.append("    let lower_adt.AggregateLowerResult lowered_ok ← lower_adt.lower_aggregate(r64, ok_agg, empty, \"fun:2\", null)")
+    lines.append("    assert lowered_ok.ok")
+    lines.append(«    assert lowered_ok.agg!faber_expr ≡ "result_u64_str_sim_error_ok(l_25)"»)
+    lines.append("    let list<value> br2_1_stmts ← value.get(br2[1], \"statements\") ↦ list<value> ⊥ []")
+    lines.append("    let value unit_assign ← value.get(value.get(br2_1_stmts[1], \"kind\"), \"Assign\")")
+    lines.append("    let list<value> unit_pair ← unit_assign ↦ list<value> ⊥ []")
+    lines.append("    let value unit_agg ← value.get(unit_pair[1], \"Aggregate\")")
+    lines.append("    let lower_adt.AggregateLowerResult lowered_unit ← lower_adt.lower_aggregate(r64, unit_agg, empty, \"fun:2\", null)")
+    lines.append("    assert lowered_unit.ok")
+    lines.append(«    assert lowered_unit.agg!faber_expr ≡ "str_sim_error_different_length_args()"»)
+    lines.append("    let value err_assign ← value.get(value.get(br2_1_stmts[2], \"kind\"), \"Assign\")")
+    lines.append("    let list<value> err_pair ← err_assign ↦ list<value> ⊥ []")
+    lines.append("    let value err_agg ← value.get(err_pair[1], \"Aggregate\")")
+    lines.append("    let lower_adt.AggregateLowerResult lowered_err ← lower_adt.lower_aggregate(r64, err_agg, empty, \"fun:2\", null)")
+    lines.append("    assert lowered_err.ok")
+    lines.append(«    assert lowered_err.agg!faber_expr ≡ "result_u64_str_sim_error_err(l_26)"»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_refusals(lower_adt.AdtLoweringResult r64, string fixture_path) → void ⇥ string {")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},0,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":\"a\"},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":2},0,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Integer\":{\"Unsigned\":[\"Usize\",\"1\"]}},\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"Usize\"}}}}}}},{\"Const\":{\"Untagged\":{\"kind\":{\"Integer\":{\"Unsigned\":[\"Usize\",\"2\"]}},\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"Usize\"}}}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":3},0,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Bool\":true},\"ty\":{\"Untagged\":{\"Scalar\":\"Bool\"}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Integer\":{\"Unsigned\":[\"U32\",\"65\"]}},\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Bool\":false},\"ty\":{\"Untagged\":{\"Scalar\":\"Bool\"}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":2},0,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Integer\":{\"Unsigned\":[\"U32\",\"0\"]}},\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":2},0,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Integer\":{\"Signed\":[\"I64\",\"0\"]}},\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Signed\":\"I64\"}}}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":2},1,null]},[{\"Move\":{\"kind\":{\"Local\":1},\"ty\":{\"Untagged\":{\"Adt\":{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":55296},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":1114112},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":\"ab\"},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},1,null]},[{\"Const\":{\"Untagged\":{\"kind\":{\"Char\":\"\"},\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}}}]]», \"adt_payload_mismatch\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},2,null]},[]]», \"unknown_variant_tag\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},-1,null]},[]]», \"unknown_variant_tag\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":3},1,null]},[]]», \"unknown_variant_tag\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":2},99,null]},[]]», \"unknown_variant_tag\")")
+    lines.append("    assert_agg_err(r64, «[{\"Adt\":[{\"builtin\":null,\"generics\":{\"const_generics\":[],\"regions\":[],\"trait_refs\":[],\"types\":[]},\"id\":7},null,null]},[]]», \"unknown_variant_tag\")")
+    lines.append("    let value doc ← read_json(fixture_path)")
+    lines.append("    let lower_adt.AdtLoweringResult bad_struct ← lower_adt.lower_adts(doc, [8], 64)")
+    lines.append("    assert ¬ bad_struct.ok")
+    lines.append(«    assert bad_struct.diagnostics[0].reason ≡ "unsupported_adt_layout"»)
+    lines.append("    let lower_adt.AdtLoweringResult bad_opaque ← lower_adt.lower_adts(doc, [4], 64)")
+    lines.append("    assert ¬ bad_opaque.ok")
+    lines.append(«    assert bad_opaque.diagnostics[0].reason ≡ "unsupported_adt_layout"»)
+    lines.append("    let string tw ← «\"target_information\":[{\"key\":\"test\",\"value\":{\"target_pointer_size\":8}}]»")
+    lines.append("    assert_layout_err(«{\"translated\":{» + tw + «,\"files\":[],\"fun_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"generics\":{\"const_generics\":[],\"trait_clauses\":[],\"trait_type_constraints\":[],\"types\":[]},\"item_meta\":{\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Raw\",0]},\"parent\":null}}},\"kind\":{\"Union\":[]}}}]}}», [0], \"unsupported_adt_layout\")")
+    lines.append("    assert_layout_err(«{\"translated\":{» + tw + «,\"files\":[],\"fun_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"generics\":{\"const_generics\":[],\"trait_clauses\":[],\"trait_type_constraints\":[],\"types\":[]},\"item_meta\":{\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Empty\",0]},\"parent\":null}}},\"kind\":{\"Enum\":[]}}}]}}», [0], \"unsupported_adt_layout\")")
+    lines.append("    assert_layout_err(«{\"translated\":{» + tw + «,\"files\":[],\"fun_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"generics\":{\"const_generics\":[],\"trait_clauses\":[],\"trait_type_constraints\":[],\"types\":[]},\"item_meta\":{\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Pair\",0]},\"parent\":null}}},\"kind\":{\"Enum\":[{\"id\":0,\"name\":\"Two\",\"fields\":[{\"name\":\"_0\",\"is_positional\":true,\"ty\":{\"Untagged\":{\"Scalar\":\"Bool\"}}},{\"name\":\"_1\",\"is_positional\":true,\"ty\":{\"Untagged\":{\"Scalar\":\"Bool\"}}}]}]}}}]}}», [0], \"unsupported_adt_layout\")")
+    lines.append("    assert_layout_err(«{\"translated\":{» + tw + «,\"files\":[],\"fun_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"generics\":{\"const_generics\":[],\"trait_clauses\":[],\"trait_type_constraints\":[],\"types\":[{\"index\":0,\"name\":\"T\"}]},\"item_meta\":{\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Gen\",0]},\"parent\":null}}},\"kind\":{\"Enum\":[{\"id\":0,\"name\":\"Unit\",\"fields\":[]}]}}}]}}», [0], \"unsupported_adt_layout\")")
+    lines.append("    assert_layout_err(«{\"translated\":{» + tw + «,\"files\":[],\"fun_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"generics\":{\"const_generics\":[],\"trait_clauses\":[],\"trait_type_constraints\":[],\"types\":[]},\"item_meta\":{\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Wide\",0]},\"parent\":null}}},\"kind\":{\"Enum\":[{\"id\":0,\"name\":\"Big\",\"fields\":[{\"name\":\"_0\",\"is_positional\":true,\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U128\"}}}}}]}]}}}]}}», [0], \"unsupported_adt_layout\")")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_variant_collision_disambiguation(string work_dir) → void ⇥ string {")
+    lines.append("    let string doc_json ← «{\"translated\":{\"target_information\":[{\"key\":\"test\",\"value\":{\"target_pointer_size\":8}}],\"files\":[],\"fun_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"generics\":{\"const_generics\":[],\"trait_clauses\":[],\"trait_type_constraints\":[],\"types\":[]},\"item_meta\":{\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":\"Char\"}}]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Option\",0]},\"parent\":null}}}}},\"kind\":{\"Enum\":[{\"id\":0,\"name\":\"None\",\"fields\":[]},{\"id\":1,\"name\":\"Some\",\"fields\":[{\"name\":\"_0\",\"is_positional\":true,\"ty\":{\"Untagged\":{\"Scalar\":\"Char\"}}}]}]}}},{\"Ok\":{\"def_id\":1,\"generics\":{\"const_generics\":[],\"trait_clauses\":[],\"trait_type_constraints\":[],\"types\":[]},\"item_meta\":{\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Option\",0]},\"parent\":null}}}}},\"kind\":{\"Enum\":[{\"id\":0,\"name\":\"None\",\"fields\":[]},{\"id\":1,\"name\":\"Some\",\"fields\":[{\"name\":\"_0\",\"is_positional\":true,\"ty\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}}]}]}}}]}}»")
+    lines.append("    let value doc ← parse_json(doc_json)")
+    lines.append("    let lower_adt.AdtLoweringResult res ← lower_adt.lower_adts(doc, [0, 1], 64)")
+    lines.append("    assert res.ok")
+    lines.append("    assert res.adts.length() ≡ 2")
+    lines.append("    assert res.faber_source.contains(\"OptionCharNone\")")
+    lines.append("    assert res.faber_source.contains(\"OptionCharSome\")")
+    lines.append("    assert res.faber_source.contains(\"OptionU32None\")")
+    lines.append("    assert res.faber_source.contains(\"OptionU32Some\")")
+    lines.append(«    write_out(fs.join([work_dir, "collision_adts.fab"]), res.faber_source)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let list<string> args ← process.argv()")
+    lines.append("    do {")
+    lines.append("        let string work_dir ← args[0]")
+    lines.append("        let string fixture_path ← args[1]")
+    lines.append("        let lower_adt.AdtLoweringResult r64 ← test_real_hamming_fixture(work_dir, fixture_path)")
+    lines.append("        test_32bit_resolution(fixture_path)")
+    lines.append("        test_four_concrete_aggregates(r64)")
+    lines.append("        test_real_body_aggregates(r64, fixture_path)")
+    lines.append("        test_refusals(r64, fixture_path)")
+    lines.append("        test_variant_collision_disambiguation(work_dir)")
+    lines.append(«        console.write_line("ok: lower_adt harness")»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        console.warn_line("harness error: §"(err))»)
+    lines.append("        process.exit_process(1)")
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn check_generated_file(string faber_bin, string path) → void ⇥ string {
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", path])
+
+    if chk.status ≢ 0 {
+        throw "generated file failed `faber check --lower` (§):\n§\n§"(path, chk.stdout, chk.stderr)
+    }
+
+    let RunResult fmt ← run_cmd([faber_bin, "format", "--check", path])
+
+    if fmt.status ≢ 0 {
+        throw "generated file failed `faber format --check` (§):\n§\n§"(path, fmt.stdout, fmt.stderr)
+    }
+}
+
+fn assert_expected_consumer_output(string label, string out) → void ⇥ string {
+    let string expected ← "some(0)\nsome(97)\nsome(1114111)\nnone\nok(0)\nok(5)\nerr(DifferentLengthArgs)\n"
+
+    if out ≢ expected {
+        throw "§ produced unexpected output:\ngot:\n§\nexpected:\n§"(label, out, expected)
+    }
+}
+
+fn run_suite(string tmp_dir, string pkg_dir, string fixture_path) → void ⇥ string {
+    let string fsh_bin ← find_binary("fsh")
+    let string faber_bin ← find_binary("faber")
+    make_dir(tmp_dir)
+    make_dir(pkg_dir)
+    copy_text_file(fs.resolve("tools/charon-import/src/diagnostic.fab"), fs.join([pkg_dir, "diagnostic.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/index.fab"), fs.join([pkg_dir, "index.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/naming.fab"), fs.join([pkg_dir, "naming.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/generics.fab"), fs.join([pkg_dir, "generics.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_scalar.fab"), fs.join([pkg_dir, "lower_scalar.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_adt.fab"), fs.join([pkg_dir, "lower_adt.fab"]))
+    write_text(fs.join([pkg_dir, "harness.fab"]), harness_source())
+    let RunResult h_res ← run_cmd([fsh_bin, fs.join([pkg_dir, "harness.fab"]), tmp_dir, fixture_path])
+
+    if h_res.status ≢ 0 {
+        throw "lower_adt harness failed:\n§\n§"(h_res.stdout, h_res.stderr)
+    }
+
+    let string mod_path ← fs.join([tmp_dir, "generated_adts.fab"])
+    let string col_path ← fs.join([tmp_dir, "collision_adts.fab"])
+    let string consumer_path ← fs.join([tmp_dir, "consumer.fab"])
+    let string bad_surr_path ← fs.join([tmp_dir, "bad_surrogate.fab"])
+    let string bad_hi_path ← fs.join([tmp_dir, "bad_high.fab"])
+    write_text(consumer_path, consumer_source())
+    write_text(bad_surr_path, bad_scalar_source(55296))
+    write_text(bad_hi_path, bad_scalar_source(1114112))
+    check_generated_file(faber_bin, mod_path)
+    check_generated_file(faber_bin, col_path)
+    let RunResult chk_consumer ← run_cmd([faber_bin, "check", "--lower", consumer_path])
+
+    if chk_consumer.status ≢ 0 {
+        throw "separate consumer failed `faber check --lower`:\n§\n§"(chk_consumer.stdout, chk_consumer.stderr)
+    }
+
+    let RunResult run_res ← run_cmd([faber_bin, "run", consumer_path])
+
+    if run_res.status ≢ 0 {
+        throw "separate consumer failed `faber run`:\n§\n§"(run_res.stdout, run_res.stderr)
+    }
+
+    assert_expected_consumer_output("faber run consumer", run_res.stdout)
+    let RunResult fsh_res ← run_cmd([fsh_bin, consumer_path])
+
+    if fsh_res.status ≢ 0 {
+        throw "separate consumer failed `fsh`:\n§\n§"(fsh_res.stdout, fsh_res.stderr)
+    }
+
+    assert_expected_consumer_output("fsh consumer", fsh_res.stdout)
+    let RunResult bad_surr_res ← run_cmd([fsh_bin, bad_surr_path])
+
+    if bad_surr_res.status ≡ 0 {
+        throw "expected surrogate U+D800 to be rejected at runtime"
+    }
+
+    let RunResult bad_hi_res ← run_cmd([fsh_bin, bad_hi_path])
+
+    if bad_hi_res.status ≡ 0 {
+        throw "expected out-of-range U+110000 to be rejected at runtime"
+    }
+}
+
+main {
+    let string fixture_path ← fs.resolve("fixtures/charon/hamming/specialized.llbc.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-lower-adt-§"(process.pid())])
+    let string pkg_dir ← fs.join([tmp_dir, "pkg"])
+    mut int exit_code ← 0
+
+    do {
+        run_suite(tmp_dir, pkg_dir, fixture_path)
+        console.write_line("ok: charon-import lower_adt tests passed (hamming fixture, 32/64-bit, separate consumer NUL/0 distinctness, collisions, Unicode bounds, refusals)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

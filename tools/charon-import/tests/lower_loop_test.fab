@@ -1,0 +1,410 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end structured loop lowering tests for `charon-import` (Issue #460).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `lower_scalar.fab`,
+# `lower_branch.fab`, and `lower_loop.fab` into a temp directory with a driver
+# harness (respecting E0570), then:
+# 1. Lowers structured loop LLBC fixtures covering:
+#    - Counting/accumulator loop with local mutation + Break(0)
+#    - Wrapping arithmetic loop (Add/Sub Wrap policy on u32)
+#    - Loop with Continue(0) skipping even iterations + unsigned Rem + Break(0)
+#    - Early Return on one branch vs normal Break(0) + post-loop return
+#      (mirroring `generic_hamming`'s unequal-length vs both-ended loop shape)
+#    - Zero-iteration Break(0) exit preserving pre-loop initial value
+#    - Nested loops verifying inner Break(0)/Continue(0) target innermost loop
+#    - Parameter mutation inside a loop
+#    - All three bool Switch encodings (`data`+`branches`, `If`, `SwitchInt`)
+# 2. Verifies generated Faber code passes `faber check --lower`, `faber format --check`,
+#    `faber run`, AND `fsh`, and matches live `rustc` reference output line-for-line.
+# 3. Verifies real Charon 0.1.343 `fixtures/charon/hamming/specialized.llbc.json`
+#    `fun:2` (`generic_hamming`) fails closed cleanly with stage `"lower"` diagnostic.
+# 4. Exercises negative refusals: Break(1)/Continue(1)/Break(2), Break(0)/Continue(0)
+#    outside loops, uninitialized reads after break joins and across back-edges,
+#    non-terminating / missing-return loops, unreachable statements after exit,
+#    signed Rem, and unsupported Match switches.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn harness_helpers(mut list<string> lines) → void {
+    lines.append("fn read_json(string path) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to read JSON: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void ⇥ string {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to write: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn wrap_llbc(string fun_decls_json) → value {")
+    lines.append(«    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[§]}}»(fun_decls_json)»)
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad fixture JSON: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append(«fn ty_bool() → string { return «{"Untagged":{"Scalar":"Bool"}}» }»)
+    lines.append(«fn ty_s(string t) → string { return «{"Untagged":{"Scalar":{"Integer":{"Signed":"§"}}}}»(t) }»)
+    lines.append(«fn ty_u(string t) → string { return «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}}»(t) }»)
+    lines.append(«fn pl(int id, string ty) → string { return «{"kind":{"Local":§},"ty":§}»(id, ty) }»)
+    lines.append(«fn op_copy(int id, string ty) → string { return «{"Copy":[§,{}]}»(pl(id, ty)) }»)
+    lines.append(«fn op_move(int id, string ty) → string { return «{"Move":§}»(pl(id, ty)) }»)
+    lines.append(«fn c_bool(bool b) → string { return «{"Untagged":{"kind":{"Bool":§},"ty":§}}»(when b then "true" else "false", ty_bool()) }»)
+    lines.append(«fn op_cb(bool b) → string { return «{"Const":§}»(c_bool(b)) }»)
+    lines.append(«fn op_cs(string t, string d) → string { return «{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["§","§"]}},"ty":§}}}»(t, d, ty_s(t)) }»)
+    lines.append(«fn op_cu(string t, string d) → string { return «{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["§","§"]}},"ty":§}}}»(t, d, ty_u(t)) }»)
+    lines.append(«fn rv_use(string op) → string { return «{"Use":[§,"Yes"]}»(op) }»)
+    lines.append(«fn rv_bin(string op, string a, string b) → string { return «{"BinaryOp":["§",§,§]}»(op, a, b) }»)
+    lines.append(«fn rv_wrap(string op, string a, string b) → string { return «{"BinaryOp":[{"§":"Wrap"},§,§]}»(op, a, b) }»)
+    lines.append(«fn st_live(int id) → string { return «{"id":§,"kind":{"StorageLive":§}}»(id, id) }»)
+    lines.append(«fn st_dead(int id) → string { return «{"id":§,"kind":{"StorageDead":§}}»(id, id) }»)
+    lines.append(«fn st_asgn(int id, string ty, string rv) → string { return «{"id":§,"kind":{"Assign":[§,§]}}»(id, pl(id, ty), rv) }»)
+    lines.append(«fn st_ret() → string { return «{"id":99,"kind":"Return"}» }»)
+    lines.append(«fn st_brk(int d) → string { return «{"id":90,"kind":{"Break":§}}»(d) }»)
+    lines.append(«fn st_cnt(int d) → string { return «{"id":91,"kind":{"Continue":§}}»(d) }»)
+    lines.append(«fn st_loop(int id, string stmts) → string { return «{"id":§,"kind":{"Loop":{"id":§,"statements":[§]}}}»(id, id + 100, stmts) }»)
+    lines.append(«fn sw_ch(string scr_op, string targets, int fb, string brs) → string { return «{"id":50,"kind":{"Switch":{"data":{"scrutinee":{"Value":§},"branches":[§],"fallback":§},"branches":[§]}}}»(scr_op, targets, fb, brs) }»)
+    lines.append(«fn sw_if(string cond_op, string t_stmts, string e_stmts) → string { return «{"id":51,"kind":{"Switch":{"If":[§,[§],[§]]}}}»(cond_op, t_stmts, e_stmts) }»)
+    lines.append(«fn blk(int id, string stmts) → string { return «{"id":§,"statements":[§]}»(id, stmts) }»)
+    lines.append(«fn fn_obj(int def_id, string name, string inputs, string output, int argc, string locals, string stmts) → string { return «{"Ok":{"def_id":§,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}},"signature":{"inputs":[§],"output":§},"generics":{},"body":{"Structured":{"locals":{"arg_count":§,"locals":[§]},"body":{"statements":[§]}}}}}»(def_id, name, inputs, output, argc, locals, stmts) }»)
+    lines.append("")
+}
+
+fn harness_positive_suite(mut list<string> lines) → void {
+    lines.append("fn build_synth_fns() → string {")
+    lines.append("    mut list<string> fns ← []")
+    lines.append("    let string tb ← ty_bool()")
+    lines.append(«    let string ti32 ← ty_s("I32")»)
+    lines.append(«    let string tu32 ← ty_u("U32")»)
+    lines.append(«    let string loc0 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"n","ty":§},{"index":2,"name":"i","ty":§},{"index":3,"name":"acc","ty":§},{"index":4,"name":null,"ty":§}»(ti32, ti32, ti32, ti32, tb)»)
+    lines.append(«    let string sw0 ← sw_ch(op_move(4, tb), «[§,0]»(c_bool(true)), 1, "§,§"(blk(1, st_brk(0)), blk(2, "")))»)
+    lines.append(«    let string lp0 ← st_loop(10, "§,§,§,§,§,§"(st_live(4), st_asgn(4, tb, rv_bin("Ge", op_copy(2, ti32), op_copy(1, ti32))), sw0, st_dead(4), st_asgn(3, ti32, rv_bin("Add", op_copy(3, ti32), op_copy(2, ti32))), st_asgn(2, ti32, rv_bin("Add", op_copy(2, ti32), op_cs("I32", "1")))))»)
+    lines.append(«    fns.append(fn_obj(0, "sum_to", ti32, ti32, 1, loc0, "§,§,§,§,§,§,§,§"(st_live(0), st_live(2), st_live(3), st_asgn(2, ti32, rv_use(op_cs("I32", "0"))), st_asgn(3, ti32, rv_use(op_cs("I32", "0"))), lp0, st_asgn(0, ti32, rv_use(op_copy(3, ti32))), st_ret())))»)
+    lines.append(«    let string loc1 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"n","ty":§},{"index":2,"name":"i","ty":§},{"index":3,"name":"acc","ty":§},{"index":4,"name":"rem","ty":§},{"index":5,"name":null,"ty":§},{"index":6,"name":null,"ty":§}»(tu32, tu32, tu32, tu32, tu32, tb, tb)»)
+    lines.append(«    let string sw1_done ← sw_if(op_move(5, tb), st_brk(0), "")»)
+    lines.append(«    let string sw1_even ← sw_if(op_move(6, tb), st_cnt(0), "")»)
+    lines.append(«    let string lp1 ← st_loop(20, "§,§,§,§,§,§,§,§,§,§,§,§"(st_live(5), st_asgn(5, tb, rv_bin("Ge", op_copy(2, tu32), op_copy(1, tu32))), sw1_done, st_dead(5), st_asgn(2, tu32, rv_bin("Add", op_copy(2, tu32), op_cu("U32", "1"))), st_live(4), st_asgn(4, tu32, rv_bin("Rem", op_copy(2, tu32), op_cu("U32", "2"))), st_live(6), st_asgn(6, tb, rv_bin("Eq", op_copy(4, tu32), op_cu("U32", "0"))), st_dead(4), sw1_even, st_asgn(3, tu32, rv_bin("Add", op_copy(3, tu32), op_copy(2, tu32)))))»)
+    lines.append(«    fns.append(fn_obj(1, "sum_odd_to", tu32, tu32, 1, loc1, "§,§,§,§,§,§,§,§"(st_live(0), st_live(2), st_live(3), st_asgn(2, tu32, rv_use(op_cu("U32", "0"))), st_asgn(3, tu32, rv_use(op_cu("U32", "0"))), lp1, st_asgn(0, tu32, rv_use(op_copy(3, tu32))), st_ret())))»)
+    lines.append(«    let string loc2 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"name":"i","ty":§},{"index":4,"name":"acc","ty":§},{"index":5,"name":"a_done","ty":§},{"index":6,"name":"b_done","ty":§}»(ti32, ti32, ti32, ti32, ti32, tb, tb)»)
+    lines.append(«    let string both_end ← sw_if(op_copy(6, tb), st_brk(0), "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "-1"))), st_ret()))»)
+    lines.append(«    let string b_only ← sw_if(op_copy(6, tb), "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "-1"))), st_ret()), "")»)
+    lines.append("    let string sw2 ← sw_if(op_copy(5, tb), both_end, b_only)")
+    lines.append(«    let string lp2 ← st_loop(30, "§,§,§,§,§,§,§,§"(st_live(5), st_live(6), st_asgn(5, tb, rv_bin("Ge", op_copy(3, ti32), op_copy(1, ti32))), st_asgn(6, tb, rv_bin("Ge", op_copy(3, ti32), op_copy(2, ti32))), sw2, st_asgn(4, ti32, rv_bin("Add", op_copy(4, ti32), op_cs("I32", "1"))), st_asgn(3, ti32, rv_bin("Add", op_copy(3, ti32), op_cs("I32", "1"))), st_cnt(0)))»)
+    lines.append(«    fns.append(fn_obj(2, "hamming_shape", "§,§"(ti32, ti32), ti32, 2, loc2, "§,§,§,§,§,§,§,§"(st_live(0), st_live(3), st_live(4), st_asgn(3, ti32, rv_use(op_cs("I32", "0"))), st_asgn(4, ti32, rv_use(op_cs("I32", "0"))), lp2, st_asgn(0, ti32, rv_use(op_copy(4, ti32))), st_ret())))»)
+    lines.append(«    let string loc3 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"init_v","ty":§},{"index":2,"name":"v","ty":§},{"index":3,"name":null,"ty":§}»(ti32, ti32, ti32, tb)»)
+    lines.append(«    let string si3 ← «{"id":52,"kind":{"Switch":{"SwitchInt":{"scrutinee":§,"targets":[[§,§]],"otherwise":§}}}}»(op_move(3, tb), c_bool(true), blk(1, st_brk(0)), blk(2, st_asgn(2, ti32, rv_use(op_cs("I32", "-999")))))»)
+    lines.append(«    let string lp3 ← st_loop(40, "§,§,§,§"(st_live(3), st_asgn(3, tb, rv_use(op_cb(true))), si3, st_dead(3)))»)
+    lines.append(«    fns.append(fn_obj(3, "zero_iter_exit", ti32, ti32, 1, loc3, "§,§,§,§,§,§"(st_live(0), st_live(2), st_asgn(2, ti32, rv_use(op_copy(1, ti32))), lp3, st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_ret())))»)
+    lines.append(«    let string loc4 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"rows","ty":§},{"index":2,"name":"cols","ty":§},{"index":3,"name":"r","ty":§},{"index":4,"name":"c","ty":§},{"index":5,"name":"total","ty":§},{"index":6,"name":null,"ty":§},{"index":7,"name":null,"ty":§}»(ti32, ti32, ti32, ti32, ti32, ti32, tb, tb)»)
+    lines.append(«    let string inner_sw4 ← sw_if(op_move(7, tb), st_brk(0), "")»)
+    lines.append(«    let string inner_lp4 ← st_loop(51, "§,§,§,§,§,§"(st_live(7), st_asgn(7, tb, rv_bin("Ge", op_copy(4, ti32), op_copy(2, ti32))), inner_sw4, st_dead(7), st_asgn(5, ti32, rv_bin("Add", op_copy(5, ti32), op_cs("I32", "1"))), st_asgn(4, ti32, rv_bin("Add", op_copy(4, ti32), op_cs("I32", "1")))))»)
+    lines.append(«    let string outer_sw4 ← sw_if(op_move(6, tb), st_brk(0), "")»)
+    lines.append(«    let string outer_lp4 ← st_loop(50, "§,§,§,§,§,§,§,§"(st_live(6), st_asgn(6, tb, rv_bin("Ge", op_copy(3, ti32), op_copy(1, ti32))), outer_sw4, st_dead(6), st_asgn(4, ti32, rv_use(op_cs("I32", "0"))), inner_lp4, st_asgn(3, ti32, rv_bin("Add", op_copy(3, ti32), op_cs("I32", "1"))), st_cnt(0)))»)
+    lines.append(«    fns.append(fn_obj(4, "nested_grid_count", "§,§"(ti32, ti32), ti32, 2, loc4, "§,§,§,§,§,§,§,§,§,§"(st_live(0), st_live(3), st_live(4), st_live(5), st_asgn(3, ti32, rv_use(op_cs("I32", "0"))), st_asgn(5, ti32, rv_use(op_cs("I32", "0"))), outer_lp4, st_asgn(0, ti32, rv_use(op_copy(5, ti32))), st_dead(5), st_ret())))»)
+    lines.append(«    let string loc5 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"n","ty":§},{"index":2,"name":"steps","ty":§},{"index":3,"name":null,"ty":§}»(ti32, ti32, ti32, tb)»)
+    lines.append(«    let string sw5 ← sw_if(op_move(3, tb), st_brk(0), "")»)
+    lines.append(«    let string lp5 ← st_loop(60, "§,§,§,§,§,§"(st_live(3), st_asgn(3, tb, rv_bin("Le", op_copy(1, ti32), op_cs("I32", "0"))), sw5, st_dead(3), st_asgn(1, ti32, rv_bin("Sub", op_copy(1, ti32), op_cs("I32", "1"))), st_asgn(2, ti32, rv_bin("Add", op_copy(2, ti32), op_cs("I32", "1")))))»)
+    lines.append(«    fns.append(fn_obj(5, "mut_param_countdown", ti32, ti32, 1, loc5, "§,§,§,§,§,§"(st_live(0), st_live(2), st_asgn(2, ti32, rv_use(op_cs("I32", "0"))), lp5, st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_ret())))»)
+    lines.append(«    let string loc6 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"start","ty":§},{"index":2,"name":"iters","ty":§},{"index":3,"name":"v","ty":§},{"index":4,"name":"k","ty":§},{"index":5,"name":null,"ty":§}»(tu32, tu32, tu32, tu32, tu32, tb)»)
+    lines.append(«    let string sw6 ← sw_if(op_move(5, tb), st_brk(0), "")»)
+    lines.append(«    let string lp6 ← st_loop(70, "§,§,§,§,§,§"(st_live(5), st_asgn(5, tb, rv_bin("Ge", op_copy(4, tu32), op_copy(2, tu32))), sw6, st_dead(5), st_asgn(3, tu32, rv_wrap("Sub", op_copy(3, tu32), op_cu("U32", "3"))), st_asgn(4, tu32, rv_wrap("Add", op_copy(4, tu32), op_cu("U32", "1")))))»)
+    lines.append(«    fns.append(fn_obj(6, "wrap_sub_loop", "§,§"(tu32, tu32), tu32, 2, loc6, "§,§,§,§,§,§,§,§"(st_live(0), st_live(3), st_live(4), st_asgn(3, tu32, rv_use(op_copy(1, tu32))), st_asgn(4, tu32, rv_use(op_cu("U32", "0"))), lp6, st_asgn(0, tu32, rv_use(op_copy(3, tu32))), st_ret())))»)
+    lines.append(«    return fns.join(",")»)
+    lines.append("}")
+    lines.append("")
+}
+
+fn harness_refusals(mut list<string> lines) → void {
+    lines.append("fn expect_refused(string label, value root, string fun_id, string expected_reason) → void {")
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append(«    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")»)
+    lines.append("    let lower_loop.LoopLowerResult res ← lower_loop.lower_loop_function(root, idx, names, fun_id, true)")
+    lines.append("    if res.ok or res.error ⊨ none {")
+    lines.append(«        panic "expected refusal for §, got ok"(label)»)
+    lines.append("    }")
+    lines.append("    if res.error ≢ null {")
+    lines.append("        if res.error.stage ≢ lower_loop.STAGE_LOWER {")
+    lines.append(«            panic "expected stage lower for §, got §"(label, res.error.stage)»)
+    lines.append("        }")
+    lines.append("        if res.error.reason ≢ expected_reason {")
+    lines.append(«            panic "expected reason § for §, got § (§)"(expected_reason, label, res.error.reason, res.error.message)»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_refusals(string hamming_path) → void ⇥ string {")
+    lines.append("    let string tb ← ty_bool()")
+    lines.append(«    let string ti32 ← ty_s("I32")»)
+    lines.append(«    let string loc_r ← «{"index":0,"name":null,"ty":§}»(ti32)»)
+    lines.append(«    let string loc_br ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"flag","ty":§},{"index":2,"name":"v","ty":§}»(ti32, tb, ti32)»)
+    lines.append(«    expect_refused("break_depth_1", wrap_llbc(fn_obj(0, "b1", "", ti32, 0, loc_r, "§,§"(st_loop(1, st_brk(1)), st_ret()))), "fun:0", "unsupported_multilevel_loop_exit")»)
+    lines.append(«    expect_refused("continue_depth_1", wrap_llbc(fn_obj(0, "c1", "", ti32, 0, loc_r, "§,§"(st_loop(1, st_cnt(1)), st_ret()))), "fun:0", "unsupported_multilevel_loop_exit")»)
+    lines.append(«    expect_refused("nested_break_depth_2", wrap_llbc(fn_obj(0, "b2", "", ti32, 0, loc_r, "§,§"(st_loop(1, st_loop(2, st_brk(2))), st_ret()))), "fun:0", "unsupported_multilevel_loop_exit")»)
+    lines.append(«    expect_refused("break_outside_loop", wrap_llbc(fn_obj(0, "bo", "", ti32, 0, loc_r, "§,§"(st_brk(0), st_ret()))), "fun:0", "loop_exit_outside_loop")»)
+    lines.append(«    expect_refused("continue_outside_loop", wrap_llbc(fn_obj(0, "co", "", ti32, 0, loc_r, "§,§"(st_cnt(0), st_ret()))), "fun:0", "loop_exit_outside_loop")»)
+    lines.append(«    let string partial_brk ← sw_if(op_copy(1, tb), "§,§"(st_asgn(2, ti32, rv_use(op_cs("I32", "5"))), st_brk(0)), st_brk(0))»)
+    lines.append(«    expect_refused("uninit_join_after_break", wrap_llbc(fn_obj(0, "uj", tb, ti32, 1, loc_br, "§,§,§,§,§"(st_live(0), st_live(2), st_loop(1, partial_brk), st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_ret()))), "fun:0", "uninitialized_join_read")»)
+    lines.append(«    expect_refused("uninit_after_break", wrap_llbc(fn_obj(0, "ub", tb, ti32, 1, loc_br, "§,§,§,§,§"(st_live(0), st_live(2), st_loop(1, st_brk(0)), st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_ret()))), "fun:0", "uninitialized_read")»)
+    lines.append(«    expect_refused("dead_local_backedge", wrap_llbc(fn_obj(0, "db", tb, ti32, 1, loc_br, "§,§,§,§,§"(st_live(0), st_live(2), st_asgn(2, ti32, rv_use(op_cs("I32", "1"))), st_loop(1, "§,§,§"(st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_dead(2), sw_if(op_copy(1, tb), st_brk(0), st_cnt(0)))), st_ret()))), "fun:0", "uninitialized_read")»)
+    lines.append(«    expect_refused("uninit_loop_carry", wrap_llbc(fn_obj(0, "ulc", tb, ti32, 1, loc_br, "§,§,§,§"(st_live(0), st_live(2), st_loop(1, "§,§,§"(sw_if(op_copy(1, tb), st_asgn(0, ti32, rv_use(op_copy(2, ti32))), ""), st_asgn(2, ti32, rv_use(op_cs("I32", "1"))), st_brk(0))), st_ret()))), "fun:0", "uninitialized_read")»)
+    lines.append(«    expect_refused("non_terminating_loop", wrap_llbc(fn_obj(0, "ntl", "", ti32, 0, loc_r, st_loop(1, st_cnt(0)))), "fun:0", "missing_return")»)
+    lines.append(«    expect_refused("fallthrough_uninit_ret", wrap_llbc(fn_obj(0, "fur", "", ti32, 0, loc_r, "§,§,§"(st_live(0), st_loop(1, st_brk(0)), st_ret()))), "fun:0", "uninitialized_read")»)
+    lines.append(«    let string partial_ret_brk ← sw_if(op_copy(1, tb), "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "7"))), st_brk(0)), st_brk(0))»)
+    lines.append(«    expect_refused("fallthrough_partial_ret", wrap_llbc(fn_obj(0, "fpr", tb, ti32, 1, loc_br, "§,§,§,§"(st_live(0), st_loop(1, partial_ret_brk), st_ret(), st_dead(0)))), "fun:0", "uninitialized_join_read")»)
+    lines.append(«    expect_refused("missing_return_after_break", wrap_llbc(fn_obj(0, "mrb", "", ti32, 0, loc_r, "§,§"(st_live(0), st_loop(1, "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "1"))), st_brk(0)))))), "fun:0", "missing_return")»)
+    lines.append(«    expect_refused("stmt_after_break", wrap_llbc(fn_obj(0, "sab", "", ti32, 0, loc_r, "§,§"(st_live(0), st_loop(1, "§,§"(st_brk(0), st_asgn(0, ti32, rv_use(op_cs("I32", "1")))))))), "fun:0", "statement_after_loop_exit")»)
+    lines.append(«    expect_refused("stmt_after_continue", wrap_llbc(fn_obj(0, "sac", "", ti32, 0, loc_r, "§,§"(st_live(0), st_loop(1, "§,§"(st_cnt(0), st_asgn(0, ti32, rv_use(op_cs("I32", "1")))))))), "fun:0", "statement_after_loop_exit")»)
+    lines.append(«    expect_refused("stmt_after_return_in_loop", wrap_llbc(fn_obj(0, "sar", "", ti32, 0, loc_r, "§,§"(st_live(0), st_loop(1, "§,§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "1"))), st_ret(), st_brk(0)))))), "fun:0", "statement_after_return")»)
+    lines.append(«    let string loc_si ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(ti32, ti32)»)
+    lines.append(«    expect_refused("signed_rem_in_loop", wrap_llbc(fn_obj(0, "srm", ti32, ti32, 1, loc_si, "§,§,§"(st_live(0), st_loop(1, "§,§"(st_asgn(0, ti32, rv_bin("Rem", op_copy(1, ti32), op_cs("I32", "2"))), st_brk(0))), st_ret()))), "fun:0", "unsupported_rvalue")»)
+    lines.append(«    expect_refused("match_switch_in_loop", wrap_llbc(fn_obj(0, "msw", "", ti32, 0, loc_r, "§,§"(st_loop(1, «{"id":5,"kind":{"Switch":{"Match":[]}}}»), st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append("    let value hamming_root ← read_json(hamming_path)")
+    lines.append(«    expect_refused("real_hamming_fun2_adt", hamming_root, "fun:2", "unsupported_type")»)
+    lines.append("}")
+    lines.append("")
+}
+
+fn harness_driver_footer(mut list<string> lines) → void {
+    lines.append("fn driver_footer() → string {")
+    lines.append("    mut list<string> d ← []")
+    lines.append(«    d.append("")»)
+    lines.append(«    d.append("import from \"norma:console\"")»)
+    lines.append(«    d.append("")»)
+    lines.append(«    d.append("main {")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(sum_to(0))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(sum_to(1))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(sum_to(10))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(sum_odd_to(0))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(sum_odd_to(1))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(sum_odd_to(9))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(hamming_shape(0, 0))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(hamming_shape(5, 5))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(hamming_shape(3, 5))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(hamming_shape(5, 2))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(zero_iter_exit(42))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(zero_iter_exit(-7))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(nested_grid_count(0, 5))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(nested_grid_count(3, 4))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(mut_param_countdown(0))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(mut_param_countdown(7))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(wrap_sub_loop(2, 2))")»)
+    lines.append(«    d.append("    console.out ⇇ \"§\\n\"(wrap_sub_loop(5, 2))")»)
+    lines.append(«    d.append("}")»)
+    lines.append(«    return d.join("\n") + "\n"»)
+    lines.append("}")
+    lines.append("")
+}
+
+fn build_driver_source(string tmp_dir) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "./index"»)
+    lines.append(«import from "./naming"»)
+    lines.append(«import from "./lower_loop"»)
+    lines.append("")
+    harness_helpers(mut lines)
+    harness_positive_suite(mut lines)
+    harness_refusals(mut lines)
+    harness_driver_footer(mut lines)
+    lines.append("main {")
+    lines.append(«    let string hamming_path ← "fixtures/charon/hamming/specialized.llbc.json"»)
+    lines.append(«    let string out_path ← "§/tmp_out.fab"»(tmp_dir))
+    lines.append("    let value synth_root ← wrap_llbc(build_synth_fns())")
+    lines.append("    let index.DeclIndex synth_idx ← index.build_index(synth_root)")
+    lines.append(«    let list<string> synth_ids ← ["fun:0", "fun:1", "fun:2", "fun:3", "fun:4", "fun:5", "fun:6"]»)
+    lines.append(«    let naming.ItemNameTable synth_names ← naming.allocate_item_names(synth_idx, synth_ids, "en")»)
+    lines.append("    mut list<lower_loop.LoopFn> funcs ← []")
+    lines.append("    for from synth_ids let fid {")
+    lines.append("        let lower_loop.LoopLowerResult r ← lower_loop.lower_loop_function(synth_root, synth_idx, synth_names, fid, true)")
+    lines.append("        if ¬ r.ok or r.func ≡ null {")
+    lines.append(«            let string msg ← when r.error ≢ null then "§: §"(r.error.reason, r.error.message) else "unknown"»)
+    lines.append(«            panic "failed to lower §: §"(fid, msg)»)
+    lines.append("        }")
+    lines.append("        funcs.append(r.func)")
+    lines.append("    }")
+    lines.append("    let string module_src ← lower_loop.render_loop_module(funcs) + driver_footer()")
+    lines.append("    write_out(out_path, module_src) ⊥ pass")
+    lines.append("    test_refusals(hamming_path) ⊥ pass")
+    lines.append(«    console.out ⇇ "driver-ok\n"»)
+    lines.append("}")
+    lines.append("")
+    return lines.join("\n")
+}
+
+fn build_rust_ref_source() → string {
+    return «fn sum_to(n: i32) -> i32 {↵    let mut i = 0i32;↵    let mut acc = 0i32;↵    loop {↵        if i >= n { break; }↵        acc += i;↵        i += 1;↵    }↵    acc↵}↵↵fn sum_odd_to(n: u32) -> u32 {↵    let mut i = 0u32;↵    let mut acc = 0u32;↵    loop {↵        if i >= n { break; }↵        i += 1;↵        if i % 2 == 0 { continue; }↵        acc += i;↵    }↵    acc↵}↵↵fn hamming_shape(a: i32, b: i32) -> i32 {↵    let mut i = 0i32;↵    let mut acc = 0i32;↵    loop {↵        let a_done = i >= a;↵        let b_done = i >= b;↵        if a_done {↵            if b_done { break; } else { return -1; }↵        } else if b_done {↵            return -1;↵        }↵        acc += 1;↵        i += 1;↵    }↵    acc↵}↵↵fn zero_iter_exit(init_v: i32) -> i32 {↵    let v = init_v;↵    loop {↵        if true { break; }↵    }↵    v↵}↵↵fn nested_grid_count(rows: i32, cols: i32) -> i32 {↵    let mut r = 0i32;↵    let mut total = 0i32;↵    loop {↵        if r >= rows { break; }↵        let mut c = 0i32;↵        loop {↵            if c >= cols { break; }↵            total += 1;↵            c += 1;↵        }↵        r += 1;↵    }↵    total↵}↵↵fn mut_param_countdown(mut n: i32) -> i32 {↵    let mut steps = 0i32;↵    loop {↵        if n <= 0 { break; }↵        n -= 1;↵        steps += 1;↵    }↵    steps↵}↵↵fn wrap_sub_loop(start: u32, iters: u32) -> u32 {↵    let mut v = start;↵    let mut k = 0u32;↵    loop {↵        if k >= iters { break; }↵        v = v.wrapping_sub(3);↵        k = k.wrapping_add(1);↵    }↵    v↵}↵↵fn main() {↵    println!("{}", sum_to(0));↵    println!("{}", sum_to(1));↵    println!("{}", sum_to(10));↵    println!("{}", sum_odd_to(0));↵    println!("{}", sum_odd_to(1));↵    println!("{}", sum_odd_to(9));↵    println!("{}", hamming_shape(0, 0));↵    println!("{}", hamming_shape(5, 5));↵    println!("{}", hamming_shape(3, 5));↵    println!("{}", hamming_shape(5, 2));↵    println!("{}", zero_iter_exit(42));↵    println!("{}", zero_iter_exit(-7));↵    println!("{}", nested_grid_count(0, 5));↵    println!("{}", nested_grid_count(3, 4));↵    println!("{}", mut_param_countdown(0));↵    println!("{}", mut_param_countdown(7));↵    println!("{}", wrap_sub_loop(2, 2));↵    println!("{}", wrap_sub_loop(5, 2));↵}↵»
+}
+
+fn run_checked_step(string label, list<string> argv) → RunResult ⇥ string {
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ 0 {
+        throw "§ failed (exit §): §\n§"(label, res.status, res.stdout, res.stderr)
+    }
+
+    return res
+}
+
+fn verify_lowered_against_rustc(string faber_bin, string fsh_bin, string rustc_bin, string tmp_dir, string generated_fab) → void ⇥ string {
+    let string rs_path ← "§/ref.rs"(tmp_dir)
+    let string rs_bin ← "§/ref_bin"(tmp_dir)
+    write_text(rs_path, build_rust_ref_source())
+    let RunResult ? ← run_checked_step("rustc compile ref.rs", [rustc_bin, rs_path, "-o", rs_bin])
+    let RunResult rs_run ← run_checked_step("rustc ref_bin", [rs_bin])
+    let RunResult ? ← run_checked_step("faber check --lower generated", [faber_bin, "check", "--lower", generated_fab])
+    let RunResult ? ← run_checked_step("faber format --check generated", [faber_bin, "format", "--check", generated_fab])
+    let RunResult frun ← run_checked_step("faber run generated", [faber_bin, "run", generated_fab])
+    let RunResult fsh_run ← run_checked_step("fsh generated", [fsh_bin, generated_fab])
+
+    if frun.stdout ≢ rs_run.stdout {
+        throw "faber run stdout mismatch vs rustc:\nexpected:\n§\ngot:\n§"(rs_run.stdout, frun.stdout)
+    }
+
+    if fsh_run.stdout ≢ rs_run.stdout {
+        throw "fsh stdout mismatch vs rustc:\nexpected:\n§\ngot:\n§"(rs_run.stdout, fsh_run.stdout)
+    }
+}
+
+fn stage_sources(string tmp_dir) → void ⇥ string {
+    make_dir(tmp_dir)
+    copy_text_file("tools/charon-import/src/diagnostic.fab", "§/diagnostic.fab"(tmp_dir))
+    copy_text_file("tools/charon-import/src/index.fab", "§/index.fab"(tmp_dir))
+    copy_text_file("tools/charon-import/src/naming.fab", "§/naming.fab"(tmp_dir))
+    copy_text_file("tools/charon-import/src/lower_scalar.fab", "§/lower_scalar.fab"(tmp_dir))
+    copy_text_file("tools/charon-import/src/lower_branch.fab", "§/lower_branch.fab"(tmp_dir))
+    copy_text_file("tools/charon-import/src/lower_loop.fab", "§/lower_loop.fab"(tmp_dir))
+    write_text("§/driver.fab"(tmp_dir), build_driver_source(tmp_dir))
+}
+
+main {
+    let string faber_bin ← find_binary("faber") ⊥ ""
+    let string fsh_bin ← find_binary("fsh") ⊥ ""
+    let string rustc_bin ← find_binary("rustc") ⊥ ""
+    let string tmp_dir ← "tools/charon-import/.tmp_lower_loop_test"
+    cleanup_temp(tmp_dir)
+
+    do {
+        stage_sources(tmp_dir)
+        let string driver_path ← "§/driver.fab"(tmp_dir)
+        let RunResult drv ← run_checked_step("driver run", [faber_bin, "run", driver_path])
+
+        if ¬ drv.stdout.contains("driver-ok") {
+            throw "driver did not emit driver-ok: §"(drv.stdout)
+        }
+
+        verify_lowered_against_rustc(faber_bin, fsh_bin, rustc_bin, tmp_dir, "§/tmp_out.fab"(tmp_dir))
+    }
+    catch err {
+        cleanup_temp(tmp_dir)
+        panic "lower_loop_test failed: §"(err)
+    }
+
+    cleanup_temp(tmp_dir)
+    console.out ⇇ "lower_loop_test: PASS (all positive loops matched rustc, hamming fun:2 refused cleanly, all negative refusals passed)\n"
+}

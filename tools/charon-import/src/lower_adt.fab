@@ -1,0 +1,1793 @@
++++ toml
+locale = "en"
+
++++ faber
+# Concrete ADT (unit enum and tagged union) lowering for `charon-import` (Issue #458).
+# Lowers admitted Charon 0.1.343 monomorphic `Enum` type declarations — including
+# `Option<char>`, unit error enums such as `StrSimError`, and `Result<usize, StrSimError>`
+# resolved via `generics.resolve_target_width` — into target-neutral Faber `enum` and
+# `union` declarations with deterministic constructors, zero sentinel conflation
+# (`Some(0)` stays distinct from `None`, `Ok(0)` stays distinct from `Err(DifferentLengthArgs)`),
+# and a machine-readable JSON manifest. Fails closed with stage "lower" diagnostics on
+# payload/arity mismatches (`adt_payload_mismatch`), unknown or out-of-range variant tags
+# (`unknown_variant_tag`), and unsupported layouts (`unsupported_adt_layout`).
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./generics"
+
+import from "./index"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_PAYLOAD_MISMATCH = "adt_payload_mismatch"
+
+@ public
+const string REASON_UNKNOWN_VARIANT_TAG = "unknown_variant_tag"
+
+@ public
+const string REASON_UNSUPPORTED_LAYOUT = "unsupported_adt_layout"
+
+@ public
+const string ADT_KIND_UNIT_ENUM = "unit_enum"
+
+@ public
+const string ADT_KIND_TAGGED_UNION = "tagged_union"
+
+@ public
+const string VARIANT_UNIT = "unit"
+
+@ public
+const string VARIANT_PAYLOAD = "payload"
+
+@ public
+const int UNICODE_MAX = 1114111
+
+@ public
+const int SURROGATE_START = 55296
+
+@ public
+const int SURROGATE_END = 57343
+
+@ public
+const int MANIFEST_SCHEMA_VERSION = 1
+
+@ public
+class AdtField {
+    let int index
+    let string rust_name
+    let string faber_name
+    let string rust_type
+    let string faber_type
+    let bool is_unicode_scalar
+    let int ∪ none adt_def_id
+}
+
+@ public
+class AdtVariant {
+    let int variant_id
+    let string discriminant
+    let string rust_name
+    let string faber_name
+    let string kind
+    let string constructor_name
+    let list<AdtField> fields
+}
+
+@ public
+class LoweredAdt {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string canonical_key
+    let string ∪ none diagnostic_item
+    let string faber_name
+    let string faber_kind
+    let bool is_public
+    let list<AdtVariant> variants
+}
+
+@ public
+class LoweredAggregate {
+    let int def_id
+    let string adt_faber_name
+    let int variant_id
+    let string variant_rust_name
+    let string variant_faber_name
+    let string constructor_name
+    let list<string> field_faber_types
+    let string faber_expr
+}
+
+@ public
+class AggregateLowerResult {
+    let bool ok
+    let LoweredAggregate ∪ none agg
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class AdtLoweringResult {
+    let bool ok
+    let generics.TargetWidthInfo ∪ none target_width
+    let list<LoweredAdt> adts
+    let map<string, LoweredAdt> by_def_id
+    let map<string, LoweredAdt> by_faber_name
+    let string faber_source
+    let value manifest_value
+    let string manifest_json
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class ResolvedFieldType {
+    let string rust_type
+    let string faber_type
+    let bool is_unicode_scalar
+    let int ∪ none adt_def_id
+}
+
+class FieldTypeResult {
+    let ResolvedFieldType ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class DecodedOperand {
+    let string rust_type
+    let string faber_type
+    let string expr
+}
+
+class OperandDecodeResult {
+    let DecodedOperand ∪ none op
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class RawFieldDraft {
+    let int index
+    let string rust_name
+    let string faber_name
+    let string rust_type
+    let string faber_type
+    let bool is_unicode_scalar
+    let int ∪ none adt_def_id
+}
+
+class RawVariantDraft {
+    let int variant_id
+    let string discriminant
+    let string rust_name
+    let string kind
+    let list<RawFieldDraft> fields
+}
+
+class RawAdtDraft {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string canonical_key
+    let string ∪ none diagnostic_item
+    let string base_faber_name
+    let string faber_kind
+    let list<RawVariantDraft> variants
+}
+
+class AdtLowerCtx {
+    let generics.TargetWidthInfo width_info
+    let index.DeclIndex decl_index
+    let map<string, string> files
+    let map<string, value> type_decls
+    mut map<string, int> visit_state
+    mut map<string, RawAdtDraft> drafts
+    mut list<int> order
+    mut list<diagnostic.Diagnostic> diagnostics
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn list_field(value obj, string key) → list<value> {
+    if obj ⊭ map<string, value> then return []
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ list<value> then return []
+
+    return v ↦ list<value> ⊥ []
+}
+
+fn lower_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_map(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let list<value> items ← list_field(translated, "files")
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn extract_decl_source(value decl_obj, map<string, string> files) → diagnostic.SourceLocation ∪ none {
+    let value item_meta ← value.get(decl_obj, "item_meta")
+    return lower_scalar.extract_source_location(item_meta, files)
+}
+
+fn index_ok_type_decls(value translated) → map<string, value> {
+    mut map<string, value> out ← empty
+    let list<value> items ← list_field(translated, "type_decls")
+    mut int idx ← 0
+
+    for from items let entry {
+        if entry ⊨ map<string, value> {
+            let value ok_val ← value.get(entry, "Ok")
+
+            if ok_val ⊨ map<string, value> {
+                let value id_val ← value.get(ok_val, "def_id")
+                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                out["§"(did)] ← ok_val
+            }
+        }
+
+        idx ↑
+    }
+
+    return out
+}
+
+fn ascii_lower_byte(int b) → int {
+    if b ≽ 65 and b ≼ 90 then return b + 32
+
+    return b
+}
+
+fn ascii_upper_byte(int b) → int {
+    if b ≽ 97 and b ≼ 122 then return b - 32
+
+    return b
+}
+
+fn is_ascii_upper(int b) → bool {
+    return b ≽ 65 and b ≼ 90
+}
+
+fn is_ascii_lower(int b) → bool {
+    return b ≽ 97 and b ≼ 122
+}
+
+fn is_ascii_digit(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_ascii_alpha(int b) → bool {
+    return is_ascii_upper(b) or is_ascii_lower(b)
+}
+
+fn to_pascal_case(string raw) → string {
+    let list<b8> src ↤ raw
+    mut list<b8> out ← []
+    mut bool cap_next ← true
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if is_ascii_alpha(b) or is_ascii_digit(b) {
+            if cap_next {
+                out.append((ascii_upper_byte(b) ↦ u8 ⊥ 0) ↦ b8)
+                cap_next ← false
+            }
+            else {
+                out.append(raw_byte)
+            }
+        }
+        else {
+            cap_next ← true
+        }
+    }
+
+    if out.length() ≡ 0 then return "Type"
+
+    let int first_b ← (out[0] ↦ u8) ↦ int
+
+    if is_ascii_digit(first_b) then return "T" + (out ↦ string ⊥ "Type")
+
+    return out ↦ string ⊥ "Type"
+}
+
+fn to_snake_case(string raw) → string {
+    let list<b8> src ↤ raw
+    mut list<b8> out ← []
+    mut bool last_underscore ← true
+    mut int prev_kind ← 0
+    mut int i ← 0
+
+    for ∞ while i ≺ src.length() {
+        let int b ← (src[i] ↦ u8) ↦ int
+
+        if is_ascii_upper(b) {
+            let int next_b ← when i + 1 ≺ src.length() then (src[i + 1] ↦ u8) ↦ int else 0
+            let bool need_sep ← ¬ last_underscore and (prev_kind ≡ 1 or prev_kind ≡ 2 or (prev_kind ≡ 3 and is_ascii_lower(next_b)))
+
+            if need_sep {
+                out.append((95 ↦ u8 ⊥ 0) ↦ b8)
+            }
+
+            out.append((ascii_lower_byte(b) ↦ u8 ⊥ 0) ↦ b8)
+            last_underscore ← false
+            prev_kind ← 3
+        }
+        elif is_ascii_lower(b) {
+            out.append(src[i])
+            last_underscore ← false
+            prev_kind ← 1
+        }
+        elif is_ascii_digit(b) {
+            out.append(src[i])
+            last_underscore ← false
+            prev_kind ← 2
+        }
+        else {
+            if ¬ last_underscore {
+                out.append((95 ↦ u8 ⊥ 0) ↦ b8)
+                last_underscore ← true
+            }
+
+            prev_kind ← 0
+        }
+
+        i ↑
+    }
+
+    let string joined ← out ↦ string ⊥ "item"
+    return naming.sanitize_identifier(joined)
+}
+
+fn guard_type_name(string raw) → string {
+    mut string clean ← naming.sanitize_identifier(raw)
+
+    if clean.length() ≡ 0 {
+        clean ← "AdtType"
+    }
+
+    if naming.is_reserved_name(clean, naming.DEFAULT_LOCALE) {
+        return "Adt" + clean
+    }
+
+    return clean
+}
+
+fn guard_fn_name(string raw) → string {
+    mut string clean ← to_snake_case(raw)
+
+    if clean.length() ≡ 0 {
+        clean ← "make_value"
+    }
+
+    if naming.is_reserved_name(clean, naming.DEFAULT_LOCALE) {
+        return "make_" + clean
+    }
+
+    if clean.starts_with("tmp_") or clean.starts_with("ret_") {
+        return "make_" + clean
+    }
+
+    return clean
+}
+
+fn pad_num(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 12 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    if n ≺ 0 then return "0§§"(zeros, digits)
+
+    return "1§§"(zeros, digits)
+}
+
+@ public
+fn is_valid_unicode_scalar(int code_point) → bool {
+    if code_point ≺ 0 or code_point ≻ UNICODE_MAX then return false
+
+    if code_point ≽ SURROGATE_START and code_point ≼ SURROGATE_END then return false
+
+    return true
+}
+
+fn decode_utf8_single_scalar(string s) → int ∪ none {
+    let list<b8> bs ↤ s
+    let int n ← bs.length()
+
+    if n ≡ 0 then return null
+
+    let int b0 ← (bs[0] ↦ u8) ↦ int
+
+    if b0 ≺ 128 {
+        if n ≢ 1 then return null
+
+        return b0
+    }
+
+    if b0 ≽ 194 and b0 ≼ 223 {
+        if n ≢ 2 then return null
+
+        let int b1 ← (bs[1] ↦ u8) ↦ int
+
+        if b1 ≺ 128 or b1 ≻ 191 then return null
+
+        let int cp ← (b0 - 192) * 64 + (b1 - 128)
+        return when is_valid_unicode_scalar(cp) then cp else null
+    }
+
+    if b0 ≽ 224 and b0 ≼ 239 {
+        if n ≢ 3 then return null
+
+        let int b1 ← (bs[1] ↦ u8) ↦ int
+        let int b2 ← (bs[2] ↦ u8) ↦ int
+
+        if b1 ≺ 128 or b1 ≻ 191 or b2 ≺ 128 or b2 ≻ 191 then return null
+
+        let int cp ← (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+
+        if cp ≺ 2048 or ¬ is_valid_unicode_scalar(cp) then return null
+
+        return cp
+    }
+
+    if b0 ≽ 240 and b0 ≼ 244 {
+        if n ≢ 4 then return null
+
+        let int b1 ← (bs[1] ↦ u8) ↦ int
+        let int b2 ← (bs[2] ↦ u8) ↦ int
+        let int b3 ← (bs[3] ↦ u8) ↦ int
+
+        if b1 ≺ 128 or b1 ≻ 191 or b2 ≺ 128 or b2 ≻ 191 or b3 ≺ 128 or b3 ≻ 191 then return null
+
+        let int cp ← (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+
+        if cp ≺ 65536 or ¬ is_valid_unicode_scalar(cp) then return null
+
+        return cp
+    }
+
+    return null
+}
+
+fn has_unresolved_decl_generics(value decl_obj) → bool {
+    let value gens ← value.get(decl_obj, "generics")
+
+    if gens ⊭ map<string, value> then return false
+
+    if list_field(gens, "types").length() ≻ 0 then return true
+
+    if list_field(gens, "const_generics").length() ≻ 0 then return true
+
+    if list_field(gens, "trait_clauses").length() ≻ 0 then return true
+
+    if list_field(gens, "trait_type_constraints").length() ≻ 0 then return true
+
+    return false
+}
+
+fn has_unresolved_ref_generics(value adt_ref) → bool {
+    let value gens ← value.get(adt_ref, "generics")
+
+    if gens ⊭ map<string, value> then return false
+
+    if list_field(gens, "types").length() ≻ 0 then return true
+
+    if list_field(gens, "const_generics").length() ≻ 0 then return true
+
+    if list_field(gens, "trait_refs").length() ≻ 0 then return true
+
+    return false
+}
+
+fn extract_name_nodes(value name_val) → list<value> {
+    mut list<value> reversed ← []
+    mut value current ← unwrap_untagged(name_val)
+    mut int guard_count ← 0
+
+    for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
+        let value elem ← value.get(current, "elem")
+
+        if elem ⊭ none {
+            reversed.append(elem)
+            current ← unwrap_untagged(value.get(current, "parent"))
+        }
+        else {
+            break
+        }
+
+        guard_count ↑
+    }
+
+    mut list<value> ordered ← []
+    mut int i ← reversed.length() - 1
+
+    for ∞ while i ≽ 0 {
+        ordered.append(reversed[i])
+        i ↓
+    }
+
+    return ordered
+}
+
+fn extract_inst_type_args(value decl_obj) → list<value> {
+    let value name_val ← value.get(value.get(decl_obj, "item_meta"), "name")
+    let list<value> nodes ← extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value inst ← value.get(elem, "Instantiated")
+
+        if inst ⊨ map<string, value> {
+            let value binder ← value.get(inst, "skip_binder")
+            return list_field(binder, "types")
+        }
+    }
+
+    return []
+}
+
+fn extract_leaf_ident(value decl_obj, int def_id) → string {
+    let value name_val ← value.get(value.get(decl_obj, "item_meta"), "name")
+    let list<value> nodes ← extract_name_nodes(name_val)
+    mut string last ← "Type§"(def_id)
+
+    for from nodes let elem {
+        if elem ⊨ map<string, value> {
+            let value ident_val ← value.get(elem, "Ident")
+
+            if ident_val ⊨ list<value> {
+                let list<value> parts ↤ ident_val ⊥ []
+
+                if parts.length() ≽ 1 and parts[0] ⊨ string {
+                    last ← parts[0] ↦ string ⊥ last
+                }
+            }
+            elif ident_val ⊨ string {
+                last ← ident_val ↦ string ⊥ last
+            }
+        }
+    }
+
+    return last
+}
+
+fn extract_plain_path(value decl_obj, int def_id) → string {
+    let value name_val ← value.get(value.get(decl_obj, "item_meta"), "name")
+    let list<value> nodes ← extract_name_nodes(name_val)
+    mut list<string> segs ← []
+
+    for from nodes let elem {
+        if elem ⊨ map<string, value> {
+            if value.get(elem, "Instantiated") ⊭ none then continue
+
+            let value ident_val ← value.get(elem, "Ident")
+
+            if ident_val ⊨ list<value> {
+                let list<value> parts ↤ ident_val ⊥ []
+
+                if parts.length() ≽ 1 and parts[0] ⊨ string {
+                    segs.append(parts[0] ↦ string ⊥ "")
+                    continue
+                }
+            }
+
+            let value crate_val ← value.get(elem, "Crate")
+
+            if crate_val ⊨ string {
+                segs.append(crate_val ↦ string ⊥ "")
+            }
+        }
+    }
+
+    if segs.length() ≡ 0 then return "type:§"(def_id)
+
+    return segs.join("::")
+}
+
+fn field_ty_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → FieldTypeResult {
+    return FieldTypeResult { ty ← null, error ← lower_diag(reason, item, source, message) }
+}
+
+fn field_ty_ok(string rust_type, string faber_type, bool is_unicode_scalar, int ∪ none adt_def_id) → FieldTypeResult {
+    return FieldTypeResult { ty ← ResolvedFieldType { rust_type ← rust_type, faber_type ← faber_type, is_unicode_scalar ← is_unicode_scalar, adt_def_id ← adt_def_id }, error ← null }
+}
+
+fn resolve_int_field_type(value int_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+    let value signed_val ← value.get(int_val, "Signed")
+
+    if signed_val ⊨ string {
+        let string tag ← signed_val ↦ string ⊥ ""
+
+        if tag ≡ "Isize" then return field_ty_ok("isize", width_info.isize_type, false, null)
+
+        if tag ≡ "I8" then return field_ty_ok("i8", "i8", false, null)
+
+        if tag ≡ "I16" then return field_ty_ok("i16", "i16", false, null)
+
+        if tag ≡ "I32" then return field_ty_ok("i32", "i32", false, null)
+
+        if tag ≡ "I64" then return field_ty_ok("i64", "i64", false, null)
+
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported signed integer field width `§` in ADT"(tag))
+    }
+
+    let value unsigned_val ← value.get(int_val, "Unsigned")
+
+    if unsigned_val ⊨ string {
+        let string tag ← unsigned_val ↦ string ⊥ ""
+
+        if tag ≡ "Usize" then return field_ty_ok("usize", width_info.usize_type, false, null)
+
+        if tag ≡ "U8" then return field_ty_ok("u8", "u8", false, null)
+
+        if tag ≡ "U16" then return field_ty_ok("u16", "u16", false, null)
+
+        if tag ≡ "U32" then return field_ty_ok("u32", "u32", false, null)
+
+        if tag ≡ "U64" then return field_ty_ok("u64", "u64", false, null)
+
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported unsigned integer field width `§` in ADT"(tag))
+    }
+
+    return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "malformed integer field type in ADT")
+}
+
+fn resolve_scalar_field_type(value scalar_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+    if scalar_val ⊨ string {
+        let string s ← scalar_val ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return field_ty_ok("bool", "bool", false, null)
+
+        if s ≡ "Char" then return field_ty_ok("char", "u32", true, null)
+
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported scalar field type `§` in ADT"(s))
+    }
+
+    if scalar_val ⊨ map<string, value> {
+        let value int_val ← value.get(scalar_val, "Integer")
+
+        if int_val ⊨ map<string, value> {
+            return resolve_int_field_type(int_val, width_info, item, source)
+        }
+
+        let string ∪ none skey ← first_map_key(scalar_val)
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported scalar field type `§` in ADT"(skey ⁇ "unknown"))
+    }
+
+    return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "malformed scalar field type in ADT")
+}
+
+fn resolve_field_type(mut AdtLowerCtx ctx, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊨ string {
+        let string s ← raw ↦ string ⊥ ""
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported ADT field type `§`"(s))
+    }
+
+    if raw ⊭ map<string, value> {
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "missing or invalid ADT field type")
+    }
+
+    if value.get(raw, "TypeVar") ⊭ none {
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unresolved generic type variable (`TypeVar`) in ADT field")
+    }
+
+    if value.get(raw, "DynTrait") ⊭ none {
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported dynamic trait object (`DynTrait`) in ADT field")
+    }
+
+    let value scalar_val ← value.get(raw, "Scalar")
+
+    if scalar_val ⊭ none {
+        return resolve_scalar_field_type(scalar_val, ctx.width_info, item, source)
+    }
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        if value.get(adt_val, "builtin") ⊭ none {
+            let string bname ← value.get(adt_val, "builtin") ↦ string ⊥ "builtin"
+            return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported builtin ADT field type `§`"(bname))
+        }
+
+        if has_unresolved_ref_generics(adt_val) {
+            return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "ADT field carries unresolved generic arguments")
+        }
+
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊭ int {
+            return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "ADT field reference missing integer `id`")
+        }
+
+        let int dep_id ← id_val ↦ int ⊥ -1
+        let bool ok ← draft_adt(mut ctx, dep_id)
+
+        if ¬ ok {
+            return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "referenced ADT `type:§` cannot be lowered"(dep_id))
+        }
+
+        let string dep_key ← "§"(dep_id)
+        let RawAdtDraft dep ← ctx.drafts[dep_key]
+        return field_ty_ok(dep.rust_path, dep.base_faber_name, false, dep_id)
+    }
+
+    let string ∪ none tkey ← first_map_key(raw)
+    return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported ADT field type kind `§`"(tkey ⁇ "unknown"))
+}
+
+fn parse_discriminant_string(value disc_val, int fallback_id) → string {
+    if disc_val ⊨ map<string, value> {
+        let value sval ← value.get(disc_val, "Signed")
+
+        if sval ⊨ list<value> {
+            let list<value> parts ↤ sval ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "§"(fallback_id)
+        }
+
+        let value uval ← value.get(disc_val, "Unsigned")
+
+        if uval ⊨ list<value> {
+            let list<value> parts ↤ uval ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "§"(fallback_id)
+        }
+    }
+
+    if disc_val ⊨ int then return "§"(disc_val ↦ int ⊥ fallback_id)
+
+    return "§"(fallback_id)
+}
+
+fn build_canonical_key(value decl_obj, string rust_path, index.DeclIndex decl_index, generics.TargetWidthInfo width_info) → string {
+    let list<value> type_args ← extract_inst_type_args(decl_obj)
+
+    if type_args.length() ≡ 0 then return rust_path
+
+    mut list<string> rendered ← []
+
+    for from type_args let arg {
+        let generics.TypeKeyResult k ← generics.canonical_type_key(arg, decl_index, width_info)
+
+        if k.key ≢ null {
+            rendered.append(k.key)
+        }
+        else {
+            rendered.append("unknown")
+        }
+    }
+
+    return "§<§>"(rust_path, rendered.join(", "))
+}
+
+fn build_base_faber_name(value decl_obj, int def_id, index.DeclIndex decl_index, generics.TargetWidthInfo width_info) → string {
+    let string leaf ← extract_leaf_ident(decl_obj, def_id)
+    mut list<string> parts ← [to_pascal_case(leaf)]
+    let list<value> type_args ← extract_inst_type_args(decl_obj)
+
+    for from type_args let arg {
+        let generics.TypeKeyResult k ← generics.canonical_type_key(arg, decl_index, width_info)
+
+        let string ∪ none k_str ← k.key
+
+        if k_str ≢ null {
+            let list<string> segs ← k_str.split("::")
+            let string short_key ← when segs.length() ≻ 0 then segs[segs.length() - 1] else k_str
+            parts.append(to_pascal_case(short_key))
+        }
+    }
+
+    return guard_type_name(parts.join(""))
+}
+
+fn make_field_name(value field_obj, int field_idx) → string {
+    let value is_pos_val ← value.get(field_obj, "is_positional")
+    let bool is_pos ← when is_pos_val ⊨ bool then is_pos_val ↦ bool ⊥ true else true
+
+    if is_pos then return "v§"(field_idx)
+
+    let value name_val ← value.get(field_obj, "name")
+
+    if name_val ⊨ string {
+        let string raw ← name_val ↦ string ⊥ ""
+
+        if raw.length() ≻ 0 then return guard_fn_name(raw)
+    }
+
+    return "v§"(field_idx)
+}
+
+fn record_layout_err(mut AdtLowerCtx ctx, string reason, string item, diagnostic.SourceLocation ∪ none source, string message) → bool {
+    ctx.diagnostics.append(lower_diag(reason, item, source, message))
+    return false
+}
+
+fn draft_variant_fields(mut AdtLowerCtx ctx, value variant_obj, string item, diagnostic.SourceLocation ∪ none source, mut list<RawFieldDraft> out_fields) → bool {
+    let value fields_val ← value.get(variant_obj, "fields")
+
+    if fields_val ⊭ list<value> {
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "enum variant missing `fields` array")
+    }
+
+    let list<value> raw_fields ↤ fields_val ⊥ []
+
+    if raw_fields.length() ≻ 1 {
+        let string vname ← value.get(variant_obj, "name") ↦ string ⊥ "?"
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "variant `§` has § payload fields (only unit or single-payload variants are supported)"(vname, raw_fields.length()))
+    }
+
+    mut int fidx ← 0
+
+    for from raw_fields let fobj {
+        if fobj ⊭ map<string, value> {
+            return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "malformed variant field entry")
+        }
+
+        let value fty ← value.get(fobj, "ty")
+        let FieldTypeResult resolved ← resolve_field_type(mut ctx, fty, item, source)
+
+        if resolved.error ≢ null {
+            ctx.diagnostics.append(resolved.error)
+            return false
+        }
+
+        let ResolvedFieldType ∪ none ty_info ← resolved.ty
+
+        if ty_info ≡ null {
+            return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "failed to resolve variant field type")
+        }
+
+        let string rname ← value.get(fobj, "name") ↦ string ⊥ "_§"(fidx)
+        let string fname ← make_field_name(fobj, fidx)
+        out_fields.append(RawFieldDraft { index ← fidx, rust_name ← rname, faber_name ← fname, rust_type ← ty_info.rust_type, faber_type ← ty_info.faber_type, is_unicode_scalar ← ty_info.is_unicode_scalar, adt_def_id ← ty_info.adt_def_id })
+        fidx ↑
+    }
+
+    return true
+}
+
+fn draft_enum_variants(mut AdtLowerCtx ctx, value variants_val, string item, diagnostic.SourceLocation ∪ none source, mut list<RawVariantDraft> out_variants) → bool {
+    if variants_val ⊭ list<value> {
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "enum declaration missing variant list")
+    }
+
+    let list<value> raw_variants ↤ variants_val ⊥ []
+
+    if raw_variants.length() ≡ 0 {
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "empty (uninhabited) enum is not supported")
+    }
+
+    mut map<string, bool> seen_ids ← empty
+    mut map<string, bool> seen_names ← empty
+
+    for from raw_variants let vobj {
+        if vobj ⊭ map<string, value> {
+            return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "malformed enum variant entry")
+        }
+
+        let value id_val ← value.get(vobj, "id")
+        let value name_val ← value.get(vobj, "name")
+
+        if id_val ⊭ int {
+            return record_layout_err(mut ctx, REASON_UNKNOWN_VARIANT_TAG, item, source, "enum variant missing integer `id` tag")
+        }
+
+        if name_val ⊭ string {
+            return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "enum variant missing string `name`")
+        }
+
+        let int vid ← id_val ↦ int ⊥ -1
+        let string vname ← name_val ↦ string ⊥ ""
+
+        if vid ≺ 0 or vname.length() ≡ 0 {
+            return record_layout_err(mut ctx, REASON_UNKNOWN_VARIANT_TAG, item, source, "enum variant has invalid id `§` or empty name"(vid))
+        }
+
+        let string vid_key ← "§"(vid)
+
+        if seen_ids.has(vid_key) {
+            return record_layout_err(mut ctx, REASON_UNKNOWN_VARIANT_TAG, item, source, "duplicate enum variant tag id `§`"(vid))
+        }
+
+        if seen_names.has(vname) {
+            return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "duplicate enum variant name `§`"(vname))
+        }
+
+        seen_ids[vid_key] ← true
+        seen_names[vname] ← true
+        mut list<RawFieldDraft> fields ← []
+
+        if ¬ draft_variant_fields(mut ctx, vobj, item, source, mut fields) then return false
+
+        let string disc ← parse_discriminant_string(value.get(vobj, "discriminant"), vid)
+        let string vkind ← when fields.length() ≡ 0 then VARIANT_UNIT else VARIANT_PAYLOAD
+        out_variants.append(RawVariantDraft { variant_id ← vid, discriminant ← disc, rust_name ← vname, kind ← vkind, fields ← fields })
+    }
+
+    return true
+}
+
+fn draft_adt(mut AdtLowerCtx ctx, int def_id) → bool {
+    let string key ← "§"(def_id)
+    let string typed_id ← index.format_typed_id(index.KIND_TYPE, def_id)
+
+    if ctx.visit_state.has(key) {
+        let int st ← ctx.visit_state[key]
+
+        if st ≡ 2 then return true
+
+        if st ≡ 1 {
+            return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, typed_id, null, "cyclic ADT definition detected for `§`"(typed_id))
+        }
+
+        return false
+    }
+
+    if ¬ ctx.type_decls.has(key) {
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, typed_id, null, "type declaration `§` not found or not lowered cleanly in LLBC"(typed_id))
+    }
+
+    let value decl_obj ← ctx.type_decls[key]
+    let diagnostic.SourceLocation ∪ none source ← extract_decl_source(decl_obj, ctx.files)
+
+    if has_unresolved_decl_generics(decl_obj) {
+        ctx.visit_state[key] ← 3
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, typed_id, source, "ADT `§` has unresolved generic parameters and cannot be lowered concretely"(typed_id))
+    }
+
+    let value kind_val ← value.get(decl_obj, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        ctx.visit_state[key] ← 3
+        let string kname ← when kind_val ⊨ string then kind_val ↦ string ⊥ "unknown" else "unknown"
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, typed_id, source, "ADT `§` has unsupported type kind `§` (only monomorphic `Enum` is supported)"(typed_id, kname))
+    }
+
+    let value enum_val ← value.get(kind_val, "Enum")
+
+    if enum_val ⊨ none {
+        ctx.visit_state[key] ← 3
+        let string ∪ none kname ← first_map_key(kind_val)
+        return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, typed_id, source, "ADT `§` has unsupported layout `§` (only monomorphic `Enum` is supported)"(typed_id, kname ⁇ "unknown"))
+    }
+
+    ctx.visit_state[key] ← 1
+    mut list<RawVariantDraft> variants ← []
+
+    if ¬ draft_enum_variants(mut ctx, enum_val, typed_id, source, mut variants) {
+        ctx.visit_state[key] ← 3
+        return false
+    }
+
+    mut bool any_payload ← false
+
+    for from variants let v {
+        if v.fields.length() ≻ 0 {
+            any_payload ← true
+        }
+    }
+
+    let string faber_kind ← when any_payload then ADT_KIND_TAGGED_UNION else ADT_KIND_UNIT_ENUM
+    let string rust_path ← extract_plain_path(decl_obj, def_id)
+    let string canonical_key ← build_canonical_key(decl_obj, rust_path, ctx.decl_index, ctx.width_info)
+    let string base_name ← build_base_faber_name(decl_obj, def_id, ctx.decl_index, ctx.width_info)
+    let value diag_item_val ← value.get(value.get(decl_obj, "item_meta"), "diagnostic_item")
+    let string ∪ none diag_item ← when diag_item_val ⊨ string then diag_item_val ↦ string ⊥ "" else null
+    let RawAdtDraft draft ← RawAdtDraft { def_id ← def_id, typed_id ← typed_id, rust_path ← rust_path, canonical_key ← canonical_key, diagnostic_item ← diag_item, base_faber_name ← base_name, faber_kind ← faber_kind, variants ← variants }
+    ctx.drafts[key] ← draft
+    ctx.visit_state[key] ← 2
+    ctx.order.append(def_id)
+    return true
+}
+
+fn collect_all_enum_def_ids(map<string, value> type_decls) → list<int> {
+    mut list<int> ids ← []
+    let list<string> keys ← sort via asc from type_decls.keys()
+
+    for from keys let k {
+        let value decl_obj ← type_decls[k]
+        let value kind_val ← value.get(decl_obj, "kind")
+
+        if kind_val ⊨ map<string, value> and value.get(kind_val, "Enum") ⊭ none {
+            let value id_val ← value.get(decl_obj, "def_id")
+
+            if id_val ⊨ int {
+                ids.append(id_val ↦ int ⊥ -1)
+            }
+        }
+    }
+
+    return sort via asc from ids let r {
+        return pad_num(r)
+    }
+}
+
+fn allocate_unique_type_names(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → map<string, string> {
+    mut map<string, string> out ← empty
+    mut map<string, bool> used ← empty
+
+    for from ordered_ids let did {
+        let string key ← "§"(did)
+        let RawAdtDraft draft ← drafts[key]
+        mut string cand ← draft.base_faber_name
+
+        if used.has(cand) {
+            cand ← "§_§"(draft.base_faber_name, did)
+            mut int attempt ← 1
+
+            for ∞ while used.has(cand) {
+                cand ← "§_§_§"(draft.base_faber_name, did, attempt)
+                attempt ↑
+            }
+        }
+
+        used[cand] ← true
+        out[key] ← cand
+    }
+
+    return out
+}
+
+fn count_union_variant_names(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → map<string, int> {
+    mut map<string, int> counts ← empty
+
+    for from ordered_ids let did {
+        let RawAdtDraft draft ← drafts["§"(did)]
+
+        if draft.faber_kind ≢ ADT_KIND_TAGGED_UNION then continue
+
+        for from draft.variants let v {
+            let string vname ← guard_type_name(to_pascal_case(v.rust_name))
+            let int prev ← when counts.has(vname) then counts[vname] else 0
+            counts[vname] ← prev + 1
+        }
+    }
+
+    return counts
+}
+
+fn resolve_dep_faber_name(int ∪ none dep_id, string fallback, map<string, string> type_names) → string {
+    if dep_id ≢ null {
+        let string key ← "§"(dep_id)
+
+        if type_names.has(key) then return type_names[key]
+    }
+
+    return fallback
+}
+
+fn finalize_adts(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → list<LoweredAdt> {
+    let map<string, string> type_names ← allocate_unique_type_names(ordered_ids, drafts)
+    let map<string, int> union_var_counts ← count_union_variant_names(ordered_ids, drafts)
+    mut map<string, bool> used_union_variants ← empty
+    mut map<string, bool> used_fns ← empty
+    mut list<LoweredAdt> out ← []
+
+    for from ordered_ids let did {
+        let RawAdtDraft draft ← drafts["§"(did)]
+        let string adt_name ← type_names["§"(did)]
+        let string adt_snake ← to_snake_case(adt_name)
+        mut list<AdtVariant> variants ← []
+        let list<RawVariantDraft> sorted_variants ← sort via asc from draft.variants let r {
+            return pad_num(r.variant_id)
+        }
+
+        for from sorted_variants let rv {
+            let string raw_vname ← guard_type_name(to_pascal_case(rv.rust_name))
+            mut string vname ← raw_vname
+
+            if draft.faber_kind ≡ ADT_KIND_TAGGED_UNION {
+                if union_var_counts[raw_vname] ≻ 1 or used_union_variants.has(vname) {
+                    vname ← "§§"(adt_name, raw_vname)
+                }
+
+                mut int vattempt ← 1
+
+                for ∞ while used_union_variants.has(vname) {
+                    vname ← "§§_§"(adt_name, raw_vname, vattempt)
+                    vattempt ↑
+                }
+
+                used_union_variants[vname] ← true
+            }
+
+            let string ctor_base ← guard_fn_name("§_§"(adt_snake, to_snake_case(rv.rust_name)))
+            mut string ctor_name ← ctor_base
+
+            if used_fns.has(ctor_name) {
+                ctor_name ← "§_§"(ctor_base, rv.variant_id)
+                mut int attempt ← 1
+
+                for ∞ while used_fns.has(ctor_name) {
+                    ctor_name ← "§_§_§"(ctor_base, rv.variant_id, attempt)
+                    attempt ↑
+                }
+            }
+
+            used_fns[ctor_name] ← true
+            mut list<AdtField> fields ← []
+
+            for from rv.fields let rf {
+                let string resolved_fty ← resolve_dep_faber_name(rf.adt_def_id, rf.faber_type, type_names)
+                fields.append(AdtField { index ← rf.index, rust_name ← rf.rust_name, faber_name ← rf.faber_name, rust_type ← rf.rust_type, faber_type ← resolved_fty, is_unicode_scalar ← rf.is_unicode_scalar, adt_def_id ← rf.adt_def_id })
+            }
+
+            variants.append(AdtVariant { variant_id ← rv.variant_id, discriminant ← rv.discriminant, rust_name ← rv.rust_name, faber_name ← vname, kind ← rv.kind, constructor_name ← ctor_name, fields ← fields })
+        }
+
+        out.append(LoweredAdt { def_id ← draft.def_id, typed_id ← draft.typed_id, rust_path ← draft.rust_path, canonical_key ← draft.canonical_key, diagnostic_item ← draft.diagnostic_item, faber_name ← adt_name, faber_kind ← draft.faber_kind, is_public ← true, variants ← variants })
+    }
+
+    return out
+}
+
+fn render_adt_decl(LoweredAdt adt, mut list<string> lines) → void {
+    lines.append("@ public")
+
+    if adt.faber_kind ≡ ADT_KIND_UNIT_ENUM {
+        lines.append("enum § {"(adt.faber_name))
+        mut int i ← 0
+
+        for from adt.variants let v {
+            let string comma ← when i + 1 ≺ adt.variants.length() then "," else ""
+            lines.append("    §§"(v.faber_name, comma))
+            i ↑
+        }
+
+        lines.append("}")
+        return
+    }
+
+    lines.append("union § {"(adt.faber_name))
+    mut int i ← 0
+
+    for from adt.variants let v {
+        let string comma ← when i + 1 ≺ adt.variants.length() then "," else ""
+
+        if v.fields.length() ≡ 0 {
+            lines.append("    §§"(v.faber_name, comma))
+        }
+        else {
+            lines.append("    § {"(v.faber_name))
+
+            for from v.fields let f {
+                lines.append("        § §"(f.faber_type, f.faber_name))
+            }
+
+            lines.append("    }§"(comma))
+        }
+
+        i ↑
+    }
+
+    lines.append("}")
+}
+
+fn render_adt_constructors(LoweredAdt adt, mut list<string> lines) → void {
+    for from adt.variants let v {
+        lines.append("")
+        lines.append("@ public")
+
+        if v.fields.length() ≡ 0 {
+            lines.append("fn §() → § {"(v.constructor_name, adt.faber_name))
+
+            if adt.faber_kind ≡ ADT_KIND_UNIT_ENUM {
+                lines.append("    return §.§"(adt.faber_name, v.faber_name))
+            }
+            else {
+                lines.append("    return variant §"(v.faber_name))
+            }
+
+            lines.append("}")
+            continue
+        }
+
+        let AdtField f ← v.fields[0]
+        lines.append("fn §(§ §) → § {"(v.constructor_name, f.faber_type, f.faber_name, adt.faber_name))
+
+        if f.is_unicode_scalar {
+            lines.append("    if § ≻ § or (§ ≽ § and § ≼ §) {"(f.faber_name, UNICODE_MAX, f.faber_name, SURROGATE_START, f.faber_name, SURROGATE_END))
+            lines.append("        panic " + «"invalid Unicode scalar value: §"(» + f.faber_name + ")")
+            lines.append("    }")
+            lines.append("")
+        }
+
+        lines.append("    return variant § { § ← § }"(v.faber_name, f.faber_name, f.faber_name))
+        lines.append("}")
+    }
+}
+
+fn render_adts_source(list<LoweredAdt> adts) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    mut bool first ← true
+
+    for from adts let adt {
+        if ¬ first {
+            lines.append("")
+        }
+
+        first ← false
+        render_adt_decl(adt, mut lines)
+        render_adt_constructors(adt, mut lines)
+    }
+
+    return lines.join("\n") + "\n"
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn opt_int_value(int ∪ none n) → value {
+    if n ≢ null then return n ↦ value
+
+    return null
+}
+
+fn field_to_value(AdtField f) → value {
+    mut map<string, value> obj ← empty
+    obj["adt_def_id"] ← opt_int_value(f.adt_def_id)
+    obj["faber_name"] ← f.faber_name ↦ value
+    obj["faber_type"] ← f.faber_type ↦ value
+    obj["index"] ← f.index ↦ value
+    obj["is_unicode_scalar"] ← f.is_unicode_scalar ↦ value
+    obj["rust_name"] ← f.rust_name ↦ value
+    obj["rust_type"] ← f.rust_type ↦ value
+    return obj ↦ value
+}
+
+fn variant_to_value(AdtVariant v) → value {
+    mut list<value> fvals ← []
+
+    for from v.fields let f {
+        fvals.append(field_to_value(f))
+    }
+
+    mut map<string, value> obj ← empty
+    obj["constructor_name"] ← v.constructor_name ↦ value
+    obj["discriminant"] ← v.discriminant ↦ value
+    obj["faber_name"] ← v.faber_name ↦ value
+    obj["fields"] ← fvals ↦ value
+    obj["kind"] ← v.kind ↦ value
+    obj["rust_name"] ← v.rust_name ↦ value
+    obj["variant_id"] ← v.variant_id ↦ value
+    return obj ↦ value
+}
+
+fn adt_to_value(LoweredAdt adt) → value {
+    mut list<value> vvals ← []
+
+    for from adt.variants let v {
+        vvals.append(variant_to_value(v))
+    }
+
+    mut map<string, value> obj ← empty
+    obj["canonical_key"] ← adt.canonical_key ↦ value
+    obj["def_id"] ← adt.def_id ↦ value
+    obj["diagnostic_item"] ← opt_str_value(adt.diagnostic_item)
+    obj["faber_kind"] ← adt.faber_kind ↦ value
+    obj["faber_name"] ← adt.faber_name ↦ value
+    obj["is_public"] ← adt.is_public ↦ value
+    obj["rust_path"] ← adt.rust_path ↦ value
+    obj["typed_id"] ← adt.typed_id ↦ value
+    obj["variants"] ← vvals ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn manifest_to_value(generics.TargetWidthInfo ∪ none width_info, list<LoweredAdt> adts) → value {
+    mut list<value> adt_vals ← []
+
+    for from adts let adt {
+        adt_vals.append(adt_to_value(adt))
+    }
+
+    mut map<string, value> root ← empty
+    root["adts"] ← adt_vals ↦ value
+    root["schema_version"] ← MANIFEST_SCHEMA_VERSION ↦ value
+    root["stage"] ← STAGE_LOWER ↦ value
+
+    if width_info ≢ null {
+        root["isize_type"] ← width_info.isize_type ↦ value
+        root["pointer_width_bits"] ← width_info.pointer_width_bits ↦ value
+        root["target"] ← width_info.target ↦ value
+        root["usize_type"] ← width_info.usize_type ↦ value
+    }
+    else {
+        root["isize_type"] ← null
+        root["pointer_width_bits"] ← null
+        root["target"] ← null
+        root["usize_type"] ← null
+    }
+
+    return root ↦ value
+}
+
+@ public
+fn manifest_to_json(generics.TargetWidthInfo ∪ none width_info, list<LoweredAdt> adts) → string {
+    do {
+        let json doc ↤ manifest_to_value(width_info, adts)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize ADT manifest JSON: §"(err)
+    }
+}
+
+fn empty_failure(generics.TargetWidthInfo ∪ none width_info, list<diagnostic.Diagnostic> diags) → AdtLoweringResult {
+    let value mv ← manifest_to_value(width_info, [])
+    let string mj ← manifest_to_json(width_info, [])
+    return AdtLoweringResult { ok ← false, target_width ← width_info, adts ← [], by_def_id ← empty, by_faber_name ← empty, faber_source ← "", manifest_value ← mv, manifest_json ← mj, diagnostics ← diags }
+}
+
+@ public
+fn lower_adts(value llbc_tree, list<int> target_def_ids, int ∪ none expected_pointer_width) → AdtLoweringResult {
+    let generics.TargetWidthResult tw_res ← generics.resolve_target_width(llbc_tree, expected_pointer_width)
+
+    if tw_res.error ≢ null or tw_res.info ≡ null {
+        let diagnostic.Diagnostic err ← when tw_res.error ≢ null then tw_res.error else lower_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "failed to resolve target pointer width")
+        return empty_failure(null, [err])
+    }
+
+    let generics.TargetWidthInfo width_info ← tw_res.info
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊭ map<string, value> {
+        return empty_failure(width_info, [lower_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "LLBC input missing `translated` object")])
+    }
+
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let map<string, string> files ← build_file_map(translated)
+    let map<string, value> type_decls ← index_ok_type_decls(translated)
+    let list<int> requested ← when target_def_ids.length() ≻ 0 then target_def_ids else collect_all_enum_def_ids(type_decls)
+
+    if requested.length() ≡ 0 {
+        return empty_failure(width_info, [lower_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "no enum type declarations selected for ADT lowering")])
+    }
+
+    mut AdtLowerCtx ctx ← AdtLowerCtx { width_info ← width_info, decl_index ← decl_index, files ← files, type_decls ← type_decls, visit_state ← empty, drafts ← empty, order ← [], diagnostics ← [] }
+
+    for from requested let did {
+        let bool ? ← draft_adt(mut ctx, did)
+    }
+
+    if ctx.diagnostics.length() ≻ 0 {
+        return empty_failure(width_info, ctx.diagnostics)
+    }
+
+    let list<LoweredAdt> adts ← finalize_adts(ctx.order, ctx.drafts)
+    mut map<string, LoweredAdt> by_def_id ← empty
+    mut map<string, LoweredAdt> by_faber_name ← empty
+
+    for from adts let adt {
+        by_def_id["§"(adt.def_id)] ← adt
+        by_faber_name[adt.faber_name] ← adt
+    }
+
+    let string src ← render_adts_source(adts)
+    let value mv ← manifest_to_value(width_info, adts)
+    let string mj ← manifest_to_json(width_info, adts)
+    return AdtLoweringResult { ok ← true, target_width ← width_info, adts ← adts, by_def_id ← by_def_id, by_faber_name ← by_faber_name, faber_source ← src, manifest_value ← mv, manifest_json ← mj, diagnostics ← [] }
+}
+
+@ public
+fn lookup_variant_by_id(LoweredAdt adt, int variant_id) → AdtVariant ∪ none {
+    for from adt.variants let v {
+        if v.variant_id ≡ variant_id then return v
+    }
+
+    return null
+}
+
+fn agg_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → AggregateLowerResult {
+    return AggregateLowerResult { ok ← false, agg ← null, error ← lower_diag(reason, item, source, message) }
+}
+
+fn op_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → OperandDecodeResult {
+    return OperandDecodeResult { op ← null, error ← lower_diag(reason, item, source, message) }
+}
+
+fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → OperandDecodeResult {
+    let value raw ← unwrap_untagged(const_val)
+
+    if raw ⊭ map<string, value> {
+        return op_err(REASON_PAYLOAD_MISMATCH, item, source, "constant aggregate operand must be an object")
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+    let value ty_val ← value.get(raw, "ty")
+
+    if kind_val ⊭ map<string, value> {
+        return op_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported constant operand kind in aggregate")
+    }
+
+    let value char_val ← value.get(kind_val, "Char")
+
+    if char_val ⊭ none {
+        if ty_val ⊭ none {
+            let value raw_ty ← unwrap_untagged(ty_val)
+            let value scalar_ty ← value.get(raw_ty, "Scalar")
+
+            if scalar_ty ⊭ string or scalar_ty ↦ string ⊥ "" ≢ "Char" {
+                return op_err(REASON_PAYLOAD_MISMATCH, item, source, "char constant carries non-char type annotation")
+            }
+        }
+
+        mut int ∪ none cp ← null
+
+        if char_val ⊨ string {
+            cp ← decode_utf8_single_scalar(char_val ↦ string ⊥ "")
+        }
+        elif char_val ⊨ int {
+            let int n ← char_val ↦ int ⊥ -1
+
+            if is_valid_unicode_scalar(n) {
+                cp ← n
+            }
+        }
+
+        if cp ≡ null {
+            return op_err(REASON_PAYLOAD_MISMATCH, item, source, "invalid Unicode scalar value in char constant operand")
+        }
+
+        return OperandDecodeResult { op ← DecodedOperand { rust_type ← "char", faber_type ← "u32", expr ← "§"(cp) }, error ← null }
+    }
+
+    let value int_val ← value.get(kind_val, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        let value uval ← value.get(int_val, "Unsigned")
+
+        if uval ⊨ list<value> {
+            let list<value> parts ↤ uval ⊥ []
+
+            if parts.length() ≡ 2 and parts[0] ⊨ string and parts[1] ⊨ string {
+                let string tag ← parts[0] ↦ string ⊥ ""
+
+                if tag ≡ "Usize" {
+                    let string raw_num ← parts[1] ↦ string ⊥ ""
+                    let string concrete_tag ← when width_info.pointer_width_bits ≡ 32 then "U32" else "U64"
+                    mut map<string, value> synth_int ← empty
+                    synth_int["Unsigned"] ← [concrete_tag ↦ value, raw_num ↦ value] ↦ value
+                    mut map<string, value> synth_kind ← empty
+                    synth_kind["Integer"] ← synth_int ↦ value
+                    mut map<string, value> synth_const ← empty
+                    synth_const["kind"] ← synth_kind ↦ value
+                    let lower_scalar.ScalarConstResult sc ← lower_scalar.decode_scalar_constant(synth_const ↦ value, item, source)
+
+                    if sc.error ≢ null or sc.const_val ≡ null {
+                        let diagnostic.Diagnostic err ← when sc.error ≢ null then sc.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "invalid usize constant operand")
+                        return OperandDecodeResult { op ← null, error ← err }
+                    }
+
+                    return OperandDecodeResult { op ← DecodedOperand { rust_type ← "usize", faber_type ← width_info.usize_type, expr ← sc.const_val.literal }, error ← null }
+                }
+            }
+        }
+
+        let value sval ← value.get(int_val, "Signed")
+
+        if sval ⊨ list<value> {
+            let list<value> parts ↤ sval ⊥ []
+
+            if parts.length() ≡ 2 and parts[0] ⊨ string and parts[1] ⊨ string {
+                let string tag ← parts[0] ↦ string ⊥ ""
+
+                if tag ≡ "Isize" {
+                    let string raw_num ← parts[1] ↦ string ⊥ ""
+                    let string concrete_tag ← when width_info.pointer_width_bits ≡ 32 then "I32" else "I64"
+                    mut map<string, value> synth_int ← empty
+                    synth_int["Signed"] ← [concrete_tag ↦ value, raw_num ↦ value] ↦ value
+                    mut map<string, value> synth_kind ← empty
+                    synth_kind["Integer"] ← synth_int ↦ value
+                    mut map<string, value> synth_const ← empty
+                    synth_const["kind"] ← synth_kind ↦ value
+                    let lower_scalar.ScalarConstResult sc ← lower_scalar.decode_scalar_constant(synth_const ↦ value, item, source)
+
+                    if sc.error ≢ null or sc.const_val ≡ null {
+                        let diagnostic.Diagnostic err ← when sc.error ≢ null then sc.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "invalid isize constant operand")
+                        return OperandDecodeResult { op ← null, error ← err }
+                    }
+
+                    return OperandDecodeResult { op ← DecodedOperand { rust_type ← "isize", faber_type ← width_info.isize_type, expr ← sc.const_val.literal }, error ← null }
+                }
+            }
+        }
+    }
+
+    let lower_scalar.ScalarConstResult sc ← lower_scalar.decode_scalar_constant(raw, item, source)
+
+    if sc.error ≢ null or sc.const_val ≡ null {
+        let diagnostic.Diagnostic err ← when sc.error ≢ null then sc.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "invalid scalar constant operand")
+        return OperandDecodeResult { op ← null, error ← err }
+    }
+
+    return OperandDecodeResult { op ← DecodedOperand { rust_type ← sc.const_val.ty.name, faber_type ← sc.const_val.ty.name, expr ← sc.const_val.literal }, error ← null }
+}
+
+fn decode_place_type(AdtLoweringResult lowered, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> {
+        return field_ty_err(REASON_PAYLOAD_MISMATCH, item, source, "aggregate field place missing valid `ty` object")
+    }
+
+    let generics.TargetWidthInfo ∪ none wi ← lowered.target_width
+
+    if wi ≡ null {
+        return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "missing target width info during aggregate lowering")
+    }
+
+    let value scalar_val ← value.get(raw, "Scalar")
+
+    if scalar_val ⊭ none {
+        return resolve_scalar_field_type(scalar_val, wi, item, source)
+    }
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊭ int {
+            return field_ty_err(REASON_PAYLOAD_MISMATCH, item, source, "ADT operand type missing integer `id`")
+        }
+
+        let string dkey ← "§"(id_val ↦ int ⊥ -1)
+
+        if ¬ lowered.by_def_id.has(dkey) {
+            return field_ty_err(REASON_PAYLOAD_MISMATCH, item, source, "ADT operand type `type:§` is not a lowered ADT"(dkey))
+        }
+
+        let LoweredAdt adt ← lowered.by_def_id[dkey]
+        return field_ty_ok(adt.rust_path, adt.faber_name, false, adt.def_id)
+    }
+
+    let string ∪ none tkey ← first_map_key(raw)
+    return field_ty_err(REASON_PAYLOAD_MISMATCH, item, source, "unsupported aggregate operand type `§`"(tkey ⁇ "unknown"))
+}
+
+fn decode_place_operand(AdtLoweringResult lowered, value place_val, map<string, string> local_exprs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → OperandDecodeResult {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> {
+        return op_err(REASON_PAYLOAD_MISMATCH, item, source, "aggregate place operand must be an object")
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+    let value local_val ← when kind_val ⊨ map<string, value> then value.get(kind_val, "Local") else null
+
+    if local_val ⊭ int {
+        return op_err(REASON_UNSUPPORTED_LAYOUT, item, source, "aggregate operand must read a direct local slot")
+    }
+
+    let int lid ← local_val ↦ int ⊥ -1
+    let string lkey ← "§"(lid)
+    let string expr ← when local_exprs.has(lkey) then local_exprs[lkey] else "l_§"(lid)
+    let FieldTypeResult fty ← decode_place_type(lowered, value.get(raw, "ty"), item, source)
+
+    if fty.error ≢ null or fty.ty ≡ null {
+        let diagnostic.Diagnostic err ← when fty.error ≢ null then fty.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "failed to decode aggregate operand place type")
+        return OperandDecodeResult { op ← null, error ← err }
+    }
+
+    return OperandDecodeResult { op ← DecodedOperand { rust_type ← fty.ty.rust_type, faber_type ← fty.ty.faber_type, expr ← expr }, error ← null }
+}
+
+fn decode_operand(AdtLoweringResult lowered, value op_val, map<string, string> local_exprs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → OperandDecodeResult {
+    if op_val ⊭ map<string, value> {
+        return op_err(REASON_PAYLOAD_MISMATCH, item, source, "aggregate field operand must be an object")
+    }
+
+    let value const_val ← value.get(op_val, "Const")
+
+    if const_val ⊭ none {
+        let generics.TargetWidthInfo ∪ none wi ← lowered.target_width
+
+        if wi ≡ null {
+            return op_err(REASON_UNSUPPORTED_LAYOUT, item, source, "missing target width info during constant operand decode")
+        }
+
+        return decode_const_operand(const_val, wi, item, source)
+    }
+
+    let value move_val ← value.get(op_val, "Move")
+
+    if move_val ⊭ none {
+        return decode_place_operand(lowered, move_val, local_exprs, item, source)
+    }
+
+    let value copy_val ← value.get(op_val, "Copy")
+
+    if copy_val ⊭ none {
+        if copy_val ⊨ list<value> {
+            let list<value> parts ↤ copy_val ⊥ []
+
+            if parts.length() ≽ 1 {
+                return decode_place_operand(lowered, parts[0], local_exprs, item, source)
+            }
+        }
+
+        return decode_place_operand(lowered, copy_val, local_exprs, item, source)
+    }
+
+    let string ∪ none key ← first_map_key(op_val)
+    return op_err(REASON_PAYLOAD_MISMATCH, item, source, "unsupported aggregate operand kind `§`"(key ⁇ "unknown"))
+}
+
+@ public
+fn lower_aggregate(AdtLoweringResult lowered, value agg_val, map<string, string> local_exprs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AggregateLowerResult {
+    if ¬ lowered.ok {
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "cannot lower aggregate without a valid ADT lowering result")
+    }
+
+    if agg_val ⊭ list<value> {
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "Charon `Aggregate` payload must be a [kind, operands] pair")
+    }
+
+    let list<value> agg_parts ↤ agg_val ⊥ []
+
+    if agg_parts.length() ≢ 2 or agg_parts[0] ⊭ map<string, value> or agg_parts[1] ⊭ list<value> {
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "malformed Charon `Aggregate` payload")
+    }
+
+    let value adt_info ← value.get(agg_parts[0], "Adt")
+
+    if adt_info ⊭ list<value> {
+        let string ∪ none kname ← first_map_key(agg_parts[0])
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported aggregate kind `§` (only `Aggregate::Adt` is supported)"(kname ⁇ "unknown"))
+    }
+
+    let list<value> adt_tuple ↤ adt_info ⊥ []
+
+    if adt_tuple.length() ≺ 2 or adt_tuple[0] ⊭ map<string, value> {
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "malformed `Aggregate::Adt` tuple")
+    }
+
+    let value type_ref ← adt_tuple[0]
+    let value variant_id_val ← adt_tuple[1]
+
+    if adt_tuple.length() ≽ 3 and adt_tuple[2] ⊭ none {
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "union field aggregates are not supported")
+    }
+
+    if value.get(type_ref, "builtin") ⊭ none {
+        let string bname ← value.get(type_ref, "builtin") ↦ string ⊥ "builtin"
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported builtin aggregate type `§`"(bname))
+    }
+
+    if has_unresolved_ref_generics(type_ref) {
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "aggregate references ADT with unresolved generic arguments")
+    }
+
+    let value def_id_val ← value.get(type_ref, "id")
+
+    if def_id_val ⊭ int {
+        return agg_err(REASON_UNKNOWN_VARIANT_TAG, item, source, "aggregate ADT reference missing integer `id`")
+    }
+
+    let int def_id ← def_id_val ↦ int ⊥ -1
+    let string dkey ← "§"(def_id)
+
+    if ¬ lowered.by_def_id.has(dkey) {
+        return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "aggregate references unlowered ADT `type:§`"(def_id))
+    }
+
+    if variant_id_val ⊭ int {
+        return agg_err(REASON_UNKNOWN_VARIANT_TAG, item, source, "aggregate for `type:§` missing integer variant tag id"(def_id))
+    }
+
+    let int vid ← variant_id_val ↦ int ⊥ -1
+    let LoweredAdt adt ← lowered.by_def_id[dkey]
+    let AdtVariant ∪ none found_var ← lookup_variant_by_id(adt, vid)
+
+    if found_var ≡ null {
+        return agg_err(REASON_UNKNOWN_VARIANT_TAG, item, source, "unknown or out-of-range variant tag `§` for ADT `§` (`type:§`)"(vid, adt.faber_name, def_id))
+    }
+
+    let list<value> operands ↤ agg_parts[1] ⊥ []
+
+    if operands.length() ≢ found_var.fields.length() {
+        return agg_err(REASON_PAYLOAD_MISMATCH, item, source, "variant `§::§` expects § payload field(s), got §"(adt.faber_name, found_var.rust_name, found_var.fields.length(), operands.length()))
+    }
+
+    mut list<string> exprs ← []
+    mut list<string> ftypes ← []
+    mut int i ← 0
+
+    for from operands let op_val {
+        let AdtField expected ← found_var.fields[i]
+        let OperandDecodeResult decoded ← decode_operand(lowered, op_val, local_exprs, item, source)
+
+        if decoded.error ≢ null or decoded.op ≡ null {
+            let diagnostic.Diagnostic err ← when decoded.error ≢ null then decoded.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "failed to decode aggregate operand")
+            return AggregateLowerResult { ok ← false, agg ← null, error ← err }
+        }
+
+        let DecodedOperand op ← decoded.op
+
+        if op.rust_type ≢ expected.rust_type or op.faber_type ≢ expected.faber_type {
+            return agg_err(REASON_PAYLOAD_MISMATCH, item, source, "variant `§::§` field `§` expects `§` (`§`), got `§` (`§`)"(adt.faber_name, found_var.rust_name, expected.rust_name, expected.rust_type, expected.faber_type, op.rust_type, op.faber_type))
+        }
+
+        exprs.append(op.expr)
+        ftypes.append(expected.faber_type)
+        i ↑
+    }
+
+    let string call_expr ← "§(§)"(found_var.constructor_name, exprs.join(", "))
+    let LoweredAggregate agg ← LoweredAggregate { def_id ← adt.def_id, adt_faber_name ← adt.faber_name, variant_id ← found_var.variant_id, variant_rust_name ← found_var.rust_name, variant_faber_name ← found_var.faber_name, constructor_name ← found_var.constructor_name, field_faber_types ← ftypes, faber_expr ← call_expr }
+    return AggregateLowerResult { ok ← true, agg ← agg, error ← null }
+}
