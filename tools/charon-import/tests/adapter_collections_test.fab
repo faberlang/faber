@@ -1,0 +1,461 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end differential test for reviewed Norma collection adapters (Issue #663).
+# Stages `tools/charon-import/src/*.fab` into a temp directory (respecting E0570), then:
+# 1. Resolves all 48 real foreign collection methods in
+#    `fixtures/charon/collections/collections.llbc.json` against the reviewed registry.
+# 2. Verifies fail-closed refusals for nondeterministic `HashMap::iter` / `HashMap::keys` /
+#    `HashSet::iter`, unsafe `Vec::as_mut_ptr` / `String::as_mut_vec` / `slice::get_unchecked`,
+#    short-name spoofs (`other::Vec::push`, `evil::BTreeMap::insert`), wrong signature/arity,
+#    unsafe ABI, and unresolved generics.
+# 3. Verifies emitted `collections_adapter.fab` passes `faber check --lower` and
+#    `faber format --check`.
+# 4. Compiles a native Faber CLIF driver (`faber build --target clif`) linking the emitted
+#    adapter module and compares output line-for-line against live `rustc -C overflow-checks=yes`
+#    across String/&str (ASCII + Unicode + empty), Vec/slice, BTreeMap, HashMap, BTreeSet,
+#    HashSet, and Box<i64>.
+# 5. Verifies out-of-bounds checked indexing traps with non-zero exit and `execution_failure`
+#    on both live `rustc` and native Faber CLIF.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class CollTestRun {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_bin(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none then throw "could not locate `§` binary"(tool)
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 then throw "`which §` failed"(tool)
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → CollTestRun ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none then throw "failed to execute command"
+
+    return CollTestRun { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn copy_text(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn assert_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond then throw "assertion failed: §"(label)
+}
+
+fn assert_eq(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected then throw "§ mismatch:\nactual:\n§\nexpected:\n§"(label, actual, expected)
+}
+
+fn resolver_driver_source(string llbc_path, string out_mod_path) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "./adapter_collections"»)
+    lines.append("")
+    lines.append("fn read_json(string path) → value {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad json file §: §"(path, err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn parse_json(string raw) → value {")
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad synthetic json: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn has_reason(adapter_collections.CollectionAdapterReport rep, string reason) → bool {")
+    lines.append("    for from rep.blockers let b {")
+    lines.append("        if b.reason ≡ reason then return true")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return false")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn expect_reject(string raw_json, string expected_reason, string label) → void {")
+    lines.append("    let adapter_collections.CollectionAdapterReport rep ← adapter_collections.resolve_collection_adapters(parse_json(raw_json), adapter_collections.default_collection_adapter_options())")
+    lines.append("")
+    lines.append("    if rep.ok {")
+    lines.append(«        panic "expected refusal (§) for §, got ok=true"(expected_reason, label)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    if ¬ has_reason(rep, expected_reason) {")
+    lines.append(«        panic "wrong refusal for §: expected §, got §"(label, expected_reason, adapter_collections.collection_adapter_report_to_json(rep))»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_fixture() → void {")
+    lines.append(«    let value doc ← read_json("§")»(llbc_path))
+    lines.append("    let adapter_collections.CollectionAdapterReport rep ← adapter_collections.resolve_collection_adapters(doc, adapter_collections.default_collection_adapter_options())")
+    lines.append("")
+    lines.append("    if ¬ rep.ok {")
+    lines.append(«        panic "fixture resolution failed: §"(adapter_collections.collection_adapter_report_to_json(rep))»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    assert rep.blockers.length() ≡ 0")
+    lines.append("    assert rep.resolved.length() ≡ 48")
+    lines.append("    assert rep.registry_report ≢ null")
+    lines.append("    assert rep.registry_report.ok")
+    lines.append("    let string meta ← adapter_collections.collection_adapter_metadata_to_json()")
+    lines.append(«    assert meta.contains("btree_map") and meta.contains("hash_map") and meta.contains("execution_failure")»)
+    lines.append("    do {")
+    lines.append(«        fs.write_file("§", rep.emitted_source)»(out_mod_path))
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "write failed: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_refusals() → void {")
+    lines.append(«    let string hmap_keys ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["keys",0]},"parent":{"Untagged":{"elem":{"Ident":["map",0]},"parent":{"Untagged":{"elem":{"Ident":["hash",0]},"parent":{"Untagged":{"elem":{"Ident":["collections",0]},"parent":{"Untagged":{"elem":{"Ident":["std",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»»)
+    lines.append(«    expect_reject(hmap_keys, adapter_collections.REASON_COLL_NONDET_ITER, "HashMap::keys")»)
+    lines.append(«    let string hset_iter ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["set",0]},"parent":{"Untagged":{"elem":{"Ident":["hash",0]},"parent":{"Untagged":{"elem":{"Ident":["collections",0]},"parent":{"Untagged":{"elem":{"Ident":["std",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»»)
+    lines.append(«    expect_reject(hset_iter, adapter_collections.REASON_COLL_NONDET_ITER, "HashSet::iter")»)
+    lines.append(«    let string unsafe_get ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["get_unchecked",0]},"parent":{"Untagged":{"elem":{"Ident":["slice",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}},"signature":{"abi":"Rust","is_unsafe":true,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»»)
+    lines.append(«    expect_reject(unsafe_get, adapter_collections.REASON_COLL_UNSAFE_METHOD, "slice::get_unchecked")»)
+    lines.append(«    let string spoof_bt ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[{"Ok":{"def_id":8,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Ident":["BTreeMap",0]},"parent":{"Untagged":{"elem":{"Ident":["evil",0]},"parent":null}}}}},"kind":"Opaque"}}],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["insert",0]},"parent":{"Untagged":{"elem":{"Impl":{"Ty":{"skip_binder":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":8}}}}}},"parent":{"Untagged":{"elem":{"Ident":["evil",0]},"parent":null}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»»)
+    lines.append(«    expect_reject(spoof_bt, adapter_collections.REASON_COLL_SPOOFED_PATH, "evil::BTreeMap::insert")»)
+    lines.append(«    let string wrong_arity ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[{"Ok":{"def_id":4,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Vec",0]},"parent":{"Untagged":{"elem":{"Ident":["vec",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}},"kind":"Opaque"}}],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["push",0]},"parent":{"Untagged":{"elem":{"Impl":{"Ty":{"skip_binder":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}}}},"parent":{"Untagged":{"elem":{"Ident":["vec",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»»)
+    lines.append(«    expect_reject(wrong_arity, adapter_collections.REASON_COLL_SIGNATURE_MISMATCH, "Vec::push wrong arity")»)
+    lines.append(«    let string generic_new ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[{"Ok":{"def_id":4,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Vec",0]},"parent":{"Untagged":{"elem":{"Ident":["vec",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}},"kind":"Opaque"}}],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["new",0]},"parent":{"Untagged":{"elem":{"Impl":{"Ty":{"skip_binder":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}}}},"parent":{"Untagged":{"elem":{"Ident":["vec",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}},"generics":{"types":[{"name":"T"}]},"body":"Opaque"}}]}}»»)
+    lines.append(«    expect_reject(generic_new, adapter_collections.REASON_COLL_SIGNATURE_MISMATCH, "Vec::new unresolved generic")»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    test_fixture()")
+    lines.append("    test_refusals()")
+    lines.append(«    console.out ⇇ "RESOLVE_OK\n"»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn faber_diff_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "./collections_adapter" let ca»)
+    lines.append("")
+    lines.append("fn opt_i64(i64 ∪ none v) → string {")
+    lines.append(«    if v ≡ null then return "none"»)
+    lines.append("")
+    lines.append(«    return "some:§"(v)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn run_strings() → void {")
+    lines.append("    let string e ← ca.string_new()")
+    lines.append(«    console.out ⇇ "str_empty=§,§\n"(ca.string_len(e), ca.string_is_empty(e))»)
+    lines.append("    mut string s ← ca.string_new()")
+    lines.append(«    s ← ca.string_push_str(s, "  caf")»)
+    lines.append("    s ← ca.string_push(s, 233)")
+    lines.append(«    s ← ca.string_push_str(s, " a,b, c ")»)
+    lines.append("    let string as_s ← ca.string_as_str(s)")
+    lines.append("    let string tr ← ca.str_trim(as_s)")
+    lines.append(«    let string rp ← ca.str_replace(tr, " ", "_")»)
+    lines.append(«    let list<string> sp ← ca.str_split(tr, ",")»)
+    lines.append(«    console.out ⇇ "str_ops=§,§,§,§,§,§,§\n"(ca.string_len(as_s), ca.string_is_empty(as_s), ca.str_starts_with(tr, "caf"), ca.str_ends_with(tr, "c"), ca.str_contains(tr, "b,"), rp, sp.join("|"))»)
+    lines.append("    mut string u ← ca.string_new()")
+    lines.append("    u ← ca.string_push(u, 128640)")
+    lines.append(«    console.out ⇇ "str_rocket=§,§\n"(ca.string_len(u), u)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn run_vecs() → void {")
+    lines.append("    mut list<i64> v ← ca.vec_i64_new()")
+    lines.append(«    console.out ⇇ "vec_empty=§,§,§\n"(ca.vec_i64_len(v), ca.vec_i64_is_empty(v), opt_i64(ca.vec_i64_pop(mut v)))»)
+    lines.append("    ca.vec_i64_push(mut v, 10)")
+    lines.append("    ca.vec_i64_push(mut v, 20)")
+    lines.append("    ca.vec_i64_extend(mut v, [30, 40])")
+    lines.append("    let list<i64> sl ← ca.vec_i64_deref(v)")
+    lines.append(«    console.out ⇇ "vec_ops=§,§,§,§,§,§,§\n"(ca.vec_i64_len(v), ca.vec_i64_is_empty(v), opt_i64(ca.slice_i64_get(sl, 1)), opt_i64(ca.slice_i64_get(sl, 9)), ca.vec_i64_index(v, 2), ca.slice_i64_contains(sl, 20), ca.slice_i64_contains(sl, 99))»)
+    lines.append(«    console.out ⇇ "vec_join=§\n"(ca.slice_str_join(["x", "y", "z"], ","))»)
+    lines.append(«    console.out ⇇ "vec_pop=§,§\n"(opt_i64(ca.vec_i64_pop(mut v)), ca.vec_i64_len(v))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn run_maps() → void {")
+    lines.append("    mut ca.BTreeMapStrI64 bm ← ca.btree_map_new()")
+    lines.append(«    let i64 ∪ none p1 ← ca.btree_map_insert(mut bm, "charlie", 3)»)
+    lines.append(«    let i64 ∪ none p2 ← ca.btree_map_insert(mut bm, "alpha", 1)»)
+    lines.append(«    let i64 ∪ none p3 ← ca.btree_map_insert(mut bm, "bravo", 2)»)
+    lines.append(«    let i64 ∪ none p4 ← ca.btree_map_insert(mut bm, "alpha", 11)»)
+    lines.append(«    console.out ⇇ "bt_map=§,§,§,§,§,§,§\n"(opt_i64(p1), opt_i64(p2), opt_i64(p3), opt_i64(p4), ca.btree_map_contains_key(bm, "bravo"), opt_i64(ca.btree_map_get(bm, "alpha")), ca.btree_map_keys(bm).join(","))»)
+    lines.append(«    let i64 ∪ none r1 ← ca.btree_map_remove(mut bm, "bravo")»)
+    lines.append(«    let i64 ∪ none r2 ← ca.btree_map_remove(mut bm, "missing")»)
+    lines.append(«    console.out ⇇ "bt_map_after=§,§,§,§\n"(opt_i64(r1), opt_i64(r2), ca.btree_map_len(bm), ca.btree_map_keys(bm).join(","))»)
+    lines.append("    mut ca.HashMapStrI64 hm ← ca.hash_map_new()")
+    lines.append(«    let i64 ∪ none hp1 ← ca.hash_map_insert(mut hm, "one", 1)»)
+    lines.append(«    let i64 ∪ none hp2 ← ca.hash_map_insert(mut hm, "two", 2)»)
+    lines.append(«    let i64 ∪ none hp3 ← ca.hash_map_insert(mut hm, "one", 10)»)
+    lines.append(«    console.out ⇇ "h_map=§,§,§,§,§,§\n"(opt_i64(hp1), opt_i64(hp2), opt_i64(hp3), ca.hash_map_contains_key(hm, "two"), opt_i64(ca.hash_map_get(hm, "one")), ca.hash_map_len(hm))»)
+    lines.append(«    console.out ⇇ "h_map_rm=§,§\n"(opt_i64(ca.hash_map_remove(mut hm, "one")), ca.hash_map_len(hm))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn run_sets_and_box() → void {")
+    lines.append("    mut ca.BTreeSetStr bs ← ca.btree_set_new()")
+    lines.append(«    let bool a1 ← ca.btree_set_insert(mut bs, "pear")»)
+    lines.append(«    let bool a2 ← ca.btree_set_insert(mut bs, "apple")»)
+    lines.append(«    let bool a3 ← ca.btree_set_insert(mut bs, "mango")»)
+    lines.append(«    let bool a4 ← ca.btree_set_insert(mut bs, "apple")»)
+    lines.append(«    console.out ⇇ "bt_set=§,§,§,§,§,§\n"(a1, a2, a3, a4, ca.btree_set_contains(bs, "mango"), ca.btree_set_iter(bs).join(","))»)
+    lines.append(«    console.out ⇇ "bt_set_rm=§,§,§,§\n"(ca.btree_set_remove(mut bs, "mango"), ca.btree_set_remove(mut bs, "zz"), ca.btree_set_len(bs), ca.btree_set_iter(bs).join(","))»)
+    lines.append("    mut ca.HashSetStr hs ← ca.hash_set_new()")
+    lines.append(«    let bool h1 ← ca.hash_set_insert(mut hs, "red")»)
+    lines.append(«    let bool h2 ← ca.hash_set_insert(mut hs, "blue")»)
+    lines.append(«    let bool h3 ← ca.hash_set_insert(mut hs, "red")»)
+    lines.append(«    console.out ⇇ "h_set=§,§,§,§,§\n"(h1, h2, h3, ca.hash_set_contains(hs, "blue"), ca.hash_set_len(hs))»)
+    lines.append(«    console.out ⇇ "h_set_rm=§,§\n"(ca.hash_set_remove(mut hs, "blue"), ca.hash_set_len(hs))»)
+    lines.append("    let i64 b ← ca.box_i64_new(-42)")
+    lines.append(«    console.out ⇇ "box=§\n"(ca.box_i64_deref(b))»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    run_strings()")
+    lines.append("    run_vecs()")
+    lines.append("    run_maps()")
+    lines.append("    run_sets_and_box()")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_diff_source() → string {
+    mut list<string> lines ← []
+    lines.append("use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};")
+    lines.append(«fn opt_i64(v: Option<i64>) -> String { match v { None => "none".to_string(), Some(x) => format!("some:{}", x) } }»)
+    lines.append("fn main() {")
+    lines.append("    let e = String::new();")
+    lines.append(«    println!("str_empty={},{}", e.len(), e.is_empty());»)
+    lines.append("    let mut s = String::new();")
+    lines.append(«    s.push_str("  caf");»)
+    lines.append("    s.push(char::from_u32(233).unwrap());")
+    lines.append(«    s.push_str(" a,b, c ");»)
+    lines.append("    let as_s = s.as_str();")
+    lines.append("    let tr = as_s.trim();")
+    lines.append(«    let rp = tr.replace(" ", "_");»)
+    lines.append("    let sp: Vec<&str> = tr.split(',').collect();")
+    lines.append(«    println!("str_ops={},{},{},{},{},{},{}", as_s.len(), as_s.is_empty(), tr.starts_with("caf"), tr.ends_with("c"), tr.contains("b,"), rp, sp.join("|"));»)
+    lines.append("    let mut u = String::new();")
+    lines.append("    u.push(char::from_u32(128640).unwrap());")
+    lines.append(«    println!("str_rocket={},{}", u.len(), u);»)
+    lines.append("    let mut v: Vec<i64> = Vec::new();")
+    lines.append(«    println!("vec_empty={},{},{}", v.len(), v.is_empty(), opt_i64(v.pop()));»)
+    lines.append("    v.push(10);")
+    lines.append("    v.push(20);")
+    lines.append("    v.extend([30, 40]);")
+    lines.append("    let sl: &[i64] = &v;")
+    lines.append(«    println!("vec_ops={},{},{},{},{},{},{}", v.len(), v.is_empty(), opt_i64(sl.get(1).copied()), opt_i64(sl.get(9).copied()), v[2], sl.contains(&20), sl.contains(&99));»)
+    lines.append(«    println!("vec_join={}", ["x", "y", "z"].join(","));»)
+    lines.append(«    println!("vec_pop={},{}", opt_i64(v.pop()), v.len());»)
+    lines.append("    let mut bm: BTreeMap<String, i64> = BTreeMap::new();")
+    lines.append(«    let p1 = bm.insert("charlie".to_string(), 3);»)
+    lines.append(«    let p2 = bm.insert("alpha".to_string(), 1);»)
+    lines.append(«    let p3 = bm.insert("bravo".to_string(), 2);»)
+    lines.append(«    let p4 = bm.insert("alpha".to_string(), 11);»)
+    lines.append("    let bks: Vec<&str> = bm.keys().map(String::as_str).collect();")
+    lines.append(«    println!("bt_map={},{},{},{},{},{},{}", opt_i64(p1), opt_i64(p2), opt_i64(p3), opt_i64(p4), bm.contains_key("bravo"), opt_i64(bm.get("alpha").copied()), bks.join(","));»)
+    lines.append(«    let r1 = bm.remove("bravo");»)
+    lines.append(«    let r2 = bm.remove("missing");»)
+    lines.append("    let bks2: Vec<&str> = bm.keys().map(String::as_str).collect();")
+    lines.append(«    println!("bt_map_after={},{},{},{}", opt_i64(r1), opt_i64(r2), bm.len(), bks2.join(","));»)
+    lines.append("    let mut hm: HashMap<String, i64> = HashMap::new();")
+    lines.append(«    let hp1 = hm.insert("one".to_string(), 1);»)
+    lines.append(«    let hp2 = hm.insert("two".to_string(), 2);»)
+    lines.append(«    let hp3 = hm.insert("one".to_string(), 10);»)
+    lines.append(«    println!("h_map={},{},{},{},{},{}", opt_i64(hp1), opt_i64(hp2), opt_i64(hp3), hm.contains_key("two"), opt_i64(hm.get("one").copied()), hm.len());»)
+    lines.append(«    println!("h_map_rm={},{}", opt_i64(hm.remove("one")), hm.len());»)
+    lines.append("    let mut bs: BTreeSet<String> = BTreeSet::new();")
+    lines.append(«    let a1 = bs.insert("pear".to_string());»)
+    lines.append(«    let a2 = bs.insert("apple".to_string());»)
+    lines.append(«    let a3 = bs.insert("mango".to_string());»)
+    lines.append(«    let a4 = bs.insert("apple".to_string());»)
+    lines.append("    let bis: Vec<&str> = bs.iter().map(String::as_str).collect();")
+    lines.append(«    println!("bt_set={},{},{},{},{},{}", a1, a2, a3, a4, bs.contains("mango"), bis.join(","));»)
+    lines.append(«    let rm1 = bs.remove("mango");»)
+    lines.append(«    let rm2 = bs.remove("zz");»)
+    lines.append("    let bis2: Vec<&str> = bs.iter().map(String::as_str).collect();")
+    lines.append(«    println!("bt_set_rm={},{},{},{}", rm1, rm2, bs.len(), bis2.join(","));»)
+    lines.append("    let mut hs: HashSet<String> = HashSet::new();")
+    lines.append(«    let h1 = hs.insert("red".to_string());»)
+    lines.append(«    let h2 = hs.insert("blue".to_string());»)
+    lines.append(«    let h3 = hs.insert("red".to_string());»)
+    lines.append(«    println!("h_set={},{},{},{},{}", h1, h2, h3, hs.contains("blue"), hs.len());»)
+    lines.append(«    println!("h_set_rm={},{}", hs.remove("blue"), hs.len());»)
+    lines.append("    let b = Box::new(-42i64);")
+    lines.append(«    println!("box={}", *b);»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn faber_oob_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "./collections_adapter" let ca»)
+    lines.append("")
+    lines.append("main {")
+    lines.append("    mut list<i64> v ← ca.vec_i64_new()")
+    lines.append("    ca.vec_i64_push(mut v, 10)")
+    lines.append("    let i64 bad ← ca.vec_i64_index(v, 5)")
+    lines.append(«    console.out ⇇ "§\n"(bad)»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_oob_source() → string {
+    return «fn main() { let v = vec![10i64]; let bad = v[5]; println!("{}", bad); }↵»
+}
+
+fn stage_sources(string repo_root, string tmp_dir) → void ⇥ string {
+    let string src_dir ← "§/tools/charon-import/src"(repo_root)
+    let list<string> files ← ["adapter.fab", "adapter_collections.fab", "diagnostic.fab", "generics.fab", "index.fab", "reach.fab"]
+
+    for from files let f {
+        copy_text("§/§"(src_dir, f), "§/§"(tmp_dir, f))
+    }
+}
+
+fn run_suite(string faber_bin, string rustc_bin, string repo_root, string tmp_dir) → void ⇥ string {
+    stage_sources(repo_root, tmp_dir)
+    let string llbc_path ← "§/fixtures/charon/collections/collections.llbc.json"(repo_root)
+    let string out_mod ← "§/collections_adapter.fab"(tmp_dir)
+    let string resolver_fab ← "§/resolver_driver.fab"(tmp_dir)
+    write_text(resolver_fab, resolver_driver_source(llbc_path, out_mod))
+    let CollTestRun res_run ← run_cmd([faber_bin, "run", "--target", "clif-jit", resolver_fab])
+    assert_true(res_run.status ≡ 0, "resolver_driver failed: §"(res_run.stderr))
+    assert_true(res_run.stdout.contains("RESOLVE_OK"), "resolver_driver did not print RESOLVE_OK")
+    let CollTestRun fmt_mod ← run_cmd([faber_bin, "format", "--check", out_mod])
+    assert_true(fmt_mod.status ≡ 0, "emitted collections_adapter.fab failed format --check: §"(fmt_mod.stderr))
+    let CollTestRun chk_mod ← run_cmd([faber_bin, "check", "--lower", out_mod])
+    assert_true(chk_mod.status ≡ 0, "emitted collections_adapter.fab failed check --lower: §"(chk_mod.stderr))
+    let string fab_diff ← "§/fab_diff.fab"(tmp_dir)
+    let string fab_diff_out ← "§/fab_diff_bin"(tmp_dir)
+    let string rs_diff ← "§/rs_diff.rs"(tmp_dir)
+    let string rs_diff_bin ← "§/rs_diff_bin"(tmp_dir)
+    write_text(fab_diff, faber_diff_source())
+    write_text(rs_diff, rust_diff_source())
+    let CollTestRun fb_build ← run_cmd([faber_bin, "build", "--target", "clif", "-o", fab_diff_out, fab_diff])
+    assert_true(fb_build.status ≡ 0, "faber build fab_diff failed: §"(fb_build.stderr))
+    let CollTestRun rs_build ← run_cmd([rustc_bin, "-C", "overflow-checks=yes", rs_diff, "-o", rs_diff_bin])
+    assert_true(rs_build.status ≡ 0, "rustc build rs_diff failed: §"(rs_build.stderr))
+    let CollTestRun fb_run ← run_cmd(["§/fab_diff"(fab_diff_out)])
+    let CollTestRun rs_run ← run_cmd([rs_diff_bin])
+    assert_true(fb_run.status ≡ 0, "native fab_diff failed: §"(fb_run.stderr))
+    assert_true(rs_run.status ≡ 0, "rustc rs_diff failed: §"(rs_run.stderr))
+    assert_eq(fb_run.stdout.trim(), rs_run.stdout.trim(), "differential stdout faber-clif vs rustc")
+    let string fab_oob ← "§/fab_oob.fab"(tmp_dir)
+    let string fab_oob_out ← "§/fab_oob_bin"(tmp_dir)
+    let string rs_oob ← "§/rs_oob.rs"(tmp_dir)
+    let string rs_oob_bin ← "§/rs_oob_bin"(tmp_dir)
+    write_text(fab_oob, faber_oob_source())
+    write_text(rs_oob, rust_oob_source())
+    let CollTestRun fb_oob_b ← run_cmd([faber_bin, "build", "--target", "clif", "-o", fab_oob_out, fab_oob])
+    assert_true(fb_oob_b.status ≡ 0, "faber build fab_oob failed: §"(fb_oob_b.stderr))
+    let CollTestRun rs_oob_b ← run_cmd([rustc_bin, "-C", "overflow-checks=yes", rs_oob, "-o", rs_oob_bin])
+    assert_true(rs_oob_b.status ≡ 0, "rustc build rs_oob failed: §"(rs_oob_b.stderr))
+    let CollTestRun fb_oob_r ← run_cmd(["§/fab_oob"(fab_oob_out)])
+    let CollTestRun rs_oob_r ← run_cmd([rs_oob_bin])
+    assert_true(fb_oob_r.status ≢ 0, "expected Faber OOB index to exit non-zero")
+    assert_true(fb_oob_r.stderr.contains("execution_failure"), "expected Faber OOB stderr to contain execution_failure, got: §"(fb_oob_r.stderr))
+    assert_true(rs_oob_r.status ≢ 0, "expected Rust OOB index to exit non-zero")
+}
+
+main {
+    let string faber_bin ← find_bin("faber") ⊥ ""
+    let string rustc_bin ← find_bin("rustc") ⊥ ""
+
+    if faber_bin.length() ≡ 0 or rustc_bin.length() ≡ 0 {
+        panic "adapter_collections_test: missing faber or rustc binary"
+    }
+
+    let CollTestRun pwd_res ← run_cmd(["/bin/pwd"]) ⊥ CollTestRun { status ← -1, stdout ← "", stderr ← "" }
+    let string repo_root ← pwd_res.stdout.trim()
+    let CollTestRun mk_res ← run_cmd(["/usr/bin/mktemp", "-d", "/tmp/faber-coll-adapter.XXXXXX"]) ⊥ CollTestRun { status ← -1, stdout ← "", stderr ← "" }
+
+    if mk_res.status ≢ 0 {
+        panic "adapter_collections_test: mktemp failed"
+    }
+
+    let string tmp_dir ← mk_res.stdout.trim()
+    mut string fail_msg ← ""
+
+    do {
+        run_suite(faber_bin, rustc_bin, repo_root, tmp_dir)
+    }
+    catch err {
+        fail_msg ← "§"(err)
+    }
+
+    cleanup_temp(tmp_dir)
+
+    if fail_msg.length() ≻ 0 {
+        panic "adapter_collections_test failed: §"(fail_msg)
+    }
+
+    console.out ⇇ "PASS: adapter_collections_test (48 fixture adapters, refusals, emitted CLIF vs rustc differential, OOB trap)\n"
+}

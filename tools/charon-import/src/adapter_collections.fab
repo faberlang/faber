@@ -1,0 +1,1459 @@
++++ toml
+locale = "en"
+
++++ faber
+# Reviewed Norma collection adapters for `charon-import` (Issue #663).
+# Extends `adapter.fab` (#455) and `adapter_chars.fab` (#462) with a reviewed
+# Norma registry covering core Rust emitter container types:
+#   - `alloc::string::String` / `core::str` / `alloc::str` -> Faber `string`
+#   - `alloc::vec::Vec<T>` / `core::slice` / `alloc::slice` -> Faber `list<T>`
+#     (checked indexing explicitly panics with `execution_failure` on out-of-bounds)
+#   - `alloc::collections::btree::map::BTreeMap<K, V>` -> Faber `BTreeMapStrI64`
+#     (guaranteed ascending sorted-key iteration)
+#   - `std::collections::hash::map::HashMap<K, V>` -> Faber `HashMapStrI64`
+#     (nondeterministic `iter`/`keys`/`values`/`into_iter` refused unless opted in)
+#   - `alloc::collections::btree::set::BTreeSet<T>` -> Faber `BTreeSetStr`
+#     (guaranteed ascending sorted iteration)
+#   - `std::collections::hash::set::HashSet<T>` -> Faber `HashSetStr`
+#     (nondeterministic `iter`/`into_iter` refused unless opted in)
+#   - `alloc::boxed::Box<T>` -> transparent value unwrap (`box_new`, `box_deref`)
+#
+# All matches enforce exact canonical Rust path, owner impl type, safe Rust ABI,
+# no unresolved generics, and concrete normalized monomorphic signature matching.
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./adapter"
+
+import from "./diagnostic"
+
+import from "./generics"
+
+import from "./index"
+
+import from "./reach"
+
+@ public
+const string STAGE_COLLECTIONS_ADAPTER = "adapter_collections"
+
+@ public
+const string COLLECTIONS_ADAPTER_FILE = "collections_adapter.fab"
+
+@ public
+const string COLLECTIONS_ADAPTER_MODULE = "./collections_adapter"
+
+@ public
+const string COLLECTIONS_ADAPTER_VERSION = "1.0.0"
+
+@ public
+const string REASON_COLL_SPOOFED_PATH = "collection_spoofed_path"
+
+@ public
+const string REASON_COLL_SIGNATURE_MISMATCH = "collection_signature_mismatch"
+
+@ public
+const string REASON_COLL_UNSAFE_METHOD = "collection_unreviewed_unsafe_method"
+
+@ public
+const string REASON_COLL_NONDET_ITER = "nondeterministic_iteration_forbidden"
+
+@ public
+const string REASON_COLL_DUPLICATE = "collection_duplicate_adapter"
+
+@ public
+const string REASON_COLL_UNKNOWN_METHOD = "collection_unknown_method"
+
+@ public
+const string REASON_COLL_INVALID_WIDTH = "collection_unsupported_pointer_width"
+
+@ public
+class CollectionAdapterOptions {
+    let bool allow_nondeterministic_hashmap_iter
+    let bool require_known_charon_version
+    let string expected_charon_version
+}
+
+@ public
+class CollectionFamilyMeta {
+    let string family
+    let string rust_type
+    let string faber_carrier
+    let string storage_cost
+    let string traversal_cost
+    let string determinism
+    let string trap_behavior
+}
+
+@ public
+class CollectionAdapterSpec {
+    let string adapter_id
+    let string family
+    let string rust_path
+    let string owner_type
+    let string method_name
+    let list<string> expected_inputs
+    let string expected_output
+    let string faber_symbol
+    let bool nondeterministic
+    let list<string> preconditions
+}
+
+@ public
+class CollectionResolvedUse {
+    let string target_id
+    let string family
+    let string rust_path
+    let string adapter_id
+    let string version
+    let string faber_module
+    let string faber_symbol
+    let string adapter_file
+    let list<string> preconditions
+    let bool nondeterministic
+}
+
+@ public
+class CollectionAdapterReport {
+    let bool ok
+    let list<CollectionResolvedUse> resolved
+    let list<diagnostic.Diagnostic> blockers
+    let list<CollectionFamilyMeta> metadata
+    let adapter.AdapterResolutionReport ∪ none registry_report
+    let string charon_version
+    let int pointer_width_bits
+    let string emitted_source
+}
+
+class CollDeclTables {
+    let map<string, value> raw_funs
+    let map<string, value> raw_types
+    let map<string, string> type_paths
+    let map<string, string> trait_paths
+    let string charon_version
+}
+
+class CollParsedCall {
+    let string target_id
+    let string plain_path
+    let string owner_type
+    let string method_name
+    let list<string> inputs
+    let string output
+    let bool is_safe_rust
+    let bool has_unresolved_generics
+    let bool is_foreign
+}
+
+class CollMatchPair {
+    let CollectionAdapterSpec spec
+    let string target_id
+}
+
+class CollResolveAcc {
+    mut list<CollectionResolvedUse> resolved = []
+    mut list<diagnostic.Diagnostic> blockers = []
+    mut map<string, bool> seen_ids = empty
+    mut list<CollMatchPair> matches = []
+    mut list<string> matched_fun_ids = []
+}
+
+@ public
+fn default_collection_adapter_options() → CollectionAdapterOptions {
+    return CollectionAdapterOptions { allow_nondeterministic_hashmap_iter ← false, require_known_charon_version ← false, expected_charon_version ← "0.1.343" }
+}
+
+@ public
+fn collection_family_metadata() → list<CollectionFamilyMeta> {
+    mut list<CollectionFamilyMeta> out ← []
+    out.append(CollectionFamilyMeta { family ← "string", rust_type ← "alloc::string::String / core::str", faber_carrier ← "string", storage_cost ← "O(N) UTF-8 buffer; string_len returns UTF-8 byte length in O(N) view", traversal_cost ← "O(N) byte/substring scans; O(1) push/push_str amortized", determinism ← "deterministic", trap_behavior ← "string_push panics on invalid Unicode scalar (surrogate or > U+10FFFF)" })
+    out.append(CollectionFamilyMeta { family ← "vec", rust_type ← "alloc::vec::Vec<T> / [T]", faber_carrier ← "list<T>", storage_cost ← "O(N) contiguous element storage", traversal_cost ← "O(1) amortized push/pop/len/get/index; O(N) contains/extend/join", determinism ← "deterministic", trap_behavior ← "vec_index / slice_index panic with execution_failure on idx < 0 or idx >= len; get/pop return none" })
+    out.append(CollectionFamilyMeta { family ← "btree_map", rust_type ← "alloc::collections::btree::map::BTreeMap<K, V>", faber_carrier ← "BTreeMapStrI64 (map<K, V> + sorted list<K>)", storage_cost ← "O(N) hash map + O(N) sorted key index", traversal_cost ← "O(1) avg lookup; O(N log N) insert on new key; O(N) sorted keys iteration", determinism ← "deterministic ascending key order", trap_behavior ← "get/remove return none when missing; never silently fabricates defaults" })
+    out.append(CollectionFamilyMeta { family ← "hash_map", rust_type ← "std::collections::hash::map::HashMap<K, V>", faber_carrier ← "HashMapStrI64 (map<K, V>)", storage_cost ← "O(N) hash map", traversal_cost ← "O(1) avg insert/get/contains_key/remove/len", determinism ← "non-iterating ops deterministic; iter/keys/values/into_iter forbidden by default", trap_behavior ← "get/remove return none when missing; fails closed on nondeterministic iteration" })
+    out.append(CollectionFamilyMeta { family ← "btree_set", rust_type ← "alloc::collections::btree::set::BTreeSet<T>", faber_carrier ← "BTreeSetStr (set<T> + sorted list<T>)", storage_cost ← "O(N) set + O(N) sorted element index", traversal_cost ← "O(1) avg contains; O(N log N) insert on new element; O(N) sorted iteration", determinism ← "deterministic ascending element order", trap_behavior ← "insert returns true iff newly inserted; remove returns true iff present" })
+    out.append(CollectionFamilyMeta { family ← "hash_set", rust_type ← "std::collections::hash::set::HashSet<T>", faber_carrier ← "HashSetStr (set<T>)", storage_cost ← "O(N) set", traversal_cost ← "O(1) avg insert/contains/remove/len", determinism ← "non-iterating ops deterministic; iter/into_iter forbidden by default", trap_behavior ← "insert/remove return bool; fails closed on nondeterministic iteration" })
+    out.append(CollectionFamilyMeta { family ← "box", rust_type ← "alloc::boxed::Box<T>", faber_carrier ← "T (transparent value wrapper)", storage_cost ← "O(1) inline value", traversal_cost ← "O(1) box_new and box_deref", determinism ← "deterministic", trap_behavior ← "infallible value wrap/unwrap" })
+    return out
+}
+
+fn coll_spec(string adapter_id, string family, string rust_path, string owner_type, string method_name, list<string> inputs, string output, string faber_symbol, bool nondet, list<string> preconds) → CollectionAdapterSpec {
+    return CollectionAdapterSpec { adapter_id ← adapter_id, family ← family, rust_path ← rust_path, owner_type ← owner_type, method_name ← method_name, expected_inputs ← inputs, expected_output ← output, faber_symbol ← faber_symbol, nondeterministic ← nondet, preconditions ← preconds }
+}
+
+@ public
+fn collection_adapter_catalog() → list<CollectionAdapterSpec> {
+    mut list<CollectionAdapterSpec> c ← []
+
+    # String / &str
+    c.append(coll_spec("coll.string.new", "string", "alloc::string::new", "alloc::string::String", "new", [], "alloc::string::String", "string_new", false, ["empty UTF-8 string"]))
+    c.append(coll_spec("coll.string.push", "string", "alloc::string::push", "alloc::string::String", "push", ["&mut alloc::string::String", "char"], "()", "string_push", false, ["valid Unicode scalar"]))
+    c.append(coll_spec("coll.string.push_str", "string", "alloc::string::push_str", "alloc::string::String", "push_str", ["&mut alloc::string::String", "&str"], "()", "string_push_str", false, ["valid UTF-8 slice"]))
+    c.append(coll_spec("coll.string.len", "string", "alloc::string::len", "alloc::string::String", "len", ["&alloc::string::String"], "usize", "string_len", false, ["returns UTF-8 byte length"]))
+    c.append(coll_spec("coll.string.is_empty", "string", "alloc::string::is_empty", "alloc::string::String", "is_empty", ["&alloc::string::String"], "bool", "string_is_empty", false, ["pure predicate"]))
+    c.append(coll_spec("coll.string.as_str", "string", "alloc::string::as_str", "alloc::string::String", "as_str", ["&alloc::string::String"], "&str", "string_as_str", false, ["immutable string view"]))
+    c.append(coll_spec("coll.str.starts_with", "string", "core::str::starts_with", "str", "starts_with", ["&str", "&str"], "bool", "str_starts_with", false, ["exact prefix match"]))
+    c.append(coll_spec("coll.str.ends_with", "string", "core::str::ends_with", "str", "ends_with", ["&str", "&str"], "bool", "str_ends_with", false, ["exact suffix match"]))
+    c.append(coll_spec("coll.str.contains", "string", "core::str::contains", "str", "contains", ["&str", "&str"], "bool", "str_contains", false, ["exact substring match"]))
+    c.append(coll_spec("coll.str.replace", "string", "alloc::str::replace", "str", "replace", ["&str", "&str", "&str"], "alloc::string::String", "str_replace", false, ["non-overlapping literal replace"]))
+    c.append(coll_spec("coll.str.trim", "string", "core::str::trim", "str", "trim", ["&str"], "&str", "str_trim", false, ["Unicode whitespace trim"]))
+    c.append(coll_spec("coll.str.split", "string", "core::str::split", "str", "split", ["&str", "char"], "core::str::iter::Split", "str_split", false, ["delimiter split preserving empties"]))
+
+    # Vec<i64> / &[T]
+    c.append(coll_spec("coll.vec.new", "vec", "alloc::vec::new", "alloc::vec::Vec", "new", [], "alloc::vec::Vec", "vec_i64_new", false, ["empty list<i64>"]))
+    c.append(coll_spec("coll.vec.push", "vec", "alloc::vec::push", "alloc::vec::Vec", "push", ["&mut alloc::vec::Vec", "i64"], "()", "vec_i64_push", false, ["amortized O(1) append"]))
+    c.append(coll_spec("coll.vec.pop", "vec", "alloc::vec::pop", "alloc::vec::Vec", "pop", ["&mut alloc::vec::Vec"], "core::option::Option", "vec_i64_pop", false, ["returns none when empty"]))
+    c.append(coll_spec("coll.vec.extend", "vec", "alloc::vec::extend", "alloc::vec::Vec", "extend", ["&mut alloc::vec::Vec", "&[i64]"], "()", "vec_i64_extend", false, ["appends slice elements in order"]))
+    c.append(coll_spec("coll.vec.len", "vec", "alloc::vec::len", "alloc::vec::Vec", "len", ["&alloc::vec::Vec"], "usize", "vec_i64_len", false, ["element count"]))
+    c.append(coll_spec("coll.vec.is_empty", "vec", "alloc::vec::is_empty", "alloc::vec::Vec", "is_empty", ["&alloc::vec::Vec"], "bool", "vec_i64_is_empty", false, ["pure predicate"]))
+    c.append(coll_spec("coll.vec.deref", "vec", "alloc::vec::deref", "alloc::vec::Vec", "deref", ["&alloc::vec::Vec"], "&[i64]", "vec_i64_deref", false, ["immutable slice view"]))
+    c.append(coll_spec("coll.vec.index", "vec", "alloc::vec::index", "alloc::vec::Vec", "index", ["&alloc::vec::Vec", "usize"], "&i64", "vec_i64_index", false, ["checked bounds trap (execution_failure)"]))
+    c.append(coll_spec("coll.slice.get", "vec", "core::slice::get", "[i64]", "get", ["&[i64]", "usize"], "core::option::Option", "slice_i64_get", false, ["returns none out-of-bounds"]))
+    c.append(coll_spec("coll.slice.contains", "vec", "core::slice::contains", "[i64]", "contains", ["&[i64]", "&i64"], "bool", "slice_i64_contains", false, ["linear equality scan"]))
+    c.append(coll_spec("coll.slice.join", "vec", "alloc::slice::join", "[&str]", "join", ["&[&str]", "&str"], "alloc::string::String", "slice_str_join", false, ["linear O(total_len) join"]))
+
+    # BTreeMap<String, i64>
+    c.append(coll_spec("coll.btree_map.new", "btree_map", "alloc::collections::btree::map::new", "alloc::collections::btree::map::BTreeMap", "new", [], "alloc::collections::btree::map::BTreeMap", "btree_map_new", false, ["empty sorted map"]))
+    c.append(coll_spec("coll.btree_map.insert", "btree_map", "alloc::collections::btree::map::insert", "alloc::collections::btree::map::BTreeMap", "insert", ["&mut alloc::collections::btree::map::BTreeMap", "alloc::string::String", "i64"], "core::option::Option", "btree_map_insert", false, ["maintains ascending key order"]))
+    c.append(coll_spec("coll.btree_map.contains_key", "btree_map", "alloc::collections::btree::map::contains_key", "alloc::collections::btree::map::BTreeMap", "contains_key", ["&alloc::collections::btree::map::BTreeMap", "&str"], "bool", "btree_map_contains_key", false, ["exact key lookup"]))
+    c.append(coll_spec("coll.btree_map.get", "btree_map", "alloc::collections::btree::map::get", "alloc::collections::btree::map::BTreeMap", "get", ["&alloc::collections::btree::map::BTreeMap", "&str"], "core::option::Option", "btree_map_get", false, ["returns none if absent"]))
+    c.append(coll_spec("coll.btree_map.keys", "btree_map", "alloc::collections::btree::map::keys", "alloc::collections::btree::map::BTreeMap", "keys", ["&alloc::collections::btree::map::BTreeMap"], "alloc::collections::btree::map::Keys", "btree_map_keys", false, ["guaranteed ascending sorted keys"]))
+    c.append(coll_spec("coll.btree_map.remove", "btree_map", "alloc::collections::btree::map::remove", "alloc::collections::btree::map::BTreeMap", "remove", ["&mut alloc::collections::btree::map::BTreeMap", "&str"], "core::option::Option", "btree_map_remove", false, ["returns removed value or none"]))
+    c.append(coll_spec("coll.btree_map.len", "btree_map", "alloc::collections::btree::map::len", "alloc::collections::btree::map::BTreeMap", "len", ["&alloc::collections::btree::map::BTreeMap"], "usize", "btree_map_len", false, ["entry count"]))
+
+    # HashMap<String, i64>
+    c.append(coll_spec("coll.hash_map.new", "hash_map", "std::collections::hash::map::new", "std::collections::hash::map::HashMap", "new", [], "std::collections::hash::map::HashMap", "hash_map_new", false, ["empty hash map"]))
+    c.append(coll_spec("coll.hash_map.insert", "hash_map", "std::collections::hash::map::insert", "std::collections::hash::map::HashMap", "insert", ["&mut std::collections::hash::map::HashMap", "alloc::string::String", "i64"], "core::option::Option", "hash_map_insert", false, ["returns previous value or none"]))
+    c.append(coll_spec("coll.hash_map.contains_key", "hash_map", "std::collections::hash::map::contains_key", "std::collections::hash::map::HashMap", "contains_key", ["&std::collections::hash::map::HashMap", "&str"], "bool", "hash_map_contains_key", false, ["exact key lookup"]))
+    c.append(coll_spec("coll.hash_map.get", "hash_map", "std::collections::hash::map::get", "std::collections::hash::map::HashMap", "get", ["&std::collections::hash::map::HashMap", "&str"], "core::option::Option", "hash_map_get", false, ["returns none if absent"]))
+    c.append(coll_spec("coll.hash_map.remove", "hash_map", "std::collections::hash::map::remove", "std::collections::hash::map::HashMap", "remove", ["&mut std::collections::hash::map::HashMap", "&str"], "core::option::Option", "hash_map_remove", false, ["returns removed value or none"]))
+    c.append(coll_spec("coll.hash_map.len", "hash_map", "std::collections::hash::map::len", "std::collections::hash::map::HashMap", "len", ["&std::collections::hash::map::HashMap"], "usize", "hash_map_len", false, ["entry count"]))
+
+    # BTreeSet<String>
+    c.append(coll_spec("coll.btree_set.new", "btree_set", "alloc::collections::btree::set::new", "alloc::collections::btree::set::BTreeSet", "new", [], "alloc::collections::btree::set::BTreeSet", "btree_set_new", false, ["empty sorted set"]))
+    c.append(coll_spec("coll.btree_set.insert", "btree_set", "alloc::collections::btree::set::insert", "alloc::collections::btree::set::BTreeSet", "insert", ["&mut alloc::collections::btree::set::BTreeSet", "alloc::string::String"], "bool", "btree_set_insert", false, ["maintains ascending order; returns true iff new"]))
+    c.append(coll_spec("coll.btree_set.contains", "btree_set", "alloc::collections::btree::set::contains", "alloc::collections::btree::set::BTreeSet", "contains", ["&alloc::collections::btree::set::BTreeSet", "&str"], "bool", "btree_set_contains", false, ["exact membership check"]))
+    c.append(coll_spec("coll.btree_set.iter", "btree_set", "alloc::collections::btree::set::iter", "alloc::collections::btree::set::BTreeSet", "iter", ["&alloc::collections::btree::set::BTreeSet"], "alloc::collections::btree::set::Iter", "btree_set_iter", false, ["guaranteed ascending sorted iteration"]))
+    c.append(coll_spec("coll.btree_set.remove", "btree_set", "alloc::collections::btree::set::remove", "alloc::collections::btree::set::BTreeSet", "remove", ["&mut alloc::collections::btree::set::BTreeSet", "&str"], "bool", "btree_set_remove", false, ["returns true iff removed"]))
+    c.append(coll_spec("coll.btree_set.len", "btree_set", "alloc::collections::btree::set::len", "alloc::collections::btree::set::BTreeSet", "len", ["&alloc::collections::btree::set::BTreeSet"], "usize", "btree_set_len", false, ["element count"]))
+
+    # HashSet<String>
+    c.append(coll_spec("coll.hash_set.new", "hash_set", "std::collections::hash::set::new", "std::collections::hash::set::HashSet", "new", [], "std::collections::hash::set::HashSet", "hash_set_new", false, ["empty hash set"]))
+    c.append(coll_spec("coll.hash_set.insert", "hash_set", "std::collections::hash::set::insert", "std::collections::hash::set::HashSet", "insert", ["&mut std::collections::hash::set::HashSet", "alloc::string::String"], "bool", "hash_set_insert", false, ["returns true iff new"]))
+    c.append(coll_spec("coll.hash_set.contains", "hash_set", "std::collections::hash::set::contains", "std::collections::hash::set::HashSet", "contains", ["&std::collections::hash::set::HashSet", "&str"], "bool", "hash_set_contains", false, ["exact membership check"]))
+    c.append(coll_spec("coll.hash_set.remove", "hash_set", "std::collections::hash::set::remove", "std::collections::hash::set::HashSet", "remove", ["&mut std::collections::hash::set::HashSet", "&str"], "bool", "hash_set_remove", false, ["returns true iff removed"]))
+    c.append(coll_spec("coll.hash_set.len", "hash_set", "std::collections::hash::set::len", "std::collections::hash::set::HashSet", "len", ["&std::collections::hash::set::HashSet"], "usize", "hash_set_len", false, ["element count"]))
+
+    # Box<i64>
+    c.append(coll_spec("coll.box.new", "box", "alloc::boxed::new", "alloc::boxed::Box", "new", ["i64"], "alloc::boxed::Box", "box_i64_new", false, ["transparent value wrap"]))
+    c.append(coll_spec("coll.box.deref", "box", "alloc::boxed::deref", "alloc::boxed::Box", "deref", ["&alloc::boxed::Box"], "&i64", "box_i64_deref", false, ["transparent value unwrap"]))
+    return c
+}
+
+fn coll_unwrap(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn coll_diag(string reason, string ∪ none item, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_COLLECTIONS_ADAPTER, reason, item, null, message)
+}
+
+fn coll_extract_name_nodes(value name_val) → list<value> {
+    mut list<value> reversed ← []
+    mut value current ← coll_unwrap(name_val)
+    mut int guard_count ← 0
+
+    for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
+        let value elem ← value.get(current, "elem")
+
+        if elem ⊭ none {
+            reversed.append(elem)
+            current ← coll_unwrap(value.get(current, "parent"))
+        }
+        else {
+            break
+        }
+
+        guard_count ↑
+    }
+
+    mut list<value> ordered ← []
+    mut int i ← reversed.length() - 1
+
+    for ∞ while i ≽ 0 {
+        ordered.append(reversed[i])
+        i ↓
+    }
+
+    return ordered
+}
+
+fn coll_elem_segment(value elem) → string ∪ none {
+    if elem ⊭ map<string, value> or value.get(elem, "Instantiated") ⊭ none then return null
+
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊨ list<value> {
+        let list<value> parts ↤ ident_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ string then return parts[0] ↦ string ⊥ ""
+    }
+
+    let value crate_val ← value.get(elem, "Crate")
+
+    if crate_val ⊨ string then return crate_val ↦ string ⊥ ""
+
+    return null
+}
+
+fn coll_plain_name_path(value name_val) → string {
+    let list<value> nodes ← coll_extract_name_nodes(name_val)
+    mut list<string> segs ← []
+
+    for from nodes let elem {
+        let string ∪ none seg ← coll_elem_segment(elem)
+
+        if seg ≢ null {
+            segs.append(seg)
+        }
+    }
+
+    return segs.join("::")
+}
+
+fn coll_collect_ok(value translated, string field_name, mut map<string, value> out) → void {
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int slot ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            out["§"(did)] ← ok_val
+        }
+
+        slot ↑
+    }
+}
+
+fn coll_build_plain_names(value translated, string field_name) → map<string, string> {
+    mut map<string, string> out ← empty
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return out
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int slot ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+            let string plain ← coll_plain_name_path(name_val)
+
+            if plain.length() ≻ 0 {
+                out["§"(did)] ← plain
+            }
+        }
+
+        slot ↑
+    }
+
+    return out
+}
+
+fn coll_build_tables(value llbc_tree) → CollDeclTables {
+    mut map<string, value> raw_funs ← empty
+    mut map<string, value> raw_types ← empty
+    mut map<string, string> type_paths ← empty
+    mut map<string, string> trait_paths ← empty
+    let string charon_ver ← value.get(llbc_tree, "charon_version") ↦ string ⊥ ""
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊨ map<string, value> {
+        coll_collect_ok(translated, "fun_decls", mut raw_funs)
+        coll_collect_ok(translated, "type_decls", mut raw_types)
+        type_paths ← coll_build_plain_names(translated, "type_decls")
+        trait_paths ← coll_build_plain_names(translated, "trait_decls")
+    }
+
+    return CollDeclTables { raw_funs ← raw_funs, raw_types ← raw_types, type_paths ← type_paths, trait_paths ← trait_paths, charon_version ← charon_ver }
+}
+
+fn coll_ascii_lower(string s) → string {
+    let list<b8> src ↤ s
+    mut list<b8> out ← []
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw_byte)
+        }
+    }
+
+    return out ↦ string ⊥ s
+}
+
+fn coll_fmt_scalar(value sc) → string {
+    if sc ⊨ string {
+        let string s ← sc ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return "bool"
+
+        if s ≡ "Char" then return "char"
+
+        return coll_ascii_lower(s)
+    }
+
+    let value int_val ← value.get(sc, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        let value sv ← value.get(int_val, "Signed")
+
+        if sv ⊨ string then return coll_ascii_lower(sv ↦ string ⊥ "")
+
+        let value uv ← value.get(int_val, "Unsigned")
+
+        if uv ⊨ string then return coll_ascii_lower(uv ↦ string ⊥ "")
+    }
+
+    let value fv ← value.get(sc, "Float")
+
+    if fv ⊨ string then return coll_ascii_lower(fv ↦ string ⊥ "")
+
+    return "scalar"
+}
+
+fn coll_fmt_adt(value adt_val, CollDeclTables tables) → string {
+    let value builtin_val ← value.get(adt_val, "builtin")
+
+    if builtin_val ⊨ string {
+        let string bname ← builtin_val ↦ string ⊥ ""
+
+        if bname ≡ "Str" then return "str"
+
+        if bname ≡ "Box" then return "alloc::boxed::Box"
+
+        if bname ≡ "Tuple" {
+            let value gts ← value.get(value.get(adt_val, "generics"), "types")
+
+            if gts ⊨ list<value> {
+                let list<value> ts ↤ gts ⊥ []
+                mut list<string> parts ← []
+
+                for from ts let t {
+                    parts.append(coll_fmt_type(t, tables))
+                }
+
+                return "(§)"(parts.join(", "))
+            }
+
+            return "()"
+        }
+    }
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊨ int {
+        let string key ← "§"(id_val ↦ int ⊥ -1)
+        let string ∪ none tp ← tables.type_paths.get(key)
+
+        if tp ≢ null then return tp
+
+        return "type:§"(key)
+    }
+
+    return "adt"
+}
+
+fn coll_fmt_ref_or_ptr(value raw, CollDeclTables tables) → string ∪ none {
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊨ list<value> {
+        let list<value> parts ↤ ref_val ⊥ []
+
+        if parts.length() ≽ 3 {
+            let string rk ← parts[2] ↦ string ⊥ ""
+            let string prefix ← when rk ≡ "Mut" or rk ≡ "TwoPhaseMut" then "&mut " else "&"
+            return "§§"(prefix, coll_fmt_type(parts[1], tables))
+        }
+    }
+
+    let value ptr_val ← value.get(raw, "RawPtr")
+
+    if ptr_val ⊨ list<value> {
+        let list<value> parts ↤ ptr_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            let string pk ← parts[1] ↦ string ⊥ ""
+            let string prefix ← when pk ≡ "Mut" then "*mut " else "*const "
+            return "§§"(prefix, coll_fmt_type(parts[0], tables))
+        }
+    }
+
+    return null
+}
+
+fn coll_fmt_type(value ty_val, CollDeclTables tables) → string {
+    let value raw ← coll_unwrap(ty_val)
+
+    if raw ⊨ string then return raw ↦ string ⊥ ""
+
+    if raw ⊭ map<string, value> then return "unknown"
+
+    let value sc ← value.get(raw, "Scalar")
+
+    if sc ⊭ none then return coll_fmt_scalar(sc)
+
+    let value adt ← value.get(raw, "Adt")
+
+    if adt ⊨ map<string, value> then return coll_fmt_adt(adt, tables)
+
+    let value slice_val ← value.get(raw, "Slice")
+
+    if slice_val ⊨ list<value> {
+        let list<value> parts ↤ slice_val ⊥ []
+        return when parts.length() ≽ 1 then "[§]"(coll_fmt_type(parts[0], tables)) else "[?]"
+    }
+
+    let string ∪ none rp ← coll_fmt_ref_or_ptr(raw, tables)
+    return when rp ≢ null then rp else "unknown"
+}
+
+fn coll_extract_owner(value name_val, CollDeclTables tables) → string {
+    let list<value> nodes ← coll_extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value impl_val ← value.get(elem, "Impl")
+
+        if impl_val ⊨ map<string, value> {
+            let value ty_impl ← value.get(impl_val, "Ty")
+
+            if ty_impl ⊨ map<string, value> {
+                return coll_fmt_type(value.get(ty_impl, "skip_binder"), tables)
+            }
+
+            let value trait_val ← value.get(impl_val, "Trait")
+
+            if trait_val ⊨ map<string, value> {
+                let value impl_trait ← coll_unwrap(value.get(trait_val, "impl_trait"))
+                let value sb ← value.get(impl_trait, "skip_binder")
+                let value tref ← when sb ⊭ none then sb else impl_trait
+                let value ts_val ← value.get(value.get(tref, "generics"), "types")
+
+                if ts_val ⊨ list<value> {
+                    let list<value> ts ↤ ts_val ⊥ []
+
+                    if ts.length() ≽ 1 then return coll_fmt_type(ts[0], tables)
+                }
+            }
+        }
+    }
+
+    return ""
+}
+
+fn coll_sig_safe_rust(value sig_val) → bool {
+    if sig_val ⊭ map<string, value> then return false
+
+    let value u ← value.get(sig_val, "is_unsafe")
+
+    if u ⊨ bool and u ↦ bool ⊥ false then return false
+
+    let value v ← value.get(sig_val, "is_variadic")
+
+    if v ⊨ bool and v ↦ bool ⊥ false then return false
+
+    let value a ← value.get(sig_val, "abi")
+
+    if a ⊨ string {
+        let string abi ← a ↦ string ⊥ ""
+
+        if abi.length() ≻ 0 and abi ≢ "Rust" then return false
+    }
+
+    return true
+}
+
+fn coll_has_unresolved_generics(value ok_val) → bool {
+    let value gens ← value.get(ok_val, "generics")
+
+    if gens ⊭ map<string, value> then return false
+
+    let list<string> keys ← ["types", "const_generics", "trait_clauses", "trait_type_constraints"]
+
+    for from keys let key {
+        let value arr ← value.get(gens, key)
+
+        if arr ⊨ list<value> {
+            let list<value> items ↤ arr ⊥ []
+
+            if items.length() ≻ 0 then return true
+        }
+    }
+
+    return false
+}
+
+fn coll_leaf_method(string plain_path) → string {
+    let list<string> parts ← plain_path.split("::")
+
+    if parts.length() ≡ 0 then return plain_path
+
+    return parts[parts.length() - 1]
+}
+
+fn coll_parse_fun_decl(string target_id, value ok_val, CollDeclTables tables) → CollParsedCall {
+    let value meta ← value.get(ok_val, "item_meta")
+    let value name_val ← value.get(meta, "name")
+    let string plain_path ← coll_plain_name_path(name_val)
+    let string owner ← coll_extract_owner(name_val, tables)
+    let string method ← coll_leaf_method(plain_path)
+    let value sig_val ← value.get(ok_val, "signature")
+    let value is_local ← value.get(meta, "is_local")
+    let bool is_foreign ← ¬ (is_local ⊨ bool and is_local ↦ bool ⊥ false)
+    mut list<string> inputs ← []
+
+    if sig_val ⊨ map<string, value> {
+        let value inv ← value.get(sig_val, "inputs")
+
+        if inv ⊨ list<value> {
+            let list<value> items ↤ inv ⊥ []
+
+            for from items let ty {
+                inputs.append(coll_fmt_type(ty, tables))
+            }
+        }
+    }
+
+    let string output ← when sig_val ⊨ map<string, value> then coll_fmt_type(value.get(sig_val, "output"), tables) else "unknown"
+    return CollParsedCall { target_id ← target_id, plain_path ← plain_path, owner_type ← owner, method_name ← method, inputs ← inputs, output ← output, is_safe_rust ← coll_sig_safe_rust(sig_val), has_unresolved_generics ← coll_has_unresolved_generics(ok_val), is_foreign ← is_foreign }
+}
+
+fn coll_is_unsafe_method_path(string path) → bool {
+    let list<string> banned ← ["alloc::vec::as_mut_ptr", "alloc::vec::as_ptr", "alloc::vec::set_len", "alloc::vec::from_raw_parts", "alloc::string::as_mut_vec", "alloc::string::from_raw_parts", "alloc::string::from_utf8_unchecked", "core::str::as_bytes_mut", "core::slice::get_unchecked", "core::slice::get_unchecked_mut", "alloc::boxed::into_raw", "alloc::boxed::from_raw"]
+
+    for from banned let b {
+        if path ≡ b then return true
+    }
+
+    return false
+}
+
+fn coll_is_nondet_iter_path(string path) → bool {
+    let list<string> nondet ← ["std::collections::hash::map::iter", "std::collections::hash::map::iter_mut", "std::collections::hash::map::keys", "std::collections::hash::map::values", "std::collections::hash::map::values_mut", "std::collections::hash::map::into_iter", "std::collections::hash::set::iter", "std::collections::hash::set::into_iter"]
+
+    for from nondet let p {
+        if path ≡ p then return true
+    }
+
+    return false
+}
+
+fn coll_is_collection_prefix(string path) → bool {
+    return path.starts_with("alloc::string::") or path.starts_with("alloc::str::") or path.starts_with("core::str::") or path.starts_with("alloc::vec::") or path.starts_with("core::slice::") or path.starts_with("alloc::slice::") or path.starts_with("alloc::collections::btree::map::") or path.starts_with("std::collections::hash::map::") or path.starts_with("alloc::collections::btree::set::") or path.starts_with("std::collections::hash::set::") or path.starts_with("alloc::boxed::")
+}
+
+fn coll_is_known_leaf_method(string method) → bool {
+    let list<string> leaves ← ["new", "push", "push_str", "pop", "extend", "len", "is_empty", "as_str", "starts_with", "ends_with", "contains", "contains_key", "replace", "trim", "split", "deref", "index", "get", "join", "insert", "remove", "keys", "iter", "as_mut_ptr", "as_mut_vec", "set_len", "get_unchecked"]
+
+    for from leaves let l {
+        if method ≡ l then return true
+    }
+
+    return false
+}
+
+fn coll_is_spoof_container_owner(string owner) → bool {
+    if owner.length() ≡ 0 then return false
+
+    let list<string> names ← ["String", "Vec", "BTreeMap", "HashMap", "BTreeSet", "HashSet", "Box"]
+
+    for from names let n {
+        if owner.ends_with("::§"(n)) or owner ≡ n then return true
+    }
+
+    return false
+}
+
+fn coll_is_drop_or_promoted(string path, value name_val) → bool {
+    if path.starts_with("core::panicking::") then return true
+
+    let list<value> nodes ← coll_extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        if value.get(elem, "Builtin") ⊭ none or value.get(elem, "PromotedConst") ⊭ none then return true
+    }
+
+    return false
+}
+
+fn coll_looks_spoofed(CollParsedCall call) → bool {
+    if ¬ coll_is_known_leaf_method(call.method_name) then return false
+
+    if coll_is_spoof_container_owner(call.owner_type) then return true
+
+    let list<string> markers ← ["::Vec::", "::String::", "::BTreeMap::", "::HashMap::", "::BTreeSet::", "::HashSet::"]
+
+    for from markers let mk {
+        if call.plain_path.contains(mk) then return true
+    }
+
+    return false
+}
+
+fn coll_handle_unmatched(CollParsedCall call, list<CollectionAdapterSpec> catalog, mut CollResolveAcc acc) → void {
+    let CollectionAdapterSpec ∪ none by_path ← coll_find_path_spec(catalog, call.plain_path)
+
+    if by_path ≢ null {
+        acc.blockers.append(coll_diag(REASON_COLL_SPOOFED_PATH, call.target_id, "collection method `§` owner mismatch: expected `§`, got `§`"(call.plain_path, by_path.owner_type, call.owner_type)))
+        return
+    }
+
+    if coll_is_collection_prefix(call.plain_path) {
+        acc.blockers.append(coll_diag(REASON_COLL_UNKNOWN_METHOD, call.target_id, "unreviewed collection method `§` on `§`"(call.plain_path, call.owner_type)))
+        return
+    }
+
+    if coll_looks_spoofed(call) {
+        acc.blockers.append(coll_diag(REASON_COLL_SPOOFED_PATH, call.target_id, "rejected spoofed short-name collection path `§` (owner `§`)"(call.plain_path, call.owner_type)))
+    }
+}
+
+fn coll_handle_nondet(CollParsedCall call, CollectionAdapterOptions opts, mut CollResolveAcc acc) → void {
+    if ¬ opts.allow_nondeterministic_hashmap_iter {
+        acc.blockers.append(coll_diag(REASON_COLL_NONDET_ITER, call.target_id, "refusing nondeterministic hash collection iteration `§` (set allow_nondeterministic_hashmap_iter=true to opt in)"(call.plain_path)))
+        return
+    }
+
+    let string fam ← when call.plain_path.contains("hash::set") then "hash_set" else "hash_map"
+    acc.resolved.append(CollectionResolvedUse { target_id ← call.target_id, family ← fam, rust_path ← call.plain_path, adapter_id ← "coll.hash.nondet_iter.opt_in", version ← COLLECTIONS_ADAPTER_VERSION, faber_module ← COLLECTIONS_ADAPTER_MODULE, faber_symbol ← "nondet_iter_opt_in", adapter_file ← COLLECTIONS_ADAPTER_FILE, preconditions ← ["caller opted in to nondeterministic hash iteration"], nondeterministic ← true })
+}
+
+fn coll_find_exact_spec(list<CollectionAdapterSpec> catalog, string path, string owner) → CollectionAdapterSpec ∪ none {
+    for from catalog let spec {
+        if spec.rust_path ≡ path and spec.owner_type ≡ owner then return spec
+    }
+
+    return null
+}
+
+fn coll_find_path_spec(list<CollectionAdapterSpec> catalog, string path) → CollectionAdapterSpec ∪ none {
+    for from catalog let spec {
+        if spec.rust_path ≡ path then return spec
+    }
+
+    return null
+}
+
+fn coll_sig_matches(CollectionAdapterSpec spec, CollParsedCall call, int width_bits) → bool {
+    if call.inputs.length() ≢ spec.expected_inputs.length() then return false
+
+    for exclusive call.inputs.length() let i {
+        let string got ← adapter.normalize_type_name(call.inputs[i], width_bits)
+        let string exp ← adapter.normalize_type_name(spec.expected_inputs[i], width_bits)
+
+        if got ≢ exp then return false
+    }
+
+    let string got_out ← adapter.normalize_type_name(call.output, width_bits)
+    let string exp_out ← adapter.normalize_type_name(spec.expected_output, width_bits)
+    return got_out ≡ exp_out
+}
+
+fn coll_build_registry_entry_from_index(CollectionAdapterSpec spec, index.DeclEntry entry, string charon_version, int width_bits) → adapter.AdapterEntry {
+    let index.SignatureSummary ∪ none sig_sum ← entry.signature
+    let list<string> raw_in ← when sig_sum ≢ null then sig_sum.inputs else []
+    let string raw_out ← when sig_sum ≢ null then sig_sum.output ⁇ "()" else "()"
+    let list<string> norm_in ← when sig_sum ≢ null then raw_in else []
+    let adapter.AdapterSignature sig ← adapter.AdapterSignature { inputs ← norm_in, output ← raw_out, pointer_width_bits ← width_bits }
+    let string digest ← adapter.compute_signature_digest(entry.path, sig, width_bits)
+    return adapter.AdapterEntry { adapter_id ← spec.adapter_id, version ← COLLECTIONS_ADAPTER_VERSION, rust_path ← entry.path, signature ← sig, preconditions ← spec.preconditions, faber_module ← COLLECTIONS_ADAPTER_MODULE, faber_symbol ← spec.faber_symbol, adapter_file ← COLLECTIONS_ADAPTER_FILE, expected_charon_version ← charon_version, expected_signature_digest ← digest }
+}
+
+fn coll_inspect_call(CollParsedCall call, value name_val, list<CollectionAdapterSpec> catalog, CollectionAdapterOptions opts, int width_bits, mut CollResolveAcc acc) → void {
+    if ¬ call.is_foreign then return
+
+    if coll_is_drop_or_promoted(call.plain_path, name_val) then return
+
+    if coll_is_unsafe_method_path(call.plain_path) {
+        acc.blockers.append(coll_diag(REASON_COLL_UNSAFE_METHOD, call.target_id, "refusing unreviewed unsafe collection method `§`"(call.plain_path)))
+        return
+    }
+
+    if coll_is_nondet_iter_path(call.plain_path) {
+        coll_handle_nondet(call, opts, mut acc)
+        return
+    }
+
+    let CollectionAdapterSpec ∪ none exact ← coll_find_exact_spec(catalog, call.plain_path, call.owner_type)
+
+    if exact ≡ null {
+        coll_handle_unmatched(call, catalog, mut acc)
+        return
+    }
+
+    if ¬ call.is_safe_rust {
+        acc.blockers.append(coll_diag(REASON_COLL_UNSAFE_METHOD, call.target_id, "collection adapter `§` requires safe Rust ABI"(exact.adapter_id)))
+        return
+    }
+
+    if call.has_unresolved_generics {
+        acc.blockers.append(coll_diag(REASON_COLL_SIGNATURE_MISMATCH, call.target_id, "collection adapter `§` requires monomorphic declaration without unresolved generics"(exact.adapter_id)))
+        return
+    }
+
+    if ¬ coll_sig_matches(exact, call, width_bits) {
+        acc.blockers.append(coll_diag(REASON_COLL_SIGNATURE_MISMATCH, call.target_id, "signature mismatch for `§` (`§`): got (§) -> §, expected (§) -> §"(exact.adapter_id, call.plain_path, call.inputs.join(", "), call.output, exact.expected_inputs.join(", "), exact.expected_output)))
+        return
+    }
+
+    if acc.seen_ids.has(exact.adapter_id) {
+        acc.blockers.append(coll_diag(REASON_COLL_DUPLICATE, call.target_id, "duplicate declaration matching collection adapter `§`"(exact.adapter_id)))
+        return
+    }
+
+    acc.seen_ids[exact.adapter_id] ← true
+    acc.matched_fun_ids.append(call.target_id)
+    acc.matches.append(CollMatchPair { spec ← exact, target_id ← call.target_id })
+    acc.resolved.append(CollectionResolvedUse { target_id ← call.target_id, family ← exact.family, rust_path ← exact.rust_path, adapter_id ← exact.adapter_id, version ← COLLECTIONS_ADAPTER_VERSION, faber_module ← COLLECTIONS_ADAPTER_MODULE, faber_symbol ← exact.faber_symbol, adapter_file ← COLLECTIONS_ADAPTER_FILE, preconditions ← exact.preconditions, nondeterministic ← exact.nondeterministic })
+}
+
+fn coll_resolved_sort_key(CollectionResolvedUse r) → string {
+    return "§\t§\t§"(r.family, r.adapter_id, r.target_id)
+}
+
+fn coll_blocker_sort_key(diagnostic.Diagnostic d) → string {
+    return "§\t§\t§\t§"(d.stage, d.reason, d.item ⁇ "", d.message)
+}
+
+@ public
+fn emit_collections_adapter_module() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append("# Generated pure-Faber Norma collection runtime adapters (Issue #663).")
+    lines.append("# Checked indexing explicitly traps with `execution_failure` matching Rust.")
+    lines.append("# BTreeMap/BTreeSet guarantee ascending sorted iteration; HashMap/HashSet expose")
+    lines.append("# only deterministic non-iterating operations.")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn string_new() → string {")
+    lines.append(«    return ""»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn coll_encode_utf8_scalar(u32 cp) → string {")
+    lines.append("    if cp ≻ 1114111 or (cp ≽ 55296 and cp ≼ 57343) {")
+    lines.append(«        panic "execution_failure: invalid Unicode scalar: §"(cp)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let int c ← cp ↦ int")
+    lines.append("    mut list<b8> bs ← []")
+    lines.append("")
+    lines.append("    if c ≼ 127 {")
+    lines.append("        bs.append((c ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("    }")
+    lines.append("    elif c ≼ 2047 {")
+    lines.append("        bs.append(((192 + c / 64) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("        bs.append(((128 + c % 64) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("    }")
+    lines.append("    elif c ≼ 65535 {")
+    lines.append("        bs.append(((224 + c / 4096) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("        bs.append(((128 + (c / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("        bs.append(((128 + c % 64) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("    }")
+    lines.append("    else {")
+    lines.append("        bs.append(((240 + c / 262144) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("        bs.append(((128 + (c / 4096) % 64) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("        bs.append(((128 + (c / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("        bs.append(((128 + c % 64) ↦ u8 ⊥ 0) ↦ b8)")
+    lines.append("    }")
+    lines.append("")
+    lines.append(«    return bs ↦ string ⊥ ""»)
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn string_push(string s, u32 ch) → string {")
+    lines.append("    return s + coll_encode_utf8_scalar(ch)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn string_push_str(string s, string extra) → string {")
+    lines.append("    return s + extra")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn string_len(string s) → int {")
+    lines.append("    let list<b8> raw ↤ s")
+    lines.append("    return raw.length()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn string_is_empty(string s) → bool {")
+    lines.append("    return string_len(s) ≡ 0")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn string_as_str(string s) → string {")
+    lines.append("    return s")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn str_starts_with(string s, string prefix) → bool {")
+    lines.append("    return s.starts_with(prefix)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn str_ends_with(string s, string suffix) → bool {")
+    lines.append("    return s.ends_with(suffix)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn str_contains(string s, string needle) → bool {")
+    lines.append("    return s.contains(needle)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn str_replace(string s, string from_s, string to_s) → string {")
+    lines.append("    return s.replace(from_s, to_s)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn str_trim(string s) → string {")
+    lines.append("    return s.trim()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn str_split(string s, string sep) → list<string> {")
+    lines.append("    return s.split(sep)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_new() → list<i64> {")
+    lines.append("    return []")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_push(mut list<i64> v, i64 item) → void {")
+    lines.append("    v.append(item)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_pop(mut list<i64> v) → i64 ∪ none {")
+    lines.append("    if v.is_empty() then return null")
+    lines.append("")
+    lines.append("    return v.remove_last()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_extend(mut list<i64> v, list<i64> extra) → void {")
+    lines.append("    v.extend(extra)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_len(list<i64> v) → int {")
+    lines.append("    return v.length()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_is_empty(list<i64> v) → bool {")
+    lines.append("    return v.is_empty()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_deref(list<i64> v) → list<i64> {")
+    lines.append("    return v")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn slice_i64_get(list<i64> s, int idx) → i64 ∪ none {")
+    lines.append("    if idx ≺ 0 or idx ≽ s.length() then return null")
+    lines.append("")
+    lines.append("    return s.get(idx)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn slice_i64_index(list<i64> s, int idx) → i64 {")
+    lines.append("    if idx ≺ 0 or idx ≽ s.length() {")
+    lines.append(«        panic "execution_failure: index out of bounds: the len is § but the index is §"(s.length(), idx)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return s[idx]")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn vec_i64_index(list<i64> v, int idx) → i64 {")
+    lines.append("    return slice_i64_index(v, idx)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn slice_i64_contains(list<i64> s, i64 needle) → bool {")
+    lines.append("    return s.contains(needle)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn slice_str_join(list<string> parts, string sep) → string {")
+    lines.append("    return parts.join(sep)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("class BTreeMapStrI64 {")
+    lines.append("    mut map<string, i64> entries = empty")
+    lines.append("    mut list<string> sorted_keys = []")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_map_new() → BTreeMapStrI64 {")
+    lines.append("    return BTreeMapStrI64 {}")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_map_insert(mut BTreeMapStrI64 m, string key, i64 val) → i64 ∪ none {")
+    lines.append("    let i64 ∪ none prev ← m.entries.get(key)")
+    lines.append("")
+    lines.append("    if ¬ m.entries.has(key) {")
+    lines.append("        m.sorted_keys.append(key)")
+    lines.append("        m.sorted_keys.sort<via asc>()")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    m.entries.put(key, val)")
+    lines.append("    return prev")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_map_contains_key(BTreeMapStrI64 m, string key) → bool {")
+    lines.append("    return m.entries.has(key)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_map_get(BTreeMapStrI64 m, string key) → i64 ∪ none {")
+    lines.append("    return m.entries.get(key)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_map_keys(BTreeMapStrI64 m) → list<string> {")
+    lines.append("    return m.sorted_keys")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_map_remove(mut BTreeMapStrI64 m, string key) → i64 ∪ none {")
+    lines.append("    if ¬ m.entries.has(key) then return null")
+    lines.append("")
+    lines.append("    let i64 ∪ none prev ← m.entries.get(key)")
+    lines.append("    m.entries.delete(key)")
+    lines.append("    mut list<string> kept ← []")
+    lines.append("")
+    lines.append("    for from m.sorted_keys let k {")
+    lines.append("        if k ≢ key {")
+    lines.append("            kept.append(k)")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    m.sorted_keys ← kept")
+    lines.append("    return prev")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_map_len(BTreeMapStrI64 m) → int {")
+    lines.append("    return m.sorted_keys.length()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("class HashMapStrI64 {")
+    lines.append("    mut map<string, i64> entries = empty")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_map_new() → HashMapStrI64 {")
+    lines.append("    return HashMapStrI64 {}")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_map_insert(mut HashMapStrI64 m, string key, i64 val) → i64 ∪ none {")
+    lines.append("    let i64 ∪ none prev ← m.entries.get(key)")
+    lines.append("    m.entries.put(key, val)")
+    lines.append("    return prev")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_map_contains_key(HashMapStrI64 m, string key) → bool {")
+    lines.append("    return m.entries.has(key)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_map_get(HashMapStrI64 m, string key) → i64 ∪ none {")
+    lines.append("    return m.entries.get(key)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_map_remove(mut HashMapStrI64 m, string key) → i64 ∪ none {")
+    lines.append("    if ¬ m.entries.has(key) then return null")
+    lines.append("")
+    lines.append("    let i64 ∪ none prev ← m.entries.get(key)")
+    lines.append("    m.entries.delete(key)")
+    lines.append("    return prev")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_map_len(HashMapStrI64 m) → int {")
+    lines.append("    return m.entries.length()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("class BTreeSetStr {")
+    lines.append("    mut set<string> entries = empty")
+    lines.append("    mut list<string> sorted_items = []")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_set_new() → BTreeSetStr {")
+    lines.append("    return BTreeSetStr {}")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_set_insert(mut BTreeSetStr s, string item) → bool {")
+    lines.append("    if s.entries.has(item) then return false")
+    lines.append("")
+    lines.append("    s.entries.add(item)")
+    lines.append("    s.sorted_items.append(item)")
+    lines.append("    s.sorted_items.sort<via asc>()")
+    lines.append("    return true")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_set_contains(BTreeSetStr s, string item) → bool {")
+    lines.append("    return s.entries.has(item)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_set_iter(BTreeSetStr s) → list<string> {")
+    lines.append("    return s.sorted_items")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_set_remove(mut BTreeSetStr s, string item) → bool {")
+    lines.append("    if ¬ s.entries.has(item) then return false")
+    lines.append("")
+    lines.append("    s.entries.delete(item)")
+    lines.append("    mut list<string> kept ← []")
+    lines.append("")
+    lines.append("    for from s.sorted_items let x {")
+    lines.append("        if x ≢ item {")
+    lines.append("            kept.append(x)")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    s.sorted_items ← kept")
+    lines.append("    return true")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn btree_set_len(BTreeSetStr s) → int {")
+    lines.append("    return s.sorted_items.length()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("class HashSetStr {")
+    lines.append("    mut set<string> entries = empty")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_set_new() → HashSetStr {")
+    lines.append("    return HashSetStr {}")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_set_insert(mut HashSetStr s, string item) → bool {")
+    lines.append("    if s.entries.has(item) then return false")
+    lines.append("")
+    lines.append("    s.entries.add(item)")
+    lines.append("    return true")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_set_contains(HashSetStr s, string item) → bool {")
+    lines.append("    return s.entries.has(item)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_set_remove(mut HashSetStr s, string item) → bool {")
+    lines.append("    if ¬ s.entries.has(item) then return false")
+    lines.append("")
+    lines.append("    s.entries.delete(item)")
+    lines.append("    return true")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn hash_set_len(HashSetStr s) → int {")
+    lines.append("    return s.entries.length()")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn box_i64_new(i64 x) → i64 {")
+    lines.append("    return x")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn box_i64_deref(i64 b) → i64 {")
+    lines.append("    return b")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+@ public
+fn resolve_collection_adapters(value llbc_tree, CollectionAdapterOptions opts) → CollectionAdapterReport {
+    let CollDeclTables tables ← coll_build_tables(llbc_tree)
+    let list<CollectionFamilyMeta> meta ← collection_family_metadata()
+    let generics.TargetWidthResult twr ← generics.resolve_target_width(llbc_tree, null)
+    let generics.TargetWidthInfo ∪ none tw_info ← twr.info
+    let int width_bits ← when tw_info ≢ null then tw_info.pointer_width_bits else 64
+    mut CollResolveAcc acc ← CollResolveAcc {}
+
+    if tw_info ≡ null {
+        let diagnostic.Diagnostic err ← when twr.error ≢ null then twr.error else coll_diag(REASON_COLL_INVALID_WIDTH, null, "failed to determine target pointer width")
+        return CollectionAdapterReport { ok ← false, resolved ← [], blockers ← [err], metadata ← meta, registry_report ← null, charon_version ← tables.charon_version, pointer_width_bits ← width_bits, emitted_source ← "" }
+    }
+
+    if opts.require_known_charon_version and tables.charon_version ≢ opts.expected_charon_version {
+        acc.blockers.append(coll_diag(adapter.REASON_STALE_MAPPING, null, "expected Charon §, got §"(opts.expected_charon_version, tables.charon_version)))
+    }
+
+    let list<CollectionAdapterSpec> catalog ← collection_adapter_catalog()
+    let list<string> fun_keys ← sort via asc from tables.raw_funs.keys()
+
+    for from fun_keys let fk {
+        let value ok_val ← tables.raw_funs[fk]
+        let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+        let CollParsedCall call ← coll_parse_fun_decl("fun:§"(fk), ok_val, tables)
+        coll_inspect_call(call, name_val, catalog, opts, width_bits, mut acc)
+    }
+
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    mut adapter.AdapterResolutionReport ∪ none reg_report ← null
+
+    if acc.matched_fun_ids.length() ≻ 0 {
+        mut list<adapter.AdapterEntry> reg_entries ← []
+
+        for from acc.matches let mp {
+            let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, mp.target_id)
+
+            if entry ≢ null {
+                reg_entries.append(coll_build_registry_entry_from_index(mp.spec, entry, tables.charon_version, width_bits))
+            }
+        }
+
+        let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, acc.matched_fun_ids)
+        let adapter.AdapterRegistry registry ← adapter.AdapterRegistry { entries ← reg_entries }
+        let adapter.AdapterPlan plan ← adapter.AdapterPlan { prefer_included_bodies ← false, included_body_ids ← [], charon_version ← tables.charon_version, pointer_width_bits ← width_bits }
+        let adapter.AdapterResolutionReport rr ← adapter.resolve_adapters(graph, decl_index, registry, plan)
+        reg_report ← rr
+
+        for from rr.blockers let d {
+            acc.blockers.append(d)
+        }
+    }
+
+    let list<CollectionResolvedUse> ordered_resolved ← sort via asc from acc.resolved let r {
+        return coll_resolved_sort_key(r)
+    }
+    let list<diagnostic.Diagnostic> ordered_blockers ← sort via asc from acc.blockers let d {
+        return coll_blocker_sort_key(d)
+    }
+    let bool ok ← ordered_blockers.length() ≡ 0
+    let string emitted ← when ok then emit_collections_adapter_module() else ""
+    return CollectionAdapterReport { ok ← ok, resolved ← ordered_resolved, blockers ← ordered_blockers, metadata ← meta, registry_report ← reg_report, charon_version ← tables.charon_version, pointer_width_bits ← width_bits, emitted_source ← emitted }
+}
+
+@ public
+fn collection_adapter_metadata_to_json() → string {
+    mut list<value> fvals ← []
+
+    for from collection_family_metadata() let m {
+        mut map<string, value> obj ← empty
+        obj["family"] ← m.family ↦ value
+        obj["rust_type"] ← m.rust_type ↦ value
+        obj["faber_carrier"] ← m.faber_carrier ↦ value
+        obj["storage_cost"] ← m.storage_cost ↦ value
+        obj["traversal_cost"] ← m.traversal_cost ↦ value
+        obj["determinism"] ← m.determinism ↦ value
+        obj["trap_behavior"] ← m.trap_behavior ↦ value
+        fvals.append(obj ↦ value)
+    }
+
+    mut map<string, value> root ← empty
+    root["schema_version"] ← 1 ↦ value
+    root["adapter_version"] ← COLLECTIONS_ADAPTER_VERSION ↦ value
+    root["adapter_file"] ← COLLECTIONS_ADAPTER_FILE ↦ value
+    root["families"] ← fvals ↦ value
+
+    do {
+        let json doc ↤ root ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize collection adapter metadata JSON: §"(err)
+    }
+}
+
+fn coll_str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+@ public
+fn collection_adapter_report_to_json(CollectionAdapterReport report) → string {
+    mut list<value> rvals ← []
+
+    for from report.resolved let r {
+        mut map<string, value> ro ← empty
+        ro["target_id"] ← r.target_id ↦ value
+        ro["family"] ← r.family ↦ value
+        ro["rust_path"] ← r.rust_path ↦ value
+        ro["adapter_id"] ← r.adapter_id ↦ value
+        ro["version"] ← r.version ↦ value
+        ro["faber_module"] ← r.faber_module ↦ value
+        ro["faber_symbol"] ← r.faber_symbol ↦ value
+        ro["adapter_file"] ← r.adapter_file ↦ value
+        ro["nondeterministic"] ← r.nondeterministic ↦ value
+        ro["preconditions"] ← coll_str_list_to_value(r.preconditions)
+        rvals.append(ro ↦ value)
+    }
+
+    mut list<value> bvals ← []
+
+    for from report.blockers let b {
+        mut map<string, value> bo ← empty
+        bo["stage"] ← b.stage ↦ value
+        bo["reason"] ← b.reason ↦ value
+
+        if b.item ≢ null {
+            let string item_s ← b.item
+            bo["item"] ← item_s ↦ value
+        }
+        else {
+            bo["item"] ← null
+        }
+
+        bo["message"] ← b.message ↦ value
+        bvals.append(bo ↦ value)
+    }
+
+    mut map<string, value> root ← empty
+    root["ok"] ← report.ok ↦ value
+    root["stage"] ← STAGE_COLLECTIONS_ADAPTER ↦ value
+    root["charon_version"] ← report.charon_version ↦ value
+    root["pointer_width_bits"] ← report.pointer_width_bits ↦ value
+    root["resolved"] ← rvals ↦ value
+    root["blockers"] ← bvals ↦ value
+
+    do {
+        let json doc ↤ root ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize collection adapter report JSON: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+fn coll_parse_test_json(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse synthetic test JSON: §"(err)
+    }
+}
+
+fn coll_has_reason(CollectionAdapterReport rep, string reason) → bool {
+    for from rep.blockers let b {
+        if b.reason ≡ reason then return true
+    }
+
+    return false
+}
+
+describe "collection adapter catalog and metadata" {
+    test "catalog covers all 49 reviewed Norma container methods" {
+        let list<CollectionAdapterSpec> cat ← collection_adapter_catalog()
+        assert cat.length() ≡ 49
+        let string meta_json ← collection_adapter_metadata_to_json()
+        assert meta_json.contains("btree_map")
+        assert meta_json.contains("hash_map")
+        assert meta_json.contains("execution_failure")
+    }
+
+    test "emitted module exposes checked indexing, sorted BTree ops, and Box helpers" {
+        let string src ← emit_collections_adapter_module()
+        assert src.contains("fn vec_i64_index(")
+        assert src.contains("execution_failure: index out of bounds")
+        assert src.contains("fn btree_map_keys(")
+        assert src.contains("fn btree_set_iter(")
+        assert src.contains("fn string_len(")
+        assert src.contains("fn box_i64_deref(")
+    }
+
+    test "rejects nondeterministic HashMap::iter by default and allows opt-in" {
+        let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["iter",0]},"parent":{"Untagged":{"elem":{"Ident":["map",0]},"parent":{"Untagged":{"elem":{"Ident":["hash",0]},"parent":{"Untagged":{"elem":{"Ident":["collections",0]},"parent":{"Untagged":{"elem":{"Ident":["std",0]},"parent":null}}}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»
+        let value doc ← coll_parse_test_json(raw)
+        let CollectionAdapterReport denied ← resolve_collection_adapters(doc, default_collection_adapter_options())
+        assert ¬ denied.ok
+        assert coll_has_reason(denied, REASON_COLL_NONDET_ITER)
+        let CollectionAdapterOptions opt_in ← CollectionAdapterOptions { allow_nondeterministic_hashmap_iter ← true, require_known_charon_version ← false, expected_charon_version ← "0.1.343" }
+        let CollectionAdapterReport allowed ← resolve_collection_adapters(doc, opt_in)
+        assert allowed.ok
+        assert allowed.resolved.length() ≡ 1
+        assert allowed.resolved[0].nondeterministic
+    }
+
+    test "rejects unsafe Vec::as_mut_ptr and String::as_mut_vec" {
+        let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["as_mut_ptr",0]},"parent":{"Untagged":{"elem":{"Ident":["vec",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}},{"Ok":{"def_id":2,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["as_mut_vec",0]},"parent":{"Untagged":{"elem":{"Ident":["string",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»
+        let CollectionAdapterReport rep ← resolve_collection_adapters(coll_parse_test_json(raw), default_collection_adapter_options())
+        assert ¬ rep.ok
+        assert rep.blockers.length() ≡ 2
+        assert coll_has_reason(rep, REASON_COLL_UNSAFE_METHOD)
+    }
+
+    test "rejects short-name spoof other::Vec::push" {
+        let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[{"Ok":{"def_id":4,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Ident":["Vec",0]},"parent":{"Untagged":{"elem":{"Ident":["other",0]},"parent":null}}}}},"kind":"Opaque"}}],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["push",0]},"parent":{"Untagged":{"elem":{"Impl":{"Ty":{"skip_binder":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":4}}}}}},"parent":{"Untagged":{"elem":{"Ident":["other",0]},"parent":null}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[]},"id":0}}}},"generics":{},"body":"Opaque"}}]}}»
+        let CollectionAdapterReport rep ← resolve_collection_adapters(coll_parse_test_json(raw), default_collection_adapter_options())
+        assert ¬ rep.ok
+        assert coll_has_reason(rep, REASON_COLL_SPOOFED_PATH)
+    }
+
+    test "rejects signature mismatch on alloc::string::push" {
+        let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"t","value":{"target_pointer_size":8}}],"type_decls":[{"Ok":{"def_id":2,"generics":{},"item_meta":{"name":{"Untagged":{"elem":{"Ident":["String",0]},"parent":{"Untagged":{"elem":{"Ident":["string",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}},"kind":"Opaque"}}],"trait_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["push",0]},"parent":{"Untagged":{"elem":{"Impl":{"Ty":{"skip_binder":{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":2}}}}}},"parent":{"Untagged":{"elem":{"Ident":["string",0]},"parent":{"Untagged":{"elem":{"Ident":["alloc",0]},"parent":null}}}}}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Adt":{"builtin":null,"generics":{"types":[]},"id":2}}},"Shared"]}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":"Opaque"}}]}}»
+        let CollectionAdapterReport rep ← resolve_collection_adapters(coll_parse_test_json(raw), default_collection_adapter_options())
+        assert ¬ rep.ok
+        assert coll_has_reason(rep, REASON_COLL_SIGNATURE_MISMATCH)
+    }
+}
