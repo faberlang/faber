@@ -80,6 +80,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
             is_pure: false,
             is_readonly: false,
             is_static: false,
+            is_arena: false,
         })),
         span: Span::default(),
     };

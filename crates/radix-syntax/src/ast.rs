@@ -390,6 +390,9 @@ pub struct FuncDecl {
     /// Always `false` for a `functio` head, and meaningless without a nucleum
     /// annotation (a declaration with neither is no kernel at all).
     pub kernel_head: bool,
+
+    /// Authored contextual postfix `arena` function/method modifier.
+    pub is_arena: bool,
 }
 
 /// Kind of a generic parameter in an angle-bracket list.

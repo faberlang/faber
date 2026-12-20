@@ -151,6 +151,7 @@ fn func(
         is_pure: false,
         is_readonly: false,
         is_static: false,
+        is_arena: false,
         is_kernel: false,
         field_walk_instance: false,
         field_walk_template: false,

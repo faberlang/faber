@@ -41,6 +41,7 @@ use radix_module::hir::{HirItemKind, HirModule};
 use radix_module::lexer::Interner;
 use serde::{Deserialize, Serialize};
 
+use super::comptime_reads::{ComptimeReadManifest, ComptimeReadValidity};
 use super::declaration_summary::{DeclarationSummary, LiveProviderRequirement, SummaryEligibility};
 use super::import_contract::{
     ContractAccessSeam, ContractVisibilityTier, ImportContractEligibility, ResolvedImportContract,
@@ -368,6 +369,9 @@ pub struct UnitSnapshot {
     /// Unknown body reads detected on this unit (for example deferred `praefixum` evaluation).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unknown_body_reads: Vec<String>,
+    /// Optional tracked linked compile-time read closure and republished folded facts (`G1`, #345).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comptime_reads: Option<ComptimeReadManifest>,
     /// Sorted public export names produced by this unit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub export_names: Vec<String>,
@@ -702,6 +706,25 @@ pub fn plan_invalidation(
             frontend_reasons.push(inv.clone());
             transport_reasons.push(inv);
         }
+        if let Some(manifest) = &cur_unit.comptime_reads {
+            if let Err(detail) = manifest.verify() {
+                let inv = InvalidationReason::UnknownBodyRead {
+                    unit: unit_id.clone(),
+                    detail: format!("invalid_comptime_reads:{detail}"),
+                };
+                frontend_reasons.push(inv.clone());
+                transport_reasons.push(inv);
+            } else if let ComptimeReadValidity::Incomplete { reasons } = &manifest.validity {
+                for reason in reasons {
+                    let inv = InvalidationReason::UnknownBodyRead {
+                        unit: unit_id.clone(),
+                        detail: format!("comptime_incomplete:{reason}"),
+                    };
+                    frontend_reasons.push(inv.clone());
+                    transport_reasons.push(inv);
+                }
+            }
+        }
 
         if cur_unit.kind == UnitKind::LocalModule {
             match (
@@ -801,6 +824,25 @@ pub fn plan_invalidation(
                 };
                 frontend_reasons.push(inv.clone());
                 transport_reasons.push(inv);
+            }
+            if let Some(manifest) = &prov_cur.comptime_reads {
+                if let Err(detail) = manifest.verify() {
+                    let inv = InvalidationReason::UnknownBodyRead {
+                        unit: edge.target.clone(),
+                        detail: format!("invalid_comptime_reads:{detail}"),
+                    };
+                    frontend_reasons.push(inv.clone());
+                    transport_reasons.push(inv);
+                } else if let ComptimeReadValidity::Incomplete { reasons } = &manifest.validity {
+                    for reason in reasons {
+                        let inv = InvalidationReason::UnknownBodyRead {
+                            unit: edge.target.clone(),
+                            detail: format!("comptime_incomplete:{reason}"),
+                        };
+                        frontend_reasons.push(inv.clone());
+                        transport_reasons.push(inv);
+                    }
+                }
             }
 
             let carries_provider_payload = edge.embedded_payload
@@ -1328,6 +1370,7 @@ pub fn capture_snapshot_from_analyzed_program(
                         portable_hir_import_digests: None,
                         dependencies: Vec::new(),
                         unknown_body_reads: lib_unknown_reads,
+                        comptime_reads: None,
                         export_names: lib_exports,
                         namespace_exports: BTreeMap::new(),
                     },
@@ -1438,6 +1481,7 @@ pub fn capture_snapshot_from_analyzed_program(
                 portable_hir_import_digests: node.portable_hir_import_digests.clone(),
                 dependencies,
                 unknown_body_reads,
+                comptime_reads: None,
                 export_names,
                 namespace_exports,
             },

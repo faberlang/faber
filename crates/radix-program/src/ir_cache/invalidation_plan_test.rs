@@ -62,6 +62,7 @@ fn local_unit(
         ]),
         dependencies: deps,
         unknown_body_reads: Vec::new(),
+        comptime_reads: None,
         export_names: vec!["f".to_owned()],
         namespace_exports: BTreeMap::new(),
     }
@@ -79,6 +80,7 @@ fn ext_unit(module: LogicalModuleId, source_label: &str, semantic_label: &str) -
         portable_hir_import_digests: None,
         dependencies: Vec::new(),
         unknown_body_reads: Vec::new(),
+        comptime_reads: None,
         export_names: vec!["tag".to_owned()],
         namespace_exports: BTreeMap::new(),
     }

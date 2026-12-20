@@ -18,6 +18,7 @@ impl KeywordPack for EnPurityPack {
         match text {
             "let" => Some(TokenKind::Sit),
             "fn" => Some(TokenKind::Functio),
+            "kernel" => Some(TokenKind::Nucleum),
             "lambda" => Some(TokenKind::Clausura),
             "if" => Some(TokenKind::Si),
             "else" => Some(TokenKind::Secus),
@@ -35,6 +36,8 @@ impl KeywordPack for EnPurityPack {
         match text {
             "let" => Some("sit"),
             "fn" => Some("functio"),
+            "kernel" => Some("nucleum"),
+            "answer" => Some("responsum"),
             "lambda" => Some("clausura"),
             "if" => Some("si"),
             "else" => Some("secus"),
@@ -51,7 +54,9 @@ impl KeywordPack for EnPurityPack {
             "capture" => Some("captura"),
             "pure" => Some("purus"),
             "readonly" => Some("immutata"),
+            "ref" => Some("de"),
             "static" => Some("generis"),
+            "arena" => Some("arena"),
             _ => None,
         }
     }
@@ -749,6 +754,143 @@ fn closure_retired_heads_have_structured_diagnostic() {
                 .any(|e| e.diagnostic_id == Some(DiagnosticId::ClosureHeadRetired)),
             "{source}: {:?}",
             result.errors
+        );
+    }
+}
+
+#[test]
+fn arena_modifier_parses_on_functions_and_genus_methods_in_en_and_la() {
+    for source in [
+        "fn f(ref string s) arena → int { return 0 }",
+        "fn f() pure arena → int { return 0 }",
+        "fn f() arena pure → int { return 0 }",
+    ] {
+        let parsed = parse_ok_en(source);
+        let StmtKind::Func(func) = &parsed.program.as_ref().expect("program").statements[0].kind
+        else {
+            panic!("expected function declaration for {source}");
+        };
+        assert!(func.is_arena, "{source}");
+    }
+
+    let la = parse_ok_la("functio f(de textus s) arena → numerus { redde 0 }");
+    let StmtKind::Func(func) = &la.program.as_ref().expect("program").statements[0].kind else {
+        panic!("expected Latin function declaration");
+    };
+    assert!(func.is_arena);
+
+    let en_class = parse_ok_en("class C { fn m() arena → int { return 1 } }");
+    let StmtKind::Class(class) = &en_class.program.as_ref().expect("program").statements[0].kind
+    else {
+        panic!("expected class declaration");
+    };
+    let ClassMemberKind::Method(method) = &class.members[0].kind else {
+        panic!("expected method member");
+    };
+    assert!(method.is_arena);
+
+    let la_class = parse_ok_la("genus C { functio m() purus arena → numerus { redde 1 } }");
+    let StmtKind::Class(class) = &la_class.program.as_ref().expect("program").statements[0].kind
+    else {
+        panic!("expected Latin class declaration");
+    };
+    let ClassMemberKind::Method(method) = &class.members[0].kind else {
+        panic!("expected Latin method member");
+    };
+    assert!(method.is_arena);
+
+    // Identifiers named `arena` remain valid outside the function modifier slot.
+    let _ = parse_ok_en("let int arena ← 4");
+    let _ = parse_ok_la("sit numerus arena ← 4");
+}
+
+#[test]
+fn arena_modifier_rejects_duplicates_and_disallowed_surfaces_by_code() {
+    let dup = parse_en("fn f() arena arena → int { return 0 }");
+    assert!(
+        dup.errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::ModifierDuplicate)),
+        "expected ModifierDuplicate, got {:?}",
+        dup.errors
+    );
+
+    let cases: &[(&str, DiagnosticId, bool)] = &[
+        (
+            "interface I { fn m() arena → int }",
+            DiagnosticId::ArenaOnInterfaceMethod,
+            true,
+        ),
+        (
+            "implendum I { functio m() arena → numerus }",
+            DiagnosticId::ArenaOnInterfaceMethod,
+            false,
+        ),
+        (
+            "kernel k(int x) arena → int { return x }",
+            DiagnosticId::ArenaOnKernelDecl,
+            true,
+        ),
+        (
+            "nucleum k(numerus x) arena → numerus { redde x }",
+            DiagnosticId::ArenaOnKernelDecl,
+            false,
+        ),
+        (
+            "@ kernel\nfn k(int x) arena → int { return x }",
+            DiagnosticId::ArenaOnKernelDecl,
+            true,
+        ),
+        (
+            "class C { @ kernel\nfn k(int x) arena → int { return x } }",
+            DiagnosticId::ArenaOnKernelDecl,
+            true,
+        ),
+        (
+            "answer 'app:ping' () arena → string { return \"ok\" }",
+            DiagnosticId::ArenaOnAnswerDecl,
+            true,
+        ),
+        (
+            "responsum 'app:ping' () arena → textus { redde \"ok\" }",
+            DiagnosticId::ArenaOnAnswerDecl,
+            false,
+        ),
+        (
+            "let _ f ← fn (int x) arena → int { return x }",
+            DiagnosticId::ArenaOnClosure,
+            true,
+        ),
+        (
+            "sit _ f ← functio (numerus x) purus arena → numerus ∴ x",
+            DiagnosticId::ArenaOnClosure,
+            false,
+        ),
+        (
+            "type F = (int) arena → int",
+            DiagnosticId::ArenaOnFunctionType,
+            true,
+        ),
+        (
+            "typus F = (numerus) purus arena → numerus",
+            DiagnosticId::ArenaOnFunctionType,
+            false,
+        ),
+    ];
+
+    for &(source, expected, is_en) in cases {
+        let parsed = if is_en {
+            parse_en(source)
+        } else {
+            parse_la(source)
+        };
+        assert!(
+            parsed
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(expected)),
+            "{source}: expected {expected:?}, got {:?}",
+            parsed.errors
         );
     }
 }

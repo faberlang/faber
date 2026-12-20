@@ -295,3 +295,60 @@ fn static_modifier_is_explicit_in_callable_qualifiers() {
     assert_eq!(resolver.clausura_qualifiers(id), static_only);
     assert!(!resolver.clausura_qualifiers(radix_hir::HirId(8)).is_static);
 }
+
+#[test]
+fn arena_modifier_lowers_to_hir_function_flag() {
+    let fixture = analyze_en(
+        "\
+fn scratch(ref string s) arena → int {
+    return 0
+}
+
+fn combo() pure arena → int {
+    return 1
+}
+
+class Worker {
+    fn run() arena → int {
+        return 2
+    }
+}
+",
+    );
+    assert!(
+        fixture.errors().is_empty(),
+        "unexpected errors: {:?}",
+        fixture.errors()
+    );
+    let hir = fixture.hir();
+    let mut found_scratch = false;
+    let mut found_combo = false;
+    let mut found_run = false;
+    for item in &hir.items {
+        match &item.kind {
+            radix_hir::HirItemKind::Function(func) => {
+                let name = fixture.interner().resolve(func.name);
+                if name == "scratch" {
+                    assert!(func.is_arena);
+                    assert!(!func.is_pure);
+                    found_scratch = true;
+                } else if name == "combo" {
+                    assert!(func.is_arena);
+                    assert!(func.is_pure);
+                    found_combo = true;
+                }
+            }
+            radix_hir::HirItemKind::Struct(strukt) => {
+                for method in &strukt.methods {
+                    let name = fixture.interner().resolve(method.func.name);
+                    if name == "run" {
+                        assert!(method.func.is_arena);
+                        found_run = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(found_scratch && found_combo && found_run);
+}
