@@ -22,6 +22,7 @@ fn sample_inputs() -> HostMirCacheKeyInputs {
         source_digest: Sha256Hex::of_bytes(b"source-v1"),
         validated_hir_digest: Sha256Hex::of_bytes(b"hir-v1"),
         imported_nominal_layouts_digest: Sha256Hex::of_bytes(b"layouts-v1"),
+        imported_function_params_digest: Sha256Hex::of_bytes(b"imported-params-v1"),
         imported_interface_digests: BTreeMap::from([(
             "dep".to_owned(),
             Sha256Hex::of_bytes(b"iface-dep-v1"),
@@ -85,6 +86,10 @@ fn host_mir_key_changes_independently_for_every_input_policy_import_and_profile_
                 "__nominal_layouts__={}",
                 base_inputs.imported_nominal_layouts_digest.as_str()
             ),
+            format!(
+                "__imported_function_params__={}",
+                base_inputs.imported_function_params_digest.as_str()
+            ),
         ],
         &base_inputs.policy.to_portable_policy(),
     );
@@ -119,6 +124,10 @@ fn host_mir_key_changes_independently_for_every_input_policy_import_and_profile_
     let mut layouts = base_inputs.clone();
     layouts.imported_nominal_layouts_digest = Sha256Hex::of_bytes(b"layouts-v2");
     cases.push(("imported_nominal_layouts_digest", layouts));
+
+    let mut imported_params = base_inputs.clone();
+    imported_params.imported_function_params_digest = Sha256Hex::of_bytes(b"imported-params-v2");
+    cases.push(("imported_function_params_digest", imported_params));
 
     let mut iface = base_inputs.clone();
     iface
@@ -417,6 +426,7 @@ fn host_mir_profiles_and_host_lir_coexist_in_shared_store() {
     let pkg = mir_a.module.package.clone();
     let lir_inputs = crate::ir_cache::HostLirCacheKeyInputs {
         cache_schema_version: crate::ir_cache::HOST_LIR_CACHE_SCHEMA_VERSION,
+        wire_family: crate::ir_cache::HostLirWireFamily::Legacy,
         lir_schema_version: 1,
         module: LogicalModuleId::new(pkg, "src/lib.fab").expect("lir module"),
         input_ir_digest: Sha256Hex::of_bytes(b"validated-mir-v1"),
@@ -559,4 +569,168 @@ fn host_mir_cache_stamps_omit_edge_guard_fields_and_reject_legacy_schema() {
             expected: HOST_MIR_CACHE_SCHEMA_VERSION,
         })
     );
+}
+
+#[cfg(feature = "package-mir")]
+#[test]
+fn compute_imported_function_params_digest_tracks_mode_type_default_order_and_fails_closed() {
+    use radix_mir_lower::lower::ImportedCallableParam;
+    use radix_module::hir::{HirExpression, HirExpressionKind, HirId, HirLiteral};
+    use radix_types::{AccessMarker, DefId, Primitive, Type, TypeId, TypeTable};
+    use std::collections::HashMap;
+
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let float_ty = types.primitive(Primitive::Float);
+    let ref_int_ty = types.access_marker(AccessMarker::Ref, int_ty);
+    let mut_int_ty = types.access_marker(AccessMarker::Mut, int_ty);
+    let own_int_ty = types.access_marker(AccessMarker::Own, int_ty);
+    let copy_int_ty = types.access_marker(AccessMarker::Copy, int_ty);
+
+    let mut rec_a = handroll::FxHashMap::default();
+    rec_a.insert(radix_module::lexer::Symbol(1), int_ty);
+    rec_a.insert(radix_module::lexer::Symbol(2), float_ty);
+    let rec_ty_a = types.intern(Type::Record(rec_a));
+
+    let mut rec_b = handroll::FxHashMap::default();
+    rec_b.insert(radix_module::lexer::Symbol(2), float_ty);
+    rec_b.insert(radix_module::lexer::Symbol(1), int_ty);
+    let rec_ty_b = types.intern(Type::Record(rec_b));
+
+    let int_default = |v: u64| HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(v)),
+        ty: Some(int_ty),
+        span: Default::default(),
+    };
+
+    let base_params = HashMap::from([
+        (
+            DefId(10),
+            vec![
+                ImportedCallableParam {
+                    ty: Some(ref_int_ty),
+                    optional: false,
+                    default: None,
+                },
+                ImportedCallableParam {
+                    ty: Some(int_ty),
+                    optional: true,
+                    default: Some(int_default(7)),
+                },
+            ],
+        ),
+        (
+            DefId(20),
+            vec![ImportedCallableParam {
+                ty: None,
+                optional: false,
+                default: None,
+            }],
+        ),
+    ]);
+    let base_digest =
+        compute_imported_function_params_digest(&types, &base_params).expect("base digest");
+
+    // Reversed HashMap insertion order must yield the exact same digest.
+    let mut reversed_map = HashMap::new();
+    reversed_map.insert(DefId(20), base_params[&DefId(20)].clone());
+    reversed_map.insert(DefId(10), base_params[&DefId(10)].clone());
+    assert_eq!(
+        compute_imported_function_params_digest(&types, &reversed_map).expect("reversed"),
+        base_digest
+    );
+
+    // Every semantic mutation must produce a distinct digest.
+    let mut default_changed = base_params.clone();
+    default_changed.get_mut(&DefId(10)).expect("entry")[1].default = Some(int_default(8));
+    assert_ne!(
+        compute_imported_function_params_digest(&types, &default_changed).expect("default"),
+        base_digest
+    );
+
+    let mut optional_changed = base_params.clone();
+    optional_changed.get_mut(&DefId(10)).expect("entry")[1].optional = false;
+    assert_ne!(
+        compute_imported_function_params_digest(&types, &optional_changed).expect("optional"),
+        base_digest
+    );
+
+    for (label, mode_ty) in [
+        ("owned", int_ty),
+        ("mut", mut_int_ty),
+        ("own", own_int_ty),
+        ("copy", copy_int_ty),
+    ] {
+        let mut mode_changed = base_params.clone();
+        mode_changed.get_mut(&DefId(10)).expect("entry")[0].ty = Some(mode_ty);
+        assert_ne!(
+            compute_imported_function_params_digest(&types, &mode_changed).expect(label),
+            base_digest,
+            "mode change `{label}` must invalidate digest"
+        );
+    }
+
+    let mut type_changed = base_params.clone();
+    type_changed.get_mut(&DefId(10)).expect("entry")[1].ty = Some(float_ty);
+    assert_ne!(
+        compute_imported_function_params_digest(&types, &type_changed).expect("type"),
+        base_digest
+    );
+
+    let mut reordered = base_params.clone();
+    reordered.get_mut(&DefId(10)).expect("entry").reverse();
+    assert_ne!(
+        compute_imported_function_params_digest(&types, &reordered).expect("reordered"),
+        base_digest
+    );
+
+    // Record types hash fields in sorted symbol order.
+    let rec_params_a = HashMap::from([(
+        DefId(30),
+        vec![ImportedCallableParam {
+            ty: Some(rec_ty_a),
+            optional: false,
+            default: None,
+        }],
+    )]);
+    let rec_params_b = HashMap::from([(
+        DefId(30),
+        vec![ImportedCallableParam {
+            ty: Some(rec_ty_b),
+            optional: false,
+            default: None,
+        }],
+    )]);
+    assert_eq!(
+        compute_imported_function_params_digest(&types, &rec_params_a).expect("rec a"),
+        compute_imported_function_params_digest(&types, &rec_params_b).expect("rec b")
+    );
+
+    // Out-of-bounds TypeId fails closed.
+    let bad_ty = HashMap::from([(
+        DefId(40),
+        vec![ImportedCallableParam {
+            ty: Some(TypeId(999_999)),
+            optional: false,
+            default: None,
+        }],
+    )]);
+    assert!(compute_imported_function_params_digest(&types, &bad_ty).is_err());
+
+    // Non-finite float default fails closed.
+    let nan_default = HashMap::from([(
+        DefId(50),
+        vec![ImportedCallableParam {
+            ty: Some(float_ty),
+            optional: true,
+            default: Some(HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Literal(HirLiteral::Float(f64::NAN)),
+                ty: Some(float_ty),
+                span: Default::default(),
+            }),
+        }],
+    )]);
+    assert!(compute_imported_function_params_digest(&types, &nan_default).is_err());
 }

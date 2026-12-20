@@ -169,7 +169,7 @@ pub use host_lir::{
     HOST_LIR_DISPLAY_NAME, HOST_LIR_PROFILE_CLIF_HOST, HostLirAbiProfile, HostLirCache,
     HostLirCacheError, HostLirCacheKey, HostLirCacheKeyError, HostLirCacheKeyInputs,
     HostLirCachedArtifact, HostLirComputeOutcome, HostLirEndian, HostLirLookupOutcome,
-    HostLirLoweringSettings, HostLirMissReason, HostLirPublishOutcome,
+    HostLirLoweringSettings, HostLirMissReason, HostLirPublishOutcome, HostLirWireFamily,
 };
 pub use host_mir::{
     HOST_MIR_CACHE_SCHEMA_VERSION, HOST_MIR_DISPLAY_NAME, HOST_MIR_PROFILE_PLAIN_HOST,
@@ -181,9 +181,9 @@ pub use host_mir::{
 };
 #[cfg(feature = "package-mir")]
 pub use host_mir::{
-    check_local_unit_host_mir_eligibility, compute_imported_nominal_layouts_digest,
-    compute_validated_hir_digest, reconstruct_plain_host_mir_unit, unserializable_mir_sidecar,
-    validate_self_contained_mir_bytes,
+    check_local_unit_host_mir_eligibility, compute_imported_function_params_digest,
+    compute_imported_nominal_layouts_digest, compute_validated_hir_digest,
+    reconstruct_plain_host_mir_unit, unserializable_mir_sidecar, validate_self_contained_mir_bytes,
 };
 pub use host_mir_binary::{HOST_MIR_BINARY_FORMAT_VERSION, HOST_MIR_BINARY_MAGIC};
 #[cfg(feature = "package-mir")]

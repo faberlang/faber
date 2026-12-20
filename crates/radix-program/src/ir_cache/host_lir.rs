@@ -123,6 +123,7 @@ impl HostLirAbiProfile {
                 "float-32".to_owned(),
                 "float-64".to_owned(),
                 "fma".to_owned(),
+                "func-addr".to_owned(),
                 "i128-arith".to_owned(),
                 "int-64".to_owned(),
                 "int-div".to_owned(),
@@ -242,13 +243,39 @@ impl HostLirLoweringSettings {
     }
 }
 
+/// Wire contract family tag distinguishing legacy `(schema N)` from canonical `(format N)` entries.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum HostLirWireFamily {
+    /// Legacy sequential schema envelope: `(lir (schema 1) ...)`.
+    #[default]
+    Legacy,
+    /// Canonical versioned envelope: `(lir (format 1) (requires (...)) ...)`.
+    Canonical,
+}
+
+impl HostLirWireFamily {
+    /// Stable lowercase spelling bound into cache keys and store metadata.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::Canonical => "canonical",
+        }
+    }
+}
+
 /// Complete explicit inputs determining a profile-specific [`HostLirCacheKey`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostLirCacheKeyInputs {
     /// Cache key contract schema version (`HOST_LIR_CACHE_SCHEMA_VERSION`).
     pub cache_schema_version: u32,
-    /// Wire schema version of the LIR document (for example `1`).
+    /// Wire contract family (`legacy` `(schema N)` vs `canonical` `(format N)`).
+    #[serde(default)]
+    pub wire_family: HostLirWireFamily,
+    /// Wire schema or format major version of the LIR document (for example `1`).
     pub lir_schema_version: u64,
     /// Logical module identity owning this host LIR artifact.
     pub module: LogicalModuleId,
@@ -389,6 +416,7 @@ pub struct HostLirCacheKey {
     tier_profile: TierProfile,
     derivation_key: DerivationKey,
     target_id: String,
+    wire_family: HostLirWireFamily,
     lir_schema_version: u64,
     module: LogicalModuleId,
     producer_version: String,
@@ -429,6 +457,10 @@ impl HostLirCacheKey {
         semantic_options.insert(
             "host_lir.cache_schema_version".to_owned(),
             inputs.cache_schema_version.to_string(),
+        );
+        semantic_options.insert(
+            "host_lir.wire_family".to_owned(),
+            inputs.wire_family.as_str().to_owned(),
         );
         semantic_options.insert(
             "host_lir.lir_schema_version".to_owned(),
@@ -512,6 +544,7 @@ impl HostLirCacheKey {
         let mut hasher = handroll::Sha256::new();
         hasher.update(HOST_LIR_KEY_DOMAIN_V1);
         hasher.update(&inputs.cache_schema_version.to_be_bytes());
+        hash_len_prefixed_str(&mut hasher, inputs.wire_family.as_str());
         hasher.update(&inputs.lir_schema_version.to_be_bytes());
         inputs.module.hash_into(&mut hasher);
         hash_len_prefixed_str(&mut hasher, inputs.input_ir_digest.as_str());
@@ -533,6 +566,7 @@ impl HostLirCacheKey {
             tier_profile,
             derivation_key,
             target_id: inputs.target_id.clone(),
+            wire_family: inputs.wire_family,
             lir_schema_version: inputs.lir_schema_version,
             module: inputs.module.clone(),
             producer_version: inputs.producer_version.clone(),
@@ -572,6 +606,11 @@ impl HostLirCacheKey {
     }
 
     /// Return the LIR wire schema version bound into this key.
+    /// Return the wire contract family (`legacy` vs `canonical`) bound into this key.
+    pub const fn wire_family(&self) -> HostLirWireFamily {
+        self.wire_family
+    }
+
     pub const fn lir_schema_version(&self) -> u64 {
         self.lir_schema_version
     }
@@ -1034,6 +1073,7 @@ fn compute_profile_digest(inputs: &HostLirCacheKeyInputs, abi_digest: &Sha256Hex
     let mut hasher = handroll::Sha256::new();
     hasher.update(HOST_LIR_PROFILE_DOMAIN_V1);
     hasher.update(&inputs.cache_schema_version.to_be_bytes());
+    hash_len_prefixed_str(&mut hasher, inputs.wire_family.as_str());
     hasher.update(&inputs.lir_schema_version.to_be_bytes());
     hash_len_prefixed_str(&mut hasher, &inputs.target_id);
     hash_len_prefixed_str(&mut hasher, abi_digest.as_str());

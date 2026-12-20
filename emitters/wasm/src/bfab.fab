@@ -5,7 +5,7 @@ locale = "en"
 # Experimental, opt-in BFAB v1 bounded binary container and S-expression reader.
 #
 # Implements `docs/design/bfab-v1-spec.md` with indexed access directly over a
-# bounded `list<b8>` byte buffer without materializing a full text document.
+# packed `list<b8>` byte buffer without materializing a full text document.
 # Uses streaming FIPS 180-4 SHA-256 over byte ranges (O(1) extra memory),
 # unaligned LE table reads with strict per-entry RFC 3629 UTF-8 validation,
 # iterative token-stream validation, O(log N) section lookup, and O(1)
@@ -158,7 +158,7 @@ class BfabTree {
 # =============================================================================
 
 @ public
-fn guard_text_signing_v1(ref list<b8> data) → void ⇥ BfabError {
+fn guard_text_signing_v1(list<b8> data) → void ⇥ BfabError {
     if is_bfab_magic(data) {
         throw make_err("signed_binary_forbidden", "BFAB binary bytes must not be signed under text v1")
     }
@@ -168,23 +168,23 @@ fn guard_text_signing_v1(ref list<b8> data) → void ⇥ BfabError {
 # UNALIGNED LITTLE-ENDIAN & BYTE HELPERS
 # =============================================================================
 
-fn byte_at(ref list<b8> data, int pos) → int {
+fn byte_at(list<b8> data, int pos) → int {
     return (data[pos] ↦ u8) ↦ int
 }
 
-fn is_bfab_magic(ref list<b8> data) → bool {
+fn is_bfab_magic(list<b8> data) → bool {
     if data.length() ≺ 4 then return false
 
     return byte_at(data, 0) ≡ 0x42 and byte_at(data, 1) ≡ 0x46 and byte_at(data, 2) ≡ 0x41 and byte_at(data, 3) ≡ 0x42
 }
 
-fn read_u16_le(ref list<b8> data, int pos) → int {
+fn read_u16_le(list<b8> data, int pos) → int {
     let int b0 ← byte_at(data, pos)
     let int b1 ← byte_at(data, pos + 1)
     return b0 ∨ (b1 ⇐ 8)
 }
 
-fn read_u32_le(ref list<b8> data, int pos) → int {
+fn read_u32_le(list<b8> data, int pos) → int {
     let int b0 ← byte_at(data, pos)
     let int b1 ← byte_at(data, pos + 1)
     let int b2 ← byte_at(data, pos + 2)
@@ -192,7 +192,7 @@ fn read_u32_le(ref list<b8> data, int pos) → int {
     return b0 ∨ (b1 ⇐ 8) ∨ (b2 ⇐ 16) ∨ (b3 ⇐ 24)
 }
 
-fn read_u64_le(ref list<b8> data, int pos) → wrapping<u64> {
+fn read_u64_le(list<b8> data, int pos) → wrapping<u64> {
     mut wrapping<u64> out ← 0
     mut int shift ← 0
     mut int i ← 0
@@ -208,7 +208,7 @@ fn read_u64_le(ref list<b8> data, int pos) → wrapping<u64> {
     return out
 }
 
-fn is_valid_section_name_bytes(ref list<b8> data, int start, int len) → bool {
+fn is_valid_section_name_bytes(list<b8> data, int start, int len) → bool {
     if len ≺ 1 or len ≻ 15 then return false
 
     let int first ← byte_at(data, start)
@@ -232,20 +232,14 @@ fn is_valid_section_name_bytes(ref list<b8> data, int start, int len) → bool {
     return true
 }
 
-fn decode_ascii_slice(ref list<b8> data, int start, int len) → string {
-    mut list<b8> out ← []
-    mut int i ← 0
+fn decode_ascii_slice(list<b8> data, int start, int len) → string {
+    if len ≼ 0 then return ""
 
-    for ∞ while i ≺ len {
-        let int idx ← start + i
-        out.append(data[idx])
-        i ↑
-    }
-
-    return out ↦ string ⊥ ""
+    let list<b8> seg ← data[start ‥ start + len]
+    return seg ↦ string ⊥ ""
 }
 
-fn cmp_byte_ranges(ref list<b8> data, int a_pos, int a_len, int b_pos, int b_len) → int {
+fn cmp_byte_ranges(list<b8> data, int a_pos, int a_len, int b_pos, int b_len) → int {
     let int n ← when a_len ≺ b_len then a_len else b_len
     mut int i ← 0
 
@@ -269,7 +263,7 @@ fn cmp_byte_ranges(ref list<b8> data, int a_pos, int a_len, int b_pos, int b_len
     return 0
 }
 
-fn cmp_range_to_str(ref list<b8> data, int a_pos, int a_len, string target) → int {
+fn cmp_range_to_str(list<b8> data, int a_pos, int a_len, string target) → int {
     let ref list<b8> tb ← target.bytes()
     let int b_len ← tb.length()
     let int n ← when a_len ≺ b_len then a_len else b_len
@@ -390,7 +384,7 @@ fn sha256_load_block_words(list<int> block, mut list<wrapping<u32>> w) → void 
     }
 }
 
-fn sha256_load_data_words(ref list<b8> data, int base, mut list<wrapping<u32>> w) → void {
+fn sha256_load_data_words(list<b8> data, int base, mut list<wrapping<u32>> w) → void {
     mut int i ← 0
 
     for ∞ while i ≺ 16 {
@@ -420,7 +414,7 @@ fn sha256_feed_byte(int b, mut list<int> block, int block_len, mut list<wrapping
     return next_len
 }
 
-fn sha256_matches_two_ranges(ref list<b8> data, int start1, int len1, int start2, int len2, int expected_pos) → bool {
+fn sha256_matches_two_ranges(list<b8> data, int start1, int len1, int start2, int len2, int expected_pos) → bool {
     mut list<wrapping<u32>> state ← sha256_init_state()
     mut list<wrapping<u32>> w ← sha256_make_words64()
     let list<wrapping<u32>> k ← sha256_k()
@@ -499,7 +493,7 @@ fn sha256_matches_two_ranges(ref list<b8> data, int start1, int len1, int start2
 # STRICT RFC 3629 UTF-8 VALIDATION PER STRING-TABLE SLICE
 # =============================================================================
 
-fn validate_utf8_slice(ref list<b8> data, int start, int end, int entry_idx) → void ⇥ BfabError {
+fn validate_utf8_slice(list<b8> data, int start, int end, int entry_idx) → void ⇥ BfabError {
     mut int i ← start
 
     for ∞ while i ≺ end {
@@ -575,7 +569,7 @@ class SlebResult {
     let int next_pos
 }
 
-fn decode_uleb128(ref list<b8> data, int start_pos, int stream_end) → UlebResult ⇥ BfabError {
+fn decode_uleb128(list<b8> data, int start_pos, int stream_end) → UlebResult ⇥ BfabError {
     mut wrapping<u64> result ← 0
     mut int shift ← 0
     mut int pos ← start_pos
@@ -618,7 +612,7 @@ fn decode_uleb128(ref list<b8> data, int start_pos, int stream_end) → UlebResu
     throw make_err("integer_overflow", "ULEB128 overflows u64")
 }
 
-fn decode_sleb128(ref list<b8> data, int start_pos, int stream_end) → SlebResult ⇥ BfabError {
+fn decode_sleb128(list<b8> data, int start_pos, int stream_end) → SlebResult ⇥ BfabError {
     mut b128 result ← 0
     mut int shift ← 0
     mut int prev ← 0
@@ -714,7 +708,7 @@ fn sort_toc_indices_by_offset(list<TocEntry> toc) → list<int> {
     return order
 }
 
-fn check_header(ref list<b8> data, BfabLimits limits) → int ⇥ BfabError {
+fn check_header(list<b8> data, BfabLimits limits) → int ⇥ BfabError {
     let int total_len ← data.length()
 
     if total_len ≺ HEADER_SIZE {
@@ -785,7 +779,7 @@ fn check_header(ref list<b8> data, BfabLimits limits) → int ⇥ BfabError {
     return section_count
 }
 
-fn parse_toc_entries(ref list<b8> data, int section_count) → list<TocEntry> ⇥ BfabError {
+fn parse_toc_entries(list<b8> data, int section_count) → list<TocEntry> ⇥ BfabError {
     let int toc_end ← HEADER_SIZE + section_count * TOC_ENTRY_SIZE
     let wrapping<u64> toc_end_u64 ← toc_end ↦ wrapping<u64>
     let wrapping<u64> file_length ← read_u64_le(data, 16)
@@ -1274,7 +1268,7 @@ fn validate_container(list<b8> data, BfabLimits limits) → BfabContainer ⇥ Bf
 # =============================================================================
 
 @ public
-fn string_at(ref list<b8> data, BfabSection sec, int str_id) → string ⇥ BfabError {
+fn string_at(list<b8> data, BfabSection sec, int str_id) → string ⇥ BfabError {
     if str_id ≺ 0 or str_id ≽ sec.string_count {
         throw make_err("string_index_out_of_bounds", "string index out of bounds")
     }
@@ -1285,22 +1279,19 @@ fn string_at(ref list<b8> data, BfabSection sec, int str_id) → string ⇥ Bfab
 
     if len ≼ 0 then return ""
 
-    mut list<b8> out ← []
     let int base ← sec.str_data_pos + off_start
+    let int end ← base + len
 
-    mut int i ← 0
-
-    for ∞ while i ≺ len {
-        let int idx ← base + i
-        out.append(data[idx])
-        i ↑
+    if base ≺ 0 or end ≻ data.length() {
+        throw make_err("string_index_out_of_bounds", "string slice out of bounds")
     }
 
-    return out ↦ string ⊥ ""
+    let list<b8> seg ← data[base ‥ end]
+    return seg ↦ string ⊥ ""
 }
 
 @ public
-fn string_eq(ref list<b8> data, BfabSection sec, int str_id, string target) → bool ⇥ BfabError {
+fn string_eq(list<b8> data, BfabSection sec, int str_id, string target) → bool ⇥ BfabError {
     if str_id ≺ 0 or str_id ≽ sec.string_count {
         throw make_err("string_index_out_of_bounds", "string index out of bounds")
     }
@@ -1311,7 +1302,7 @@ fn string_eq(ref list<b8> data, BfabSection sec, int str_id, string target) → 
 }
 
 @ public
-fn item_index_at(ref list<b8> data, BfabSection sec, int idx) → int ⇥ BfabError {
+fn item_index_at(list<b8> data, BfabSection sec, int idx) → int ⇥ BfabError {
     if idx ≺ 0 or idx ≽ sec.item_index_count {
         throw make_err("invalid_item_index", "item_index position § out of bounds"(idx))
     }
@@ -1321,14 +1312,14 @@ fn item_index_at(ref list<b8> data, BfabSection sec, int idx) → int ⇥ BfabEr
 
 # Returns the absolute byte offset in `data` of depth-1/depth-2 item `idx`.
 @ public
-fn seek_item(ref list<b8> data, BfabSection sec, int idx) → int ⇥ BfabError {
+fn seek_item(list<b8> data, BfabSection sec, int idx) → int ⇥ BfabError {
     return sec.stream_pos + item_index_at(data, sec, idx)
 }
 
 # Decode exactly one token at absolute byte offset `pos` without traversing
 # children or allocating decoded strings.
 @ public
-fn peek_node(ref list<b8> data, BfabSection sec, int pos, BfabLimits limits) → BfabAtom ⇥ BfabError {
+fn peek_node(list<b8> data, BfabSection sec, int pos, BfabLimits limits) → BfabAtom ⇥ BfabError {
     let int stream_end ← sec.stream_pos + sec.stream_len
 
     if pos ≺ sec.stream_pos or pos ≽ stream_end {
@@ -1458,7 +1449,7 @@ fn peek_node(ref list<b8> data, BfabSection sec, int pos, BfabLimits limits) →
 # Iteratively skip one complete node or subtree starting at `start_pos`.
 # Reads raw opcodes as plain ints: zero AST nodes, zero boxed atoms, zero strings.
 @ public
-fn skip_node(ref list<b8> data, BfabSection sec, int start_pos, BfabLimits limits) → int ⇥ BfabError {
+fn skip_node(list<b8> data, BfabSection sec, int start_pos, BfabLimits limits) → int ⇥ BfabError {
     let int stream_end ← sec.stream_pos + sec.stream_len
     mut int pos ← start_pos
     mut int pending ← 1
@@ -1575,7 +1566,7 @@ fn skip_node(ref list<b8> data, BfabSection sec, int start_pos, BfabLimits limit
 
 # Returns the byte offset of direct child `child_idx` of the list at `list_pos`.
 @ public
-fn child_offset_at(ref list<b8> data, BfabSection sec, int list_pos, int child_idx, BfabLimits limits) → int ⇥ BfabError {
+fn child_offset_at(list<b8> data, BfabSection sec, int list_pos, int child_idx, BfabLimits limits) → int ⇥ BfabError {
     let BfabAtom head ← peek_node(data, sec, list_pos, limits)
 
     match head.node {
@@ -1600,7 +1591,7 @@ fn child_offset_at(ref list<b8> data, BfabSection sec, int list_pos, int child_i
 
 # Returns the byte offsets of all direct children of the list at `list_pos`.
 @ public
-fn child_offsets(ref list<b8> data, BfabSection sec, int list_pos, BfabLimits limits) → list<int> ⇥ BfabError {
+fn child_offsets(list<b8> data, BfabSection sec, int list_pos, BfabLimits limits) → list<int> ⇥ BfabError {
     let BfabAtom head ← peek_node(data, sec, list_pos, limits)
 
     match head.node {
@@ -1623,7 +1614,7 @@ fn child_offsets(ref list<b8> data, BfabSection sec, int list_pos, BfabLimits li
 
 # Returns the bare symbol name of child 0 of a list node, or "" if absent/non-symbol.
 @ public
-fn head_symbol(ref list<b8> data, BfabSection sec, int list_pos, BfabLimits limits) → string ⇥ BfabError {
+fn head_symbol(list<b8> data, BfabSection sec, int list_pos, BfabLimits limits) → string ⇥ BfabError {
     let BfabAtom head ← peek_node(data, sec, list_pos, limits)
 
     match head.node {
@@ -1644,7 +1635,7 @@ fn head_symbol(ref list<b8> data, BfabSection sec, int list_pos, BfabLimits limi
 # Zero-allocation tag scan over direct children of `list_pos` (skipping
 # non-matching subtrees without expanding them). Returns child byte offset or -1.
 @ public
-fn find_child_by_tag(ref list<b8> data, BfabSection sec, int list_pos, string tag, BfabLimits limits) → int ⇥ BfabError {
+fn find_child_by_tag(list<b8> data, BfabSection sec, int list_pos, string tag, BfabLimits limits) → int ⇥ BfabError {
     let BfabAtom head ← peek_node(data, sec, list_pos, limits)
 
     match head.node {
@@ -1726,7 +1717,7 @@ fn attach_arena_node(int node_id, mut list<BfabNode> nodes, mut list<int> kids, 
 
 # Iteratively decode one subtree starting at `start_pos` into a flat arena.
 @ public
-fn decode_subtree(ref list<b8> data, BfabSection sec, int start_pos, BfabLimits limits) → BfabTree ⇥ BfabError {
+fn decode_subtree(list<b8> data, BfabSection sec, int start_pos, BfabLimits limits) → BfabTree ⇥ BfabError {
     let int stream_end ← sec.stream_pos + sec.stream_len
     mut int pos ← start_pos
     mut int node_count ← 0

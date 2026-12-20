@@ -282,6 +282,27 @@ fn eval_const_expr(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry types, m
         return eval_const_expr(mut env, mut types, mut reg, ce.elements[0], item_ctx)
     }
 
+    if ce.kind ≡ "raw_memory_bytes" {
+        mut list<GlobalConstVal> elems ← []
+
+        for from ce.elements let el {
+            let EvalResult er ← eval_const_expr(mut env, mut types, mut reg, el, item_ctx)
+            let GlobalConstVal ∪ none ev ← er.val
+
+            if er.error ≢ null or ev ≡ null {
+                return er
+            }
+
+            elems.append(ev)
+        }
+
+        return EvalResult { val ← GlobalConstVal { kind ← "array", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← elems, field_names ← [], ty ← null }, deps ← [], error ← null }
+    }
+
+    if ce.kind ≡ "raw_memory" and ce.raw_kind ≡ "RawMemoryEmpty" {
+        return EvalResult { val ← GlobalConstVal { kind ← "array", text ← "", bits_text ← "", bool_val ← false, char_code ← 0, adt_def_id ← -1, variant_id ← -1, ref_global_id ← -1, elems ← [], field_names ← [], ty ← null }, deps ← [], error ← null }
+    }
+
     return EvalResult { val ← null, deps ← [], error ← ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, item_ctx, null, "unsupported const initializer expression `§`"(ce.raw_kind)) }
 }
 
@@ -608,6 +629,20 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
 
     reg.visit_state[gkey] ← 1
     let type_lower.FaberType fty ← fty_opt
+
+    # Fail closed if a `RawMemory` byte blob with `Uninit` padding is read as a non-byte, non-scalar aggregate.
+    if gd.val ≢ null and gd.val.kind ≡ "raw_memory_bytes" and gd.val.raw_kind ≡ "RawMemoryBytesUninit" {
+        let bool is_byte_arr ← (fty.kind ≡ "array" or fty.kind ≡ "slice") and fty.elem_type ≢ null and (fty.elem_type.faber_type ≡ "u8" or fty.elem_type.faber_type ≡ "b8")
+        let bool is_scalar_or_str ← fty.is_str or fty.is_bool or fty.is_char or fty.is_float or fty.kind ≡ "scalar"
+
+        if ¬ is_byte_arr and ¬ is_scalar_or_str {
+            reg.visit_state[gkey] ← 0
+            let diagnostic.Diagnostic diag ← ir_decode.lower_diag(REASON_INVALID_GLOBAL_DECL, rpath, gd.meta.span, "uninitialized RawMemory global `§` cannot be lowered as `§`"(rpath, fty.faber_type))
+            reg.diagnostics.append(diag)
+            return GlobalLowerResult { entry ← null, error ← diag }
+        }
+    }
+
     mut EvalResult er ← EvalResult { val ← null, deps ← [], error ← null }
 
     if gd.val ≢ null {
@@ -669,11 +704,27 @@ fn ensure_global_lowered(mut ir_decode.IrEnv env, mut type_lower.TypeRegistry ty
 
 fn render_enum_discriminant(int disc, type_lower.FaberType expected_ty, type_lower.TypeRegistry types, map<string, string> qualifier_by_def_id) → string ∪ none {
     let string akey ← "§"(expected_ty.def_id)
+    mut type_lower.LoweredAdt ∪ none adt_opt ← null
+    mut string qname ← ""
 
-    if ¬ types.by_def_id.has(akey) then return null
+    if types.by_def_id.has(akey) {
+        let type_lower.LoweredAdt adt ← types.by_def_id[akey]
+        adt_opt ← adt
+        qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt.faber_name) else adt.faber_name
+    }
+    elif types.foreign_adts.has(akey) {
+        let type_lower.LoweredAdt fadt ← types.foreign_adts[akey]
+        adt_opt ← fadt
+        let string falias ← types.foreign_module_aliases.get(akey) ⁇ ""
+        qname ← when falias.length() ≻ 0 then "§.§"(falias, fadt.faber_name) else fadt.faber_name
+    }
+    else {
+        return null
+    }
 
-    let type_lower.LoweredAdt adt ← types.by_def_id[akey]
-    let string qname ← when qualifier_by_def_id.has(akey) and qualifier_by_def_id[akey].length() ≻ 0 then "§.§"(qualifier_by_def_id[akey], adt.faber_name) else adt.faber_name
+    if adt_opt ≡ null then return null
+
+    let type_lower.LoweredAdt adt ← adt_opt
 
     for from adt.variants let v {
         let int vd ← v.discriminant ↦ int ⊥ -2
@@ -871,6 +922,11 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
             return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
         }
 
+        if expected_ty ≢ null and expected_ty.def_id ≽ 0 and types.foreign_transparent_newtypes.has("§"(expected_ty.def_id)) and is_raw_byte_elems(val.elems) and (val.elems.length() ≡ 1 or val.elems.length() ≡ 2 or val.elems.length() ≡ 4 or val.elems.length() ≡ 8) {
+            let u64 bits ← read_le_u64(val.elems, 0, val.elems.length())
+            return "§"(bits)
+        }
+
         let type_lower.FaberType ∪ none elem_ty ← when expected_ty ≢ null then expected_ty.elem_type else null
 
         if elem_ty ≢ null and is_raw_byte_elems(val.elems) {
@@ -915,6 +971,10 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
         }
 
         let string akey ← "§"(aid)
+
+        if types.foreign_transparent_newtypes.has(akey) and val.elems.length() ≽ 1 {
+            return render_const_val(val.elems[0], expected_ty, types, qualifier_by_def_id)
+        }
 
         if types.by_def_id.has(akey) {
             let type_lower.LoweredAdt adt ← types.by_def_id[akey]

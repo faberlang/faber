@@ -176,7 +176,7 @@ impl FunctionLower<'_, '_> {
                 let IndexExpr::Literal(bound) = self.state.input.types.get_index(capacity) else {
                     return Err(Decline::new("non-literal complex bounded octeti capacity"));
                 };
-                self.over_capacity(
+                self.over_packed_capacity(
                     list,
                     Some(*bound),
                     Failure::Site {
@@ -187,22 +187,37 @@ impl FunctionLower<'_, '_> {
                     },
                 )
             }
-            Type::BoundedArray { capacity, .. } => {
+            Type::BoundedArray { element, capacity } => {
                 let IndexExpr::Literal(bound) = self.state.input.types.get_index(capacity) else {
                     return Err(Decline::new("non-literal complex bounded array capacity"));
                 };
-                self.over_capacity(
-                    list,
-                    Some(*bound),
-                    Failure::Site {
-                        message: trap_text::LIST_TO_BOUNDED_FAILED,
-                        variant: "Failed",
-                        from: label::LIST,
-                        to: label::LIST,
-                    },
-                )
+                let failure = Failure::Site {
+                    message: trap_text::LIST_TO_BOUNDED_FAILED,
+                    variant: "Failed",
+                    from: label::LIST,
+                    to: label::LIST,
+                };
+                if matches!(
+                    resolve(self.state.input.types, element),
+                    Type::Bits(radix_types::BitsWidth::B8)
+                ) {
+                    self.over_packed_capacity(list, Some(*bound), failure)
+                } else {
+                    self.over_capacity(list, Some(*bound), failure)
+                }
             }
-            Type::RangedArray { min, max, .. } => self.outside_ranged_length(list, min, max),
+            Type::RangedArray {
+                element, min, max, ..
+            } => {
+                if matches!(
+                    resolve(self.state.input.types, element),
+                    Type::Bits(radix_types::BitsWidth::B8)
+                ) {
+                    self.outside_ranged_packed_length(list, min, max)
+                } else {
+                    self.outside_ranged_length(list, min, max)
+                }
+            }
             _ => Ok(None),
         }
     }
@@ -272,7 +287,7 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I32, Self::pack_float_format(dst_fmt));
                 let be = endian_i32(self)?;
                 let out = self
-                    .call_runtime(&abi::COMPLEX_FROM_BYTES, &[raw_value, fmt, be])?
+                    .call_runtime(&abi::COMPLEX_FROM_PACKED_BYTES, &[raw_value, fmt, be])?
                     .ok_or_else(|| Decline::new("complex from bytes result"))?;
                 let status = self.parse_status()?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
@@ -302,7 +317,7 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I32, Self::pack_float_format(src_fmt));
                 let be = endian_i32(self)?;
                 let list = self
-                    .call_runtime(&abi::COMPLEX_TO_BYTES, &[raw_value, fmt, be])?
+                    .call_runtime(&abi::COMPLEX_TO_PACKED_BYTES, &[raw_value, fmt, be])?
                     .ok_or_else(|| Decline::new("complex to bytes result"))?;
                 let bound_failed =
                     self.complex_target_bound_failure(list, conversion.target_ty.semantic_id())?;
@@ -318,7 +333,7 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I32, Self::pack_float_format(dst_fmt));
                 let be = endian_i32(self)?;
                 let list = self
-                    .call_runtime(&abi::COMPLEX_LIST_FROM_BYTES, &[raw_value, fmt, be])?
+                    .call_runtime(&abi::COMPLEX_LIST_FROM_PACKED_BYTES, &[raw_value, fmt, be])?
                     .ok_or_else(|| Decline::new("complex list from bytes result"))?;
                 let status = self.parse_status()?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
@@ -393,7 +408,7 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I32, Self::pack_float_format(src_fmt));
                 let be = endian_i32(self)?;
                 let list = self
-                    .call_runtime(&abi::COMPLEX_LIST_TO_BYTES, &[raw_value, fmt, be])?
+                    .call_runtime(&abi::COMPLEX_LIST_TO_PACKED_BYTES, &[raw_value, fmt, be])?
                     .ok_or_else(|| Decline::new("complex list to bytes result"))?;
                 let bound_failed =
                     self.complex_target_bound_failure(list, conversion.target_ty.semantic_id())?;

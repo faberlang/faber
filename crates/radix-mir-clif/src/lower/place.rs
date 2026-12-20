@@ -123,6 +123,19 @@ impl FunctionLower<'_, '_> {
                     self.call_runtime(&abi::device::TENSOR_SET, &[handle, coordinates, tag, bits])?;
                 }
             }
+            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
+                if handle_rep == Rep::PackedBytes =>
+            {
+                let (index_val, index_rep) = self.scalar(last_index)?;
+                let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
+                let bits = self.element_bits(value, rep)?;
+                let byte = self.builder.ins().ireduce(types::I8, bits);
+                if self.has_proven_inline_packed_byte_list_layout(last, handle_rep) {
+                    self.inline_packed_byte_list_set_unchecked(handle, index, byte)?;
+                } else {
+                    self.inline_packed_byte_list_set(handle, index, byte)?;
+                }
+            }
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
                 if handle_rep != Rep::List {
                     return Err(Decline::new("index of a non-list"));

@@ -1,0 +1,10 @@
+[package]
+name = "charon_generic_adts_fixture"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+
+[lib]
+crate-type = ["rlib"]
+
+[workspace]

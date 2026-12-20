@@ -38,9 +38,29 @@ pub enum Feature {
     /// Lowering always emits the op. A consumer that cannot lower it omits this feature and
     /// [`report`] names the gap; validation still accepts the program.
     MulOvf64,
+    /// First-class function address materialization ([`Op::FuncAddr`]).
+    FuncAddr,
 }
 
 impl Feature {
+    /// All named LIR features in canonical order.
+    pub const fn all() -> &'static [Self] {
+        &[
+            Self::Atomics,
+            Self::Float32,
+            Self::Float64,
+            Self::Fma,
+            Self::FuncAddr,
+            Self::I128Arith,
+            Self::Int64,
+            Self::IntDiv,
+            Self::MulOvf64,
+            Self::MultiReturn,
+            Self::SaturatingArith,
+            Self::Simd128,
+        ]
+    }
+
     /// Stable feature name used in capability reports and diagnostics.
     pub const fn name(self) -> &'static str {
         match self {
@@ -55,6 +75,44 @@ impl Feature {
             Self::Atomics => "atomics",
             Self::SaturatingArith => "saturating-arith",
             Self::MulOvf64 => "mul-ovf-64",
+            Self::FuncAddr => "func-addr",
+        }
+    }
+
+    /// Canonical versioned feature tag used in `(requires (...))` envelopes.
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::Int64 => "int-64-v1",
+            Self::IntDiv => "int-div-v1",
+            Self::Float32 => "float-32-v1",
+            Self::Float64 => "float-64-v1",
+            Self::I128Arith => "i128-arith-v1",
+            Self::Fma => "fma-v1",
+            Self::Simd128 => "simd-128-v1",
+            Self::MultiReturn => "multi-return-v1",
+            Self::Atomics => "atomics-v1",
+            Self::SaturatingArith => "saturating-arith-v1",
+            Self::MulOvf64 => "mul-ovf-64-v1",
+            Self::FuncAddr => "func-addr-v1",
+        }
+    }
+
+    /// Parse a canonical versioned feature tag back into its [`Feature`].
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag {
+            "int-64-v1" => Some(Self::Int64),
+            "int-div-v1" => Some(Self::IntDiv),
+            "float-32-v1" => Some(Self::Float32),
+            "float-64-v1" => Some(Self::Float64),
+            "i128-arith-v1" => Some(Self::I128Arith),
+            "fma-v1" => Some(Self::Fma),
+            "simd-128-v1" => Some(Self::Simd128),
+            "multi-return-v1" => Some(Self::MultiReturn),
+            "atomics-v1" => Some(Self::Atomics),
+            "saturating-arith-v1" => Some(Self::SaturatingArith),
+            "mul-ovf-64-v1" => Some(Self::MulOvf64),
+            "func-addr-v1" => Some(Self::FuncAddr),
+            _ => None,
         }
     }
 }
@@ -230,6 +288,12 @@ pub fn required(program: &Program) -> Vec<Requirement> {
                             context: format!("fn {}", func.name),
                         });
                     }
+                    Op::FuncAddr(_) => {
+                        reqs.insert(Requirement {
+                            feature: Feature::FuncAddr,
+                            context: format!("fn {}", func.name),
+                        });
+                    }
                     Op::Load { ty, .. } | Op::Convert { dst: ty, .. } => {
                         note_ty(*ty, &format!("fn {}", func.name), &mut reqs);
                     }
@@ -240,6 +304,15 @@ pub fn required(program: &Program) -> Vec<Requirement> {
     }
 
     reqs.into_iter().collect()
+}
+
+/// Return the minimal, sorted, deduplicated canonical feature tags required by `program`.
+pub fn required_feature_tags(program: &Program) -> Vec<String> {
+    let mut tags = BTreeSet::new();
+    for req in required(program) {
+        tags.insert(req.feature.tag().to_owned());
+    }
+    tags.into_iter().collect()
 }
 
 /// Check `program`'s required features against `target`.

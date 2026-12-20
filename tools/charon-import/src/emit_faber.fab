@@ -10,6 +10,8 @@ locale = "en"
 
 import from "./body_lower"
 
+import from "./boundary"
+
 import from "./boundary_lower"
 
 import from "./call_lower"
@@ -253,6 +255,48 @@ fn append_block(mut list<string> dst, list<string> block) → void {
     }
 }
 
+fn is_ident_char_or_dot(string ch) → bool {
+    if ch ≡ "." or ch ≡ "_" then return true
+
+    let string s ← ch.slice(0, 1) ⊥ ""
+
+    if s.length() ≢ 1 then return false
+
+    return (s ≽ "0" and s ≼ "9") or (s ≽ "A" and s ≼ "Z") or (s ≽ "a" and s ≼ "z")
+}
+
+fn has_module_qualifier(string text, string mod_name) → bool {
+    let string needle ← "§."(mod_name)
+
+    if ¬ text.contains(needle) then return false
+
+    let int nlen ← needle.length()
+    let int tlen ← text.length()
+    mut int pos ← 0
+
+    for ∞ while pos + nlen ≼ tlen {
+        let string seg ← text.slice(pos, pos + nlen) ⊥ ""
+
+        if seg ≡ needle {
+            mut bool boundary_ok ← true
+
+            if pos ≻ 0 {
+                let string prev ← text.slice(pos - 1, pos) ⊥ ""
+
+                if is_ident_char_or_dot(prev) {
+                    boundary_ok ← false
+                }
+            }
+
+            if boundary_ok then return true
+        }
+
+        pos ↑
+    }
+
+    return false
+}
+
 fn collect_ordered_adts(type_lower.TypeRegistry reg) → list<type_lower.LoweredAdt> {
     mut list<type_lower.LoweredAdt> ordered ← []
     mut map<string, bool> seen ← empty
@@ -261,18 +305,20 @@ fn collect_ordered_adts(type_lower.TypeRegistry reg) → list<type_lower.Lowered
         for from grp.members let id {
             let string key ← "§"(id)
 
-            if reg.by_def_id.has(key) and ¬ seen.has(key) {
-                seen[key] ← true
-                ordered.append(reg.by_def_id[key])
+            if reg.by_def_id.has(key) {
+                let type_lower.LoweredAdt sadt ← reg.by_def_id[key]
+
+                if ¬ seen.has(sadt.faber_name) {
+                    seen[sadt.faber_name] ← true
+                    ordered.append(sadt)
+                }
             }
         }
     }
 
     for from reg.adts let adt {
-        let string key ← "§"(adt.def_id)
-
-        if ¬ seen.has(key) {
-            seen[key] ← true
+        if ¬ seen.has(adt.faber_name) {
+            seen[adt.faber_name] ← true
             ordered.append(adt)
         }
     }
@@ -376,13 +422,30 @@ fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> 
     return EmitUnitResult { ok ← true, modules ← mods, exported_names ← exported, is_multi_module ← false, primary_source ← src, diagnostics ← [] }
 }
 
+fn shared_types_mod_name(body_lower.CoreLowerEnv cenv) → string {
+    let boundary.BoundarySet ∪ none bs ← cenv.boundaries
+
+    if bs ≢ null and bs.active {
+        for from bs.manifests let m {
+            for from m.bindings let b {
+                if boundary.faber_module_alias(b.faber_module) ≡ "types" {
+                    return "local_types"
+                }
+            }
+        }
+    }
+
+    return "types"
+}
+
 fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> mod_keys, list<string> exported, string library_provider) → EmitUnitResult {
     # Shared types/tuples/globals live in `src/types.fab` when cross-module imports would otherwise cycle;
     # functions are grouped strictly by their Rust submodule (`src/<mod>.fab`) with relative imports
     # (or `<provider>:<mod>` imports with provider-prefixed aliases when `library_provider` is set).
     let bool use_prov ← library_provider.length() ≻ 0
     let string alias_prefix ← when use_prov then (library_provider.replace("-", "_") + "_") else ""
-    let string types_alias ← when use_prov then (alias_prefix + "types") else "types"
+    let string st_mod ← shared_types_mod_name(cenv)
+    let string types_alias ← when use_prov then (alias_prefix + st_mod) else st_mod
     let bool has_shared_types ← adts.length() ≻ 0 or cenv.types.tuple_classes.length() ≻ 0 or cenv.globals.globals.length() ≻ 0
     mut list<EmittedModule> out_mods ← []
     mut map<string, string> type_quals ← empty
@@ -447,10 +510,16 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         }
 
         append_block(mut tlines, t_body)
-        out_mods.append(EmittedModule { rel_path ← "src/types.fab", module_key ← "types", source ← tlines.join("\n") + "\n" })
+        out_mods.append(EmittedModule { rel_path ← "src/§.fab"(st_mod), module_key ← st_mod, source ← tlines.join("\n") + "\n" })
     }
 
     mut string primary_src ← ""
+    mut map<string, bool> emitted_fn_mods ← empty
+
+    for from cenv.fun_order let f {
+        let string fmk ← when f.module_key.length() ≻ 0 then f.module_key else "lib"
+        emitted_fn_mods[fmk] ← true
+    }
 
     for from mod_keys let mk {
         mut list<body_lower.LoweredFn> mfuncs ← []
@@ -480,12 +549,12 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             append_block(mut mlines, [bi])
         }
 
-        if has_shared_types and fn_text.contains("§."(types_alias)) {
+        if has_shared_types and has_module_qualifier(fn_text, types_alias) {
             if use_prov {
-                append_block(mut mlines, [«import from "§:types" let §»(library_provider, types_alias)])
+                append_block(mut mlines, [«import from "§:§" let §»(library_provider, st_mod, types_alias)])
             }
             else {
-                append_block(mut mlines, [«import from "./types"»])
+                append_block(mut mlines, [«import from "./§"»(st_mod)])
             }
         }
 
@@ -496,7 +565,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             let string safe_omk ← when omk ≡ "types" then "types_ops" else omk
             let string fq ← alias_prefix + safe_omk
 
-            if fq.length() ≻ 0 and fq ≢ self_fq and ¬ imported_mods.has(fq) and fn_text.contains("§."(fq)) {
+            if fq.length() ≻ 0 and fq ≢ self_fq and ¬ imported_mods.has(fq) and emitted_fn_mods.has(omk) and has_module_qualifier(fn_text, fq) {
                 imported_mods[fq] ← true
 
                 if use_prov {
@@ -573,9 +642,11 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
             mut map<string, string> pre_tq ← empty
             mut map<string, string> pre_gq ← empty
             mut map<string, string> pre_fq ← empty
-            pre_tq["__tuple__"] ← types_alias
-            pre_tq["*"] ← types_alias
-            pre_gq["*"] ← types_alias
+            let string st_mod ← shared_types_mod_name(cenv)
+            let string pre_ta ← when use_prov then (alias_prefix + st_mod) else st_mod
+            pre_tq["__tuple__"] ← pre_ta
+            pre_tq["*"] ← pre_ta
+            pre_gq["*"] ← pre_ta
 
             if use_prov {
                 pre_fq["__prefix__"] ← alias_prefix
@@ -639,18 +710,20 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
         mut map<string, string> t_quals ← empty
         mut map<string, string> g_quals ← empty
         mut map<string, string> f_quals ← empty
-        t_quals["__tuple__"] ← types_alias
+        let string st_mod ← shared_types_mod_name(cenv)
+        let string eff_ta ← when use_prov then (alias_prefix + st_mod) else st_mod
+        t_quals["__tuple__"] ← eff_ta
 
         if use_prov {
             f_quals["__prefix__"] ← alias_prefix
         }
 
         for from adts let adt {
-            t_quals["§"(adt.def_id)] ← types_alias
+            t_quals["§"(adt.def_id)] ← eff_ta
         }
 
         for from cenv.globals.globals let g {
-            g_quals["§"(g.def_id)] ← types_alias
+            g_quals["§"(g.def_id)] ← eff_ta
         }
 
         for from cenv.fun_order let fn_item {

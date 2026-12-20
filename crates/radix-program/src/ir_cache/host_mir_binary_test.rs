@@ -26,6 +26,7 @@ fn sample_inputs() -> HostMirCacheKeyInputs {
         source_digest: Sha256Hex::of_bytes(b"source-v1"),
         validated_hir_digest: Sha256Hex::of_bytes(b"hir-v1"),
         imported_nominal_layouts_digest: Sha256Hex::of_bytes(b"layouts-v1"),
+        imported_function_params_digest: Sha256Hex::of_bytes(b"imported-params-v1"),
         imported_interface_digests: BTreeMap::new(),
         resolved_imports: BTreeMap::new(),
         producer_version: "1.41.0".to_owned(),

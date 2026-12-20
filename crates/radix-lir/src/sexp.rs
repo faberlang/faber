@@ -16,15 +16,66 @@ use crate::types::{AlignFact, CallConv, MemFlags, RoundingMode, Sig, TrapKind, T
 use handroll::sexp::{self, Sexp, SexpError};
 use std::fmt;
 
-/// Version of the LIR S-expression envelope understood by this crate.
+/// Version of the legacy LIR S-expression envelope understood by this crate.
 pub const SCHEMA_VERSION: u64 = 1;
 
-/// Failure to decode a `(lir (schema 1) ...)` document.
+/// Major version of the canonical `(lir (format 1) (requires (...)) ...)` envelope.
+pub const CANONICAL_FORMAT_VERSION: u32 = 1;
+
+/// Wire contract family carried by a LIR S-expression envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WireFamily {
+    /// Legacy sequential schema envelope: `(lir (schema 1) ...)`.
+    Legacy,
+    /// Canonical versioned envelope: `(lir (format 1) (requires (...)) ...)`.
+    Canonical,
+}
+
+/// Parsed envelope header distinguishing legacy `(schema N)` from canonical `(format N)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LirHeader {
+    pub family: WireFamily,
+    pub version: u64,
+    pub requires: Vec<String>,
+}
+
+/// Decoded LIR program paired with the envelope header it arrived in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedLir {
+    pub header: LirHeader,
+    pub program: Program,
+}
+
+/// Validate a canonical IR feature tag against `^[a-z][a-z0-9-]*-v[1-9][0-9]*$`.
+#[must_use]
+pub fn valid_feature_tag(tag: &str) -> bool {
+    let Some((prefix, version)) = tag.rsplit_once("-v") else {
+        return false;
+    };
+    let prefix_bytes = prefix.as_bytes();
+    if prefix_bytes.is_empty() || !prefix_bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    if !prefix_bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+    {
+        return false;
+    }
+    let version_bytes = version.as_bytes();
+    if version_bytes.is_empty() || !matches!(version_bytes[0], b'1'..=b'9') {
+        return false;
+    }
+    version_bytes[1..].iter().all(u8::is_ascii_digit)
+}
+
+/// Failure to decode a `(lir (schema 1) ...)` or `(lir (format 1) (requires (...)) ...)` document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodecError {
     Syntax(SexpError),
     InvalidEnvelope,
     UnsupportedSchema(u64),
+    UnsupportedFormat(u64),
     LegacyTargetField,
     Malformed(String),
 }
@@ -35,6 +86,7 @@ impl fmt::Display for CodecError {
             Self::Syntax(err) => write!(f, "{err}"),
             Self::InvalidEnvelope => f.write_str("invalid LIR S-expression envelope"),
             Self::UnsupportedSchema(v) => write!(f, "unsupported LIR schema {v}"),
+            Self::UnsupportedFormat(v) => write!(f, "unsupported LIR format {v}"),
             Self::LegacyTargetField => f.write_str(
                 "legacy LIR `(target ...)` envelope field is refused in target-free schema 1",
             ),
@@ -77,13 +129,36 @@ fn data_sym(d: DataId) -> Sexp {
     sym(format!("data{}", d.0))
 }
 
-/// Encode a [`Program`] into a [`Sexp`] tree.
+/// Encode a [`Program`] into a legacy `(lir (schema 1) ...)` [`Sexp`] tree.
 pub fn encode(program: &Program) -> Sexp {
-    let mut top = vec![
-        sym("lir"),
-        list(vec![sym("schema"), Sexp::Uint(SCHEMA_VERSION)]),
-        list(vec![sym("name"), Sexp::Str(program.name.clone())]),
-    ];
+    encode_with_header(
+        program,
+        vec![list(vec![sym("schema"), Sexp::Uint(SCHEMA_VERSION)])],
+    )
+}
+
+/// Encode a [`Program`] into a canonical `(lir (format 1) (requires (...)) ...)` [`Sexp`] tree.
+pub fn encode_canonical(program: &Program) -> Sexp {
+    let requires: Vec<Sexp> = crate::capability::required_feature_tags(program)
+        .into_iter()
+        .map(sym)
+        .collect();
+    encode_with_header(
+        program,
+        vec![
+            list(vec![
+                sym("format"),
+                Sexp::Uint(u64::from(CANONICAL_FORMAT_VERSION)),
+            ]),
+            list(vec![sym("requires"), list(requires)]),
+        ],
+    )
+}
+
+fn encode_with_header(program: &Program, header: Vec<Sexp>) -> Sexp {
+    let mut top = vec![sym("lir")];
+    top.extend(header);
+    top.push(list(vec![sym("name"), Sexp::Str(program.name.clone())]));
 
     if !program.data.is_empty() {
         let mut items = vec![sym("data")];
@@ -144,14 +219,24 @@ pub fn encode(program: &Program) -> Sexp {
     list(top)
 }
 
-/// Render a [`Program`] as a pretty-printed canonical S-expression string.
+/// Render a [`Program`] as a pretty-printed legacy `(lir (schema 1) ...)` S-expression string.
 pub fn to_string_pretty(program: &Program) -> String {
     encode(program).to_string_pretty()
 }
 
-/// Render a [`Program`] as a `+++ sexp lir` frontmatter section.
+/// Render a [`Program`] as a pretty-printed canonical `(lir (format 1) (requires (...)) ...)` S-expression string.
+pub fn to_string_pretty_canonical(program: &Program) -> String {
+    encode_canonical(program).to_string_pretty()
+}
+
+/// Render a [`Program`] as a legacy `+++ sexp lir` frontmatter section.
 pub fn format_section(program: &Program) -> String {
     format!("+++ sexp lir\n{}\n", to_string_pretty(program))
+}
+
+/// Render a [`Program`] as a canonical `+++ sexp lir` frontmatter section.
+pub fn format_section_canonical(program: &Program) -> String {
+    format!("+++ sexp lir\n{}\n", to_string_pretty_canonical(program))
 }
 
 fn encode_sig(sig: &Sig) -> Sexp {
@@ -343,6 +428,7 @@ fn encode_op(op: &Op) -> Sexp {
         ]),
         Op::StackAddr(slot) => list(vec![sym("stack.addr"), slot_sym(*slot)]),
         Op::DataAddr(data) => list(vec![sym("data.addr"), data_sym(*data)]),
+        Op::FuncAddr(func) => list(vec![sym("func.addr"), fn_sym(*func)]),
         Op::PtrAdd { base, offset } => list(vec![sym("ptr.add"), val_sym(*base), val_sym(*offset)]),
         Op::Load {
             addr,
@@ -743,6 +829,9 @@ fn parse_op(sexp: &Sexp) -> Result<Op, CodecError> {
         "data.addr" if items.len() == 2 => {
             Ok(Op::DataAddr(DataId(parse_prefixed_id(&items[1], "data")?)))
         }
+        "func.addr" if items.len() == 2 => {
+            Ok(Op::FuncAddr(FuncId(parse_prefixed_id(&items[1], "fn")?)))
+        }
         "ptr.add" if items.len() == 3 => Ok(Op::PtrAdd {
             base: ValId(parse_prefixed_id(&items[1], "v")?),
             offset: ValId(parse_prefixed_id(&items[2], "v")?),
@@ -1051,30 +1140,114 @@ fn parse_function(sexp: &Sexp) -> Result<Function, CodecError> {
     })
 }
 
-/// Parse a canonical `(lir (schema 1) ...)` document into an unvalidated [`Program`].
-///
-/// Call [`crate::validate`] on the returned program before execution or emission.
-///
-/// # Errors
-/// Returns [`CodecError`] on syntax errors, envelope/schema mismatches, or malformed nodes.
-pub fn decode(text: &str) -> Result<Program, CodecError> {
-    let parsed = sexp::parse(text).map_err(CodecError::Syntax)?;
-    let Sexp::List(fields) = parsed else {
-        return Err(CodecError::InvalidEnvelope);
-    };
+fn parse_requires_field(sexp: &Sexp) -> Result<Vec<String>, CodecError> {
+    let items = expect_list(sexp, "requires")?;
+    if items.len() != 2 || expect_sym(&items[0], "requires")? != "requires" {
+        return Err(CodecError::Malformed(
+            "expected `(requires (<tag> ...))`".to_owned(),
+        ));
+    }
+    let tags_list = expect_list(&items[1], "requires tag list")?;
+    let mut tags = Vec::with_capacity(tags_list.len());
+    let mut prev: Option<&str> = None;
+    for tag_node in tags_list {
+        let tag = expect_sym(tag_node, "feature tag")?;
+        if !valid_feature_tag(tag) {
+            return Err(CodecError::Malformed(format!(
+                "invalid feature tag `{tag}`"
+            )));
+        }
+        if let Some(previous) = prev {
+            match previous.as_bytes().cmp(tag.as_bytes()) {
+                std::cmp::Ordering::Equal => {
+                    return Err(CodecError::Malformed(format!(
+                        "duplicate feature tag `{tag}` in `requires`"
+                    )));
+                }
+                std::cmp::Ordering::Greater => {
+                    return Err(CodecError::Malformed(format!(
+                        "unsorted feature tag `{tag}` in `requires` (must follow `{previous}`)"
+                    )));
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        }
+        prev = Some(tag);
+        tags.push(tag.to_owned());
+    }
+    Ok(tags)
+}
+
+fn parse_envelope_header(fields: &[Sexp]) -> Result<(LirHeader, usize), CodecError> {
     if fields.len() < 2 || fields[0] != Sexp::Symbol("lir".into()) {
         return Err(CodecError::InvalidEnvelope);
     }
     match &fields[1] {
         Sexp::List(header) if header.len() == 2 && header[0] == Sexp::Symbol("schema".into()) => {
             match header[1] {
-                Sexp::Uint(SCHEMA_VERSION) => {}
-                Sexp::Uint(v) => return Err(CodecError::UnsupportedSchema(v)),
-                _ => return Err(CodecError::InvalidEnvelope),
+                Sexp::Uint(SCHEMA_VERSION) => Ok((
+                    LirHeader {
+                        family: WireFamily::Legacy,
+                        version: SCHEMA_VERSION,
+                        requires: Vec::new(),
+                    },
+                    2,
+                )),
+                Sexp::Uint(v) => Err(CodecError::UnsupportedSchema(v)),
+                _ => Err(CodecError::InvalidEnvelope),
             }
         }
-        _ => return Err(CodecError::InvalidEnvelope),
+        Sexp::List(header) if header.len() == 2 && header[0] == Sexp::Symbol("format".into()) => {
+            match header[1] {
+                Sexp::Uint(v) if v == u64::from(CANONICAL_FORMAT_VERSION) => {
+                    let Some(req_field) = fields.get(2) else {
+                        return Err(CodecError::InvalidEnvelope);
+                    };
+                    let requires = parse_requires_field(req_field)?;
+                    Ok((
+                        LirHeader {
+                            family: WireFamily::Canonical,
+                            version: v,
+                            requires,
+                        },
+                        3,
+                    ))
+                }
+                Sexp::Uint(v) => Err(CodecError::UnsupportedFormat(v)),
+                _ => Err(CodecError::InvalidEnvelope),
+            }
+        }
+        _ => Err(CodecError::InvalidEnvelope),
     }
+}
+
+/// Parse only the envelope header (`(schema 1)` or `(format 1) (requires (...))`).
+///
+/// # Errors
+/// Returns [`CodecError`] on syntax errors, invalid/hybrid envelopes, or unsupported versions.
+pub fn decode_header(text: &str) -> Result<LirHeader, CodecError> {
+    let parsed = sexp::parse(text).map_err(CodecError::Syntax)?;
+    let Sexp::List(fields) = parsed else {
+        return Err(CodecError::InvalidEnvelope);
+    };
+    let (header, _) = parse_envelope_header(&fields)?;
+    Ok(header)
+}
+
+/// Parse either a legacy `(lir (schema 1) ...)` or canonical `(lir (format 1) (requires (...)) ...)`
+/// document into an unvalidated [`Program`] together with its decoded [`LirHeader`].
+///
+/// Call [`crate::validate`] on the returned program before execution or emission.
+///
+/// # Errors
+/// Returns [`CodecError`] on syntax errors, envelope/schema/format mismatches, hybrid headers,
+/// or malformed nodes.
+pub fn decode_with_header(text: &str) -> Result<DecodedLir, CodecError> {
+    let parsed = sexp::parse(text).map_err(CodecError::Syntax)?;
+    let Sexp::List(fields) = parsed else {
+        return Err(CodecError::InvalidEnvelope);
+    };
+    let (header, body_start) = parse_envelope_header(&fields)?;
 
     let mut name: Option<String> = None;
     let mut seen_data = false;
@@ -1086,13 +1259,19 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
     let mut entries = Vec::new();
     let mut functions = Vec::new();
 
-    for field in &fields[2..] {
+    for field in &fields[body_start..] {
         let items = expect_list(field, "top-level field")?;
         if items.is_empty() {
             return Err(CodecError::Malformed("empty top-level field".to_owned()));
         }
         match expect_sym(&items[0], "field")? {
             "target" => return Err(CodecError::LegacyTargetField),
+            "schema" | "format" | "requires" => {
+                return Err(CodecError::Malformed(format!(
+                    "unexpected header field `{}` in LIR body",
+                    expect_sym(&items[0], "field")?
+                )));
+            }
             "name" => {
                 if items.len() != 2 {
                     return Err(CodecError::Malformed("malformed name".to_owned()));
@@ -1213,13 +1392,27 @@ pub fn decode(text: &str) -> Result<Program, CodecError> {
         }
     }
 
-    Ok(Program {
-        name: name.ok_or_else(|| CodecError::Malformed("missing `name`".to_owned()))?,
-        data,
-        imports,
-        functions,
-        entries,
+    Ok(DecodedLir {
+        header,
+        program: Program {
+            name: name.ok_or_else(|| CodecError::Malformed("missing `name`".to_owned()))?,
+            data,
+            imports,
+            functions,
+            entries,
+        },
     })
+}
+
+/// Parse either a legacy `(lir (schema 1) ...)` or canonical `(lir (format 1) (requires (...)) ...)`
+/// document into an unvalidated [`Program`].
+///
+/// Call [`crate::validate`] on the returned program before execution or emission.
+///
+/// # Errors
+/// Returns [`CodecError`] on syntax errors, envelope/schema/format mismatches, or malformed nodes.
+pub fn decode(text: &str) -> Result<Program, CodecError> {
+    decode_with_header(text).map(|decoded| decoded.program)
 }
 
 #[cfg(test)]

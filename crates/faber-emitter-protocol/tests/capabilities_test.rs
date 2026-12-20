@@ -651,3 +651,85 @@ fn host_linked_object_emitter_admits_object_only_lir_build_and_run() {
         );
     }
 }
+
+#[test]
+fn lir_negotiates_canonical_format_1_and_refuses_missing_features_pre_dispatch() {
+    use faber_emitter_protocol::{
+        HostTierSupport, LIR_CANONICAL_FORMAT, LIR_SCHEMA, NegotiatedTier, RequiredFeature, Tier,
+        WireFamily,
+    };
+
+    // Legacy-only LIR descriptor stays on Legacy schema 1.
+    let legacy_json = format!(
+        r#"{{"protocol_version":1,"target":"isa","output_extension":"o","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["lir"],"schema_versions":{{"lir":{LIR_SCHEMA}}}}}"#
+    );
+    let legacy: Capabilities = serde_json::from_str(&legacy_json).expect("legacy lir descriptor");
+    let (_, negotiated) = legacy
+        .check_dispatch_negotiated(
+            false,
+            false,
+            |tier| tier == Tier::Lir,
+            HostTierSupport::current,
+            &[],
+        )
+        .expect("legacy lir negotiates");
+    assert_eq!(
+        negotiated,
+        vec![NegotiatedTier {
+            tier: Tier::Lir,
+            family: WireFamily::Legacy,
+            version: LIR_SCHEMA,
+        }]
+    );
+
+    // Dual-capable LIR descriptor prefers Canonical format 1 over Legacy schema 1.
+    let dual_json = format!(
+        r#"{{"protocol_version":1,"target":"isa","output_extension":"o","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":[{{"tier":"lir","schema_version":{LIR_SCHEMA},"formats":[{LIR_CANONICAL_FORMAT}],"features":["atomics-v1","int-64-v1","multi-return-v1"]}}]}}"#
+    );
+    let dual: Capabilities = serde_json::from_str(&dual_json).expect("dual lir descriptor");
+    let reqs = [
+        RequiredFeature::new("int-64-v1").with_location(Some("src/main.fab"), None),
+        RequiredFeature::new("func-addr-v1").with_location(
+            Some("src/cb.fab"),
+            Some(radix::diagnostics::Span::new(10, 22)),
+        ),
+    ];
+    let err = dual
+        .check_dispatch_negotiated(
+            false,
+            false,
+            |tier| tier == Tier::Lir,
+            HostTierSupport::current,
+            &[(Tier::Lir, &reqs)],
+        )
+        .expect_err("missing func-addr-v1 must refuse pre-dispatch");
+    let msg = err.to_string();
+    assert!(msg.contains("E1979"), "expected E1979, got: {msg}");
+    assert!(
+        msg.contains("func-addr-v1"),
+        "expected missing tag, got: {msg}"
+    );
+    assert!(
+        msg.contains("src/cb.fab:10:22"),
+        "expected provenance, got: {msg}"
+    );
+
+    let supported = [RequiredFeature::new("int-64-v1")];
+    let (_, negotiated) = dual
+        .check_dispatch_negotiated(
+            false,
+            false,
+            |tier| tier == Tier::Lir,
+            HostTierSupport::current,
+            &[(Tier::Lir, &supported)],
+        )
+        .expect("supported lir features admit dispatch");
+    assert_eq!(
+        negotiated,
+        vec![NegotiatedTier {
+            tier: Tier::Lir,
+            family: WireFamily::Canonical,
+            version: LIR_CANONICAL_FORMAT,
+        }]
+    );
+}

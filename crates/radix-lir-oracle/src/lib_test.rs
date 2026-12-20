@@ -903,3 +903,502 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
         "4-byte PtrAdd wraps offset to 32 bits"
     );
 }
+
+#[test]
+fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
+    fn strip_lir_header(src: &str) -> &str {
+        src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
+    }
+
+    let spilled_int = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-spilled-int.lir"
+    ));
+    let spilled_int_prog = sexp::decode(spilled_int).expect("decode abi-spilled-int.lir");
+    let spilled_int_valid = validate(&spilled_int_prog).expect("validate abi-spilled-int.lir");
+    let mut host = NoopHost;
+    let Outcome::Returned(int_vals) =
+        run(&spilled_int_valid, FuncId(1), &[], &mut host).expect("run spilled_int_caller")
+    else {
+        panic!("spilled_int_caller trapped");
+    };
+    let expected_int: i64 = 101i64
+        .wrapping_add(202 * 2)
+        .wrapping_add(4660 * 3)
+        .wrapping_add(90 * 4)
+        .wrapping_add(268_443_648 * 5)
+        .wrapping_add(606 * 6)
+        .wrapping_add(707 * 7)
+        .wrapping_add(13_398 * 8)
+        .wrapping_add(126 * 9)
+        .wrapping_add(11_085 * 10)
+        .wrapping_add(324_478_056 * 11)
+        .wrapping_add(72_623_859_790_382_856i64.wrapping_mul(12));
+    assert_eq!(
+        int_vals,
+        vec![Scalar::I64(expected_int), Scalar::I32(23_130)]
+    );
+
+    let spilled_mixed = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-spilled-mixed.lir"
+    ));
+    let spilled_mixed_prog = sexp::decode(spilled_mixed).expect("decode abi-spilled-mixed.lir");
+    let spilled_mixed_valid =
+        validate(&spilled_mixed_prog).expect("validate abi-spilled-mixed.lir");
+    let Outcome::Returned(mixed_vals) = run(
+        &spilled_mixed_valid,
+        FuncId(1),
+        &[Scalar::Ptr(0)],
+        &mut host,
+    )
+    .expect("run call_with_out_param") else {
+        panic!("call_with_out_param trapped");
+    };
+    assert_eq!(mixed_vals.len(), 2);
+    assert_eq!(mixed_vals[1], Scalar::I32(7));
+    if let Scalar::I64(sum2) = mixed_vals[0] {
+        assert_eq!(
+            sum2 & 1,
+            0,
+            "sum stored to OutParam and returned is doubled"
+        );
+    } else {
+        panic!("expected i64 first return");
+    }
+
+    let large_frames = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-large-frames.lir"
+    ));
+    let large_frames_prog = sexp::decode(large_frames).expect("decode abi-large-frames.lir");
+    let large_frames_valid = validate(&large_frames_prog).expect("validate abi-large-frames.lir");
+    let expected_frame = 42i64
+        .wrapping_add(0x1122_3344_5566_7788)
+        .wrapping_add(0x0102_0304_0506_0708);
+    for fid in [FuncId(0), FuncId(1), FuncId(2)] {
+        let Outcome::Returned(vals) =
+            run(&large_frames_valid, fid, &[Scalar::I64(42)], &mut host).expect("run frame fn")
+        else {
+            panic!("frame fn {fid:?} trapped");
+        };
+        assert_eq!(vals, vec![Scalar::I64(expected_frame)]);
+    }
+
+    let c_interop = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-c-interop.lir"
+    ));
+    let c_interop_prog = sexp::decode(c_interop).expect("decode abi-c-interop.lir");
+    assert!(validate(&c_interop_prog).is_ok());
+}
+
+#[test]
+fn func_addr_globals_and_i128_fixtures_roundtrip_and_run_in_oracle() {
+    fn strip_lir_header(src: &str) -> &str {
+        src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
+    }
+
+    let fa_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/func-addr-globals.lir"
+    ));
+    let fa_prog = sexp::decode(fa_src).expect("decode func-addr-globals.lir");
+    assert_eq!(
+        sexp::decode(&sexp::to_string_pretty(&fa_prog)).expect("re-decode func-addr-globals.lir"),
+        fa_prog
+    );
+    let fa_valid = validate(&fa_prog).expect("validate func-addr-globals.lir");
+    let mut host = NoopHost;
+    // rw_counter starts at 7, += 5 -> 12; add_bias(12) -> 22; double_val(22) -> 44; bss_accum += 44 -> 44; +(v5!=v6 && v5==v5) = 45
+    assert_eq!(
+        run(&fa_valid, FuncId(2), &[Scalar::I64(5)], &mut host).expect("run func_addr_globals"),
+        Outcome::Returned(vec![Scalar::I64(45)])
+    );
+
+    let i128_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/i128-ops.lir"
+    ));
+    let i128_prog = sexp::decode(i128_src).expect("decode i128-ops.lir");
+    assert_eq!(
+        sexp::decode(&sexp::to_string_pretty(&i128_prog)).expect("re-decode i128-ops.lir"),
+        i128_prog
+    );
+    let i128_valid = validate(&i128_prog).expect("validate i128-ops.lir");
+    let a = 0x0123_4567_89ab_cdef_1122_3344_5566_7788i128;
+    let b = -0x0000_0001_0000_0002_0000_0003_0000_0004i128;
+
+    // fn0: i128_arith(a, b)
+    let v5 = a.wrapping_add(b).wrapping_sub(b);
+    let v7 = v5.wrapping_mul(3);
+    let v8 = v7.div_euclid(3);
+    let v9 = v7 - v8 * 3;
+    let v10 = v8.wrapping_add(v9);
+    let v11 = (v10.cast_unsigned() / 3u128).cast_signed();
+    let v12 = (v10.cast_unsigned() % 3u128).cast_signed();
+    let expected_fn0 = v11.wrapping_add(v12);
+    assert_eq!(
+        run(
+            &i128_valid,
+            FuncId(0),
+            &[Scalar::I128(a), Scalar::I128(b)],
+            &mut host
+        )
+        .expect("run i128_arith"),
+        Outcome::Returned(vec![Scalar::I128(expected_fn0)])
+    );
+
+    // fn1: i128_ovf_sat(i128::MAX - 5, 10)
+    let x = i128::MAX - 5;
+    let y = 10i128;
+    let (sadd, o1) = x.overflowing_add(y);
+    let (ssub, o2) = x.overflowing_sub(y);
+    let (smul, o3) = x.overflowing_mul(y);
+    let (uadd, o4) = x.cast_unsigned().overflowing_add(y.cast_unsigned());
+    let (usub, o5) = x.cast_unsigned().overflowing_sub(y.cast_unsigned());
+    let (umul, o6) = x.cast_unsigned().overflowing_mul(y.cast_unsigned());
+    let expected_fn1_val = sadd
+        .wrapping_add(ssub)
+        .wrapping_add(smul)
+        .wrapping_add(uadd.cast_signed())
+        .wrapping_add(usub.cast_signed())
+        .wrapping_add(umul.cast_signed())
+        .wrapping_add(x.saturating_add(y))
+        .wrapping_add(x.saturating_sub(y))
+        .wrapping_add(
+            x.cast_unsigned()
+                .saturating_add(y.cast_unsigned())
+                .cast_signed(),
+        )
+        .wrapping_add(
+            x.cast_unsigned()
+                .saturating_sub(y.cast_unsigned())
+                .cast_signed(),
+        );
+    let expected_fn1_ovf = i8::from(o1 || o2 || o3 || o4 || o5 || o6);
+    assert_eq!(
+        run(
+            &i128_valid,
+            FuncId(1),
+            &[Scalar::I128(x), Scalar::I128(y)],
+            &mut host
+        )
+        .expect("run i128_ovf_sat"),
+        Outcome::Returned(vec![
+            Scalar::I128(expected_fn1_val),
+            Scalar::I8(expected_fn1_ovf),
+        ])
+    );
+
+    // fn2: i128_bits_cmp_conv(a, b)
+    let shl = a.wrapping_shl(65);
+    let lshr = b.cast_unsigned().wrapping_shr(65).cast_signed();
+    let ashr = a.wrapping_shr(65);
+    let sel = if a < b { shl } else { lshr };
+    #[allow(clippy::cast_possible_truncation)]
+    let trunc = sel as i64;
+    let sext = i128::from(trunc);
+    let zext = i128::from(trunc.cast_unsigned());
+    let expected_fn2 = (a & b) ^ (a | b) ^ (a ^ b) ^ (!a) ^ ashr ^ sext ^ zext;
+    assert_eq!(
+        run(
+            &i128_valid,
+            FuncId(2),
+            &[Scalar::I128(a), Scalar::I128(b)],
+            &mut host
+        )
+        .expect("run i128_bits_cmp_conv"),
+        Outcome::Returned(vec![Scalar::I128(expected_fn2)])
+    );
+}
+
+#[test]
+fn call_indirect_rejects_bad_callee_and_sig_mismatch() {
+    let prog = Program {
+        name: "bad_indirect".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![
+            Function {
+                id: FuncId(0),
+                name: "callee".to_owned(),
+                sig: Sig {
+                    params: vec![Ty::I64],
+                    rets: vec![Ty::I64],
+                    cc: CallConv::FaberFast,
+                },
+                section: None,
+                slots: vec![],
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![(ValId(0), Ty::I64)],
+                    insts: vec![],
+                    term: Term::Return {
+                        vals: vec![ValId(0)],
+                    },
+                }],
+            },
+            Function {
+                id: FuncId(1),
+                name: "bad_sig_call".to_owned(),
+                sig: Sig {
+                    params: vec![],
+                    rets: vec![Ty::I32],
+                    cc: CallConv::FaberFast,
+                },
+                section: None,
+                slots: vec![],
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(0), Ty::Ptr)],
+                            op: Op::FuncAddr(FuncId(0)),
+                        },
+                        Inst {
+                            results: vec![(ValId(1), Ty::I32)],
+                            op: Op::Const(Constant::I32(1)),
+                        },
+                        Inst {
+                            results: vec![(ValId(2), Ty::I32)],
+                            op: Op::CallIndirect {
+                                callee: ValId(0),
+                                sig: Sig {
+                                    params: vec![Ty::I32],
+                                    rets: vec![Ty::I32],
+                                    cc: CallConv::FaberFast,
+                                },
+                                args: vec![ValId(1)],
+                            },
+                        },
+                    ],
+                    term: Term::Return {
+                        vals: vec![ValId(2)],
+                    },
+                }],
+            },
+            Function {
+                id: FuncId(2),
+                name: "null_call".to_owned(),
+                sig: Sig {
+                    params: vec![],
+                    rets: vec![Ty::I64],
+                    cc: CallConv::FaberFast,
+                },
+                section: None,
+                slots: vec![],
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(0), Ty::Ptr)],
+                            op: Op::Const(Constant::NullPtr),
+                        },
+                        Inst {
+                            results: vec![(ValId(1), Ty::I64)],
+                            op: Op::Const(Constant::I64(1)),
+                        },
+                        Inst {
+                            results: vec![(ValId(2), Ty::I64)],
+                            op: Op::CallIndirect {
+                                callee: ValId(0),
+                                sig: Sig {
+                                    params: vec![Ty::I64],
+                                    rets: vec![Ty::I64],
+                                    cc: CallConv::FaberFast,
+                                },
+                                args: vec![ValId(1)],
+                            },
+                        },
+                    ],
+                    term: Term::Return {
+                        vals: vec![ValId(2)],
+                    },
+                }],
+            },
+        ],
+    };
+    let valid = validate(&prog).expect("validate");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&valid, FuncId(1), &[], &mut host),
+        Err(OracleError::TypeMismatch)
+    );
+    assert_eq!(
+        run(&valid, FuncId(2), &[], &mut host),
+        Err(OracleError::InvalidMemoryAccess { addr: 0, len: 0 })
+    );
+}
+
+#[test]
+fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
+    fn strip_lir_header(src: &str) -> &str {
+        src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
+    }
+
+    let darwin = Target::aarch64_apple_darwin();
+    let linux = Target::x86_64_unknown_linux_gnu();
+    let wasm = Target::wasm32();
+    let mut host = NoopHost;
+
+    // 1. FMA: validate, round-trip, capability check, and single-rounding oracle semantics.
+    let fma_src = strip_lir_header(include_str!("../../../emitters/isa/tests/fixtures/fma.lir"));
+    let fma_prog = sexp::decode(fma_src).expect("decode fma.lir");
+    let fma_roundtrip =
+        sexp::decode(&sexp::to_string_pretty(&fma_prog)).expect("re-decode fma.lir");
+    assert_eq!(fma_prog, fma_roundtrip);
+    let fma_valid = validate(&fma_prog).expect("validate fma.lir");
+    assert!(radix_lir::capability::report(&fma_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&fma_prog, &linux).is_supported());
+    assert!(!radix_lir::capability::report(&fma_prog, &wasm).is_supported());
+
+    let a32 = 1.0_f32 + 2.0_f32.powi(-12);
+    let b32 = a32;
+    let c32 = -1.0_f32;
+    assert_ne!(a32.mul_add(b32, c32).to_bits(), (a32 * b32 + c32).to_bits());
+    let Outcome::Returned(r32) = run(
+        &fma_valid,
+        FuncId(0),
+        &[Scalar::F32(a32), Scalar::F32(b32), Scalar::F32(c32)],
+        &mut host,
+    )
+    .expect("oracle fma_f32") else {
+        panic!("fma_f32 trapped");
+    };
+    assert_eq!(r32, vec![Scalar::F32(a32.mul_add(b32, c32))]);
+
+    let a64 = 1.0_f64 + 2.0_f64.powi(-27);
+    let b64 = a64;
+    let c64 = -1.0_f64;
+    assert_ne!(a64.mul_add(b64, c64).to_bits(), (a64 * b64 + c64).to_bits());
+    let Outcome::Returned(r64) = run(
+        &fma_valid,
+        FuncId(1),
+        &[Scalar::F64(a64), Scalar::F64(b64), Scalar::F64(c64)],
+        &mut host,
+    )
+    .expect("oracle fma_f64") else {
+        panic!("fma_f64 trapped");
+    };
+    assert_eq!(r64, vec![Scalar::F64(a64.mul_add(b64, c64))]);
+
+    // 2. Atomic: validate, round-trip, capability check, and expected oracle refusal.
+    let atomic_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/atomic.lir"
+    ));
+    let atomic_prog = sexp::decode(atomic_src).expect("decode atomic.lir");
+    let atomic_roundtrip =
+        sexp::decode(&sexp::to_string_pretty(&atomic_prog)).expect("re-decode atomic.lir");
+    assert_eq!(atomic_prog, atomic_roundtrip);
+    let atomic_valid = validate(&atomic_prog).expect("validate atomic.lir");
+    assert!(radix_lir::capability::report(&atomic_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&atomic_prog, &linux).is_supported());
+    assert!(!radix_lir::capability::report(&atomic_prog, &wasm).is_supported());
+    assert_eq!(
+        run(&atomic_valid, FuncId(0), &[Scalar::Ptr(16)], &mut host),
+        Err(OracleError::UnsupportedOp("atomic"))
+    );
+
+    // 3. v128: validate, round-trip, capability check, and direct oracle execution.
+    let v128_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/v128.lir"
+    ));
+    let v128_prog = sexp::decode(v128_src).expect("decode v128.lir");
+    let v128_roundtrip =
+        sexp::decode(&sexp::to_string_pretty(&v128_prog)).expect("re-decode v128.lir");
+    assert_eq!(v128_prog, v128_roundtrip);
+    let v128_valid = validate(&v128_prog).expect("validate v128.lir");
+    assert!(radix_lir::capability::report(&v128_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&v128_prog, &linux).is_supported());
+    assert!(!radix_lir::capability::report(&v128_prog, &wasm).is_supported());
+
+    let va = Scalar::V128(
+        radix_lir::LaneTy::I32,
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+    );
+    let vb = Scalar::V128(
+        radix_lir::LaneTy::I32,
+        [
+            101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
+        ],
+    );
+    let Outcome::Returned(swap_odd) = run(
+        &v128_valid,
+        FuncId(1),
+        &[va, vb, Scalar::I8(1), Scalar::I64(3)],
+        &mut host,
+    )
+    .expect("oracle v128_select_and_swap odd") else {
+        panic!("v128_select_and_swap trapped");
+    };
+    assert_eq!(swap_odd, vec![vb, va]);
+
+    let Outcome::Returned(swap_even) = run(
+        &v128_valid,
+        FuncId(1),
+        &[va, vb, Scalar::I8(0), Scalar::I64(4)],
+        &mut host,
+    )
+    .expect("oracle v128_select_and_swap even") else {
+        panic!("v128_select_and_swap trapped");
+    };
+    assert_eq!(swap_even, vec![vb, vb]);
+
+    let vf0 = Scalar::V128(radix_lir::LaneTy::F64, [0; 16]);
+    let vf32 = Scalar::V128(radix_lir::LaneTy::F32, [0; 16]);
+    let vi64 = Scalar::V128(radix_lir::LaneTy::I64, [0; 16]);
+    let sp0 = Scalar::V128(radix_lir::LaneTy::F64, [0xAA; 16]);
+    let sp1 = Scalar::V128(radix_lir::LaneTy::F64, [0x55; 16]);
+    let Outcome::Returned(sp_ret) = run(
+        &v128_valid,
+        FuncId(3),
+        &[
+            vf0,
+            vf0,
+            vf32,
+            vi64,
+            Scalar::I32(0),
+            vf0,
+            vf0,
+            vf0,
+            vf0,
+            sp0,
+            sp1,
+        ],
+        &mut host,
+    )
+    .expect("oracle v128_spilled_caller") else {
+        panic!("v128_spilled_caller trapped");
+    };
+    assert_eq!(sp_ret, vec![sp0]);
+
+    let big = Scalar::V128(radix_lir::LaneTy::I64, [0x11; 16]);
+    let Outcome::Returned(big_ret) =
+        run(&v128_valid, FuncId(4), &[big], &mut host).expect("oracle v128_large_frame")
+    else {
+        panic!("v128_large_frame trapped");
+    };
+    assert_eq!(big_ret, vec![big]);
+
+    // 4. call.indirect: validate, round-trip, capability check, and oracle invalid-callee check.
+    let ind_src = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/call-indirect-matrix.lir"
+    ));
+    let ind_prog = sexp::decode(ind_src).expect("decode call-indirect-matrix.lir");
+    let ind_roundtrip = sexp::decode(&sexp::to_string_pretty(&ind_prog))
+        .expect("re-decode call-indirect-matrix.lir");
+    assert_eq!(ind_prog, ind_roundtrip);
+    let ind_valid = validate(&ind_prog).expect("validate call-indirect-matrix.lir");
+    assert!(radix_lir::capability::report(&ind_prog, &darwin).is_supported());
+    assert!(radix_lir::capability::report(&ind_prog, &linux).is_supported());
+    assert_eq!(
+        run(
+            &ind_valid,
+            FuncId(1),
+            &[Scalar::Ptr(16), Scalar::I64(1), Scalar::I32(2)],
+            &mut host
+        ),
+        Err(OracleError::InvalidMemoryAccess { addr: 16, len: 0 })
+    );
+}

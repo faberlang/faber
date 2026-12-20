@@ -658,6 +658,11 @@ fn parse_op(sexp.Tree tree, int id) → ir.Op ⇥ types.CodecError {
 
             return variant DataAddr { data ← parse_prefixed_id(tree, w_child(tree, id, 1, "data"), "data") }
         }
+        case "func.addr" {
+            if n ≢ 2 then throw malformed("malformed op `func.addr`")
+
+            return variant FuncAddr { func ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn"), "fn") }
+        }
         case "ptr.add" {
             if n ≢ 3 then throw malformed("malformed op `ptr.add`")
 
@@ -996,7 +1001,132 @@ fn parse_data_section(sexp.Tree tree, int field_id, int fn_count) → list<progr
     return out
 }
 
-fn check_envelope_header(sexp.Tree tree) → int ⇥ types.CodecError {
+@ public
+class DecodedLir {
+    let types.LirHeader header
+    let program.Program prog
+}
+
+class ParsedHeader {
+    let types.LirHeader header
+    let int body_start
+    let int count
+}
+
+fn is_lower_byte(int b) → bool ∴ b ≽ 97 and b ≼ 122
+
+fn is_digit_byte(int b) → bool ∴ b ≽ 48 and b ≼ 57
+
+fn is_nonzero_digit_byte(int b) → bool ∴ b ≽ 49 and b ≼ 57
+
+@ public
+fn valid_feature_tag(string tag) → bool {
+    let list<b8> bytes ↤ tag
+    let int n ← bytes.length()
+
+    if n ≺ 4 then return false
+
+    mut int split ← -1
+    mut int i ← 0
+
+    for ∞ while i + 1 ≺ n {
+        let int b0 ↤ bytes[i] ↦ u8
+        let int b1 ↤ bytes[i + 1] ↦ u8
+
+        if b0 ≡ 45 and b1 ≡ 118 then split ← i
+
+        i ↑
+    }
+
+    if split ≼ 0 then return false
+
+    let int first ↤ bytes[0] ↦ u8
+
+    if ¬ is_lower_byte(first) then return false
+
+    for range 1 ‥ split let j {
+        let int b ↤ bytes[j] ↦ u8
+
+        if ¬ is_lower_byte(b) and ¬ is_digit_byte(b) and b ≢ 45 then return false
+    }
+
+    let int v_start ← split + 2
+
+    if v_start ≽ n then return false
+
+    let int v0 ↤ bytes[v_start] ↦ u8
+
+    if ¬ is_nonzero_digit_byte(v0) then return false
+
+    for range v_start + 1 ‥ n let k {
+        let int b ↤ bytes[k] ↦ u8
+
+        if ¬ is_digit_byte(b) then return false
+    }
+
+    return true
+}
+
+fn compare_ascii_bytes(string a, string b) → int {
+    let list<b8> ba ↤ a
+    let list<b8> bb ↤ b
+    let int la ← ba.length()
+    let int lb ← bb.length()
+    let int lim ← when la ≺ lb then la else lb
+
+    for range 0 ‥ lim let i {
+        let int xa ↤ ba[i] ↦ u8
+        let int xb ↤ bb[i] ↦ u8
+
+        if xa ≺ xb then return -1
+
+        if xa ≻ xb then return 1
+    }
+
+    if la ≺ lb then return -1
+
+    if la ≻ lb then return 1
+
+    return 0
+}
+
+fn parse_requires_field(sexp.Tree tree, int node_id) → list<string> ⇥ types.CodecError {
+    if ¬ sexp.is_list(tree, node_id) then throw malformed("expected `(requires (<tag> ...))`")
+
+    let int ar ← w_arity(tree, node_id, "requires")
+
+    if ar ≢ 2 or try_sym(tree, w_child(tree, node_id, 0, "requires")) ≢ "requires" then throw malformed("expected `(requires (<tag> ...))`")
+
+    let int tags_id ← w_child(tree, node_id, 1, "requires tag list")
+
+    if ¬ sexp.is_list(tree, tags_id) then throw malformed("expected list for requires tag list")
+
+    let int tag_count ← w_arity(tree, tags_id, "requires tag list")
+    mut list<string> tags ← []
+    mut string ∪ none prev ← null
+
+    for range 0 ‥ tag_count let i {
+        let string tag ← expect_sym(tree, w_child(tree, tags_id, i, "feature tag"), "feature tag")
+
+        if ¬ valid_feature_tag(tag) then throw malformed("invalid feature tag `§`"(tag))
+
+        if prev ≢ null {
+            let string p ← prev coalesce ""
+            let int cmp ← compare_ascii_bytes(p, tag)
+
+            if cmp ≡ 0 then throw malformed("duplicate feature tag `§` in `requires`"(tag))
+
+            if cmp ≻ 0 then throw malformed("unsorted feature tag `§` in `requires` (must follow `§`)"(tag, p))
+        }
+
+        prev ← tag
+        tags.append(tag)
+    }
+
+    return tags
+}
+
+fn check_envelope_header(sexp.Tree tree) → ParsedHeader ⇥ types.CodecError {
     if ¬ sexp.is_list(tree, tree.root) then throw variant InvalidEnvelope
 
     let int count ← w_arity(tree, tree.root, "envelope")
@@ -1005,15 +1135,19 @@ fn check_envelope_header(sexp.Tree tree) → int ⇥ types.CodecError {
 
     if try_sym(tree, w_child(tree, tree.root, 0, "head")) ≢ "lir" then throw variant InvalidEnvelope
 
-    let int schema_node ← w_child(tree, tree.root, 1, "schema")
+    let int header_node ← w_child(tree, tree.root, 1, "header")
 
-    if ¬ sexp.is_list(tree, schema_node) then throw variant InvalidEnvelope
+    if ¬ sexp.is_list(tree, header_node) then throw variant InvalidEnvelope
 
-    let int sn ← w_arity(tree, schema_node, "schema")
+    let int hn ← w_arity(tree, header_node, "header")
 
-    if sn ≢ 2 or try_sym(tree, w_child(tree, schema_node, 0, "schema")) ≢ "schema" then throw variant InvalidEnvelope
+    if hn ≢ 2 then throw variant InvalidEnvelope
 
-    let int ver_node ← w_child(tree, schema_node, 1, "schema version")
+    let string htag ← try_sym(tree, w_child(tree, header_node, 0, "header"))
+
+    if htag ≢ "schema" and htag ≢ "format" then throw variant InvalidEnvelope
+
+    let int ver_node ← w_child(tree, header_node, 1, "header version")
     mut int kind ← 0
 
     do {
@@ -1030,25 +1164,49 @@ fn check_envelope_header(sexp.Tree tree) → int ⇥ types.CodecError {
 
     do {
         let string vtext ← wire.symbol(tree, ver_node)
-
-        if vtext ≡ "1" then return count
-
-        version ← parse_decimal_i64(vtext, "schema version")
+        version ← parse_decimal_i64(vtext, "header version")
     }
     catch err {
         let _ ? ← err
+
+        if htag ≡ "format" then throw variant UnsupportedFormat { version ← -1 }
+
         throw variant UnsupportedSchema { version ← -1 }
     }
 
-    throw variant UnsupportedSchema { version ← version }
+    if htag ≡ "schema" {
+        if version ≢ types.SCHEMA_VERSION then throw variant UnsupportedSchema { version ← version }
+
+        return ParsedHeader { header ← types.LirHeader { family ← types.WireFamily.Legacy, version ← version, requires ← [] }, body_start ← 2, count ← count }
+    }
+
+    if version ≢ types.CANONICAL_FORMAT_VERSION then throw variant UnsupportedFormat { version ← version }
+
+    if count ≺ 3 then throw variant InvalidEnvelope
+
+    let list<string> reqs ← parse_requires_field(tree, w_child(tree, tree.root, 2, "requires"))
+    return ParsedHeader { header ← types.LirHeader { family ← types.WireFamily.Canonical, version ← version, requires ← reqs }, body_start ← 3, count ← count }
 }
 
 @ public
-fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ types.CodecError {
+fn decode_header(string text) → types.LirHeader ⇥ types.CodecError {
+    let list<b8> raw ↤ text
+    let types.LirLimits limits ← types.default_limits()
+
     if limits.wire.bytes ≺ 0 or raw.length() ≻ limits.wire.bytes then throw variant LimitExceeded { reason ← "byte limit exceeded" }
 
     let sexp.Tree tree ← parse_tree(raw, limits)
-    let int count ← check_envelope_header(tree)
+    let ParsedHeader parsed ← check_envelope_header(tree)
+    return parsed.header
+}
+
+@ public
+fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → DecodedLir ⇥ types.CodecError {
+    if limits.wire.bytes ≺ 0 or raw.length() ≻ limits.wire.bytes then throw variant LimitExceeded { reason ← "byte limit exceeded" }
+
+    let sexp.Tree tree ← parse_tree(raw, limits)
+    let ParsedHeader parsed ← check_envelope_header(tree)
+    let int count ← parsed.count
     mut string ∪ none name ← null
     mut bool seen_data ← false
     mut bool seen_imports ← false
@@ -1059,7 +1217,7 @@ fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ 
     mut list<program.Entry> entries ← []
     mut list<program.Function> functions ← []
 
-    for range 2 ‥ count let i {
+    for range parsed.body_start ‥ count let i {
         let int field_id ← w_child(tree, tree.root, i, "top-level field")
         let int fn_count ← w_arity(tree, field_id, "top-level field")
 
@@ -1069,6 +1227,9 @@ fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ 
 
         switch head {
             case "target" then throw variant LegacyTargetField
+            case "schema" then throw malformed("unexpected header field `schema` in LIR body")
+            case "format" then throw malformed("unexpected header field `format` in LIR body")
+            case "requires" then throw malformed("unexpected header field `requires` in LIR body")
             case "name" {
                 if fn_count ≢ 2 then throw malformed("malformed name")
 
@@ -1130,7 +1291,18 @@ fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ 
 
     if name ≡ null then throw malformed("missing `name`")
 
-    return program.Program { name ← name, data ← data, imports ← imports, functions ← functions, entries ← entries }
+    return DecodedLir { header ← parsed.header, prog ← program.Program { name ← name, data ← data, imports ← imports, functions ← functions, entries ← entries } }
+}
+
+@ public
+fn decode_with_header(string text) → DecodedLir ⇥ types.CodecError {
+    return decode_bounded_with_header(text ↦ list<b8>, types.default_limits())
+}
+
+@ public
+fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ types.CodecError {
+    let DecodedLir decoded ← decode_bounded_with_header(raw, limits)
+    return decoded.prog
 }
 
 @ public

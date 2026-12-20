@@ -1,9 +1,10 @@
 //! Program entry-point discovery, read-only static `DataObject` materialization,
 //! and neutral `faber-rt-v1` `Diagnostic` / `Panic` / `Abort` lowering.
 
-use crate::aggregate::{LoweredValue, ResolvedPlace};
+use crate::aggregate::LoweredValue;
 use crate::layout::{
-    HandleKind, ValueRepr, classify_repr_with_channels, peel_aliases, repr_abi_value_kind,
+    AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr, classify_repr_with_channels,
+    peel_aliases, repr_abi_value_kind,
 };
 use crate::{
     BlockCursor, FnLowerer, FnSigInfo, LowerError, ScalarInfo, ScalarPolicy, func_name, refuse,
@@ -17,13 +18,13 @@ use radix_lexer::{
     Interner, Symbol, ascii_literal::decode_ascii_literal, string_literal::decode_textus_literal,
 };
 use radix_lir::{
-    Block, Constant, ConvertOp, DataId, Entry, EntryKind, ImportId, Inst, Op, TrapKind, Ty, ValId,
+    Block, BlockHint, CmpOp, Constant, ConvertOp, DataId, Entry, EntryKind, ImportId, Inst,
+    MemFlags, Op, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::visit::{MirVisitor, walk_callee, walk_operand, walk_program, walk_value};
 use radix_mir::{
-    MirAggregate, MirAggregateFields, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
-    MirConversion, MirFunction, MirFunctionId, MirOperand, MirPlace, MirProgram, MirSermoOp,
-    MirType, MirValue, MirValueKind,
+    MirAggregate, MirAggregateFields, MirBinOp, MirCallee, MirConstant, MirConversion, MirFunction,
+    MirFunctionId, MirOperand, MirPlace, MirProgram, MirSermoOp, MirType, MirValue, MirValueKind,
 };
 use radix_types::{Primitive, Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
@@ -306,21 +307,26 @@ impl FnLowerer<'_> {
         {
             return Err(refuse("runtime-call-panic-format", &self.name));
         }
-        let ptr = self
-            .render_operand_to_text(arg, cursor, completed)
-            .map_err(|err| {
-                if matches!(
-                    err,
-                    LowerError::Unsupported {
-                        feature: "runtime-call-format",
-                        ..
+        let ptr = match self.lower_typed_operand(arg, cursor, completed, None)? {
+            LoweredValue::Physical { addr, layout, .. } => {
+                self.render_physical_panic_text(addr, &layout, cursor, completed)?
+            }
+            val => self
+                .render_lowered_value_to_text(val, cursor)
+                .map_err(|err| {
+                    if matches!(
+                        err,
+                        LowerError::Unsupported {
+                            feature: "runtime-call-format",
+                            ..
+                        }
+                    ) {
+                        refuse("runtime-call-panic-format", &self.name)
+                    } else {
+                        err
                     }
-                ) {
-                    refuse("runtime-call-panic-format", &self.name)
-                } else {
-                    err
-                }
-            })?;
+                })?,
+        };
         let import = self.imports.trap();
         let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(TRAP_KIND_ABORT));
         let mut call_args = Vec::with_capacity(3);
@@ -441,7 +447,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    /// Lower `==` / `!=` on `Handle(Text)` and `Handle(Ascii)` via `faber-rt-v1`.
+    /// Lower `==` / `!=` / `<` / `<=` / `>` / `>=` on `Handle(Text)` and `Handle(Ascii)` via `faber-rt-v1`.
     pub(crate) fn try_lower_handle_eq(
         &mut self,
         op: MirBinOp,
@@ -451,7 +457,15 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<Option<(ValId, ScalarInfo)>, LowerError> {
-        if !matches!(op, MirBinOp::Eq | MirBinOp::NotEq) {
+        if !matches!(
+            op,
+            MirBinOp::Eq
+                | MirBinOp::NotEq
+                | MirBinOp::Lt
+                | MirBinOp::LtEq
+                | MirBinOp::Gt
+                | MirBinOp::GtEq
+        ) {
             return Ok(None);
         }
         let kind = match (
@@ -459,7 +473,14 @@ impl FnLowerer<'_> {
             self.peek_operand_repr(rhs_op, &cursor.block_vals),
         ) {
             (Some(ValueRepr::Handle(k)), _) | (_, Some(ValueRepr::Handle(k)))
-                if matches!(k, HandleKind::Text | HandleKind::Ascii) =>
+                if matches!(
+                    k,
+                    HandleKind::Text
+                        | HandleKind::Ascii
+                        | HandleKind::Map
+                        | HandleKind::Ledger
+                        | HandleKind::Set
+                ) =>
             {
                 k
             }
@@ -484,14 +505,52 @@ impl FnLowerer<'_> {
         if lk != kind || rk != kind {
             return Ok(None);
         }
-        let import = match (kind, op) {
-            (HandleKind::Text, MirBinOp::Eq) => self.imports.text_eq(),
-            (HandleKind::Text, MirBinOp::NotEq) => self.imports.text_ne(),
-            (HandleKind::Ascii, MirBinOp::Eq) => self.imports.ascii_eq(),
-            (HandleKind::Ascii, MirBinOp::NotEq) => self.imports.ascii_ne(),
+        let out = match (kind, op) {
+            (HandleKind::Text, MirBinOp::Eq) => {
+                let imp = self.imports.text_eq();
+                self.call_rt_import_val(&mut cursor.insts, imp, &[lp, rp], Ty::I8)
+            }
+            (HandleKind::Text, MirBinOp::NotEq) => {
+                let imp = self.imports.text_ne();
+                self.call_rt_import_val(&mut cursor.insts, imp, &[lp, rp], Ty::I8)
+            }
+            (HandleKind::Ascii, MirBinOp::Eq) => {
+                let imp = self.imports.ascii_eq();
+                self.call_rt_import_val(&mut cursor.insts, imp, &[lp, rp], Ty::I8)
+            }
+            (HandleKind::Ascii, MirBinOp::NotEq) => {
+                let imp = self.imports.ascii_ne();
+                self.call_rt_import_val(&mut cursor.insts, imp, &[lp, rp], Ty::I8)
+            }
+            (HandleKind::Text | HandleKind::Ascii, ord_op) => {
+                let (tl, tr) = if kind == HandleKind::Ascii {
+                    let imp = self.imports.text_from_ascii();
+                    (
+                        self.call_rt_import_val(&mut cursor.insts, imp, &[lp], Ty::Ptr),
+                        self.call_rt_import_val(&mut cursor.insts, imp, &[rp], Ty::Ptr),
+                    )
+                } else {
+                    (lp, rp)
+                };
+                let cmp_imp = self.imports.text_cmp();
+                let ord = self.call_rt_import_val(&mut cursor.insts, cmp_imp, &[tl, tr], Ty::I64);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                let pred = match ord_op {
+                    MirBinOp::Lt => radix_lir::CmpOp::SLt,
+                    MirBinOp::LtEq => radix_lir::CmpOp::SLe,
+                    MirBinOp::Gt => radix_lir::CmpOp::SGt,
+                    _ => radix_lir::CmpOp::SGe,
+                };
+                self.emit_cmp(&mut cursor.insts, pred, ord, zero)
+            }
+            (k @ (HandleKind::Map | HandleKind::Ledger | HandleKind::Set), eq_op) => {
+                let Some(res) = self.lower_container_eq(eq_op, k, lp, rp, &mut cursor.insts) else {
+                    return Ok(None);
+                };
+                res
+            }
             _ => return Ok(None),
         };
-        let out = self.call_rt_import_val(&mut cursor.insts, import, &[lp, rp], Ty::I8);
         Ok(Some((out, dst_info)))
     }
 
@@ -502,6 +561,20 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        self.render_lowered_value_to_text(val, cursor)
+    }
+
+    fn render_lowered_value_to_text(
+        &mut self,
+        val: LoweredValue,
+        cursor: &mut BlockCursor,
+    ) -> Result<ValId, LowerError> {
+        if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
+            return Ok(txt);
+        }
+        if let Some(ptr) = self.try_render_numeric_handle_to_text(&val, cursor) {
+            return Ok(ptr);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,
@@ -523,14 +596,195 @@ impl FnLowerer<'_> {
                 }
                 _ => {
                     if info.ty == Ty::I128 || (info.is_unsigned() && info.bit_width >= 64) {
-                        return Err(refuse("runtime-call-format", &self.name));
+                        let (lo, hi) = self.split_wide_to_i64_pair(&mut cursor.insts, v, info);
+                        let unsigned = self.emit_const(
+                            &mut cursor.insts,
+                            Constant::I8(i8::from(info.is_unsigned() || info.is_raw_bits())),
+                        );
+                        let import = self.imports.text_wide();
+                        Ok(self.call_rt_import_val(
+                            &mut cursor.insts,
+                            import,
+                            &[lo, hi, unsigned],
+                            Ty::Ptr,
+                        ))
+                    } else {
+                        let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
+                        let import = self.imports.text_i64();
+                        Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v64], Ty::Ptr))
                     }
-                    let v64 = self.widen_scalar(&mut cursor.insts, v, info, Ty::I64);
-                    let import = self.imports.text_i64();
-                    Ok(self.call_rt_import_val(&mut cursor.insts, import, &[v64], Ty::Ptr))
                 }
             },
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Ascii,
+            } => {
+                let import = self.imports.text_from_ascii();
+                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: HandleKind::Bytes,
+            } => {
+                let import = self.imports.text_from_bytes();
+                Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
+            }
+            LoweredValue::Handle { ptr, kind } => self
+                .format_container_handle(ptr, kind, &mut cursor.insts)
+                .ok_or_else(|| refuse("runtime-call-format", &self.name)),
             _ => Err(refuse("runtime-call-format", &self.name)),
+        }
+    }
+
+    fn display_name_for_repr(&self, repr: &ValueRepr, fallback: &str) -> String {
+        match repr {
+            ValueRepr::Physical(PhysicalLayout {
+                kind:
+                    AggregateLayoutKind::Struct { def, .. } | AggregateLayoutKind::Enum { def, .. },
+                ..
+            }) => self
+                .mir_ctx
+                .display_names
+                .get(def)
+                .cloned()
+                .unwrap_or_else(|| fallback.to_owned()),
+            ValueRepr::Handle(HandleKind::Text) => "string".to_owned(),
+            ValueRepr::Handle(HandleKind::Ascii) => "ascii".to_owned(),
+            ValueRepr::Handle(HandleKind::Bytes) => "bytes".to_owned(),
+            ValueRepr::Nil => "null".to_owned(),
+            _ => fallback.to_owned(),
+        }
+    }
+
+    fn render_tagged_names(
+        &mut self,
+        addr: ValId,
+        entries: Vec<(i32, String)>,
+        fallback: &str,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> ValId {
+        let fallback_id = self.data.intern_text(fallback);
+        if entries.is_empty() {
+            return self.emit_data_addr(&mut cursor.insts, fallback_id);
+        }
+        let tag_val = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(tag_val, Ty::I32)],
+            op: Op::Load {
+                addr,
+                offset: 0,
+                ty: Ty::I32,
+                flags: MemFlags::natural(),
+            },
+        });
+        let merge_bb = self.alloc_block();
+        let merge_msg = self.alloc_val();
+        for (tag, label) in entries {
+            let label_id = self.data.intern_text(&label);
+            let target_tag = self.emit_const(&mut cursor.insts, Constant::I32(tag));
+            let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
+            let hit_bb = self.alloc_block();
+            let next_bb = self.alloc_block();
+            let cur_insts = std::mem::take(&mut cursor.insts);
+            let cur_params = std::mem::take(&mut cursor.cur_bb_params);
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: cur_params,
+                insts: cur_insts,
+                term: Term::Branch {
+                    cond: matches,
+                    then_bb: hit_bb,
+                    then_args: vec![],
+                    else_bb: next_bb,
+                    else_args: vec![],
+                },
+            });
+            cursor.cur_bb_id = hit_bb;
+            let hit_ptr = self.emit_data_addr(&mut cursor.insts, label_id);
+            let hit_insts = std::mem::take(&mut cursor.insts);
+            completed.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Cold,
+                params: vec![],
+                insts: hit_insts,
+                term: Term::Jump {
+                    target: merge_bb,
+                    args: vec![hit_ptr],
+                },
+            });
+            cursor.cur_bb_id = next_bb;
+            cursor.cur_bb_params = vec![];
+        }
+        let fb_ptr = self.emit_data_addr(&mut cursor.insts, fallback_id);
+        let tail_insts = std::mem::take(&mut cursor.insts);
+        let tail_params = std::mem::take(&mut cursor.cur_bb_params);
+        completed.push(Block {
+            id: cursor.cur_bb_id,
+            hint: BlockHint::Cold,
+            params: tail_params,
+            insts: tail_insts,
+            term: Term::Jump {
+                target: merge_bb,
+                args: vec![fb_ptr],
+            },
+        });
+        cursor.cur_bb_id = merge_bb;
+        cursor.cur_bb_params = vec![(merge_msg, Ty::Ptr)];
+        cursor.insts = vec![];
+        merge_msg
+    }
+
+    fn render_physical_panic_text(
+        &mut self,
+        addr: ValId,
+        layout: &PhysicalLayout,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match &layout.kind {
+            AggregateLayoutKind::Union { members, .. } => {
+                let entries = members
+                    .iter()
+                    .map(|m| (m.tag, self.display_name_for_repr(&m.repr, "fault")))
+                    .collect();
+                Ok(self.render_tagged_names(addr, entries, "fault", cursor, completed))
+            }
+            AggregateLayoutKind::Enum { def, variants, .. } => {
+                let fallback = self
+                    .mir_ctx
+                    .display_names
+                    .get(def)
+                    .map_or("enum", String::as_str);
+                let entries = variants
+                    .iter()
+                    .map(|v| {
+                        let name = self
+                            .mir_ctx
+                            .display_names
+                            .get(&v.def)
+                            .cloned()
+                            .unwrap_or_else(|| fallback.to_owned());
+                        (v.tag, name)
+                    })
+                    .collect();
+                Ok(self.render_tagged_names(addr, entries, fallback, cursor, completed))
+            }
+            AggregateLayoutKind::Struct { def, .. } => {
+                let name = self
+                    .mir_ctx
+                    .display_names
+                    .get(def)
+                    .map_or("struct", String::as_str);
+                let data_id = self.data.intern_text(name);
+                Ok(self.emit_data_addr(&mut cursor.insts, data_id))
+            }
+            AggregateLayoutKind::Record(_) => {
+                let data_id = self.data.intern_text("record");
+                Ok(self.emit_data_addr(&mut cursor.insts, data_id))
+            }
+            _ => Err(refuse("runtime-call-panic-format", &self.name)),
         }
     }
 
@@ -632,7 +886,7 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
-    /// Lower `MirIntrinsic::FormatValue` when no custom format spec is present.
+    /// Lower `MirIntrinsic::FormatValue` for both empty and non-empty `¶ "spec"` layouts.
     pub(crate) fn lower_format_value(
         &mut self,
         destination: &Option<MirPlace>,
@@ -646,13 +900,14 @@ impl FnLowerer<'_> {
         };
         let raw_spec = interner.resolve(spec);
         let decoded_spec = decode_textus_literal(raw_spec);
-        if !raw_spec.is_empty() && !decoded_spec.is_empty() {
-            return Err(refuse("runtime-call-format", &self.name));
-        }
         let [arg] = args else {
             return Err(refuse("runtime-call-format", &self.name));
         };
-        let ptr = self.render_operand_to_text(arg, cursor, completed)?;
+        let ptr = if raw_spec.is_empty() || decoded_spec.is_empty() {
+            self.render_operand_to_text(arg, cursor, completed)?
+        } else {
+            self.render_operand_with_spec(arg, &decoded_spec, cursor, completed)?
+        };
         if let Some(dst_place) = destination {
             let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
             self.write_resolved_place(
@@ -899,6 +1154,63 @@ impl FnLowerer<'_> {
                         kind: HandleKind::Value,
                     }
                 }
+                ValueRepr::Scalar(info) => {
+                    let mat = self.imports.channel_materialize_value();
+                    let val_ptr =
+                        self.call_rt_import_val(&mut cursor.insts, mat, &[channel_ptr], Ty::Ptr);
+                    match info.policy {
+                        ScalarPolicy::Bool => {
+                            let fb = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                            let get = self.imports.value_get_i1_or();
+                            let v = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                get,
+                                &[val_ptr, fb],
+                                Ty::I8,
+                            );
+                            LoweredValue::Scalar(v, info)
+                        }
+                        ScalarPolicy::Float => {
+                            let fb = self.emit_const(&mut cursor.insts, Constant::F64(0.0));
+                            let get = self.imports.value_get_f64_or();
+                            let v64 = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                get,
+                                &[val_ptr, fb],
+                                Ty::F64,
+                            );
+                            let f64_info = ScalarInfo {
+                                ty: Ty::F64,
+                                policy: ScalarPolicy::Float,
+                                bit_width: 64,
+                            };
+                            let v =
+                                self.finish_scalar_to_dst(cursor, completed, v64, f64_info, info);
+                            LoweredValue::Scalar(v, info)
+                        }
+                        _ => {
+                            if info.ty == Ty::I128 || (info.is_unsigned() && info.bit_width >= 64) {
+                                return Err(refuse("runtime-call-convert", &self.name));
+                            }
+                            let fb = self.emit_const(&mut cursor.insts, Constant::I64(0));
+                            let get = self.imports.value_get_i64_or();
+                            let v64 = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                get,
+                                &[val_ptr, fb],
+                                Ty::I64,
+                            );
+                            let i64_info = ScalarInfo {
+                                ty: Ty::I64,
+                                policy: ScalarPolicy::TrappingSigned,
+                                bit_width: 64,
+                            };
+                            let v =
+                                self.finish_scalar_to_dst(cursor, completed, v64, i64_info, info);
+                            LoweredValue::Scalar(v, info)
+                        }
+                    }
+                }
                 _ => return Err(refuse("runtime-call-convert", &self.name)),
             };
             if let Some(dst_place) = destination {
@@ -1076,18 +1388,20 @@ impl FnLowerer<'_> {
         let Some(peeled) = peel_aliases(self.mir_ctx, aggregate.ty.semantic_id()) else {
             return Err(refuse("recursive-type-alias", &self.name));
         };
-        let Type::Map(key_ty, val_ty) = self.types.get(peeled) else {
-            return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
+        let (key_ty, val_ty, is_ledger) = match self.types.get(peeled) {
+            Type::Map(k, v) => (*k, *v, false),
+            Type::Ledger(k, v) => (*k, *v, true),
+            _ => return Err(refuse("aggregate-construct-kind-mismatch", &self.name)),
         };
         let key_repr = classify_repr_with_channels(
             self.mir_ctx,
-            MirType::semantic(*key_ty),
+            MirType::semantic(key_ty),
             &self.name,
             self.channel_handles,
         )?;
         let val_repr = classify_repr_with_channels(
             self.mir_ctx,
-            MirType::semantic(*val_ty),
+            MirType::semantic(val_ty),
             &self.name,
             self.channel_handles,
         )?;
@@ -1099,7 +1413,11 @@ impl FnLowerer<'_> {
             &mut cursor.insts,
             Constant::I32(i32::try_from(repr_abi_value_kind(&val_repr)).unwrap_or(0)),
         );
-        let new_imp = self.imports.map_new();
+        let new_imp = if is_ledger {
+            self.imports.ledger_new()
+        } else {
+            self.imports.map_new()
+        };
         let mut handle =
             self.call_rt_import_val(&mut cursor.insts, new_imp, &[k_kind, v_kind], Ty::Ptr);
 
@@ -1111,7 +1429,8 @@ impl FnLowerer<'_> {
                     let v_val =
                         self.lower_typed_operand(&entry.value, cursor, completed, Some(&val_repr))?;
                     let k_i64 = self.encode_handle_or_scalar_i64(k_val, &mut cursor.insts)?;
-                    let v_i64 = self.encode_handle_or_scalar_i64(v_val, &mut cursor.insts)?;
+                    let v_i64 =
+                        self.encode_array_elem_value(v_val, &val_repr, cursor, completed)?;
                     let put_imp = self.imports.map_put();
                     handle = self.call_rt_import_val(
                         &mut cursor.insts,
@@ -1131,14 +1450,18 @@ impl FnLowerer<'_> {
             dest,
             LoweredValue::Handle {
                 ptr: handle,
-                kind: HandleKind::Map,
+                kind: if is_ledger {
+                    HandleKind::Ledger
+                } else {
+                    HandleKind::Map
+                },
             },
             cursor,
             completed,
         )
     }
 
-    fn encode_handle_or_scalar_i64(
+    pub(crate) fn encode_handle_or_scalar_i64(
         &mut self,
         val: LoweredValue,
         insts: &mut Vec<Inst>,
@@ -1161,133 +1484,6 @@ impl FnLowerer<'_> {
                     return Err(refuse("runtime-call-collection", &self.name));
                 }
                 Ok(self.encode_runtime_elem(insts, v, info))
-            }
-            _ => Err(refuse("runtime-call-collection", &self.name)),
-        }
-    }
-
-    fn decode_handle_or_scalar_i64(
-        &mut self,
-        raw_i64: ValId,
-        dst_repr: &ValueRepr,
-        insts: &mut Vec<Inst>,
-    ) -> Result<LoweredValue, LowerError> {
-        match dst_repr {
-            ValueRepr::Handle(kind) => {
-                let ptr = self.alloc_val();
-                insts.push(Inst {
-                    results: vec![(ptr, Ty::Ptr)],
-                    op: Op::Convert {
-                        op: ConvertOp::Bitcast,
-                        src: raw_i64,
-                        dst: Ty::Ptr,
-                    },
-                });
-                Ok(LoweredValue::Handle { ptr, kind: *kind })
-            }
-            ValueRepr::RuntimeArray(_) => {
-                let handle = self.alloc_val();
-                insts.push(Inst {
-                    results: vec![(handle, Ty::Ptr)],
-                    op: Op::Convert {
-                        op: ConvertOp::Bitcast,
-                        src: raw_i64,
-                        dst: Ty::Ptr,
-                    },
-                });
-                Ok(LoweredValue::RuntimeArray { handle })
-            }
-            ValueRepr::Scalar(info) => {
-                if info.ty == Ty::I128 {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                }
-                let v = self.decode_runtime_elem(insts, raw_i64, *info);
-                Ok(LoweredValue::Scalar(v, *info))
-            }
-            _ => Err(refuse("runtime-call-collection", &self.name)),
-        }
-    }
-
-    /// Lower `MirIntrinsic::Collection(op)` for `Map` lookup (`Index`) and `RuntimeArray` `Length`/`Append`.
-    pub(crate) fn lower_collection_op(
-        &mut self,
-        destination: &Option<MirPlace>,
-        op: &MirCollectionOp,
-        args: &[MirOperand],
-        return_ty: MirType,
-        cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
-        match op {
-            MirCollectionOp::Index => {
-                let [coll_op, key_op] = args else {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                };
-                let coll = self.lower_typed_operand(coll_op, cursor, completed, None)?;
-                let LoweredValue::Handle {
-                    ptr: map_ptr,
-                    kind: HandleKind::Map,
-                } = coll
-                else {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                };
-                let key = self.lower_typed_operand(key_op, cursor, completed, None)?;
-                let key_i64 = self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?;
-                let get_imp = self.imports.map_get();
-                let raw_val = self.call_rt_import_val(
-                    &mut cursor.insts,
-                    get_imp,
-                    &[map_ptr, key_i64],
-                    Ty::I64,
-                );
-                if let Some(dst_place) = destination {
-                    let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
-                    let dst_repr = match &dst {
-                        ResolvedPlace::Scalar { info, .. } => ValueRepr::Scalar(*info),
-                        ResolvedPlace::HandleSlot { kind, .. } => ValueRepr::Handle(*kind),
-                        ResolvedPlace::RuntimeArraySlot { info, .. } => {
-                            ValueRepr::RuntimeArray(*info)
-                        }
-                        _ => classify_repr_with_channels(
-                            self.mir_ctx,
-                            return_ty,
-                            &self.name,
-                            self.channel_handles,
-                        )?,
-                    };
-                    let decoded =
-                        self.decode_handle_or_scalar_i64(raw_val, &dst_repr, &mut cursor.insts)?;
-                    self.write_resolved_place(dst, decoded, cursor, completed)?;
-                }
-                Ok(())
-            }
-            MirCollectionOp::Length => {
-                let [coll_op] = args else {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                };
-                let coll = self.lower_typed_operand(coll_op, cursor, completed, None)?;
-                let LoweredValue::RuntimeArray { handle } = coll else {
-                    return Err(refuse("runtime-call-collection", &self.name));
-                };
-                let len_imp = self.imports.array_length();
-                let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
-                if let Some(dst_place) = destination {
-                    let dst = self.resolve_place_typed(dst_place, cursor, completed)?;
-                    self.write_resolved_place(
-                        dst,
-                        LoweredValue::Scalar(
-                            len,
-                            ScalarInfo {
-                                ty: Ty::I64,
-                                policy: ScalarPolicy::TrappingSigned,
-                                bit_width: 64,
-                            },
-                        ),
-                        cursor,
-                        completed,
-                    )?;
-                }
-                Ok(())
             }
             _ => Err(refuse("runtime-call-collection", &self.name)),
         }

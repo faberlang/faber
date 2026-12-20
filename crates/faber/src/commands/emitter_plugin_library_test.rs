@@ -10,6 +10,7 @@ fn library_preparation_rejects_tiers_without_standalone_air() {
         emit_library: true,
         host_float_widen: false,
         hir_canonical: false,
+        lir_canonical: false,
         mir_arena: false,
     };
     for (tier, standalone_air) in [(Tier::Air, false), (Tier::Hir, false), (Tier::Hir, true)] {

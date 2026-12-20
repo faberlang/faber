@@ -21,3 +21,12 @@ RPC chain Move(8,16),Move(0,8)
 RPC swap Save(0),Move(8,0),Restore(8)
 RPC cycle3 Save(0),Move(16,0),Move(8,16),Restore(8)
 RPC mixed Move(24,32),Move(16,24),Save(0),Move(8,0),Restore(8)
+ORDER empty 
+ORDER mixed 0,2,1,5,3
+ORDER cold_entry 0,4,1
+FRAME a slots=0:0,1:8,2:16 vals=0:24,1:32,2:48 region=24 size=64
+FRAME b slots=3:0 vals=5:16,7:24,10:32,11:40 region=16 size=48
+PLAN a slots=0:S(0),1:S(8),2:S(16) vals=0:S(24),1:S(32),2:S(48) region=24 size=64
+PLAN b slots=3:S(0) vals=5:S(16),7:S(24),10:S(32),11:S(40) region=16 size=48
+OPT a slots=0:R(1),1:R(0),2:S(0) vals=0:R(2),6:R(3) region=8 size=16
+OPT b slots=0:R(10),1:S(0) vals=0:R(11),2:S(8),4:R(11) region=8 size=16

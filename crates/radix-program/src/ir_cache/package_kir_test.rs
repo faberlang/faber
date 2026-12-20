@@ -1073,6 +1073,7 @@ fn package_kir_coexists_with_host_mir_and_lir_in_shared_store() {
         source_digest: Sha256Hex::of_bytes(HELPER_SOURCE_V1.as_bytes()),
         validated_hir_digest: Sha256Hex::of_bytes(b"hir"),
         imported_nominal_layouts_digest: Sha256Hex::of_bytes(b"layouts"),
+        imported_function_params_digest: Sha256Hex::of_bytes(b"imported-params"),
         imported_interface_digests: BTreeMap::new(),
         resolved_imports: BTreeMap::new(),
         producer_version: kir_inputs.producer_version.clone(),
@@ -1099,6 +1100,7 @@ fn package_kir_coexists_with_host_mir_and_lir_in_shared_store() {
     ));
     let lir_inputs = crate::ir_cache::HostLirCacheKeyInputs {
         cache_schema_version: crate::ir_cache::HOST_LIR_CACHE_SCHEMA_VERSION,
+        wire_family: crate::ir_cache::HostLirWireFamily::Legacy,
         lir_schema_version: 1,
         module: LogicalModuleId::new(kir_inputs.package.clone(), "src/helpers.fab")
             .expect("lir module"),

@@ -34,7 +34,7 @@ impl KirRefusal {
     }
 }
 
-fn printer_refusal(error: radix_kir::printer::PrintError) -> KirRefusal {
+pub(super) fn printer_refusal(error: radix_kir::printer::PrintError) -> KirRefusal {
     use radix_kir::printer::PrintError;
     let class = match &error {
         PrintError::NotImplemented { class, .. } => *class,
@@ -332,8 +332,9 @@ pub struct ModuleSink {
     /// the decision whether KIR launches a kernel, taken before any session
     /// exists ([`ModuleSink::dry`]).
     dry: bool,
-    /// Buffered Metal class programs and their index in `modules`.
-    metal: Option<MetalSink>,
+    /// Buffered Metal class programs per compatible target group, each with its
+    /// own index in `modules`.
+    metal: Vec<MetalSink>,
     /// The CPU image's token and the native stages compiled so far: the Cranelift target compiles
     /// each stage to a chunk executor as it prints it, and every class of the session shares the
     /// image's one token.
@@ -348,11 +349,16 @@ pub struct ModuleSink {
 /// Buffered Metal class programs waiting for final combined-library emission.
 #[allow(dead_code)]
 struct MetalSink {
+    target: Target,
     index: usize,
     entries: std::collections::BTreeSet<String>,
     items: Vec<(radix_kir::Program, Target)>,
     recorded_entries: Vec<Vec<String>>,
+    recorded_dispatches: Vec<radix_kir::DispatchRecord>,
     isolated: std::collections::BTreeMap<String, radix_device_core::runtime::ModuleSource>,
+    /// Validated combined module produced by an `emit_module` batch that covers
+    /// every item currently in `items`; cleared whenever another item is pushed.
+    finalized: Option<radix_device_core::runtime::ModuleSource>,
 }
 
 /// The native stages of a CPU session, by printed entry symbol, before their kernels are named.
@@ -391,6 +397,166 @@ impl ModuleSink {
     #[must_use]
     pub const fn metrics(&self) -> &crate::receipt::KirEmitterMetrics {
         &self.metrics
+    }
+
+    /// Return the number of existing Metal items buffered for `target` in this
+    /// non-dry sink. Incompatible Metal targets live in separate `MetalSink`
+    /// entries so they never mix in one `emit_module` batch.
+    #[cfg(feature = "mir-metal")]
+    pub(super) fn metal_batch_prior_len(&self, target: &Target) -> Option<usize> {
+        if self.dry {
+            return None;
+        }
+        Some(
+            self.metal
+                .iter()
+                .find(|metal| metal.target == *target)
+                .map_or(0, |metal| metal.items.len()),
+        )
+    }
+
+    /// Emit `items` together with any compatible earlier items buffered for
+    /// `target` through a single `emit_module` call, validating complete
+    /// dispatch equality for prior items and committing the combined and
+    /// isolated libraries atomically.
+    #[cfg(feature = "mir-metal")]
+    pub(super) fn emit_metal_module_batch(
+        &mut self,
+        target: &Target,
+        items: &[(radix_kir::Program, Target)],
+    ) -> Result<(usize, Vec<radix_kir::DispatchRecord>), radix_kir::printer::PrintError> {
+        let prior_len = self.metal_batch_prior_len(target).ok_or_else(|| {
+            radix_kir::printer::PrintError::internal(
+                "Metal module batch cannot run on a dry sink",
+                "metal",
+            )
+        })?;
+        let mut batch_items = Vec::with_capacity(prior_len + items.len());
+        if let Some(metal) = self.metal.iter().find(|metal| metal.target == *target) {
+            batch_items.extend(metal.items.iter().cloned());
+        }
+        batch_items.extend(items.iter().cloned());
+        let emitted = crate::device_kernels_metal::emit_module_with_session(
+            &batch_items,
+            &mut self.metrics,
+            &mut self.emitter_session,
+        )?;
+        self.commit_metal_module_batch(target, prior_len, items, emitted)
+            .map_err(|error| radix_kir::printer::PrintError::internal(error, "metal"))
+    }
+
+    #[cfg(feature = "mir-metal")]
+    fn commit_metal_module_batch(
+        &mut self,
+        target: &Target,
+        prior_len: usize,
+        items: &[(radix_kir::Program, Target)],
+        emitted: crate::device_kernels_metal::EmittedMetalModule,
+    ) -> Result<(usize, Vec<radix_kir::DispatchRecord>), String> {
+        use radix_device_core::runtime::ModuleSource;
+        let expected_len = prior_len + items.len();
+        if emitted.programs.len() != expected_len {
+            return Err(format!(
+                "Metal batched library returned {} programs, expected {expected_len}",
+                emitted.programs.len()
+            ));
+        }
+        if let Some(metal) = self.metal.iter().find(|metal| metal.target == *target) {
+            verify_metal_prior_items(
+                &metal.recorded_entries,
+                &metal.recorded_dispatches,
+                &emitted.programs[..prior_len],
+            )?;
+        }
+        let isolated = build_metal_isolated_map(&emitted.programs)?;
+        let combined = ModuleSource::new(emitted.msl.into_bytes(), emitted.entries);
+        let mut lane_entries = Vec::with_capacity(items.len());
+        let mut lane_dispatches = Vec::with_capacity(items.len());
+        for program in &emitted.programs[prior_len..] {
+            lane_entries.push(program.entries.clone());
+            lane_dispatches.push(program.dispatch.clone());
+        }
+        let metal = if let Some(pos) = self.metal.iter().position(|metal| metal.target == *target) {
+            &mut self.metal[pos]
+        } else {
+            let index = self.modules.len();
+            self.modules.push(ModuleSource::new(Vec::new(), Vec::new()));
+            self.metal.push(MetalSink {
+                target: target.clone(),
+                index,
+                entries: std::collections::BTreeSet::new(),
+                items: Vec::new(),
+                recorded_entries: Vec::new(),
+                recorded_dispatches: Vec::new(),
+                isolated: std::collections::BTreeMap::new(),
+                finalized: None,
+            });
+            let pos = self.metal.len() - 1;
+            &mut self.metal[pos]
+        };
+        for entries in &lane_entries {
+            for entry in entries {
+                metal.entries.insert(entry.clone());
+            }
+        }
+        metal.items.extend(items.iter().cloned());
+        metal.recorded_entries.extend(lane_entries);
+        metal
+            .recorded_dispatches
+            .extend(lane_dispatches.iter().cloned());
+        metal.isolated = isolated;
+        metal.finalized = Some(combined);
+        Ok((metal.index, lane_dispatches))
+    }
+
+    /// Emit a validated batch of compatible CUDA programs through `emit --json`,
+    /// keeping each program's PTX as its own lazily loadable module (or index 0
+    /// when `dry`). Nothing is pushed into `self.modules` unless the whole batch
+    /// validates cleanly.
+    #[cfg(feature = "device")]
+    pub(super) fn emit_cuda_batch(
+        &mut self,
+        items: &[(radix_kir::Program, Target)],
+        limits: crate::device_kernels_cuda::BatchLimits,
+    ) -> Result<Vec<(radix_kir::DispatchRecord, usize)>, crate::device_kernels_cuda::BatchError>
+    {
+        let emitted = crate::device_kernels_cuda::print_batch_with_session(
+            items,
+            limits,
+            &mut self.metrics,
+            &mut self.emitter_session,
+        )?;
+        let mut pending = Vec::with_capacity(emitted.len());
+        let mut records = Vec::with_capacity(emitted.len());
+        for (record, printed) in emitted {
+            if self.dry {
+                records.push((record, 0));
+                continue;
+            }
+            let radix_kir::printer::Artifact::Text(text) = printed.artifact else {
+                return Err(crate::device_kernels_cuda::BatchError::InvalidResponse(
+                    "CUDA emitter did not return PTX text".into(),
+                ));
+            };
+            let entries = printed
+                .stages
+                .into_iter()
+                .map(|stage| stage.entry)
+                .collect();
+            pending.push(radix_device_core::runtime::ModuleSource::new(
+                text.into_bytes(),
+                entries,
+            ));
+            records.push((record, 0));
+        }
+        if !self.dry {
+            let base = self.modules.len();
+            self.modules.extend(pending);
+            for (offset, (_, index)) in records.iter_mut().enumerate() {
+                *index = base + offset;
+            }
+        }
+        Ok(records)
     }
 
     /// The CPU session's modules (one per class, all under the image's token) and its native
@@ -540,12 +706,15 @@ impl ModuleSink {
     > {
         let mut modules = self.modules;
         let mut isolated = std::collections::BTreeMap::new();
-        if let Some(metal) = self.metal {
-            if metal.items.len() == 1 {
+        for metal in self.metal {
+            let group_isolated = if let Some(finalized) = metal.finalized {
+                modules[metal.index] = finalized;
+                metal.isolated
+            } else if metal.items.len() == 1 {
                 if let Some(single) = metal.isolated.values().next() {
                     modules[metal.index] = single.clone();
                 }
-                isolated = metal.isolated;
+                metal.isolated
             } else if !metal.items.is_empty() {
                 let emitted = crate::device_kernels_metal::emit_module_with_session(
                     &metal.items,
@@ -553,28 +722,25 @@ impl ModuleSink {
                     &mut self.emitter_session,
                 )
                 .map_err(|error| error.to_string())?;
-                for (expected, program) in metal.recorded_entries.iter().zip(&emitted.programs) {
-                    if *expected != program.entries {
-                        return Err(format!(
-                            "Metal batched library entries {:?} disagree with recorded class entries {:?}",
-                            program.entries, expected
-                        ));
-                    }
-                }
+                verify_metal_prior_items(
+                    &metal.recorded_entries,
+                    &metal.recorded_dispatches,
+                    &emitted.programs,
+                )?;
+                let built = build_metal_isolated_map(&emitted.programs)?;
                 modules[metal.index] = radix_device_core::runtime::ModuleSource::new(
                     emitted.msl.into_bytes(),
                     emitted.entries,
                 );
-                for program in emitted.programs {
-                    if let Some(first) = program.entries.first() {
-                        isolated.insert(
-                            first.clone(),
-                            radix_device_core::runtime::ModuleSource::new(
-                                program.isolated_msl.into_bytes(),
-                                program.entries,
-                            ),
-                        );
-                    }
+                built
+            } else {
+                continue;
+            };
+            for (entry, source) in group_isolated {
+                if isolated.insert(entry.clone(), source).is_some() {
+                    return Err(format!(
+                        "Metal isolated library entry `{entry}` collides across incompatible target groups"
+                    ));
                 }
             }
         }
@@ -1673,6 +1839,75 @@ pub fn row_wire_records(
 /// the AMD image is, linking ocml when the text calls it. Text on any other
 /// target is not a module: no built path materializes it.
 
+/// Verify every earlier Metal item matches the batched module reply's entries
+/// and complete dispatch record.
+#[allow(dead_code)]
+fn verify_metal_prior_items(
+    recorded_entries: &[Vec<String>],
+    recorded_dispatches: &[radix_kir::DispatchRecord],
+    emitted: &[crate::device_kernels_metal::EmittedMetalProgram],
+) -> Result<(), String> {
+    if recorded_entries.len() != emitted.len() || recorded_dispatches.len() != emitted.len() {
+        return Err(format!(
+            "Metal batched library returned {} prior items, expected {} entries and {} dispatches",
+            emitted.len(),
+            recorded_entries.len(),
+            recorded_dispatches.len()
+        ));
+    }
+    for (index, ((expected_entries, expected_dispatch), program)) in recorded_entries
+        .iter()
+        .zip(recorded_dispatches)
+        .zip(emitted)
+        .enumerate()
+    {
+        if *expected_entries != program.entries {
+            return Err(format!(
+                "Metal batched library item {index} entries {:?} disagree with recorded class entries {:?}",
+                program.entries, expected_entries
+            ));
+        }
+        if *expected_dispatch != program.dispatch {
+            return Err(format!(
+                "Metal batched library item {index} dispatch record disagrees with recorded dispatch record for `{}`",
+                expected_dispatch.program
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Build the first-selection isolated module map from validated Metal module
+/// programs, failing closed on empty entries, empty isolated MSL, or duplicate keys.
+#[allow(dead_code)]
+fn build_metal_isolated_map(
+    programs: &[crate::device_kernels_metal::EmittedMetalProgram],
+) -> Result<std::collections::BTreeMap<String, radix_device_core::runtime::ModuleSource>, String> {
+    let mut isolated = std::collections::BTreeMap::new();
+    for program in programs {
+        let Some(first) = program.entries.first() else {
+            return Err(
+                "Metal batched library program is missing its first stage entry".to_owned(),
+            );
+        };
+        if program.isolated_msl.trim().is_empty() {
+            return Err(format!(
+                "Metal batched library program `{first}` is missing isolated MSL"
+            ));
+        }
+        let source = radix_device_core::runtime::ModuleSource::new(
+            program.isolated_msl.as_bytes().to_vec(),
+            program.entries.clone(),
+        );
+        if isolated.insert(first.clone(), source).is_some() {
+            return Err(format!(
+                "Metal batched library returned duplicate isolated entry `{first}`"
+            ));
+        }
+    }
+    Ok(isolated)
+}
+
 /// Entries already taken in a Metal sink whose base symbol matches any stage of `program`.
 #[allow(dead_code)]
 fn metal_colliding_entries(
@@ -1746,7 +1981,8 @@ pub fn print_class_into(
     if target.kind == radix_kir::TargetKind::Metal {
         let taken = sink
             .metal
-            .as_ref()
+            .iter()
+            .find(|metal| metal.target == *target)
             .map(|metal| metal_colliding_entries(program, &metal.entries))
             .unwrap_or_default();
         let printed = crate::device_kernels_metal::print_with_taken_session(
@@ -1763,18 +1999,23 @@ pub fn print_class_into(
             .artifact
             .text()
             .ok_or_else(|| KirRefusal::internal("Metal emitter did not return text"))?;
-        if sink.metal.is_none() {
-            sink.metal = Some(MetalSink {
-                index: sink.modules.len(),
+        let metal = if let Some(pos) = sink.metal.iter().position(|metal| metal.target == *target) {
+            &mut sink.metal[pos]
+        } else {
+            let index = sink.modules.len();
+            sink.modules.push(ModuleSource::new(Vec::new(), Vec::new()));
+            sink.metal.push(MetalSink {
+                target: target.clone(),
+                index,
                 entries: std::collections::BTreeSet::new(),
                 items: Vec::new(),
                 recorded_entries: Vec::new(),
+                recorded_dispatches: Vec::new(),
                 isolated: std::collections::BTreeMap::new(),
+                finalized: None,
             });
-            sink.modules.push(ModuleSource::new(Vec::new(), Vec::new()));
-        }
-        let Some(metal) = sink.metal.as_mut() else {
-            return Err(KirRefusal::internal("no Metal module"));
+            let pos = sink.metal.len() - 1;
+            &mut sink.metal[pos]
         };
         let stage_entries: Vec<String> = printed
             .stages
@@ -1786,6 +2027,8 @@ pub fn print_class_into(
         }
         metal.items.push((program.clone(), target.clone()));
         metal.recorded_entries.push(stage_entries.clone());
+        metal.recorded_dispatches.push(record.clone());
+        metal.finalized = None;
         if let Some(first) = stage_entries.first() {
             metal.isolated.insert(
                 first.clone(),

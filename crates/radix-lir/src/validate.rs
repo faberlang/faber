@@ -498,62 +498,95 @@ fn compute_dominators(func: &Function) -> HashMap<BlockId, HashSet<BlockId>> {
         succs.insert(block.id, s);
     }
 
+    // Build reverse postorder (RPO) over reachable blocks using iterative DFS.
     let entry = BlockId(0);
-    let mut reachable: HashSet<BlockId> = HashSet::new();
+    let mut visited: HashSet<BlockId> = HashSet::new();
+    let mut postorder: Vec<BlockId> = Vec::new();
     if valid_blocks.contains(&entry) {
-        let mut stack = vec![entry];
-        while let Some(b) = stack.pop() {
-            if reachable.insert(b)
-                && let Some(nexts) = succs.get(&b)
+        let mut stack: Vec<(BlockId, usize)> = vec![(entry, 0)];
+        visited.insert(entry);
+        while let Some((b, idx)) = stack.last_mut() {
+            if let Some(nexts) = succs.get(b)
+                && *idx < nexts.len()
             {
-                for &n in nexts {
-                    if !reachable.contains(&n) {
-                        stack.push(n);
-                    }
+                let next = nexts[*idx];
+                *idx += 1;
+                if visited.insert(next) {
+                    stack.push((next, 0));
                 }
+            } else {
+                postorder.push(*b);
+                stack.pop();
             }
         }
     }
+    postorder.reverse();
+    let rpo = postorder;
+    let n = rpo.len();
+    let rpo_index: HashMap<BlockId, usize> =
+        rpo.iter().enumerate().map(|(i, &id)| (id, i)).collect();
 
-    let mut doms: HashMap<BlockId, HashSet<BlockId>> = HashMap::new();
-    for &b in &reachable {
-        if b == entry {
-            doms.insert(b, HashSet::from([entry]));
-        } else {
-            doms.insert(b, reachable.clone());
-        }
+    // Cooper-Harvey-Kennedy iterative immediate-dominator algorithm (O(N * depth)).
+    let mut idom: Vec<Option<usize>> = vec![None; n];
+    if n > 0 {
+        idom[0] = Some(0);
     }
-
+    let intersect = |idom: &[Option<usize>], mut a: usize, mut b: usize| -> usize {
+        while a != b {
+            while a > b {
+                let Some(next) = idom[a] else { return 0 };
+                a = next;
+            }
+            while b > a {
+                let Some(next) = idom[b] else { return 0 };
+                b = next;
+            }
+        }
+        a
+    };
     let mut changed = true;
     while changed {
         changed = false;
-        for block in &func.blocks {
-            let b = block.id;
-            if b == entry || !reachable.contains(&b) {
-                continue;
-            }
+        for (idx, &b) in rpo.iter().enumerate().skip(1) {
             let Some(p_list) = preds.get(&b) else {
                 continue;
             };
-            let mut iter = p_list
-                .iter()
-                .filter(|p| reachable.contains(p))
-                .filter_map(|p| doms.get(p));
-            let Some(first_dom) = iter.next() else {
-                continue;
-            };
-            let mut next_dom = first_dom.clone();
-            for other in iter {
-                next_dom.retain(|id| other.contains(id));
+            let mut new_idom: Option<usize> = None;
+            for p in p_list {
+                let Some(&p_idx) = rpo_index.get(p) else {
+                    continue;
+                };
+                if idom[p_idx].is_none() {
+                    continue;
+                }
+                new_idom = Some(match new_idom {
+                    None => p_idx,
+                    Some(cur) => intersect(&idom, cur, p_idx),
+                });
             }
-            next_dom.insert(b);
-            if doms.get(&b) != Some(&next_dom) {
-                doms.insert(b, next_dom);
+            if new_idom.is_some() && idom[idx] != new_idom {
+                idom[idx] = new_idom;
                 changed = true;
             }
         }
     }
 
+    let mut doms: HashMap<BlockId, HashSet<BlockId>> = HashMap::with_capacity(n);
+    for (idx, &b) in rpo.iter().enumerate() {
+        let mut set = HashSet::new();
+        let mut cur = idx;
+        loop {
+            set.insert(rpo[cur]);
+            if cur == 0 {
+                break;
+            }
+            match idom[cur] {
+                Some(parent) if parent != cur => cur = parent,
+                _ => break,
+            }
+        }
+        doms.insert(b, set);
+    }
     doms
 }
 
@@ -786,6 +819,16 @@ fn validate_inst(
                     func: func.name.clone(),
                     block,
                     data: *data,
+                });
+            }
+            check_single(Ty::Ptr, errors);
+        }
+        Op::FuncAddr(callee) => {
+            if !funcs.contains_key(callee) {
+                errors.push(ValidationError::UnknownCallee {
+                    func: func.name.clone(),
+                    block,
+                    callee: *callee,
                 });
             }
             check_single(Ty::Ptr, errors);

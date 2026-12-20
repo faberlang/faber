@@ -191,7 +191,7 @@ fn resolve_place_scalar_info(
             (
                 MirProjection::Index(_) | MirProjection::ProvenIndex(_),
                 ValueRepr::RuntimeArray(a),
-            ) => ValueRepr::Scalar(a.elem),
+            ) => *a.elem,
             _ => return None,
         };
     }

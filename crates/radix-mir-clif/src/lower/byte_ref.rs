@@ -102,13 +102,18 @@ impl FunctionLower<'_, '_> {
             sequence_conversion(table, source, target)
         };
         let (kind, handle) = self.byte_ref_operand(argument)?;
-        if target_rep == Rep::List
+        if matches!(target_rep, Rep::PackedBytes | Rep::List)
             && let Some(Seq::Copy { capacity }) = plan
         {
             let start = self.builder.ins().iconst(types::I64, 0);
             let end = self.builder.ins().iconst(types::I64, i64::MAX);
+            let slice_sym = if target_rep == Rep::PackedBytes {
+                &abi::BYTE_LIST_SLICE_PACKED
+            } else {
+                &abi::BYTE_LIST_SLICE
+            };
             let list = self
-                .call_runtime(&abi::BYTE_LIST_SLICE, &[kind, handle, start, end])?
+                .call_runtime(slice_sym, &[kind, handle, start, end])?
                 .ok_or_else(|| Decline::new("byte-list carrier copy"))?;
             let list = if let Some(bound) = capacity {
                 let limit =
@@ -137,7 +142,7 @@ impl FunctionLower<'_, '_> {
                         },
                     )),
                     recovery,
-                    Rep::List,
+                    target_rep,
                     region,
                 )?
             } else {
@@ -204,11 +209,11 @@ impl FunctionLower<'_, '_> {
                 let start = self.builder.ins().iconst(types::I64, 0);
                 let end = self.builder.ins().iconst(types::I64, i64::MAX);
                 let list = self
-                    .call_runtime(&abi::BYTE_LIST_SLICE, &[kind, handle, start, end])?
+                    .call_runtime(&abi::BYTE_LIST_SLICE_PACKED, &[kind, handle, start, end])?
                     .ok_or_else(|| Decline::new("byte-list carrier conversion copy"))?;
                 let mut conversion = conversion.clone();
                 conversion.source_ty = super::MirType::semantic(source);
-                return self.sequence_convert(plan, &conversion, list, variable, Rep::List);
+                return self.sequence_convert(plan, &conversion, list, variable, Rep::PackedBytes);
             }
             None => return Err(Decline::new("byte-list carrier conversion")),
         };

@@ -20,8 +20,13 @@ const int SCRATCH0 = 9
 const int SCRATCH1 = 10
 const int SCRATCH2 = 11
 const int SCRATCH3 = 12
-const int ADDR_SCRATCH0 = 16
-const int ADDR_SCRATCH1 = 17
+const int ADDR_SCRATCH0 = 14
+const int ADDR_SCRATCH1 = 15
+const int FP_SCRATCH0 = 16
+const int FP_SCRATCH1 = 17
+const int FP_SCRATCH2 = 18
+const int VEC_SCRATCH0 = 16
+const int VEC_SCRATCH1 = 17
 
 const int COND_EQ = 0
 const int COND_NE = 1
@@ -351,6 +356,116 @@ class FuncEmitter {
         let int reloc_off ← base_byte_off + self.words.length() * 4
         self.emit(0x94000000)
         self.relocs.append(macho.TextReloc { offset ← reloc_off, symbol ← symbol })
+    }
+
+    fn blr(int rn) → void {
+        self.emit(0xd63f0000 ∨ ((rn ∧ 31) ⇐ 5))
+    }
+
+    fn fmov_from_gpr(bool is64, int fd, int rn) → void {
+        let int base ← when is64 then 0x9e670000 else 0x1e270000
+        self.emit(base ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fmov_to_gpr(bool is64, int rd, int fn_reg) → void {
+        let int base ← when is64 then 0x9e660000 else 0x1e260000
+        self.emit(base ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn fmadd(bool is64, int fd, int fn_reg, int fm, int fa) → void {
+        let int ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1f000000 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fa ∧ 31) ⇐ 10) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn atomic_sz_bits(int sz) → int {
+        if sz ≡ 1 ∴ 0
+
+        if sz ≡ 2 ∴ 1
+
+        if sz ≡ 4 ∴ 2
+
+        return 3
+    }
+
+    fn ldar(int sz, int rt, int rn) → void {
+        let int sb ← self.atomic_sz_bits(sz)
+        self.emit((sb ⇐ 30) ∨ 0x08dffc00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn stlr(int sz, int rt, int rn) → void {
+        let int sb ← self.atomic_sz_bits(sz)
+        self.emit((sb ⇐ 30) ∨ 0x089ffc00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn ldadd(int sz, bool acq, bool rel, int rs, int rt, int rn) → void {
+        let int sb ← self.atomic_sz_bits(sz)
+        let int ab ← when acq then 0x00800000 else 0
+        let int rb ← when rel then 0x00400000 else 0
+        self.emit((sb ⇐ 30) ∨ 0x38200000 ∨ ab ∨ rb ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn swp(int sz, bool acq, bool rel, int rs, int rt, int rn) → void {
+        let int sb ← self.atomic_sz_bits(sz)
+        let int ab ← when acq then 0x00800000 else 0
+        let int rb ← when rel then 0x00400000 else 0
+        self.emit((sb ⇐ 30) ∨ 0x38208000 ∨ ab ∨ rb ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn cas(int sz, bool acq, bool rel, int rs, int rt, int rn) → void {
+        # ARMv8.1-A LSE CAS: base 0x08a07c00, L=bit22 acquire, o0=bit15 release.
+        # Rs is expected input and overwritten with the old memory value (Rt is unchanged).
+        let int sb ← self.atomic_sz_bits(sz)
+        let int lb ← when acq then 0x00400000 else 0
+        let int ob ← when rel then 0x00008000 else 0
+        self.emit((sb ⇐ 30) ∨ 0x08a07c00 ∨ lb ∨ ob ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn ldr_q_uoff(int qt, int rn, int off) → void {
+        let int imm12 ← (off / 16) ∧ 0xFFF
+        self.emit(0x3dc00000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (qt ∧ 31))
+    }
+
+    fn str_q_uoff(int qt, int rn, int off) → void {
+        let int imm12 ← (off / 16) ∧ 0xFFF
+        self.emit(0x3d800000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (qt ∧ 31))
+    }
+
+    fn load_base_q_any(int qt, int base, int off) → void {
+        if off ≽ 0 and off ≺ 4096 * 16 and off ∧ 15 ≡ 0 then self.ldr_q_uoff(qt, base, off)
+        else {
+            self.add_offset(ADDR_SCRATCH1, base, off, ADDR_SCRATCH0)
+            self.ldr_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn store_base_q_any(int qt, int base, int off) → void {
+        if off ≽ 0 and off ≺ 4096 * 16 and off ∧ 15 ≡ 0 then self.str_q_uoff(qt, base, off)
+        else {
+            self.add_offset(ADDR_SCRATCH1, base, off, ADDR_SCRATCH0)
+            self.str_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn load_frame_q(int qt, int off) → void then self.load_base_q_any(qt, SP, off)
+
+    fn store_frame_q(int qt, int off) → void then self.store_base_q_any(qt, SP, off)
+
+    fn load_mem_q(int qt, int base, int disp) → void {
+        if disp ≡ 0 then self.ldr_q_uoff(qt, base, 0)
+        else {
+            self.mov_imm64(ADDR_SCRATCH0, disp)
+            self.add_reg(1, ADDR_SCRATCH1, base, ADDR_SCRATCH0)
+            self.ldr_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn store_mem_q(int qt, int base, int disp) → void {
+        if disp ≡ 0 then self.str_q_uoff(qt, base, 0)
+        else {
+            self.mov_imm64(ADDR_SCRATCH0, disp)
+            self.add_reg(1, ADDR_SCRATCH1, base, ADDR_SCRATCH0)
+            self.str_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
     }
 
     fn ret() → void then self.emit(0xd65f03c0)
@@ -716,7 +831,7 @@ fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
                 let lir.LirInst c_inst ← blk.insts[i]
                 let lir.LirInst sel_inst ← blk.insts[i + 1]
 
-                if c_inst.op ≡ "cmp" and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" {
+                if c_inst.op ≡ "cmp" and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_v128_ty(sel_inst.res_tys[0]) {
                     let string cmp_v ← c_inst.res_names[0]
                     let int cmp_uc ← when cmp_v ∈ use_counts then use_counts[cmp_v] else 0
 
@@ -740,12 +855,22 @@ fn allocate_aarch64(lir.LirFunc f, list<int> block_order, map<string, bool> elid
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "call" then has_call ← true
+            if lir.is_call_op(inst.op) then has_call ← true
         }
     }
 
-    let int num_params ← f.param_tys.length()
-    let int num_rets ← f.ret_tys.length()
+    mut int num_params ← 0
+
+    for from f.param_tys let pty {
+        if ¬ lir.is_fp_or_vec_ty(pty) then num_params ↑
+    }
+
+    mut int num_rets ← 0
+
+    for from f.ret_tys let rty {
+        if ¬ lir.is_fp_or_vec_ty(rty) then num_rets ↑
+    }
+
     mut list<int> reg_pool ← []
 
     if ¬ has_call {
@@ -952,21 +1077,90 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
 
     mut list<int> srcs ← []
     mut list<int> dsts ← []
+    mut list<int> vsrcs ← []
+    mut list<int> vdsts ← []
 
     for range 0 ‥ n let i {
         let string sn ← src_names[i]
         let string dn ← dst_names[i]
-        mut int sloc ← 0
 
-        if sn ∈ plan.slot_load_alias then sloc ← plan.slot_load_alias[sn]
-        elif sn ∈ plan.val_reg then sloc ← plan.val_reg[sn]
-        else then sloc ← 1024 + plan.val_stack[sn]
+        if lir.is_v128_ty(plan.val_types[dn]) {
+            let int so ← plan.val_stack[sn]
+            let int doff ← plan.val_stack[dn]
 
-        let int dloc ← when dn ∈ plan.val_reg then plan.val_reg[dn] else 1024 + plan.val_stack[dn]
+            if so ≢ doff {
+                vsrcs.append(so)
+                vdsts.append(doff)
+            }
+        }
+        else {
+            mut int sloc ← 0
 
-        if sloc ≢ dloc {
-            srcs.append(sloc)
-            dsts.append(dloc)
+            if sn ∈ plan.slot_load_alias then sloc ← plan.slot_load_alias[sn]
+            elif sn ∈ plan.val_reg then sloc ← plan.val_reg[sn]
+            else then sloc ← 1024 + plan.val_stack[sn]
+
+            let int dloc ← when dn ∈ plan.val_reg then plan.val_reg[dn] else 1024 + plan.val_stack[dn]
+
+            if sloc ≢ dloc {
+                srcs.append(sloc)
+                dsts.append(dloc)
+            }
+        }
+    }
+
+    mut list<bool> vdone ← []
+
+    for range 0 ‥ vsrcs.length() let k {
+        vdone.append(false)
+    }
+
+    for ∞ {
+        mut bool vprogress ← false
+
+        for range 0 ‥ vsrcs.length() let i {
+            if vdone[i] then continue
+
+            let int d ← vdsts[i]
+            mut bool blocked ← false
+
+            for range 0 ‥ vsrcs.length() let j {
+                if ¬ vdone[j] and vsrcs[j] ≡ d {
+                    blocked ← true
+                    break
+                }
+            }
+
+            if ¬ blocked {
+                if vsrcs[i] ≡ -1 then fe.store_frame_q(VEC_SCRATCH1, d)
+                else {
+                    fe.load_frame_q(VEC_SCRATCH0, vsrcs[i])
+                    fe.store_frame_q(VEC_SCRATCH0, d)
+                }
+
+                vdone[i] ← true
+                vprogress ← true
+            }
+        }
+
+        if vprogress then continue
+
+        mut int vcyc ← -1
+
+        for range 0 ‥ vsrcs.length() let i {
+            if ¬ vdone[i] {
+                vcyc ← i
+                break
+            }
+        }
+
+        if vcyc ≺ 0 then break
+
+        let int vsaved ← vsrcs[vcyc]
+        fe.load_frame_q(VEC_SCRATCH1, vsaved)
+
+        for range 0 ‥ vsrcs.length() let j {
+            if ¬ vdone[j] and vsrcs[j] ≡ vsaved then vsrcs[j] ← -1
         }
     }
 
@@ -1021,7 +1215,159 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
     }
 }
 
-fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map) → void ⇥ string {
+class DarwinArgPlan {
+    mut list<int> kinds
+    mut list<int> locs
+    mut int aligned_stack_bytes
+}
+
+fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
+    mut list<int> kinds ← []
+    mut list<int> locs ← []
+    mut int next_gpr ← 0
+    mut int next_fp ← 0
+    mut int nsaa ← 0
+
+    for from param_tys let ty {
+        if lir.is_fp_or_vec_ty(ty) {
+            if next_fp ≺ 8 {
+                kinds.append(1)
+                locs.append(next_fp)
+                next_fp ↑
+            }
+            else {
+                let int sz ← lir.ty_byte_size(ty)
+                let int off ← lir.align_up(nsaa, sz)
+                kinds.append(2)
+                locs.append(off)
+                nsaa ← off + sz
+            }
+        }
+        elif next_gpr ≺ 8 {
+            kinds.append(0)
+            locs.append(next_gpr)
+            next_gpr ↑
+        }
+        else {
+            let int sz ← lir.ty_byte_size(ty)
+            let int off ← lir.align_up(nsaa, sz)
+            kinds.append(2)
+            locs.append(off)
+            nsaa ← off + sz
+        }
+    }
+
+    return DarwinArgPlan { kinds ← kinds, locs ← locs, aligned_stack_bytes ← lir.align_up(nsaa, 16) }
+}
+
+fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → int ⇥ string {
+    mut int max_bytes ← 0
+
+    for from func.blocks let blk {
+        for from blk.insts let inst {
+            if inst.op ≡ "call" or inst.op ≡ "call.import" {
+                if inst.a ∈ fn_param_tys_map {
+                    let DarwinArgPlan ap ← compute_darwin_args(fn_param_tys_map[inst.a])
+
+                    if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
+                }
+            }
+            elif inst.op ≡ "call.indirect" {
+                let DarwinArgPlan ap ← compute_darwin_args(inst.call_param_tys)
+
+                if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
+            }
+        }
+    }
+
+    return max_bytes
+}
+
+fn load_call_args_darwin(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call_args, list<string> callee_ptys) → void ⇥ string {
+    let DarwinArgPlan ap ← compute_darwin_args(callee_ptys)
+
+    # 1. Write stack-spilled outgoing arguments first (disjoint from arg registers).
+    for range 0 ‥ call_args.length() let aidx {
+        if ap.kinds[aidx] ≡ 2 {
+            let string aty ← callee_ptys[aidx]
+
+            if lir.is_v128_ty(aty) {
+                fe.load_frame_q(VEC_SCRATCH0, plan.val_stack[call_args[aidx]])
+                fe.store_base_q_any(VEC_SCRATCH0, SP, ap.locs[aidx])
+            }
+            else {
+                let int sz ← lir.ty_byte_size(aty)
+                let int r ← val_in_reg(mut fe, plan, call_args[aidx], SCRATCH0)
+                fe.store_mem(sz, r, SP, ap.locs[aidx])
+            }
+        }
+    }
+
+    # 2. Populate GPR (x0..x7) and FP/SIMD (s0..s7 / d0..d7 / q0..q7) argument registers.
+    for range 0 ‥ call_args.length() let aidx {
+        let int k ← ap.kinds[aidx]
+
+        if k ≡ 1 {
+            let string aty ← callee_ptys[aidx]
+
+            if lir.is_v128_ty(aty) then fe.load_frame_q(ap.locs[aidx], plan.val_stack[call_args[aidx]])
+            else {
+                let int r ← val_in_reg(mut fe, plan, call_args[aidx], SCRATCH0)
+                fe.fmov_from_gpr(aty ≡ "f64", ap.locs[aidx], r)
+            }
+        }
+        elif k ≡ 0 then load_val(mut fe, plan, call_args[aidx], ap.locs[aidx])
+    }
+}
+
+fn store_call_results_darwin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void {
+    mut int next_gpr ← 0
+    mut int next_fp ← 0
+
+    for range 0 ‥ inst.res_names.length() let ridx {
+        let string rv ← inst.res_names[ridx]
+        let string rty ← inst.res_tys[ridx]
+
+        if lir.is_v128_ty(rty) {
+            fe.store_frame_q(next_fp, plan.val_stack[rv])
+            next_fp ↑
+        }
+        elif lir.is_float_ty(rty) {
+            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.fmov_to_gpr(rty ≡ "f64", dst, next_fp)
+            store_if_spilled(mut fe, plan, rv, dst)
+            next_fp ↑
+        }
+        else {
+            store_val(mut fe, plan, rv, next_gpr)
+            next_gpr ↑
+        }
+    }
+}
+
+fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, int delta) → void {
+    if delta ≼ 0 then return
+
+    for from func.slots let sl {
+        if sl.id ∈ plan.slot_stack then plan.slot_stack[sl.id] ← plan.slot_stack[sl.id] + delta
+    }
+
+    for from func.blocks let blk {
+        for from blk.param_names let pn {
+            if pn ∈ plan.val_stack then plan.val_stack[pn] ← plan.val_stack[pn] + delta
+        }
+
+        for from blk.insts let inst {
+            for from inst.res_names let rv {
+                if rv ∈ plan.val_stack then plan.val_stack[rv] ← plan.val_stack[rv] + delta
+            }
+        }
+    }
+
+    plan.frame_size ← lir.align_up(plan.frame_size + delta, 16)
+}
+
+fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -1071,6 +1417,13 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
                 return
             }
 
+            if lir.is_v128_ty(inst.ty) {
+                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+                fe.load_mem_q(VEC_SCRATCH0, r_addr, inst.disp)
+                fe.store_frame_q(VEC_SCRATCH0, plan.val_stack[rv])
+                return
+            }
+
             let int sz ← lir.ty_byte_size(inst.ty)
             let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
             let int dst ← dest_reg_or(plan, rv, SCRATCH0)
@@ -1079,6 +1432,13 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
         }
         case "store" {
             let string vty ← plan.val_types[inst.b]
+
+            if lir.is_v128_ty(vty) {
+                fe.load_frame_q(VEC_SCRATCH0, plan.val_stack[inst.b])
+                let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH1)
+                fe.store_mem_q(VEC_SCRATCH0, r_addr, inst.disp)
+                return
+            }
 
             if inst.a ∈ plan.promoted_addr_of {
                 let int sreg ← plan.slot_reg[plan.promoted_addr_of[inst.a]]
@@ -1243,9 +1603,125 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
             fe.cset(dst, cond)
             store_if_spilled(mut fe, plan, rv, dst)
         }
+        case "ptr.add" {
+            let string rv ← inst.res_names[0]
+            let int rb ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+            let int ro ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+            let int dst ← dest_reg_or(plan, rv, SCRATCH2)
+            fe.add_reg(1, dst, rb, ro)
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "fma" {
+            let string rv ← inst.res_names[0]
+            let string ty ← inst.res_tys[0]
+            let bool is64 ← ty ≡ "f64"
+            let int ra ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+            fe.fmov_from_gpr(is64, FP_SCRATCH0, ra)
+            let int rb ← val_in_reg(mut fe, plan, inst.b, SCRATCH0)
+            fe.fmov_from_gpr(is64, FP_SCRATCH1, rb)
+            let int rc ← val_in_reg(mut fe, plan, inst.c, SCRATCH0)
+            fe.fmov_from_gpr(is64, FP_SCRATCH2, rc)
+            fe.fmadd(is64, FP_SCRATCH0, FP_SCRATCH0, FP_SCRATCH1, FP_SCRATCH2)
+            let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.fmov_to_gpr(is64, dst, FP_SCRATCH0)
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "atomic" {
+            let string ord ← inst.ty
+            let bool acq ← ord ≡ "acquire" or ord ≡ "acq-rel" or ord ≡ "seq-cst"
+            let bool rel ← ord ≡ "release" or ord ≡ "acq-rel" or ord ≡ "seq-cst"
+
+            switch inst.subop {
+                case "load" {
+                    let string rv ← inst.res_names[0]
+                    let string ty ← inst.res_tys[0]
+
+                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
+
+                    let int sz ← lir.ty_byte_size(ty)
+                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+                    let int dst ← dest_reg_or(plan, rv, SCRATCH1)
+
+                    if ord ≡ "relaxed" then fe.ldr_uoff(sz, dst, r_addr, 0)
+                    else then fe.ldar(sz, dst, r_addr)
+
+                    store_if_spilled(mut fe, plan, rv, dst)
+                }
+                case "store" {
+                    let string ty ← plan.val_types[inst.b]
+
+                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
+
+                    let int sz ← lir.ty_byte_size(ty)
+                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+                    let int r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+
+                    if ord ≡ "relaxed" then fe.str_uoff(sz, r_val, r_addr, 0)
+                    else then fe.stlr(sz, r_val, r_addr)
+                }
+                case "add" {
+                    let string rv ← inst.res_names[0]
+                    let string ty ← inst.res_tys[0]
+
+                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
+
+                    let int sz ← lir.ty_byte_size(ty)
+                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+                    let int r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+                    let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+                    fe.ldadd(sz, acq, rel, r_val, dst, r_addr)
+                    store_if_spilled(mut fe, plan, rv, dst)
+                }
+                case "xchg" {
+                    let string rv ← inst.res_names[0]
+                    let string ty ← inst.res_tys[0]
+
+                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
+
+                    let int sz ← lir.ty_byte_size(ty)
+                    let int r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+                    let int r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+                    let int dst ← dest_reg_or(plan, rv, SCRATCH0)
+                    fe.swp(sz, acq, rel, r_val, dst, r_addr)
+                    store_if_spilled(mut fe, plan, rv, dst)
+                }
+                case "cmpxchg" {
+                    let string rv ← inst.res_names[0]
+                    let string ty ← inst.res_tys[0]
+
+                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
+
+                    let int sz ← lir.ty_byte_size(ty)
+                    load_val(mut fe, plan, inst.c, SCRATCH0)
+                    load_val(mut fe, plan, inst.b, SCRATCH1)
+                    load_val(mut fe, plan, inst.a, SCRATCH2)
+                    fe.cas(sz, acq, rel, SCRATCH0, SCRATCH1, SCRATCH2)
+                    # ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
+                    store_val(mut fe, plan, rv, SCRATCH0)
+                }
+                default then throw "unsupported atomic op in AArch64: " + inst.subop
+            }
+        }
         case "select" {
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
+
+            if lir.is_v128_ty(ty) {
+                let int seq ← fe.words.length()
+                let string l_false ← "Lvsel_false_§"(seq)
+                let string l_done ← "Lvsel_done_§"(seq)
+                load_val(mut fe, plan, inst.a, SCRATCH0)
+                fe.uxtb(SCRATCH0, SCRATCH0)
+                fe.cbz_w32(SCRATCH0, l_false)
+                fe.load_frame_q(VEC_SCRATCH0, plan.val_stack[inst.b])
+                fe.b_label(l_done)
+                fe.bind(l_false)
+                fe.load_frame_q(VEC_SCRATCH0, plan.val_stack[inst.c])
+                fe.bind(l_done)
+                fe.store_frame_q(VEC_SCRATCH0, plan.val_stack[rv])
+                return
+            }
+
             let int sf ← when lir.ty_is64(ty) then 1 else 0
             load_val(mut fe, plan, inst.a, SCRATCH0)
             let int r_t ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
@@ -1300,28 +1776,36 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_con
         case "call" {
             if ¬ (inst.a ∈ fn_sym_map) then throw "unknown callee: " + inst.a
 
-            if inst.call_args.length() ≻ 8 then throw "more than 8 call args not supported in AArch64"
-
             if inst.res_names.length() ≻ 2 then throw "more than 2 call returns not supported in AArch64"
 
-            for range 0 ‥ inst.call_args.length() let aidx {
-                load_val(mut fe, plan, inst.call_args[aidx], aidx)
-            }
-
+            load_call_args_darwin(mut fe, plan, inst.call_args, fn_param_tys_map[inst.a])
             fe.bl_symbol(base_byte_off, fn_sym_map[inst.a])
+            store_call_results_darwin(mut fe, plan, inst)
+        }
+        case "call.import" {
+            if ¬ (inst.a ∈ fn_sym_map) then throw "unknown import: " + inst.a
 
-            for range 0 ‥ inst.res_names.length() let ridx {
-                store_val(mut fe, plan, inst.res_names[ridx], ridx)
-            }
+            if inst.res_names.length() ≻ 1 then throw "more than 1 import return not supported in AArch64"
+
+            load_call_args_darwin(mut fe, plan, inst.call_args, fn_param_tys_map[inst.a])
+            fe.bl_symbol(base_byte_off, fn_sym_map[inst.a])
+            store_call_results_darwin(mut fe, plan, inst)
+        }
+        case "call.indirect" {
+            if inst.res_names.length() ≻ 2 then throw "more than 2 indirect call returns not supported in AArch64"
+
+            # x16 (IP0) is disjoint from x0..x7, SCRATCH0 (x9), and ADDR_SCRATCH0/1 (x14/x15).
+            load_val(mut fe, plan, inst.a, 16)
+            load_call_args_darwin(mut fe, plan, inst.call_args, inst.call_param_tys)
+            fe.blr(16)
+            store_call_results_darwin(mut fe, plan, inst)
         }
         default then throw "unsupported LIR op in pure-Faber AArch64: " + inst.op
     }
 }
 
-fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<string, string> fn_sym_map, mut list<int> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
+fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<string, string> fn_sym_map, map<string, list<string>> fn_param_tys_map, mut list<int> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
     lir.check_scalar_int_func(func)
-
-    if func.param_tys.length() ≻ 8 then throw "more than 8 params not supported in AArch64"
 
     if func.ret_tys.length() ≻ 2 then throw "more than 2 returns not supported in AArch64"
 
@@ -1349,7 +1833,9 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
     }
 
-    let opt.AllocPlan plan ← when opt_basic then allocate_aarch64(func, block_order, elided_vals) else opt.allocate_baseline(func)
+    mut opt.AllocPlan plan ← when opt_basic then allocate_aarch64(func, block_order, elided_vals) else opt.allocate_baseline(func)
+    let int outgoing_arg_bytes ← max_outgoing_arg_bytes(func, fn_param_tys_map)
+    shift_alloc_plan_stack(mut plan, func, outgoing_arg_bytes)
 
     mut map<string, int> block_pos ← {}
 
@@ -1385,11 +1871,22 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
     if plan.frame_size ≻ 0 then fe.sub_sp(plan.frame_size, ADDR_SCRATCH0)
 
     if plan.slots_region_bytes ≻ 0 {
-        mut int zoff ← 0
+        if plan.slots_region_bytes ≼ 128 {
+            mut int zoff ← 0
 
-        for ∞ while zoff ≺ plan.slots_region_bytes {
-            fe.store_frame_u64(XZR, zoff)
-            zoff ← zoff + 8
+            for ∞ while zoff ≺ plan.slots_region_bytes {
+                fe.store_frame_u64(XZR, outgoing_arg_bytes + zoff)
+                zoff ← zoff + 8
+            }
+        }
+        else {
+            fe.add_offset(ADDR_SCRATCH1, SP, outgoing_arg_bytes, ADDR_SCRATCH0)
+            fe.mov_imm64(SCRATCH0, plan.slots_region_bytes / 8)
+            fe.bind("Lzero_slots_init")
+            fe.str_uoff(8, XZR, ADDR_SCRATCH1, 0)
+            fe.add_imm(ADDR_SCRATCH1, ADDR_SCRATCH1, 8)
+            fe.subs_imm_w(1, SCRATCH0, SCRATCH0, 1, false)
+            fe.b_cond_label(COND_NE, "Lzero_slots_init")
         }
     }
 
@@ -1401,9 +1898,35 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
 
     if entry_bi ≽ 0 {
         let lir.LirBlock eb ← func.blocks[entry_bi]
+        let DarwinArgPlan entry_ap ← compute_darwin_args(func.param_tys)
 
         for range 0 ‥ eb.param_names.length() let pidx {
-            store_val(mut fe, plan, eb.param_names[pidx], pidx)
+            let int k ← entry_ap.kinds[pidx]
+            let string pn ← eb.param_names[pidx]
+
+            if k ≡ 1 {
+                let string pty ← eb.param_tys[pidx]
+
+                if lir.is_v128_ty(pty) then fe.store_frame_q(entry_ap.locs[pidx], plan.val_stack[pn])
+                else {
+                    fe.fmov_to_gpr(pty ≡ "f64", SCRATCH0, entry_ap.locs[pidx])
+                    store_val(mut fe, plan, pn, SCRATCH0)
+                }
+            }
+            elif k ≡ 0 then store_val(mut fe, plan, pn, entry_ap.locs[pidx])
+            else {
+                let string pty ← eb.param_tys[pidx]
+
+                if lir.is_v128_ty(pty) {
+                    fe.load_base_q_any(VEC_SCRATCH0, FP, 16 + entry_ap.locs[pidx])
+                    fe.store_frame_q(VEC_SCRATCH0, plan.val_stack[pn])
+                }
+                else {
+                    let int sz ← lir.ty_byte_size(pty)
+                    fe.load_mem(sz, SCRATCH0, FP, 16 + entry_ap.locs[pidx])
+                    store_val(mut fe, plan, pn, SCRATCH0)
+                }
+            }
         }
     }
 
@@ -1499,7 +2022,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                     let lir.LirInst c_inst ← blk.insts[ii]
                     let lir.LirInst sel_inst ← blk.insts[ii + 1]
 
-                    if c_inst.op ≡ "cmp" and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" {
+                    if c_inst.op ≡ "cmp" and c_inst.res_names.length() ≡ 1 and sel_inst.op ≡ "select" and ¬ lir.is_v128_ty(sel_inst.res_tys[0]) {
                         let string cmp_v ← c_inst.res_names[0]
                         let int cmp_uc ← when cmp_v ∈ plan.val_use_counts then plan.val_use_counts[cmp_v] else 0
 
@@ -1532,7 +2055,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
                 }
             }
 
-            lower_inst(mut fe, plan, imm_consts, blk.insts[ii], base_byte_off, fn_sym_map)
+            lower_inst(mut fe, plan, imm_consts, blk.insts[ii], base_byte_off, fn_sym_map, fn_param_tys_map)
             ii ↑
         }
 
@@ -1634,8 +2157,26 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         elif blk.term_op ≡ "ret" {
             if blk.term_vals.length() ≻ 2 then throw "more than 2 return values not supported in AArch64"
 
+            mut int next_gpr ← 0
+            mut int next_fp ← 0
+
             for range 0 ‥ blk.term_vals.length() let ridx {
-                load_val(mut fe, plan, blk.term_vals[ridx], ridx)
+                let string rv ← blk.term_vals[ridx]
+                let string rty ← plan.val_types[rv]
+
+                if lir.is_v128_ty(rty) {
+                    fe.load_frame_q(next_fp, plan.val_stack[rv])
+                    next_fp ↑
+                }
+                elif lir.is_float_ty(rty) {
+                    let int r ← val_in_reg(mut fe, plan, rv, SCRATCH0)
+                    fe.fmov_from_gpr(rty ≡ "f64", next_fp, r)
+                    next_fp ↑
+                }
+                else {
+                    load_val(mut fe, plan, rv, next_gpr)
+                    next_gpr ↑
+                }
             }
 
             if plan.frame_size ≻ 0 then fe.add_sp(plan.frame_size, ADDR_SCRATCH0)
@@ -1820,11 +2361,18 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     let int main_idx ← lir.find_main_entry_idx(prog)
     let string main_fid ← when main_idx ≽ 0 then prog.entry_fids[main_idx] else ""
     mut map<string, string> fn_sym_map ← {}
+    mut map<string, list<string>> fn_param_tys_map ← {}
     mut map<string, bool> fn_is_global ← {}
     mut map<string, int> used_names ← {}
 
+    for from prog.imports let imp {
+        fn_sym_map[imp.id] ← "_" + lir.sanitize_symbol(imp.name)
+        fn_param_tys_map[imp.id] ← imp.param_tys
+    }
+
     for from prog.funcs let f {
         lir.reject_authored_section(f)
+        fn_param_tys_map[f.id] ← f.param_tys
 
         if main_fid.length() ≻ 0 and f.id ≡ main_fid {
             fn_sym_map[f.id] ← PRIVATE_ENTRY_BODY_SYM
@@ -1852,7 +2400,7 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
         let string sym ← fn_sym_map[f.id]
         fn_offsets[f.id] ← base_off
         defined.append(macho.DefinedSym { name ← sym, offset ← base_off, global ← fn_is_global[f.id] })
-        lower_function(mut f, opt_basic, base_off, fn_sym_map, mut all_words, mut all_relocs)
+        lower_function(mut f, opt_basic, base_off, fn_sym_map, fn_param_tys_map, mut all_words, mut all_relocs)
     }
 
     for range 0 ‥ prog.entry_names.length() let idx {

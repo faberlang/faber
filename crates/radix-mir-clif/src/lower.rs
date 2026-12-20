@@ -266,6 +266,8 @@ pub(crate) enum Rep {
     Complex,
     /// Tagged list; whole-vector stores copy this carrier.
     List,
+    /// Arena-backed 1 B/byte packed byte-list handle (`FaberClifPackedByteListHeader`).
+    PackedBytes,
     /// Arena-backed unboxed register matrix handle (`FaberClifMatrixHeader` + row-major cells).
     Matrix,
     /// Arena-backed checked byte-view descriptor for `ref list<b8, size N>`; the static
@@ -328,6 +330,7 @@ impl Rep {
             | Self::Pages
             | Self::Complex
             | Self::List
+            | Self::PackedBytes
             | Self::Matrix
             | Self::ByteView
             | Self::ByteRef
@@ -465,8 +468,9 @@ fn is_immutable_byte_list_ref(table: &TypeTable, id: TypeId) -> bool {
 /// `MirParamMode::Ref` over an unbounded or bounded byte-list referent selects the
 /// two-word non-owning [`Rep::ByteRef`] carrier: the callee borrows the backing in O(1)
 /// without copying or acquiring ownership, carrying `LIST` for ordinary storage, `TEXT`
-/// for text-backed bytes, and `WINDOW` for checked slice descriptors. Owned lists and
-/// mutable references keep [`Rep::List`].
+/// for text-backed bytes, `WINDOW` for checked slice descriptors, and `PACKED` for
+/// owned packed byte lists. Owned byte lists keep [`Rep::PackedBytes`]; other owned lists
+/// and mutable references keep their container carrier.
 pub(crate) fn carrier_param_rep(
     table: &TypeTable,
     mode: MirParamMode,
@@ -795,6 +799,13 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::Matrix)
         }
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+            if matches!(resolve(table, *element), Type::Bits(BitsWidth::B8)) =>
+        {
+            Ok(Rep::PackedBytes)
+        }
         Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
@@ -817,12 +828,17 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         },
         Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => {
             convert::byte_element(table).ok_or_else(|| Decline::new("byte buffer element"))?;
-            Ok(Rep::List)
+            Ok(Rep::PackedBytes)
         }
         // Only mutable handle kinds preserve aliasing without a separate reference carrier.
         Type::Ref(SemanticMutability::Mutable, inner) => {
             match rep_of(table, MirType::semantic(*inner))? {
-                rep @ (Rep::List | Rep::Matrix | Rep::Record | Rep::Map | Rep::Set) => Ok(rep),
+                rep @ (Rep::List
+                | Rep::PackedBytes
+                | Rep::Matrix
+                | Rep::Record
+                | Rep::Map
+                | Rep::Set) => Ok(rep),
                 _ => Err(crate::lower::decline_not_yet!(
                     "reference_value",
                     "reference value"
@@ -1447,9 +1463,6 @@ struct FunctionLower<'f, 'a> {
     /// Populated in `StructMeta::order` at `construct_stmt_idx` to preserve evaluation order
     /// and snapshot semantics; read directly by `read_projected`.
     scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
-    /// Local `list<b8>` slots (and their linear construction handoff temps) admitted to
-    /// the private 1-byte-per-slot `PackedByteList` carrier (#241).
-    packed_byte_lists: FxHashSet<Slot>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1527,13 +1540,6 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         let abi = FunctionAbi::new(arena, body_mode, ret_rep, return_rounding, error_exit)
             .with_wide_sret(wide_sret);
         let (inf_tracked, inf_owned_temps) = inf_tracked_locals(function, state.input.types);
-        let packed_byte_lists = if state.pointer == types::I64 && std::mem::size_of::<usize>() == 8
-        {
-            packed_byte_list::PackedByteListAnalysis::analyze(function, state.input.types)
-                .admitted_slots()
-        } else {
-            FxHashSet::default()
-        };
         let mut lower = FunctionLower {
             builder,
             state,
@@ -1552,7 +1558,6 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             protocol: ProtocolState::default(),
             wide_stack_slots: FxHashMap::default(),
             scalar_pairs: FxHashMap::default(),
-            packed_byte_lists,
         };
         lower.run(function, entry)?;
         lower.builder.seal_all_blocks();
@@ -2597,6 +2602,9 @@ impl FunctionLower<'_, '_> {
                 (Rep::Tuple | Rep::List, Rep::Tuple | Rep::List) => self
                     .call_runtime(&abi::LIST_EQ, &[value, literal])?
                     .ok_or_else(|| Decline::new("list equality result"))?,
+                (Rep::PackedBytes, Rep::PackedBytes) => self
+                    .call_runtime(&abi::PACKED_BYTE_LIST_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("packed byte list equality result"))?,
                 (Rep::Record, Rep::Record) => self
                     .call_runtime(&abi::RECORD_EQ, &[value, literal])?
                     .ok_or_else(|| Decline::new("record equality result"))?,

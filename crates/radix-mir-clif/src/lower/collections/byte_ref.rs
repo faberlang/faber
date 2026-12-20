@@ -11,9 +11,37 @@ impl FunctionLower<'_, '_> {
         operand: &MirOperand,
     ) -> Lowered<Value> {
         let (kind, handle) = self.byte_ref_operand(operand)?;
-        let not_list = self.builder.ins().icmp_imm_s(IntCC::NotEqual, kind, 0);
-        self.trap_if(not_list, "byte-list carrier requires list backing")?;
-        Ok(handle)
+        let is_packed =
+            self.builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, kind, abi::BYTE_LIST_CARRIER_PACKED);
+        let is_list =
+            self.builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, kind, abi::BYTE_LIST_CARRIER_LIST);
+        let valid = self.builder.ins().bor(is_packed, is_list);
+        let invalid = self.builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
+        self.trap_if(invalid, "byte-list carrier requires list backing")?;
+        let packed_blk = self.builder.create_block();
+        let list_blk = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, types::I64);
+        self.builder
+            .ins()
+            .brif(is_packed, packed_blk, &[], list_blk, &[]);
+        self.builder.switch_to_block(packed_blk);
+        let expanded = self
+            .call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[handle])?
+            .ok_or_else(|| Decline::new("packed byte-list carrier list expansion"))?;
+        self.builder
+            .ins()
+            .jump(done, &[cranelift_codegen::ir::BlockArg::Value(expanded)]);
+        self.builder.switch_to_block(list_blk);
+        self.builder
+            .ins()
+            .jump(done, &[cranelift_codegen::ir::BlockArg::Value(handle)]);
+        self.builder.switch_to_block(done);
+        Ok(self.builder.block_params(done)[0])
     }
 
     pub(super) fn collection_byte_ref(
@@ -90,14 +118,14 @@ impl FunctionLower<'_, '_> {
                 let symbol = if op == MirCollectionOp::Contains {
                     &abi::BYTE_LIST_CONTAINS
                 } else {
-                    &abi::BYTE_LIST_APPENDED
+                    &abi::BYTE_LIST_APPENDED_PACKED
                 };
                 (
                     self.call_runtime(symbol, &[kind, handle, item])?,
                     if op == MirCollectionOp::Contains {
                         Rep::Bool
                     } else {
-                        Rep::List
+                        Rep::PackedBytes
                     },
                 )
             }
@@ -116,11 +144,14 @@ impl FunctionLower<'_, '_> {
             }
             MirCollectionOp::Reverse | MirCollectionOp::Sort => {
                 let symbol = if op == MirCollectionOp::Reverse {
-                    &abi::BYTE_LIST_REVERSED
+                    &abi::BYTE_LIST_REVERSED_PACKED
                 } else {
-                    &abi::BYTE_LIST_SORTED
+                    &abi::BYTE_LIST_SORTED_PACKED
                 };
-                (self.call_runtime(symbol, &[kind, handle])?, Rep::List)
+                (
+                    self.call_runtime(symbol, &[kind, handle])?,
+                    Rep::PackedBytes,
+                )
             }
             MirCollectionOp::Slice => {
                 let [_, start, end] = args else {
@@ -132,8 +163,8 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("byte-list carrier slice bound"));
                 }
                 (
-                    self.call_runtime(&abi::BYTE_LIST_SLICE, &[kind, handle, start, end])?,
-                    Rep::List,
+                    self.call_runtime(&abi::BYTE_LIST_SLICE_PACKED, &[kind, handle, start, end])?,
+                    Rep::PackedBytes,
                 )
             }
             MirCollectionOp::Take | MirCollectionOp::TakeLast | MirCollectionOp::DropFirst => {
@@ -161,8 +192,8 @@ impl FunctionLower<'_, '_> {
                     _ => (count, length),
                 };
                 (
-                    self.call_runtime(&abi::BYTE_LIST_SLICE, &[kind, handle, start, end])?,
-                    Rep::List,
+                    self.call_runtime(&abi::BYTE_LIST_SLICE_PACKED, &[kind, handle, start, end])?,
+                    Rep::PackedBytes,
                 )
             }
             MirCollectionOp::Sum

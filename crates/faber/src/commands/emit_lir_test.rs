@@ -226,9 +226,9 @@ fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() 
     use radix::program::ir_cache::{
         CacheControlMode, GenerationStore, HOST_LIR_CACHE_SCHEMA_VERSION, HostLirAbiProfile,
         HostLirCache, HostLirCacheKey, HostLirCacheKeyError, HostLirCacheKeyInputs, HostLirEndian,
-        HostLirLookupOutcome, HostLirLoweringSettings, HostLirMissReason, LogicalModuleId,
-        ManagedCache, PackageInstanceId, PayloadEncoding, Sha256Hex, StorageBudget,
-        StoreFaultPolicy,
+        HostLirLookupOutcome, HostLirLoweringSettings, HostLirMissReason, HostLirWireFamily,
+        LogicalModuleId, ManagedCache, PackageInstanceId, PayloadEncoding, Sha256Hex,
+        StorageBudget, StoreFaultPolicy,
     };
 
     // Guard against drift between radix-program's default ABI profile and radix-lir's clif-host.
@@ -279,6 +279,7 @@ fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() 
             .text;
     let base = HostLirCacheKeyInputs {
         cache_schema_version: HOST_LIR_CACHE_SCHEMA_VERSION,
+        wire_family: HostLirWireFamily::Legacy,
         lir_schema_version: radix_lir::sexp::SCHEMA_VERSION,
         module,
         input_ir_digest: Sha256Hex::of_bytes(LIR_FIXTURE.as_bytes()),
@@ -369,6 +370,73 @@ fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() 
             .expect("schema miss"),
         HostLirLookupOutcome::Miss(HostLirMissReason::EntryNotFound)
     );
+
+    // Zero aliasing: canonical `(format 1)` and legacy `(schema 1)` both have version == 1
+    // but derive distinct cache keys and never reuse each other's cached blobs.
+    let mut canonical_inputs = base.clone();
+    canonical_inputs.wire_family = HostLirWireFamily::Canonical;
+    canonical_inputs.lir_schema_version = u64::from(radix_lir::sexp::CANONICAL_FORMAT_VERSION);
+    assert_eq!(canonical_inputs.lir_schema_version, base.lir_schema_version);
+    let canon_key = HostLirCacheKey::derive(&canonical_inputs).expect("canonical host LIR key");
+    assert_ne!(canon_key.digest(), base_key.digest());
+    assert_ne!(canon_key.profile_digest(), base_key.profile_digest());
+    assert_ne!(canon_key.derivation_key(), base_key.derivation_key());
+    assert_eq!(
+        cache
+            .lookup(&canonical_inputs, |bytes| {
+                validate_lir_sexp_bytes_for_family(bytes, HostLirWireFamily::Canonical)
+            })
+            .expect("canonical lookup must miss legacy entry"),
+        HostLirLookupOutcome::Miss(HostLirMissReason::EntryNotFound)
+    );
+    let fresh_canon = radix::services::emit_portable_lir_document_with_format(
+        "probe.fab",
+        LIR_FIXTURE,
+        test_config(),
+        true,
+    )
+    .expect("fresh canonical emit")
+    .text;
+    assert!(fresh_canon.contains("(format 1)"));
+    assert!(!fresh_canon.contains("(schema 1)"));
+    assert!(
+        validate_lir_sexp_bytes_for_family(fresh_canon.as_bytes(), HostLirWireFamily::Legacy)
+            .is_err(),
+        "legacy validator must reject canonical payload"
+    );
+    assert!(
+        validate_lir_sexp_bytes_for_family(fresh.as_bytes(), HostLirWireFamily::Canonical).is_err(),
+        "canonical validator must reject legacy payload"
+    );
+    let canon_stored = cache
+        .lookup_or_compute(
+            &canonical_inputs,
+            PayloadEncoding::Text,
+            |bytes| validate_lir_sexp_bytes_for_family(bytes, HostLirWireFamily::Canonical),
+            || Ok(fresh_canon.clone().into_bytes()),
+        )
+        .expect("store canonical");
+    assert!(!canon_stored.is_hit());
+    let canon_hit = cache
+        .lookup_or_compute(
+            &canonical_inputs,
+            PayloadEncoding::Text,
+            |bytes| validate_lir_sexp_bytes_for_family(bytes, HostLirWireFamily::Canonical),
+            || Err("must hit canonical cache".to_owned()),
+        )
+        .expect("canonical hit");
+    assert!(canon_hit.is_hit());
+    assert_eq!(canon_hit.bytes(), fresh_canon.as_bytes());
+    let legacy_still_hit = cache
+        .lookup_or_compute(
+            &base,
+            PayloadEncoding::Text,
+            |bytes| validate_lir_sexp_bytes_for_family(bytes, HostLirWireFamily::Legacy),
+            || Err("must hit legacy cache".to_owned()),
+        )
+        .expect("legacy still hits");
+    assert!(legacy_still_hit.is_hit());
+    assert_eq!(legacy_still_hit.bytes(), fresh.as_bytes());
 
     // Corrupt/invalid payloads (truncated, legacy target, schema mismatch, bad alignment) are
     // rejected before use with clean recompute matching fresh emit.

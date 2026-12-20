@@ -227,6 +227,7 @@ class IrRvalue {
     let IrConstExpr ∪ none repeat_len
     let IrType ∪ none result_ty
     let int vtable_trait_impl_id = -1
+    let list<IrType> agg_type_args = []
 }
 
 @ public
@@ -314,6 +315,7 @@ class IrEnv {
     mut map<string, IrGlobalDecl> global_cache
     mut map<string, IrFunDecl> fun_cache
     mut map<string, string> fun_paths
+    mut map<string, string> fun_alias_paths = empty
     mut map<string, string> type_paths
     mut map<string, string> global_paths
     mut map<string, bool> fun_is_local
@@ -1234,7 +1236,8 @@ fn decode_const_expr(value ce_node) → IrConstExpr {
     let value rep ← unwrap_node(value.get(kind, "Repeat"))
 
     if rep ⊨ map<string, value> {
-        let value val_n ← value.get(rep, "value")
+        let value val_raw ← value.get(rep, "value")
+        let value val_n ← when val_raw ⊭ none then val_raw else value.get(rep, "operand")
         let int cnt ← extract_const_len_int(value.get(rep, "count"))
 
         if val_n ⊭ none and cnt ≽ 0 and cnt ≼ 4096 {
@@ -1287,7 +1290,89 @@ fn decode_const_expr(value ce_node) → IrConstExpr {
     let value raw_ref ← unwrap_node(value.get(kind, "RawMemory"))
 
     if raw_ref ⊭ none {
+        if raw_ref ⊨ list<value> {
+            let list<value> rm_list ← as_list(raw_ref)
+
+            if rm_list.length() ≡ 0 {
+                return IrConstExpr { kind ← "raw_memory", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← "RawMemoryEmpty" }
+            }
+
+            if rm_list.length() ≡ 8 or rm_list.length() ≡ 16 {
+                let value b0 ← unwrap_node(rm_list[0])
+                let value prov_n ← unwrap_node(value.get(b0, "Provenance"))
+
+                if prov_n ⊨ map<string, value> {
+                    let value inner_p ← unwrap_node(value.get(prov_n, "provenance"))
+                    let value gp ← unwrap_node(value.get(inner_p, "Global"))
+                    let int gid ← when gp ⊨ map<string, value> then as_int(value.get(gp, "id"), -1) else -1
+
+                    if gid ≽ 0 {
+                        mut bool ok_ptr ← true
+
+                        if rm_list.length() ≡ 16 {
+                            mut int ti ← 8
+
+                            for ∞ while ti ≺ 16 {
+                                let value bt ← unwrap_node(rm_list[ti])
+
+                                if value.get(bt, "Value") ⊨ none {
+                                    ok_ptr ← false
+                                }
+
+                                ti ↑
+                            }
+                        }
+
+                        if ok_ptr {
+                            return IrConstExpr { kind ← "global", lit ← null, global_def_id ← gid, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← "RawMemoryPtr" }
+                        }
+                    }
+                }
+            }
+
+            mut list<IrConstExpr> byte_elems ← []
+            mut bool all_bytes ← true
+            mut bool saw_uninit ← false
+
+            for from rm_list let raw_b {
+                let value bn ← unwrap_node(raw_b)
+
+                if bn ⊨ string and as_string(bn, "") ≡ "Uninit" {
+                    saw_uninit ← true
+                    let IrScalarLit blit ← IrScalarLit { kind ← "uint", scalar_name ← "u8", text ← "0", bits_text ← "", bool_val ← false, char_code ← 0 }
+                    byte_elems.append(IrConstExpr { kind ← "literal", lit ← blit, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← null, raw_kind ← "Scalar" })
+                }
+                elif bn ⊨ map<string, value> and value.get(bn, "Value") ⊭ none {
+                    let int bv ← as_int(value.get(bn, "Value"), -1)
+
+                    if bv ≽ 0 and bv ≼ 255 {
+                        let IrScalarLit blit ← IrScalarLit { kind ← "uint", scalar_name ← "u8", text ← "§"(bv), bits_text ← "", bool_val ← false, char_code ← 0 }
+                        byte_elems.append(IrConstExpr { kind ← "literal", lit ← blit, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← null, raw_kind ← "Scalar" })
+                    }
+                    else {
+                        all_bytes ← false
+                    }
+                }
+                else {
+                    all_bytes ← false
+                }
+            }
+
+            if all_bytes and byte_elems.length() ≻ 0 {
+                let string rtag ← when saw_uninit then "RawMemoryBytesUninit" else "RawMemoryBytes"
+                return IrConstExpr { kind ← "raw_memory_bytes", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← byte_elems, ty ← ty, raw_kind ← rtag }
+            }
+        }
+
         return IrConstExpr { kind ← "raw_memory", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← "RawMemory" }
+    }
+
+    let value fndef_v ← unwrap_node(value.get(kind, "FnDef"))
+
+    if fndef_v ⊭ none {
+        let value fdk ← unwrap_node(value.get(fndef_v, "kind"))
+        let int fid ← value.get(fdk, "Fun") ↦ int ⊥ -1
+        return IrConstExpr { kind ← "fn_ptr", lit ← null, global_def_id ← -1, fun_def_id ← fid, adt_def_id ← -1, variant_id ← -1, elements ← [], ty ← ty, raw_kind ← "FnDef" }
     }
 
     let value rv ← unwrap_node(value.get(kind, "Ref"))
@@ -1900,6 +1985,7 @@ fn decode_rvalue(value rv_node) → IrRvalue {
             mut string akind ← "unknown"
             mut int adt_id ← -1
             mut int vid ← -1
+            mut list<IrType> agg_targs ← []
             mut list<IrOperand> ops ← []
 
             for from as_list(pair[1]) let aitem {
@@ -1931,6 +2017,13 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                             else {
                                 akind ← "adt"
                                 adt_id ← as_int(value.get(tref, "id"), -1)
+                                let value gens_v ← unwrap_node(value.get(tref, "generics"))
+
+                                if gens_v ⊨ map<string, value> {
+                                    for from as_list(value.get(gens_v, "types")) let tv {
+                                        agg_targs.append(decode_type(tv))
+                                    }
+                                }
                             }
                         }
                         else {
@@ -1959,6 +2052,14 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                         }
                     }
 
+                    let value gens_v ← unwrap_node(value.get(adt_k, "generics"))
+
+                    if gens_v ⊨ map<string, value> {
+                        for from as_list(value.get(gens_v, "types")) let tv {
+                            agg_targs.append(decode_type(tv))
+                        }
+                    }
+
                     let value vv ← value.get(adt_k, "variant_id")
 
                     if vv ⊭ none {
@@ -1970,7 +2071,7 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                 akind ← as_string(ak, "").lowercase()
             }
 
-            return IrRvalue { kind ← "aggregate", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← adt_id, variant_id ← vid, agg_kind ← akind, agg_ops ← ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null }
+            return IrRvalue { kind ← "aggregate", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← adt_id, variant_id ← vid, agg_kind ← akind, agg_ops ← ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null, agg_type_args ← agg_targs }
         }
     }
 
@@ -2689,16 +2790,35 @@ fn build_drop_index_from_lists(list<value> trait_decls, list<value> trait_impls,
 fn build_env_from_table(mut decl_table.DeclTable tbl) → IrEnv {
     let map<string, string> files ← decl_table.get_files_map(mut tbl)
     mut map<string, string> fun_paths ← empty
+    mut map<string, string> fun_alias_paths ← empty
     mut map<string, string> type_paths ← empty
     mut map<string, string> global_paths ← empty
     mut map<string, bool> fun_is_local ← empty
     mut map<string, bool> fun_has_body ← empty
 
+    mut map<string, string> type_short ← empty
+
+    for from tbl.headers let h {
+        if h.kind ≡ "type" and h.path.length() ≻ 0 {
+            let list<string> segs ← h.path.split("::")
+
+            if segs.length() ≻ 0 {
+                type_short["§"(h.id)] ← segs[segs.length() - 1]
+            }
+        }
+    }
+
     for from tbl.headers let h {
         let string k ← "§"(h.id)
 
         if h.kind ≡ "fun" {
+            let string ∪ none aliased ← decl_table.resolve_inherent_impl_alias(mut tbl, h.slot_index, h.path, type_short)
             fun_paths[k] ← h.path
+
+            if aliased ≢ null {
+                fun_alias_paths[k] ← aliased
+            }
+
             fun_is_local[k] ← h.origin ≡ "local"
             fun_has_body[k] ← h.body_status ≡ "structured"
         }
@@ -2742,7 +2862,7 @@ fn build_env_from_table(mut decl_table.DeclTable tbl) → IrEnv {
     let IrDropIndex drops ← build_drop_index_from_lists(trait_decls, trait_impls, type_paths)
     let IrTraitIndex traits ← build_trait_index_from_lists(trait_decls, trait_impls, files)
     let int pw ← when tbl.pointer_width ≻ 0 then tbl.pointer_width else 64
-    return IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
+    return IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, fun_alias_paths ← fun_alias_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
 }
 
 @ public
@@ -2788,6 +2908,7 @@ fn build_env_from_value(value llbc_tree) → IrEnv {
     let value rc ← unwrap_node(value.get(translated, "runtime_checks"))
     let bool overflow ← when rc ⊨ map<string, value> then as_bool(value.get(rc, "overflow_checks"), true) else true
     mut map<string, string> fun_paths ← empty
+    mut map<string, string> fun_alias_paths ← empty
     mut map<string, string> type_paths ← empty
     mut map<string, string> global_paths ← empty
     mut map<string, bool> fun_is_local ← empty

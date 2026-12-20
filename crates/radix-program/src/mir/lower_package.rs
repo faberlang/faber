@@ -1663,6 +1663,9 @@ pub(crate) fn build_local_unit_host_mir_key_inputs_for_test(
     source_rewrites: &SourceRewrites,
     cache_ctx: &crate::ir_cache::HostMirCacheContext<'_>,
 ) -> Option<crate::ir_cache::HostMirCacheKeyInputs> {
+    let imported_function_params_digest =
+        crate::ir_cache::compute_imported_function_params_digest(&analysis.types, &HashMap::new())
+            .ok()?;
     build_local_unit_host_mir_key_inputs(
         analysis,
         unit_path,
@@ -1670,10 +1673,12 @@ pub(crate) fn build_local_unit_host_mir_key_inputs_for_test(
         kernel_lowering,
         infer_kernel_helpers,
         source_rewrites,
+        imported_function_params_digest,
         cache_ctx,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_local_unit_host_mir_key_inputs(
     analysis: &AnalyzedModule,
     unit_path: &Path,
@@ -1681,6 +1686,7 @@ fn build_local_unit_host_mir_key_inputs(
     kernel_lowering: KernelLowering,
     infer_kernel_helpers: bool,
     source_rewrites: &SourceRewrites,
+    imported_function_params_digest: crate::ir_cache::Sha256Hex,
     cache_ctx: &crate::ir_cache::HostMirCacheContext<'_>,
 ) -> Option<crate::ir_cache::HostMirCacheKeyInputs> {
     let rel_path = unit_path
@@ -1835,6 +1841,7 @@ fn build_local_unit_host_mir_key_inputs(
         source_digest,
         validated_hir_digest,
         imported_nominal_layouts_digest,
+        imported_function_params_digest,
         imported_interface_digests,
         resolved_imports,
         producer_version: cache_ctx.producer_version.clone(),
@@ -1867,14 +1874,6 @@ fn lower_local_unit_with_host_mir_cache<'a>(
 
     let has_air_backward =
         bundle.is_some() || !imported_air.is_empty() || !air_forward_roots.is_empty();
-    // `imported_function_params_for_caller` records an entry for every namespace call, even when
-    // no parameter is optional, carries a default, or carries an access marker. Only material
-    // parameter metadata changes lowering behavior relative to ordinary direct calls.
-    let has_imported_function_params = imported_function_params.values().any(|params| {
-        params
-            .iter()
-            .any(|param| param.optional || param.default.is_some() || param.ty.is_some())
-    });
     // Strictly plain-host units lower identically under `KernelLowering::Device` and
     // `KernelLowering::Host`, so they can reuse the canonical plain-host `HostMirCache` profile
     // regardless of the consumer's kernel lowering mode without overriding the actual lowering.
@@ -1884,15 +1883,37 @@ fn lower_local_unit_with_host_mir_cache<'a>(
         } else {
             kernel_lowering
         };
-    let eligibility = crate::ir_cache::check_local_unit_host_mir_eligibility(
+    let mut eligibility = crate::ir_cache::check_local_unit_host_mir_eligibility(
         &unit.analysis,
         cache_kernel_lowering,
-        has_imported_function_params,
+        false,
         has_air_backward,
         false,
     );
 
-    let key_inputs = if eligibility.is_eligible() {
+    // Admit plain-host units carrying imported callable parameter metadata by binding its
+    // canonical digest into `HostMirCacheKey`. If canonicalization fails (for example, an
+    // out-of-bounds type id or non-finite default literal), fail closed to ineligible.
+    let imported_function_params_digest = if eligibility.is_eligible() {
+        match crate::ir_cache::compute_imported_function_params_digest(
+            &unit.analysis.types,
+            imported_function_params,
+        ) {
+            Ok(digest) => Some(digest),
+            Err(_) => {
+                eligibility = crate::ir_cache::HostMirEligibility::Ineligible(
+                    crate::ir_cache::HostMirIneligibilityReason::HasImportedFunctionParams,
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let key_inputs = if eligibility.is_eligible()
+        && let Some(params_digest) = imported_function_params_digest
+    {
         build_local_unit_host_mir_key_inputs(
             &unit.analysis,
             unit_path,
@@ -1900,6 +1921,7 @@ fn lower_local_unit_with_host_mir_cache<'a>(
             cache_kernel_lowering,
             infer_kernel_helpers,
             source_rewrites,
+            params_digest,
             cache_ctx,
         )
     } else {

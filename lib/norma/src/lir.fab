@@ -19,6 +19,9 @@ import from "norma:lir/validate" let validator
 const int SCHEMA_VERSION = 1
 
 @ public
+const int CANONICAL_FORMAT_VERSION = 1
+
+@ public
 const int CANONICAL_PTR_BYTES = 8
 
 @ public
@@ -27,6 +30,21 @@ const int MAX_FAST_RETURNS = 2
 @ public
 fn default_limits() → types.LirLimits {
     return types.default_limits()
+}
+
+@ public
+fn decode_header(string text) → types.LirHeader ⇥ types.CodecError {
+    return decoder.decode_header(text)
+}
+
+@ public
+fn decode_with_header(string text) → decoder.DecodedLir ⇥ types.CodecError {
+    return decoder.decode_with_header(text)
+}
+
+@ public
+fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → decoder.DecodedLir ⇥ types.CodecError {
+    return decoder.decode_bounded_with_header(raw, limits)
 }
 
 @ public
@@ -40,8 +58,18 @@ fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ 
 }
 
 @ public
+fn required_feature_tags(program.Program prog) → list<string> {
+    return encoder.required_feature_tags(prog)
+}
+
+@ public
 fn encode(program.Program prog) → string {
     return encoder.encode(prog)
+}
+
+@ public
+fn encode_canonical(program.Program prog) → string {
+    return encoder.encode_canonical(prog)
 }
 
 @ public
@@ -50,8 +78,18 @@ fn encode_compact(program.Program prog) → string {
 }
 
 @ public
+fn encode_canonical_compact(program.Program prog) → string {
+    return encoder.encode_canonical_compact(prog)
+}
+
+@ public
 fn format_section(program.Program prog) → string {
     return encoder.format_section(prog)
+}
+
+@ public
+fn format_section_canonical(program.Program prog) → string {
+    return encoder.format_section_canonical(prog)
 }
 
 @ public

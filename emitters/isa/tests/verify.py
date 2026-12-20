@@ -438,25 +438,510 @@ def test_trap_symbols(tmpdir):
         assert forbidden_sym not in syms, (arch, syms)
 
 
+ABI_SPILLED_INT_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+
+typedef struct { int64_t sum; int32_t tag; } Pair;
+extern Pair spilled_int_callee(
+    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,
+    uint8_t, uint16_t, int32_t, int64_t
+);
+extern Pair spilled_int_caller(void);
+
+int main(void) {
+    int64_t exp =
+        101LL * 1 + 202LL * 2 + 4660LL * 3 + 90LL * 4 + 268443648LL * 5 +
+        606LL * 6 + 707LL * 7 + 13398LL * 8 + 126LL * 9 + 11085LL * 10 +
+        324478056LL * 11 + 72623859790382856LL * 12;
+    Pair p_call = spilled_int_caller();
+    Pair p_c = spilled_int_callee(
+        101, 202, 4660, 90, (void *)268443648ULL, 606, 707, 13398,
+        126, 11085, 324478056, 72623859790382856LL
+    );
+    if (p_call.sum != exp || p_call.tag != 23130) {
+        fprintf(stderr, "caller fail: got=(%lld,%d) exp=(%lld,23130)\n", (long long)p_call.sum, p_call.tag, (long long)exp);
+        return 1;
+    }
+    if (p_c.sum != exp || p_c.tag != 23130) {
+        fprintf(stderr, "callee fail: got=(%lld,%d) exp=(%lld,23130)\n", (long long)p_c.sum, p_c.tag, (long long)exp);
+        return 2;
+    }
+    return 0;
+}
+"""
+
+ABI_LARGE_FRAMES_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+
+extern int64_t frame_8k(int64_t x);
+extern int64_t frame_128k(int64_t x);
+extern int64_t frame_1m(int64_t x);
+
+int main(void) {
+    int64_t exp = 42LL + 1234605616436508552LL + 72623859790382856LL;
+    if (frame_8k(42) != exp) { fprintf(stderr, "8k fail\n"); return 1; }
+    if (frame_128k(42) != exp) { fprintf(stderr, "128k fail\n"); return 2; }
+    if (frame_1m(42) != exp) { fprintf(stderr, "1m fail\n"); return 3; }
+    return 0;
+}
+"""
+
+
+ABI_SPILLED_MIXED_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { int64_t sum; int32_t tag; } Pair;
+extern Pair call_with_out_param(void *arena);
+extern Pair fill_out_param(
+    void *arena, void *out_buf, void *err_out,
+    int64_t, int32_t, uint16_t, uint8_t,
+    double, float, double, float, double, float, double, float,
+    float, uint16_t, double, uint8_t, int32_t, void *, int64_t
+);
+
+static uint64_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return (uint64_t)b; }
+static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }
+
+int main(void) {
+    uint64_t expected_sum =
+        101ULL + 202ULL + 4660ULL + 90ULL +
+        f64_bits(1.25) + f32_bits(2.5f) +
+        f32_bits(9.75f) + 11085ULL + f64_bits(10.625) +
+        60ULL + 324478056ULL + 244837814042640ULL + 72623859790382856ULL;
+
+    Pair p = call_with_out_param(NULL);
+    if ((uint64_t)p.sum != expected_sum * 2ULL || p.tag != 7) {
+        fprintf(stderr, "call_with_out_param fail: got=(%llu,%d) exp=(%llu,7)\n",
+                (unsigned long long)p.sum, p.tag, (unsigned long long)(expected_sum * 2ULL));
+        return 1;
+    }
+
+    uint64_t out_buf[2] = { 0xdeadbeefULL, 0xdeadbeefULL };
+    int32_t err_out = 99;
+    Pair pc = fill_out_param(
+        NULL, out_buf, &err_out,
+        101, 202, 4660, 90,
+        1.25, 2.5f, 3.75, 4.125f, 5.5, 6.25f, 7.875, 8.5f,
+        9.75f, 11085, 10.625, 60, 324478056, (void *)244837814042640ULL, 72623859790382856LL
+    );
+    if ((uint64_t)pc.sum != expected_sum || pc.tag != 7 ||
+        out_buf[0] != expected_sum || out_buf[1] != f64_bits(10.625) || err_out != 0) {
+        fprintf(stderr, "fill_out_param C->ISA fail: sum=%llu out0=%llu out1=%llu err=%d\n",
+                (unsigned long long)pc.sum, (unsigned long long)out_buf[0],
+                (unsigned long long)out_buf[1], err_out);
+        return 2;
+    }
+    return 0;
+}
+"""
+
+ABI_C_INTEROP_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef int64_t (*MixedFn)(
+    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,
+    uint8_t, double, float, double, float, double, float, double, float,
+    float, uint16_t, double, uint8_t, int32_t, void *, int64_t
+);
+extern int64_t call_c_import(void);
+extern int64_t call_c_indirect(MixedFn fn);
+
+static uint64_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return (uint64_t)b; }
+static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }
+
+int64_t c_mixed_sum(
+    int64_t g0, int32_t g1, uint16_t g2, uint8_t g3, void *g4, int64_t g5, int32_t g6, uint16_t g7,
+    uint8_t s_g8,
+    double f0, float f1, double f2, float f3, double f4, float f5, double f6, float f7,
+    float s_f8, uint16_t s_g9, double s_f9, uint8_t s_g10, int32_t s_g11, void *s_ptr, int64_t s_g12
+) {
+    uint64_t vals[24] = {
+        (uint64_t)g0, (uint64_t)(uint32_t)g1, (uint64_t)g2, (uint64_t)g3, (uint64_t)(uintptr_t)g4,
+        (uint64_t)g5, (uint64_t)(uint32_t)g6, (uint64_t)g7, (uint64_t)s_g8,
+        f64_bits(f0), f32_bits(f1), f64_bits(f2), f32_bits(f3),
+        f64_bits(f4), f32_bits(f5), f64_bits(f6), f32_bits(f7),
+        f32_bits(s_f8), (uint64_t)s_g9, f64_bits(s_f9), (uint64_t)s_g10,
+        (uint64_t)(uint32_t)s_g11, (uint64_t)(uintptr_t)s_ptr, (uint64_t)s_g12
+    };
+    uint64_t acc = 0;
+    for (int i = 0; i < 24; i++) acc += vals[i] * (uint64_t)(i + 1);
+    return (int64_t)acc;
+}
+
+int main(void) {
+    int64_t exp = c_mixed_sum(
+        101, 202, 4660, 90, (void *)268443648ULL, 606, 707, 13398, 126,
+        1.25, 2.5f, 3.75, 4.125f, 5.5, 6.25f, 7.875, 8.5f,
+        9.75f, 11085, 10.625, 60, 324478056, (void *)244837814042640ULL, 72623859790382856LL
+    );
+    int64_t r_imp = call_c_import();
+    int64_t r_ind = call_c_indirect(c_mixed_sum);
+    if (r_imp != exp) {
+        fprintf(stderr, "call_c_import fail: got=%lld exp=%lld\n", (long long)r_imp, (long long)exp);
+        return 1;
+    }
+    if (r_ind != exp) {
+        fprintf(stderr, "call_c_indirect fail: got=%lld exp=%lld\n", (long long)r_ind, (long long)exp);
+        return 2;
+    }
+    return 0;
+}
+"""
+
+
+def test_abi_spilled_and_large_frames(tmpdir):
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    objdump = shutil.which("llvm-objdump")
+
+    spilled_fixture = (ROOT / "tests" / "fixtures" / "abi-spilled-int.lir").read_bytes()
+    mixed_fixture = (ROOT / "tests" / "fixtures" / "abi-spilled-mixed.lir").read_bytes()
+    frames_fixture = (ROOT / "tests" / "fixtures" / "abi-large-frames.lir").read_bytes()
+    c_interop_fixture = (ROOT / "tests" / "fixtures" / "abi-c-interop.lir").read_bytes()
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            sp_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=spilled_fixture)
+            sp_obj = tmpdir / f"spilled-int-{arch}-{opt}.o"
+            sp_obj.write_bytes(sp_res.stdout)
+
+            mx_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=mixed_fixture)
+            mx_obj = tmpdir / f"spilled-mixed-{arch}-{opt}.o"
+            mx_obj.write_bytes(mx_res.stdout)
+
+            lf_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=frames_fixture)
+            lf_obj = tmpdir / f"large-frames-{arch}-{opt}.o"
+            lf_obj.write_bytes(lf_res.stdout)
+            # Compact zero-init loop keeps object tiny even for 8KB + 128KB + 1MiB frames.
+            assert len(lf_res.stdout) < 8192, (arch, opt, len(lf_res.stdout))
+
+            ci_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=c_interop_fixture)
+            ci_obj = tmpdir / f"c-interop-{arch}-{opt}.o"
+            ci_obj.write_bytes(ci_res.stdout)
+
+            if arch == "x86_64-unknown-linux-gnu" and objdump is not None:
+                dis = subprocess.check_output([objdump, "-d", str(sp_obj)], text=True, timeout=30)
+                for off in ("0x10(%rbp)", "0x18(%rbp)", "0x20(%rbp)", "0x28(%rbp)", "0x30(%rbp)", "0x38(%rbp)"):
+                    assert off in dis, (opt, off, dis)
+                assert "(%rsp)" in dis and "0x28(%rsp)" in dis, (opt, dis)
+
+                ci_dis = subprocess.check_output([objdump, "-dr", str(ci_obj)], text=True, timeout=30)
+                assert "R_X86_64_PLT32\tc_mixed_sum-0x4" in ci_dis, (opt, ci_dis)
+                assert "callq\t*%r11" in ci_dis, (opt, ci_dis)
+                assert "movl\t$0x8, %eax" in ci_dis, (opt, ci_dis)
+                for off in ("(%rsp)", "0x8(%rsp)", "0x10(%rsp)", "0x48(%rsp)"):
+                    assert off in ci_dis, (opt, off, ci_dis)
+
+            if can_run_native and arch == host_arch:
+                for label, obj_path, harness_src in [
+                    ("spilled-int", sp_obj, ABI_SPILLED_INT_HARNESS_C),
+                    ("spilled-mixed", mx_obj, ABI_SPILLED_MIXED_HARNESS_C),
+                    ("large-frames", lf_obj, ABI_LARGE_FRAMES_HARNESS_C),
+                    ("c-interop", ci_obj, ABI_C_INTEROP_HARNESS_C),
+                ]:
+                    c_path = tmpdir / f"{label}.c"
+                    c_path.write_text(harness_src)
+                    exe_path = tmpdir / f"{label}-{opt}"
+                    subprocess.run(["cc", "-o", str(exe_path), str(obj_path), str(c_path)], check=True, timeout=30)
+                    proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == 0, (label, opt, proc.returncode, proc.stderr)
+
+
+FMA_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+extern float fma_f32(float a, float b, float c);
+extern double fma_f64(double a, double b, double c);
+
+static float f32_from_bits(uint32_t b) { float v; memcpy(&v, &b, 4); return v; }
+static uint32_t f32_to_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }
+static double f64_from_bits(uint64_t b) { double v; memcpy(&v, &b, 8); return v; }
+static uint64_t f64_to_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }
+
+int main(void) {
+    /* Single-rounding discriminator: (1 + 2^-12)^2 - 1 */
+    float a32 = f32_from_bits(0x3f800800u);
+    uint32_t got32 = f32_to_bits(fma_f32(a32, a32, -1.0f));
+    uint32_t unfused32 = f32_to_bits(a32 * a32 + (-1.0f));
+    if (got32 == unfused32 || got32 != 0x3a000400u) {
+        fprintf(stderr, "fma_f32 fail: got=0x%08x unfused=0x%08x\n", got32, unfused32);
+        return 1;
+    }
+    /* Overflow avoidance: FLT_MAX * 2.0 - FLT_MAX == FLT_MAX */
+    float m32 = f32_from_bits(0x7f7fffffu);
+    if (f32_to_bits(fma_f32(m32, 2.0f, -m32)) != 0x7f7fffffu) return 2;
+
+    /* Single-rounding discriminator: (1 + 2^-27)^2 - 1 */
+    double a64 = f64_from_bits(0x3ff0000002000000ull);
+    uint64_t got64 = f64_to_bits(fma_f64(a64, a64, -1.0));
+    uint64_t unfused64 = f64_to_bits(a64 * a64 + (-1.0));
+    if (got64 == unfused64 || got64 != 0x3e50000001000000ull) {
+        fprintf(stderr, "fma_f64 fail: got=0x%016llx unfused=0x%016llx\n",
+                (unsigned long long)got64, (unsigned long long)unfused64);
+        return 3;
+    }
+    /* Overflow avoidance: DBL_MAX * 2.0 - DBL_MAX == DBL_MAX */
+    double m64 = f64_from_bits(0x7fefffffffffffffull);
+    if (f64_to_bits(fma_f64(m64, 2.0, -m64)) != 0x7fefffffffffffffull) return 4;
+    return 0;
+}
+"""
+
+ATOMIC_HARNESS_C = r"""
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+extern uint8_t at_load_i8_rlx(uint8_t *p);
+extern void at_store_i16_rel(uint16_t *p, uint16_t v);
+extern uint32_t at_add_i32_acqrel(uint32_t *p, uint32_t v);
+extern uint64_t at_xchg_i64_seqcst(uint64_t *p, uint64_t v);
+extern uint64_t at_cas_i64_acq(uint64_t *p, uint64_t v, uint64_t exp);
+extern void at_cas_loop_i64(int64_t *counter, int64_t iters);
+
+#define NTHREADS 4
+#define ADD_ITERS 50000
+#define CAS_ITERS 20000
+#define XCHG_ITERS 20000
+
+static uint32_t g_add_i32 = 0;
+static int64_t g_cas_i64 = 0;
+static uint64_t g_lock = 0;
+static int64_t g_protected = 0;
+
+static void *worker_add(void *arg) {
+    (void)arg;
+    for (int i = 0; i < ADD_ITERS; i++) at_add_i32_acqrel(&g_add_i32, 1U);
+    return NULL;
+}
+
+static void *worker_cas(void *arg) {
+    (void)arg;
+    at_cas_loop_i64(&g_cas_i64, CAS_ITERS);
+    return NULL;
+}
+
+static void *worker_xchg(void *arg) {
+    (void)arg;
+    for (int i = 0; i < XCHG_ITERS; i++) {
+        while (at_xchg_i64_seqcst(&g_lock, 1ULL) != 0ULL) {}
+        g_protected += 1;
+        at_xchg_i64_seqcst(&g_lock, 0ULL);
+    }
+    return NULL;
+}
+
+int main(void) {
+    uint8_t b = 0x5A;
+    if (at_load_i8_rlx(&b) != 0x5A) return 1;
+    uint16_t h = 0;
+    at_store_i16_rel(&h, 0xBEEF);
+    if (h != 0xBEEF) return 2;
+    uint64_t cell = 10;
+    if (at_xchg_i64_seqcst(&cell, 42) != 10 || cell != 42) return 3;
+    if (at_cas_i64_acq(&cell, 99, 11) != 42 || cell != 42) return 4;
+    if (at_cas_i64_acq(&cell, 99, 42) != 42 || cell != 99) return 5;
+
+    pthread_t ts[NTHREADS];
+    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_add, NULL);
+    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);
+    if (g_add_i32 != (uint32_t)(NTHREADS * ADD_ITERS)) return 6;
+
+    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_cas, NULL);
+    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);
+    if (g_cas_i64 != (int64_t)(NTHREADS * CAS_ITERS)) return 7;
+
+    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_xchg, NULL);
+    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);
+    if (g_protected != (int64_t)(NTHREADS * XCHG_ITERS)) return 8;
+    return 0;
+}
+"""
+
+V128_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef int32_t v4i32 __attribute__((vector_size(16)));
+typedef int64_t v2i64 __attribute__((vector_size(16)));
+typedef float v4f32 __attribute__((vector_size(16)));
+typedef double v2f64 __attribute__((vector_size(16)));
+typedef struct { v4i32 first; v4i32 second; } VPair;
+
+extern void v128_copy_unaligned(const uint8_t *src, uint8_t *dst);
+extern VPair v128_select_and_swap(v4i32 a, v4i32 b, uint8_t cond, int64_t swaps);
+extern v2f64 v128_spilled_caller(
+    v2f64 a0, v2f64 a1, v4f32 a2, v2i64 a3, int32_t sel,
+    v2f64 a4, v2f64 a5, v2f64 a6, v2f64 a7, v2f64 sp0, v2f64 sp1
+);
+extern v2i64 v128_large_frame(v2i64 x);
+
+static int eq16(const void *a, const void *b) { return memcmp(a, b, 16) == 0; }
+
+int main(void) {
+    uint8_t src[32], dst[32];
+    for (int i = 0; i < 32; i++) { src[i] = (uint8_t)(i * 7 + 13); dst[i] = 0xAA; }
+    v128_copy_unaligned(src, dst);
+    if (memcmp(src + 3, dst + 5, 16) != 0 || dst[4] != 0xAA || dst[21] != 0xAA) return 1;
+
+    v4i32 a = { 10, -20, 30, -40 };
+    v4i32 b = { 100, 200, 300, 400 };
+    VPair p_odd = v128_select_and_swap(a, b, 1, 3);
+    if (!eq16(&p_odd.first, &b) || !eq16(&p_odd.second, &a)) return 2;
+    VPair p_even = v128_select_and_swap(a, b, 0, 4);
+    if (!eq16(&p_even.first, &b) || !eq16(&p_even.second, &b)) return 3;
+
+    v2f64 z = { 0.0, 0.0 };
+    v4f32 zf = { 0.0f, 0.0f, 0.0f, 0.0f };
+    v2i64 zi = { 0, 0 };
+    v2f64 sp0 = { 123.5, -456.25 };
+    v2f64 sp1 = { 789.125, -0.0625 };
+    v2f64 r0 = v128_spilled_caller(z, z, zf, zi, 0, z, z, z, z, sp0, sp1);
+    v2f64 r1 = v128_spilled_caller(z, z, zf, zi, 1, z, z, z, z, sp0, sp1);
+    if (!eq16(&r0, &sp0) || !eq16(&r1, &sp1)) return 4;
+
+    v2i64 big = { 0x0123456789ABCDEFLL, -0x0FEDCBA987654321LL };
+    v2i64 got_big = v128_large_frame(big);
+    if (!eq16(&got_big, &big)) return 5;
+    return 0;
+}
+"""
+
+CALL_INDIRECT_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef float v4f32 __attribute__((vector_size(16)));
+typedef struct { int64_t a; int32_t b; } Pair;
+typedef struct { v4f32 v; int32_t tag; } VecPair;
+typedef int64_t (*UnaryFn)(int64_t);
+
+extern Pair fast_pair_target(int64_t a, int32_t b);
+extern Pair call_ind_fast_pair(void *fp, int64_t a, int32_t b);
+extern VecPair call_ind_fast_v128_ret(void *fp, v4f32 v, int32_t tag);
+extern int64_t call_ind_table_loop(UnaryFn *table, int64_t count, int64_t x);
+
+static VecPair vec_pair_target(v4f32 v, int32_t tag) {
+    VecPair out;
+    out.v = (v4f32){ v[3], v[2], v[1], v[0] };
+    out.tag = tag + 100;
+    return out;
+}
+
+static int64_t op_add3(int64_t x) { return x + 3; }
+static int64_t op_mul5(int64_t x) { return x * 5; }
+static int64_t op_sub1(int64_t x) { return x - 1; }
+
+int main(void) {
+    Pair p = call_ind_fast_pair((void *)fast_pair_target, 1000, -42);
+    if (p.a != 958 || p.b != -49) return 1;
+
+    v4f32 in = { 1.0f, 2.0f, 3.0f, 4.0f };
+    v4f32 exp_v = { 4.0f, 3.0f, 2.0f, 1.0f };
+    VecPair vp = call_ind_fast_v128_ret((void *)vec_pair_target, in, 7);
+    if (memcmp(&vp.v, &exp_v, 16) != 0 || vp.tag != 107) return 2;
+
+    UnaryFn tbl[3] = { op_add3, op_mul5, op_sub1 };
+    if (call_ind_table_loop(tbl, 3, 10) != 64) return 3;
+    return 0;
+}
+"""
+
+
+def test_m1_3b_ops(tmpdir):
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    objdump = shutil.which("llvm-objdump")
+
+    cases = [
+        ("fma", "fma.lir", FMA_HARNESS_C, ["-ffp-contract=off"], ("vfmadd213ss", "vfmadd213sd")),
+        ("atomic", "atomic.lir", ATOMIC_HARNESS_C, ["-pthread"], ("xaddl", "xchgq", "cmpxchgq")),
+        ("v128", "v128.lir", V128_HARNESS_C, [], ("movdqu",)),
+        ("call-indirect-matrix", "call-indirect-matrix.lir", CALL_INDIRECT_HARNESS_C, [], ("callq\t*%r11",)),
+    ]
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            for label, fname, harness_src, cc_flags, x86_needles in cases:
+                payload = (ROOT / "tests" / "fixtures" / fname).read_bytes()
+                res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=payload)
+                obj_path = tmpdir / f"{label}-{arch}-{opt}.o"
+                obj_path.write_bytes(res.stdout)
+
+                if arch == "x86_64-unknown-linux-gnu" and objdump is not None:
+                    dis = subprocess.check_output([objdump, "-dr", str(obj_path)], text=True, timeout=30)
+                    for needle in x86_needles:
+                        assert needle in dis, (label, opt, needle, dis[:2000])
+
+                if can_run_native and arch == host_arch:
+                    c_path = tmpdir / f"{label}.c"
+                    c_path.write_text(harness_src)
+                    exe_path = tmpdir / f"{label}-{opt}"
+                    subprocess.run(
+                        ["cc", *cc_flags, "-o", str(exe_path), str(obj_path), str(c_path)],
+                        check=True,
+                        timeout=30,
+                    )
+                    proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == 0, (label, opt, proc.returncode, proc.stderr)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
     assert caps.returncode == 0, caps.stderr.decode(errors="replace")
     descriptor = json.loads(caps.stdout)
     assert descriptor["target"] == "isa"
-    assert descriptor["input_tiers"] == ["lir"]
-    assert descriptor["schema_versions"] == {"lir": 1}
+    assert descriptor["input_tiers"] == [
+        {
+            "tier": "lir",
+            "schema_version": 1,
+            "formats": [1],
+            "features": [
+                "atomics-v1",
+                "float-32-v1",
+                "float-64-v1",
+                "fma-v1",
+                "int-64-v1",
+                "multi-return-v1",
+                "simd-128-v1",
+            ],
+        }
+    ]
 
     refusal_cases = [
         ("schema-2", FIXTURE.read_bytes().replace(b"(schema 1)", b"(schema 2)"), "expected 1"),
+        ("format-2", FIXTURE.read_bytes().replace(b"(schema 1)", b"(format 2) (requires ())"), "format version 2"),
+        ("format-missing-requires", b'(lir (format 1) (name "n"))', "expected `(requires"),
+        ("schema-with-requires", b'(lir (schema 1) (requires ()) (name "n"))', "unexpected header field `requires`"),
+        ("format-unsorted-requires", b'(lir (format 1) (requires (simd-128-v1 fma-v1)) (name "n"))', "unsorted feature tag"),
+        ("format-unsupported-feature", b'(lir (format 1) (requires (func-addr-v1)) (name "n") (functions))', "unsupported LIR required feature(s)"),
         ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
         ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
         ("unsupported-op-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets f64)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 f64)) (float fadd v0 v1)) (ret v2)))))', "unsupported LIR op"),
-        ("unsupported-const-f64", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets f64)) (block bb0 (inst (res (v0 f64)) (const (f64 1.0))) (ret v0)))))', "unsupported const type: f64"),
+        ("unsupported-const-i128", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +1))) (ret v0)))))', "unsupported const type: i128"),
         ("unsupported-term-switch", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1))) (bb1))) (block bb1 (inst (res (v1 i32)) (const (i32 +0))) (ret v1)))))', "switch"),
         ("unsupported-data", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "data"),
         ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),
-        ("unsupported-imports", b'(lir (schema 1) (name "n") (imports (import imp0 "ext" (sig (cc c) (params) (rets)))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "imports"),
         ("unsupported-cmp-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp feq v0 v1)) (ret v2)))))', "float cmp"),
         ("unsupported-convert-sitofp", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets f64)) (block bb0 (params (v0 i32)) (inst (res (v1 f64)) (convert sitofp v0 f64)) (ret v1)))))', "sitofp"),
         ("invalid-fn-section", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "bad section") (block bb0 (ret)))))', "invalid linker section name"),
@@ -501,6 +986,20 @@ def main():
             assert base_res.returncode == 0, (arch, opt_mode, base_res.stderr.decode(errors="replace"))
             assert base_res.stdout.startswith(magic), (arch, opt_mode, base_res.stdout[:16])
             assert text_marker in base_res.stdout, (arch, opt_mode, text_marker)
+
+            canon_bytes = baseline_bytes.replace(
+                b"(schema 1)",
+                b"(format 1) (requires (int-64-v1 multi-return-v1))",
+                1,
+            )
+            canon_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=canon_bytes,
+                capture_output=True,
+                timeout=30,
+            )
+            assert canon_res.returncode == 0, (arch, opt_mode, "canonical", canon_res.stderr.decode(errors="replace"))
+            assert canon_res.stdout == base_res.stdout, (arch, opt_mode, "canonical object must match legacy object")
 
             sec_res = subprocess.run(
                 [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
@@ -556,8 +1055,10 @@ def main():
 
         test_entry_contracts(tmpdir)
         test_trap_symbols(tmpdir)
+        test_abi_spilled_and_large_frames(tmpdir)
+        test_m1_3b_ops(tmpdir)
 
-    print("PASS ISA object generation + entry adapter contracts (x86-64 ELF + AArch64 Mach-O)")
+    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":

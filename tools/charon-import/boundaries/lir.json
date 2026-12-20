@@ -85,6 +85,42 @@
     },
     {
       "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::Ty::canonical_byte_size",
+      "kind": "fn",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "ty_canonical_byte_size",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::Ty::byte_size",
+      "kind": "fn",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "ty_byte_size",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::MemFlags::unaligned",
+      "kind": "fn",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "mem_unaligned",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::CmpOp::is_float",
+      "kind": "fn",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "cmp_is_float",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
       "rust_symbol": "radix_lir::types::AlignFact",
       "kind": "union",
       "faber_module": "norma:lir/types",
@@ -175,6 +211,127 @@
         "LimitExceeded"
       ],
       "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::ValId",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "int",
+      "transparent": true,
+      "fields": [
+        {
+          "name": "0",
+          "type": "u32",
+          "positional": true
+        }
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::BlockId",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "int",
+      "transparent": true,
+      "fields": [
+        {
+          "name": "0",
+          "type": "u32",
+          "positional": true
+        }
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::SlotId",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "int",
+      "transparent": true,
+      "fields": [
+        {
+          "name": "0",
+          "type": "u32",
+          "positional": true
+        }
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::FuncId",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "int",
+      "transparent": true,
+      "fields": [
+        {
+          "name": "0",
+          "type": "u32",
+          "positional": true
+        }
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::ImportId",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "int",
+      "transparent": true,
+      "fields": [
+        {
+          "name": "0",
+          "type": "u32",
+          "positional": true
+        }
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::DataId",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "int",
+      "transparent": true,
+      "fields": [
+        {
+          "name": "0",
+          "type": "u32",
+          "positional": true
+        }
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "(radix_lir::ir::ValId, radix_lir::types::Ty)",
+      "kind": "type",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "ValBinding",
+      "fields": [
+        {
+          "name": "val",
+          "type": "int"
+        },
+        {
+          "name": "ty",
+          "type": "radix_lir::types::Ty"
+        }
+      ],
+      "norma_backing": "norma:lir/ir",
       "status": "bound"
     },
     {

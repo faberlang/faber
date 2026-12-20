@@ -90,6 +90,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::Convert { .. } => "convert",
         Op::StackAddr(_) => "stack.addr",
         Op::DataAddr(_) => "data.addr",
+        Op::FuncAddr(_) => "func.addr",
         Op::PtrAdd { .. } => "ptr.add",
         Op::Load { .. } => "load",
         Op::Store { .. } => "store",
@@ -271,6 +272,7 @@ fn codec_error_name(err: &CodecError) -> &'static str {
         CodecError::Syntax(_) => "syntax",
         CodecError::InvalidEnvelope => "invalid-envelope",
         CodecError::UnsupportedSchema(_) => "unsupported-schema",
+        CodecError::UnsupportedFormat(_) => "unsupported-format",
         CodecError::LegacyTargetField => "legacy-target-field",
         CodecError::Malformed(_) => "malformed",
     }
@@ -673,6 +675,23 @@ fn every_op_term_and_payload_roundtrips() {
     assert_valid(&roundtrip(&with_data));
     seen_ops.push("data.addr");
 
+    let with_func_addr = fn_returning(
+        vec![],
+        vec![Inst {
+            results: vec![(ValId(0), Ty::Ptr)],
+            op: Op::FuncAddr(FuncId(0)),
+        }],
+        Term::Return {
+            vals: vec![ValId(0)],
+        },
+    );
+    assert_eq!(
+        op_name(&with_func_addr.functions[0].blocks[0].insts[0].op),
+        "func.addr"
+    );
+    assert_valid(&roundtrip(&with_func_addr));
+    seen_ops.push("func.addr");
+
     cover_simple(
         Op::PtrAdd {
             base: ValId(0),
@@ -909,6 +928,7 @@ fn every_op_term_and_payload_roundtrips() {
         "convert",
         "stack.addr",
         "data.addr",
+        "func.addr",
         "ptr.add",
         "load",
         "store",

@@ -2872,7 +2872,7 @@ fn conversation_region_recovery_checks_faults_for_every_reply_kind() {
         ),
         (
             MirType::semantic(types.array(bits)),
-            "__faber_clif_v1_sermo_materialize_bytes",
+            "__faber_clif_v1_sermo_materialize_packed_bytes",
         ),
         (
             MirType::semantic(types.array(text)),

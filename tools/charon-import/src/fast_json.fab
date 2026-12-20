@@ -126,9 +126,9 @@ fn read_hex4(ref list<b8> bv, mut JsonCursor c) → int {
 }
 
 fn slice_raw_bytes(ref list<b8> bv, JsonCursor c, int start, int end) → string {
-    if end ≼ start then return ""
+    let _ ? ← c
 
-    if c.is_ascii then return c.src.slice(start, end) ⊥ ""
+    if end ≼ start then return ""
 
     mut list<b8> out ← []
     mut int i ← start

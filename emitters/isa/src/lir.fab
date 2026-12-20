@@ -5,6 +5,7 @@ locale = "en"
 # Shared mutable Schema-1 LIR IR and `norma:lir` adapter for the pure-Faber direct-ISA emitter.
 
 import from "norma:lir" let lir_codec
+import from "norma:lir/decode" let decoder
 import from "norma:lir/ir" let ir
 import from "norma:lir/program" let program
 import from "norma:lir/types" let types
@@ -16,6 +17,14 @@ class LirSlot {
     let string kind
     let int size
     let int align
+}
+
+@ public
+class LirImport {
+    let string id
+    let string name
+    mut list<string> param_tys
+    mut list<string> ret_tys
 }
 
 @ public
@@ -32,6 +41,8 @@ class LirInst {
     mut bool volatile
     mut string ty
     mut list<string> call_args
+    mut list<string> call_param_tys
+    mut list<string> call_ret_tys
 }
 
 @ public
@@ -76,6 +87,7 @@ fn default_display_tokens() → DisplayTokens ∴ DisplayTokens { true_tok ← "
 
 @ public
 class LirProgram {
+    mut list<LirImport> imports
     mut list<LirFunc> funcs
     mut list<string> entry_names
     mut list<string> entry_fids
@@ -166,6 +178,8 @@ fn ty_byte_size(string ty) → int ⇥ string {
 
     if ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr" ∴ 8
 
+    if is_v128_ty(ty) ∴ 16
+
     throw "unsupported LIR type: " + ty
 }
 
@@ -173,7 +187,66 @@ fn ty_byte_size(string ty) → int ⇥ string {
 fn ty_is64(string ty) → bool ∴ ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr"
 
 @ public
-fn is_scalar_int_ty(string ty) → bool ∴ ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "ptr"
+fn is_float_ty(string ty) → bool ∴ ty ≡ "f32" or ty ≡ "f64"
+
+@ public
+fn is_v128_ty(string ty) → bool ∴ ty.starts_with("v128.")
+
+@ public
+fn is_fp_or_vec_ty(string ty) → bool ∴ is_float_ty(ty) or is_v128_ty(ty)
+
+@ public
+fn is_scalar_ty(string ty) → bool ∴ ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "f32" or ty ≡ "f64" or ty ≡ "ptr" or is_v128_ty(ty)
+
+@ public
+fn is_scalar_int_ty(string ty) → bool ∴ is_scalar_ty(ty)
+
+@ public
+fn is_call_op(string op) → bool ∴ op ≡ "call" or op ≡ "call.import" or op ≡ "call.indirect"
+
+fn f32_raw_to_bits(string raw) → int ⇥ string {
+    mut f32 fv ← 0.0
+
+    do {
+        fv ↤ raw
+    }
+    catch err {
+        throw "invalid f32 constant: " + raw
+    }
+
+    let list<b8, [4]> bytes ↤ fv via le
+    mut int bits ← 0
+
+    for range 0 ‥ 4 let i {
+        let u8 u ↤ bytes[i]
+        let int v ↤ u ⊥ 0
+        bits ← bits ∨ (v ⇐ (i * 8))
+    }
+
+    return bits
+}
+
+fn f64_raw_to_bits(string raw) → int ⇥ string {
+    mut f64 fv ← 0.0
+
+    do {
+        fv ↤ raw
+    }
+    catch err {
+        throw "invalid f64 constant: " + raw
+    }
+
+    let list<b8, [8]> bytes ↤ fv via le
+    mut int bits ← 0
+
+    for range 0 ‥ 8 let i {
+        let u8 u ↤ bytes[i]
+        let int v ↤ u ⊥ 0
+        bits ← bits ∨ (v ⇐ (i * 8))
+    }
+
+    return bits
+}
 
 @ public
 fn trap_code(string name) → int {
@@ -195,10 +268,10 @@ fn clone_str_list(list<string> src) → list<string> {
 }
 
 @ public
-fn clone_inst(LirInst inst) → LirInst ∴ LirInst { res_names ← clone_str_list(inst.res_names), res_tys ← clone_str_list(inst.res_tys), op ← inst.op, subop ← inst.subop, a ← inst.a, b ← inst.b, c ← inst.c, imm ← inst.imm, disp ← inst.disp, volatile ← inst.volatile, ty ← inst.ty, call_args ← clone_str_list(inst.call_args) }
+fn clone_inst(LirInst inst) → LirInst ∴ LirInst { res_names ← clone_str_list(inst.res_names), res_tys ← clone_str_list(inst.res_tys), op ← inst.op, subop ← inst.subop, a ← inst.a, b ← inst.b, c ← inst.c, imm ← inst.imm, disp ← inst.disp, volatile ← inst.volatile, ty ← inst.ty, call_args ← clone_str_list(inst.call_args), call_param_tys ← clone_str_list(inst.call_param_tys), call_ret_tys ← clone_str_list(inst.call_ret_tys) }
 
 @ public
-fn make_inst(string op) → LirInst ∴ LirInst { res_names ← [], res_tys ← [], op ← op, subop ← "", a ← "", b ← "", c ← "", imm ← 0, disp ← 0, volatile ← false, ty ← "", call_args ← [] }
+fn make_inst(string op) → LirInst ∴ LirInst { res_names ← [], res_tys ← [], op ← op, subop ← "", a ← "", b ← "", c ← "", imm ← 0, disp ← 0, volatile ← false, ty ← "", call_args ← [], call_param_tys ← [], call_ret_tys ← [] }
 
 @ public
 fn inst_used_vals(LirInst inst) → list<string> {
@@ -211,20 +284,32 @@ fn inst_used_vals(LirInst inst) → list<string> {
         return out
     }
 
-    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "bit" or inst.op ≡ "cmp" {
+    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
         out.append(inst.a)
         out.append(inst.b)
         return out
     }
 
-    if inst.op ≡ "select" {
+    if inst.op ≡ "select" or inst.op ≡ "fma" {
         out.append(inst.a)
         out.append(inst.b)
         out.append(inst.c)
         return out
     }
 
-    if inst.op ≡ "call" {
+    if inst.op ≡ "atomic" {
+        out.append(inst.a)
+
+        if inst.b ≢ "" then out.append(inst.b)
+
+        if inst.c ≢ "" then out.append(inst.c)
+
+        return out
+    }
+
+    if is_call_op(inst.op) {
+        if inst.op ≡ "call.indirect" then out.append(inst.a)
+
         for from inst.call_args let arg {
             out.append(arg)
         }
@@ -303,20 +388,32 @@ fn rewrite_inst_vals(mut LirInst inst, map<string, string> subst) → void {
         return
     }
 
-    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "bit" or inst.op ≡ "cmp" {
+    if inst.op ≡ "store" or inst.op ≡ "int" or inst.op ≡ "int.ovf" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "ptr.add" {
         inst.a ← resolve_subst(inst.a, subst)
         inst.b ← resolve_subst(inst.b, subst)
         return
     }
 
-    if inst.op ≡ "select" {
+    if inst.op ≡ "select" or inst.op ≡ "fma" {
         inst.a ← resolve_subst(inst.a, subst)
         inst.b ← resolve_subst(inst.b, subst)
         inst.c ← resolve_subst(inst.c, subst)
         return
     }
 
-    if inst.op ≡ "call" {
+    if inst.op ≡ "atomic" {
+        inst.a ← resolve_subst(inst.a, subst)
+
+        if inst.b ≢ "" then inst.b ← resolve_subst(inst.b, subst)
+
+        if inst.c ≢ "" then inst.c ← resolve_subst(inst.c, subst)
+
+        return
+    }
+
+    if is_call_op(inst.op) {
+        if inst.op ≡ "call.indirect" then inst.a ← resolve_subst(inst.a, subst)
+
         for range 0 ‥ inst.call_args.length() let i {
             inst.call_args[i] ← resolve_subst(inst.call_args[i], subst)
         }
@@ -440,6 +537,7 @@ fn check_scalar_int_func(LirFunc f) → void ⇥ string {
 fn format_codec_error(types.CodecError err) → string {
     match err {
         case UnsupportedSchema let version then return "unsupported LIR schema version § (expected 1)"(version)
+        case UnsupportedFormat let version then return "unsupported LIR format version § (expected 1)"(version)
         case _ then return lir_codec.format_codec_error(err)
     }
 }
@@ -449,6 +547,8 @@ fn val_name(int id) → string ∴ "v§"(id)
 fn block_name(int id) → string ∴ "bb§"(id)
 
 fn slot_name(int id) → string ∴ "s§"(id)
+
+fn imp_name(int id) → string ∴ "imp§"(id)
 
 fn fn_name(int id) → string ∴ "fn§"(id)
 
@@ -521,8 +621,14 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
                     inst.imm ← 0
                 }
                 case ir.Constant.I128 let ? then throw "unsupported const type: i128"
-                case ir.Constant.F32 let ? then throw "unsupported const type: f32"
-                case ir.Constant.F64 let ? then throw "unsupported const type: f64"
+                case ir.Constant.F32 let raw {
+                    inst.subop ← "f32"
+                    inst.imm ← f32_raw_to_bits(raw)
+                }
+                case ir.Constant.F64 let raw {
+                    inst.subop ← "f64"
+                    inst.imm ← f64_raw_to_bits(raw)
+                }
             }
         }
         case IntBin let op, lhs, rhs {
@@ -539,7 +645,12 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
         }
         case IntBinSat let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: int.sat"
         case FloatBin let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: float"
-        case Fma let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: fma"
+        case Fma let a, b, c {
+            inst.op ← "fma"
+            inst.a ← val_name(a)
+            inst.b ← val_name(b)
+            inst.c ← val_name(c)
+        }
         case Bit let op, lhs, rhs {
             inst.op ← "bit"
             inst.subop ← ir.bit_name(op)
@@ -575,7 +686,12 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.a ← slot_name(slot)
         }
         case DataAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: data.addr"
-        case PtrAdd let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: ptr.add"
+        case FuncAddr let ? then throw "unsupported LIR op in pure-Faber ISA emitter: func.addr"
+        case PtrAdd let base, offset {
+            inst.op ← "ptr.add"
+            inst.a ← val_name(base)
+            inst.b ← val_name(offset)
+        }
         case ir.Op.Load let addr, offset, ty, flags {
             inst.op ← "load"
             inst.ty ← types.ty_name(ty)
@@ -598,9 +714,28 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.a ← fn_name(func)
             inst.call_args ← map_val_names(args)
         }
-        case CallImport let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: call.import"
-        case CallIndirect let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: call.indirect"
-        case Atomic let ?, ?, ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: atomic"
+        case CallImport let imp, args {
+            inst.op ← "call.import"
+            inst.a ← imp_name(imp)
+            inst.call_args ← map_val_names(args)
+        }
+        case CallIndirect let callee, sig, args {
+            inst.op ← "call.indirect"
+            inst.a ← val_name(callee)
+            inst.call_args ← map_val_names(args)
+            inst.call_param_tys ← map_tys(sig.params)
+            inst.call_ret_tys ← map_tys(sig.rets)
+        }
+        case Atomic let op, addr, val, expected, ordering {
+            inst.op ← "atomic"
+            inst.subop ← ir.atomic_name(op)
+            inst.ty ← ir.ordering_name(ordering)
+            inst.a ← val_name(addr)
+
+            if val ≢ null then inst.b ← val_name(val coalesce 0)
+
+            if expected ≢ null then inst.c ← val_name(expected coalesce 0)
+        }
     }
 
     return inst
@@ -691,16 +826,49 @@ fn convert_func(program.Function src) → LirFunc ⇥ string {
     return LirFunc { id ← fn_name(src.id), name ← src.name, section ← src.section, param_tys ← map_tys(src.sig.params), ret_tys ← map_tys(src.sig.rets), slots ← slots, blocks ← blocks }
 }
 
+fn supports_canonical_feature(string tag) → bool {
+    switch tag {
+        case "atomics-v1" then return true
+        case "float-32-v1" then return true
+        case "float-64-v1" then return true
+        case "fma-v1" then return true
+        case "int-64-v1" then return true
+        case "multi-return-v1" then return true
+        case "simd-128-v1" then return true
+        default then return false
+    }
+}
+
+fn check_canonical_requires(types.LirHeader header) → void ⇥ string {
+    match header.family {
+        case Legacy then return
+        case Canonical {
+            mut list<string> missing ← []
+
+            for from header.requires let tag {
+                if ¬ supports_canonical_feature(tag) then missing.append(tag)
+            }
+
+            if missing.length() ≻ 0 then throw "unsupported LIR required feature(s) in pure-Faber ISA emitter: " + missing.join(", ")
+        }
+    }
+}
+
 @ public
 fn parse_program_sexp(string payload) → LirProgram ⇥ string {
     mut program.Program decoded ← program.Program { name ← "", data ← [], imports ← [], functions ← [], entries ← [] }
+    mut types.LirHeader header ← types.LirHeader { family ← types.WireFamily.Legacy, version ← types.SCHEMA_VERSION, requires ← [] }
 
     do {
-        decoded ← lir_codec.decode(payload)
+        let decoder.DecodedLir parsed ← lir_codec.decode_with_header(payload)
+        header ← parsed.header
+        decoded ← parsed.prog
     }
     catch err {
         throw format_codec_error(err)
     }
+
+    check_canonical_requires(header)
 
     let list<validator.ValidationError> errs ← lir_codec.validate(decoded)
 
@@ -716,7 +884,11 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
 
     if decoded.data.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: data"
 
-    if decoded.imports.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: imports"
+    mut list<LirImport> imports ← []
+
+    for from decoded.imports let imp {
+        imports.append(LirImport { id ← imp_name(imp.id), name ← imp.name, param_tys ← map_tys(imp.sig.params), ret_tys ← map_tys(imp.sig.rets) })
+    }
 
     mut list<LirFunc> funcs ← []
 
@@ -736,5 +908,5 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
         entry_kinds.append(program.entry_kind_name(e.kind))
     }
 
-    return LirProgram { funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
+    return LirProgram { imports ← imports, funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
 }

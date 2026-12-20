@@ -2012,9 +2012,8 @@ fn word_division_and_remainder_parity() {
 #[test]
 fn remaining_classified_refusals() {
     use radix_mir::{
-        MirClosureCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirDeviceBlockOp,
-        MirEligibilityScopeOp, MirIntrinsic, MirProvider, MirProviderKind, MirRuntimeCall,
-        MirShapeExpr,
+        MirClosureEnvironment, MirClosureEnvironmentId, MirDeviceBlockOp, MirEligibilityScopeOp,
+        MirIntrinsic, MirProvider, MirProviderKind, MirRuntimeCall, MirShapeExpr,
     };
     let mut types = TypeTable::new();
     let int = MirType::semantic(types.primitive(Primitive::Int));
@@ -2022,14 +2021,14 @@ fn remaining_classified_refusals() {
     let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let void = MirType::semantic(types.primitive(Primitive::Void));
     let string = types.primitive(Primitive::String);
-    let optional_string = MirType::semantic(types.intern(Type::Option(string)));
+    let _optional_string = MirType::semantic(types.intern(Type::Option(string)));
     let u32ty = int_ty(&mut types, NumericWidth::U32);
     let atomic = MirType::semantic(types.atomic(u32ty.semantic_id()));
     let i128ty = int_ty(&mut types, NumericWidth::SignedBits(128));
     types.intern(Type::Rational);
     let shape = types.intern_index(radix_types::IndexExpr::Literal(3));
     let array = MirType::semantic(types.intern(Type::Array(int.semantic_id())));
-    let callable = MirType::semantic(types.function(radix_types::FuncSig {
+    let _callable = MirType::semantic(types.function(radix_types::FuncSig {
         type_params: vec![],
         params: vec![],
         ret: int.semantic_id(),
@@ -2049,7 +2048,7 @@ fn remaining_classified_refusals() {
     let tensor = MirType::semantic(types.tensor_with_shape(int.semantic_id(), shape));
     let byte = types.intern(Type::Bits(radix_types::BitsWidth::B8));
     let bytes = types.intern(Type::Array(byte));
-    let bytes_ref = MirType::semantic(
+    let _bytes_ref = MirType::semantic(
         types.intern(Type::Ref(radix_types::SemanticMutability::Immutable, bytes)),
     );
     let vector_byte = types.sized_numeric(Primitive::Int, NumericWidth::I8);
@@ -2235,15 +2234,6 @@ fn remaining_classified_refusals() {
             "generic-definition-call",
             false,
         ),
-        (
-            MirCallee::Closure(MirClosureCallee {
-                function: MirFunctionId(0),
-                environment: MirOperand::Constant(MirConstant::Int(0)),
-                environment_id: MirClosureEnvironmentId(0),
-            }),
-            "closure-call",
-            true,
-        ),
     ] {
         let mut program = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
         program.functions[0].blocks[0].statements.insert(
@@ -2259,67 +2249,6 @@ fn remaining_classified_refusals() {
         );
         check(program, feature, closure);
     }
-    let mut try_closure = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
-    try_closure.functions[0].error_ty = Some(int);
-    try_closure.functions[0].blocks[0].terminator = MirTerminator {
-        kind: MirTerminatorKind::TryCall {
-            destination: Some(place(0)),
-            callee: MirCallee::Closure(MirClosureCallee {
-                function: MirFunctionId(0),
-                environment: MirOperand::Constant(MirConstant::Int(0)),
-                environment_id: MirClosureEnvironmentId(0),
-            }),
-            args: vec![],
-            ok_block: MirBlockId(1),
-            error_place: place(0),
-            error_block: MirBlockId(2),
-        },
-        span: span(),
-    };
-    try_closure.functions[0]
-        .blocks
-        .push(const_return_block(1, int, 1));
-    try_closure.functions[0]
-        .blocks
-        .push(const_return_block(2, int, 2));
-    try_closure.functions[0].locals.push(local(1, int));
-    check(try_closure, "closure-try-call", true);
-    let mut indirect = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
-    indirect.functions[0]
-        .locals
-        .extend([local(1, int), local(2, array)]);
-    indirect.functions[0].blocks[0].terminator = MirTerminator {
-        kind: MirTerminatorKind::TryCall {
-            destination: Some(place(0)),
-            callee: MirCallee::Value(MirOperand::Place(place(2))),
-            args: vec![],
-            ok_block: MirBlockId(1),
-            error_place: place(0),
-            error_block: MirBlockId(2),
-        },
-        span: span(),
-    };
-    indirect.functions[0]
-        .blocks
-        .push(const_return_block(1, int, 1));
-    indirect.functions[0]
-        .blocks
-        .push(const_return_block(2, int, 2));
-    check(indirect, "indirect-try-call", false);
-    let mut indirect_call = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
-    indirect_call.functions[0].locals.push(local(2, callable));
-    indirect_call.functions[0].blocks[0].statements.insert(
-        0,
-        MirStatement {
-            kind: MirStatementKind::Call {
-                destination: Some(place(0)),
-                callee: MirCallee::Value(MirOperand::Place(place(2))),
-                args: vec![],
-            },
-            span: span(),
-        },
-    );
-    check(indirect_call, "indirect-call", false);
     let mut lane = bin_const(int, MirBinOp::Add, MirConstant::Int(1), MirConstant::Int(2));
     let mut body = lane.functions[0].clone();
     body.id = MirFunctionId(1);
@@ -2433,31 +2362,10 @@ fn remaining_classified_refusals() {
     }
     let cases = vec![
         (
-            MirIntrinsic::FormatString { template: symbol },
-            vec![MirOperand::Place(place(2))],
-            MirType::semantic(string),
-            "runtime-call-format",
-        ),
-        (
             MirIntrinsic::Panic,
             vec![MirOperand::Place(place(2))],
             MirType::semantic(types.primitive(Primitive::Never)),
             "runtime-call-panic-format",
-        ),
-        (
-            MirIntrinsic::Convert(radix_mir::MirConversion {
-                store: None,
-                flavor: radix_mir::MirConversionFlavor::Runtime,
-                source_ty: int,
-                target_ty: int,
-                params: vec![],
-                recovery: Some(operand(0)),
-                recovery_block: None,
-                struct_defaults: vec![],
-            }),
-            vec![operand(1)],
-            int,
-            "runtime-call-convert",
         ),
         (
             MirIntrinsic::TypeCheck(radix_mir::MirTypeCheckOp {
@@ -2475,28 +2383,10 @@ fn remaining_classified_refusals() {
             "runtime-call-atomic",
         ),
         (
-            MirIntrinsic::CharClassification(radix_types::CharClassification::Digit),
-            vec![MirOperand::Place(place(2))],
-            boolean,
-            "runtime-call-char",
-        ),
-        (
-            MirIntrinsic::TextBytesView,
-            vec![MirOperand::Constant(MirConstant::String(symbol))],
-            bytes_ref,
-            "runtime-call-text",
-        ),
-        (
             MirIntrinsic::Suspend,
             vec![MirOperand::Place(place(2))],
             int,
             "runtime-call-suspend",
-        ),
-        (
-            MirIntrinsic::Complex(radix_types::MirComplexOp::Neg),
-            vec![MirOperand::Place(place(2))],
-            complex,
-            "runtime-call-complex",
         ),
         (
             MirIntrinsic::ShapedCompare(radix_mir::MirShapedCompare {
@@ -2571,37 +2461,10 @@ fn remaining_classified_refusals() {
             "runtime-call-assert",
         ),
         (
-            MirIntrinsic::FormatValue { spec: symbol },
-            vec![operand(1)],
-            MirType::semantic(string),
-            "runtime-call-format",
-        ),
-        (
-            MirIntrinsic::Collection(radix_types::MirCollectionOp::IsEmpty),
-            vec![MirOperand::Place(place(2))],
-            boolean,
-            "runtime-call-collection",
-        ),
-        (
             MirIntrinsic::ChannelSetOpener,
             vec![],
             void,
             "runtime-call-channel",
-        ),
-        (
-            MirIntrinsic::Pow,
-            vec![
-                MirOperand::Constant(MirConstant::Float(2.0)),
-                MirOperand::Constant(MirConstant::Float(3.0)),
-            ],
-            float,
-            "runtime-call-pow",
-        ),
-        (
-            MirIntrinsic::Duplicate,
-            vec![operand(1)],
-            int,
-            "runtime-call-duplicate",
         ),
         (
             MirIntrinsic::DeviceBlock(MirDeviceBlockOp::Deliver { sync: false }),
@@ -2622,22 +2485,10 @@ fn remaining_classified_refusals() {
             "runtime-call-tensor",
         ),
         (
-            MirIntrinsic::ReadAll,
-            vec![],
-            optional_string,
-            "runtime-call-read",
-        ),
-        (
             MirIntrinsic::GpuBuiltin(radix_types::MirKernelBuiltin::GlobalInvocationX),
             vec![],
             u32ty,
             "runtime-call-gpu",
-        ),
-        (
-            MirIntrinsic::WordBit(radix_types::WordBitOp::Clz),
-            vec![operand(1)],
-            int,
-            "runtime-call-word-bit",
         ),
         (
             MirIntrinsic::Provider(MirProvider {
@@ -2765,10 +2616,6 @@ fn classified_refusals_name_the_construct() {
         unary_const(f64ty, MirUnOp::Gelu, MirConstant::Float(1.0)),
         "unary-math-gelu",
     );
-    refuse(
-        unary_const(f64ty, MirUnOp::F16Round, MirConstant::Float(1.0)),
-        "unary-f16-round",
-    );
     let wide = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Int,
         NumericWidth::SignedBits(129),
@@ -2778,26 +2625,14 @@ fn classified_refusals_name_the_construct() {
     ctx.interner = MirInterner::Borrowed(&interner);
     let mir =
         ValidatedMir::new(unary_const(wide, MirUnOp::Neg, MirConstant::Int(1)), ctx).expect("wide");
-    match lower_program(&mir).expect_err("wide") {
-        LowerError::Unsupported { feature, .. } => assert_eq!(feature, "wide-int-width"),
-        other => panic!("{other:?}"),
-    }
-    for (width, feature) in [
-        (NumericWidth::Inf, "inf-int-width"),
-        (NumericWidth::F16, "non-native-float-width"),
-        (NumericWidth::D64, "decimal-width"),
-    ] {
-        let ty = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, width)));
-        let interner = Interner::new();
-        let mut ctx = MirValidationContext::new(&types);
-        ctx.interner = MirInterner::Borrowed(&interner);
-        let mir = ValidatedMir::new(unary_const(ty, MirUnOp::Neg, MirConstant::Int(1)), ctx)
-            .expect(feature);
-        match lower_program(&mir).expect_err(feature) {
-            LowerError::Unsupported { feature: got, .. } => assert_eq!(got, feature),
-            other => panic!("{other:?}"),
-        }
-    }
+    let program = lower_program(&mir).expect("signed[129] unary neg lowers to wide-limb LIR");
+    assert!(
+        program
+            .imports
+            .iter()
+            .any(|imp| imp.name == radix_abi::SYMBOL_WIDE_LIMBS_UNOP),
+        "expected wide_limbs_unop import for signed[129] neg"
+    );
 }
 
 #[test]

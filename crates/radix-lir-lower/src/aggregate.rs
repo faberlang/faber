@@ -82,6 +82,11 @@ pub(crate) enum ResolvedPlace {
         index: ValId,
         info: RuntimeArrayInfo,
     },
+    MapEntry {
+        map_ptr: ValId,
+        key_i64: ValId,
+        val_repr: Box<ValueRepr>,
+    },
     HandleSlot {
         addr: ValId,
         offset: i32,
@@ -361,6 +366,69 @@ impl FnLowerer<'_> {
         tmp_addr
     }
 
+    fn resolve_map_value_repr(
+        &self,
+        place: &MirPlace,
+        map_proj_idx: usize,
+    ) -> Result<ValueRepr, LowerError> {
+        let mut cur = match place.base {
+            MirPlaceBase::Local(id) => self.local_tys.get(&id).copied(),
+            MirPlaceBase::Temp(id) => self.temp_tys.get(&id).copied(),
+        };
+        for proj in &place.projections[..map_proj_idx] {
+            let Some(ty_id) = cur.and_then(|t| crate::layout::peel_aliases(self.mir_ctx, t)) else {
+                cur = None;
+                break;
+            };
+            cur = match (proj, self.types.get(ty_id)) {
+                (MirProjection::Field(sym), radix_types::Type::Struct(def)) => self
+                    .mir_ctx
+                    .struct_fields
+                    .get(def)
+                    .and_then(|m| m.get(sym))
+                    .map(|t| t.semantic_id()),
+                (MirProjection::Field(sym), radix_types::Type::Record(fields)) => {
+                    fields.get(sym).copied()
+                }
+                (
+                    MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                    radix_types::Type::Array(elem)
+                    | radix_types::Type::RangedArray { element: elem, .. },
+                ) => Some(*elem),
+                (
+                    MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                    radix_types::Type::BoundedArray { element, .. },
+                ) => Some(*element),
+                (
+                    MirProjection::Index(_) | MirProjection::ProvenIndex(_),
+                    radix_types::Type::Map(_, val_ty) | radix_types::Type::Ledger(_, val_ty),
+                ) => Some(*val_ty),
+                (MirProjection::VariantField { variant, field }, radix_types::Type::Enum(_)) => {
+                    self.mir_ctx
+                        .variant_fields
+                        .get(variant)
+                        .and_then(|m| m.get(field))
+                        .map(|t| t.semantic_id())
+                }
+                _ => None,
+            };
+        }
+        let Some(map_ty) = cur.and_then(|t| crate::layout::peel_aliases(self.mir_ctx, t)) else {
+            return Err(refuse("place-projection-map-type", &self.name));
+        };
+        let (radix_types::Type::Map(_, val_ty) | radix_types::Type::Ledger(_, val_ty)) =
+            self.types.get(map_ty)
+        else {
+            return Err(refuse("place-projection-map-type", &self.name));
+        };
+        crate::layout::classify_repr_with_channels(
+            self.mir_ctx,
+            radix_mir::MirType::semantic(*val_ty),
+            &self.name,
+            self.channel_handles,
+        )
+    }
+
     /// Resolve a [`MirPlace`] by walking its projections in MIR order.
     pub(crate) fn resolve_place_typed(
         &mut self,
@@ -401,9 +469,20 @@ impl FnLowerer<'_> {
         };
 
         let mut static_offset: u32 = 0;
+        let mut capture_content_ty: Option<radix_types::TypeId> = None;
 
         for (proj_idx, proj) in place.projections.iter().enumerate() {
             let is_last = proj_idx + 1 == place.projections.len();
+            if let ValueRepr::Handle(
+                kind @ (HandleKind::BoxedStruct(_) | HandleKind::BoxedEnum(_)),
+            ) = current_repr
+            {
+                let (box_ptr, unboxed) =
+                    self.deref_boxed_nominal(addr, static_offset, kind, &mut cursor.insts)?;
+                addr = box_ptr;
+                static_offset = 0;
+                current_repr = unboxed;
+            }
             match proj {
                 MirProjection::Field(sym) => {
                     let ValueRepr::Physical(layout) = current_repr else {
@@ -496,12 +575,6 @@ impl FnLowerer<'_> {
                             current_repr = *elem;
                         }
                         ValueRepr::RuntimeArray(info) => {
-                            if !is_last {
-                                return Err(refuse(
-                                    "place-projection-runtime-array-nested",
-                                    &self.name,
-                                ));
-                            }
                             let load_off = i32::try_from(static_offset).unwrap_or(0);
                             if i32::try_from(static_offset).is_err() {
                                 addr = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
@@ -518,11 +591,132 @@ impl FnLowerer<'_> {
                             });
                             let idx_i64 =
                                 self.lower_runtime_index(handle, idx_op, cursor, completed)?;
-                            return Ok(ResolvedPlace::RuntimeArrayElem {
-                                handle,
-                                index: idx_i64,
-                                info,
+                            if is_last {
+                                return Ok(ResolvedPlace::RuntimeArrayElem {
+                                    handle,
+                                    index: idx_i64,
+                                    info,
+                                });
+                            }
+                            // Chained projection through a runtime array element (e.g.
+                            // `xs[i].field`, `xs[i][j]`): load the raw word, bitcast to
+                            // pointer when it carries a boxed physical aggregate or
+                            // nested handle, and keep walking projections.
+                            let raw = self.emit_array_get(&mut cursor.insts, handle, idx_i64);
+                            match *info.elem {
+                                ValueRepr::Physical(layout) => {
+                                    addr = self.emit_convert(
+                                        &mut cursor.insts,
+                                        ConvertOp::Bitcast,
+                                        raw,
+                                        Ty::Ptr,
+                                    );
+                                    static_offset = 0;
+                                    current_repr = ValueRepr::Physical(layout);
+                                }
+                                ValueRepr::RuntimeArray(inner_info) => {
+                                    // Store handle in a temp slot so subsequent `Index`
+                                    // loads a `Ty::Ptr` from `addr + 0` uniformly.
+                                    let ptr = self.emit_convert(
+                                        &mut cursor.insts,
+                                        ConvertOp::Bitcast,
+                                        raw,
+                                        Ty::Ptr,
+                                    );
+                                    let slot = self.alloc_layout_slot(8, 8);
+                                    let slot_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                                    cursor.insts.push(Inst {
+                                        results: vec![],
+                                        op: Op::Store {
+                                            addr: slot_addr,
+                                            offset: 0,
+                                            val: ptr,
+                                            flags: MemFlags::natural(),
+                                        },
+                                    });
+                                    addr = slot_addr;
+                                    static_offset = 0;
+                                    current_repr = ValueRepr::RuntimeArray(inner_info);
+                                }
+                                _ => {
+                                    return Err(refuse(
+                                        "place-projection-runtime-array-nested",
+                                        &self.name,
+                                    ));
+                                }
+                            }
+                        }
+                        ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger) => {
+                            let load_off = i32::try_from(static_offset).unwrap_or(0);
+                            if i32::try_from(static_offset).is_err() {
+                                addr = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
+                            }
+                            let map_ptr = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(map_ptr, Ty::Ptr)],
+                                op: Op::Load {
+                                    addr,
+                                    offset: load_off,
+                                    ty: Ty::Ptr,
+                                    flags: MemFlags::natural(),
+                                },
                             });
+                            let key = self.lower_typed_operand(idx_op, cursor, completed, None)?;
+                            let key_i64 =
+                                self.encode_handle_or_scalar_i64(key, &mut cursor.insts)?;
+                            let val_repr = self.resolve_map_value_repr(place, proj_idx)?;
+                            if is_last {
+                                return Ok(ResolvedPlace::MapEntry {
+                                    map_ptr,
+                                    key_i64,
+                                    val_repr: Box::new(val_repr),
+                                });
+                            }
+                            let get_imp = self.imports.map_get();
+                            let raw = self.call_rt_import_val(
+                                &mut cursor.insts,
+                                get_imp,
+                                &[map_ptr, key_i64],
+                                Ty::I64,
+                            );
+                            match val_repr {
+                                ValueRepr::Physical(layout) => {
+                                    addr = self.emit_convert(
+                                        &mut cursor.insts,
+                                        ConvertOp::Bitcast,
+                                        raw,
+                                        Ty::Ptr,
+                                    );
+                                    static_offset = 0;
+                                    current_repr = ValueRepr::Physical(layout);
+                                }
+                                other @ (ValueRepr::Handle(
+                                    HandleKind::Map | HandleKind::Ledger,
+                                )
+                                | ValueRepr::RuntimeArray(_)) => {
+                                    let ptr = self.emit_convert(
+                                        &mut cursor.insts,
+                                        ConvertOp::Bitcast,
+                                        raw,
+                                        Ty::Ptr,
+                                    );
+                                    let slot = self.alloc_layout_slot(8, 8);
+                                    let slot_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                                    cursor.insts.push(Inst {
+                                        results: vec![],
+                                        op: Op::Store {
+                                            addr: slot_addr,
+                                            offset: 0,
+                                            val: ptr,
+                                            flags: MemFlags::natural(),
+                                        },
+                                    });
+                                    addr = slot_addr;
+                                    static_offset = 0;
+                                    current_repr = other;
+                                }
+                                _ => return Err(refuse("place-projection-map-nested", &self.name)),
+                            }
                         }
                         _ => return Err(refuse("place-projection-index-non-array", &self.name)),
                     }
@@ -549,11 +743,37 @@ impl FnLowerer<'_> {
                         .ok_or_else(|| refuse("place-projection-offset-overflow", &self.name))?;
                     current_repr = field_repr;
                 }
-                MirProjection::ClosureCapture { .. } => {
-                    return Err(refuse("place-projection-closure-capture", &self.name));
+                MirProjection::ClosureCapture {
+                    environment,
+                    source,
+                } => {
+                    let (env_ptr, field_off, field_repr, content_ty) = self
+                        .project_closure_capture(
+                            addr,
+                            static_offset,
+                            &current_repr,
+                            *environment,
+                            *source,
+                            cursor,
+                        )?;
+                    addr = env_ptr;
+                    static_offset = field_off;
+                    current_repr = field_repr;
+                    capture_content_ty = Some(content_ty);
                 }
                 MirProjection::SharedCell => {
-                    return Err(refuse("place-projection-shared-cell", &self.name));
+                    let (cell_ptr, cell_off, content_repr) = self.project_shared_cell(
+                        addr,
+                        static_offset,
+                        &current_repr,
+                        &place.base,
+                        capture_content_ty,
+                        cursor,
+                    )?;
+                    addr = cell_ptr;
+                    static_offset = cell_off;
+                    current_repr = content_repr;
+                    capture_content_ty = None;
                 }
                 MirProjection::VectorLane(_) => {
                     return Err(refuse("place-projection-vector-lane", &self.name));
@@ -730,8 +950,21 @@ impl FnLowerer<'_> {
                 info,
             } => {
                 let raw = self.emit_array_get(&mut cursor.insts, handle, index);
-                let val = self.decode_runtime_elem(&mut cursor.insts, raw, info.elem);
-                LoweredValue::Scalar(val, info.elem)
+                self.decode_array_elem_value(&mut cursor.insts, raw, &info.elem)
+            }
+            ResolvedPlace::MapEntry {
+                map_ptr,
+                key_i64,
+                val_repr,
+            } => {
+                let get_imp = self.imports.map_get();
+                let raw = self.call_rt_import_val(
+                    &mut cursor.insts,
+                    get_imp,
+                    &[map_ptr, key_i64],
+                    Ty::I64,
+                );
+                self.decode_array_elem_value(&mut cursor.insts, raw, &val_repr)
             }
             ResolvedPlace::HandleSlot { addr, offset, kind } => {
                 let ptr = self.alloc_val();
@@ -763,6 +996,26 @@ impl FnLowerer<'_> {
             }
             (ResolvedPlace::Scalar { addr, offset, info }, LoweredValue::Scalar(val, val_info)) => {
                 let val = self.finish_scalar_to_dst(cursor, completed, val, val_info, info);
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ResolvedPlace::Scalar { addr, offset, info },
+                LoweredValue::Physical {
+                    addr: src_ptr,
+                    layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(&layout).is_some() && !info.ty.is_float() => {
+                let val = self.narrow_wide_to_scalar(src_ptr, info, None, cursor, completed)?;
                 cursor.insts.push(Inst {
                     results: vec![],
                     op: Op::Store {
@@ -819,8 +1072,11 @@ impl FnLowerer<'_> {
                     ResolvedPlace::Nil => ValueRepr::Nil,
                     ResolvedPlace::Scalar { info, .. } => ValueRepr::Scalar(*info),
                     ResolvedPlace::Physical { layout, .. } => ValueRepr::Physical(layout.clone()),
-                    ResolvedPlace::RuntimeArraySlot { info, .. } => ValueRepr::RuntimeArray(*info),
-                    ResolvedPlace::RuntimeArrayElem { info, .. } => ValueRepr::Scalar(info.elem),
+                    ResolvedPlace::RuntimeArraySlot { info, .. } => {
+                        ValueRepr::RuntimeArray(info.clone())
+                    }
+                    ResolvedPlace::RuntimeArrayElem { info, .. } => (*info.elem).clone(),
+                    ResolvedPlace::MapEntry { val_repr, .. } => (**val_repr).clone(),
                     ResolvedPlace::HandleSlot { kind, .. } => ValueRepr::Handle(*kind),
                 };
                 let narrowed = self.extract_union_member(
@@ -841,10 +1097,42 @@ impl FnLowerer<'_> {
                 },
                 LoweredValue::Physical {
                     addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                },
+            ) if crate::wide::wide_spec(&dst_layout).is_none()
+                || crate::wide::wide_spec(&dst_layout) == crate::wide::wide_spec(&src_layout) =>
+            {
+                self.copy_physical(
+                    &mut cursor.insts,
+                    dst_addr,
+                    Some(dst_base),
+                    src_addr,
+                    src_base,
+                    &dst_layout,
+                );
+                Ok(())
+            }
+            (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    base: dst_base,
+                },
+                val,
+            ) if crate::wide::wide_spec(&dst_layout).is_some() => {
+                let Some(spec) = crate::wide::wide_spec(&dst_layout) else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
+                let converted = self.coerce_to_wide(val, spec, cursor, completed)?;
+                let LoweredValue::Physical {
+                    addr: src_addr,
                     base_place: src_base,
                     ..
-                },
-            ) => {
+                } = converted
+                else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
@@ -891,6 +1179,37 @@ impl FnLowerer<'_> {
                 Ok(())
             }
             (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    ..
+                },
+                LoweredValue::Handle { ptr, kind },
+            ) if Self::boxed_kind_matches_layout(kind, &dst_layout) => {
+                self.unbox_to_physical(ptr, dst_addr, &dst_layout, &mut cursor.insts);
+                Ok(())
+            }
+            (
+                ResolvedPlace::HandleSlot { addr, offset, kind },
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    ..
+                },
+            ) if Self::boxed_kind_matches_layout(kind, &src_layout) => {
+                let box_ptr = self.box_physical_to_arena(src_addr, &src_layout, &mut cursor.insts);
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: box_ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
                 ResolvedPlace::HandleSlot { addr, offset, kind },
                 LoweredValue::Handle {
                     ptr,
@@ -908,16 +1227,51 @@ impl FnLowerer<'_> {
                 });
                 Ok(())
             }
+            (ResolvedPlace::HandleSlot { addr, offset, kind }, val)
+                if crate::numerics::is_numeric_handle(kind) =>
+            {
+                let Some(ptr) = self.try_coerce_to_numeric_handle(&val, kind, &mut cursor.insts)?
+                else {
+                    return Err(refuse("value-repr-mismatch", &self.name));
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ResolvedPlace::MapEntry {
+                    map_ptr,
+                    key_i64,
+                    val_repr,
+                },
+                val,
+            ) => {
+                let encoded = self.encode_array_elem_value(val, &val_repr, cursor, completed)?;
+                let imp = self.imports.map_put();
+                self.call_rt_import_val(
+                    &mut cursor.insts,
+                    imp,
+                    &[map_ptr, key_i64, encoded],
+                    Ty::Ptr,
+                );
+                Ok(())
+            }
             (
                 ResolvedPlace::RuntimeArrayElem {
                     handle,
                     index,
                     info,
                 },
-                LoweredValue::Scalar(val, val_info),
+                val,
             ) => {
-                let val = self.finish_scalar_to_dst(cursor, completed, val, val_info, info.elem);
-                let encoded = self.encode_runtime_elem(&mut cursor.insts, val, info.elem);
+                let encoded = self.encode_array_elem_value(val, &info.elem, cursor, completed)?;
                 self.emit_array_set(&mut cursor.insts, handle, index, encoded);
                 Ok(())
             }
@@ -935,6 +1289,21 @@ impl FnLowerer<'_> {
     ) -> Result<LoweredValue, LowerError> {
         match op {
             MirOperand::Place(place) => {
+                if let [MirProjection::ComplexPart(part)] = place.projections.as_slice() {
+                    let base = MirPlace {
+                        base: place.base.clone(),
+                        projections: Vec::new(),
+                    };
+                    let resolved = self.resolve_place_typed(&base, cursor, completed)?;
+                    let LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Complex,
+                    } = self.read_resolved_place(resolved, cursor)
+                    else {
+                        return Err(refuse("place-projection-complex-part", &self.name));
+                    };
+                    return Ok(self.lower_complex_part_read(ptr, *part, cursor));
+                }
                 let resolved = self.resolve_place_typed(place, cursor, completed)?;
                 Ok(self.read_resolved_place(resolved, cursor))
             }
@@ -956,7 +1325,40 @@ impl FnLowerer<'_> {
             MirOperand::Constant(
                 c @ (MirConstant::String(_) | MirConstant::Ascii(_) | MirConstant::Bytes(_)),
             ) => self.lower_static_constant(c, &mut cursor.insts),
+            MirOperand::Constant(MirConstant::Regex { pattern, flags }) => {
+                self.lower_regex_constant(*pattern, *flags, &mut cursor.insts)
+            }
+            MirOperand::Constant(MirConstant::Function(fn_id)) => {
+                self.lower_function_value(*fn_id, cursor)
+            }
+            MirOperand::Constant(
+                c @ (MirConstant::Magnus(_)
+                | MirConstant::Decimal { .. }
+                | MirConstant::Rational { .. }),
+            ) => {
+                if let MirConstant::Magnus(_) = c {
+                    if let Some(ValueRepr::Physical(layout)) = expected
+                        && let Some(spec) = crate::wide::wide_spec(layout)
+                    {
+                        return self.lower_wide_constant(c, spec, &mut cursor.insts);
+                    }
+                    if let Some(ValueRepr::Scalar(info)) = expected
+                        && !matches!(info.ty, Ty::F32 | Ty::F64)
+                    {
+                        let (val, actual) =
+                            self.lower_constant(c, &mut cursor.insts, Some(*info))?;
+                        return Ok(LoweredValue::Scalar(val, actual));
+                    }
+                }
+                self.try_lower_numeric_constant(c, &mut cursor.insts)
+                    .ok_or_else(|| refuse("constant-numeric", &self.name))
+            }
             MirOperand::Constant(c) => {
+                if let Some(ValueRepr::Physical(layout)) = expected
+                    && let Some(spec) = crate::wide::wide_spec(layout)
+                {
+                    return self.lower_wide_constant(c, spec, &mut cursor.insts);
+                }
                 let scalar_hint = match expected {
                     Some(ValueRepr::Scalar(info)) => Some(*info),
                     Some(ValueRepr::Physical(PhysicalLayout {
@@ -1026,6 +1428,21 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        match aggregate.kind {
+            MirAggregateKind::SharedCell => {
+                return self.lower_construct_shared_cell(destination, aggregate, cursor, completed);
+            }
+            MirAggregateKind::ClosureEnvironment(env_id) => {
+                return self.lower_construct_closure_env(
+                    destination,
+                    env_id,
+                    aggregate,
+                    cursor,
+                    completed,
+                );
+            }
+            _ => {}
+        }
         let repr = crate::layout::classify_repr_with_channels(
             self.mir_ctx,
             aggregate.ty,
@@ -1102,9 +1519,6 @@ impl FnLowerer<'_> {
                     return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
                 };
                 let members = members.clone();
-                if items.len() != members.len() {
-                    return Err(refuse("aggregate-construct-tuple-arity", &self.name));
-                }
                 let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
                 let target_addr = if needs_staging && layout.size > 0 {
                     let slot = self.alloc_layout_slot(layout.size, layout.align);
@@ -1112,20 +1526,69 @@ impl FnLowerer<'_> {
                 } else {
                     dst_addr
                 };
-                for (item, member) in items.iter().zip(&members) {
-                    let MirAggregateItem::Operand(op) = item else {
-                        return Err(refuse("tuple-spread", &self.name));
-                    };
-                    let val =
-                        self.lower_typed_operand(op, cursor, completed, Some(&member.repr))?;
-                    self.store_into_offset(
-                        target_addr,
-                        member.offset,
-                        &member.repr,
-                        val,
-                        cursor,
-                        completed,
-                    )?;
+                let mut member_idx = 0usize;
+                for item in items {
+                    match item {
+                        MirAggregateItem::Operand(op) => {
+                            let Some(member) = members.get(member_idx) else {
+                                return Err(refuse("aggregate-construct-tuple-arity", &self.name));
+                            };
+                            let val = self.lower_typed_operand(
+                                op,
+                                cursor,
+                                completed,
+                                Some(&member.repr),
+                            )?;
+                            self.store_into_offset(
+                                target_addr,
+                                member.offset,
+                                &member.repr,
+                                val,
+                                cursor,
+                                completed,
+                            )?;
+                            member_idx += 1;
+                        }
+                        MirAggregateItem::Spread(op) => {
+                            let spread_val =
+                                self.lower_typed_operand(op, cursor, completed, None)?;
+                            let LoweredValue::Physical {
+                                addr: src_addr,
+                                layout: src_layout,
+                                ..
+                            } = spread_val
+                            else {
+                                return Err(refuse("tuple-spread", &self.name));
+                            };
+                            let AggregateLayoutKind::Tuple(src_members) = src_layout.kind else {
+                                return Err(refuse("tuple-spread", &self.name));
+                            };
+                            for src_m in src_members {
+                                let Some(dst_m) = members.get(member_idx) else {
+                                    return Err(refuse(
+                                        "aggregate-construct-tuple-arity",
+                                        &self.name,
+                                    ));
+                                };
+                                let src_m_addr =
+                                    self.emit_ptr_offset(&mut cursor.insts, src_addr, src_m.offset);
+                                let val =
+                                    self.load_from_addr(&mut cursor.insts, src_m_addr, &src_m.repr);
+                                self.store_into_offset(
+                                    target_addr,
+                                    dst_m.offset,
+                                    &dst_m.repr,
+                                    val,
+                                    cursor,
+                                    completed,
+                                )?;
+                                member_idx += 1;
+                            }
+                        }
+                    }
+                }
+                if member_idx != members.len() {
+                    return Err(refuse("aggregate-construct-tuple-arity", &self.name));
                 }
                 if needs_staging && layout.size > 0 {
                     self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);
@@ -1159,9 +1622,6 @@ impl FnLowerer<'_> {
                 let capacity = *capacity;
                 let elem_stride = *elem_stride;
                 let data_offset = *data_offset;
-                if items.len() > capacity as usize {
-                    return Err(refuse("bounded-array-exceeds-capacity", &self.name));
-                }
                 let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
                 let target_addr = if needs_staging && layout.size > 0 {
                     let slot = self.alloc_layout_slot(layout.size, layout.align);
@@ -1169,31 +1629,50 @@ impl FnLowerer<'_> {
                 } else {
                     dst_addr
                 };
-                let len_val = self.emit_const(
-                    &mut cursor.insts,
-                    Constant::I64(i64::try_from(items.len()).unwrap_or(0)),
-                );
-                cursor.insts.push(Inst {
-                    results: vec![],
-                    op: Op::Store {
-                        addr: target_addr,
-                        offset: 0,
-                        val: len_val,
-                        flags: MemFlags::natural(),
-                    },
-                });
-                for (idx, item) in items.iter().enumerate() {
-                    let MirAggregateItem::Operand(op) = item else {
-                        return Err(refuse("bounded-array-spread", &self.name));
-                    };
-                    let val = self.lower_typed_operand(op, cursor, completed, Some(&elem))?;
-                    let idx_u32 = u32::try_from(idx)
-                        .map_err(|_| refuse("aggregate-layout-overflow", &self.name))?;
-                    let off = idx_u32
-                        .checked_mul(elem_stride)
-                        .and_then(|o| o.checked_add(data_offset))
-                        .ok_or_else(|| refuse("aggregate-layout-overflow", &self.name))?;
-                    self.store_into_offset(target_addr, off, &elem, val, cursor, completed)?;
+                let has_spread = items
+                    .iter()
+                    .any(|it| matches!(it, MirAggregateItem::Spread(_)));
+                if !has_spread {
+                    if items.len() > capacity as usize {
+                        return Err(refuse("bounded-array-exceeds-capacity", &self.name));
+                    }
+                    let len_val = self.emit_const(
+                        &mut cursor.insts,
+                        Constant::I64(i64::try_from(items.len()).unwrap_or(0)),
+                    );
+                    cursor.insts.push(Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: target_addr,
+                            offset: 0,
+                            val: len_val,
+                            flags: MemFlags::natural(),
+                        },
+                    });
+                    for (idx, item) in items.iter().enumerate() {
+                        let MirAggregateItem::Operand(op) = item else {
+                            return Err(refuse("bounded-array-spread", &self.name));
+                        };
+                        let val = self.lower_typed_operand(op, cursor, completed, Some(&elem))?;
+                        let idx_u32 = u32::try_from(idx)
+                            .map_err(|_| refuse("aggregate-layout-overflow", &self.name))?;
+                        let off = idx_u32
+                            .checked_mul(elem_stride)
+                            .and_then(|o| o.checked_add(data_offset))
+                            .ok_or_else(|| refuse("aggregate-layout-overflow", &self.name))?;
+                        self.store_into_offset(target_addr, off, &elem, val, cursor, completed)?;
+                    }
+                } else {
+                    self.lower_bounded_array_with_spread(
+                        target_addr,
+                        items,
+                        &elem,
+                        capacity,
+                        elem_stride,
+                        data_offset,
+                        cursor,
+                        completed,
+                    )?;
                 }
                 if needs_staging && layout.size > 0 {
                     self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);
@@ -1206,20 +1685,20 @@ impl FnLowerer<'_> {
                 ValueRepr::RuntimeArray(info),
             ) => {
                 let mut handle = self.emit_array_new(&mut cursor.insts, info.value_kind);
-                let elem_repr = ValueRepr::Scalar(info.elem);
                 for item in items {
-                    let MirAggregateItem::Operand(op) = item else {
-                        return Err(refuse("runtime-array-spread", &self.name));
-                    };
-                    let LoweredValue::Scalar(val, val_info) =
-                        self.lower_typed_operand(op, cursor, completed, Some(&elem_repr))?
-                    else {
-                        return Err(refuse("runtime-array-non-scalar-element", &self.name));
-                    };
-                    let val =
-                        self.finish_scalar_to_dst(cursor, completed, val, val_info, info.elem);
-                    let encoded = self.encode_runtime_elem(&mut cursor.insts, val, info.elem);
-                    handle = self.emit_array_push(&mut cursor.insts, handle, encoded);
+                    match item {
+                        MirAggregateItem::Operand(op) => {
+                            let val =
+                                self.lower_typed_operand(op, cursor, completed, Some(&info.elem))?;
+                            let encoded =
+                                self.encode_array_elem_value(val, &info.elem, cursor, completed)?;
+                            handle = self.emit_array_push(&mut cursor.insts, handle, encoded);
+                        }
+                        MirAggregateItem::Spread(op) => {
+                            handle = self
+                                .lower_runtime_array_spread(handle, op, &info, cursor, completed)?;
+                        }
+                    }
                 }
                 let dest = self.resolve_place_typed(destination, cursor, completed)?;
                 self.write_resolved_place(
@@ -1238,8 +1717,21 @@ impl FnLowerer<'_> {
                     cursor,
                     completed,
                 ),
-            (MirAggregateKind::Map, _, ValueRepr::Handle(HandleKind::Map)) => {
+            (MirAggregateKind::Map, _, ValueRepr::Handle(HandleKind::Map | HandleKind::Ledger)) => {
                 self.lower_map_construct(destination, aggregate, cursor, completed)
+            }
+            (MirAggregateKind::Set, _, ValueRepr::Handle(HandleKind::Set)) => {
+                self.lower_set_construct(destination, aggregate, cursor, completed)
+            }
+            (MirAggregateKind::Complex, _, ValueRepr::Handle(HandleKind::Complex)) => {
+                self.lower_complex_construct(destination, aggregate, cursor, completed)
+            }
+            (
+                MirAggregateKind::Interval { inclusive },
+                _,
+                ValueRepr::Handle(HandleKind::Interval),
+            ) => {
+                self.lower_interval_construct(destination, aggregate, *inclusive, cursor, completed)
             }
             (kind, _, _) => Err(refuse(unsupported_construct_feature(kind), &self.name)),
         }
@@ -1258,6 +1750,33 @@ impl FnLowerer<'_> {
             (ValueRepr::Void, LoweredValue::Void) | (ValueRepr::Nil, LoweredValue::Nil) => Ok(()),
             (ValueRepr::Scalar(info), LoweredValue::Scalar(v, v_info)) => {
                 let v = self.finish_scalar_to_dst(cursor, completed, v, v_info, *info);
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: v,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ValueRepr::Scalar(dst_info),
+                LoweredValue::Physical {
+                    addr: src_ptr,
+                    layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
+                let v = self.narrow_wide_to_scalar(src_ptr, *dst_info, None, cursor, completed)?;
                 let (addr, off) = match i32::try_from(offset) {
                     Ok(o) => (base_addr, o),
                     Err(_) => (
@@ -1306,7 +1825,28 @@ impl FnLowerer<'_> {
                 )?;
                 self.store_into_offset(base_addr, offset, dst_repr, narrowed, cursor, completed)
             }
-            (ValueRepr::Physical(layout), LoweredValue::Physical { addr: src_addr, .. }) => {
+            (
+                ValueRepr::Physical(layout),
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(layout).is_none()
+                || crate::wide::wide_spec(layout) == crate::wide::wide_spec(&src_layout) =>
+            {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.emit_mem_copy(&mut cursor.insts, dst_addr, src_addr, layout.size);
+                Ok(())
+            }
+            (ValueRepr::Physical(layout), val) if crate::wide::wide_spec(layout).is_some() => {
+                let Some(spec) = crate::wide::wide_spec(layout) else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
+                let converted = self.coerce_to_wide(val, spec, cursor, completed)?;
+                let LoweredValue::Physical { addr: src_addr, .. } = converted else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
                 let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
                 self.emit_mem_copy(&mut cursor.insts, dst_addr, src_addr, layout.size);
                 Ok(())
@@ -1325,6 +1865,40 @@ impl FnLowerer<'_> {
                         addr,
                         offset: off,
                         val: handle,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (ValueRepr::Physical(layout), LoweredValue::Handle { ptr, kind })
+                if Self::boxed_kind_matches_layout(kind, layout) =>
+            {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.unbox_to_physical(ptr, dst_addr, layout, &mut cursor.insts);
+                Ok(())
+            }
+            (
+                ValueRepr::Handle(kind),
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    ..
+                },
+            ) if Self::boxed_kind_matches_layout(*kind, &src_layout) => {
+                let box_ptr = self.box_physical_to_arena(src_addr, &src_layout, &mut cursor.insts);
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: box_ptr,
                         flags: MemFlags::natural(),
                     },
                 });
@@ -1355,11 +1929,37 @@ impl FnLowerer<'_> {
                 });
                 Ok(())
             }
+            (ValueRepr::Handle(dst_kind), other)
+                if crate::numerics::is_numeric_handle(*dst_kind) =>
+            {
+                let Some(ptr) =
+                    self.try_coerce_to_numeric_handle(&other, *dst_kind, &mut cursor.insts)?
+                else {
+                    return Err(refuse("aggregate-field-repr-mismatch", &self.name));
+                };
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
             _ => Err(refuse("aggregate-field-repr-mismatch", &self.name)),
         }
     }
 
-    fn emit_array_new(&mut self, insts: &mut Vec<Inst>, value_kind: u32) -> ValId {
+    pub(crate) fn emit_array_new(&mut self, insts: &mut Vec<Inst>, value_kind: u32) -> ValId {
         let import = self.imports.array_new();
         let kind_i32 = i32::try_from(value_kind).unwrap_or(0);
         let kind_val = self.emit_const(insts, Constant::I32(kind_i32));
@@ -1376,7 +1976,12 @@ impl FnLowerer<'_> {
         handle
     }
 
-    fn emit_array_push(&mut self, insts: &mut Vec<Inst>, handle: ValId, val_i64: ValId) -> ValId {
+    pub(crate) fn emit_array_push(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        handle: ValId,
+        val_i64: ValId,
+    ) -> ValId {
         let import = self.imports.array_push();
         let mut args = Vec::with_capacity(3);
         if let Some(arena) = self.arena_val {
@@ -1392,7 +1997,12 @@ impl FnLowerer<'_> {
         next
     }
 
-    fn emit_array_get(&mut self, insts: &mut Vec<Inst>, handle: ValId, idx_i64: ValId) -> ValId {
+    pub(crate) fn emit_array_get(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        handle: ValId,
+        idx_i64: ValId,
+    ) -> ValId {
         let import = self.imports.array_get();
         let mut args = Vec::with_capacity(3);
         if let Some(arena) = self.arena_val {
@@ -1408,7 +2018,7 @@ impl FnLowerer<'_> {
         raw
     }
 
-    fn emit_array_set(
+    pub(crate) fn emit_array_set(
         &mut self,
         insts: &mut Vec<Inst>,
         handle: ValId,
