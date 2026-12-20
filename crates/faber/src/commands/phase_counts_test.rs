@@ -110,7 +110,11 @@ fn capture_serializes_explicit_zeros_and_measured_values() {
     );
     assert_eq!(json["ir_cache"]["generations_published"], 1);
     assert_eq!(json["preflight"]["modules_skipped_frontend"], 0);
+    assert_eq!(json["preflight"]["modules_reloaded_lazy"], 0);
+    assert_eq!(json["preflight"]["lazy_reload_fallbacks"], 0);
     assert_eq!(json["prepare"]["modules_skipped_frontend"], 0);
+    assert_eq!(json["prepare"]["modules_reloaded_lazy"], 0);
+    assert_eq!(json["prepare"]["lazy_reload_fallbacks"], 0);
     assert_eq!(json["ir_cache"]["blobs_written"], 3);
     assert_eq!(json["ir_cache"]["blobs_deduped"], 1);
     assert_eq!(json["ir_cache"]["blobs_replaced_corrupt"], 1);

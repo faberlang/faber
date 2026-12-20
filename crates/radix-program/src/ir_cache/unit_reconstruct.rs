@@ -466,6 +466,32 @@ pub fn reconstruct_package_unit_from_entry(
     relocation_table: &ImportedReferenceTable,
     ctx: &UnitReconstructContext<'_>,
 ) -> UnitReconstructOutcome {
+    let no_allowed_external = BTreeSet::new();
+    reconstruct_package_unit_from_entry_with_external_providers(
+        record,
+        entry,
+        bytes,
+        relocation_table,
+        &no_allowed_external,
+        ctx,
+    )
+}
+
+/// Reconstruct one analyzed package unit while permitting only the explicitly named non-local
+/// external library provider spellings in `artifact.provider_units` (`#344`).
+///
+/// Reduced package transport still strictly forbids recursive local provider snapshots: any
+/// carried provider key absent from `allowed_external_providers` fails closed with
+/// [`UnitReconstructMissReason::UnexpectedCarriedProviders`].
+#[must_use]
+pub fn reconstruct_package_unit_from_entry_with_external_providers(
+    record: &PersistedPackageAdmissionRecord,
+    entry: &PersistedModuleEntry,
+    bytes: &[u8],
+    relocation_table: &ImportedReferenceTable,
+    allowed_external_providers: &BTreeSet<String>,
+    ctx: &UnitReconstructContext<'_>,
+) -> UnitReconstructOutcome {
     if let Err(reason) = verify_record_and_payload(record, entry, bytes, relocation_table, ctx) {
         return UnitReconstructOutcome::FallbackToSource(reason);
     }
@@ -486,6 +512,7 @@ pub fn reconstruct_package_unit_from_entry(
         Err(reason) => return UnitReconstructOutcome::FallbackToSource(reason),
     };
 
+    crate::analyze::phase_counts::record_hir_document_decode();
     let (artifact, validated_external_defs) =
         match decode_package_hir_sexp(sexp_content, relocation_table, ctx.provider_exports) {
             Ok(pair) => pair,
@@ -497,11 +524,18 @@ pub fn reconstruct_package_unit_from_entry(
         };
 
     // Reduced package transport must never reintroduce recursive local provider snapshots.
-    if !artifact.provider_units.is_empty() {
+    // Callers with verified external library imports may explicitly allow only those non-local
+    // spellings; every other carried key fails closed.
+    let unexpected_count = artifact
+        .provider_units
+        .keys()
+        .filter(|key| !allowed_external_providers.contains(key.as_str()))
+        .count();
+    if unexpected_count > 0 {
         return UnitReconstructOutcome::FallbackToSource(
             UnitReconstructMissReason::UnexpectedCarriedProviders {
                 source_path: entry.source.clone(),
-                count: artifact.provider_units.len(),
+                count: unexpected_count,
             },
         );
     }
@@ -526,6 +560,7 @@ pub fn reconstruct_package_unit_from_entry(
         &unit,
         ctx.request,
         ctx.current_providers,
+        allowed_external_providers,
     ) {
         Ok(providers) => providers,
         Err(reason) => return UnitReconstructOutcome::FallbackToSource(reason),
@@ -740,6 +775,7 @@ fn collect_and_verify_current_providers(
     unit: &AnalyzedModule,
     request: &AnalyzeRequest,
     current_providers: &ProviderUnitView,
+    allowed_external_providers: &BTreeSet<String>,
 ) -> Result<ProviderUnitView, UnitReconstructMissReason> {
     let cached_uses_console = unit
         .resolver
@@ -759,7 +795,13 @@ fn collect_and_verify_current_providers(
     let required = collect_required_provider_keys(&unit.hir, &unit.interner, &unit.resolver);
     let mut attached = ProviderUnitView::default();
     for import_path in required {
-        let Some(carried) = current_providers.get(&import_path) else {
+        let carried = current_providers.get(&import_path).or_else(|| {
+            allowed_external_providers
+                .contains(&import_path)
+                .then(|| unit.provider_units.get(&import_path))
+                .flatten()
+        });
+        let Some(carried) = carried else {
             return Err(UnitReconstructMissReason::MissingProviderHandle {
                 source_path: source_path.to_owned(),
                 import_path,
