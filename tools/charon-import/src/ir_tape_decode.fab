@@ -1785,6 +1785,23 @@ fn decode_switch_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
     return ir_decode.IrStmt { id ← sid, kind ← "switch", lhs ← null, rhs ← null, call ← null, cond ← scr_op, expected_bool ← true, switch_place ← scr_place, branches ← branches, fallback ← fb, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Switch" }
 }
 
+fn is_overflow_store_assert_t(json_tape.JsonTape t, int ck_raw) → bool {
+    let int ck ← unwrap_node(t, ck_raw)
+
+    if ck ≺ 0 or ¬ json_tape.is_obj(t, ck) then return false
+
+    let int ovf ← unwrap_node(t, json_tape.obj_get(t, ck, "Overflow"))
+
+    if ovf ≺ 0 or ¬ json_tape.is_arr(t, ovf) then return false
+
+    let int op ← unwrap_node(t, json_tape.arr_get(t, ovf, 0))
+
+    if op ≺ 0 then return false
+
+    let string tag ← when json_tape.is_obj(t, op) then json_tape.obj_first_key(t, op) else json_tape.as_str(t, op, "")
+    return tag ≡ "Add" or tag ≡ "Sub" or tag ≡ "Mul"
+}
+
 fn decode_stmt_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_tape.JsonTape t, int raw_node) → ir_decode.IrStmt {
     let int u ← unwrap_node(t, raw_node)
     let int sid ← json_tape.as_int(t, json_tape.obj_get(t, u, "id"), -1)
@@ -1845,10 +1862,18 @@ fn decode_stmt_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_t
     let int assert_n ← unwrap_node(t, json_tape.obj_get(t, kind, "Assert"))
 
     if assert_n ≽ 0 and json_tape.is_obj(t, assert_n) {
-        let int cond_n ← json_tape.obj_get(t, assert_n, "cond")
+        let int inner_n ← unwrap_node(t, json_tape.obj_get(t, assert_n, "assert"))
+        let int obj_n ← when inner_n ≽ 0 and json_tape.is_obj(t, inner_n) then inner_n else assert_n
+        let int cond_n ← json_tape.obj_get(t, obj_n, "cond")
 
         if cond_n ≽ 0 {
-            return ir_decode.IrStmt { id ← sid, kind ← "assert", lhs ← null, rhs ← null, call ← null, cond ← decode_operand_t(mut cache, mut tbl, t, cond_n), expected_bool ← json_tape.as_bool(t, json_tape.obj_get(t, assert_n, "expected"), true), switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Assert" }
+            # Preserve legacy/structured arithmetic-overflow checks handled by typed trapping<W> stores.
+            if is_overflow_store_assert_t(t, json_tape.obj_get(t, obj_n, "check_kind")) {
+                return empty_stmt(cache, sid, "assert_check", "Assert")
+            }
+
+            let bool exp ← json_tape.as_bool(t, unwrap_node(t, json_tape.obj_get(t, obj_n, "expected")), true)
+            return ir_decode.IrStmt { id ← sid, kind ← "assert", lhs ← null, rhs ← null, call ← null, cond ← decode_operand_t(mut cache, mut tbl, t, cond_n), expected_bool ← exp, switch_place ← null, branches ← cache.empty_branches, fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← "Assert" }
         }
 
         return empty_stmt(cache, sid, "assert_check", "Assert")

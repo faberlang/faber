@@ -5802,28 +5802,28 @@ fn lower_switch_stmt_with_tail(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.I
                     }
                 }
 
-                if matched_vars.length() ≡ 1 {
-                    let type_lower.LoweredVariant v ← matched_vars[0]
-                    mut list<string> binders ← []
-                    mut map<string, string> fbinders ← empty
+                let int g_ref_root ← when ctx.locals[ekey].is_ref_alias and ctx.locals[ekey].ref_local_id ≽ 0 then ctx.locals[ekey].ref_local_id else -1
+
+                for from matched_vars let v {
+                    mut list<string> mv_binders ← []
+                    mut map<string, string> mv_fbinders ← empty
                     mut int fi ← 0
 
-                    for from v.fields let f {
+                    for from v.fields let ? {
                         let string bn ← "v§_§_§"(depth, v.variant_id, fi)
-                        binders.append(bn)
-                        fbinders["§"(fi)] ← bn
+                        mv_binders.append(bn)
+                        mv_fbinders["§"(fi)] ← bn
                         fi ↑
                     }
 
-                    if binders.length() ≡ 0 {
+                    if mv_binders.length() ≡ 0 {
                         lines.append("§    case §§ {"(sp, case_prefix, v.faber_name))
                     }
                     else {
-                        lines.append("§    case §§ let § {"(sp, case_prefix, v.faber_name, binders.join(", ")))
+                        lines.append("§    case §§ let § {"(sp, case_prefix, v.faber_name, mv_binders.join(", ")))
                     }
 
-                    let int g_ref_root ← when ctx.locals[ekey].is_ref_alias and ctx.locals[ekey].ref_local_id ≽ 0 then ctx.locals[ekey].ref_local_id else -1
-                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← fbinders, proj_key ← body_cfg_helpers.projs_guard_key(enum_projs), enum_ref_root ← g_ref_root })
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← mv_fbinders, proj_key ← body_cfg_helpers.projs_guard_key(enum_projs), enum_ref_root ← g_ref_root })
                     ctx.in_branch_depth ↑
                     let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
 
@@ -5835,12 +5835,12 @@ fn lower_switch_stmt_with_tail(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.I
                         let ir_decode.IrBlock tail_blk ← ir_decode.IrBlock { id ← -1, stmts ← tail_stmts }
                         let list<string> tlines ← lower_block(mut cenv, mut ctx, tail_blk, depth + 2)
                         let VariantGuard active_g ← ctx.guards[ctx.guards.length() - 1]
-                        let list<string> wb_lines ← body_cfg_helpers.build_variant_writeback_lines(indent_str(depth + 2), subject, case_prefix, v, binders, active_g.writebacks)
+                        let list<string> wb_lines ← body_cfg_helpers.build_variant_writeback_lines(indent_str(depth + 2), subject, case_prefix, v, mv_binders, active_g.writebacks)
                         body_cfg_helpers.append_lines_before_exit(mut lines, tlines, wb_lines)
                     }
                     else {
                         let VariantGuard active_g ← ctx.guards[ctx.guards.length() - 1]
-                        let list<string> wb_lines ← body_cfg_helpers.build_variant_writeback_lines(indent_str(depth + 2), subject, case_prefix, v, binders, active_g.writebacks)
+                        let list<string> wb_lines ← body_cfg_helpers.build_variant_writeback_lines(indent_str(depth + 2), subject, case_prefix, v, mv_binders, active_g.writebacks)
 
                         if wb_lines.length() ≻ 0 {
                             body_cfg_helpers.append_lines_before_exit(mut lines, [], wb_lines)
@@ -5855,49 +5855,7 @@ fn lower_switch_stmt_with_tail(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.I
                     }
 
                     ctx.guards ← popped
-
                     lines.append("§    }"(sp))
-                }
-                else {
-                    let int g_ref_root ← when ctx.locals[ekey].is_ref_alias and ctx.locals[ekey].ref_local_id ≽ 0 then ctx.locals[ekey].ref_local_id else -1
-
-                    for from matched_vars let v {
-                        mut list<string> mv_binders ← []
-                        mut map<string, string> mv_fbinders ← empty
-                        mut int fi ← 0
-
-                        for from v.fields let ? {
-                            let string bn ← "v§_§_§"(depth, v.variant_id, fi)
-                            mv_binders.append(bn)
-                            mv_fbinders["§"(fi)] ← bn
-                            fi ↑
-                        }
-
-                        if mv_binders.length() ≡ 0 {
-                            lines.append("§    case §§ {"(sp, case_prefix, v.faber_name))
-                        }
-                        else {
-                            lines.append("§    case §§ let § {"(sp, case_prefix, v.faber_name, mv_binders.join(", ")))
-                        }
-
-                        ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← mv_fbinders, enum_ref_root ← g_ref_root })
-                        ctx.in_branch_depth ↑
-                        let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
-                        ctx.in_branch_depth ↓
-                        mut list<VariantGuard> popped ← []
-
-                        for exclusive ctx.guards.length() - 1 let gi {
-                            popped.append(ctx.guards[gi])
-                        }
-
-                        ctx.guards ← popped
-
-                        for from blines let bl {
-                            lines.append(bl)
-                        }
-
-                        lines.append("§    }"(sp))
-                    }
                 }
             }
 
