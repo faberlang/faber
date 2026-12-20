@@ -199,6 +199,13 @@ fn carrier_bits_to_f32_pattern(bits: u64) -> u32 {
     f64_to_f32_bits(value)
 }
 
+/// Convert an `f64` carrier bit pattern to its binary32 pattern using the
+/// runtime's existing rounding and NaN payload rules.
+#[must_use]
+pub fn f32_bits_from_carrier(bits: u64) -> u32 {
+    carrier_bits_to_f32_pattern(bits)
+}
+
 /// The `f64` carrier bit pattern for an IEEE binary16 pattern, preserving NaN sign and payload
 /// bits (including signaling NaNs) without quieting them.
 pub(crate) fn f16_pattern_to_carrier_bits(pattern: u16) -> u64 {

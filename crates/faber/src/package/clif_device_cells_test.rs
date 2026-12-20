@@ -620,6 +620,166 @@ fn tensor_from_bytes_decodes_dense_and_small_widths_with_endian_and_length_check
 }
 
 #[test]
+fn tensor_to_bytes_bridge_symbol_shadows_runtime() {
+    let bridge = bridge_symbols();
+    let mut symbols = faber_rt_clif::runtime_symbols();
+    symbols.extend(bridge.iter().copied());
+    let name = device::TENSOR_TO_BYTES.name;
+    assert_eq!(bridge.iter().filter(|(key, _)| *key == name).count(), 1);
+    assert_eq!(
+        symbols
+            .iter()
+            .rev()
+            .find(|(key, _)| *key == name)
+            .map(|(_, ptr)| *ptr),
+        Some(tensor_to_bytes as *const u8)
+    );
+}
+
+#[test]
+fn tensor_to_bytes_matches_legacy_route_across_u32_f32_views_edges_and_deferred() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        use radix_mir_values::dense::DenseStorage;
+        use radix_mir_values::tensor_edge::{
+            BuiltinEdgePolicy, RunnerTensorEdgeDescriptor, TensorEdgeResolution,
+        };
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-to-bytes-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let check_parity = |tensor: &TensorValue, tag: i64, width: i32, flags: i32, label: &str| {
+            let handle = with_bridge(arena, |state| {
+                tensor_handle(state, &Rc::new(RefCell::new(tensor.clone())))
+            });
+            let direct = unsafe { list_cells(arena, tensor_to_bytes(arena, handle, width, flags)) };
+            let legacy_flat = unsafe { tensor_flatten(arena, handle, tag as i32) };
+            let legacy = unsafe {
+                list_cells(
+                    arena,
+                    faber_rt_clif::__faber_clif_v1_list_encode_bytes(
+                        arena,
+                        legacy_flat,
+                        width,
+                        flags,
+                    ),
+                )
+            };
+            assert_eq!(direct, legacy, "{label}");
+            direct
+        };
+
+        let u32_values = vec![0_u32, 1, 0x0102_0304, 0x8000_0000, 0xdead_beef, u32::MAX];
+        let u32_tensor =
+            TensorValue::try_contiguous_typed(DenseStorage::U32(u32_values.clone()), vec![2, 3])
+                .expect("u32 tensor");
+        for (big, flags) in [(false, 0), (true, 1)] {
+            let actual = check_parity(&u32_tensor, abi::TAG_INT, 4, flags, "u32 contiguous");
+            let expected: Vec<(i32, i64)> = u32_values
+                .iter()
+                .flat_map(|&v| {
+                    if big {
+                        v.to_be_bytes()
+                    } else {
+                        v.to_le_bytes()
+                    }
+                })
+                .map(|b| (abi::TAG_BITS as i32, i64::from(b)))
+                .collect();
+            assert_eq!(actual, expected, "u32 exact bytes big={big}");
+        }
+
+        let f32_values = vec![
+            0.0_f32,
+            -0.0_f32,
+            1.5_f32,
+            f32::from_bits(1),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::from_bits(0x7fc0_1234),
+            f32::from_bits(0xffc0_0001),
+            f32::from_bits(0x7f80_0001),
+        ];
+        let f32_tensor =
+            TensorValue::try_contiguous_typed(DenseStorage::F32(f32_values), vec![3, 3])
+                .expect("f32 tensor");
+        for flags in [4, 5] {
+            let actual = check_parity(&f32_tensor, abi::TAG_FLOAT32, 4, flags, "f32 contiguous");
+            assert_eq!(actual.len(), 36);
+        }
+
+        // Empty shape, rank-0 scalar, and contiguous partial prefix.
+        let empty = TensorValue::try_contiguous_typed(DenseStorage::U32(Vec::new()), vec![0, 3])
+            .expect("empty u32");
+        assert!(check_parity(&empty, abi::TAG_INT, 4, 0, "empty u32").is_empty());
+        let scalar = TensorValue::try_contiguous_typed(DenseStorage::F32(vec![-0.0_f32]), vec![])
+            .expect("scalar f32");
+        assert_eq!(
+            check_parity(&scalar, abi::TAG_FLOAT32, 4, 4, "scalar -0.0 f32"),
+            vec![
+                (abi::TAG_BITS as i32, 0),
+                (abi::TAG_BITS as i32, 0),
+                (abi::TAG_BITS as i32, 0),
+                (abi::TAG_BITS as i32, 0x80),
+            ]
+        );
+        let prefix = u32_tensor.sliced_axis_zero(0, 1, 1).expect("prefix slice");
+        assert!(prefix.is_dense_row_major());
+        assert_eq!(
+            check_parity(&prefix, abi::TAG_INT, 4, 0, "prefix u32").len(),
+            12
+        );
+
+        // Strided, offset, and transposed non-contiguous views.
+        let flat_u32 = TensorValue::try_contiguous_typed(
+            DenseStorage::U32(vec![10, 20, 30, 40, 50, 60]),
+            vec![6],
+        )
+        .expect("flat u32");
+        let strided = flat_u32.sliced_axis_zero(0, 6, 2).expect("strided slice");
+        check_parity(&strided, abi::TAG_INT, 4, 0, "strided u32");
+        let offset = flat_u32.sliced_axis_zero(1, 4, 1).expect("offset slice");
+        check_parity(&offset, abi::TAG_INT, 4, 1, "offset u32 be");
+        let transposed = u32_tensor.transposed_view().expect("transposed u32");
+        check_parity(&transposed, abi::TAG_INT, 4, 0, "transposed u32");
+
+        // Shifted view with built-in clamp edge policy.
+        let mut shifted = u32_tensor.clone();
+        shifted.push_edge_shift(RunnerTensorEdgeDescriptor::shifted(vec![1, 0]));
+        assert!(
+            shifted.resolve_edge_shift(TensorEdgeResolution::Builtin(BuiltinEdgePolicy::Clamp))
+        );
+        check_parity(&shifted, abi::TAG_INT, 4, 0, "clamped shifted u32");
+
+        // Deferred zeros stay unmaterialized on serialization.
+        let deferred = TensorValue::try_contiguous_typed(
+            DenseStorage::fresh_zeros(DenseKind::U32, 4),
+            vec![2, 2],
+        )
+        .expect("deferred zeros u32");
+        let deferred_bytes = check_parity(&deferred, abi::TAG_INT, 4, 0, "deferred zeros u32");
+        assert_eq!(deferred_bytes.len(), 16);
+        assert!(
+            deferred_bytes
+                .iter()
+                .all(|&(tag, byte)| tag == abi::TAG_BITS as i32 && byte == 0),
+            "deferred zeros encode as zero bytes"
+        );
+        assert!(
+            deferred.data.is_deferred_zeros(),
+            "serialization must not materialize deferred zeros"
+        );
+
+        0
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn tensor_from_bytes_2mib_round_trip_matches_every_byte() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         let arena = unsafe { &*pointer.cast::<Arena>() };
@@ -676,6 +836,87 @@ fn tensor_from_bytes_2mib_round_trip_matches_every_byte() {
         );
 
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn tensor_to_bytes_downloads_repeated_device_writes_without_scalar_reads() {
+    use radix_mir_values::dense::DenseStorage;
+    use radix_mir_values::kernel_dispatch::{DeviceToken, ElementRange, KernelDispatcher};
+    use std::cell::Cell;
+
+    struct DeviceState {
+        data: std::sync::Arc<radix_mir_values::dense::DenseCell>,
+        downloads: Rc<Cell<usize>>,
+        generation: Rc<Cell<u32>>,
+    }
+
+    impl KernelDispatcher for DeviceState {
+        fn dispatch(
+            &mut self,
+            _: radix_mir::MirFunctionId,
+            _: &mut [Value],
+            _: Span,
+        ) -> Result<Option<Value>, radix_mir_values::RunnerError> {
+            Ok(None)
+        }
+
+        fn make_host_current(
+            &mut self,
+            _: DeviceToken,
+            _: ElementRange,
+        ) -> Result<(), radix_mir_values::RunnerError> {
+            let generation = self.generation.get();
+            self.downloads.set(self.downloads.get() + 1);
+            assert!(
+                self.data
+                    .set(0, &Value::Int(i64::from(0x1000 + generation)))
+            );
+            assert!(
+                self.data
+                    .set(1, &Value::Int(i64::from(0x2000 + generation)))
+            );
+            Ok(())
+        }
+    }
+
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-to-bytes-residency"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let tensor = TensorValue::try_contiguous_typed(DenseStorage::U32(vec![0, 0]), vec![2])
+            .expect("u32 tensor");
+        let downloads = Rc::new(Cell::new(0));
+        let generation = Rc::new(Cell::new(1));
+        let hook: radix_mir_values::kernel_dispatch::ResidencyHook =
+            Rc::new(RefCell::new(DeviceState {
+                data: tensor.data.clone(),
+                downloads: Rc::clone(&downloads),
+                generation: Rc::clone(&generation),
+            }));
+        let handle = with_bridge(arena, |state| {
+            tensor_handle(state, &Rc::new(RefCell::new(tensor.clone())))
+        });
+        for expected_gen in [1_u32, 2_u32] {
+            generation.set(expected_gen);
+            tensor.mark_device_resident(DeviceToken(expected_gen.into()), Rc::clone(&hook), false);
+            let encoded = unsafe { list_cells(arena, tensor_to_bytes(arena, handle, 4, 0)) };
+            let expected: Vec<(i32, i64)> = [0x1000 + expected_gen, 0x2000 + expected_gen]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .map(|b| (abi::TAG_BITS as i32, i64::from(b)))
+                .collect();
+            assert_eq!(encoded, expected, "generation {expected_gen}");
+            assert_eq!(downloads.get(), expected_gen as usize);
+        }
         0
     }
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
@@ -770,4 +1011,72 @@ fn tensor_from_bytes_traps_on_non_byte_and_bad_shape_elements() {
             "case={case} stderr={stderr}"
         );
     }
+}
+
+#[test]
+fn tensor_to_bytes_propagates_residency_download_failures() {
+    use radix_mir_values::dense::DenseStorage;
+    use radix_mir_values::kernel_dispatch::{DeviceToken, ElementRange, KernelDispatcher};
+
+    struct FailDownload;
+    impl KernelDispatcher for FailDownload {
+        fn dispatch(
+            &mut self,
+            _: radix_mir::MirFunctionId,
+            _: &mut [Value],
+            _: Span,
+        ) -> Result<Option<Value>, radix_mir_values::RunnerError> {
+            Ok(None)
+        }
+
+        fn make_host_current(
+            &mut self,
+            _: DeviceToken,
+            _: ElementRange,
+        ) -> Result<(), radix_mir_values::RunnerError> {
+            Err(radix_mir_values::RunnerError::internal(
+                Span::default(),
+                "dense byte download failed",
+            ))
+        }
+    }
+
+    const PROBE: &str = "FABER_TEST_TENSOR_TO_BYTES_DOWNLOAD_FAILURE";
+    const TEST_PATH: &str = "package::clif_device::cells::tests::tensor_to_bytes_propagates_residency_download_failures";
+    if std::env::var_os(PROBE).is_some() {
+        unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+            let arena = unsafe { &*pointer.cast::<Arena>() };
+            install_host_tensors(
+                Vec::new(),
+                PathBuf::from("tensor-to-bytes-download-failure"),
+                FailureRendering {
+                    mode: radix::services::DiagnosticMode::Normal,
+                    pack: None,
+                },
+            );
+            let tensor =
+                TensorValue::try_contiguous_typed(DenseStorage::F32(vec![1.0, 2.0]), vec![2])
+                    .expect("f32 tensor");
+            tensor.mark_device_resident(DeviceToken(9), Rc::new(RefCell::new(FailDownload)), false);
+            let handle = with_bridge(arena, |state| {
+                tensor_handle(state, &Rc::new(RefCell::new(tensor)))
+            });
+            let _ = unsafe { tensor_to_bytes(arena, handle, 4, 4) };
+            eprintln!("failed download returned instead of failing the run");
+            std::process::exit(101);
+        }
+        let status = unsafe { faber_rt_clif::run_program(Vec::new(), entry) };
+        panic!("failed download must exit nonzero, entry returned {status}");
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", TEST_PATH, "--nocapture"])
+        .env(PROBE, "1")
+        .output()
+        .expect("spawn tensor_to_bytes download failure probe");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "expected failure exit: {stderr}");
+    assert!(
+        stderr.contains("dense byte download failed"),
+        "missing download failure error in stderr: {stderr}"
+    );
 }

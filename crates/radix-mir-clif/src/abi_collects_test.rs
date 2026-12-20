@@ -31,6 +31,7 @@ fn packed_view_exports_that_register_no_slot_do_not_report_collection() {
     for symbol in [
         &device::PACKED_TENSOR_TRANSPOSE,
         &device::PACKED_TENSOR_TO_BYTES,
+        &device::TENSOR_TO_BYTES,
     ] {
         assert!(
             !device::collects_tensors(symbol),

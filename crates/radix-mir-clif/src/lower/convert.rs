@@ -2215,7 +2215,7 @@ impl FunctionLower<'_, '_> {
                 float,
                 wide,
             } => {
-                let list = self.dense_tensor_list(tensor, element)?;
+                let resolved = resolve(self.state.input.types, element);
                 let big = if wide {
                     self.byte_order_flag(conversion, "tensor byte conversion without a byte order")?
                 } else {
@@ -2223,7 +2223,7 @@ impl FunctionLower<'_, '_> {
                 };
                 let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
                 let bf16_flag = if matches!(
-                    resolve(self.state.input.types, element),
+                    resolved,
                     Type::SizedNumeric(Primitive::Float, NumericWidth::BF16)
                 ) {
                     8
@@ -2234,7 +2234,16 @@ impl FunctionLower<'_, '_> {
                     .builder
                     .ins()
                     .iconst(types::I32, big | if float { 4 } else { 0 } | bf16_flag);
-                self.call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])?
+                if matches!(
+                    resolved,
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
+                        | Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+                ) {
+                    self.call_runtime(&abi::device::TENSOR_TO_BYTES, &[tensor, width, flags])?
+                } else {
+                    let list = self.dense_tensor_list(tensor, element)?;
+                    self.call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])?
+                }
             }
         }
         .ok_or_else(|| Decline::new("tensor byte encoding result"))?;

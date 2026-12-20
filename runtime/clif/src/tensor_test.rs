@@ -3622,3 +3622,101 @@ fn standalone_tensor_from_bytes_parity_and_length_contract() {
         0
     );
 }
+
+#[test]
+fn dense_tensor_to_bytes_matches_legacy_route_and_preserves_patterns() {
+    let arena = arena();
+    let tag_b8 = crate::TAG_BITS;
+    let bytes_of = |list: *mut List| -> Vec<(i32, i64)> {
+        unsafe { crate::list_ref(list) }.items.as_slice().to_vec()
+    };
+
+    // U32 nontrivial patterns in both byte orders.
+    let u32_values = [0_u32, 1, 0x0102_0304, 0x8000_0000, 0xdead_beef, u32::MAX];
+    let shape = shape_list(arena, &[2, 3]);
+    let u32_tensor = unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape, 5) };
+    for (i, &value) in u32_values.iter().enumerate() {
+        unsafe {
+            super::__faber_clif_v1_tensor_set_index_unchecked(
+                arena,
+                u32_tensor,
+                i as i64,
+                i64::from(value),
+            );
+        }
+    }
+    for (big, flag) in [(false, 0), (true, 1)] {
+        let direct = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, u32_tensor, 4, flag) };
+        let legacy_flat =
+            unsafe { super::__faber_clif_v1_tensor_flatten(arena, u32_tensor, TAG_INT) };
+        let legacy =
+            unsafe { crate::__faber_clif_v1_list_encode_bytes(arena, legacy_flat, 4, flag) };
+        assert_eq!(bytes_of(direct), bytes_of(legacy), "u32 big={big}");
+        let expected: Vec<(i32, i64)> = u32_values
+            .iter()
+            .flat_map(|&v| {
+                if big {
+                    v.to_be_bytes()
+                } else {
+                    v.to_le_bytes()
+                }
+            })
+            .map(|b| (tag_b8, i64::from(b)))
+            .collect();
+        assert_eq!(bytes_of(direct), expected, "u32 exact bytes big={big}");
+    }
+
+    // F32 signed zero, subnormal, infinities, quiet/negative/signaling NaN.
+    let f32_values = [
+        0.0_f32,
+        -0.0_f32,
+        1.5_f32,
+        f32::from_bits(1),
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::from_bits(0x7fc0_1234),
+        f32::from_bits(0xffc0_0001),
+        f32::from_bits(0x7f80_0001),
+    ];
+    let f32_shape = shape_list(arena, &[3, 3]);
+    let f32_tensor = unsafe { __faber_clif_v1_tensor_create(arena, TAG_FLOAT, 0, f32_shape, 0) };
+    for (i, &value) in f32_values.iter().enumerate() {
+        let bits = f64::from(value).to_bits() as i64;
+        unsafe {
+            super::__faber_clif_v1_tensor_set_index_unchecked(arena, f32_tensor, i as i64, bits)
+        };
+    }
+    for (big, flag) in [(false, 4), (true, 5)] {
+        let direct = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, f32_tensor, 4, flag) };
+        let legacy_flat =
+            unsafe { super::__faber_clif_v1_tensor_flatten(arena, f32_tensor, super::TAG_FLOAT32) };
+        let legacy =
+            unsafe { crate::__faber_clif_v1_list_encode_bytes(arena, legacy_flat, 4, flag) };
+        assert_eq!(bytes_of(direct), bytes_of(legacy), "f32 big={big}");
+    }
+
+    // Empty shape and transposed non-contiguous view.
+    let empty =
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[0, 3]), 5) };
+    assert!(
+        bytes_of(unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, empty, 4, 0) }).is_empty()
+    );
+
+    let transposed = unsafe { super::__faber_clif_v1_tensor_transpose(arena, u32_tensor) };
+    let direct_t = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, transposed, 4, 0) };
+    let legacy_t_flat =
+        unsafe { super::__faber_clif_v1_tensor_flatten(arena, transposed, TAG_INT) };
+    let legacy_t = unsafe { crate::__faber_clif_v1_list_encode_bytes(arena, legacy_t_flat, 4, 0) };
+    assert_eq!(bytes_of(direct_t), bytes_of(legacy_t), "transposed u32");
+
+    // Allocation budget: one exact-sized cell buffer plus the List header (2 allocations total).
+    let before = unsafe { &*arena }.allocations();
+    let encoded = unsafe { super::__faber_clif_v1_tensor_to_bytes(arena, u32_tensor, 4, 0) };
+    let after = unsafe { &*arena }.allocations();
+    assert_eq!(bytes_of(encoded).len(), u32_values.len() * 4);
+    assert_eq!(
+        after - before,
+        2,
+        "only the exact cell buffer and list header allocate"
+    );
+}

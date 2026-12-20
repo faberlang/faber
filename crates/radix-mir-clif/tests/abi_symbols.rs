@@ -296,3 +296,21 @@ fn packed_byte_list_signatures_match_runtime() {
         );
     }
 }
+
+#[test]
+fn dense_tensor_to_bytes_signature_matches_runtime() {
+    use AbiTy::{I32, I64, Ptr};
+    let symbol = &radix_mir_clif::abi::device::TENSOR_TO_BYTES;
+    assert_eq!(symbol.name, "__faber_clif_v1_tensor_to_bytes");
+    assert_eq!(symbol.params, &[I64, I32, I32]);
+    assert_eq!(symbol.ret, Some(Ptr));
+    assert!(
+        RUNTIME_SYMBOLS
+            .iter()
+            .any(|entry| entry.name == symbol.name),
+        "{} missing from RUNTIME_SYMBOLS",
+        symbol.name
+    );
+    let exports = runtime_exports();
+    assert!(exports.contains(symbol.name));
+}
