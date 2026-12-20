@@ -1,0 +1,972 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared pure-Faber test-emission planning, modifier, refusal, and naming helpers.
+#
+# Built on top of `norma:hir/*`, `norma:ir/package`, and `norma:emitter/protocol`
+# so every target emitter applies identical discovery, package-wide `solum` focus,
+# modifier precedence, refusal, async-dispatch, and naming rules matching
+# `crates/proba/src/lib.rs` and `crates/radix-program/src/test_plan.rs`.
+#
+# Self-contained (Norma-only imports; no relative `./` imports) so external
+# emitter plugins can import `faber:emitter/test_plan` directly.
+
+import from "norma:emitter/protocol"
+import from "norma:emitter/writer"
+import from "norma:hir/envelope"
+import from "norma:hir/module"
+import from "norma:hir/types"
+import from "norma:ir/package"
+
+# =============================================================================
+# CONSTANTS
+# =============================================================================
+@ public
+const string UNIT_KIND_MODULE = "module"
+
+@ public
+const string UNIT_KIND_TEST_SECTION = "test_section"
+
+@ public
+const string UNIT_KIND_TEST_FILE = "test_file"
+
+@ public
+const string SOLUM_SKIP_REASON = "faber: not selected by solum"
+
+@ public
+const string FORBID_SOLUM_REASON = "faber: solum is forbidden here — a focused case would hide every other case"
+
+@ public
+const string FLAKY_REFUSAL_REASON = "faber: fragilis is rejected — flaky retries are not executed"
+
+@ public
+const string MEASURE_REFUSAL_REASON = "faber: metior is rejected — benchmarks are not executed by faber test"
+
+@ public
+const string SKIP_REASON_PREFIX = "faber: omitte - "
+
+@ public
+const string FUTURE_REASON_PREFIX = "faber: futurum - "
+
+@ public
+const string ONLY_IN_SKIP_PREFIX = "faber: solum_in - only in "
+
+@ public
+const string TIMEOUT_INVALID_PREFIX = "faber: temporis requires a positive wall-clock timeout in seconds, got "
+
+@ public
+const string REPEAT_INVALID_PREFIX = "faber: repete requires a positive count, got "
+
+const wrapping<u64> FNV1A_OFFSET = 14695981039346656037
+const wrapping<u64> FNV1A_PRIME = 1099511628211
+const int MAX_UNIT_STEM_LEN = 24
+const int MAX_CASE_STEM_LEN = 32
+
+# =============================================================================
+# INPUT & CONTRACT TYPES
+# =============================================================================
+@ public
+union ResolvedModifier {
+    ExpectedFailure,
+    Skip {
+        string reason
+    },
+    Future {
+        string reason
+    },
+    Only,
+    Tag {
+        string label
+    },
+    Timeout {
+        int value
+    },
+    Measure,
+    Repeat {
+        int count
+    },
+    Flaky {
+        int tolerance
+    },
+    OnlyIn {
+        string target
+    }
+}
+
+@ public
+class CaseInput {
+    let int def_id
+    let string function_name = ""
+    let string name
+    let list<string> suite_path = []
+    let list<ResolvedModifier> modifiers = []
+
+    # Authoritative async dispatch bit copied from `Function.is_async`.
+    # Never derive dispatch solely from `metadata_is_async` (an inherited async
+    # hook promotes a sync-authored case to async).
+    let bool func_is_async = false
+    let bool metadata_is_async = false
+    let int body_node = -1
+    let module.TestBodyBoundary ∪ none case_body = null
+    let list<module.TestHookBody> hook_bodies = []
+    let module.Span ∪ none span = null
+    let int span_node = -1
+}
+
+@ public
+class UnitTestInput {
+    let string unit_id
+    let string source
+    let string kind = "module"
+    let string ∪ none owner = null
+    let list<CaseInput> cases = []
+}
+
+@ public
+class PlanOptions {
+    let string target = ""
+    let int ∪ none default_timeout_secs = null
+    let bool requested_focus = false
+    let bool forbid_only = false
+
+    # When `false` (default for target-agnostic emission), `OnlyIn(target)` is
+    # preserved on `TestDisposition.Run` so the target runner can enforce it.
+    # When `true`, `OnlyIn(target)` is evaluated after all invalid/unsupported
+    # modifier checks using `host_os` and the explicit `only_in_alias` (never
+    # arbitrary process environment variables).
+    let bool evaluate_only_in = false
+    let string host_os = ""
+    let string ∪ none only_in_alias = null
+}
+
+@ public
+class TestSelection {
+    let string ∪ none name = null
+    let string ∪ none suite = null
+    let string ∪ none tag = null
+}
+
+@ public
+class TestIdentity {
+    let string unit_id
+    let string suite_path
+    let string test_name
+    let int def_id
+    let string display_path
+    let string display_name
+    let string native_name
+    let string canonical_key
+    let string hash_hex
+}
+
+@ public
+class TestBodyContract {
+    let int body_node
+    let bool is_async
+    let bool authored_async
+    let module.TestBodyBoundary ∪ none case_body
+    let list<module.TestHookBody> hook_bodies
+    let bool has_hooks
+    let bool run_expanded_body_per_attempt = true
+    let bool skip_teardown_on_failure = true
+}
+
+@ public
+union TestDisposition {
+    Run {
+        int ∪ none timeout_secs
+        int repeats
+        bool expect_failure
+        string ∪ none only_in
+    },
+    Skipped {
+        string reason
+        string source
+    },
+    Refused {
+        protocol.Refusal refusal
+    }
+}
+
+@ public
+class PlannedTestCase {
+    let TestIdentity identity
+    let string function_name
+    let bool only
+    let list<string> tags
+    let bool is_async
+    let TestBodyContract body
+    let TestDisposition disposition
+}
+
+@ public
+class PlannedTestUnit {
+    let string unit_id
+    let string source
+    let string kind
+    let string ∪ none owner
+    let list<PlannedTestCase> cases
+}
+
+@ public
+class PackageTestPlan {
+    let bool focused
+    let bool forbid_only
+    let int total_cases
+    let int focused_cases
+    let list<string> focused_units
+    let list<PlannedTestUnit> units
+}
+
+# =============================================================================
+# DETERMINISTIC NAMING HELPERS
+# =============================================================================
+@ public
+fn valid_unit_kind(string kind) → bool {
+    return kind ≡ UNIT_KIND_MODULE or kind ≡ UNIT_KIND_TEST_SECTION or kind ≡ UNIT_KIND_TEST_FILE
+}
+
+@ public
+fn display_path(string suite_path, string test_name) → string {
+    if suite_path ≡ "" then return test_name
+
+    return "§/§"(suite_path, test_name)
+}
+
+@ public
+fn join_suite_segments(list<string> segments) → string {
+    return segments.join("/")
+}
+
+@ public
+fn canonical_case_key(string unit_id, string suite_path, string test_name, int def_id) → string {
+    return "u§:§|s§:§|n§:§|d§"(unit_id.length(), unit_id, suite_path.length(), suite_path, test_name.length(), test_name, def_id)
+}
+
+@ public
+fn fnv1a_64_hex(string text) → string {
+    mut wrapping<u64> hash ← FNV1A_OFFSET
+    let list<b8> bytes ↤ text
+
+    for from bytes let raw {
+        let wrapping<u64> byte_val ↤ raw ↦ u8
+        hash ← (hash ⊻ byte_val) * FNV1A_PRIME
+    }
+
+    mut list<string> hex_bytes ← []
+
+    for exclusive 8 let i {
+        let int shift ← (7 - i) * 8
+        let wrapping<u64> low ← (hash ⇒ (shift ↦ wrapping<u64>)) ∧ 255
+        let int byte_val ↤ low ⊥ 0
+        hex_bytes.append(writer.hex_byte(byte_val))
+    }
+
+    return hex_bytes.join("")
+}
+
+fn ascii_lower_byte(int b) → int {
+    if b ≽ 65 and b ≼ 90 then return b + 32
+
+    return b
+}
+
+fn is_lower_alnum(int b) → bool {
+    return (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57)
+}
+
+fn sanitize_stem(string raw, int max_len, string fallback) → string {
+    let list<string> lowers ← ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    let list<b8> bytes ↤ raw
+    mut list<string> parts ← []
+    mut bool prev_sep ← true
+
+    for from bytes let raw_byte {
+        if parts.length() ≽ max_len then break
+
+        let int b ← ascii_lower_byte((raw_byte ↦ u8) ↦ int)
+
+        if is_lower_alnum(b) {
+            if b ≽ 97 {
+                parts.append(lowers[b - 97])
+            }
+            else {
+                parts.append(digits[b - 48])
+            }
+
+            prev_sep ← false
+        }
+        elif ¬ prev_sep {
+            parts.append("_")
+            prev_sep ← true
+        }
+    }
+
+    mut int end ← parts.length()
+
+    for ∞ while end ≻ 0 and parts[end - 1] ≡ "_" {
+        end ↓
+    }
+
+    if end ≡ 0 then return fallback
+
+    let list<string> trimmed ← parts.take(end) ⊥ parts
+    return trimmed.join("")
+}
+
+fn format_def_id(int def_id) → string {
+    if def_id ≺ 0 then return "dm§"(0 - def_id)
+
+    return "d§"(def_id)
+}
+
+@ public
+fn format_test_identity(string unit_id, string suite_path, string test_name, int def_id) → TestIdentity {
+    let string path ← display_path(suite_path, test_name)
+    let string label ← "§::§"(unit_id, path)
+    let string key ← canonical_case_key(unit_id, suite_path, test_name, def_id)
+    let string hash ← fnv1a_64_hex(key)
+    let string unit_stem ← sanitize_stem(unit_id, MAX_UNIT_STEM_LEN, "unit")
+    let string case_stem ← sanitize_stem(path, MAX_CASE_STEM_LEN, "case")
+    let string native ← "test_§_§_§_§"(unit_stem, case_stem, format_def_id(def_id), hash)
+    return TestIdentity { unit_id = unit_id, suite_path = suite_path, test_name = test_name, def_id = def_id, display_path = path, display_name = label, native_name = native, canonical_key = key, hash_hex = hash }
+}
+
+# =============================================================================
+# ASYNC & HIR INVENTORY HELPERS
+# =============================================================================
+@ public
+fn effective_is_async(module.Function func) → bool {
+    return func.is_async
+}
+
+@ public
+fn has_async_hook(list<module.TestHookBody> hooks) → bool {
+    for from hooks let hook {
+        if hook.is_async then return true
+    }
+
+    return false
+}
+
+@ public
+fn resolve_modifier(types.Tables tables, module.TestModifier modifier) → ResolvedModifier ⇥ envelope.HirError {
+    match modifier {
+        case module.TestModifier.ExpectedFailure then return variant ExpectedFailure
+        case module.TestModifier.Skip let reason then return variant Skip { reason = types.symbol(tables, reason) }
+        case module.TestModifier.Future let payload then return variant Future { reason = types.symbol(tables, payload) }
+        case module.TestModifier.Only then return variant Only
+        case module.TestModifier.Tag let label then return variant Tag { label = types.symbol(tables, label) }
+        case module.TestModifier.Timeout let value then return variant Timeout { value = value }
+        case module.TestModifier.Measure then return variant Measure
+        case module.TestModifier.Repeat let count then return variant Repeat { count = count }
+        case module.TestModifier.Flaky let tolerance then return variant Flaky { tolerance = tolerance }
+        case module.TestModifier.OnlyIn let target then return variant OnlyIn { target = types.symbol(tables, target) }
+    }
+}
+
+@ public
+fn inventory_unit_cases(module.Unit unit) → list<CaseInput> ⇥ envelope.HirError {
+    mut list<CaseInput> cases ← []
+
+    for from unit.functions let func {
+        if func.test_case ≡ null then continue
+
+        let module.TestMetadata meta ← func.test_case
+        let string fn_name ← types.symbol(unit.tables, func.name)
+        let string test_name ← types.symbol(unit.tables, meta.name)
+        mut list<string> suite ← []
+
+        for from meta.suite_path let sym {
+            suite.append(types.symbol(unit.tables, sym))
+        }
+
+        mut list<ResolvedModifier> mods ← []
+
+        for from meta.modifiers let modifier {
+            mods.append(resolve_modifier(unit.tables, modifier))
+        }
+
+        cases.append(CaseInput { def_id = func.definition.raw, function_name = fn_name, name = test_name, suite_path = suite, modifiers = mods, func_is_async = effective_is_async(func), metadata_is_async = meta.is_async, body_node = func.body, case_body = meta.case_body, hook_bodies = meta.hook_bodies, span = meta.span, span_node = meta.span_node })
+    }
+
+    return cases
+}
+
+@ public
+fn inventory_module_unit(package.ModuleHandle handle, module.Unit unit) → UnitTestInput ⇥ string {
+    do {
+        let string unit_id ← package.module_effective_unit_id(handle)
+        let string source ← package.module_source(handle)
+        let string kind ← package.module_kind(handle)
+        let string ∪ none owner ← package.module_owner(handle)
+        let list<CaseInput> cases ← inventory_unit_cases(unit)
+        return UnitTestInput { unit_id = unit_id, source = source, kind = kind, owner = owner, cases = cases }
+    }
+    catch err {
+        throw "failed to inventory test unit: §"(err)
+    }
+}
+
+# =============================================================================
+# SELECTION, MODIFIER PLANNING & REFUSALS
+# =============================================================================
+@ public
+fn case_has_only(CaseInput test_case) → bool {
+    for from test_case.modifiers let modifier {
+        match modifier {
+            case Only then return true
+            case _ {}
+        }
+    }
+
+    return false
+}
+
+@ public
+fn collect_tags(list<ResolvedModifier> modifiers) → list<string> {
+    mut list<string> tags ← []
+
+    for from modifiers let modifier {
+        match modifier {
+            case Tag let label then tags.append(label)
+            case _ {}
+        }
+    }
+
+    return tags
+}
+
+@ public
+fn only_in_matches(string requested, string host_os, string ∪ none alias) → bool {
+    if host_os ≢ "" and requested ≡ host_os then return true
+
+    if alias ≢ null and requested ≡ alias then return true
+
+    return false
+}
+
+@ public
+fn selection_skip_reason(CaseInput test_case, TestSelection selection, bool has_solum) → string ∪ none {
+    if has_solum and ¬ case_has_only(test_case) then return SOLUM_SKIP_REASON
+
+    let string suite ← join_suite_segments(test_case.suite_path)
+
+    if selection.name ≢ null and test_case.name ≢ selection.name then return "faber: not selected by name §"(selection.name)
+
+    if selection.suite ≢ null and suite ≢ selection.suite then return "faber: not selected by suite §"(selection.suite)
+
+    if selection.tag ≢ null {
+        let string wanted ← selection.tag
+        mut bool found ← false
+
+        for from test_case.modifiers let modifier {
+            match modifier {
+                case Tag let label {
+                    if label ≡ wanted then found ← true
+                }
+                case _ {}
+            }
+        }
+
+        if ¬ found then return "faber: not selected by tag §"(wanted)
+    }
+
+    return null
+}
+
+@ public
+fn source_skip_reason(CaseInput test_case) → string ∪ none {
+    for from test_case.modifiers let modifier {
+        match modifier {
+            case Skip let reason then return SKIP_REASON_PREFIX + reason
+            case Future let reason then return FUTURE_REASON_PREFIX + reason
+            case _ {}
+        }
+    }
+
+    return null
+}
+
+fn source_skip_kind(CaseInput test_case) → string {
+    for from test_case.modifiers let modifier {
+        match modifier {
+            case Skip let ? then return "skip"
+            case Future let ? then return "future"
+            case _ {}
+        }
+    }
+
+    return ""
+}
+
+fn case_refusal(string target, string category, string code, string item, string message, string file, module.Span ∪ none span) → protocol.Refusal {
+    mut string kind ← "refusal"
+
+    if target ≢ "" then kind ← "target_refusal"
+
+    mut int span_start ← -1
+    mut int span_end ← -1
+
+    if span ≢ null {
+        let module.Span s ← span
+        span_start ← s.start
+        span_end ← s.end
+    }
+
+    return protocol.Refusal { kind = kind, category = category, code = code, target = target, item = item, message = message, file = file, span_start = span_start, span_end = span_end }
+}
+
+fn plan_modifiers(CaseInput test_case, string source, string item, PlanOptions opts) → TestDisposition {
+    mut int ∪ none timeout_secs ← opts.default_timeout_secs
+    mut int repeats ← 1
+    mut bool expect_failure ← false
+    mut string ∪ none only_in ← null
+
+    for from test_case.modifiers let modifier {
+        match modifier {
+            case ExpectedFailure then expect_failure ← true
+            case Only {
+                if opts.forbid_only then return variant Refused { refusal = case_refusal(opts.target, "unsupported", "solum_forbidden", item, FORBID_SOLUM_REASON, source, test_case.span) }
+            }
+            case Skip let ? {}
+            case Future let ? {}
+            case Tag let ? {}
+            case Timeout let value {
+                if value ≻ 0 {
+                    timeout_secs ← value
+                }
+                else {
+                    return variant Refused { refusal = case_refusal(opts.target, "invalid_modifier", "invalid_timeout", item, "§§"(TIMEOUT_INVALID_PREFIX, value), source, test_case.span) }
+                }
+            }
+            case Repeat let count {
+                if count ≻ 0 {
+                    repeats ← count
+                }
+                else {
+                    return variant Refused { refusal = case_refusal(opts.target, "invalid_modifier", "invalid_repeat", item, "§§"(REPEAT_INVALID_PREFIX, count), source, test_case.span) }
+                }
+            }
+            case Flaky let ? then return variant Refused { refusal = case_refusal(opts.target, "unsupported", "flaky_unsupported", item, FLAKY_REFUSAL_REASON, source, test_case.span) }
+            case Measure then return variant Refused { refusal = case_refusal(opts.target, "unsupported", "measure_unsupported", item, MEASURE_REFUSAL_REASON, source, test_case.span) }
+            case OnlyIn let target then only_in ← target
+        }
+    }
+
+    # Defer OnlyIn matching until after all invalid/unsupported modifiers are
+    # checked so an environment mismatch never hides a refusal.
+    if opts.evaluate_only_in and only_in ≢ null {
+        let string required ← only_in
+
+        if ¬ only_in_matches(required, opts.host_os, opts.only_in_alias) then return variant Skipped { reason = ONLY_IN_SKIP_PREFIX + required, source = "only_in" }
+    }
+
+    return variant Run { timeout_secs = timeout_secs, repeats = repeats, expect_failure = expect_failure, only_in = only_in }
+}
+
+@ public
+fn plan_case(UnitTestInput unit, CaseInput test_case, PlanOptions opts, bool focus_active) → PlannedTestCase {
+    let string suite ← join_suite_segments(test_case.suite_path)
+    let TestIdentity identity ← format_test_identity(unit.unit_id, suite, test_case.name, test_case.def_id)
+    let bool only ← case_has_only(test_case)
+    let list<string> tags ← collect_tags(test_case.modifiers)
+    let TestBodyContract body ← TestBodyContract { body_node = test_case.body_node, is_async = test_case.func_is_async, authored_async = test_case.metadata_is_async, case_body = test_case.case_body, hook_bodies = test_case.hook_bodies, has_hooks = test_case.hook_bodies.length() ≻ 0 }
+
+    if focus_active and ¬ only then return PlannedTestCase { identity = identity, function_name = test_case.function_name, only = only, tags = tags, is_async = test_case.func_is_async, body = body, disposition = variant Skipped { reason = SOLUM_SKIP_REASON, source = "solum" } }
+
+    let string ∪ none skip_reason ← source_skip_reason(test_case)
+
+    if skip_reason ≢ null then return PlannedTestCase { identity = identity, function_name = test_case.function_name, only = only, tags = tags, is_async = test_case.func_is_async, body = body, disposition = variant Skipped { reason = skip_reason, source = source_skip_kind(test_case) } }
+
+    let TestDisposition disp ← plan_modifiers(test_case, unit.source, identity.display_name, opts)
+    return PlannedTestCase { identity = identity, function_name = test_case.function_name, only = only, tags = tags, is_async = test_case.func_is_async, body = body, disposition = disp }
+}
+
+@ public
+fn has_solum_cases(list<UnitTestInput> units) → bool {
+    for from units let unit {
+        for from unit.cases let test_case {
+            if case_has_only(test_case) then return true
+        }
+    }
+
+    return false
+}
+
+class PackageInventory {
+    let int total_cases
+    let int focused_cases
+    let list<string> focused_units
+}
+
+fn collect_package_inventory(list<UnitTestInput> units) → PackageInventory ⇥ string {
+    mut map<string, bool> seen_units ← empty
+    mut int total_cases ← 0
+    mut int focused_cases ← 0
+    mut list<string> focused_units ← []
+
+    for from units let unit {
+        if ¬ valid_unit_kind(unit.kind) then throw "invalid test unit kind `§` for unit `§`"(unit.kind, unit.unit_id)
+
+        if unit.unit_id ≡ "" then throw "test unit_id must not be empty"
+
+        if seen_units.has(unit.unit_id) then throw "duplicate test unit_id `§`"(unit.unit_id)
+
+        seen_units.put(unit.unit_id, true)
+        mut bool unit_has_focus ← false
+
+        for from unit.cases let test_case {
+            total_cases ↑
+
+            if case_has_only(test_case) {
+                focused_cases ↑
+                unit_has_focus ← true
+            }
+        }
+
+        if unit_has_focus then focused_units.append(unit.unit_id)
+    }
+
+    return PackageInventory { total_cases = total_cases, focused_cases = focused_cases, focused_units = focused_units }
+}
+
+fn package_focus_active(PackageInventory inventory, PlanOptions opts, package.TestFocus ∪ none package_focus) → bool {
+    if opts.requested_focus then return true
+
+    if opts.forbid_only then return false
+
+    if inventory.focused_cases ≻ 0 then return true
+
+    if package_focus ≡ null then return false
+
+    let package.TestFocus pf ← package_focus
+    return pf.focused or pf.focused_cases ≻ 0
+}
+
+@ public
+fn plan_package_tests(list<UnitTestInput> units, PlanOptions opts, package.TestFocus ∪ none package_focus coalesce null) → PackageTestPlan ⇥ string {
+    let PackageInventory inventory ← collect_package_inventory(units)
+    let bool focus_active ← package_focus_active(inventory, opts, package_focus)
+    mut list<PlannedTestUnit> planned_units ← []
+
+    for from units let unit {
+        mut list<PlannedTestCase> planned_cases ← []
+
+        for from unit.cases let test_case {
+            planned_cases.append(plan_case(unit, test_case, opts, focus_active))
+        }
+
+        planned_units.append(PlannedTestUnit { unit_id = unit.unit_id, source = unit.source, kind = unit.kind, owner = unit.owner, cases = planned_cases })
+    }
+
+    return PackageTestPlan { focused = focus_active, forbid_only = opts.forbid_only, total_cases = inventory.total_cases, focused_cases = inventory.focused_cases, focused_units = inventory.focused_units, units = planned_units }
+}
+
++++ faber test
+import from "./test_plan" let tp
+import from "norma:emitter/protocol"
+import from "norma:hir/module"
+import from "norma:ir/package"
+
+fn make_case(int def_id, string name, list<string> suite, list<tp.ResolvedModifier> mods, bool func_async coalesce false, bool meta_async coalesce false, list<module.TestHookBody> hooks coalesce []) → tp.CaseInput {
+    return tp.CaseInput { def_id = def_id, function_name = "fn_§"(def_id), name = name, suite_path = suite, modifiers = mods, func_is_async = func_async, metadata_is_async = meta_async, body_node = def_id + 100, hook_bodies = hooks, span = module.Span { start = 10, end = 20 }, span_node = 1 }
+}
+
+describe "package-wide inventory and solum focus" {
+    test "collects module, test_section, and test_file units once with global solum" {
+        let tp.UnitTestInput mod_unit ← tp.UnitTestInput { unit_id = "src/lib.fab", source = "src/lib.fab", kind = tp.UNIT_KIND_MODULE, cases = [make_case(1, "inline case", ["math"], [])] }
+        let tp.UnitTestInput sec_unit ← tp.UnitTestInput { unit_id = "src/lib.__test__.fab", source = "src/lib.__test__.fab", kind = tp.UNIT_KIND_TEST_SECTION, owner = "src/lib.fab", cases = [make_case(2, "focused case", ["math"], [variant tp.ResolvedModifier.Only])] }
+        let tp.UnitTestInput file_unit ← tp.UnitTestInput { unit_id = "tests/extra.proba", source = "tests/extra.proba", kind = tp.UNIT_KIND_TEST_FILE, cases = [make_case(3, "other case", [], [])] }
+        let tp.PackageTestPlan plan ← tp.plan_package_tests([mod_unit, sec_unit, file_unit], tp.PlanOptions {}) ⊥ tp.PackageTestPlan { focused = false, forbid_only = false, total_cases = 0, focused_cases = 0, focused_units = [], units = [] }
+
+        assert plan.focused
+        assert plan.total_cases ≡ 3
+        assert plan.focused_cases ≡ 1
+        assert plan.focused_units.length() ≡ 1
+        assert plan.focused_units[0] ≡ "src/lib.__test__.fab"
+
+        let tp.TestDisposition d0 ← plan.units[0].cases[0].disposition
+
+        match d0 {
+            case Skipped let reason, source {
+                assert reason ≡ tp.SOLUM_SKIP_REASON
+                assert source ≡ "solum"
+            }
+            case _ { panic "expected inline case focused out" }
+        }
+
+        let tp.TestDisposition d1 ← plan.units[1].cases[0].disposition
+
+        match d1 {
+            case Run let timeout_secs, repeats, expect_failure, only_in {
+                assert timeout_secs ≡ null
+                assert repeats ≡ 1
+                assert ¬ expect_failure
+                assert only_in ≡ null
+            }
+            case _ { panic "expected focused section case selected" }
+        }
+
+        let tp.TestDisposition d2 ← plan.units[2].cases[0].disposition
+
+        match d2 {
+            case Skipped let reason, source {
+                assert reason ≡ tp.SOLUM_SKIP_REASON
+                assert source ≡ "solum"
+            }
+            case _ { panic "expected test_file case focused out" }
+        }
+    }
+
+    test "applies package_focus across an unfocused single-unit slice" {
+        let tp.UnitTestInput mod_unit ← tp.UnitTestInput { unit_id = "src/a.fab", source = "src/a.fab", kind = tp.UNIT_KIND_MODULE, cases = [make_case(1, "unfocused", [], [])] }
+        let package.TestFocus focus ← package.TestFocus { focused = true, focused_units = ["src/b.fab"], total_cases = 2, focused_cases = 1 }
+        let tp.PackageTestPlan plan ← tp.plan_package_tests([mod_unit], tp.PlanOptions {}, focus) ⊥ tp.PackageTestPlan { focused = false, forbid_only = false, total_cases = 0, focused_cases = 0, focused_units = [], units = [] }
+        assert plan.focused
+        let tp.TestDisposition d0 ← plan.units[0].cases[0].disposition
+
+        match d0 {
+            case Skipped let reason, source {
+                assert reason ≡ tp.SOLUM_SKIP_REASON
+                assert source ≡ "solum"
+            }
+            case _ { panic "expected package_focus to skip unfocused unit" }
+        }
+    }
+
+    test "forbid_only disables source focus and refuses Only cases" {
+        let tp.UnitTestInput unit ← tp.UnitTestInput { unit_id = "tests/a.proba", source = "tests/a.proba", kind = tp.UNIT_KIND_TEST_FILE, cases = [make_case(1, "only case", [], [variant tp.ResolvedModifier.Only]), make_case(2, "sibling case", [], [])] }
+        let tp.PackageTestPlan plan ← tp.plan_package_tests([unit], tp.PlanOptions { target = "rust", forbid_only = true }) ⊥ tp.PackageTestPlan { focused = true, forbid_only = false, total_cases = 0, focused_cases = 0, focused_units = [], units = [] }
+        assert ¬ plan.focused
+        let tp.TestDisposition d0 ← plan.units[0].cases[0].disposition
+
+        match d0 {
+            case Refused let refusal {
+                assert refusal.code ≡ "solum_forbidden"
+                assert refusal.message ≡ tp.FORBID_SOLUM_REASON
+                assert refusal.target ≡ "rust"
+                assert refusal.file ≡ "tests/a.proba"
+                assert refusal.span_start ≡ 10
+                assert refusal.span_end ≡ 20
+            }
+            case _ { panic "expected Only refusal under forbid_only" }
+        }
+
+        let tp.TestDisposition d1 ← plan.units[0].cases[1].disposition
+
+        match d1 {
+            case Run let ?, ?, ?, ? { }
+            case _ { panic "expected sibling case not hidden by forbidden Only" }
+        }
+    }
+
+    test "rejects duplicate unit_id and invalid unit kind" {
+        let tp.UnitTestInput u1 ← tp.UnitTestInput { unit_id = "a.fab", source = "a.fab", kind = "module", cases = [] }
+        let tp.UnitTestInput u2 ← tp.UnitTestInput { unit_id = "a.fab", source = "a.fab", kind = "module", cases = [] }
+        mut bool dup_rejected ← false
+
+        do {
+            let _ ? ← tp.plan_package_tests([u1, u2], tp.PlanOptions {})
+        }
+        catch err {
+            let _ ? ← err
+            dup_rejected ← true
+        }
+
+        assert dup_rejected
+
+        let tp.UnitTestInput bad_kind ← tp.UnitTestInput { unit_id = "b.fab", source = "b.fab", kind = "bogus", cases = [] }
+        mut bool kind_rejected ← false
+
+        do {
+            let _ ? ← tp.plan_package_tests([bad_kind], tp.PlanOptions {})
+        }
+        catch err {
+            let _ ? ← err
+            kind_rejected ← true
+        }
+
+        assert kind_rejected
+    }
+}
+
+describe "modifier precedence, preservation, and refusals" {
+    test "last valid Timeout, Repeat, and OnlyIn win while preserving Tags and ExpectedFailure" {
+        let tp.UnitTestInput unit ← tp.UnitTestInput { unit_id = "tests/m.proba", source = "tests/m.proba", kind = "test_file", cases = [make_case(10, "combo", ["mods"], [variant tp.ResolvedModifier.Tag { label = "fast" }, variant tp.ResolvedModifier.Timeout { value = 5 }, variant tp.ResolvedModifier.Repeat { count = 2 }, variant tp.ResolvedModifier.OnlyIn { target = "linux" }, variant tp.ResolvedModifier.ExpectedFailure, variant tp.ResolvedModifier.Timeout { value = 30 }, variant tp.ResolvedModifier.Repeat { count = 4 }, variant tp.ResolvedModifier.OnlyIn { target = "macos" }, variant tp.ResolvedModifier.Tag { label = "net" }])] }
+        let tp.PlannedTestCase planned ← tp.plan_case(unit, unit.cases[0], tp.PlanOptions { default_timeout_secs = 99 }, false)
+        assert planned.tags.length() ≡ 2
+        assert planned.tags[0] ≡ "fast"
+        assert planned.tags[1] ≡ "net"
+        let tp.TestDisposition disp ← planned.disposition
+
+        match disp {
+            case Run let timeout_secs, repeats, expect_failure, only_in {
+                assert (timeout_secs ⁇ -1) ≡ 30
+                assert repeats ≡ 4
+                assert expect_failure
+                assert (only_in ⁇ "") ≡ "macos"
+            }
+            case _ { panic "expected Run disposition" }
+        }
+    }
+
+    test "non-positive Timeout and Repeat reject cleanly" {
+        let tp.UnitTestInput unit ← tp.UnitTestInput { unit_id = "tests/bad.proba", source = "tests/bad.proba", kind = "test_file", cases = [make_case(1, "zero timeout", [], [variant tp.ResolvedModifier.Timeout { value = 0 }, variant tp.ResolvedModifier.Timeout { value = 5 }]), make_case(2, "neg repeat", [], [variant tp.ResolvedModifier.Repeat { count = -2 }, variant tp.ResolvedModifier.Repeat { count = 3 }])] }
+        let tp.TestDisposition d1 ← tp.plan_case(unit, unit.cases[0], tp.PlanOptions {}, false).disposition
+
+        match d1 {
+            case Refused let refusal {
+                assert refusal.code ≡ "invalid_timeout"
+                assert refusal.message ≡ "faber: temporis requires a positive wall-clock timeout in seconds, got 0"
+            }
+            case _ { panic "expected invalid_timeout refusal" }
+        }
+
+        let tp.TestDisposition d2 ← tp.plan_case(unit, unit.cases[1], tp.PlanOptions {}, false).disposition
+
+        match d2 {
+            case Refused let refusal {
+                assert refusal.code ≡ "invalid_repeat"
+                assert refusal.message ≡ "faber: repete requires a positive count, got -2"
+            }
+            case _ { panic "expected invalid_repeat refusal" }
+        }
+    }
+
+    test "refuses Flaky and Measure even with ExpectedFailure and deferred OnlyIn mismatch" {
+        let tp.UnitTestInput unit ← tp.UnitTestInput { unit_id = "tests/ref.proba", source = "tests/ref.proba", kind = "test_file", cases = [make_case(1, "flaky case", [], [variant tp.ResolvedModifier.ExpectedFailure, variant tp.ResolvedModifier.OnlyIn { target = "windows" }, variant tp.ResolvedModifier.Flaky { tolerance = 2 }]), make_case(2, "measure case", [], [variant tp.ResolvedModifier.OnlyIn { target = "windows" }, variant tp.ResolvedModifier.Measure])] }
+        let tp.PlanOptions opts ← tp.PlanOptions { target = "python", evaluate_only_in = true, host_os = "linux" }
+        let tp.TestDisposition d1 ← tp.plan_case(unit, unit.cases[0], opts, false).disposition
+
+        match d1 {
+            case Refused let refusal {
+                assert refusal.kind ≡ "target_refusal"
+                assert refusal.code ≡ "flaky_unsupported"
+                assert refusal.message ≡ tp.FLAKY_REFUSAL_REASON
+                let string wire ← protocol.refusal_json(refusal) ⊥ ""
+                assert wire.contains(«"issue":"flaky_unsupported"»)
+            }
+            case _ { panic "expected flaky refusal not hidden by OnlyIn or ExpectedFailure" }
+        }
+
+        let tp.TestDisposition d2 ← tp.plan_case(unit, unit.cases[1], opts, false).disposition
+
+        match d2 {
+            case Refused let refusal {
+                assert refusal.code ≡ "measure_unsupported"
+                assert refusal.message ≡ tp.MEASURE_REFUSAL_REASON
+            }
+            case _ { panic "expected measure refusal not hidden by OnlyIn" }
+        }
+    }
+
+    test "evaluates OnlyIn against host_os and explicit alias only when enabled" {
+        let tp.UnitTestInput unit ← tp.UnitTestInput { unit_id = "tests/os.proba", source = "tests/os.proba", kind = "test_file", cases = [make_case(1, "ci only", [], [variant tp.ResolvedModifier.OnlyIn { target = "ci-linux" }])] }
+        let tp.TestDisposition kept ← tp.plan_case(unit, unit.cases[0], tp.PlanOptions { evaluate_only_in = false, host_os = "macos" }, false).disposition
+
+        match kept {
+            case Run let ?, ?, ?, only_in {
+                assert (only_in ⁇ "") ≡ "ci-linux"
+            }
+            case _ { panic "expected OnlyIn preserved when evaluate_only_in is false" }
+        }
+
+        let tp.TestDisposition skipped ← tp.plan_case(unit, unit.cases[0], tp.PlanOptions { evaluate_only_in = true, host_os = "macos" }, false).disposition
+
+        match skipped {
+            case Skipped let reason, source {
+                assert reason ≡ "faber: solum_in - only in ci-linux"
+                assert source ≡ "only_in"
+            }
+            case _ { panic "expected OnlyIn skip on mismatch" }
+        }
+
+        let tp.TestDisposition aliased ← tp.plan_case(unit, unit.cases[0], tp.PlanOptions { evaluate_only_in = true, host_os = "macos", only_in_alias = "ci-linux" }, false).disposition
+
+        match aliased {
+            case Run let ?, ?, ?, only_in {
+                assert (only_in ⁇ "") ≡ "ci-linux"
+            }
+            case _ { panic "expected OnlyIn match via explicit alias" }
+        }
+    }
+
+    test "preserves Skip and Future reasons in metadata order" {
+        let tp.UnitTestInput unit ← tp.UnitTestInput { unit_id = "tests/s.proba", source = "tests/s.proba", kind = "test_file", cases = [make_case(1, "skip first", [], [variant tp.ResolvedModifier.Skip { reason = "wip" }, variant tp.ResolvedModifier.Future { reason = "later" }]), make_case(2, "future first", [], [variant tp.ResolvedModifier.Future { reason = "planned" }, variant tp.ResolvedModifier.Skip { reason = "nope" }])] }
+        let tp.TestDisposition d1 ← tp.plan_case(unit, unit.cases[0], tp.PlanOptions {}, false).disposition
+
+        match d1 {
+            case Skipped let reason, source {
+                assert reason ≡ "faber: omitte - wip"
+                assert source ≡ "skip"
+            }
+            case _ { panic "expected Skip reason" }
+        }
+
+        let tp.TestDisposition d2 ← tp.plan_case(unit, unit.cases[1], tp.PlanOptions {}, false).disposition
+
+        match d2 {
+            case Skipped let reason, source {
+                assert reason ≡ "faber: futurum - planned"
+                assert source ≡ "future"
+            }
+            case _ { panic "expected Future reason" }
+        }
+    }
+}
+
+describe "async precedence and hook body contract" {
+    test "uses Function.is_async as authoritative dispatch bit" {
+        let module.TestHookBody async_hook ← module.TestHookBody { boundary = module.TestBodyBoundary { start = 0, end = 2 }, is_async = true }
+        let tp.UnitTestInput unit ← tp.UnitTestInput { unit_id = "tests/a.proba", source = "tests/a.proba", kind = "test_file", cases = [make_case(1, "hook promoted", [], [], true, false, [async_hook]), make_case(2, "meta only ignored", [], [], false, true, [])] }
+        let tp.PlannedTestCase p1 ← tp.plan_case(unit, unit.cases[0], tp.PlanOptions {}, false)
+        assert p1.is_async
+        assert p1.body.is_async
+        assert ¬ p1.body.authored_async
+        assert p1.body.has_hooks
+        assert p1.body.run_expanded_body_per_attempt
+        assert p1.body.skip_teardown_on_failure
+        assert tp.has_async_hook(p1.body.hook_bodies)
+
+        let tp.PlannedTestCase p2 ← tp.plan_case(unit, unit.cases[1], tp.PlanOptions {}, false)
+        assert ¬ p2.is_async
+        assert ¬ p2.body.is_async
+        assert p2.body.authored_async
+        assert ¬ p2.body.has_hooks
+    }
+}
+
+describe "deterministic collision-free naming" {
+    test "distinguishes punctuation, units, suites, and def_ids deterministically" {
+        let tp.TestIdentity a ← tp.format_test_identity("src/a.fab", "math/add", "a-b", 10)
+        let tp.TestIdentity b ← tp.format_test_identity("src/a.fab", "math/add", "a_b", 10)
+        let tp.TestIdentity c ← tp.format_test_identity("src/a.fab", "math/add", "a-b", 11)
+        let tp.TestIdentity d ← tp.format_test_identity("src/b.fab", "math/add", "a-b", 10)
+        let tp.TestIdentity e ← tp.format_test_identity("src/a.fab", "math", "add/a-b", 10)
+        let tp.TestIdentity a_again ← tp.format_test_identity("src/a.fab", "math/add", "a-b", 10)
+
+        assert a.native_name ≡ a_again.native_name
+        assert a.native_name.starts_with("test_")
+        assert a.display_path ≡ "math/add/a-b"
+        assert a.display_name ≡ "src/a.fab::math/add/a-b"
+        assert a.native_name ≢ b.native_name
+        assert a.native_name ≢ c.native_name
+        assert a.native_name ≢ d.native_name
+        assert a.native_name ≢ e.native_name
+        assert a.canonical_key ≢ e.canonical_key
+        assert a.hash_hex.length() ≡ 16
+    }
+
+    test "selection_skip_reason checks focus, name, suite, and tag in order" {
+        let tp.CaseInput c ← make_case(1, "adds", ["math", "int"], [variant tp.ResolvedModifier.Tag { label = "smoke" }])
+        assert tp.selection_skip_reason(c, tp.TestSelection {}, false) ≡ null
+        assert (tp.selection_skip_reason(c, tp.TestSelection {}, true) ⁇ "") ≡ tp.SOLUM_SKIP_REASON
+        assert (tp.selection_skip_reason(c, tp.TestSelection { name = "subs" }, false) ⁇ "") ≡ "faber: not selected by name subs"
+        assert (tp.selection_skip_reason(c, tp.TestSelection { suite = "math" }, false) ⁇ "") ≡ "faber: not selected by suite math"
+        assert (tp.selection_skip_reason(c, tp.TestSelection { tag = "slow" }, false) ⁇ "") ≡ "faber: not selected by tag slow"
+        assert tp.selection_skip_reason(c, tp.TestSelection { name = "adds", suite = "math/int", tag = "smoke" }, false) ≡ null
+    }
+}
