@@ -206,7 +206,7 @@ fn render_lexer_module(lower_char.CharFn func) → string {
     return "§§\n\n§\n"(header, render_scalar_adapter_helpers(), lower_char.render_char_function(func))
 }
 
-fn finalize_lexer_package(string record_path, string dest, string package_name, string root_selector, string ∪ none faber_bin, validate.ValidatedInput summary, value llbc_tree, index.DeclIndex decl_index, list<string> resolved_ids) → LexerImportResult {
+fn finalize_lexer_package(value ∪ none record_tree, string dest, string package_name, string root_selector, string ∪ none faber_bin, validate.ValidatedInput summary, value llbc_tree, index.DeclIndex decl_index, list<string> resolved_ids) → LexerImportResult {
     let string typed_id ← resolved_ids[0]
     let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolved_ids)
     let admit.AdmissionPolicy policy ← admit.default_scalar_policy()
@@ -225,12 +225,11 @@ fn finalize_lexer_package(string record_path, string dest, string package_name, 
         return lexer_failure(package_name, dest, diag, diagnostic.EXIT_DATA_ERR)
     }
 
-    return emit_lexer_package(record_path, dest, package_name, root_selector, typed_id, faber_bin, summary, decl_index, graph, policy, admission, item_names, lowered.func, lowered.mapping)
+    return emit_lexer_package(record_tree, dest, package_name, root_selector, typed_id, faber_bin, summary, decl_index, graph, policy, admission, item_names, lowered.func, lowered.mapping)
 }
 
-fn emit_lexer_package(string record_path, string dest, string package_name, string root_selector, string typed_id, string ∪ none faber_bin, validate.ValidatedInput summary, index.DeclIndex decl_index, reach.ReachGraph graph, admit.AdmissionPolicy policy, admit.AdmissionReport admission, naming.ItemNameTable item_names, lower_char.CharFn func, lower_char.CharMappingMetadata mapping) → LexerImportResult {
+fn emit_lexer_package(value ∪ none record_tree, string dest, string package_name, string root_selector, string typed_id, string ∪ none faber_bin, validate.ValidatedInput summary, index.DeclIndex decl_index, reach.ReachGraph graph, admit.AdmissionPolicy policy, admit.AdmissionReport admission, naming.ItemNameTable item_names, lower_char.CharFn func, lower_char.CharMappingMetadata mapping) → LexerImportResult {
     let string module_source ← render_lexer_module(func)
-    let value ∪ none record_tree ← package_emit.load_record_metadata(record_path)
     let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", validate.DEFAULT_MAX_BYTES, validate.DEFAULT_MAX_DEPTH, policy.name)
     let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← package_name, dest ← dest, locale ← "en", selected_roots ← build_root_selections(root_selector, typed_id), source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← graph, admission_report ← admission, adapter_report ← null, generated_source ← module_source, faber_bin ← faber_bin }
@@ -282,7 +281,7 @@ fn import_lexer_predicate(string llbc_path, string record_path, string dest, str
         return lexer_failure(package_name, dest, diagnostic.make_diagnostic("index", "unexpected_root_count", root_selector, null, "expected exactly 1 resolved root, got §"(resolution.resolved_ids.length())), diagnostic.EXIT_DATA_ERR)
     }
 
-    return finalize_lexer_package(record_path, dest, package_name, root_selector, faber_bin, summary, llbc_tree, decl_index, resolution.resolved_ids)
+    return finalize_lexer_package(checked.record_tree, dest, package_name, root_selector, faber_bin, summary, llbc_tree, decl_index, resolution.resolved_ids)
 }
 
 +++ faber test
