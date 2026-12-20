@@ -10,7 +10,7 @@
 //! Generated files under `<package_root>/target/` are explicitly excluded from discovery so
 //! cache writes and other build outputs under `target/` never invalidate the fingerprint.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1564,8 +1564,10 @@ fn capture_imports_and_libraries(
     InputFingerprintError,
 > {
     let mut resolved_imports = Vec::new();
-    let mut selected_libraries = BTreeMap::new();
+    let mut selected_libraries: BTreeMap<String, SelectedLibrarySnapshot> = BTreeMap::new();
     let mut negative_lookups = BTreeMap::new();
+    let mut pending_library_scans: VecDeque<(String, PathBuf, Vec<String>)> = VecDeque::new();
+    let mut queued_library_providers: BTreeSet<String> = BTreeSet::new();
 
     for import in observed {
         let from_norm = normalize_path(&import.from_file);
@@ -1658,6 +1660,12 @@ fn capture_imports_and_libraries(
                 };
                 let pkg = snapshot.package.clone();
                 let provider = snapshot.provider.clone();
+                enqueue_library_scan(
+                    &snapshot,
+                    &ctx.norma_identity,
+                    &mut queued_library_providers,
+                    &mut pending_library_scans,
+                );
                 selected_libraries
                     .entry(provider.clone())
                     .or_insert(snapshot);
@@ -1712,9 +1720,168 @@ fn capture_imports_and_libraries(
         });
     }
 
+    // Transitively snapshot external libraries referenced by already-selected libraries so
+    // editing a nested dependency invalidates the fingerprint on both cold capture and warm
+    // revalidation without relying on the frontend parser.
+    while let Some((provider, root_path, lib_sources)) = pending_library_scans.pop_front() {
+        for rel_path in lib_sources {
+            let file_abs = normalize_path(&root_path.join(&rel_path));
+            let bytes = fs::read(&file_abs).map_err(|error| InputFingerprintError::Io {
+                path: normalize_display_path(&file_abs),
+                detail: error.to_string(),
+            })?;
+            let from_module = ResolvedLibraryModule::new(provider.clone(), Vec::new(), file_abs);
+            for specifier in scan_library_specifiers_in_bytes(&bytes) {
+                let Ok(Some(resolved)) = ctx
+                    .library_resolver
+                    .resolve_from_library(&from_module, &specifier)
+                else {
+                    continue;
+                };
+                if selected_libraries.contains_key(&resolved.package) {
+                    continue;
+                }
+                let snapshot = capture_selected_library(
+                    ctx.library_resolver,
+                    &resolved,
+                    search_roots,
+                    &ctx.norma_identity,
+                    &mut negative_lookups,
+                )?;
+                enqueue_library_scan(
+                    &snapshot,
+                    &ctx.norma_identity,
+                    &mut queued_library_providers,
+                    &mut pending_library_scans,
+                );
+                selected_libraries
+                    .entry(snapshot.provider.clone())
+                    .or_insert(snapshot);
+            }
+        }
+    }
+
     resolved_imports.sort();
     resolved_imports.dedup();
     Ok((resolved_imports, selected_libraries, negative_lookups))
+}
+
+fn is_embedded_norma_snapshot(
+    snapshot: &SelectedLibrarySnapshot,
+    norma_identity: &NormaIdentity,
+) -> bool {
+    snapshot.provider == "norma"
+        && norma_identity.source_id.starts_with("embedded:")
+        && snapshot.source_files.len() == 1
+        && snapshot.source_files.contains_key("embedded-norma")
+}
+
+fn enqueue_library_scan(
+    snapshot: &SelectedLibrarySnapshot,
+    norma_identity: &NormaIdentity,
+    queued: &mut BTreeSet<String>,
+    pending: &mut VecDeque<(String, PathBuf, Vec<String>)>,
+) {
+    if is_embedded_norma_snapshot(snapshot, norma_identity) {
+        return;
+    }
+    if queued.insert(snapshot.provider.clone()) {
+        pending.push_back((
+            snapshot.provider.clone(),
+            PathBuf::from(&snapshot.root_path),
+            snapshot.source_files.keys().cloned().collect(),
+        ));
+    }
+}
+
+/// Locale-independent scan for double-quoted library import specifiers (`"provider:module"`).
+///
+/// WHY: Warm exact-hit revalidation and pre-prepare snapshotting run without parsing every
+/// external library with its locale pack. Candidate strings are validated against library
+/// specifier grammar and confirmed via [`LibraryResolver::resolve_from_library`].
+#[must_use]
+pub fn scan_library_specifiers_in_bytes(bytes: &[u8]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut idx = 0;
+    let mut at_line_start = true;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if b == b'\n' {
+            at_line_start = true;
+            idx += 1;
+            continue;
+        }
+        if at_line_start && (b == b' ' || b == b'\t' || b == b'\r') {
+            idx += 1;
+            continue;
+        }
+        if at_line_start && b == b'#' {
+            while idx < bytes.len() && bytes[idx] != b'\n' {
+                idx += 1;
+            }
+            continue;
+        }
+        at_line_start = false;
+        if b == b'"' {
+            idx += 1;
+            let start = idx;
+            let mut has_escape = false;
+            let mut valid_ascii = true;
+            while idx < bytes.len() && bytes[idx] != b'"' {
+                let ch = bytes[idx];
+                if ch == b'\\' {
+                    has_escape = true;
+                    idx += 2;
+                    continue;
+                }
+                if ch == b'\n' || ch == b'\r' || !ch.is_ascii() {
+                    valid_ascii = false;
+                }
+                idx += 1;
+            }
+            if !has_escape
+                && valid_ascii
+                && idx < bytes.len()
+                && let Ok(candidate) = std::str::from_utf8(&bytes[start..idx])
+                && looks_like_library_specifier(candidate)
+            {
+                out.insert(candidate.to_owned());
+            }
+            if idx < bytes.len() {
+                idx += 1;
+            }
+            continue;
+        }
+        idx += 1;
+    }
+    out
+}
+
+fn looks_like_library_specifier(candidate: &str) -> bool {
+    let Some((provider, module_path)) = candidate.split_once(':') else {
+        return false;
+    };
+    if provider.is_empty() || module_path.is_empty() || module_path.contains(':') {
+        return false;
+    }
+    let provider_valid = if provider.starts_with('@') {
+        parse_scoped_provider(provider).is_some()
+    } else {
+        provider
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    if !provider_valid {
+        return false;
+    }
+    module_path.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment != "."
+            && segment != ".."
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
 }
 
 fn record_local_shadow_candidates(
