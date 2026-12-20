@@ -2587,6 +2587,7 @@ fn validate_hir_artifact_inner(
         artifact.types.type_count(),
         artifact.interner.len(),
         external_defs,
+        &[],
     )
 }
 
@@ -2671,17 +2672,26 @@ pub(crate) fn validate_referential_integrity(
     type_count: usize,
     interner_len: usize,
 ) -> Result<(), HirArtifactError> {
-    validate_referential_integrity_inner(artifact, type_count, interner_len, None)
+    validate_referential_integrity_inner(artifact, type_count, interner_len, None, &[])
 }
 
-pub(crate) fn validate_referential_integrity_with_external_defs(
+pub(crate) fn validate_referential_integrity_with_kernel_facts(
     artifact: &HirArtifact,
     type_count: usize,
     interner_len: usize,
-    external_defs: &ExternalDefinitionMap,
+    external_defs: Option<&ExternalDefinitionMap>,
+    neutral_kernel_facts: &[crate::KernelNeutralFactsWire],
 ) -> Result<(), HirArtifactError> {
-    external_defs.validate()?;
-    validate_referential_integrity_inner(artifact, type_count, interner_len, Some(external_defs))
+    if let Some(defs) = external_defs {
+        defs.validate()?;
+    }
+    validate_referential_integrity_inner(
+        artifact,
+        type_count,
+        interner_len,
+        external_defs,
+        neutral_kernel_facts,
+    )
 }
 
 fn validate_referential_integrity_inner(
@@ -2689,6 +2699,7 @@ fn validate_referential_integrity_inner(
     type_count: usize,
     interner_len: usize,
     external_defs: Option<&ExternalDefinitionMap>,
+    neutral_kernel_facts: &[crate::KernelNeutralFactsWire],
 ) -> Result<(), HirArtifactError> {
     use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
@@ -5510,29 +5521,89 @@ fn validate_referential_integrity_inner(
         }
     }
 
-    // Kernel/target keys must be unique to preserve reports during rebuilding.
-    // Callees and shape terms are checked here; reports are not recomputed and
-    // parameter terms in symbolic ranges are not membership-checked.
-    let mut requirement_kernels = FxHashSet::default();
-    for kernel in &artifact.kernel_requirements.kernels {
+    fn validate_kernel_row_header(
+        def_id: radix_types::DefId,
+        carried: &[radix_hir::HirId],
+        seen: &mut FxHashSet<radix_types::DefId>,
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
         checks.check_def_with_kinds(
-            kernel.def_id,
+            def_id,
             &[ExternalDefKind::Function, ExternalDefKind::Method],
             "kernel requirement",
         )?;
         // Block-level range bindings have no HIR node; the producer reserves this
         // sentinel for their diagnostic-only reports. All other sites must exist.
-        for &site in &kernel.carried_intermediates {
+        for &site in carried {
             if site != radix_hir::HirId(u32::MAX - 2) {
                 checks.check_hir(site)?;
             }
         }
-        if !requirement_kernels.insert(kernel.def_id) {
+        if !seen.insert(def_id) {
             return Err(HirArtifactError::MalformedSnapshot {
                 kind: "kernel requirements",
-                detail: format!("duplicate kernel row for DefId({})", kernel.def_id.0),
+                detail: format!("duplicate kernel row for DefId({})", def_id.0),
             });
         }
+        Ok(())
+    }
+
+    fn validate_kernel_report_refs(
+        callees: &[radix_types::DefId],
+        extent_conditions: &[crate::artifact::KernelExtentConditionWire],
+        failures: &[crate::artifact::KernelRequirementFailureWire],
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
+        use crate::artifact::KernelRequirementFailureWire as F;
+        let kinds = &[
+            ExternalDefKind::Function,
+            ExternalDefKind::Method,
+            ExternalDefKind::Variant,
+            ExternalDefKind::Struct,
+        ];
+        for callee in callees {
+            checks.check_def_with_kinds(*callee, kinds, "kernel requirement callee")?;
+        }
+        for condition in extent_conditions {
+            validate_kernel_value_range(&condition.range, checks)?;
+        }
+        for failure in failures {
+            match failure {
+                F::CalleeNotAdmitted { callee } => {
+                    checks.check_def_with_kinds(
+                        *callee,
+                        kinds,
+                        "kernel requirement unadmitted callee",
+                    )?;
+                }
+                F::IntermediateOutOfRange { range, .. } | F::StoreOutOfRange { range, .. } => {
+                    validate_kernel_value_range(range, checks)?;
+                }
+                F::RecursiveCall
+                | F::UnsupportedIntegerWidth { .. }
+                | F::UnsupportedFloatWidth { .. }
+                | F::UnsupportedIntegerRange { .. }
+                | F::DivideByZeroPossible { .. }
+                | F::NegativeShiftCountPossible { .. }
+                | F::TensorEdgePolicyDeferred { .. }
+                | F::CheckedStoreLoweringUnsupported { .. }
+                | F::SaturatingLoweringDeferred { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
+    // Kernel/target keys must be unique to preserve reports during rebuilding.
+    // Callees and shape terms are checked here; reports are not recomputed and
+    // parameter terms in symbolic ranges are not membership-checked.
+    let mut requirement_kernels = FxHashSet::default();
+    for kernel in &artifact.kernel_requirements.kernels {
+        validate_kernel_row_header(
+            kernel.def_id,
+            &kernel.carried_intermediates,
+            &mut requirement_kernels,
+            &checks,
+        )?;
         let mut targets = FxHashSet::default();
         for report in &kernel.target_reports {
             if !targets.insert(report.target) {
@@ -5541,71 +5612,28 @@ fn validate_referential_integrity_inner(
                     detail: format!("duplicate target row for DefId({})", kernel.def_id.0),
                 });
             }
-            for callee in &report.callees {
-                checks.check_def_with_kinds(
-                    *callee,
-                    &[
-                        ExternalDefKind::Function,
-                        ExternalDefKind::Method,
-                        ExternalDefKind::Variant,
-                        ExternalDefKind::Struct,
-                    ],
-                    "kernel requirement callee",
-                )?;
-            }
-            for condition in &report.extent_conditions {
-                validate_kernel_value_range(&condition.range, &checks)?;
-            }
-            for failure in &report.failures {
-                match failure {
-                    crate::artifact::KernelRequirementFailureWire::CalleeNotAdmitted { callee } => {
-                        checks.check_def_with_kinds(
-                            *callee,
-                            &[
-                                ExternalDefKind::Function,
-                                ExternalDefKind::Method,
-                                ExternalDefKind::Variant,
-                                ExternalDefKind::Struct,
-                            ],
-                            "kernel requirement unadmitted callee",
-                        )?;
-                    }
-                    crate::artifact::KernelRequirementFailureWire::IntermediateOutOfRange {
-                        range,
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::StoreOutOfRange {
-                        range,
-                        ..
-                    } => validate_kernel_value_range(range, &checks)?,
-                    crate::artifact::KernelRequirementFailureWire::RecursiveCall
-                    | crate::artifact::KernelRequirementFailureWire::UnsupportedIntegerWidth {
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::UnsupportedFloatWidth {
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::UnsupportedIntegerRange {
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::DivideByZeroPossible {
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::NegativeShiftCountPossible {
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::TensorEdgePolicyDeferred {
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::CheckedStoreLoweringUnsupported {
-                        ..
-                    }
-                    | crate::artifact::KernelRequirementFailureWire::SaturatingLoweringDeferred {
-                        ..
-                    } => {}
-                }
-            }
+            validate_kernel_report_refs(
+                &report.callees,
+                &report.extent_conditions,
+                &report.failures,
+                &checks,
+            )?;
         }
+    }
+    let mut neutral_kernels = FxHashSet::default();
+    for facts in neutral_kernel_facts {
+        validate_kernel_row_header(
+            facts.def_id,
+            &facts.carried_intermediates,
+            &mut neutral_kernels,
+            &checks,
+        )?;
+        validate_kernel_report_refs(
+            &facts.callees,
+            &facts.extent_conditions,
+            &facts.failures,
+            &checks,
+        )?;
     }
 
     // Root policy tables rebuild keyed maps and sets, so duplicate identities

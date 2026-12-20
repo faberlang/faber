@@ -48,9 +48,11 @@ pub use diagnostics::{
 };
 pub use report::{
     DEVICE_TARGETS, DeviceRegionRequirement, KernelExtentCondition, KernelNarrowingGuard,
-    KernelNumericPolicy, KernelRangeExpr, KernelRequirement, KernelRequirementFailure,
-    KernelRequirementsReport, KernelTargetRequirement, KernelTrappingStore, KernelValueRange,
-    KernelWidthRequirement,
+    KernelNeutralFacts, KernelNumericPolicy, KernelRangeExpr, KernelRequirement,
+    KernelRequirementFailure, KernelRequirementsReport, KernelTargetRequirement,
+    KernelTrappingStore, KernelValueRange, KernelWideIntermediate, KernelWidthRequirement,
+    derive_device_target_reports, derive_kernel_target_report, derive_module_device_target_reports,
+    extract_kernel_neutral_facts, is_target_independent_failure,
 };
 
 #[cfg(test)]

@@ -209,95 +209,404 @@ pub(super) fn read_kernel_failure(
     })
 }
 
-pub(super) fn kernel_target_requirement(
-    v: &KernelTargetRequirementWire,
-) -> Result<Sexp, HirArtifactError> {
-    let target = match v.target {
-        KernelTargetWire::MirAmd => "mir-amd",
-        KernelTargetWire::MirMetal => "mir-metal",
+/// Target-neutral wide-intermediate fact carried by canonical `(facts ...)`
+/// kernel nodes in schema-169 S-expression payloads.
+///
+/// WHY: this record is intentionally NOT reachable from `HirArtifact`, keeping
+/// `wire_shape_hash()` and `SCHEMA_VERSION` unchanged while allowing
+/// target-neutral serialization without hardcoded `mir-amd`/`mir-metal` rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KernelWideIntermediateWire {
+    /// Source byte span of the intermediate expression.
+    pub span: radix_lexer::Span,
+    /// Minimum 64-bit lane (`I64` or `U64`) holding the intermediate's range.
+    pub width: NumericWidth,
+    /// Whether the expression's own type is already that 64-bit lane.
+    pub native: bool,
+}
+
+/// Target-neutral kernel requirement facts decoded from canonical `(facts ...)`
+/// kernel nodes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KernelNeutralFactsWire {
+    /// Kernel function or method definition in the enclosing module.
+    pub def_id: DefId,
+    /// Resolved source name.
+    pub name: String,
+    /// Whether this kernel or a transitive kernel callee sits on a call cycle.
+    pub recursive: bool,
+    /// Direct and transitive kernel callees.
+    pub callees: Vec<DefId>,
+    /// Numeric carrier and store-policy requirements.
+    pub widths: Vec<KernelWidthRequirementWire>,
+    /// Launch-time extent obligations.
+    pub extent_conditions: Vec<KernelExtentConditionWire>,
+    /// Unproven stores requiring guarded lowering.
+    pub trapping_stores: Vec<KernelTrappingStoreWire>,
+    /// Target-independent refusal reasons.
+    pub failures: Vec<KernelRequirementFailureWire>,
+    /// Out-of-envelope integer intermediates whose admission depends on target
+    /// wide-value support.
+    pub wide_intermediates: Vec<KernelWideIntermediateWire>,
+    /// Integer intermediates carried in 64 bits, by expression `HirId`.
+    pub carried_intermediates: Vec<radix_hir::HirId>,
+}
+
+fn is_neutral_failure_wire(failure: &KernelRequirementFailureWire) -> bool {
+    matches!(
+        failure,
+        KernelRequirementFailureWire::IntermediateOutOfRange { .. }
+            | KernelRequirementFailureWire::StoreOutOfRange { .. }
+            | KernelRequirementFailureWire::UnsupportedIntegerRange { .. }
+            | KernelRequirementFailureWire::DivideByZeroPossible { .. }
+            | KernelRequirementFailureWire::NegativeShiftCountPossible { .. }
+            | KernelRequirementFailureWire::TensorEdgePolicyDeferred { .. }
+    )
+}
+
+fn wire_supports_integer_width(
+    supports_wide: bool,
+    supports_wrapping: bool,
+    width: &KernelWidthRequirementWire,
+) -> bool {
+    if width.primitive != KernelPrimitiveWire::Numerus {
+        return true;
+    }
+    let narrow_integer = matches!(
+        width.width,
+        NumericWidth::I8
+            | NumericWidth::I16
+            | NumericWidth::I32
+            | NumericWidth::U8
+            | NumericWidth::U16
+            | NumericWidth::U32
+    ) || (width.width.is_non_native_int()
+        && width.width.int_bit_width().is_some_and(|bits| bits <= 32));
+    let wide_integer = supports_wide
+        && (matches!(width.width, NumericWidth::I64 | NumericWidth::U64)
+            || (width.width.is_non_native_int()
+                && width.width.int_bit_width().is_some_and(|bits| bits > 32)));
+    let integer_width = narrow_integer || wide_integer;
+    match width.policy {
+        KernelNumericPolicyWire::Exact => {
+            integer_width || (supports_wide && width.width == NumericWidth::D64)
+        }
+        KernelNumericPolicyWire::Saturating | KernelNumericPolicyWire::SaturatingRanged => {
+            integer_width
+        }
+        KernelNumericPolicyWire::Wrapping => supports_wrapping && integer_width,
+        KernelNumericPolicyWire::PolicyFloat => false,
+    }
+}
+
+fn extract_neutral_wire_facts(kernel: &KernelRequirementWire) -> KernelNeutralFactsWire {
+    let Some(first) = kernel.target_reports.first() else {
+        return KernelNeutralFactsWire {
+            def_id: kernel.def_id,
+            name: kernel.name.clone(),
+            recursive: false,
+            callees: Vec::new(),
+            widths: Vec::new(),
+            extent_conditions: Vec::new(),
+            trapping_stores: Vec::new(),
+            failures: Vec::new(),
+            wide_intermediates: Vec::new(),
+            carried_intermediates: kernel.carried_intermediates.clone(),
+        };
     };
+    let recursive = kernel.target_reports.iter().any(|row| row.recursive);
+    let widths = first.widths.clone();
+    let mut failures = Vec::new();
+    for failure in &first.failures {
+        if is_neutral_failure_wire(failure) && !failures.contains(failure) {
+            failures.push(failure.clone());
+        }
+    }
+    let width_failures_for = |supports_wide: bool, supports_wrapping: bool| {
+        widths
+            .iter()
+            .filter(|req| {
+                req.primitive == KernelPrimitiveWire::Numerus
+                    && !wire_supports_integer_width(supports_wide, supports_wrapping, req)
+            })
+            .map(|req| (req.span, req.width))
+            .collect::<Vec<_>>()
+    };
+    let unexplained_wide =
+        |row: &KernelTargetRequirementWire, supports_wide: bool, supports_wrapping: bool| {
+            let from_widths = width_failures_for(supports_wide, supports_wrapping);
+            row.failures
+                .iter()
+                .filter_map(|failure| match failure {
+                    KernelRequirementFailureWire::UnsupportedIntegerWidth { span, width }
+                        if !from_widths.contains(&(*span, *width)) =>
+                    {
+                        Some((*span, *width))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+    let amd_row = kernel
+        .target_reports
+        .iter()
+        .find(|row| row.target == KernelTargetWire::MirAmd);
+    let metal_row = kernel
+        .target_reports
+        .iter()
+        .find(|row| row.target == KernelTargetWire::MirMetal);
+    let metal_unexplained = metal_row
+        .map(|row| unexplained_wide(row, true, true))
+        .unwrap_or_default();
+    let mut wide_intermediates = Vec::new();
+    if let Some(amd) = amd_row {
+        for (span, width) in unexplained_wide(amd, false, false) {
+            let native = !metal_unexplained.contains(&(span, width));
+            let entry = KernelWideIntermediateWire {
+                span,
+                width,
+                native,
+            };
+            if !wide_intermediates.contains(&entry) {
+                wide_intermediates.push(entry);
+            }
+        }
+    }
+    for (span, width) in metal_unexplained {
+        let entry = KernelWideIntermediateWire {
+            span,
+            width,
+            native: false,
+        };
+        if !wide_intermediates.contains(&entry) {
+            wide_intermediates.push(entry);
+        }
+    }
+    KernelNeutralFactsWire {
+        def_id: kernel.def_id,
+        name: kernel.name.clone(),
+        recursive,
+        callees: first.callees.clone(),
+        widths,
+        extent_conditions: first.extent_conditions.clone(),
+        trapping_stores: first.trapping_stores.clone(),
+        failures,
+        wide_intermediates,
+        carried_intermediates: kernel.carried_intermediates.clone(),
+    }
+}
+
+fn encode_kernel_callees(callees: &[DefId]) -> Result<Sexp, HirArtifactError> {
     Ok(node(
-        "report",
-        [
-            Sexp::Symbol(target.into()),
-            bool_atom(v.admitted),
-            bool_atom(v.recursive),
-            node(
-                "callees",
-                v.callees
-                    .iter()
-                    .map(|callee| encode_def_id(*callee))
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            node(
-                "widths",
-                v.widths.iter().map(|width| {
-                    node(
-                        "width",
-                        [
-                            encode_span(width.span),
-                            Sexp::Symbol(
-                                match width.primitive {
-                                    KernelPrimitiveWire::Numerus => "integer",
-                                    KernelPrimitiveWire::Fractus => "float",
-                                }
-                                .into(),
-                            ),
-                            encode_numeric_width(width.width),
-                            Sexp::Symbol(
-                                match width.policy {
-                                    KernelNumericPolicyWire::Exact => "exact",
-                                    KernelNumericPolicyWire::Wrapping => "wrapping",
-                                    KernelNumericPolicyWire::Saturating => "saturating",
-                                    KernelNumericPolicyWire::SaturatingRanged => {
-                                        "saturating-ranged"
-                                    }
-                                    KernelNumericPolicyWire::PolicyFloat => "policy-float",
-                                }
-                                .into(),
-                            ),
-                        ],
-                    )
-                }),
-            ),
-            node(
-                "extents",
-                v.extent_conditions
-                    .iter()
-                    .map(|condition| {
-                        Ok(node(
-                            "extent",
-                            [
-                                encode_span(condition.span),
-                                kernel_value_range(&condition.range)?,
-                                encode_i128(condition.minimum),
-                                encode_i128(condition.maximum),
-                            ],
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            node(
-                "traps",
-                v.trapping_stores.iter().map(|store| {
-                    node(
-                        "trap",
-                        [encode_span(store.span), encode_numeric_width(store.width)],
-                    )
-                }),
-            ),
-            node(
-                "failures",
-                v.failures
-                    .iter()
-                    .map(kernel_failure)
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-        ],
+        "callees",
+        callees
+            .iter()
+            .map(|callee| encode_def_id(*callee))
+            .collect::<Result<Vec<_>, _>>()?,
     ))
 }
 
-pub(super) fn read_kernel_target_requirement(
+fn read_kernel_callees(value: &Sexp) -> Result<Vec<DefId>, HirArtifactError> {
+    let (tag, rest) = index_tag(value)?;
+    if tag != "callees" {
+        return Err(invalid("expected callees node"));
+    }
+    rest.iter().map(decode_def_id).collect()
+}
+
+fn encode_kernel_widths(widths: &[KernelWidthRequirementWire]) -> Sexp {
+    node(
+        "widths",
+        widths.iter().map(|width| {
+            node(
+                "width",
+                [
+                    encode_span(width.span),
+                    Sexp::Symbol(
+                        match width.primitive {
+                            KernelPrimitiveWire::Numerus => "integer",
+                            KernelPrimitiveWire::Fractus => "float",
+                        }
+                        .into(),
+                    ),
+                    encode_numeric_width(width.width),
+                    Sexp::Symbol(
+                        match width.policy {
+                            KernelNumericPolicyWire::Exact => "exact",
+                            KernelNumericPolicyWire::Wrapping => "wrapping",
+                            KernelNumericPolicyWire::Saturating => "saturating",
+                            KernelNumericPolicyWire::SaturatingRanged => "saturating-ranged",
+                            KernelNumericPolicyWire::PolicyFloat => "policy-float",
+                        }
+                        .into(),
+                    ),
+                ],
+            )
+        }),
+    )
+}
+
+fn read_kernel_widths(value: &Sexp) -> Result<Vec<KernelWidthRequirementWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(value)?;
+    if tag != "widths" {
+        return Err(invalid("expected widths node"));
+    }
+    rest.iter()
+        .map(|width| {
+            let entry = children(width, "width", 4)?;
+            let Sexp::Symbol(primitive) = &entry[1] else {
+                return Err(invalid("expected kernel primitive"));
+            };
+            let primitive = match primitive.as_str() {
+                "integer" => KernelPrimitiveWire::Numerus,
+                "float" => KernelPrimitiveWire::Fractus,
+                _ => return Err(invalid("unknown kernel primitive")),
+            };
+            let Sexp::Symbol(policy) = &entry[3] else {
+                return Err(invalid("expected kernel numeric policy"));
+            };
+            let policy = match policy.as_str() {
+                "exact" => KernelNumericPolicyWire::Exact,
+                "wrapping" => KernelNumericPolicyWire::Wrapping,
+                "saturating" => KernelNumericPolicyWire::Saturating,
+                "saturating-ranged" => KernelNumericPolicyWire::SaturatingRanged,
+                "policy-float" => KernelNumericPolicyWire::PolicyFloat,
+                _ => return Err(invalid("unknown kernel numeric policy")),
+            };
+            Ok(KernelWidthRequirementWire {
+                span: decode_span(&entry[0])?,
+                primitive,
+                width: decode_numeric_width(&entry[2])?,
+                policy,
+            })
+        })
+        .collect()
+}
+
+fn encode_kernel_extents(
+    extent_conditions: &[KernelExtentConditionWire],
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "extents",
+        extent_conditions
+            .iter()
+            .map(|condition| {
+                Ok(node(
+                    "extent",
+                    [
+                        encode_span(condition.span),
+                        kernel_value_range(&condition.range)?,
+                        encode_i128(condition.minimum),
+                        encode_i128(condition.maximum),
+                    ],
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+fn read_kernel_extents(value: &Sexp) -> Result<Vec<KernelExtentConditionWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(value)?;
+    if tag != "extents" {
+        return Err(invalid("expected extents node"));
+    }
+    rest.iter()
+        .map(|extent| {
+            let entry = children(extent, "extent", 4)?;
+            Ok(KernelExtentConditionWire {
+                span: decode_span(&entry[0])?,
+                range: read_kernel_value_range(&entry[1])?,
+                minimum: decode_i128(&entry[2])?,
+                maximum: decode_i128(&entry[3])?,
+            })
+        })
+        .collect()
+}
+
+fn encode_kernel_traps(trapping_stores: &[KernelTrappingStoreWire]) -> Sexp {
+    node(
+        "traps",
+        trapping_stores.iter().map(|store| {
+            node(
+                "trap",
+                [encode_span(store.span), encode_numeric_width(store.width)],
+            )
+        }),
+    )
+}
+
+fn read_kernel_traps(value: &Sexp) -> Result<Vec<KernelTrappingStoreWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(value)?;
+    if tag != "traps" {
+        return Err(invalid("expected traps node"));
+    }
+    rest.iter()
+        .map(|store| {
+            let entry = children(store, "trap", 2)?;
+            Ok(KernelTrappingStoreWire {
+                span: decode_span(&entry[0])?,
+                width: decode_numeric_width(&entry[1])?,
+            })
+        })
+        .collect()
+}
+
+fn encode_kernel_failures(
+    failures: &[KernelRequirementFailureWire],
+) -> Result<Sexp, HirArtifactError> {
+    Ok(node(
+        "failures",
+        failures
+            .iter()
+            .map(kernel_failure)
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+fn read_kernel_failures(
+    value: &Sexp,
+) -> Result<Vec<KernelRequirementFailureWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(value)?;
+    if tag != "failures" {
+        return Err(invalid("expected failures node"));
+    }
+    rest.iter().map(read_kernel_failure).collect()
+}
+
+fn encode_kernel_wide(wide: &[KernelWideIntermediateWire]) -> Sexp {
+    node(
+        "wide",
+        wide.iter().map(|entry| {
+            node(
+                "w",
+                [
+                    encode_span(entry.span),
+                    encode_numeric_width(entry.width),
+                    bool_atom(entry.native),
+                ],
+            )
+        }),
+    )
+}
+
+fn read_kernel_wide(value: &Sexp) -> Result<Vec<KernelWideIntermediateWire>, HirArtifactError> {
+    let (tag, rest) = index_tag(value)?;
+    if tag != "wide" {
+        return Err(invalid("expected wide node"));
+    }
+    rest.iter()
+        .map(|item| {
+            let entry = children(item, "w", 3)?;
+            Ok(KernelWideIntermediateWire {
+                span: decode_span(&entry[0])?,
+                width: decode_numeric_width(&entry[1])?,
+                native: read_bool(&entry[2])?,
+            })
+        })
+        .collect()
+}
+
+fn read_kernel_target_requirement(
     v: &Sexp,
 ) -> Result<KernelTargetRequirementWire, HirArtifactError> {
     let args = children(v, "report", 8)?;
@@ -309,99 +618,15 @@ pub(super) fn read_kernel_target_requirement(
         "mir-metal" => KernelTargetWire::MirMetal,
         _ => return Err(invalid("unknown kernel target")),
     };
-    let callees = {
-        let (tag, rest) = index_tag(&args[3])?;
-        if tag != "callees" {
-            return Err(invalid("expected callees node"));
-        }
-        rest.iter().map(decode_def_id).collect::<Result<_, _>>()?
-    };
-    let widths = {
-        let (tag, rest) = index_tag(&args[4])?;
-        if tag != "widths" {
-            return Err(invalid("expected widths node"));
-        }
-        rest.iter()
-            .map(|width| {
-                let entry = children(width, "width", 4)?;
-                let Sexp::Symbol(primitive) = &entry[1] else {
-                    return Err(invalid("expected kernel primitive"));
-                };
-                let primitive = match primitive.as_str() {
-                    "integer" => KernelPrimitiveWire::Numerus,
-                    "float" => KernelPrimitiveWire::Fractus,
-                    _ => return Err(invalid("unknown kernel primitive")),
-                };
-                let Sexp::Symbol(policy) = &entry[3] else {
-                    return Err(invalid("expected kernel numeric policy"));
-                };
-                let policy = match policy.as_str() {
-                    "exact" => KernelNumericPolicyWire::Exact,
-                    "wrapping" => KernelNumericPolicyWire::Wrapping,
-                    "saturating" => KernelNumericPolicyWire::Saturating,
-                    "saturating-ranged" => KernelNumericPolicyWire::SaturatingRanged,
-                    "policy-float" => KernelNumericPolicyWire::PolicyFloat,
-                    _ => return Err(invalid("unknown kernel numeric policy")),
-                };
-                Ok(KernelWidthRequirementWire {
-                    span: decode_span(&entry[0])?,
-                    primitive,
-                    width: decode_numeric_width(&entry[2])?,
-                    policy,
-                })
-            })
-            .collect::<Result<_, _>>()?
-    };
-    let extent_conditions = {
-        let (tag, rest) = index_tag(&args[5])?;
-        if tag != "extents" {
-            return Err(invalid("expected extents node"));
-        }
-        rest.iter()
-            .map(|extent| {
-                let entry = children(extent, "extent", 4)?;
-                Ok(KernelExtentConditionWire {
-                    span: decode_span(&entry[0])?,
-                    range: read_kernel_value_range(&entry[1])?,
-                    minimum: decode_i128(&entry[2])?,
-                    maximum: decode_i128(&entry[3])?,
-                })
-            })
-            .collect::<Result<_, _>>()?
-    };
-    let trapping_stores = {
-        let (tag, rest) = index_tag(&args[6])?;
-        if tag != "traps" {
-            return Err(invalid("expected traps node"));
-        }
-        rest.iter()
-            .map(|store| {
-                let entry = children(store, "trap", 2)?;
-                Ok(KernelTrappingStoreWire {
-                    span: decode_span(&entry[0])?,
-                    width: decode_numeric_width(&entry[1])?,
-                })
-            })
-            .collect::<Result<_, _>>()?
-    };
-    let failures = {
-        let (tag, rest) = index_tag(&args[7])?;
-        if tag != "failures" {
-            return Err(invalid("expected failures node"));
-        }
-        rest.iter()
-            .map(read_kernel_failure)
-            .collect::<Result<_, _>>()?
-    };
     Ok(KernelTargetRequirementWire {
         target,
         admitted: read_bool(&args[1])?,
         recursive: read_bool(&args[2])?,
-        callees,
-        widths,
-        extent_conditions,
-        trapping_stores,
-        failures,
+        callees: read_kernel_callees(&args[3])?,
+        widths: read_kernel_widths(&args[4])?,
+        extent_conditions: read_kernel_extents(&args[5])?,
+        trapping_stores: read_kernel_traps(&args[6])?,
+        failures: read_kernel_failures(&args[7])?,
     })
 }
 
@@ -411,18 +636,23 @@ pub(super) fn kernel_requirements(v: &KernelRequirementsWire) -> Result<Sexp, Hi
         v.kernels
             .iter()
             .map(|kernel| {
+                let facts = extract_neutral_wire_facts(kernel);
                 Ok(node(
                     "kernel",
                     [
                         encode_def_id(kernel.def_id)?,
                         text(&kernel.name),
                         node(
-                            "reports",
-                            kernel
-                                .target_reports
-                                .iter()
-                                .map(kernel_target_requirement)
-                                .collect::<Result<Vec<_>, _>>()?,
+                            "facts",
+                            [
+                                bool_atom(facts.recursive),
+                                encode_kernel_callees(&facts.callees)?,
+                                encode_kernel_widths(&facts.widths),
+                                encode_kernel_extents(&facts.extent_conditions)?,
+                                encode_kernel_traps(&facts.trapping_stores),
+                                encode_kernel_failures(&facts.failures)?,
+                                encode_kernel_wide(&facts.wide_intermediates),
+                            ],
                         ),
                         node(
                             "carried",
@@ -437,38 +667,65 @@ pub(super) fn kernel_requirements(v: &KernelRequirementsWire) -> Result<Sexp, Hi
 
 pub(super) fn read_kernel_requirements(
     v: &Sexp,
-) -> Result<KernelRequirementsWire, HirArtifactError> {
+) -> Result<(KernelRequirementsWire, Vec<KernelNeutralFactsWire>), HirArtifactError> {
     let (tag, rest) = index_tag(v)?;
     if tag != "kernel-requirements" {
         return Err(invalid("expected kernel-requirements node"));
     }
-    let kernels = rest
-        .iter()
-        .map(|kernel| {
-            let entry = children(kernel, "kernel", 4)?;
-            let (reports_tag, reports) = index_tag(&entry[2])?;
-            if reports_tag != "reports" {
-                return Err(invalid("expected reports node"));
+    let mut kernels = Vec::with_capacity(rest.len());
+    let mut neutral_facts = Vec::new();
+    for kernel in rest {
+        let entry = children(kernel, "kernel", 4)?;
+        let def_id = decode_def_id(&entry[0])?;
+        let name = read_text(&entry[1])?;
+        let (carried_tag, carried) = index_tag(&entry[3])?;
+        if carried_tag != "carried" {
+            return Err(invalid("expected carried node"));
+        }
+        let carried_intermediates: Vec<radix_hir::HirId> =
+            carried.iter().map(read_hir_id).collect::<Result<_, _>>()?;
+        let (body_tag, body_rest) = index_tag(&entry[2])?;
+        match body_tag {
+            "facts" => {
+                if body_rest.len() != 7 {
+                    return Err(invalid("node arity mismatch"));
+                }
+                neutral_facts.push(KernelNeutralFactsWire {
+                    def_id,
+                    name: name.clone(),
+                    recursive: read_bool(&body_rest[0])?,
+                    callees: read_kernel_callees(&body_rest[1])?,
+                    widths: read_kernel_widths(&body_rest[2])?,
+                    extent_conditions: read_kernel_extents(&body_rest[3])?,
+                    trapping_stores: read_kernel_traps(&body_rest[4])?,
+                    failures: read_kernel_failures(&body_rest[5])?,
+                    wide_intermediates: read_kernel_wide(&body_rest[6])?,
+                    carried_intermediates: carried_intermediates.clone(),
+                });
+                kernels.push(KernelRequirementWire {
+                    def_id,
+                    name,
+                    target_reports: Vec::new(),
+                    carried_intermediates,
+                });
             }
-            let target_reports = reports
-                .iter()
-                .map(read_kernel_target_requirement)
-                .collect::<Result<_, _>>()?;
-            let (carried_tag, carried) = index_tag(&entry[3])?;
-            if carried_tag != "carried" {
-                return Err(invalid("expected carried node"));
+            // Backward-compatible decoding of legacy schema-169 artifacts with per-target rows.
+            "reports" => {
+                let target_reports = body_rest
+                    .iter()
+                    .map(read_kernel_target_requirement)
+                    .collect::<Result<_, _>>()?;
+                kernels.push(KernelRequirementWire {
+                    def_id,
+                    name,
+                    target_reports,
+                    carried_intermediates,
+                });
             }
-            let carried_intermediates =
-                carried.iter().map(read_hir_id).collect::<Result<_, _>>()?;
-            Ok(KernelRequirementWire {
-                def_id: decode_def_id(&entry[0])?,
-                name: read_text(&entry[1])?,
-                target_reports,
-                carried_intermediates,
-            })
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(KernelRequirementsWire { kernels })
+            _ => return Err(invalid("expected facts or reports node")),
+        }
+    }
+    Ok((KernelRequirementsWire { kernels }, neutral_facts))
 }
 
 pub(super) fn eligibility_diagnostic(v: &EligibilityDiagnosticWire) -> Sexp {

@@ -414,51 +414,84 @@ impl KernelRequirementsReport {
     }
 }
 
-/// One requirement row per device target from the facts a body produced.
-/// Target-independent failures land in every row; each row then adds the
-/// target's own refusals — wide intermediates, unsupported widths, and the
-/// deferred saturating store.
-pub(super) fn target_rows(
-    failures: &[KernelRequirementFailure],
-    wide_intermediates: &[(Span, HirId, KernelValueRange, bool)],
-    widths: &[KernelWidthRequirement],
-    conditions: &[KernelExtentCondition],
-    trapping_stores: &[KernelTrappingStore],
-    recursive: bool,
-) -> Vec<KernelTargetRequirement> {
-    DEVICE_TARGETS
-        .iter()
-        .copied()
-        .map(|target| {
-            build_target_row(
-                target,
-                failures,
-                wide_intermediates,
-                widths,
-                conditions,
-                trapping_stores,
-                recursive,
-            )
-        })
-        .collect()
+/// Target-neutral fact for an integer intermediate whose range leaves the
+/// portable 32-bit envelope while remaining inside a 64-bit lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KernelWideIntermediate {
+    /// Source span of the intermediate expression.
+    pub span: Span,
+    /// Minimum 64-bit lane (`I64` or `U64`) holding the intermediate's range.
+    pub width: NumericWidth,
+    /// Whether the expression's own type is already that 64-bit lane.
+    pub native: bool,
 }
 
-/// Build one target's admission row from shared body-level facts.
-fn build_target_row(
+/// Target-neutral kernel requirement facts separated from per-target admission
+/// verdicts.
+///
+/// Storing these facts once avoids baking hardcoded device targets into
+/// serialized HIR. Per-target admission rows are derived post-decode via
+/// [`derive_kernel_target_report`], [`derive_device_target_reports`], or
+/// [`derive_module_device_target_reports`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KernelNeutralFacts {
+    /// Whether this kernel, or any kernel it transitively calls, sits on a
+    /// call cycle.
+    pub recursive: bool,
+    /// Direct and transitive kernel callees in traversal order, excluding
+    /// custom policy callbacks.
+    pub callees: Vec<DefId>,
+    /// Numeric carriers observed in the signature, body, and propagated
+    /// callees, with their store policies.
+    pub widths: Vec<KernelWidthRequirement>,
+    /// Launch-time obligations over tensor extents or kernel parameters.
+    pub extent_conditions: Vec<KernelExtentCondition>,
+    /// Stores not proven to fit and not reduced by a word policy.
+    pub trapping_stores: Vec<KernelTrappingStore>,
+    /// Target-independent refusal reasons (range, division, shift, edge-policy).
+    pub failures: Vec<KernelRequirementFailure>,
+    /// Out-of-envelope integer intermediates whose admission depends on target
+    /// wide-value support.
+    pub wide_intermediates: Vec<KernelWideIntermediate>,
+}
+
+/// Whether a failure variant is target-independent and belongs in
+/// [`KernelNeutralFacts::failures`] rather than being derived from target
+/// capabilities and neutral facts.
+#[must_use]
+pub fn is_target_independent_failure(failure: &KernelRequirementFailure) -> bool {
+    matches!(
+        failure,
+        KernelRequirementFailure::IntermediateOutOfRange { .. }
+            | KernelRequirementFailure::StoreOutOfRange { .. }
+            | KernelRequirementFailure::UnsupportedIntegerRange { .. }
+            | KernelRequirementFailure::DivideByZeroPossible { .. }
+            | KernelRequirementFailure::NegativeShiftCountPossible { .. }
+            | KernelRequirementFailure::TensorEdgePolicyDeferred { .. }
+    )
+}
+
+/// Derive one target's admission row purely from target-neutral kernel facts.
+///
+/// Does not propagate `CalleeNotAdmitted` across a module; use
+/// [`derive_module_device_target_reports`] when callee admission must be
+/// resolved against sibling kernels.
+#[must_use]
+pub fn derive_kernel_target_report(
+    facts: &KernelNeutralFacts,
     target: Target,
-    failures: &[KernelRequirementFailure],
-    wide_intermediates: &[(Span, HirId, KernelValueRange, bool)],
-    widths: &[KernelWidthRequirement],
-    conditions: &[KernelExtentCondition],
-    trapping_stores: &[KernelTrappingStore],
-    recursive: bool,
 ) -> KernelTargetRequirement {
-    let mut target_failures = failures.to_vec();
-    if recursive {
+    let mut target_failures: Vec<KernelRequirementFailure> = facts
+        .failures
+        .iter()
+        .filter(|failure| is_target_independent_failure(failure))
+        .cloned()
+        .collect();
+    if facts.recursive {
         target_failures.push(KernelRequirementFailure::RecursiveCall);
     }
     if !target.lowers_checked_implicit_store() {
-        target_failures.extend(trapping_stores.iter().map(|store| {
+        target_failures.extend(facts.trapping_stores.iter().map(|store| {
             KernelRequirementFailure::CheckedStoreLoweringUnsupported {
                 span: store.span,
                 width: store.width,
@@ -471,18 +504,17 @@ fn build_target_row(
     // computes in the carrier and checks at the store (`radix_mir::wide_carriers`,
     // the `NarrowStore` checked site). An unsigned range past the signed
     // carrier needs a native `u64` expression.
-    for (span, _, range, native) in wide_intermediates {
-        if (*native || wide_lane_width(range) == NumericWidth::I64)
-            && target.supports_wide_kernel_values()
+    for wide in &facts.wide_intermediates {
+        if (wide.native || wide.width == NumericWidth::I64) && target.supports_wide_kernel_values()
         {
             continue;
         }
         target_failures.push(KernelRequirementFailure::UnsupportedIntegerWidth {
-            span: *span,
-            width: wide_lane_width(range),
+            span: wide.span,
+            width: wide.width,
         });
     }
-    for requirement in widths {
+    for requirement in &facts.widths {
         if requirement.policy == KernelNumericPolicy::Saturating {
             target_failures.push(KernelRequirementFailure::SaturatingLoweringDeferred {
                 span: requirement.span,
@@ -497,13 +529,188 @@ fn build_target_row(
     KernelTargetRequirement {
         target,
         admitted: failures.is_empty(),
+        recursive: facts.recursive,
+        callees: facts.callees.clone(),
+        widths: facts.widths.clone(),
+        extent_conditions: facts.extent_conditions.clone(),
+        trapping_stores: facts.trapping_stores.clone(),
+        failures,
+    }
+}
+
+/// Derive admission rows for every target in [`DEVICE_TARGETS`] from one
+/// kernel's target-neutral facts.
+#[must_use]
+pub fn derive_device_target_reports(facts: &KernelNeutralFacts) -> Vec<KernelTargetRequirement> {
+    DEVICE_TARGETS
+        .iter()
+        .copied()
+        .map(|target| derive_kernel_target_report(facts, target))
+        .collect()
+}
+
+/// Derive admission rows for every target in [`DEVICE_TARGETS`] across a
+/// module's kernels, resolving `CalleeNotAdmitted` per target against each
+/// callee's own (pre-propagation) admission verdict.
+#[must_use]
+pub fn derive_module_device_target_reports(
+    kernels: &[(DefId, &KernelNeutralFacts)],
+) -> FxHashMap<DefId, Vec<KernelTargetRequirement>> {
+    let mut own_reports: FxHashMap<DefId, Vec<KernelTargetRequirement>> = FxHashMap::default();
+    let mut own_admitted: FxHashMap<(DefId, usize), bool> = FxHashMap::default();
+    for &(def_id, facts) in kernels {
+        let rows = derive_device_target_reports(facts);
+        for row in &rows {
+            if let Some(target_index) = device_target_index(row.target) {
+                own_admitted.insert((def_id, target_index), row.admitted);
+            }
+        }
+        own_reports.insert(def_id, rows);
+    }
+    for &(def_id, facts) in kernels {
+        let Some(rows) = own_reports.get_mut(&def_id) else {
+            continue;
+        };
+        for row in rows {
+            let Some(target_index) = device_target_index(row.target) else {
+                continue;
+            };
+            for &callee in &facts.callees {
+                if !own_admitted
+                    .get(&(callee, target_index))
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    row.failures
+                        .push(KernelRequirementFailure::CalleeNotAdmitted { callee });
+                }
+            }
+            row.failures = dedupe(std::mem::take(&mut row.failures));
+            row.admitted = row.failures.is_empty();
+        }
+    }
+    own_reports
+}
+
+/// Separate target-neutral kernel requirement facts from per-target admission
+/// rows, recovering wide-intermediate `native` flags losslessly when both
+/// wide-capable and non-wide-capable target rows are present.
+#[must_use]
+pub fn extract_kernel_neutral_facts(
+    target_reports: &[KernelTargetRequirement],
+) -> KernelNeutralFacts {
+    let Some(first) = target_reports.first() else {
+        return KernelNeutralFacts::default();
+    };
+    let recursive = target_reports.iter().any(|row| row.recursive);
+    let callees = first.callees.clone();
+    let widths = first.widths.clone();
+    let extent_conditions = first.extent_conditions.clone();
+    let trapping_stores = first.trapping_stores.clone();
+    let failures = dedupe(
+        first
+            .failures
+            .iter()
+            .filter(|failure| is_target_independent_failure(failure))
+            .cloned()
+            .collect(),
+    );
+
+    let width_failures_for = |target: Target| -> Vec<(Span, NumericWidth)> {
+        widths
+            .iter()
+            .filter(|req| req.primitive != Primitive::Float && !supports_width(target, req))
+            .map(|req| (req.span, req.width))
+            .collect()
+    };
+    let wide_refusals = |row: &KernelTargetRequirement| -> Vec<(Span, NumericWidth)> {
+        let from_widths = width_failures_for(row.target);
+        row.failures
+            .iter()
+            .filter_map(|failure| match failure {
+                KernelRequirementFailure::UnsupportedIntegerWidth { span, width }
+                    if !from_widths.contains(&(*span, *width)) =>
+                {
+                    Some((*span, *width))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let narrow_row = target_reports
+        .iter()
+        .find(|row| !row.target.supports_wide_kernel_values());
+    let wide_row = target_reports
+        .iter()
+        .find(|row| row.target.supports_wide_kernel_values());
+    let metal_unexplained = wide_row.map(wide_refusals).unwrap_or_default();
+
+    let mut wide_intermediates = Vec::new();
+    if let Some(narrow) = narrow_row {
+        for (span, width) in wide_refusals(narrow) {
+            let native = !metal_unexplained.contains(&(span, width));
+            wide_intermediates.push(KernelWideIntermediate {
+                span,
+                width,
+                native,
+            });
+        }
+    }
+    for (span, width) in metal_unexplained {
+        if !wide_intermediates
+            .iter()
+            .any(|item| item.span == span && item.width == width)
+        {
+            wide_intermediates.push(KernelWideIntermediate {
+                span,
+                width,
+                native: false,
+            });
+        }
+    }
+    let wide_intermediates = dedupe(wide_intermediates);
+
+    KernelNeutralFacts {
+        recursive,
+        callees,
+        widths,
+        extent_conditions,
+        trapping_stores,
+        failures,
+        wide_intermediates,
+    }
+}
+
+/// One requirement row per device target from the facts a body produced.
+/// Target-independent failures land in every row; each row then adds the
+/// target's own refusals — wide intermediates, unsupported widths, and the
+/// deferred saturating store.
+pub(super) fn target_rows(
+    failures: &[KernelRequirementFailure],
+    wide_intermediates: &[(Span, HirId, KernelValueRange, bool)],
+    widths: &[KernelWidthRequirement],
+    conditions: &[KernelExtentCondition],
+    trapping_stores: &[KernelTrappingStore],
+    recursive: bool,
+) -> Vec<KernelTargetRequirement> {
+    let facts = KernelNeutralFacts {
         recursive,
         callees: Vec::new(),
         widths: widths.to_vec(),
         extent_conditions: conditions.to_vec(),
         trapping_stores: trapping_stores.to_vec(),
-        failures,
-    }
+        failures: failures.to_vec(),
+        wide_intermediates: wide_intermediates
+            .iter()
+            .map(|(span, _, range, native)| KernelWideIntermediate {
+                span: *span,
+                width: wide_lane_width(range),
+                native: *native,
+            })
+            .collect(),
+    };
+    derive_device_target_reports(&facts)
 }
 
 /// Index of a kernel report's target within [`DEVICE_TARGETS`].
