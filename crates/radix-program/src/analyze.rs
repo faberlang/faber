@@ -849,6 +849,50 @@ fn analyze_package_spec_with_deadline(
     )
 }
 
+/// Analyze a package as [`analyze_package_retaining_library_cache`] while recording per-module
+/// linked compile-time read closures and republished folded constant facts (G1, #345).
+///
+/// The returned map contains an entry for every module that executed deferred compile-time
+/// evaluation (`praefixum` / `comptime`) and succeeded; modules that failed evaluation emit their
+/// exact diagnostics with no stale or partial manifest recorded.
+///
+/// # Errors
+///
+/// Returns the exact same diagnostics as [`analyze_package_retaining_library_cache`].
+pub fn analyze_package_capturing_comptime_reads(
+    config: &Config,
+    input: &Path,
+    seams: &AnalysisSeams,
+    root_package: &crate::ir_cache::PackageInstanceId,
+) -> Result<
+    (
+        AnalyzedProgram,
+        LibraryInterfaceCache,
+        BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let config = effective_package_config(config, input, seams.locale_loader)?;
+    let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
+    apply_import_base_override(&config, &mut spec);
+    let package_root = package_root_for_input(input);
+    let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
+    let mut captured = BTreeMap::new();
+    let (program, library_cache) = analyze_package_spec_with_captures(
+        &config,
+        spec,
+        &library_resolver,
+        false,
+        None,
+        None,
+        seams,
+        SourceSelection::Automatic,
+        None,
+        Some((root_package, &mut captured)),
+    )?;
+    Ok((program, library_cache, captured))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_package_spec_with_optional_skip_capture(
     config: &Config,
@@ -862,6 +906,40 @@ fn analyze_package_spec_with_optional_skip_capture(
     capture_skip: Option<(
         &crate::ir_cache::PackageInstanceId,
         &mut Option<CapturedFrontendSkipPackage>,
+    )>,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
+    analyze_package_spec_with_captures(
+        config,
+        spec,
+        library_resolver,
+        include_proba,
+        proba_filter,
+        deadline,
+        seams,
+        selection,
+        capture_skip,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_package_spec_with_captures(
+    config: &Config,
+    spec: PackageSpec,
+    library_resolver: &LibraryResolver,
+    include_proba: bool,
+    proba_filter: Option<&TestSourceFilter>,
+    deadline: Option<Instant>,
+    seams: &AnalysisSeams,
+    selection: SourceSelection,
+    capture_skip: Option<(
+        &crate::ir_cache::PackageInstanceId,
+        &mut Option<CapturedFrontendSkipPackage>,
+    )>,
+    #[cfg_attr(not(feature = "mir-clif"), allow(unused_mut, unused_variables))]
+    mut capture_comptime: Option<(
+        &crate::ir_cache::PackageInstanceId,
+        &mut BTreeMap<crate::ir_cache::LogicalModuleId, crate::ir_cache::ComptimeReadManifest>,
     )>,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     // Sharing one session's memo identity avoids repeating import-target parsing
@@ -1478,6 +1556,8 @@ fn analyze_package_spec_with_optional_skip_capture(
         // nodes holding every module's evaluated view. Other targets evaluate
         // the published node itself, as before.
         #[cfg(feature = "mir-clif")]
+        let is_evaluated_shadow = evaluated_shadow.is_some();
+        #[cfg(feature = "mir-clif")]
         let (deferred_analysis, deferred_nodes): (
             &mut AnalyzedModule,
             &mut BTreeMap<ModuleId, AnalyzedProgramNode>,
@@ -1509,6 +1589,21 @@ fn analyze_package_spec_with_optional_skip_capture(
                     locale_pack: file.locale_pack.clone(),
                 },
             );
+            // Capture transitive body/helper/constant/embedded-input reads BEFORE
+            // `evaluate_deferred_module` replaces `HirExpressionKind::Comptime` nodes
+            // with literals.
+            let pre_eval_reads = capture_comptime.as_ref().map(|(root_pkg, _)| {
+                crate::ir_cache::capture_comptime_reads_before_eval(
+                    root_pkg,
+                    &spec.package_root,
+                    &imports,
+                    deferred_nodes,
+                    &module_id,
+                    deferred_analysis,
+                    &file.path,
+                    is_evaluated_shadow,
+                )
+            });
             let deferred = crate::mir::praefixum_link::evaluate_deferred_module(
                 &crate::mir::praefixum_link::DeferredLink {
                     spec: &spec,
@@ -1569,6 +1664,11 @@ fn analyze_package_spec_with_optional_skip_capture(
                 deferred_analysis,
             );
             analyzed_interfaces_by_path.insert(file.path.clone(), file_interface.clone());
+            if let (Some(reads), Some((_, out))) = (pre_eval_reads, capture_comptime.as_mut())
+                && let Ok(manifest) = reads.finalize_after_eval(&file_interface)
+            {
+                out.insert(manifest.module.clone(), manifest);
+            }
         }
 
         #[cfg(feature = "mir-clif")]

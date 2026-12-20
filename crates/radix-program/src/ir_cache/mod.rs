@@ -12,6 +12,7 @@
 use std::fmt;
 
 mod blob_store;
+mod comptime_reads;
 mod declaration_summary;
 mod device_demand;
 mod diagnostic_replay;
@@ -49,6 +50,14 @@ mod unit_reconstruct;
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
     BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
+};
+pub use comptime_reads::{
+    COMPTIME_READS_SCHEMA_VERSION, ComptimeBodyRead, ComptimeEmbeddedInput, ComptimeReadCapture,
+    ComptimeReadKind, ComptimeReadManifest, ComptimeReadValidity, ComptimeReevaluateReason,
+    ComptimeReuseVerdict, ComptimeUnknownReadReason, DownstreamFoldVerdict,
+    DownstreamInvalidationReason, capture_comptime_reads_before_eval,
+    compute_comptime_summary_digest, decide_downstream_after_republish, evaluate_comptime_reuse,
+    evaluate_comptime_reuse_from_manifests,
 };
 pub use generation_store::{
     COMMIT_LOCK_FILE_NAME, CommitOutcome, CommitResult, GENERATION_EXTENSION, GENERATIONS_DIR_NAME,
