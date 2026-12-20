@@ -56,6 +56,8 @@ struct PackageMirPreparation<'a> {
     timing: super::MirPreparationTiming,
     /// Optional plain-host local sibling MIR cache context.
     host_mir_cache: Option<&'a crate::ir_cache::HostMirCacheContext<'a>>,
+    /// Whether `qualify_program` has already been applied to `package` by the caller.
+    already_qualified: bool,
 }
 
 /// Convert elapsed wall time to nanoseconds for diagnostic reporting, saturating only at the
@@ -387,6 +389,49 @@ pub fn with_check_lowered_package_mir_from_graph<R>(
             analysis_library_cache: None,
             timing: super::MirPreparationTiming::default(),
             host_mir_cache: None,
+            already_qualified: false,
+        },
+        seams,
+        || (seams.device_config_for_input)(&device_input),
+        |_, lowered| Ok(run(lowered)),
+    )
+}
+
+/// Lower an already-analyzed and already-qualified source package for a check-only consumer.
+///
+/// The caller must have already checked `package.diagnostics` for errors and run
+/// [`crate::qualify::qualify_program_with_report`] (or [`crate::qualify::qualify_program`])
+/// using the exact qualification config implied by `config` (`MirStepper` when
+/// `keeps_authored_form(config.target)` is true, otherwise `config`). Passing
+/// `analysis_library_cache` avoids re-analyzing library interfaces during linking and lowering.
+///
+/// # Errors
+/// Returns existing package errors, check-only CLI planning, linking, specialization, lowering,
+/// validation, or device-configuration diagnostics before `run`.
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
+pub fn with_check_lowered_package_mir_qualified<R>(
+    config: &Config,
+    package: AnalyzedProgram,
+    analysis_library_cache: Option<LibraryInterfaceCache>,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    let device_input = package.spec.entry.clone();
+    prepare_package_mir(
+        package,
+        PackageMirPreparation {
+            config,
+            argumenta: &[],
+            cli_mode: CliPlanningMode::Check,
+            consumer: PackageMirConsumer::Interpreted,
+            cli_inspector: None,
+            loaded_links: None,
+            analysis_library_cache,
+            timing: super::MirPreparationTiming::default(),
+            host_mir_cache: None,
+            already_qualified: true,
         },
         seams,
         || (seams.device_config_for_input)(&device_input),
@@ -424,6 +469,7 @@ pub(super) fn with_interpreted_lowered_package_mir_and_host_mir_cache<R>(
             analysis_library_cache: Some(analysis_library_cache),
             timing: super::MirPreparationTiming::default(),
             host_mir_cache,
+            already_qualified: false,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -736,6 +782,7 @@ fn with_prepared_package_mir_for_consumer<R>(
             analysis_library_cache: Some(analysis_library_cache),
             timing,
             host_mir_cache,
+            already_qualified: false,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -773,6 +820,7 @@ fn prepare_package_mir<R>(
         analysis_library_cache,
         mut timing,
         host_mir_cache,
+        already_qualified,
     } = preparation;
     let mir_lowering_start = std::time::Instant::now();
     if package
@@ -803,7 +851,9 @@ fn prepare_package_mir<R>(
     } else {
         config.clone()
     };
-    crate::qualify::qualify_program(&mut package, &qualify_config)?;
+    if !already_qualified {
+        crate::qualify::qualify_program(&mut package, &qualify_config)?;
+    }
     // Preparation is still on the success path here, so everything retained so far is non-error
     // diagnostics from analysis and qualification. Capture them for the consumer before lowering
     // borrows the package: warnings must survive an accepted compile, not be dropped.
@@ -1105,6 +1155,7 @@ pub(crate) fn with_prepared_package_mir_from_loaded<R>(
             analysis_library_cache: None,
             timing: super::MirPreparationTiming::default(),
             host_mir_cache: None,
+            already_qualified: false,
         },
         seams,
         || Ok(DeviceManifestConfig::default()),
