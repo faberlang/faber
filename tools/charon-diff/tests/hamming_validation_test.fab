@@ -1,0 +1,605 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end validation harness for Issue #464:
+#   Charon — Import strsim Hamming distance and verify Unicode and error behavior.
+#
+# Steps:
+# 1. Stage `tools/charon-import/src/*.fab` into a temp directory and invoke
+#    `hamming_import.import_hamming_package` on the pinned monomorphic fixture
+#    `fixtures/charon/hamming/specialized.llbc.json` + provenance + NOTICE.
+# 2. Verify emitted standalone library layout, API specialization metadata,
+#    foreign-call accounting, NOTICE integrity, and adapter isolation (no Hamming
+#    algorithm inside `chars_cursor_adapter.fab`).
+# 3. With `rustc`, `cargo`, and `charon` absent from PATH, check the generated
+#    library with `faber check --lower` and build + run a standalone native
+#    Faber CLIF consumer (`faber build --target clif`).
+# 4. Run `tools/charon-diff` comparing live `rustc`-compiled upstream
+#    `strsim 0.11.1` against the native Faber CLIF consumer AND an independent
+#    expected oracle across 20 cases (canonical, empty, equal ASCII/Unicode,
+#    unequal lengths both directions, distinct UTF-8 byte lengths with equal
+#    scalar lengths, combining marks vs precomposed, non-BMP, embedded NUL, and
+#    input immutability including aliasing `hamming(s, s)`).
+# 5. Mutation negative control: flip `char_ne` -> `char_eq` in a disposable
+#    copy of the generated library, rerun `tools/charon-diff`, and assert the
+#    runner fails non-zero with `wrong_output`.
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn require_true(bool cond, string label) → void {
+    if ¬ cond then panic "ASSERTION FAILED: §"(label)
+}
+
+fn require_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected `§`, got `§`)"(label, expected, actual)
+}
+
+fn require_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected §, got §)"(label, expected, actual)
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write `§`: §"(path, err)
+    }
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        panic "failed to read `§`: §"(path, err)
+    }
+}
+
+fn make_dir(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        if ¬ fs.is_directory(path) then panic "failed to create dir `§`: §"(path, err)
+    }
+}
+
+fn cleanup_dir(string path) → void {
+    if ¬ fs.exists(path) then return
+
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> dig ← crypto.digest<via sha256>(raw)
+        return encoding.hex(dig)
+    }
+    catch err {
+        panic "failed to compute sha256: §"(err)
+    }
+}
+
+fn run_cmd(list<string> argv, string cwd, map<string, string> ∪ none env) → RunResult {
+    mut process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, timeout_ms ← 120000 }
+
+    if env ≢ null {
+        let map<string, string> emap ← env
+        opts ← process.CaptureOptions { cwd ← cwd, env ← emap, timeout_ms ← 120000 }
+    }
+
+    do {
+        let value raw ← process.capture_with(argv, opts)
+        return RunResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        panic "failed to execute command: §"(err)
+    }
+}
+
+fn find_binary(string tool) → string {
+    let RunResult res ← run_cmd(["/usr/bin/env", "which", tool], ".", null)
+    let string out ← res.stdout.trim()
+    require_true(res.status ≡ 0 and out.length() ≻ 0, "locate binary `§`"(tool))
+    return out
+}
+
+fn make_restricted_env(string faber_bin, string fsh_bin, string work_dir) → map<string, string> {
+    let string bin_dir ← fs.join([work_dir, "restricted-bin"])
+    make_dir(bin_dir)
+    let string faber_dst ← fs.join([bin_dir, "faber"])
+    let string fsh_dst ← fs.join([bin_dir, "fsh"])
+
+    do {
+        fs.copy(faber_bin, faber_dst)
+        fs.copy(fsh_bin, fsh_dst)
+    }
+    catch err {
+        panic "failed to stage restricted bin dir: §"(err)
+    }
+
+    let RunResult chm ← run_cmd(["/bin/chmod", "+x", faber_dst, fsh_dst], work_dir, null)
+    require_eq_int(chm.status, 0, "chmod restricted bin dir")
+    mut map<string, string> env ← empty
+    env["PATH"] ← "§:/usr/bin:/bin"(bin_dir)
+    let string home_dir ← process.read_env("HOME") ⁇ ""
+
+    if home_dir.length() ≻ 0 {
+        env["HOME"] ← home_dir
+    }
+
+    let string tmp_dir ← fs.temp_dir()
+    env["TMPDIR"] ← tmp_dir
+    return env
+}
+
+fn assert_tool_absent(string tool, string work_dir, map<string, string> env) → void {
+    let RunResult res ← run_cmd(["/usr/bin/which", tool], work_dir, env)
+    require_true(res.status ≢ 0, "expected `§` absent from restricted PATH"(tool))
+}
+
+fn find_strsim_lib_rs() → string {
+    mut list<string> cargo_homes ← []
+    let string ∪ none ch ← process.read_env("CARGO_HOME")
+
+    if ch ≢ null and ch.length() ≻ 0 {
+        cargo_homes.append(ch)
+    }
+
+    let string ∪ none home ← process.read_env("HOME")
+
+    if home ≢ null and home.length() ≻ 0 {
+        cargo_homes.append(fs.join([home, ".cargo"]))
+    }
+
+    for from cargo_homes let base {
+        let string reg_src ← fs.join([base, "registry", "src"])
+
+        if ¬ fs.is_directory(reg_src) then continue
+
+        let list<string> entries ← fs.list_dir(reg_src) ⊥ []
+
+        for from entries let ent {
+            let string cand ← fs.join([reg_src, ent, "strsim-0.11.1", "src", "lib.rs"])
+
+            if fs.exists(cand) then return cand
+        }
+    }
+
+    panic "could not locate cached upstream strsim-0.11.1/src/lib.rs under CARGO_HOME or HOME/.cargo"
+}
+
+fn stage_importer_sources(string src_dir, string dst_dir) → void {
+    make_dir(dst_dir)
+    let list<string> files ← fs.list_dir(src_dir) ⊥ []
+
+    for from files let name {
+        if ¬ name.ends_with(".fab") then continue
+
+        let string src_file ← fs.join([src_dir, name])
+
+        if fs.is_directory(src_file) then continue
+
+        do {
+            fs.copy(src_file, fs.join([dst_dir, name]))
+        }
+        catch err {
+            panic "failed to stage `§`: §"(name, err)
+        }
+    }
+}
+
+fn copy_generated_pkg(string src_pkg, string dst_pkg) → void {
+    make_dir(fs.join([dst_pkg, "src", "adapters"]))
+
+    do {
+        fs.copy(fs.join([src_pkg, "faber.toml"]), fs.join([dst_pkg, "faber.toml"]))
+        fs.copy(fs.join([src_pkg, "NOTICE"]), fs.join([dst_pkg, "NOTICE"]))
+        fs.copy(fs.join([src_pkg, "import-report.json"]), fs.join([dst_pkg, "import-report.json"]))
+        fs.copy(fs.join([src_pkg, "src", "adts.fab"]), fs.join([dst_pkg, "src", "adts.fab"]))
+        fs.copy(fs.join([src_pkg, "src", "generated.fab"]), fs.join([dst_pkg, "src", "generated.fab"]))
+        fs.copy(fs.join([src_pkg, "src", "adapters", "chars_cursor_adapter.fab"]), fs.join([dst_pkg, "src", "adapters", "chars_cursor_adapter.fab"]))
+    }
+    catch err {
+        panic "failed to copy generated package to `§`: §"(dst_pkg, err)
+    }
+}
+
+fn importer_driver_source(string llbc_path, string prov_path, string notice_path, string dest_dir, string faber_bin) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:process"»)
+    lines.append(«import from "./hamming_import"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    let hamming_import.HammingImportOptions opts ← hamming_import.HammingImportOptions { llbc_path ← "§", provenance_path ← "§", notice_path ← "§", dest_dir ← "§", package_name ← "strsim-hamming", locale ← "en", max_bytes ← 262144, max_depth ← 128, expected_pointer_width ← 64, faber_bin ← "§" }»(llbc_path, prov_path, notice_path, dest_dir, faber_bin))
+    lines.append("    let hamming_import.HammingImportResult res ← hamming_import.import_hamming_package(opts)")
+    lines.append("    if ¬ res.ok {")
+    lines.append("        let string msg ← when res.error ≢ null then res.error.message else \"unknown error\"")
+    lines.append("        console.warn_line(\"IMPORT FAILED: §\"(msg)) ⊥ pass")
+    lines.append("        process.exit_process(1)")
+    lines.append("    }")
+    lines.append("    console.out ⇇ \"IMPORT_OK:files=§:calls=§\\n\"(res.generated_files.length(), res.foreign_calls.length())")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_driver_source() → string {
+    mut list<string> lines ← []
+    lines.append("#[path = \"strsim_lib.rs\"]")
+    lines.append("mod strsim;")
+    lines.append("")
+    lines.append("use std::env;")
+    lines.append("")
+    lines.append("fn lookup(case_id: &str) -> (&'static str, &'static str) {")
+    lines.append("    match case_id {")
+    lines.append("        \"canonical\" => (\"hamming\", \"hammers\"),")
+    lines.append("        \"empty\" => (\"\", \"\"),")
+    lines.append("        \"equal_ascii\" => (\"abc\", \"abc\"),")
+    lines.append("        \"equal_unicode\" => (\"\\u{1f980}\\u{2728}\", \"\\u{1f980}\\u{2728}\"),")
+    lines.append("        \"left_longer\" => (\"hamming\", \"ham\"),")
+    lines.append("        \"right_longer\" => (\"ham\", \"hamming\"),")
+    lines.append("        \"empty_vs_nonempty_l\" => (\"\", \"a\"),")
+    lines.append("        \"empty_vs_nonempty_r\" => (\"a\", \"\"),")
+    lines.append("        \"diff_bytes_single_1_vs_2\" => (\"a\", \"\\u{00e9}\"),")
+    lines.append("        \"diff_bytes_single_1_vs_4\" => (\"a\", \"\\u{1f980}\"),")
+    lines.append("        \"diff_bytes_single_2_vs_4\" => (\"\\u{00e9}\", \"\\u{1f980}\"),")
+    lines.append("        \"diff_bytes_multi_3_vs_8\" => (\"aaa\", \"\\u{00e9}\\u{1f980}\\u{00e9}\"),")
+    lines.append("        \"diff_bytes_same_total_7\" => (\"a\\u{00e9}\\u{1f980}\", \"x\\u{00e9}\\u{1f980}\"),")
+    lines.append("        \"combining_vs_precomposed\" => (\"e\\u{0301}\", \"\\u{00e9}\"),")
+    lines.append("        \"combining_diff_base\" => (\"e\\u{0301}\", \"a\\u{0301}\"),")
+    lines.append("        \"combining_diff_mark\" => (\"e\\u{0301}\", \"e\\u{0300}\"),")
+    lines.append("        \"non_bmp\" => (\"\\u{1f980}\\u{1f525}\\u{1f680}\", \"\\u{1f980}\\u{1f4a7}\\u{1f680}\"),")
+    lines.append("        \"embedded_nul_diff\" => (\"a\\0b\", \"a\\0c\"),")
+    lines.append("        \"embedded_nul_same\" => (\"a\\0b\", \"a\\0b\"),")
+    lines.append("        \"immut_same_ref_ok\" => (\"\\u{00e9}\\u{1f980}a\", \"\\u{00e9}\\u{1f980}a\"),")
+    lines.append("        other => panic!(\"unknown case_id: {}\", other),")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn main() {")
+    lines.append("    let args: Vec<String> = env::args().collect();")
+    lines.append("    let case_id = args.get(1).expect(\"missing case_id\");")
+    lines.append("    let (a_lit, b_lit) = lookup(case_id);")
+    lines.append("    let a = a_lit.to_string();")
+    lines.append("    let b = b_lit.to_string();")
+    lines.append("    let a_before = a.as_bytes().to_vec();")
+    lines.append("    let b_before = b.as_bytes().to_vec();")
+    lines.append("    let res = if case_id == \"immut_same_ref_ok\" {")
+    lines.append("        strsim::hamming(&a, &a)")
+    lines.append("    } else {")
+    lines.append("        strsim::hamming(&a, &b)")
+    lines.append("    };")
+    lines.append("    let unchanged = a.as_bytes() == a_before.as_slice() && b.as_bytes() == b_before.as_slice();")
+    lines.append("    match res {")
+    lines.append("        Ok(n) => println!(\"ok:{}|immutable={}\", n, unchanged),")
+    lines.append("        Err(strsim::StrSimError::DifferentLengthArgs) => println!(\"err:DifferentLengthArgs|immutable={}\", unchanged),")
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn faber_consumer_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append("locale = \"en\"")
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append("import from \"norma:console\"")
+    lines.append("import from \"norma:process\"")
+    lines.append(«import from "./strsim_hamming/adts" let { ResultU64StrSimError, StrSimError }»)
+    lines.append(«import from "./strsim_hamming/generated" let { hamming }»)
+    lines.append("")
+    lines.append("fn from_utf8(list<int> codes) → string {")
+    lines.append("    mut list<b8> bs ← []")
+    lines.append("    for from codes let n {")
+    lines.append("        let u8 u ← n ↦ u8 ⊥ 0")
+    lines.append("        bs.append(u ↦ b8)")
+    lines.append("    }")
+    lines.append("    let string s ↤ bs ⊥ \"\"")
+    lines.append("    return s")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn format_res(ResultU64StrSimError res, bool unchanged) → string {")
+    lines.append("    match res {")
+    lines.append("        case Ok let val {")
+    lines.append("            return \"ok:§|immutable=§\"(val, unchanged)")
+    lines.append("        }")
+    lines.append("        case Err let err {")
+    lines.append("            match err {")
+    lines.append("                case StrSimError.DifferentLengthArgs {")
+    lines.append("                    return \"err:DifferentLengthArgs|immutable=§\"(unchanged)")
+    lines.append("                }")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn bytes_eq(list<b8> lhs, list<b8> rhs) → bool {")
+    lines.append("    if lhs.length() ≢ rhs.length() then return false")
+    lines.append("    mut int i ← 0")
+    lines.append("    for ∞ while i ≺ lhs.length() {")
+    lines.append("        if lhs[i] ≢ rhs[i] then return false")
+    lines.append("        i ↑")
+    lines.append("    }")
+    lines.append("    return true")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn run_pair(string a, string b, bool alias_self) → string {")
+    lines.append("    let list<b8> a_snap ↤ a")
+    lines.append("    let list<b8> b_snap ↤ b")
+    lines.append("    let ResultU64StrSimError res ← when alias_self then hamming(a, a) else hamming(a, b)")
+    lines.append("    let list<b8> a_after ↤ a")
+    lines.append("    let list<b8> b_after ↤ b")
+    lines.append("    let bool unchanged ← bytes_eq(a_snap, a_after) and bytes_eq(b_snap, b_after)")
+    lines.append("    return format_res(res, unchanged)")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn eval_case(string cid) → string {")
+    lines.append("    if cid ≡ \"canonical\" then return run_pair(\"hamming\", \"hammers\", false)")
+    lines.append("    if cid ≡ \"empty\" then return run_pair(\"\", \"\", false)")
+    lines.append("    if cid ≡ \"equal_ascii\" then return run_pair(\"abc\", \"abc\", false)")
+    lines.append("    if cid ≡ \"equal_unicode\" then return run_pair(\"🦀✨\", \"🦀✨\", false)")
+    lines.append("    if cid ≡ \"left_longer\" then return run_pair(\"hamming\", \"ham\", false)")
+    lines.append("    if cid ≡ \"right_longer\" then return run_pair(\"ham\", \"hamming\", false)")
+    lines.append("    if cid ≡ \"empty_vs_nonempty_l\" then return run_pair(\"\", \"a\", false)")
+    lines.append("    if cid ≡ \"empty_vs_nonempty_r\" then return run_pair(\"a\", \"\", false)")
+    lines.append("    if cid ≡ \"diff_bytes_single_1_vs_2\" then return run_pair(\"a\", from_utf8([195, 169]), false)")
+    lines.append("    if cid ≡ \"diff_bytes_single_1_vs_4\" then return run_pair(\"a\", \"🦀\", false)")
+    lines.append("    if cid ≡ \"diff_bytes_single_2_vs_4\" then return run_pair(from_utf8([195, 169]), \"🦀\", false)")
+    lines.append("    if cid ≡ \"diff_bytes_multi_3_vs_8\" then return run_pair(\"aaa\", from_utf8([195, 169, 240, 159, 166, 128, 195, 169]), false)")
+    lines.append("    if cid ≡ \"diff_bytes_same_total_7\" then return run_pair(from_utf8([97, 195, 169, 240, 159, 166, 128]), from_utf8([120, 195, 169, 240, 159, 166, 128]), false)")
+    lines.append("    if cid ≡ \"combining_vs_precomposed\" then return run_pair(from_utf8([101, 204, 129]), from_utf8([195, 169]), false)")
+    lines.append("    if cid ≡ \"combining_diff_base\" then return run_pair(from_utf8([101, 204, 129]), from_utf8([97, 204, 129]), false)")
+    lines.append("    if cid ≡ \"combining_diff_mark\" then return run_pair(from_utf8([101, 204, 129]), from_utf8([101, 204, 128]), false)")
+    lines.append("    if cid ≡ \"non_bmp\" then return run_pair(\"🦀🔥🚀\", \"🦀💧🚀\", false)")
+    lines.append("    if cid ≡ \"embedded_nul_diff\" then return run_pair(from_utf8([97, 0, 98]), from_utf8([97, 0, 99]), false)")
+    lines.append("    if cid ≡ \"embedded_nul_same\" then return run_pair(from_utf8([97, 0, 98]), from_utf8([97, 0, 98]), false)")
+    lines.append("    if cid ≡ \"immut_same_ref_ok\" then return run_pair(from_utf8([195, 169, 240, 159, 166, 128, 97]), from_utf8([195, 169, 240, 159, 166, 128, 97]), true)")
+    lines.append("    panic \"unknown case_id: §\"(cid)")
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let list<string> args ← process.argv()")
+    lines.append("    if args.length() ≺ 1 then panic \"missing case_id\"")
+    lines.append("    console.out ⇇ \"§\\n\"(eval_case(args[0]))")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn case_entry(string case_id, string expected_out) → value {
+    mut map<string, value> exp ← empty
+    exp["kind"] ← "ok" ↦ value
+    exp["value"] ← expected_out ↦ value
+    mut map<string, value> obj ← empty
+    obj["args"] ← [case_id ↦ value] ↦ value
+    obj["case_id"] ← case_id ↦ value
+    obj["expected"] ← exp ↦ value
+    obj["stdin"] ← "" ↦ value
+    return obj ↦ value
+}
+
+fn build_cases_json() → string {
+    let list<value> cases ← [case_entry("canonical", "ok:3|immutable=true"), case_entry("empty", "ok:0|immutable=true"), case_entry("equal_ascii", "ok:0|immutable=true"), case_entry("equal_unicode", "ok:0|immutable=true"), case_entry("left_longer", "err:DifferentLengthArgs|immutable=true"), case_entry("right_longer", "err:DifferentLengthArgs|immutable=true"), case_entry("empty_vs_nonempty_l", "err:DifferentLengthArgs|immutable=true"), case_entry("empty_vs_nonempty_r", "err:DifferentLengthArgs|immutable=true"), case_entry("diff_bytes_single_1_vs_2", "ok:1|immutable=true"), case_entry("diff_bytes_single_1_vs_4", "ok:1|immutable=true"), case_entry("diff_bytes_single_2_vs_4", "ok:1|immutable=true"), case_entry("diff_bytes_multi_3_vs_8", "ok:3|immutable=true"), case_entry("diff_bytes_same_total_7", "ok:1|immutable=true"), case_entry("combining_vs_precomposed", "err:DifferentLengthArgs|immutable=true"), case_entry("combining_diff_base", "ok:1|immutable=true"), case_entry("combining_diff_mark", "ok:1|immutable=true"), case_entry("non_bmp", "ok:1|immutable=true"), case_entry("embedded_nul_diff", "ok:1|immutable=true"), case_entry("embedded_nul_same", "ok:0|immutable=true"), case_entry("immut_same_ref_ok", "ok:0|immutable=true")]
+    mut map<string, value> root ← empty
+    root["cases"] ← cases ↦ value
+    root["timeout_ms"] ← 5000 ↦ value
+
+    do {
+        let json doc ↤ root
+        return json_codec.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        panic "failed to serialize cases JSON: §"(err)
+    }
+}
+
+fn verify_import_report(string pkg_dir, string expected_notice_path) → void {
+    let string report_text ← read_text(fs.join([pkg_dir, "import-report.json"]))
+    let string adapter_text ← read_text(fs.join([pkg_dir, "src", "adapters", "chars_cursor_adapter.fab"]))
+    let string gen_text ← read_text(fs.join([pkg_dir, "src", "generated.fab"]))
+    let string notice_text ← read_text(fs.join([pkg_dir, "NOTICE"]))
+    let string expected_notice ← read_text(expected_notice_path)
+    require_eq_str(sha256_hex_text(notice_text), sha256_hex_text(expected_notice), "NOTICE preserved verbatim")
+    require_true(¬ adapter_text.contains("hamming"), "adapter contains no Hamming algorithm")
+    require_true(gen_text.contains("fn generic_hamming("), "generated contains generic_hamming")
+    require_true(gen_text.contains("fn hamming("), "generated contains hamming wrapper")
+    require_true(gen_text.contains("chars_cursor.char_ne("), "generated calls chars_cursor.char_ne")
+    require_true(gen_text.contains("checked_add_usize("), "generated calls checked_add_usize")
+    mut value rep ← null
+
+    do {
+        let json doc ← json_codec.parse(report_text)
+        rep ← doc ↦ value
+    }
+    catch err {
+        panic "failed to parse import-report.json: §"(err)
+    }
+
+    let value spec ← value.get(rep, "api_specialization")
+    require_true(value.get(spec, "monomorphized") ↦ bool ⊥ false, "api_specialization.monomorphized")
+    require_eq_int(value.get(spec, "pointer_width_bits") ↦ int ⊥ -1, 64, "api_specialization.pointer_width_bits")
+    require_eq_str(value.get(spec, "usize_faber_type") ↦ string ⊥ "", "u64", "api_specialization.usize_faber_type")
+    require_eq_str(value.get(spec, "concrete_return_faber") ↦ string ⊥ "", "ResultU64StrSimError", "api_specialization.concrete_return_faber")
+    require_true(¬ (value.get(spec, "unresolved_generics_exposed") ↦ bool ⊥ true), "no unresolved generics exposed")
+    let value fc_val ← value.get(rep, "foreign_calls")
+    let list<value> fcs ↤ fc_val ⊥ []
+    require_eq_int(fcs.length(), 9, "all 9 fun_decls accounted for")
+    let value src ← value.get(rep, "source")
+    require_true(value.get(src, "digest_verified") ↦ bool ⊥ false, "source.digest_verified")
+    require_true(value.get(src, "notice_verified") ↦ bool ⊥ false, "source.notice_verified")
+}
+
+fn setup_consumer_dir(string pkg_src, string consumer_dir) → void {
+    let string lib_copy ← fs.join([consumer_dir, "libhome", "strsim-hamming"])
+    let string src_dst ← fs.join([consumer_dir, "src"])
+    let string mod_dst ← fs.join([src_dst, "strsim_hamming"])
+    make_dir(fs.join([mod_dst, "adapters"]))
+    copy_generated_pkg(pkg_src, lib_copy)
+
+    do {
+        fs.copy(fs.join([pkg_src, "src", "adts.fab"]), fs.join([mod_dst, "adts.fab"]))
+        fs.copy(fs.join([pkg_src, "src", "generated.fab"]), fs.join([mod_dst, "generated.fab"]))
+        fs.copy(fs.join([pkg_src, "src", "adapters", "chars_cursor_adapter.fab"]), fs.join([mod_dst, "adapters", "chars_cursor_adapter.fab"]))
+    }
+    catch err {
+        panic "failed to stage generated library modules into consumer `§`: §"(consumer_dir, err)
+    }
+
+    write_text(fs.join([consumer_dir, "faber.toml"]), «[package]↵name = "hamming-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    write_text(fs.join([src_dst, "main.fab"]), faber_consumer_source())
+}
+
+main {
+    let string cwd ← fs.resolve(".")
+    let string llbc_path ← fs.resolve("fixtures/charon/hamming/specialized.llbc.json")
+    let string prov_path ← fs.resolve("fixtures/charon/hamming/specialized.provenance.json")
+    let string notice_path ← fs.resolve("fixtures/charon/hamming/NOTICE")
+    let string importer_src ← fs.resolve("tools/charon-import/src")
+    let string diff_entry ← fs.resolve("tools/charon-diff/src/main.fab")
+    require_true(fs.exists(llbc_path), "hamming specialized.llbc.json exists")
+    require_true(fs.exists(prov_path), "hamming specialized.provenance.json exists")
+    require_true(fs.exists(notice_path), "hamming NOTICE exists")
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string strsim_lib_rs ← find_strsim_lib_rs()
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-hamming-e2e-§-§"(process.pid(), time.monotonic())])
+    make_dir(work_dir)
+    let string stage_src ← fs.join([work_dir, "importer"])
+    let string pkg_dir ← fs.join([work_dir, "strsim-hamming"])
+    stage_importer_sources(importer_src, stage_src)
+    let string driver_path ← fs.join([stage_src, "run_hamming_import.fab"])
+    write_text(driver_path, importer_driver_source(llbc_path, prov_path, notice_path, pkg_dir, faber_bin))
+    let RunResult imp_res ← run_cmd([fsh_bin, driver_path], cwd, null)
+
+    if imp_res.status ≢ 0 {
+        cleanup_dir(work_dir)
+        panic "hamming importer failed (status §): §"(imp_res.status, imp_res.stderr + imp_res.stdout)
+    }
+
+    require_true(imp_res.stdout.contains("IMPORT_OK:files=5:calls=9"), "importer reported 5 files and 9 accounted fun_decls")
+    verify_import_report(pkg_dir, notice_path)
+    let void ? ← console.write_line("ok 1/4 imported standalone strsim-hamming library + report + NOTICE verified") ⊥ pass
+    let map<string, string> restricted_env ← make_restricted_env(faber_bin, fsh_bin, work_dir)
+    assert_tool_absent("rustc", work_dir, restricted_env)
+    assert_tool_absent("cargo", work_dir, restricted_env)
+    assert_tool_absent("charon", work_dir, restricted_env)
+    let string consumer_dir ← fs.join([work_dir, "consumer"])
+    let string consumer_out ← fs.join([work_dir, "consumer-out"])
+    setup_consumer_dir(pkg_dir, consumer_dir)
+    let string restricted_faber ← fs.join([work_dir, "restricted-bin", "faber"])
+    let RunResult chk_lib ← run_cmd([restricted_faber, "check", "--lower", fs.join([consumer_dir, "libhome", "strsim-hamming", "src", "generated.fab"])], work_dir, restricted_env)
+    require_true(chk_lib.status ≡ 0, "restricted-PATH faber check --lower generated.fab: §"(chk_lib.stderr + chk_lib.stdout))
+    let RunResult chk_con ← run_cmd([restricted_faber, "check", "--lower", consumer_dir], work_dir, restricted_env)
+    require_true(chk_con.status ≡ 0, "restricted-PATH faber check --lower consumer: §"(chk_con.stderr + chk_con.stdout))
+    let RunResult bld_con ← run_cmd([restricted_faber, "build", "--target", "clif", "--out-dir", consumer_out, consumer_dir], work_dir, restricted_env)
+    require_true(bld_con.status ≡ 0, "restricted-PATH faber build --target clif consumer: §"(bld_con.stderr + bld_con.stdout))
+    let string con_bin ← fs.join([consumer_out, "hamming-consumer"])
+    require_true(fs.exists(con_bin), "native CLIF consumer binary exists")
+    let RunResult smoke_can ← run_cmd([con_bin, "canonical"], work_dir, restricted_env)
+    require_eq_int(smoke_can.status, 0, "restricted-PATH native CLIF canonical run status")
+    require_eq_str(smoke_can.stdout.trim(), "ok:3|immutable=true", "restricted-PATH native CLIF canonical output")
+    let void ? ← console.write_line("ok 2/4 restricted-PATH (no rustc/cargo/charon) native CLIF consumer verified") ⊥ pass
+    let string rust_dir ← fs.join([work_dir, "rust-driver"])
+    make_dir(rust_dir)
+
+    do {
+        fs.copy(strsim_lib_rs, fs.join([rust_dir, "strsim_lib.rs"]))
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        panic "failed to copy upstream strsim lib.rs: §"(err)
+    }
+
+    write_text(fs.join([rust_dir, "driver.rs"]), rust_driver_source())
+    let string cases_path ← fs.join([work_dir, "cases.json"])
+    write_text(cases_path, build_cases_json())
+    let string pass_report ← fs.join([work_dir, "diff-pass.json"])
+    let RunResult diff_pass ← run_cmd([fsh_bin, diff_entry, "--cases", cases_path, "--rust-driver", rust_dir, "--faber-driver", consumer_dir, "--report", pass_report, "--timeout-ms", "5000"], cwd, null)
+
+    if diff_pass.status ≢ 0 {
+        let string detail ← when fs.exists(pass_report) then read_text(pass_report) else diff_pass.stderr + diff_pass.stdout
+        cleanup_dir(work_dir)
+        panic "differential pass failed (status §): §"(diff_pass.status, detail)
+    }
+
+    mut value rep_pass ← null
+
+    do {
+        let json doc ← json_codec.parse(read_text(pass_report))
+        rep_pass ← doc ↦ value
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        panic "failed to parse diff-pass.json: §"(err)
+    }
+
+    require_true(value.get(rep_pass, "passed") ↦ bool ⊥ false, "diff-pass.json passed=true")
+    let value sum_pass ← value.get(rep_pass, "summary")
+    require_eq_int(value.get(sum_pass, "total") ↦ int ⊥ -1, 20, "diff-pass total=20")
+    require_eq_int(value.get(sum_pass, "passed") ↦ int ⊥ -1, 20, "diff-pass passed=20")
+    require_eq_int(value.get(sum_pass, "failed") ↦ int ⊥ -1, 0, "diff-pass failed=0")
+    let void ? ← console.write_line("ok 3/4 differential Rust strsim 0.11.1 vs native CLIF consumer: 20/20 passed") ⊥ pass
+    let string mut_consumer_dir ← fs.join([work_dir, "consumer-mutated"])
+    setup_consumer_dir(pkg_dir, mut_consumer_dir)
+    let string mut_gen_path ← fs.join([mut_consumer_dir, "src", "strsim_hamming", "generated.fab"])
+    let string orig_gen ← read_text(mut_gen_path)
+    require_true(orig_gen.contains("chars_cursor.char_ne("), "mutation target exists in generated.fab")
+    write_text(mut_gen_path, orig_gen.replace("chars_cursor.char_ne(", "chars_cursor.char_eq("))
+    let string mut_report ← fs.join([work_dir, "diff-mutated.json"])
+    let RunResult diff_mut ← run_cmd([fsh_bin, diff_entry, "--cases", cases_path, "--rust-driver", rust_dir, "--faber-driver", mut_consumer_dir, "--report", mut_report, "--timeout-ms", "5000"], cwd, null)
+    require_true(diff_mut.status ≢ 0, "mutated consumer must fail differential runner non-zero")
+    mut value rep_mut ← null
+
+    do {
+        let json doc ← json_codec.parse(read_text(mut_report))
+        rep_mut ← doc ↦ value
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        panic "failed to parse diff-mutated.json: §"(err)
+    }
+
+    require_true(¬ (value.get(rep_mut, "passed") ↦ bool ⊥ true), "diff-mutated.json passed=false")
+    let value sum_mut ← value.get(rep_mut, "summary")
+    let value counts_mut ← value.get(sum_mut, "counts")
+    require_true(value.get(counts_mut, "wrong_output") ↦ int ⊥ 0 ≻ 0, "mutated consumer produced wrong_output verdicts")
+    let int mut_failed ← value.get(sum_mut, "failed") ↦ int ⊥ 0
+    let int mut_wrong ← value.get(counts_mut, "wrong_output") ↦ int ⊥ 0
+    let void ? ← console.write_line("ok 4/4 mutation negative control detected (exit=§, failed=§, wrong_output=§)"(diff_mut.status, mut_failed, mut_wrong)) ⊥ pass
+    cleanup_dir(work_dir)
+}
