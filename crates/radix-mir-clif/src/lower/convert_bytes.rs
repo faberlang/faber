@@ -561,4 +561,262 @@ impl FunctionLower<'_, '_> {
             self.call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])
         }
     }
+
+    pub(super) fn outside_ranged_packed_length(
+        &mut self,
+        list: super::Value,
+        min: u64,
+        max: Option<u64>,
+    ) -> Lowered<Option<(super::Value, super::convert::Failure)>> {
+        let length = self.inline_packed_byte_list_len(list)?;
+        self.outside_ranged_from_length(length, min, max)
+    }
+
+    pub(super) fn over_packed_capacity(
+        &mut self,
+        list: super::Value,
+        capacity: Option<u64>,
+        failure: super::convert::Failure,
+    ) -> Lowered<Option<(super::Value, super::convert::Failure)>> {
+        let Some(capacity) = capacity else {
+            return Ok(None);
+        };
+        let length = self.inline_packed_byte_list_len(list)?;
+        let bound = self.builder.ins().iconst(
+            types::I64,
+            i64::try_from(capacity).map_err(|_| Decline::new("capacity"))?,
+        );
+        let over = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedGreaterThan, length, bound);
+        Ok(Some((over, failure)))
+    }
+
+    pub(super) fn sequence_retag(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        rep: Rep,
+        tag: i64,
+        capacity: Option<u64>,
+    ) -> Lowered<SequenceValue> {
+        use super::convert::Failure;
+        let target_rep = super::rep_of(self.state.input.types, conversion.target_ty)?;
+        let tag = self.builder.ins().iconst(types::I32, tag);
+        let (retagged, out_rep) = match (rep, target_rep) {
+            (Rep::PackedBytes, Rep::PackedBytes) => (
+                self.call_runtime(&abi::PACKED_BYTE_LIST_CLONE, &[value])?
+                    .ok_or_else(|| Decline::new("packed byte list clone result"))?,
+                Rep::PackedBytes,
+            ),
+            (Rep::PackedBytes, Rep::List) => {
+                let expanded = self
+                    .call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[value])?
+                    .ok_or_else(|| Decline::new("packed byte list expansion"))?;
+                (
+                    self.call_runtime(&abi::LIST_RETAG, &[expanded, tag])?
+                        .ok_or_else(|| Decline::new("retag result"))?,
+                    Rep::List,
+                )
+            }
+            (Rep::List, Rep::PackedBytes) => (
+                self.call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[value])?
+                    .ok_or_else(|| Decline::new("packed byte list compact result"))?,
+                Rep::PackedBytes,
+            ),
+            _ => (
+                self.call_runtime(&abi::LIST_RETAG, &[value, tag])?
+                    .ok_or_else(|| Decline::new("retag result"))?,
+                Rep::List,
+            ),
+        };
+        let bound_failure = Failure::Site {
+            message: trap_text::LIST_TO_BOUNDED_FAILED,
+            variant: "Failed",
+            from: label::LIST,
+            to: label::LIST,
+        };
+        let failed = if rep == Rep::PackedBytes {
+            self.over_packed_capacity(value, capacity, bound_failure)?
+        } else {
+            self.over_capacity(value, capacity, bound_failure)?
+        };
+        Ok((retagged, failed, out_rep))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sequence_elements(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        rep: Rep,
+        width: u32,
+        signed: bool,
+        float: bool,
+        capacity: Option<u64>,
+    ) -> Lowered<SequenceValue> {
+        use super::convert::Failure;
+        let target_rep = super::rep_of(self.state.input.types, conversion.target_ty)?;
+        let is_inf = width == 0;
+        let source_list = if rep == Rep::PackedBytes {
+            self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[value])?
+                .ok_or_else(|| Decline::new("packed byte list expansion"))?
+        } else {
+            value
+        };
+        let width = self.builder.ins().iconst(types::I32, i64::from(width));
+        let result = if is_inf {
+            self.call_runtime(&abi::LIST_CONVERT_INF, &[source_list])?
+        } else if float {
+            self.call_runtime(&abi::LIST_CONVERT_FLOAT, &[source_list, width])?
+        } else {
+            let signed = self.builder.ins().iconst(types::I32, i64::from(signed));
+            self.call_runtime(&abi::LIST_CONVERT_INTEGER, &[source_list, width, signed])?
+        }
+        .ok_or_else(|| Decline::new("numeric list result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let mut failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
+        let bound_failure = Failure::Site {
+            message: trap_text::LIST_TO_BOUNDED_FAILED,
+            variant: "Failed",
+            from: label::LIST,
+            to: label::LIST,
+        };
+        let over = if rep == Rep::PackedBytes {
+            self.over_packed_capacity(value, capacity, bound_failure)?
+        } else {
+            self.over_capacity(value, capacity, bound_failure)?
+        };
+        if let Some((over, _)) = over {
+            failed = self.builder.ins().bor(failed, over);
+        }
+        let (result, out_rep) = if target_rep == Rep::PackedBytes {
+            let good = self.builder.create_block();
+            let bad = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.append_block_param(done, types::I64);
+            self.builder.ins().brif(failed, bad, &[], good, &[]);
+            self.builder.switch_to_block(good);
+            let packed = self
+                .call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[result])?
+                .ok_or_else(|| Decline::new("packed numeric list result"))?;
+            self.builder
+                .ins()
+                .jump(done, &[cranelift_codegen::ir::BlockArg::Value(packed)]);
+            self.builder.switch_to_block(bad);
+            self.builder
+                .ins()
+                .jump(done, &[cranelift_codegen::ir::BlockArg::Value(zero)]);
+            self.builder.switch_to_block(done);
+            (self.builder.block_params(done)[0], Rep::PackedBytes)
+        } else {
+            (result, Rep::List)
+        };
+        let failure = if capacity.is_some() {
+            Failure::Site {
+                message: trap_text::LIST_TO_BOUNDED_FAILED,
+                variant: "Failed",
+                from: label::LIST,
+                to: label::LIST,
+            }
+        } else {
+            Failure::conversion("Failed", "valor", "lista")
+        };
+        Ok((result, Some((failed, failure)), out_rep))
+    }
+
+    fn sequence_copy_handle(
+        &mut self,
+        value: super::Value,
+        source_rep: Rep,
+        target_rep: Rep,
+    ) -> Lowered<(super::Value, Rep)> {
+        let start = self.builder.ins().iconst(types::I64, 0);
+        let end = self.builder.ins().iconst(types::I64, i64::MAX);
+        Ok(match (source_rep, target_rep) {
+            (Rep::PackedBytes, Rep::PackedBytes) => (
+                self.call_runtime(&abi::PACKED_BYTE_LIST_SLICE, &[value, start, end])?
+                    .ok_or_else(|| Decline::new("copy result"))?,
+                Rep::PackedBytes,
+            ),
+            (Rep::List, Rep::PackedBytes) => (
+                self.call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[value])?
+                    .ok_or_else(|| Decline::new("packed byte list compact result"))?,
+                Rep::PackedBytes,
+            ),
+            (Rep::PackedBytes, Rep::List) => (
+                self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[value])?
+                    .ok_or_else(|| Decline::new("packed byte list expand result"))?,
+                Rep::List,
+            ),
+            _ => (
+                self.call_runtime(&abi::LIST_SLICE, &[value, start, end])?
+                    .ok_or_else(|| Decline::new("copy result"))?,
+                Rep::List,
+            ),
+        })
+    }
+
+    pub(super) fn sequence_copy(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        rep: Rep,
+        capacity: Option<u64>,
+    ) -> Lowered<SequenceValue> {
+        use super::convert::Failure;
+        let target_rep = super::rep_of(self.state.input.types, conversion.target_ty)?;
+        let (copied, out_rep) = self.sequence_copy_handle(value, rep, target_rep)?;
+        let bounded_bytes_failure = matches!(
+            resolve(self.state.input.types, conversion.target_ty.semantic_id()),
+            Type::BoundedBytes { .. }
+        ) && matches!(
+            resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+            Type::Array(element) | Type::BoundedArray { element, .. }
+                if matches!(
+                    resolve(self.state.input.types, *element),
+                    Type::Bits(radix_types::BitsWidth::B8)
+                )
+        );
+        let failure = if bounded_bytes_failure {
+            Failure::Site {
+                message: trap_text::BYTES_TO_BOUNDED_FAILED,
+                variant: "Failed",
+                from: "bytes",
+                to: "bounded bytes",
+            }
+        } else {
+            Failure::Site {
+                message: trap_text::LIST_TO_BOUNDED_FAILED,
+                variant: "Failed",
+                from: label::LIST,
+                to: label::LIST,
+            }
+        };
+        let failed = if rep == Rep::PackedBytes {
+            self.over_packed_capacity(value, capacity, failure)?
+        } else {
+            self.over_capacity(value, capacity, failure)?
+        };
+        Ok((copied, failed, out_rep))
+    }
+
+    pub(super) fn sequence_ranged_copy(
+        &mut self,
+        conversion: &MirConversion,
+        value: super::Value,
+        rep: Rep,
+        min: u64,
+        max: Option<u64>,
+    ) -> Lowered<SequenceValue> {
+        let target_rep = super::rep_of(self.state.input.types, conversion.target_ty)?;
+        let (copied, out_rep) = self.sequence_copy_handle(value, rep, target_rep)?;
+        let failed = if rep == Rep::PackedBytes {
+            self.outside_ranged_packed_length(value, min, max)?
+        } else {
+            self.outside_ranged_length(value, min, max)?
+        };
+        Ok((copied, failed, out_rep))
+    }
 }
