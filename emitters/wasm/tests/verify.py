@@ -3008,6 +3008,393 @@ main {
     print("[PASS] issue #576 regressions (struct type-test genus_id & negative/-0.0 option float-text)")
 
 
+def test_issue_578_regressions():
+    """Regressions for #578: queue/stack/heap is_empty, qstack/wide/inf traps, interval_new check, UTF-8 ordering, aggregateEq & emit_range_count."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+
+        # 1. queue/stack/heap `is_empty` (in addition to `inanis` / `isempty`)
+        qsh_src = """import from "norma:console"
+
+main {
+    mut queue<int> q ← empty
+    mut stack<int> s ← empty
+    mut heap<int> h ← empty
+    console.out ⇇ "§ § §\\n"(q.length(), s.length(), h.isempty())
+    q.append(1)
+    s.append(2)
+    h.push(3)
+    console.out ⇇ "§ § §\\n"(q.length(), s.length(), h.isempty())
+}
+"""
+        qsh_fab = tmp_dir / "qsh.fab"
+        qsh_fab.write_text(qsh_src, encoding="utf-8")
+        hir_qsh = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(qsh_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        # Patch `h.isempty()` ("inanis") and `q.length()`/`s.length()` ("longitudo") to `is_empty`
+        # (and `isempty`) with `bool` return type, matching the `h.isempty()` node's type id.
+        import re
+
+        m_bool_ty = re.search(
+            r"\(\s*expression\s+\d+\s+\(span \d+ \d+\)\s+(\d+)\s+\(\s*method-call\s+\(\s*expression\s+\d+\s+\(span \d+ \d+\)\s+\d+\s+\(path\s+\(def hir-synthetic \d+\)\)\s*\)\s+\"inanis\"",
+            hir_qsh,
+        )
+        assert m_bool_ty is not None, "could not find heap.isempty (\"inanis\") method-call in HIR"
+        bool_ty = m_bool_ty.group(1)
+
+        def patch_qsh_hir(src_hir: str, method_name: str) -> str:
+            patched = re.sub(
+                r"(\(\s*expression\s+\d+\s+\(span \d+ \d+\)\s+)\d+(\s+\(\s*method-call\s+\(\s*expression\s+\d+\s+\(span \d+ \d+\)\s+\d+\s+\(path\s+\(def hir-synthetic \d+\)\)\s*\)\s+)\"(?:inanis|longitudo)\"",
+                rf'\g<1>{bool_ty}\g<2>"{method_name}"',
+                src_hir,
+            )
+            count = len(re.findall(
+                r"\(\s*method-call\s+\(\s*expression\s+\d+\s+\(span \d+ \d+\)\s+\d+\s+\(path\s+\(def hir-synthetic \d+\)\)\s*\)\s+\"" + re.escape(method_name) + r"\"",
+                patched,
+            ))
+            assert count == 6, f"expected 6 patched {method_name!r} calls, got {count}"
+            return patched
+
+        for label in ("isempty", "is_empty"):
+            wasm_path = tmp_dir / f"qsh_{label}.wasm"
+            em = subprocess.run(
+                [PLUGIN, "emit", "-"],
+                input=patch_qsh_hir(hir_qsh, label).encode("utf-8"),
+                capture_output=True,
+            )
+            assert em.returncode == 0, f"qsh {label} emit failed: {em.stderr.decode('utf-8', 'replace')}"
+            wasm_path.write_bytes(em.stdout)
+            out = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+            assert out == "true true true\nfalse false false\n", f"qsh {label} mismatch: got {out!r}"
+        print("[PASS] queue/stack/heap is_empty & isempty (#578)")
+
+        # 3. interval_new error unwinding inside do/catch (no handle 0 leak)
+        rng_src = """import from "norma:console"
+
+main {
+    do {
+        let int lo ← 5
+        let int hi ← 2
+        let _ r ← lo ‥ hi
+        console.out ⇇ "no-err: §\\n"(r)
+    } catch e {
+        console.out ⇇ "caught\\n"
+    }
+}
+"""
+        rng_fab = tmp_dir / "rng.fab"
+        rng_fab.write_text(rng_src, encoding="utf-8")
+        wasm_rng = tmp_dir / "rng.wasm"
+        em_rng = subprocess.run([PLUGIN, "emit", str(rng_fab)], capture_output=True)
+        # Emit via faber HIR -> plugin
+        hir_rng = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(rng_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        em_rng = subprocess.run([PLUGIN, "emit", "-"], input=hir_rng.encode("utf-8"), capture_output=True)
+        assert em_rng.returncode == 0, em_rng.stderr.decode("utf-8", "replace")
+        wasm_rng.write_bytes(em_rng.stdout)
+        out_rng = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_rng)
+        assert out_rng == "caught\n", f"interval_new error was not caught cleanly: {out_rng!r}"
+        print("[PASS] interval_new error check unwinds cleanly in do/catch (#578)")
+
+        # 4. UTF-8 / Unicode scalar ordering parity with clif-jit
+        utf8_src = """import from "norma:console"
+
+main {
+    let string a ← "😀"
+    let string b ← "\\u{E000}"
+    console.out ⇇ "lt=§ gt=§\\n"(a ≺ b, a ≻ b)
+    let list<string> xs ← ["\\u{E000}", "😀", "z"]
+    let list<string> ss ← xs.sorted()
+    console.out ⇇ "sorted=§,§,§\\n"(ss[0], ss[1], ss[2])
+    console.out ⇇ "argsort=§\\n"(xs.argsort())
+    console.out ⇇ "bisect_emoji=§ bisect_pua=§\\n"(ss.bisect("😀"), ss.bisect("\\u{E000}"))
+}
+"""
+        utf8_fab = tmp_dir / "utf8.fab"
+        utf8_fab.write_text(utf8_src, encoding="utf-8")
+        clif_utf8 = subprocess.run([FABER, "run", str(utf8_fab)], capture_output=True, text=True, check=True)
+        exp_utf8 = "\n".join(line for line in clif_utf8.stdout.splitlines() if not line.startswith("engine: ")) + "\n"
+        hir_utf8 = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(utf8_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        wasm_utf8 = tmp_dir / "utf8.wasm"
+        em_utf8 = subprocess.run([PLUGIN, "emit", "-"], input=hir_utf8.encode("utf-8"), capture_output=True)
+        assert em_utf8.returncode == 0, em_utf8.stderr.decode("utf-8", "replace")
+        wasm_utf8.write_bytes(em_utf8.stdout)
+        out_utf8 = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_utf8)
+        assert out_utf8 == exp_utf8, f"UTF-8 ordering mismatch: got {out_utf8!r}, exp {exp_utf8!r}"
+        print("[PASS] UTF-8 / code-point ordering parity with clif-jit (#578)")
+
+        # 5b. emit_range_count overflow safety (end == i64::MIN, full i64 span)
+        rc_src = """import from "norma:console"
+
+fn count_pair(int lo, int hi, int stride, bool incl, list<int> xs) → int {
+    mut int c ← 0
+    if incl {
+        for from xs with lo … hi step stride let a with b {
+            c ↑
+        }
+    } else {
+        for from xs with lo ‥ hi step stride let a with b {
+            c ↑
+        }
+    }
+    return c
+}
+
+main {
+    let int lo_min ← -9223372036854775807 - 1
+    let int hi_max ← 9223372036854775807
+    console.out ⇇ "§ § § §\\n"(
+        count_pair(0, lo_min, 1, false, []),
+        count_pair(lo_min, lo_min, 1, true, [0]),
+        count_pair(lo_min, hi_max, hi_max, false, [0, 1, 2]),
+        count_pair(lo_min, hi_max, hi_max, true, [0, 1, 2])
+    )
+}
+"""
+        rc_fab = tmp_dir / "rc.fab"
+        rc_fab.write_text(rc_src, encoding="utf-8")
+        hir_rc = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(rc_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        wasm_rc = tmp_dir / "rc.wasm"
+        em_rc = subprocess.run([PLUGIN, "emit", "-"], input=hir_rc.encode("utf-8"), capture_output=True)
+        assert em_rc.returncode == 0, em_rc.stderr.decode("utf-8", "replace")
+        wasm_rc.write_bytes(em_rc.stdout)
+        out_rc = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_rc)
+        assert out_rc == "0 1 3 3\n", f"emit_range_count overflow mismatch: got {out_rc!r}"
+        print("[PASS] emit_range_count signed i64 overflow guards (#578)")
+
+        # 2b. End-to-end wide_op error unwinding inside do/catch
+        wide_src = """import from "norma:console"
+
+main {
+    let i128 a ← 42
+    let i128 z ← 0
+    let i128 neg ← -1
+    let i128 huge ← 1000000000000
+    console.out ⇇ "shr_pos=§ shr_neg=§\\n"(a ⇒ huge, neg ⇒ huge)
+    do {
+        let i128 ? ← a / z
+        console.out ⇇ "no-div-err\\n"
+    } catch e {
+        console.out ⇇ "div-caught\\n"
+    }
+    do {
+        let i128 ? ← a % z
+        console.out ⇇ "no-mod-err\\n"
+    } catch e {
+        console.out ⇇ "mod-caught\\n"
+    }
+    do {
+        let i128 ? ← a ⇐ neg
+        console.out ⇇ "no-shl-err\\n"
+    } catch e {
+        console.out ⇇ "shl-caught\\n"
+    }
+}
+"""
+        wide_fab = tmp_dir / "wide.fab"
+        wide_fab.write_text(wide_src, encoding="utf-8")
+        hir_wide = subprocess.run(
+            [FABER, "emit", "--target", "hir", str(wide_fab)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        wasm_wide = tmp_dir / "wide.wasm"
+        em_wide = subprocess.run([PLUGIN, "emit", "-"], input=hir_wide.encode("utf-8"), capture_output=True)
+        assert em_wide.returncode == 0, em_wide.stderr.decode("utf-8", "replace")
+        wasm_wide.write_bytes(em_wide.stdout)
+        out_wide = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_wide)
+        assert out_wide == "shr_pos=0 shr_neg=-1\ndiv-caught\nmod-caught\nshl-caught\n", (
+            f"wide_op trap handling mismatch: {out_wide!r}"
+        )
+        print("[PASS] wide_op div/mod-by-zero, negative shift & huge right shift (#578)")
+
+    # Direct host runtime checks for items 2, 4, and 5
+    js_check = f"""
+import assert from "node:assert/strict";
+import {{ buildFaberHost }} from {json.dumps((RUNTIME_DIR / "core.mjs").as_uri())};
+const host = buildFaberHost({{}});
+const enc = (s) => [s.length, ...Buffer.from(s)];
+const uleb = (n) => {{ const o = []; do {{ let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b); }} while (n); return o; }};
+const sec = (t, b) => [t, ...uleb(b.length), ...b];
+const f64Bits = (x) => {{
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, x, true);
+  return new DataView(buf).getBigInt64(0, true);
+}};
+const wasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  ...sec(1, [
+    10,
+    0x60, 0, 0,                                     // 0: () -> ()
+    0x60, 0, 1, 0x7f,                               // 1: () -> i32
+    0x60, 0, 1, 0x7e,                               // 2: () -> i64
+    0x60, 2, 0x7f, 0x7f, 1, 0x7f,                   // 3: (i32, i32) -> i32
+    0x60, 6, 0x7f, 0x7e, 0x7e, 0x7f, 0x7f, 0x7f, 1, 0x7f, // 4: qstack_arith
+    0x60, 4, 0x7e, 0x7e, 0x7f, 0x7f, 1, 0x7e,       // 5: wide_op
+    0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f,             // 6: inf_binop
+    0x60, 2, 0x7f, 0x7f, 1, 0x7f,                   // 7: text_cmp
+    0x60, 3, 0x7f, 0x7e, 0x7f, 1, 0x7e,             // 8: array_bisect
+    0x60, 2, 0x7f, 0x7f, 1, 0x7f,                   // 9: arg_extremum / argsort
+  ]),
+  ...sec(2, [
+    12,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_err_enter"), 0x00, 0,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_err_leave"), 0x00, 0,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_err_is_set"), 0x00, 1,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_err_take"), 0x00, 2,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_qstack_arith"), 0x00, 4,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_wide_op"), 0x00, 5,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_inf_binop"), 0x00, 6,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_text_cmp"), 0x00, 7,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_array_arg_extremum"), 0x00, 9,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_array_bisect"), 0x00, 8,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_array_argsort"), 0x00, 9,
+    ...enc("faber_rt_v1"), ...enc("__faber_rt_v1_aggregate_eq"), 0x00, 3,
+  ]),
+  ...sec(7, [
+    12,
+    ...enc("err_enter"), 0x00, 0,
+    ...enc("err_leave"), 0x00, 1,
+    ...enc("err_is_set"), 0x00, 2,
+    ...enc("err_take"), 0x00, 3,
+    ...enc("qstack_arith"), 0x00, 4,
+    ...enc("wide_op"), 0x00, 5,
+    ...enc("inf_binop"), 0x00, 6,
+    ...enc("text_cmp"), 0x00, 7,
+    ...enc("arg_ext"), 0x00, 8,
+    ...enc("bisect"), 0x00, 9,
+    ...enc("argsort"), 0x00, 10,
+    ...enc("agg_eq"), 0x00, 11,
+  ]),
+]);
+const ex = host.instantiate(wasm).exports;
+const expectHostErr = (fn, label) => {{
+  ex.err_enter();
+  const r = fn();
+  const isSet = ex.err_is_set();
+  ex.err_take();
+  ex.err_leave();
+  assert.equal(isSet, 1, `expected catchable host error for ${{label}}`);
+  assert.equal(Number(r), 0, `expected 0 return on host error for ${{label}}`);
+}};
+
+// qstack_arith: op === 6 returns float even when elemIsFloat === 0
+const qi = host.handles.alloc({{ kind: "queue", elemKind: 1, cap: -1, items: [7n, -9223372036854775808n] }});
+const qTrueDiv = ex.qstack_arith(6, BigInt(qi), 2n, 1, 0, 0);
+assert.equal(host.handles.get(qTrueDiv).elemKind, 2);
+assert.equal(host.handles.get(qTrueDiv).items[0], 3.5);
+
+// qstack_arith: I64_MIN / -1 wraps into signed i64
+const qWrap = ex.qstack_arith(3, BigInt(qi), -1n, 1, 0, 0);
+assert.equal(host.handles.get(qWrap).items[1], -9223372036854775808n);
+
+// qstack_arith: float op === 4 uses floored remainder matching clif-jit
+const qf = host.handles.alloc({{ kind: "queue", elemKind: 2, cap: -1, items: [-7.0, 7.0, -4.0] }});
+const qfModPos = ex.qstack_arith(4, BigInt(qf), f64Bits(2.0), 1, 0, 1);
+assert.deepEqual(host.handles.get(qfModPos).items, [1.0, 1.0, 0.0]);
+assert.equal(Object.is(host.handles.get(qfModPos).items[2], 0), true);
+const qfModNeg = ex.qstack_arith(4, BigInt(qf), f64Bits(-2.0), 1, 0, 1);
+assert.deepEqual(host.handles.get(qfModNeg).items, [-1.0, -1.0, -0.0]);
+assert.equal(Object.is(host.handles.get(qfModNeg).items[2], -0), true);
+
+// qstack_arith: div/mod by zero and length mismatch raise catchable host errors
+expectHostErr(() => ex.qstack_arith(3, BigInt(qi), 0n, 1, 0, 0), "qstack div 0");
+expectHostErr(() => ex.qstack_arith(4, BigInt(qi), 0n, 1, 0, 0), "qstack mod 0");
+const qi1 = host.handles.alloc({{ kind: "queue", elemKind: 1, cap: -1, items: [1n] }});
+expectHostErr(() => ex.qstack_arith(0, BigInt(qi), BigInt(qi1), 1, 1, 0), "qstack len mismatch");
+
+// wide_op: div/mod by zero, negative shift, huge right shift
+const pack = (v) => v << 1n;
+expectHostErr(() => ex.wide_op(pack(42n), pack(0n), 0x7f, 128), "wide div 0");
+expectHostErr(() => ex.wide_op(pack(42n), pack(0n), 0x81, 128), "wide mod 0");
+expectHostErr(() => ex.wide_op(pack(42n), pack(-1n), 0x86, 128), "wide shl -1");
+expectHostErr(() => ex.wide_op(pack(42n), pack(-1n), 0x87, 128), "wide shr -1");
+assert.equal(ex.wide_op(pack(42n), pack(1000000n), 0x87, 128) >> 1n, 0n);
+assert.equal(ex.wide_op(pack(-5n), pack(1000000n), 0x87, 128) >> 1n, -1n);
+
+// inf_binop: huge left/right shift bounds
+const inf0 = host.handles.alloc({{ kind: "inf", value: 0n }});
+const inf42 = host.handles.alloc({{ kind: "inf", value: 42n }});
+const infNeg = host.handles.alloc({{ kind: "inf", value: -5n }});
+const infHuge = host.handles.alloc({{ kind: "inf", value: 10n ** 18n }});
+assert.equal(host.handles.get(ex.inf_binop(inf0, infHuge, 8)).value, 0n);
+expectHostErr(() => ex.inf_binop(inf42, infHuge, 8), "inf shl huge");
+assert.equal(host.handles.get(ex.inf_binop(inf42, infHuge, 9)).value, 0n);
+assert.equal(host.handles.get(ex.inf_binop(infNeg, infHuge, 9)).value, -1n);
+
+// UTF-8 ordering across text_cmp, arg_extremum, bisect, argsort
+const tEmoji = host.texts.intern("😀");
+const tPua = host.texts.intern("\\uE000");
+assert.equal(ex.text_cmp(tEmoji, tPua), 1);
+assert.equal(ex.text_cmp(tPua, tEmoji), -1);
+const sArr = host.handles.alloc({{ kind: "array", elemKind: 4, items: [BigInt(tPua), BigInt(tEmoji)] }});
+const maxOpt = ex.arg_ext(sArr, 1);
+const minOpt = ex.arg_ext(sArr, 0);
+assert.equal(host.handles.get(maxOpt).value, 1n);
+assert.equal(host.handles.get(minOpt).value, 0n);
+assert.equal(ex.bisect(sArr, BigInt(tEmoji), 0), 1n);
+assert.equal(ex.bisect(sArr, BigInt(tPua), 0), 0n);
+assert.deepEqual(host.handles.get(ex.argsort(sArr, 0)).items, [0n, 1n]);
+
+// aggregateEq: heap equality (order-independent, respects desc/cmpKind)
+const h1 = host.handles.alloc({{ kind: "heap", elemKind: 1, cmpKind: 0, cap: -1, desc: false, items: [1n, 2n, 3n] }});
+const h2 = host.handles.alloc({{ kind: "heap", elemKind: 1, cmpKind: 0, cap: -1, desc: false, items: [1n, 3n, 2n] }});
+const h3 = host.handles.alloc({{ kind: "heap", elemKind: 1, cmpKind: 0, cap: -1, desc: true, items: [3n, 2n, 1n] }});
+const h4 = host.handles.alloc({{ kind: "heap", elemKind: 1, cmpKind: 0, cap: -1, desc: false, items: [1n, 2n, 4n] }});
+assert.equal(ex.agg_eq(h1, h2), 1);
+assert.equal(ex.agg_eq(h1, h3), 0);
+assert.equal(ex.agg_eq(h1, h4), 0);
+
+// aggregateEq: set<inf> and set<wide> value equality
+const iA1 = host.handles.alloc({{ kind: "inf", value: 123456789012345678901234567890n }});
+const iA2 = host.handles.alloc({{ kind: "inf", value: 123456789012345678901234567890n }});
+const iB1 = host.handles.alloc({{ kind: "inf", value: 999n }});
+const iB2 = host.handles.alloc({{ kind: "inf", value: 999n }});
+const si1 = host.handles.alloc({{ kind: "set", elemKind: 3, items: new Set([BigInt(iA1), BigInt(iB1)]) }});
+const si2 = host.handles.alloc({{ kind: "set", elemKind: 3, items: new Set([BigInt(iB2), BigInt(iA2)]) }});
+const si3 = host.handles.alloc({{ kind: "set", elemKind: 3, items: new Set([BigInt(iA1), BigInt(iA2)]) }});
+assert.equal(ex.agg_eq(si1, si2), 1);
+assert.equal(ex.agg_eq(si1, si3), 0);
+
+const wBig = 123456789012345678901234567890n;
+const wA1 = (BigInt(host.handles.alloc({{ kind: "wide", value: wBig }})) << 1n) | 1n;
+const wA2 = (BigInt(host.handles.alloc({{ kind: "wide", value: wBig }})) << 1n) | 1n;
+const wB1 = 7n << 1n;
+const sw1 = host.handles.alloc({{ kind: "set", elemKind: 5, items: new Set([wA1, wB1]) }});
+const sw2 = host.handles.alloc({{ kind: "set", elemKind: 5, items: new Set([wB1, wA2]) }});
+assert.equal(ex.agg_eq(sw1, sw2), 1);
+
+console.log("ok");
+"""
+    res = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    assert res.stdout.strip() == "ok", f"issue #578 host check failed: {res.stdout!r} {res.stderr!r}"
+    print("[PASS] qstack_arith, wide_op, inf_binop, UTF-8 ordering, and aggregateEq host checks (#578)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -3049,6 +3436,7 @@ if __name__ == "__main__":
     test_copy_heap_and_text_store_read()
     test_json_struct_map_and_option_some_null()
     test_issue_576_regressions()
+    test_issue_578_regressions()
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()

@@ -1845,6 +1845,18 @@ export function buildFaberHost({
       return 1;
     }
     if (a?.kind === "set" && b?.kind === "set") {
+      if (a.elemKind === 3 || a.elemKind === 5) {
+        const hasVal = (set, target) => {
+          if (set.items.has(target)) return true;
+          for (const candidate of set.items) {
+            if (elemEq(a.elemKind, target, candidate)) return true;
+          }
+          return false;
+        };
+        for (const item of a.items) if (!hasVal(b, item)) return 0;
+        for (const item of b.items) if (!hasVal(a, item)) return 0;
+        return 1;
+      }
       if (a.items.size !== b.items.size) return 0;
       for (const item of a.items) {
         if (!b.items.has(item)) return 0;
@@ -1873,6 +1885,20 @@ export function buildFaberHost({
       if (a.items.length !== b.items.length) return 0;
       for (let i = 0; i < a.items.length; i += 1) {
         if (!elemEq(a.elemKind, a.items[i], b.items[i])) return 0;
+      }
+      return 1;
+    }
+    if (a?.kind === "heap" && b?.kind === "heap") {
+      if (a.desc !== b.desc || a.cmpKind !== b.cmpKind || a.items.length !== b.items.length) return 0;
+      const cmp = (x, y) => {
+        if (a.cmpKind === 1) return cmpFloatTotal(Number(x), Number(y));
+        if (a.cmpKind === 2) return utf8Cmp(texts.read(Number(x)), texts.read(Number(y)));
+        return x < y ? -1 : x > y ? 1 : 0;
+      };
+      const sa = a.items.slice().sort(cmp);
+      const sb = b.items.slice().sort(cmp);
+      for (let i = 0; i < sa.length; i += 1) {
+        if (!elemEq(a.elemKind, sa[i], sb[i])) return 0;
       }
       return 1;
     }
@@ -2385,9 +2411,7 @@ export function buildFaberHost({
       return texts.read(a) === texts.read(b) ? 1 : 0;
     },
     __faber_rt_v1_text_cmp(a, b) {
-      const sa = texts.read(a);
-      const sb = texts.read(b);
-      return sa < sb ? -1 : sa > sb ? 1 : 0;
+      return utf8Cmp(texts.read(a), texts.read(b));
     },
     __faber_rt_v1_word_text(v, width) {
       if (width === 8) return texts.intern("0x" + v.toString(16).padStart(2, "0"));
@@ -2833,9 +2857,8 @@ export function buildFaberHost({
             bestVal = v;
           }
         } else if (arr.elemKind === 4) {
-          const v = texts.read(Number(arr.items[i]));
-          const bv = texts.read(Number(bestVal));
-          if (isMax ? v > bv : v < bv) {
+          const c = utf8Cmp(texts.read(Number(arr.items[i])), texts.read(Number(bestVal)));
+          if (isMax ? c > 0 : c < 0) {
             bestIdx = i;
             bestVal = arr.items[i];
           }
@@ -2856,8 +2879,13 @@ export function buildFaberHost({
       const t = arr.elemKind === 4 ? texts.read(Number(target)) : target;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
-        const m = arr.elemKind === 4 ? texts.read(Number(arr.items[mid])) : arr.items[mid];
-        const c = m < t ? -1 : m > t ? 1 : 0;
+        let c;
+        if (arr.elemKind === 4) {
+          c = utf8Cmp(texts.read(Number(arr.items[mid])), t);
+        } else {
+          const m = arr.items[mid];
+          c = m < t ? -1 : m > t ? 1 : 0;
+        }
         if (upper ? c <= 0 : c < 0) lo = mid + 1;
         else hi = mid;
       }
@@ -2883,9 +2911,7 @@ export function buildFaberHost({
         if (arr.elemKind === 2) {
           c = cmpFloatTotal(Number(arr.items[ia]), Number(arr.items[ib]));
         } else if (arr.elemKind === 4) {
-          const sa = texts.read(Number(arr.items[ia]));
-          const sb = texts.read(Number(arr.items[ib]));
-          c = sa < sb ? -1 : sa > sb ? 1 : 0;
+          c = utf8Cmp(texts.read(Number(arr.items[ia])), texts.read(Number(arr.items[ib])));
         } else {
           const a = arr.items[ia];
           const b = arr.items[ib];
@@ -3175,6 +3201,10 @@ export function buildFaberHost({
         case 0x7e: return packWide(a * b, width);
         case 0x7f:
         case 0x81: {
+          if (b === 0n) {
+            if (raiseHostError("integer division failed")) return 0n;
+            throw new RangeError("integer division failed");
+          }
           const r = a % b;
           const adjust = r !== 0n && (r < 0n) !== (b < 0n);
           const q = a / b - (adjust ? 1n : 0n);
@@ -3183,8 +3213,21 @@ export function buildFaberHost({
         case 0x83: return packWide(a & b, width);
         case 0x84: return packWide(a | b, width);
         case 0x85: return packWide(a ^ b, width);
-        case 0x86: return packWide(b >= width ? 0n : a << b, width);
-        case 0x87: return packWide(a >> b, width);
+        case 0x86: {
+          if (b < 0n) {
+            if (raiseHostError("negative shift count")) return 0n;
+            throw new RangeError("negative shift count");
+          }
+          return packWide(b >= BigInt(width) ? 0n : a << b, width);
+        }
+        case 0x87: {
+          if (b < 0n) {
+            if (raiseHostError("negative shift count")) return 0n;
+            throw new RangeError("negative shift count");
+          }
+          if (b >= BigInt(width)) return packWide(a < 0n ? -1n : 0n, width);
+          return packWide(a >> b, width);
+        }
         default: throw new Error("unknown wide integer operation");
       }
     },
@@ -3282,7 +3325,27 @@ export function buildFaberHost({
             if (raiseHostError("negative shift count")) return 0;
             throw new RangeError("negative shift count");
           }
-          res = op === 8 ? va << vb : va >> vb;
+          if (op === 8) {
+            if (va === 0n) {
+              res = 0n;
+            } else if (vb >= 1073741824n) {
+              if (raiseHostError("inf size exhausted in shift")) return 0;
+              throw new RangeError("inf size exhausted in shift");
+            } else {
+              try {
+                res = va << vb;
+              } catch (err) {
+                if (raiseHostError("inf size exhausted in shift")) return 0;
+                throw err;
+              }
+            }
+          } else if (va === 0n || va === -1n) {
+            res = va;
+          } else if (vb >= 1073741824n) {
+            res = va < 0n ? -1n : 0n;
+          } else {
+            res = va >> vb;
+          }
           break;
         default: throw new Error(`unknown inf binary operation: ${op}`);
       }
@@ -3902,6 +3965,7 @@ export function buildFaberHost({
       const aCol = aIsCol !== 0 ? handles.get(Number(aRaw)) : null;
       const bCol = bIsCol !== 0 ? handles.get(Number(bRaw)) : null;
       if (aCol && bCol && aCol.items.length !== bCol.items.length) {
+        if (raiseHostError("list add length mismatch")) return 0;
         throw new Error("list add length mismatch");
       }
       const refCol = aCol ?? bCol;
@@ -3910,11 +3974,11 @@ export function buildFaberHost({
       const outCap = aCol && bCol
         ? (aCol.cap >= 0 && bCol.cap >= 0 ? Math.min(aCol.cap, bCol.cap) : (aCol.cap >= 0 ? aCol.cap : bCol.cap))
         : refCol.cap;
-      const isF = elemIsFloat !== 0;
+      const isF = elemIsFloat !== 0 || op === 6;
       const outItems = new Array(len);
       for (let i = 0; i < len; i += 1) {
-        const av = aCol ? aCol.items[i] : (isF ? i64BitsToF64(aRaw) : aRaw);
-        const bv = bCol ? bCol.items[i] : (isF ? i64BitsToF64(bRaw) : bRaw);
+        const av = aCol ? aCol.items[i] : (elemIsFloat !== 0 ? i64BitsToF64(aRaw) : aRaw);
+        const bv = bCol ? bCol.items[i] : (elemIsFloat !== 0 ? i64BitsToF64(bRaw) : bRaw);
         if (isF) {
           const x = Number(av);
           const y = Number(bv);
@@ -3922,23 +3986,33 @@ export function buildFaberHost({
           else if (op === 1) outItems[i] = x - y;
           else if (op === 2 || op === 5) outItems[i] = x * y;
           else if (op === 3 || op === 6) outItems[i] = x / y;
-          else if (op === 4) outItems[i] = x % y;
-          else outItems[i] = x + y;
+          else if (op === 4) {
+            const rest = x % y;
+            if (rest === 0) outItems[i] = y < 0 || Object.is(y, -0) ? -0 : 0;
+            else if ((rest < 0) !== (y < 0)) outItems[i] = rest + y;
+            else outItems[i] = rest;
+          } else outItems[i] = x + y;
         } else {
           const x = BigInt(av);
           const y = BigInt(bv);
           if (op === 0) outItems[i] = BigInt.asIntN(64, x + y);
           else if (op === 1) outItems[i] = BigInt.asIntN(64, x - y);
           else if (op === 2 || op === 5) outItems[i] = BigInt.asIntN(64, x * y);
-          else if (op === 3 || op === 6) {
-            if (y === 0n) throw new Error("integer division by zero");
+          else if (op === 3) {
+            if (y === 0n) {
+              if (raiseHostError("integer division by zero")) return 0;
+              throw new Error("integer division by zero");
+            }
             const q = x / y;
             const r = x % y;
-            outItems[i] = op === 3 && r !== 0n && ((x < 0n) !== (y < 0n)) ? q - 1n : q;
+            outItems[i] = BigInt.asIntN(64, r !== 0n && ((x < 0n) !== (y < 0n)) ? q - 1n : q);
           } else if (op === 4) {
-            if (y === 0n) throw new Error("integer modulo by zero");
+            if (y === 0n) {
+              if (raiseHostError("integer modulo by zero")) return 0;
+              throw new Error("integer modulo by zero");
+            }
             const r = x % y;
-            outItems[i] = r !== 0n && ((x < 0n) !== (y < 0n)) ? r + y : r;
+            outItems[i] = BigInt.asIntN(64, r !== 0n && ((x < 0n) !== (y < 0n)) ? r + y : r);
           } else outItems[i] = BigInt.asIntN(64, x + y);
         }
       }
