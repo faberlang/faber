@@ -33,17 +33,29 @@ def main():
     assert descriptor["input_tiers"] == ["lir"]
     assert descriptor["schema_versions"] == {"lir": 1}
 
-    stale = FIXTURE.read_bytes().replace(b"(schema 1)", b"(schema 2)")
-    refused = subprocess.run(
-        [str(PLUGIN), "emit", "--arch", "x86_64-unknown-linux-gnu"],
-        input=stale,
-        capture_output=True,
-        timeout=30,
-    )
-    assert refused.returncode == 2 and not refused.stdout
-    refusal = json.loads(refused.stderr)
-    assert refusal["issue"] == "isa_unsupported_lir"
-    assert "expected 1" in refusal["message"]
+    refusal_cases = [
+        ("schema-2", FIXTURE.read_bytes().replace(b"(schema 1)", b"(schema 2)"), "expected 1"),
+        ("legacy-target", b'(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))', "legacy LIR"),
+        ("validation-undef", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))', "undefined or non-dominating"),
+        ("unsupported-op-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets f64)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 f64)) (float fadd v0 v1)) (ret v2)))))', "unsupported LIR op"),
+        ("unsupported-const-f64", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets f64)) (block bb0 (inst (res (v0 f64)) (const (f64 1.0))) (ret v0)))))', "unsupported const type: f64"),
+        ("unsupported-term-switch", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1))) (bb1))) (block bb1 (inst (res (v1 i32)) (const (i32 +0))) (ret v1)))))', "switch"),
+        ("unsupported-data", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "data"),
+        ("unsupported-imports", b'(lir (schema 1) (name "n") (imports (import imp0 "ext" (sig (cc c) (params) (rets)))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "imports"),
+        ("unsupported-cmp-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp feq v0 v1)) (ret v2)))))', "float cmp"),
+        ("unsupported-convert-sitofp", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets f64)) (block bb0 (params (v0 i32)) (inst (res (v1 f64)) (convert sitofp v0 f64)) (ret v1)))))', "sitofp"),
+    ]
+    for case_name, payload, needle in refusal_cases:
+        refused = subprocess.run(
+            [str(PLUGIN), "emit", "--arch", "x86_64-unknown-linux-gnu"],
+            input=payload,
+            capture_output=True,
+            timeout=30,
+        )
+        assert refused.returncode == 2 and not refused.stdout, (case_name, refused.returncode, refused.stderr.decode(errors="replace"))
+        refusal = json.loads(refused.stderr)
+        assert refusal["issue"] == "isa_unsupported_lir", (case_name, refusal)
+        assert needle in refusal["message"], (case_name, needle, refusal["message"])
 
     with tempfile.TemporaryDirectory() as tmp:
         tmpdir = Path(tmp)
