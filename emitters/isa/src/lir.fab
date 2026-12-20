@@ -19,6 +19,14 @@ class LirSlot {
 }
 
 @ public
+class LirImport {
+    let string id
+    let string name
+    mut list<string> param_tys
+    mut list<string> ret_tys
+}
+
+@ public
 class LirInst {
     mut list<string> res_names
     mut list<string> res_tys
@@ -32,6 +40,8 @@ class LirInst {
     mut bool volatile
     mut string ty
     mut list<string> call_args
+    mut list<string> call_param_tys
+    mut list<string> call_ret_tys
 }
 
 @ public
@@ -76,6 +86,7 @@ fn default_display_tokens() → DisplayTokens ∴ DisplayTokens { true_tok ← "
 
 @ public
 class LirProgram {
+    mut list<LirImport> imports
     mut list<LirFunc> funcs
     mut list<string> entry_names
     mut list<string> entry_fids
@@ -173,7 +184,60 @@ fn ty_byte_size(string ty) → int ⇥ string {
 fn ty_is64(string ty) → bool ∴ ty ≡ "i64" or ty ≡ "f64" or ty ≡ "ptr"
 
 @ public
-fn is_scalar_int_ty(string ty) → bool ∴ ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "ptr"
+fn is_float_ty(string ty) → bool ∴ ty ≡ "f32" or ty ≡ "f64"
+
+@ public
+fn is_scalar_ty(string ty) → bool ∴ ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "f32" or ty ≡ "f64" or ty ≡ "ptr"
+
+@ public
+fn is_scalar_int_ty(string ty) → bool ∴ is_scalar_ty(ty)
+
+@ public
+fn is_call_op(string op) → bool ∴ op ≡ "call" or op ≡ "call.import" or op ≡ "call.indirect"
+
+fn f32_raw_to_bits(string raw) → int ⇥ string {
+    mut f32 fv ← 0.0
+
+    do {
+        fv ↤ raw
+    }
+    catch err {
+        throw "invalid f32 constant: " + raw
+    }
+
+    let list<b8, [4]> bytes ↤ fv via le
+    mut int bits ← 0
+
+    for range 0 ‥ 4 let i {
+        let u8 u ↤ bytes[i]
+        let int v ↤ u ⊥ 0
+        bits ← bits ∨ (v ⇐ (i * 8))
+    }
+
+    return bits
+}
+
+fn f64_raw_to_bits(string raw) → int ⇥ string {
+    mut f64 fv ← 0.0
+
+    do {
+        fv ↤ raw
+    }
+    catch err {
+        throw "invalid f64 constant: " + raw
+    }
+
+    let list<b8, [8]> bytes ↤ fv via le
+    mut int bits ← 0
+
+    for range 0 ‥ 8 let i {
+        let u8 u ↤ bytes[i]
+        let int v ↤ u ⊥ 0
+        bits ← bits ∨ (v ⇐ (i * 8))
+    }
+
+    return bits
+}
 
 @ public
 fn trap_code(string name) → int {
@@ -195,10 +259,10 @@ fn clone_str_list(list<string> src) → list<string> {
 }
 
 @ public
-fn clone_inst(LirInst inst) → LirInst ∴ LirInst { res_names ← clone_str_list(inst.res_names), res_tys ← clone_str_list(inst.res_tys), op ← inst.op, subop ← inst.subop, a ← inst.a, b ← inst.b, c ← inst.c, imm ← inst.imm, disp ← inst.disp, volatile ← inst.volatile, ty ← inst.ty, call_args ← clone_str_list(inst.call_args) }
+fn clone_inst(LirInst inst) → LirInst ∴ LirInst { res_names ← clone_str_list(inst.res_names), res_tys ← clone_str_list(inst.res_tys), op ← inst.op, subop ← inst.subop, a ← inst.a, b ← inst.b, c ← inst.c, imm ← inst.imm, disp ← inst.disp, volatile ← inst.volatile, ty ← inst.ty, call_args ← clone_str_list(inst.call_args), call_param_tys ← clone_str_list(inst.call_param_tys), call_ret_tys ← clone_str_list(inst.call_ret_tys) }
 
 @ public
-fn make_inst(string op) → LirInst ∴ LirInst { res_names ← [], res_tys ← [], op ← op, subop ← "", a ← "", b ← "", c ← "", imm ← 0, disp ← 0, volatile ← false, ty ← "", call_args ← [] }
+fn make_inst(string op) → LirInst ∴ LirInst { res_names ← [], res_tys ← [], op ← op, subop ← "", a ← "", b ← "", c ← "", imm ← 0, disp ← 0, volatile ← false, ty ← "", call_args ← [], call_param_tys ← [], call_ret_tys ← [] }
 
 @ public
 fn inst_used_vals(LirInst inst) → list<string> {
@@ -224,7 +288,9 @@ fn inst_used_vals(LirInst inst) → list<string> {
         return out
     }
 
-    if inst.op ≡ "call" {
+    if is_call_op(inst.op) {
+        if inst.op ≡ "call.indirect" then out.append(inst.a)
+
         for from inst.call_args let arg {
             out.append(arg)
         }
@@ -316,7 +382,9 @@ fn rewrite_inst_vals(mut LirInst inst, map<string, string> subst) → void {
         return
     }
 
-    if inst.op ≡ "call" {
+    if is_call_op(inst.op) {
+        if inst.op ≡ "call.indirect" then inst.a ← resolve_subst(inst.a, subst)
+
         for range 0 ‥ inst.call_args.length() let i {
             inst.call_args[i] ← resolve_subst(inst.call_args[i], subst)
         }
@@ -450,6 +518,8 @@ fn block_name(int id) → string ∴ "bb§"(id)
 
 fn slot_name(int id) → string ∴ "s§"(id)
 
+fn imp_name(int id) → string ∴ "imp§"(id)
+
 fn fn_name(int id) → string ∴ "fn§"(id)
 
 fn map_val_names(list<int> ids) → list<string> {
@@ -521,8 +591,14 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
                     inst.imm ← 0
                 }
                 case ir.Constant.I128 let ? then throw "unsupported const type: i128"
-                case ir.Constant.F32 let ? then throw "unsupported const type: f32"
-                case ir.Constant.F64 let ? then throw "unsupported const type: f64"
+                case ir.Constant.F32 let raw {
+                    inst.subop ← "f32"
+                    inst.imm ← f32_raw_to_bits(raw)
+                }
+                case ir.Constant.F64 let raw {
+                    inst.subop ← "f64"
+                    inst.imm ← f64_raw_to_bits(raw)
+                }
             }
         }
         case IntBin let op, lhs, rhs {
@@ -598,8 +674,18 @@ fn convert_inst(ir.Inst src) → LirInst ⇥ string {
             inst.a ← fn_name(func)
             inst.call_args ← map_val_names(args)
         }
-        case CallImport let ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: call.import"
-        case CallIndirect let ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: call.indirect"
+        case CallImport let imp, args {
+            inst.op ← "call.import"
+            inst.a ← imp_name(imp)
+            inst.call_args ← map_val_names(args)
+        }
+        case CallIndirect let callee, sig, args {
+            inst.op ← "call.indirect"
+            inst.a ← val_name(callee)
+            inst.call_args ← map_val_names(args)
+            inst.call_param_tys ← map_tys(sig.params)
+            inst.call_ret_tys ← map_tys(sig.rets)
+        }
         case Atomic let ?, ?, ?, ?, ? then throw "unsupported LIR op in pure-Faber ISA emitter: atomic"
     }
 
@@ -716,7 +802,11 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
 
     if decoded.data.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: data"
 
-    if decoded.imports.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: imports"
+    mut list<LirImport> imports ← []
+
+    for from decoded.imports let imp {
+        imports.append(LirImport { id ← imp_name(imp.id), name ← imp.name, param_tys ← map_tys(imp.sig.params), ret_tys ← map_tys(imp.sig.rets) })
+    }
 
     mut list<LirFunc> funcs ← []
 
@@ -736,5 +826,5 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
         entry_kinds.append(program.entry_kind_name(e.kind))
     }
 
-    return LirProgram { funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
+    return LirProgram { imports ← imports, funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
 }
