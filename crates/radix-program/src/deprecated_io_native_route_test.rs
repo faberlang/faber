@@ -88,6 +88,7 @@ fn deprecated_io_rewrite_native_build_route_child() {
         false,
         false,
         true,
+        None,
     );
 }
 
