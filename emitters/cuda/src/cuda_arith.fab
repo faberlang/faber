@@ -1,0 +1,562 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure register-level integer/float arithmetic, comparisons, selects, and
+# conversions for `faber-emit-cuda` (mirrors `expressions.rs` value ops).
+#
+# Public import: import from "./cuda_arith" let cuda_arith
+# Depends on: ./protocol, ./cuda_types, ./cuda_context, ./cuda_cells
+
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_context"
+import from "./cuda_cells"
+
+@ public {}
+fn emit_unary(mut cuda_context.KernelPrinter kp, string op, cuda_types.RegValue a) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if op ≡ "Neg" and (a.ty ≡ "f32" or a.ty ≡ "f64") {
+        let cuda_types.RegValue out ← kp.fresh(a.ty)
+        kp.line("neg§.§ §, §;"(kp.ftz(a.ty), cuda_types.ty_suffix(a.ty), out.reg, a.reg))
+        return out
+    }
+
+    if op ≡ "Neg" and a.ty ≡ "i64" {
+        let cuda_types.RegValue out ← kp.fresh("i64")
+        kp.line("neg.s64 §, §;"(out.reg, a.reg))
+        return out
+    }
+
+    if op ≡ "Neg" and a.ty ≡ "i32" {
+        let cuda_types.RegValue wide ← emit_convert(mut kp, a, "i64", "NearestEven")
+        let cuda_types.RegValue out ← kp.fresh("i64")
+        kp.line("neg.s64 §, §;"(out.reg, wide.reg))
+        return out
+    }
+
+    if op ≡ "Not" and a.ty ≡ "bool" {
+        let cuda_types.RegValue out ← kp.fresh("bool")
+        kp.line("not.pred §, §;"(out.reg, a.reg))
+        return out
+    }
+
+    if op ≡ "BitNot" {
+        throw protocol.not_yet("bitnot (raw-bits types)")
+    }
+
+    throw protocol.not_yet("§ of this type"(op.lowercase()))
+}
+
+@ public {}
+fn emit_select(mut cuda_context.KernelPrinter kp, cuda_types.RegValue cond, cuda_types.RegValue a, cuda_types.RegValue b) → cuda_types.RegValue {
+    let cuda_types.RegValue out ← kp.fresh(a.ty)
+
+    if a.ty ≡ "bool" {
+        let string taken ← kp.reg(cuda_types.REG_PRED)
+        let string not_c ← kp.reg(cuda_types.REG_PRED)
+        let string other ← kp.reg(cuda_types.REG_PRED)
+        kp.line("and.pred §, §, §;"(taken, cond.reg, a.reg))
+        kp.line("not.pred §, §;"(not_c, cond.reg))
+        kp.line("and.pred §, §, §;"(other, not_c, b.reg))
+        kp.line("or.pred §, §, §;"(out.reg, taken, other))
+    }
+    else {
+        kp.line("selp.§ §, §, §, §;"(cuda_types.ty_suffix(a.ty), out.reg, a.reg, b.reg, cond.reg))
+    }
+
+    return out
+}
+
+@ public {}
+fn emit_convert(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, string to, string rounding) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let string from ← v.ty
+
+    if ¬ cuda_types.is_number(from) or ¬ cuda_types.is_number(to) {
+        throw protocol.not_yet("a conversion to or from bool")
+    }
+
+    if from ≡ to or (cuda_types.is_word(from) and cuda_types.is_word(to)) or (cuda_types.is_double_word(from) and cuda_types.is_double_word(to)) {
+        return cuda_types.val(v.reg, to)
+    }
+
+    let string rm ← when rounding ≡ "TowardZero" then "rz" else "rn"
+    let cuda_types.RegValue out ← kp.fresh(to)
+    mut string op ← ""
+
+    if from ≡ "u32" and to ≡ "u64" {
+        op ← "cvt.u64.u32"
+    }
+    elif from ≡ "i32" and (to ≡ "u64" or to ≡ "i64") {
+        op ← "cvt.s64.s32"
+    }
+    elif from ≡ "u64" and to ≡ "i32" {
+        op ← "cvt.s32.u64"
+    }
+    elif from ≡ "u64" and to ≡ "u32" {
+        op ← "cvt.u32.u64"
+    }
+    elif from ≡ "u32" and to ≡ "i64" {
+        op ← "cvt.s64.u32"
+    }
+    elif from ≡ "i64" and to ≡ "i32" {
+        op ← "cvt.s32.s64"
+    }
+    elif from ≡ "i64" and to ≡ "u32" {
+        op ← "cvt.u32.s64"
+    }
+    elif cuda_types.is_integer(from) and cuda_types.is_float(to) {
+        op ← "cvt.§.§.§"(rm, cuda_types.ty_suffix(to), cuda_types.ty_suffix(from))
+    }
+    elif cuda_types.is_float(from) and cuda_types.is_integer(to) {
+        op ← "cvt.rzi.§.§"(cuda_types.ty_suffix(to), cuda_types.ty_suffix(from))
+    }
+    elif from ≡ "f32" and to ≡ "f64" {
+        op ← "cvt.f64.f32"
+    }
+    elif from ≡ "f64" and to ≡ "f32" {
+        op ← "cvt.§.f32.f64"(rm)
+    }
+    else {
+        throw protocol.not_yet("this conversion")
+    }
+
+    kp.line("§ §, §;"(op, out.reg, v.reg))
+    return out
+}
+
+@ public {}
+fn emit_convert_with(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, string target, string policy, bool ranged, string lo, string hi, string rounding) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let string to ← cuda_types.value_ty(target)
+
+    if ¬ cuda_types.is_number(v.ty) or ¬ cuda_types.is_number(to) {
+        throw protocol.not_yet("a conversion to or from bool")
+    }
+
+    let string pname ← cuda_types.scalar_policy_name(policy, ranged, lo, hi)
+    let bool from_int ← cuda_types.is_integer(v.ty)
+    let bool to_int ← cuda_types.is_integer(to)
+    let bool is_plain ← policy ≡ "" or policy ≡ "Plain"
+    let bool is_wrap ← policy ≡ "Wrapping"
+    let bool is_sat ← policy ≡ "Saturating"
+
+    if from_int and to_int {
+        if (is_plain or is_wrap) and cuda_types.is_narrow(target) {
+            return cuda_cells.reduce_narrow(mut kp, v, target)
+        }
+
+        if is_plain or is_wrap {
+            return emit_convert(mut kp, v, to, rounding)
+        }
+
+        if is_sat {
+            let cuda_types.RegValue clamped ← cuda_cells.saturate(mut kp, v, target)
+            return emit_convert(mut kp, clamped, to, rounding)
+        }
+
+        throw protocol.not_yet("convert with the § policy from § to §"(pname, v.ty, target))
+    }
+
+    if ¬ from_int and to_int and (is_plain or is_sat) {
+        let cuda_types.RegValue trunc ← emit_convert(mut kp, v, when cuda_types.is_narrow(target) then "i32" else to, rounding)
+
+        if ¬ cuda_types.is_narrow(target) {
+            return trunc
+        }
+
+        if is_sat {
+            let cuda_types.RegValue clamped ← cuda_cells.saturate(mut kp, trunc, target)
+            return emit_convert(mut kp, clamped, to, rounding)
+        }
+
+        return cuda_cells.reduce_narrow(mut kp, trunc, target)
+    }
+
+    if ¬ to_int and (is_plain or is_sat) {
+        return emit_convert(mut kp, v, to, rounding)
+    }
+
+    throw protocol.not_yet("convert with the § policy from § to §"(pname, v.ty, target))
+}
+
+@ public {}
+fn unify_integers(mut cuda_context.KernelPrinter kp, cuda_types.RegValue a, cuda_types.RegValue b, string what) → list<cuda_types.RegValue> ⇥ protocol.EmitError {
+    if a.ty ≡ b.ty {
+        return [a, b]
+    }
+
+    mut string to ← "i64"
+
+    if (a.ty ≡ "u64" and b.ty ≡ "u32") or (a.ty ≡ "u32" and b.ty ≡ "u64") {
+        to ← "u64"
+    }
+    elif a.ty ≡ "u64" {
+        throw protocol.not_yet("§ between a u64 and § (a u64 does not fit the i64 the operands widen to)"(what, b.ty))
+    }
+    elif b.ty ≡ "u64" {
+        throw protocol.not_yet("§ between a u64 and § (a u64 does not fit the i64 the operands widen to)"(what, a.ty))
+    }
+
+    let cuda_types.RegValue aa ← emit_convert(mut kp, a, to, "NearestEven")
+    let cuda_types.RegValue bb ← emit_convert(mut kp, b, to, "NearestEven")
+    return [aa, bb]
+}
+
+@ public {}
+fn emit_compare(mut cuda_context.KernelPrinter kp, string op, cuda_types.RegValue a, cuda_types.RegValue b) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if cuda_types.is_integer(a.ty) and cuda_types.is_integer(b.ty) and a.ty ≢ b.ty {
+        if a.ty ≡ "u64" and (b.ty ≡ "i32" or b.ty ≡ "i64") {
+            return compare_unsigned_signed(mut kp, op, a, b, false)
+        }
+
+        if b.ty ≡ "u64" and (a.ty ≡ "i32" or a.ty ≡ "i64") {
+            return compare_unsigned_signed(mut kp, op, b, a, true)
+        }
+
+        let list<cuda_types.RegValue> u ← unify_integers(mut kp, a, b, "a comparison")
+        return emit_compare(mut kp, op, u[0], u[1])
+    }
+
+    if a.ty ≢ b.ty {
+        throw protocol.internal("a comparison between different types § and §"(a.ty, b.ty))
+    }
+
+    let cuda_types.RegValue out ← kp.fresh("bool")
+
+    if a.ty ≡ "bool" {
+        if op ≡ "Eq" or op ≡ "Ne" {
+            kp.line("xor.pred §, §, §;"(out.reg, a.reg, b.reg))
+
+            if op ≡ "Eq" {
+                kp.line("not.pred §, §;"(out.reg, out.reg))
+            }
+
+            return out
+        }
+
+        throw protocol.not_yet("an ordering comparison of bools")
+    }
+
+    mut string name ← op.lowercase()
+
+    if cuda_types.is_float(a.ty) and op ≡ "Ne" {
+        name ← "neu"
+    }
+
+    kp.line("setp.§§.§ §, §, §;"(name, kp.ftz(a.ty), cuda_types.ty_suffix(a.ty), out.reg, a.reg, b.reg))
+    return out
+}
+
+fn compare_unsigned_signed(mut cuda_context.KernelPrinter kp, string op, cuda_types.RegValue uns, cuda_types.RegValue sgn, bool swapped) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let cuda_types.RegValue sw ← emit_convert(mut kp, sgn, "i64", "NearestEven")
+    let string zero ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("mov.s64 §, 0;"(zero))
+    let cuda_types.RegValue neg ← kp.fresh("bool")
+    kp.line("setp.lt.s64 §, §, §;"(neg.reg, sw.reg, zero))
+    let cuda_types.RegValue as_u ← cuda_types.val(sw.reg, "u64")
+    let cuda_types.RegValue ordered ← when swapped then emit_compare(mut kp, op, as_u, uns) else emit_compare(mut kp, op, uns, as_u)
+    mut bool u_gt ← false
+
+    if op ≡ "Ne" {
+        u_gt ← true
+    }
+    elif op ≡ "Lt" or op ≡ "Le" {
+        u_gt ← swapped
+    }
+    elif op ≡ "Gt" or op ≡ "Ge" {
+        u_gt ← ¬ swapped
+    }
+
+    let cuda_types.RegValue out ← kp.fresh("bool")
+
+    if u_gt {
+        kp.line("or.pred §, §, §;"(out.reg, neg.reg, ordered.reg))
+    }
+    else {
+        let string pos ← kp.reg(cuda_types.REG_PRED)
+        kp.line("not.pred §, §;"(pos, neg.reg))
+        kp.line("and.pred §, §, §;"(out.reg, pos, ordered.reg))
+    }
+
+    return out
+}
+
+fn emit_ring(mut cuda_context.KernelPrinter kp, string op, cuda_types.RegValue a, cuda_types.RegValue b) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if ¬ cuda_types.is_integer(a.ty) or ¬ cuda_types.is_integer(b.ty) {
+        throw protocol.not_yet("§ of this type"(op.lowercase()))
+    }
+
+    let string ty ← when a.ty ≡ "u64" and b.ty ≡ "u64" then "u64" else "i64"
+    let cuda_types.RegValue aw ← when cuda_types.is_double_word(a.ty) then a else emit_convert(mut kp, a, "i64", "NearestEven")
+    let cuda_types.RegValue bw ← when cuda_types.is_double_word(b.ty) then b else emit_convert(mut kp, b, "i64", "NearestEven")
+    let cuda_types.RegValue out ← kp.fresh(ty)
+    mut string text ← "mul.lo"
+
+    if op ≡ "WrapAdd" {
+        text ← "add"
+    }
+    elif op ≡ "WrapSub" {
+        text ← "sub"
+    }
+
+    kp.line("§.§ §, §, §;"(text, cuda_types.ty_suffix(ty), out.reg, aw.reg, bw.reg))
+    return out
+}
+
+fn emit_shift(mut cuda_context.KernelPrinter kp, string op, cuda_types.RegValue a, cuda_types.RegValue b) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if ¬ cuda_types.is_integer(a.ty) or ¬ cuda_types.is_integer(b.ty) {
+        throw protocol.not_yet("a shift of this type")
+    }
+
+    let cuda_types.RegValue av ← when op ≡ "WrapShl" and ¬ cuda_types.is_double_word(a.ty) then emit_convert(mut kp, a, "i64", "NearestEven") else a
+    let string ty ← av.ty
+    mut string cnt ← b.reg
+
+    if cuda_types.is_double_word(b.ty) {
+        let string clamped ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("min.u64 §, §, 64;"(clamped, b.reg))
+        let cuda_types.RegValue c32 ← kp.fresh("u32")
+        kp.line("cvt.u32.u64 §, §;"(c32.reg, clamped))
+        cnt ← c32.reg
+    }
+
+    let cuda_types.RegValue out ← kp.fresh(ty)
+    let string instr ← when op ≡ "Shr" then "shr.§"(cuda_types.ty_suffix(ty)) else "shl.§"(cuda_types.bits_suffix(ty))
+    kp.line("§ §, §, §;"(instr, out.reg, av.reg, cnt))
+    return out
+}
+
+fn floor_divide(mut cuda_context.KernelPrinter kp, bool quotient, cuda_types.RegValue a, cuda_types.RegValue b) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let string ty ← a.ty
+    let string sfx ← cuda_types.ty_suffix(ty)
+    let string uns ← when cuda_types.is_double_word(ty) then "u64" else "u32"
+    let int cls ← cuda_types.ty_class(ty)
+    let string one ← kp.reg(cls)
+    let string shifted ← kp.reg(cls)
+    let string safe ← kp.reg(cls)
+    let string bad ← kp.reg(cuda_types.REG_PRED)
+    let string negative ← kp.reg(cuda_types.REG_PRED)
+    let string inexact ← kp.reg(cuda_types.REG_PRED)
+    let string adjust ← kp.reg(cuda_types.REG_PRED)
+    let string q ← kp.reg(cls)
+    let string r ← kp.reg(cls)
+    let string signs ← kp.reg(cls)
+    kp.line("mov.§ §, 1;"(sfx, one))
+    kp.line("add.§ §, §, §;"(sfx, shifted, b.reg, one))
+    kp.line("setp.le.§ §, §, §;"(uns, bad, shifted, one))
+    kp.line("selp.§ §, §, §, §;"(sfx, safe, one, b.reg, bad))
+
+    if quotient {
+        let string prod ← kp.reg(cls)
+        kp.line("div.§ §, §, §;"(sfx, q, a.reg, safe))
+        kp.line("mul.lo.§ §, §, §;"(sfx, prod, q, safe))
+        kp.line("sub.§ §, §, §;"(sfx, r, a.reg, prod))
+    }
+    else {
+        kp.line("rem.§ §, §, §;"(sfx, r, a.reg, safe))
+    }
+
+    kp.line("xor.§ §, §, §;"(cuda_types.bits_suffix(ty), signs, r, safe))
+    kp.line("setp.lt.§ §, §, 0;"(sfx, negative, signs))
+    kp.line("setp.ne.§ §, §, 0;"(sfx, inexact, r))
+    kp.line("and.pred §, §, §;"(adjust, negative, inexact))
+
+    if quotient and ty ≡ "i32" {
+        let string lowered ← kp.reg(cls)
+        let string floored ← kp.reg(cls)
+        kp.line("sub.§ §, §, §;"(sfx, lowered, q, one))
+        kp.line("selp.§ §, §, §, §;"(sfx, floored, lowered, q, adjust))
+        let cuda_types.RegValue wide_floor ← emit_convert(mut kp, cuda_types.val(floored, ty), "i64", "NearestEven")
+        let cuda_types.RegValue wide_a ← emit_convert(mut kp, a, "i64", "NearestEven")
+        let string negated ← kp.reg(cuda_types.REG_DOUBLE)
+        let string minus_one ← kp.reg(cuda_types.REG_PRED)
+        let string by_zero ← kp.reg(cuda_types.REG_PRED)
+        let string selected ← kp.reg(cuda_types.REG_DOUBLE)
+        let cuda_types.RegValue out ← kp.fresh("i64")
+        kp.line("neg.s64 §, §;"(negated, wide_a.reg))
+        kp.line("setp.eq.s32 §, §, -1;"(minus_one, b.reg))
+        kp.line("selp.s64 §, §, §, §;"(selected, negated, wide_floor.reg, minus_one))
+        kp.line("setp.eq.s32 §, §, 0;"(by_zero, b.reg))
+        kp.line("selp.s64 §, 0, §, §;"(out.reg, selected, by_zero))
+        return out
+    }
+
+    let cuda_types.RegValue out ← kp.fresh(ty)
+
+    if quotient {
+        let string lowered ← kp.reg(cls)
+        let string floored ← kp.reg(cls)
+        let string negated ← kp.reg(cls)
+        let string minus_one ← kp.reg(cuda_types.REG_PRED)
+        kp.line("sub.§ §, §, §;"(sfx, lowered, q, one))
+        kp.line("selp.§ §, §, §, §;"(sfx, floored, lowered, q, adjust))
+        kp.line("neg.§ §, §;"(sfx, negated, a.reg))
+        kp.line("setp.eq.§ §, §, -1;"(sfx, minus_one, b.reg))
+        let string lost ← kp.reg(cuda_types.REG_PRED)
+        let string kept ← kp.reg(cls)
+        let string by_m1 ← kp.reg(cls)
+        let string by_zero ← kp.reg(cuda_types.REG_PRED)
+        kp.line("setp.eq.§ §, §, §;"(sfx, lost, negated, a.reg))
+        kp.line("selp.§ §, 0, §, §;"(sfx, kept, negated, lost))
+        kp.line("selp.§ §, §, §, §;"(sfx, by_m1, kept, floored, minus_one))
+        kp.line("setp.eq.§ §, §, 0;"(sfx, by_zero, b.reg))
+        kp.line("selp.§ §, 0, §, §;"(sfx, out.reg, by_m1, by_zero))
+    }
+    else {
+        let string raised ← kp.reg(cls)
+        kp.line("add.§ §, §, §;"(sfx, raised, r, safe))
+        kp.line("selp.§ §, §, §, §;"(sfx, out.reg, raised, r, adjust))
+    }
+
+    return out
+}
+
+fn check_signed_64(mut cuda_context.KernelPrinter kp, string op, cuda_types.RegValue out, cuda_types.RegValue a, cuda_types.RegValue b) → void ⇥ protocol.EmitError {
+    if kp.fault_reg ≡ "" {
+        throw protocol.not_yet("a 64-bit signed arithmetic overflow with no fault record")
+    }
+
+    let string bad ← kp.reg(cuda_types.REG_PRED)
+
+    if op ≡ "Add" or op ≡ "Sub" {
+        let string a_neg ← kp.reg(cuda_types.REG_PRED)
+        let string b_neg ← kp.reg(cuda_types.REG_PRED)
+        let string r_neg ← kp.reg(cuda_types.REG_PRED)
+        kp.line("setp.lt.s64 §, §, 0;"(a_neg, a.reg))
+        kp.line("setp.lt.s64 §, §, 0;"(b_neg, b.reg))
+        kp.line("setp.lt.s64 §, §, 0;"(r_neg, out.reg))
+        let string cmp ← kp.reg(cuda_types.REG_PRED)
+        kp.line("xor.pred §, §, §;"(cmp, a_neg, b_neg))
+
+        if op ≡ "Add" {
+            kp.line("not.pred §, §;"(cmp, cmp))
+        }
+
+        let string changed ← kp.reg(cuda_types.REG_PRED)
+        kp.line("xor.pred §, §, §;"(changed, r_neg, a_neg))
+        kp.line("and.pred §, §, §;"(bad, cmp, changed))
+    }
+    else {
+        let string hi ← kp.reg(cuda_types.REG_DOUBLE)
+        let string sgn ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("mul.hi.s64 §, §, §;"(hi, a.reg, b.reg))
+        kp.line("shr.s64 §, §, 63;"(sgn, out.reg))
+        kp.line("setp.ne.s64 §, §, §;"(bad, hi, sgn))
+    }
+
+    let string good ← kp.label()
+    kp.line("@!§ bra §;"(bad, good))
+    cuda_cells.emit_fault_jump(mut kp, cuda_cells.FAULT_FATAL_ARITHMETIC, "", "")
+    kp.start_block(good)
+}
+
+@ public {}
+fn emit_arith(mut cuda_context.KernelPrinter kp, string op, bool checked, cuda_types.RegValue a_in, cuda_types.RegValue b_in) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if op ≡ "Shr" or op ≡ "WrapShl" {
+        return emit_shift(mut kp, op, a_in, b_in)
+    }
+
+    if op ≡ "WrapAdd" or op ≡ "WrapSub" or op ≡ "WrapMul" {
+        return emit_ring(mut kp, op, a_in, b_in)
+    }
+
+    mut cuda_types.RegValue a ← a_in
+    mut cuda_types.RegValue b ← b_in
+
+    if cuda_types.is_integer(a.ty) and cuda_types.is_integer(b.ty) {
+        let bool leaves32 ← (op ≡ "Add" or op ≡ "Sub" or op ≡ "Mul") and (a.ty ≡ "i32" or a.ty ≡ "u32")
+
+        if leaves32 and a.ty ≡ b.ty {
+            a ← emit_convert(mut kp, a, "i64", "NearestEven")
+            b ← emit_convert(mut kp, b, "i64", "NearestEven")
+        }
+        else {
+            let list<cuda_types.RegValue> u ← unify_integers(mut kp, a, b, op.lowercase())
+            a ← u[0]
+            b ← u[1]
+        }
+    }
+
+    if a.ty ≢ b.ty {
+        throw protocol.internal("arithmetic between different types § and §"(a.ty, b.ty))
+    }
+
+    let string ty ← a.ty
+
+    if (op ≡ "Div" or op ≡ "Rem") and (ty ≡ "i32" or ty ≡ "i64") {
+        return floor_divide(mut kp, op ≡ "Div", a, b)
+    }
+
+    let cuda_types.RegValue out ← kp.fresh(ty)
+    mut string instr ← ""
+
+    switch op {
+        case "Add" {
+            instr ← when cuda_types.is_float(ty) then kp.contractible_op("add", ty) else "add.§"(cuda_types.ty_suffix(ty))
+        }
+        case "Sub" {
+            instr ← when cuda_types.is_float(ty) then kp.contractible_op("sub", ty) else "sub.§"(cuda_types.ty_suffix(ty))
+        }
+        case "Mul" {
+            instr ← when cuda_types.is_float(ty) then kp.contractible_op("mul", ty) else "mul.lo.§"(cuda_types.ty_suffix(ty))
+        }
+        case "Div" {
+            if ty ≡ "f32" and kp.fast() {
+                instr ← "div.approx.ftz.f32"
+            }
+            elif cuda_types.is_float(ty) {
+                instr ← "div.rn.§"(cuda_types.ty_suffix(ty))
+            }
+            elif ty ≡ "u32" or ty ≡ "u64" {
+                instr ← "div.§"(cuda_types.ty_suffix(ty))
+            }
+            else {
+                throw protocol.not_yet("§ of this type"(op.lowercase()))
+            }
+        }
+        case "Rem" {
+            if ty ≡ "u32" or ty ≡ "u64" {
+                instr ← "rem.§"(cuda_types.ty_suffix(ty))
+            }
+            else {
+                throw protocol.not_yet("§ of this type"(op.lowercase()))
+            }
+        }
+        case "BitAnd" {
+            instr ← "and.§"(cuda_types.bits_suffix(ty))
+        }
+        case "BitOr" {
+            instr ← "or.§"(cuda_types.bits_suffix(ty))
+        }
+        case "BitXor" {
+            instr ← "xor.§"(cuda_types.bits_suffix(ty))
+        }
+        case "And" {
+            if ty ≢ "bool" {
+                throw protocol.not_yet("and of this type")
+            }
+
+            instr ← "and.pred"
+        }
+        case "Or" {
+            if ty ≢ "bool" {
+                throw protocol.not_yet("or of this type")
+            }
+
+            instr ← "or.pred"
+        }
+        case "Shl" {
+            throw protocol.not_yet("an exact left shift (its lost bits need a fault)")
+        }
+        default {
+            throw protocol.not_yet("§ of this type"(op.lowercase()))
+        }
+    }
+
+    kp.line("§ §, §, §;"(instr, out.reg, a.reg, b.reg))
+
+    if ty ≡ "i64" and checked {
+        check_signed_64(mut kp, op, out, a, b)
+    }
+
+    return out
+}

@@ -1,0 +1,641 @@
++++ toml
+locale = "en"
+
++++ faber
+# Subgroup, workgroup, and boolean fold reductions for `faber-emit-cuda`.
+#
+# Public import: import from "./cuda_folds" let cuda_folds
+# Depends on: norma:kir/body, ./protocol, ./cuda_types, ./cuda_context,
+#             ./cuda_memory, ./cuda_arith, ./cuda_math, ./cuda_expr
+
+import from "norma:kir/body"
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_context"
+import from "./cuda_memory"
+import from "./cuda_arith"
+import from "./cuda_math"
+import from "./cuda_expr"
+
+class Partial {
+    let string val_reg
+    let string idx_reg
+}
+
+class OrderedConsts {
+    let bool active
+    let string zero
+    let string one
+    let string two
+}
+
+fn workgroup_lanes(cuda_context.KernelPrinter kp) → int ⇥ protocol.EmitError {
+    if kp.launch.workgroup[0].kind ≢ "Literal" or kp.launch.workgroup[1].kind ≢ "Literal" or kp.launch.workgroup[2].kind ≢ "Literal" {
+        throw protocol.not_yet("a workgroup fold under a launch that is not a literal one-dimensional workgroup")
+    }
+
+    if kp.launch.workgroup[1].literal ≢ 1 or kp.launch.workgroup[2].literal ≢ 1 {
+        throw protocol.not_yet("a workgroup fold under a launch that is not a literal one-dimensional workgroup")
+    }
+
+    let int x ← kp.launch.workgroup[0].literal
+
+    if x ≻ 4294967295 or x ≺ 0 {
+        throw protocol.impossible("a workgroup wider than 2^32 - 1")
+    }
+
+    return x
+}
+
+fn is_pow2(int n) → bool {
+    if n ≼ 0 {
+        return false
+    }
+
+    mut int v ← n
+
+    for ∞ while v ≻ 1 {
+        if v % 2 ≢ 0 {
+            return false
+        }
+
+        v ← v / 2
+    }
+
+    return true
+}
+
+fn pred_line(mut cuda_context.KernelPrinter kp, string tmpl) → cuda_types.RegValue {
+    let cuda_types.RegValue out ← kp.fresh("bool")
+    kp.line(tmpl.replace("{}", out.reg))
+    return out
+}
+
+fn outranks(mut cuda_context.KernelPrinter kp, string op, string ty, Partial a, Partial b, OrderedConsts c) → cuda_types.RegValue {
+    let string sfx ← cuda_types.ty_suffix(ty)
+    let string better_op ← when op ≡ "Max" or op ≡ "ArgMax" then "gt" else "lt"
+    let string worse_op ← when op ≡ "Max" or op ≡ "ArgMax" then "lt" else "gt"
+    let string ca ← partial_class(mut kp, sfx, a.val_reg, a.idx_reg, c)
+    let string cb ← partial_class(mut kp, sfx, b.val_reg, b.idx_reg, c)
+    let cuda_types.RegValue differ ← pred_line(mut kp, "setp.ne.u32 {}, §, §;"(ca, cb))
+    let cuda_types.RegValue class_wins ← pred_line(mut kp, "setp.gt.u32 {}, §, §;"(cb, ca))
+    let cuda_types.RegValue first ← pred_line(mut kp, "setp.lt.u32 {}, §, §;"(b.idx_reg, a.idx_reg))
+    let cuda_types.RegValue better ← pred_line(mut kp, "setp.§.§ {}, §, §;"(better_op, sfx, b.val_reg, a.val_reg))
+    let cuda_types.RegValue worse ← pred_line(mut kp, "setp.§.§ {}, §, §;"(worse_op, sfx, b.val_reg, a.val_reg))
+    let cuda_types.RegValue not_worse ← pred_line(mut kp, "not.pred {}, §;"(worse.reg))
+    let cuda_types.RegValue tie_first ← pred_line(mut kp, "and.pred {}, §, §;"(not_worse.reg, first.reg))
+    let cuda_types.RegValue num_wins ← pred_line(mut kp, "or.pred {}, §, §;"(better.reg, tie_first.reg))
+    let cuda_types.RegValue is_nan ← pred_line(mut kp, "setp.eq.u32 {}, §, 1;"(ca))
+    let cuda_types.RegValue same ← cuda_arith.emit_select(mut kp, is_nan, first, num_wins)
+    let cuda_types.RegValue is_unseen ← pred_line(mut kp, "setp.eq.u32 {}, §, 0;"(ca))
+    let cuda_types.RegValue not_unseen ← pred_line(mut kp, "not.pred {}, §;"(is_unseen.reg))
+    let cuda_types.RegValue same_class ← pred_line(mut kp, "and.pred {}, §, §;"(not_unseen.reg, same.reg))
+    return cuda_arith.emit_select(mut kp, differ, class_wins, same_class)
+}
+
+fn partial_class(mut cuda_context.KernelPrinter kp, string sfx, string val_r, string idx_r, OrderedConsts c) → string {
+    let cuda_types.RegValue unseen ← pred_line(mut kp, "setp.eq.u32 {}, §, 4294967295;"(idx_r))
+    let cuda_types.RegValue nan ← pred_line(mut kp, "setp.nan.§ {}, §, §;"(sfx, val_r, val_r))
+    let string num ← kp.reg(cuda_types.REG_WORD)
+    kp.line("selp.u32 §, §, §, §;"(num, c.one, c.two, nan.reg))
+    let string cls ← kp.reg(cuda_types.REG_WORD)
+    kp.line("selp.u32 §, §, §, §;"(cls, c.zero, num, unseen.reg))
+    return cls
+}
+
+fn combine_partial(mut cuda_context.KernelPrinter kp, string op, string ty, Partial acc, Partial high, OrderedConsts c) → void ⇥ protocol.EmitError {
+    let string sfx ← cuda_types.ty_suffix(ty)
+
+    if cuda_types.is_integer(ty) {
+        if op ≡ "ArgMax" or op ≡ "ArgMin" {
+            if acc.idx_reg ≡ "" or high.idx_reg ≡ "" {
+                throw protocol.internal("an integer arg partial without its index")
+            }
+
+            let string bop ← when op ≡ "ArgMax" then "gt" else "lt"
+            let cuda_types.RegValue better ← kp.fresh("bool")
+            kp.line("setp.§.§ §, §, §;"(bop, sfx, better.reg, high.val_reg, acc.val_reg))
+            let cuda_types.RegValue same ← kp.fresh("bool")
+            kp.line("setp.eq.§ §, §, §;"(sfx, same.reg, high.val_reg, acc.val_reg))
+            let cuda_types.RegValue first ← kp.fresh("bool")
+            kp.line("setp.lt.u32 §, §, §;"(first.reg, high.idx_reg, acc.idx_reg))
+            let cuda_types.RegValue tie ← kp.fresh("bool")
+            kp.line("and.pred §, §, §;"(tie.reg, same.reg, first.reg))
+            let cuda_types.RegValue wins ← kp.fresh("bool")
+            kp.line("or.pred §, §, §;"(wins.reg, better.reg, tie.reg))
+            kp.line("selp.§ §, §, §, §;"(sfx, acc.val_reg, high.val_reg, acc.val_reg, wins.reg))
+            kp.line("selp.b32 §, §, §, §;"(acc.idx_reg, high.idx_reg, acc.idx_reg, wins.reg))
+            return
+        }
+
+        mut string name ← "min"
+
+        if op ≡ "Sum" {
+            name ← "add"
+        }
+        elif op ≡ "Product" {
+            name ← "mul.lo"
+        }
+        elif op ≡ "Max" {
+            name ← "max"
+        }
+
+        kp.line("§.§ §, §, §;"(name, sfx, acc.val_reg, acc.val_reg, high.val_reg))
+        return
+    }
+
+    if op ≡ "Sum" or op ≡ "Product" {
+        let string name ← when op ≡ "Sum" then "add" else "mul"
+        kp.line("§ §, §, §;"(kp.contractible_op(name, ty), acc.val_reg, acc.val_reg, high.val_reg))
+        return
+    }
+
+    if (op ≡ "Max" or op ≡ "Min") and acc.idx_reg ≡ "" {
+        let string name ← when op ≡ "Max" then "max" else "min"
+        kp.line("§§.§ §, §, §;"(name, kp.ftz(ty), sfx, acc.val_reg, acc.val_reg, high.val_reg))
+        return
+    }
+
+    let cuda_types.RegValue wins ← outranks(mut kp, op, ty, acc, high, c)
+    kp.line("selp.§ §, §, §, §;"(sfx, acc.val_reg, high.val_reg, acc.val_reg, wins.reg))
+
+    if acc.idx_reg ≢ "" and high.idx_reg ≢ "" {
+        kp.line("selp.b32 §, §, §, §;"(acc.idx_reg, high.idx_reg, acc.idx_reg, wins.reg))
+    }
+}
+
+fn fold_identity(string ty, string op, bool native) → string {
+    if ty ≡ "f32" and (op ≡ "Max" or op ≡ "Min") and native {
+        return "0f7FC00000"
+    }
+
+    if (ty ≡ "i64" or ty ≡ "u64") and op ≡ "Sum" {
+        return "0"
+    }
+
+    if ty ≡ "u64" and (op ≡ "Max" or op ≡ "ArgMax") {
+        return "0"
+    }
+
+    if (ty ≡ "i64" or ty ≡ "u64") and op ≡ "Product" {
+        return "1"
+    }
+
+    if ty ≡ "i64" and (op ≡ "Max" or op ≡ "ArgMax") {
+        return "-9223372036854775808"
+    }
+
+    if ty ≡ "i64" {
+        return "9223372036854775807"
+    }
+
+    if ty ≡ "u64" {
+        return "18446744073709551615"
+    }
+
+    if ty ≡ "f64" and op ≡ "Product" {
+        return "0d3FF0000000000000"
+    }
+
+    if ty ≡ "f64" {
+        return "0d0000000000000000"
+    }
+
+    if op ≡ "Product" {
+        return "0f3F800000"
+    }
+
+    return "0f00000000"
+}
+
+fn is_ordered_op(string op) → bool {
+    return op ≡ "Max" or op ≡ "Min" or op ≡ "ArgMax" or op ≡ "ArgMin"
+}
+
+fn eval_element(mut cuda_context.KernelPrinter kp, int idx_var, string at_reg, int elem_id) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let cuda_context.KernelSnapshot snap ← kp.snapshot()
+    kp.locals.put(idx_var, cuda_context.LocalInfo { kind ← "Value", value ← cuda_types.val(at_reg, "u32"), wide_ty ← "" })
+
+    do {
+        let cuda_types.RegValue rv ← cuda_expr.emit_expr(mut kp, elem_id)
+        let bool had ← snap.locals.has(idx_var)
+
+        if had {
+            kp.locals.put(idx_var, snap.locals.get(idx_var) ⁇ cuda_context.LocalInfo { kind ← "Value", value ← cuda_types.val("", ""), wide_ty ← "" })
+        }
+        else {
+            kp.locals.delete(idx_var)
+        }
+
+        return rv
+    }
+    catch err {
+        kp.locals ← snap.locals
+        throw err
+    }
+}
+
+fn emit_elements(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, int elem_id, string ty, list<Partial> parts, int lanes, string count, string lane, string base, bool checked, OrderedConsts c) → void ⇥ protocol.EmitError {
+    let bool ordered ← parts.length() ≻ 0 and parts[0].idx_reg ≢ ""
+    let string lane_base ← kp.reg(cuda_types.REG_WORD)
+    kp.line("add.u32 §, §, §;"(lane_base, base, lane))
+
+    for range 0 ‥ parts.length() let j {
+        mut string at ← lane_base
+
+        if j ≻ 0 {
+            at ← kp.reg(cuda_types.REG_WORD)
+            kp.line("add.u32 §, §, §;"(at, lane_base, j * lanes))
+        }
+
+        mut string skip ← ""
+
+        if checked {
+            let cuda_types.RegValue inside ← kp.fresh("bool")
+            kp.line("setp.lt.u32 §, §, §;"(inside.reg, at, count))
+            skip ← kp.label()
+            kp.line("@!§ bra §;"(inside.reg, skip))
+        }
+
+        let cuda_types.RegValue elem ← eval_element(mut kp, fm.domain_index, at, elem_id)
+
+        if elem.ty ≢ ty {
+            throw protocol.internal("a fold element of a different type than the fold")
+        }
+
+        let Partial high ← Partial { val_reg ← elem.reg, idx_reg ← when ordered then at else "" }
+        combine_partial(mut kp, fm.op, ty, parts[j], high, c)
+
+        if skip ≢ "" {
+            kp.start_block(skip)
+        }
+    }
+}
+
+fn shuffle_steps(mut cuda_context.KernelPrinter kp, string op, string ty, Partial acc, int from_step, OrderedConsts c) → void ⇥ protocol.EmitError {
+    mut int step ← from_step
+
+    for ∞ while step ≽ 1 {
+        let cuda_types.RegValue moved ← cuda_math.move_across(mut kp, cuda_types.val(acc.val_reg, ty), "down", "§"(step))
+        mut string idx_m ← ""
+
+        if acc.idx_reg ≢ "" {
+            idx_m ← cuda_math.shfl_word(mut kp, "down", acc.idx_reg, "§"(step))
+        }
+
+        combine_partial(mut kp, op, ty, acc, Partial { val_reg ← moved.reg, idx_reg ← idx_m }, c)
+        step ← step / 2
+    }
+}
+
+fn workgroup_tree(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, string ty, int lanes, cuda_types.RegValue tid, Partial acc, string arg_result_ty, OrderedConsts c) → void ⇥ protocol.EmitError {
+    let string sfx ← cuda_types.ty_suffix(ty)
+    let int bytes ← cuda_types.ty_bytes(ty)
+    let bool ordered ← acc.idx_reg ≢ ""
+
+    if kp.fold_arrays.has(ty) {
+        let cuda_context.FoldArrayInfo existing ← kp.fold_arrays.get(ty) ⁇ cuda_context.FoldArrayInfo { values ← "", indices ← "", lanes ← 0 }
+
+        if existing.lanes ≢ lanes {
+            throw protocol.not_yet("workgroup folds of different widths in one kernel")
+        }
+    }
+
+    mut cuda_context.FoldArrayInfo arrays ← kp.fold_arrays.get(ty) ⁇ cuda_context.FoldArrayInfo { values ← "", indices ← "", lanes ← lanes }
+
+    if arrays.values ≡ "" {
+        let string sym ← "§_fold_v_§"(kp.entry, ty)
+        kp.module.add_shared(sym, bytes, lanes * bytes)
+        let string vb ← kp.shared_base(sym)
+        arrays ← cuda_context.FoldArrayInfo { values ← vb, indices ← "", lanes ← lanes }
+    }
+
+    if ordered and arrays.indices ≡ "" {
+        let string sym ← "§_fold_i_§"(kp.entry, ty)
+        kp.module.add_shared(sym, 4, lanes * 4)
+        let string ib ← kp.shared_base(sym)
+        arrays ← cuda_context.FoldArrayInfo { values ← arrays.values, indices ← ib, lanes ← lanes }
+    }
+
+    kp.fold_arrays.put(ty, arrays)
+    let string mine_v ← kp.reg(cuda_types.REG_WORD)
+    kp.line("mad.lo.s32 §, §, §, §;"(mine_v, tid.reg, bytes, arrays.values))
+    mut string mine_i ← ""
+
+    if ordered and arrays.indices ≢ "" {
+        mine_i ← kp.reg(cuda_types.REG_WORD)
+        kp.line("mad.lo.s32 §, §, 4, §;"(mine_i, tid.reg, arrays.indices))
+    }
+
+    kp.line("st.shared.§ [§], §;"(sfx, mine_v, acc.val_reg))
+
+    if mine_i ≢ "" and acc.idx_reg ≢ "" {
+        kp.line("st.shared.u32 [§], §;"(mine_i, acc.idx_reg))
+    }
+
+    kp.line("bar.sync 0;")
+    let int last_shared ← when lanes ≻ kp.subgroup then 2 * kp.subgroup else 1
+    mut int step ← lanes / 2
+
+    for ∞ while step ≽ last_shared {
+        let cuda_types.RegValue active ← kp.fresh("bool")
+        kp.line("setp.lt.u32 §, §, §;"(active.reg, tid.reg, step))
+        let string done ← kp.label()
+        kp.line("@!§ bra §;"(active.reg, done))
+        let cuda_types.RegValue hv ← kp.fresh(ty)
+        kp.line("ld.shared.§ §, [§+§];"(sfx, hv.reg, mine_v, step * bytes))
+        mut string hi ← ""
+
+        if mine_i ≢ "" {
+            hi ← kp.reg(cuda_types.REG_WORD)
+            kp.line("ld.shared.u32 §, [§+§];"(hi, mine_i, step * 4))
+        }
+
+        combine_partial(mut kp, fm.op, ty, acc, Partial { val_reg ← hv.reg, idx_reg ← hi }, c)
+        kp.line("st.shared.§ [§], §;"(sfx, mine_v, acc.val_reg))
+
+        if mine_i ≢ "" and acc.idx_reg ≢ "" {
+            kp.line("st.shared.u32 [§], §;"(mine_i, acc.idx_reg))
+        }
+
+        kp.start_block(done)
+        kp.line("bar.sync 0;")
+        step ← step / 2
+    }
+
+    if lanes ≻ kp.subgroup {
+        let cuda_types.RegValue active ← kp.fresh("bool")
+        kp.line("setp.lt.u32 §, §, §;"(active.reg, tid.reg, kp.subgroup))
+        let string done ← kp.label()
+        kp.line("@!§ bra §;"(active.reg, done))
+        let cuda_types.RegValue hv ← kp.fresh(ty)
+        kp.line("ld.shared.§ §, [§+§];"(sfx, hv.reg, mine_v, kp.subgroup * bytes))
+        mut string hi ← ""
+
+        if mine_i ≢ "" {
+            hi ← kp.reg(cuda_types.REG_WORD)
+            kp.line("ld.shared.u32 §, [§+§];"(hi, mine_i, kp.subgroup * 4))
+        }
+
+        combine_partial(mut kp, fm.op, ty, acc, Partial { val_reg ← hv.reg, idx_reg ← hi }, c)
+        let int half_sg ← kp.subgroup / 2
+        shuffle_steps(mut kp, fm.op, ty, acc, half_sg, c)
+        let cuda_types.RegValue first ← kp.fresh("bool")
+        kp.line("setp.eq.u32 §, §, 0;"(first.reg, tid.reg))
+        kp.line("@!§ bra §;"(first.reg, done))
+        kp.line("st.shared.§ [§], §;"(sfx, arrays.values, acc.val_reg))
+
+        if arrays.indices ≢ "" and acc.idx_reg ≢ "" {
+            kp.line("st.shared.u32 [§], §;"(arrays.indices, acc.idx_reg))
+        }
+
+        kp.start_block(done)
+        kp.line("bar.sync 0;")
+    }
+
+    mut cuda_types.RegValue res ← cuda_types.val("", "")
+
+    if arg_result_ty ≢ "" and arrays.indices ≢ "" {
+        res ← kp.fresh(arg_result_ty)
+        kp.line("ld.shared.u32 §, [§];"(res.reg, arrays.indices))
+    }
+    else {
+        res ← kp.fresh(ty)
+        kp.line("ld.shared.§ §, [§];"(sfx, res.reg, arrays.values))
+    }
+
+    kp.line("bar.sync 0;")
+    kp.locals.put(fm.result, cuda_context.LocalInfo { kind ← "Value", value ← res, wide_ty ← "" })
+}
+
+fn emit_bool_fold(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, int elem_id) → void ⇥ protocol.EmitError {
+    if fm.scope ≢ "Serial" and fm.scope ≢ "Subgroup" and fm.scope ≢ "Workgroup" {
+        throw protocol.not_yet("a § fold"(fm.scope.lowercase()))
+    }
+
+    if cuda_types.ty_of_scalar(fm.ty) ≢ "bool" {
+        throw protocol.not_yet("a § fold of §"(fm.op.lowercase(), fm.ty.lowercase()))
+    }
+
+    mut int lanes ← 1
+    mut string idx ← ""
+
+    if fm.scope ≡ "Serial" {
+        lanes ← 1
+        idx ← cuda_memory.u32_const(mut kp, 0)
+    }
+    elif fm.scope ≡ "Subgroup" {
+        lanes ← kp.subgroup
+        let cuda_types.RegValue tid ← kp.special("%tid.x")
+        idx ← kp.reg(cuda_types.REG_WORD)
+        kp.line("and.b32 §, §, §;"(idx, tid.reg, lanes - 1))
+    }
+    else {
+        lanes ← workgroup_lanes(kp)
+        let cuda_types.RegValue tid ← kp.special("%tid.x")
+        idx ← kp.reg(cuda_types.REG_WORD)
+        kp.line("mov.u32 §, §;"(idx, tid.reg))
+    }
+
+    if fm.scope ≢ "Serial" {
+        if ¬ is_pow2(lanes) or lanes ≺ kp.subgroup {
+            throw protocol.not_yet("a boolean fold on § lanes (needs a power of two at least the subgroup width §)"(lanes, kp.subgroup))
+        }
+
+        if fm.order_kind ≡ "Defined" and lanes ≻ fm.partials {
+            throw protocol.not_yet("a fold of § partials on § lanes (needs a power of two from the subgroup width § to the partial count)"(fm.partials, lanes, kp.subgroup))
+        }
+    }
+
+    let bool is_all ← fm.op ≡ "All"
+    let string z ← kp.reg(cuda_types.REG_WORD)
+    kp.line("mov.u32 §, 0;"(z))
+    let cuda_types.RegValue acc ← kp.fresh("bool")
+    kp.line("setp.§.u32 §, §, 0;"(when is_all then "eq" else "ne", acc.reg, z))
+    let string count ← cuda_memory.emit_size_node(mut kp, fm.domain_count)
+    let string head ← kp.label()
+    let string exit ← kp.label()
+    let cuda_types.RegValue in_b ← kp.fresh("bool")
+    kp.line("setp.lt.u32 §, §, §;"(in_b.reg, idx, count))
+    kp.line("@!§ bra §;"(in_b.reg, exit))
+    kp.start_block(head)
+    let cuda_types.RegValue elem ← eval_element(mut kp, fm.domain_index, idx, elem_id)
+
+    if elem.ty ≢ "bool" {
+        throw protocol.internal("a boolean fold element that is not a bool")
+    }
+
+    kp.line("§ §, §, §;"(when is_all then "and.pred" else "or.pred", acc.reg, acc.reg, elem.reg))
+
+    if is_all {
+        kp.line("@!§ bra §;"(acc.reg, exit))
+    }
+    else {
+        kp.line("@§ bra §;"(acc.reg, exit))
+    }
+
+    let string rem ← kp.reg(cuda_types.REG_WORD)
+    kp.line("sub.u32 §, §, §;"(rem, count, idx))
+    let cuda_types.RegValue more ← kp.fresh("bool")
+    kp.line("setp.gt.u32 §, §, §;"(more.reg, rem, lanes))
+    kp.line("@!§ bra §;"(more.reg, exit))
+    kp.line("add.u32 §, §, §;"(idx, idx, lanes))
+    kp.line("bra §;"(head))
+    kp.start_block(exit)
+    mut cuda_types.RegValue res ← copy acc
+
+    if fm.scope ≡ "Subgroup" {
+        res ← kp.fresh("bool")
+        kp.line("vote.sync.§.pred §, §, 0xffffffff;"(when is_all then "all" else "any", res.reg, acc.reg))
+    }
+    elif fm.scope ≡ "Workgroup" {
+        res ← kp.fresh("bool")
+        kp.line("bar.red.§.pred §, 0, §;"(when is_all then "and" else "or", res.reg, acc.reg))
+    }
+
+    kp.locals.put(fm.result, cuda_context.LocalInfo { kind ← "Value", value ← res, wide_ty ← "" })
+}
+
+@ public {}
+fn emit_fold(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
+    let body.FoldMeta fm ← kp.decoded.folds[n.meta]
+    let int elem_id ← n.children[0]
+
+    if fm.op ≡ "All" or fm.op ≡ "Any" {
+        emit_bool_fold(mut kp, fm, elem_id)
+        return
+    }
+
+    if fm.scope ≢ "Workgroup" and fm.scope ≢ "Subgroup" {
+        throw protocol.not_yet("a § fold"(fm.scope.lowercase()))
+    }
+
+    let bool subgroup ← fm.scope ≡ "Subgroup"
+    mut int partials ← 0
+
+    if fm.order_kind ≡ "Target" and subgroup {
+        partials ← kp.subgroup
+    }
+    elif fm.order_kind ≡ "Defined" {
+        partials ← fm.partials
+    }
+    else {
+        throw protocol.not_yet("a fold whose order is not a defined order (a hardware-ordered fold needs a subgroup scope)")
+    }
+
+    if fm.op ≢ "Sum" and fm.op ≢ "Product" and fm.op ≢ "Max" and fm.op ≢ "Min" and fm.op ≢ "ArgMax" and fm.op ≢ "ArgMin" {
+        throw protocol.not_yet("a § fold"(fm.op.lowercase()))
+    }
+
+    let bool is_arg ← fm.op ≡ "ArgMax" or fm.op ≡ "ArgMin"
+    let string result_ty ← cuda_types.ty_of_scalar(fm.ty)
+    mut string ty ← result_ty
+
+    if is_arg {
+        if result_ty ≢ "i32" and result_ty ≢ "u32" {
+            throw protocol.not_yet("an arg fold of §"(fm.ty.lowercase()))
+        }
+
+        let cuda_context.KernelSnapshot snap ← kp.snapshot()
+        kp.locals.put(fm.domain_index, cuda_context.LocalInfo { kind ← "Value", value ← cuda_types.val("0", "u32"), wide_ty ← "" })
+        let cuda_types.RegValue probed ← cuda_expr.probe_expr(mut kp, elem_id)
+        kp.restore(snap)
+        ty ← probed.ty
+
+        if ty ≢ "f32" and ty ≢ "i64" and ty ≢ "u64" {
+            throw protocol.not_yet("an arg fold of § elements"(ty))
+        }
+    }
+
+    if ¬ cuda_types.is_float(ty) and ty ≢ "i64" and ty ≢ "u64" {
+        throw protocol.not_yet("a fold of §"(fm.ty.lowercase()))
+    }
+
+    let int lanes ← when subgroup then kp.subgroup else workgroup_lanes(kp)
+
+    if ¬ is_pow2(lanes) or lanes ≺ kp.subgroup or lanes ≻ partials {
+        throw protocol.not_yet("a fold of § partials on § lanes (needs a power of two from the subgroup width § to the partial count)"(partials, lanes, kp.subgroup))
+    }
+
+    let bool native ← (fm.op ≡ "Max" or fm.op ≡ "Min") and ty ≡ "f32" and kp.determinism ≡ "Bounded"
+    let bool ordered ← is_arg or (is_ordered_op(fm.op) and ¬ cuda_types.is_integer(ty) and ¬ native)
+    mut OrderedConsts c ← OrderedConsts { active ← false, zero ← "", one ← "", two ← "" }
+
+    if ordered and ¬ cuda_types.is_integer(ty) {
+        c ← OrderedConsts { active ← true, zero ← cuda_memory.u32_const(mut kp, 0), one ← cuda_memory.u32_const(mut kp, 1), two ← cuda_memory.u32_const(mut kp, 2) }
+    }
+
+    let int per_lane ← partials / lanes
+    let string id_lit ← fold_identity(ty, fm.op, native)
+    mut list<Partial> parts ← empty
+
+    for range 0 ‥ per_lane {
+        let cuda_types.RegValue vr ← kp.fresh(ty)
+        kp.line("mov.§ §, §;"(cuda_types.ty_suffix(ty), vr.reg, id_lit))
+        mut string ir ← ""
+
+        if ordered {
+            ir ← kp.reg(cuda_types.REG_WORD)
+            kp.line("mov.u32 §, 4294967295;"(ir))
+        }
+
+        parts.append(Partial { val_reg ← vr.reg, idx_reg ← ir })
+    }
+
+    let string count ← cuda_memory.emit_size_node(mut kp, fm.domain_count)
+    let cuda_types.RegValue tid ← kp.special("%tid.x")
+    mut string lane ← tid.reg
+
+    if subgroup {
+        lane ← kp.reg(cuda_types.REG_WORD)
+        kp.line("and.b32 §, §, §;"(lane, tid.reg, lanes - 1))
+    }
+
+    let string base ← cuda_memory.u32_const(mut kp, 0)
+    let string head ← kp.label()
+    let string tail ← kp.label()
+    let string exit ← kp.label()
+    kp.start_block(head)
+    let string left ← kp.reg(cuda_types.REG_WORD)
+    kp.line("sub.u32 §, §, §;"(left, count, base))
+    let cuda_types.RegValue full ← kp.fresh("bool")
+    kp.line("setp.ge.u32 §, §, §;"(full.reg, left, partials))
+    kp.line("@!§ bra §;"(full.reg, tail))
+    emit_elements(mut kp, fm, elem_id, ty, parts, lanes, count, lane, base, false, c)
+    kp.line("add.u32 §, §, §;"(base, base, partials))
+    kp.line("bra §;"(head))
+    kp.start_block(tail)
+    let cuda_types.RegValue more ← kp.fresh("bool")
+    kp.line("setp.lt.u32 §, §, §;"(more.reg, base, count))
+    kp.line("@!§ bra §;"(more.reg, exit))
+    emit_elements(mut kp, fm, elem_id, ty, parts, lanes, count, lane, base, true, c)
+    kp.start_block(exit)
+    mut int step ← per_lane / 2
+
+    for ∞ while step ≽ 1 {
+        for range 0 ‥ step let j {
+            combine_partial(mut kp, fm.op, ty, parts[j], parts[j + step], c)
+        }
+
+        step ← step / 2
+    }
+
+    let Partial acc ← parts[0]
+
+    if subgroup {
+        shuffle_steps(mut kp, fm.op, ty, acc, lanes / 2, c)
+        mut cuda_types.RegValue res ← cuda_types.val("", "")
+
+        if is_arg and acc.idx_reg ≢ "" {
+            res ← cuda_types.val(cuda_math.shfl_word(mut kp, "idx", acc.idx_reg, "0"), result_ty)
+        }
+        else {
+            res ← cuda_math.move_across(mut kp, cuda_types.val(acc.val_reg, ty), "idx", "0")
+        }
+
+        kp.locals.put(fm.result, cuda_context.LocalInfo { kind ← "Value", value ← res, wide_ty ← "" })
+        return
+    }
+
+    workgroup_tree(mut kp, fm, ty, lanes, tid, acc, when is_arg then result_ty else "", c)
+}

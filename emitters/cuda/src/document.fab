@@ -1,0 +1,304 @@
++++ toml
+locale = "en"
+
++++ faber
+# `+++ sexp kir` document framing, decoding, target admission, PTX module
+# assembly, `--kir` dump comments, and `--json` `EmittedProgram` output.
+#
+# Public import: import from "./document" let document
+# Depends on: norma:sexp, norma:kir, norma:kir/program, norma:kir/body,
+#             norma:kir/body_decode, norma:kir/record, norma:kir/target,
+#             ./protocol, ./cuda_types, ./cuda_context, ./cuda_decimal,
+#             ./cuda_fmod, ./cuda_stmt
+
+import from "norma:sexp"
+import from "norma:kir"
+import from "norma:kir/program"
+import from "norma:kir/body"
+import from "norma:kir/body_decode"
+import from "norma:kir/record"
+import from "norma:kir/target"
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_context"
+import from "./cuda_decimal"
+import from "./cuda_fmod"
+import from "./cuda_stmt"
+
+const int MAX_BODY_NODES = 524288
+const int MAX_BODY_DEPTH = 128
+
+const string PTX_HEADER = "// Generated from KIR by the PTX printer. Do not edit.\n.version 7.8\n.target sm_80\n.address_size 64\n"
+
+fn default_kir_limits() → kir.KirLimits {
+    let sexp.Limits wire_limits ← sexp.Limits { bytes ← 67108864, nodes ← 2097152, children ← 4194304, atom_bytes ← 4194304, depth ← 128 }
+    return kir.KirLimits { wire ← wire_limits, sections ← 16, target_bytes ← 1048576, target_depth ← 32 }
+}
+
+fn default_body_limits() → body.Limits {
+    return body.Limits { nodes ← MAX_BODY_NODES, depth ← MAX_BODY_DEPTH }
+}
+
+fn is_sexp_kir_fence(string line) → bool {
+    let string trimmed ← line.trim()
+
+    if ¬ trimmed.starts_with("+++") {
+        return false
+    }
+
+    let string rest ← trimmed.slice(3, trimmed.length()) ⊥ ""
+    let list<string> parts ← rest.trim().split(" ")
+    mut list<string> words ← empty
+
+    for from parts let p {
+        if p ≢ "" {
+            words.append(p)
+        }
+    }
+
+    return words.length() ≽ 2 and words[0] ≡ "sexp" and words[1] ≡ "kir"
+}
+
+fn is_section_fence(string line) → bool {
+    let string trimmed ← line.trim()
+
+    if ¬ trimmed.starts_with("+++") {
+        return false
+    }
+
+    if trimmed ≡ "+++" {
+        return true
+    }
+
+    let string next ← trimmed.slice(3, 4) ⊥ ""
+    return next ≡ " " or next ≡ "\t"
+}
+
+@ public {}
+fn select_kir_section(string input) → string ⇥ protocol.EmitError {
+    mut string body_text ← input
+
+    if input.starts_with("#!") {
+        let int nl ← input.find("\n") ⁇ (-1)
+        body_text ← when nl ≽ 0 then input.slice(nl + 1, input.length()) ⊥ "" else ""
+    }
+
+    let string trimmed ← body_text.trim()
+
+    if trimmed ≡ "" {
+        throw protocol.section_error("input document is empty; expected `+++ sexp kir` section or `(kir ...)` S-expression")
+    }
+
+    if trimmed.starts_with("(kir") {
+        return trimmed
+    }
+
+    let list<string> lines ← body_text.split("\n")
+    mut bool saw_fence ← false
+    mut bool in_kir ← false
+    mut list<string> out ← empty
+
+    for from lines let raw {
+        let string line ← when raw.ends_with("\r") then raw.slice(0, raw.length() - 1) ⊥ raw else raw
+
+        if is_section_fence(line) {
+            saw_fence ← true
+
+            if in_kir {
+                break
+            }
+
+            if is_sexp_kir_fence(line) {
+                in_kir ← true
+            }
+
+            continue
+        }
+
+        if in_kir {
+            out.append("§\n"(line))
+        }
+    }
+
+    if ¬ in_kir {
+        let string msg ← when saw_fence then "document has no `+++ sexp kir` section" else "expected `+++ sexp kir` section or `(kir ...)` S-expression"
+        throw protocol.section_error(msg)
+    }
+
+    let string extracted ← out.join("").trim()
+
+    if extracted ≡ "" {
+        throw protocol.section_error("`+++ sexp kir` section is empty")
+    }
+
+    return extracted
+}
+
+fn target_error_reason(target.TargetError err) → string {
+    match err {
+        case target.TargetError.Malformed let reason {
+            return reason
+        }
+        case target.TargetError.UnsupportedSchema let reason {
+            return reason
+        }
+        case target.TargetError.LimitExceeded let reason {
+            return reason
+        }
+        case target.TargetError.InvalidReference let reason {
+            return reason
+        }
+        case target.TargetError.UnsupportedConstruct let reason {
+            return reason
+        }
+    }
+}
+
+fn decode_kir_programs(string raw_doc) → list<kir.CheckedProgram> ⇥ protocol.EmitError {
+    let string section ← select_kir_section(raw_doc)
+
+    if ¬ section.starts_with("(kir") {
+        throw protocol.codec_error("expected top-level `(kir ...)` or `(kir-programs ...)` S-expression")
+    }
+
+    do {
+        let list<kir.DecodedProgram> decoded ← kir.decode_structural(raw_doc ↦ list<b8>, default_kir_limits())
+        let body.Limits limits ← default_body_limits()
+        mut list<kir.CheckedProgram> checked ← empty
+
+        for from decoded let item {
+            let list<kir.CheckedProgram> one ← kir.check([item], limits)
+            checked.append(one[0])
+        }
+
+        return checked
+    }
+    catch err {
+        throw protocol.codec_error(target_error_reason(err))
+    }
+}
+
+fn admit_program(program.Program prog) → void ⇥ protocol.EmitError {
+    if prog.target ≢ "nvptx-sm80" {
+        throw protocol.with_program(prog.name, protocol.refused("ptx", "target descriptor differs from nvptx-sm80"))
+    }
+
+    for range 0 ‥ prog.stages.length() let idx {
+        let program.Stage st ← prog.stages[idx]
+
+        if st.work.kind ≢ "Kernel" {
+            throw protocol.routine_stage_error(prog.name, idx, st.work.name)
+        }
+    }
+}
+
+fn assemble_module_text(cuda_context.PtxModule module, list<string> bodies) → string {
+    mut list<string> parts ← [PTX_HEADER]
+
+    if module.uses_decimal {
+        parts.append("\n")
+        parts.append(cuda_decimal.library())
+    }
+
+    if module.uses_fmod {
+        parts.append("\n")
+        parts.append(cuda_fmod.library_f64())
+    }
+
+    if module.uses_fmod_f32 {
+        parts.append("\n")
+        parts.append(cuda_fmod.library_f32())
+    }
+
+    for from module.globals let g {
+        parts.append("\n")
+        parts.append(g)
+        parts.append("\n")
+    }
+
+    for from bodies let b {
+        parts.append("\n")
+        parts.append(b)
+    }
+
+    return parts.join("")
+}
+
+fn emit_stage_wrapper(program.Program prog, program.Stage st, string entry, cuda_context.PtxModule module) → cuda_stmt.PrintedStage ⇥ protocol.EmitError {
+    mut body.Body decoded ← body.Body { nodes ← empty, roots ← empty, folds ← empty, scans ← empty, frags ← empty, epilogues ← empty, matmuls ← empty, atomics ← empty }
+
+    do {
+        decoded ← body_decode.decode(prog.tree, st.work.body, default_body_limits())
+    }
+    catch err {
+        throw protocol.with_program(prog.name, protocol.invalid_kir(target_error_reason(err)))
+    }
+
+    let string lane_window ← when st.span.kind ≡ "SplitLanes" then st.span.range_name else ""
+    return cuda_stmt.print_stage(prog.tree, prog.scratch, prog.tier, prog.determinism, 32, st.work, st.launch, decoded, entry, lane_window, module)
+}
+
+@ public {}
+fn emit_ptx_module(string input, bool include_kir) → string ⇥ protocol.EmitError {
+    let list<kir.CheckedProgram> checked ← decode_kir_programs(input)
+    let cuda_context.PtxModule module ← cuda_context.new_module()
+    mut map<string, bool> taken ← empty
+    mut list<string> bodies ← empty
+    mut list<string> header_comments ← empty
+
+    for from checked let item {
+        let program.Program prog ← item.value
+        admit_program(prog)
+
+        if include_kir {
+            header_comments.append("// === KIR (§) ===\n"(prog.name))
+            header_comments.append("// program § target=§ tier=§ determinism=§\n"(prog.name, prog.target, prog.tier.lowercase(), prog.determinism.lowercase()))
+        }
+
+        for from prog.stages let st {
+            let string entry ← cuda_types.unique_entry(st.work.name, mut taken)
+            let cuda_stmt.PrintedStage printed ← emit_stage_wrapper(prog, st, entry, module)
+            bodies.append(printed.ptx_body)
+        }
+    }
+
+    return header_comments.join("") + assemble_module_text(module, bodies)
+}
+
+@ public {}
+fn emit_cuda_document(string input) → string ⇥ protocol.EmitError {
+    let list<kir.CheckedProgram> checked ← decode_kir_programs(input)
+    mut list<string> items ← empty
+
+    for from checked let item {
+        let program.Program prog ← item.value
+        admit_program(prog)
+        let cuda_context.PtxModule module ← cuda_context.new_module()
+        mut map<string, bool> taken ← empty
+        mut list<string> bodies ← empty
+        mut list<string> entries ← empty
+        mut list<record.StageSpec> specs ← empty
+
+        for from prog.stages let st {
+            let string entry ← cuda_types.unique_entry(st.work.name, mut taken)
+            let cuda_stmt.PrintedStage printed ← emit_stage_wrapper(prog, st, entry, module)
+            bodies.append(printed.ptx_body)
+            entries.append(protocol.json_string(printed.entry))
+            specs.append(record.StageSpec { entry ← printed.entry, bindings ← printed.bindings, no_buffer_reads ← false })
+        }
+
+        let string ptx ← assemble_module_text(module, bodies)
+        mut string dispatch_json ← "{}"
+
+        do {
+            dispatch_json ← record.encode_json(prog, specs)
+        }
+        catch err {
+            throw protocol.with_program(prog.name, protocol.internal(target_error_reason(err)))
+        }
+
+        items.append(«{"name":§{name},"target_id":§{tid},"ptx":§{ptx},"dispatch":§{disp},"entries":[§{ents}]}»(name: protocol.json_string(prog.name), tid: protocol.json_string(prog.target), ptx: protocol.json_string(ptx), disp: dispatch_json, ents: entries.join(",")))
+    }
+
+    return "[§]\n"(items.join(","))
+}

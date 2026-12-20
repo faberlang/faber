@@ -1,0 +1,1544 @@
++++ toml
+locale = "en"
+
++++ faber
+# Static body analyses for `faber-emit-cuda`: conservative integer interval
+# facts, `reduced_bindings`, `narrow_proven`, `record_fields_read`,
+# `scratch_names`, `faults_with_scratch`, `signed_word_sites`,
+# `block_exits_arm`, `adjacent_sincos`, and `pointwise_extremum`.
+#
+# Public import: import from "./cuda_facts" let cuda_facts
+# Depends on: norma:sexp, norma:kir/program, norma:kir/body, ./cuda_types
+
+import from "norma:sexp"
+import from "norma:kir/program"
+import from "norma:kir/body"
+import from "./cuda_types"
+
+const int SAFE_LO = -4611686018427387904
+const int SAFE_HI = 4611686018427387903
+const int I32_MIN = -2147483648
+const int I32_MAX = 2147483647
+const int U32_MAX = 4294967295
+const int MUL_SAFE = 2147483647
+
+@ public {}
+class Interval {
+    let bool has_low
+    let int low
+    let bool has_high
+    let int high
+}
+
+@ public {}
+class FlowSnapshot {
+    let map<int, Interval> var_ranges
+    let map<int, bool> var_pinned
+}
+
+@ public {}
+class Facts {
+    let sexp.Tree tree
+    let list<body.Node> nodes
+    let list<body.FoldMeta> folds
+    let list<body.ScanMeta> scans
+    let list<body.AtomicMeta> atomics
+    let int wg_x
+    let int wg_y
+    let int wg_z
+    let int grid_x
+    let int grid_y
+    let int grid_z
+    let bool has_launch
+    mut map<int, Interval> var_ranges
+    mut map<int, bool> var_pinned
+    mut map<int, int> let_exprs
+    mut map<int, bool> is_const_var
+    mut map<string, string> buffer_elems
+    mut map<string, string> scalar_tys
+    mut map<string, string> shared_elems
+    mut map<string, string> private_elems
+    mut map<string, string> scratch_elems
+    mut map<string, string> field_tys
+    mut map<int, string> narrow_vars
+    mut map<int, string> narrowed_consts
+}
+
+fn min_i(int a, int b) → int {
+    return when a ≺ b then a else b
+}
+
+fn max_i(int a, int b) → int {
+    return when a ≻ b then a else b
+}
+
+@ public {}
+fn unbounded() → Interval {
+    return Interval { has_low ← false, low ← 0, has_high ← false, high ← 0 }
+}
+
+@ public {}
+fn range_iv(int lo, int hi) → Interval {
+    return Interval { has_low ← true, low ← lo, has_high ← true, high ← hi }
+}
+
+@ public {}
+fn exact_iv(int v) → Interval {
+    return Interval { has_low ← true, low ← v, has_high ← true, high ← v }
+}
+
+@ public {}
+fn low_iv(int lo) → Interval {
+    return Interval { has_low ← true, low ← lo, has_high ← false, high ← 0 }
+}
+
+@ public {}
+fn high_iv(int hi) → Interval {
+    return Interval { has_low ← false, low ← 0, has_high ← true, high ← hi }
+}
+
+fn iv_intersect(Interval a, Interval b) → Interval {
+    let bool hl ← a.has_low or b.has_low
+    mut int lo ← 0
+
+    if a.has_low and b.has_low {
+        lo ← max_i(a.low, b.low)
+    }
+    elif a.has_low {
+        lo ← a.low
+    }
+    elif b.has_low {
+        lo ← b.low
+    }
+
+    let bool hh ← a.has_high or b.has_high
+    mut int hi ← 0
+
+    if a.has_high and b.has_high {
+        hi ← min_i(a.high, b.high)
+    }
+    elif a.has_high {
+        hi ← a.high
+    }
+    elif b.has_high {
+        hi ← b.high
+    }
+
+    if hl and hh and lo ≻ hi {
+        return unbounded()
+    }
+
+    return Interval { has_low ← hl, low ← lo, has_high ← hh, high ← hi }
+}
+
+fn iv_join(Interval a, Interval b) → Interval {
+    let bool hl ← a.has_low and b.has_low
+    let int lo ← when hl then min_i(a.low, b.low) else 0
+    let bool hh ← a.has_high and b.has_high
+    let int hi ← when hh then max_i(a.high, b.high) else 0
+    return Interval { has_low ← hl, low ← lo, has_high ← hh, high ← hi }
+}
+
+fn scalar_iv(string ty) → Interval {
+    switch ty {
+        case "I8" {
+            return range_iv(-128, 127)
+        }
+        case "U8" {
+            return range_iv(0, 255)
+        }
+        case "I16" {
+            return range_iv(-32768, 32767)
+        }
+        case "U16" {
+            return range_iv(0, 65535)
+        }
+        case "I32" {
+            return range_iv(I32_MIN, I32_MAX)
+        }
+        case "U32" {
+            return range_iv(0, U32_MAX)
+        }
+        case "I64" {
+            return range_iv(SAFE_LO, SAFE_HI)
+        }
+        case "U64" {
+            return low_iv(0)
+        }
+        case "i8" {
+            return range_iv(-128, 127)
+        }
+        case "u8" {
+            return range_iv(0, 255)
+        }
+        case "i16" {
+            return range_iv(-32768, 32767)
+        }
+        case "u16" {
+            return range_iv(0, 65535)
+        }
+        case "i32" {
+            return range_iv(I32_MIN, I32_MAX)
+        }
+        case "u32" {
+            return range_iv(0, U32_MAX)
+        }
+        case "i64" {
+            return range_iv(SAFE_LO, SAFE_HI)
+        }
+        case "u64" {
+            return low_iv(0)
+        }
+        default {
+            return unbounded()
+        }
+    }
+}
+
+fn safe_add(int a, int b) → int ∪ none {
+    if a ≻ 0 and b ≻ SAFE_HI - a {
+        return null
+    }
+
+    if a ≺ 0 and b ≺ SAFE_LO - a {
+        return null
+    }
+
+    return a + b
+}
+
+fn safe_sub(int a, int b) → int ∪ none {
+    if b ≺ 0 and a ≻ SAFE_HI + b {
+        return null
+    }
+
+    if b ≻ 0 and a ≺ SAFE_LO + b {
+        return null
+    }
+
+    return a - b
+}
+
+fn safe_mul(int a, int b) → int ∪ none {
+    if a ≡ 0 or b ≡ 0 {
+        return 0
+    }
+
+    let int aa ← when a ≺ 0 then 0 - a else a
+    let int ab ← when b ≺ 0 then 0 - b else b
+
+    if aa ≻ MUL_SAFE or ab ≻ MUL_SAFE {
+        return null
+    }
+
+    return a * b
+}
+
+fn iv_add(Interval a, Interval b) → Interval {
+    mut bool hl ← false
+    mut int lo ← 0
+
+    if a.has_low and b.has_low {
+        let int ∪ none s ← safe_add(a.low, b.low)
+
+        if s ≢ null {
+            hl ← true
+            lo ← s
+        }
+    }
+
+    mut bool hh ← false
+    mut int hi ← 0
+
+    if a.has_high and b.has_high {
+        let int ∪ none s ← safe_add(a.high, b.high)
+
+        if s ≢ null {
+            hh ← true
+            hi ← s
+        }
+    }
+
+    return Interval { has_low ← hl, low ← lo, has_high ← hh, high ← hi }
+}
+
+fn iv_sub(Interval a, Interval b) → Interval {
+    mut bool hl ← false
+    mut int lo ← 0
+
+    if a.has_low and b.has_high {
+        let int ∪ none s ← safe_sub(a.low, b.high)
+
+        if s ≢ null {
+            hl ← true
+            lo ← s
+        }
+    }
+
+    mut bool hh ← false
+    mut int hi ← 0
+
+    if a.has_high and b.has_low {
+        let int ∪ none s ← safe_sub(a.high, b.low)
+
+        if s ≢ null {
+            hh ← true
+            hi ← s
+        }
+    }
+
+    return Interval { has_low ← hl, low ← lo, has_high ← hh, high ← hi }
+}
+
+fn iv_mul(Interval a, Interval b) → Interval {
+    if ¬ a.has_low or ¬ a.has_high or ¬ b.has_low or ¬ b.has_high {
+        return unbounded()
+    }
+
+    let int ∪ none p1 ← safe_mul(a.low, b.low)
+    let int ∪ none p2 ← safe_mul(a.low, b.high)
+    let int ∪ none p3 ← safe_mul(a.high, b.low)
+    let int ∪ none p4 ← safe_mul(a.high, b.high)
+
+    if p1 ≡ null or p2 ≡ null or p3 ≡ null or p4 ≡ null {
+        return unbounded()
+    }
+
+    let int lo ← min_i(min_i(p1, p2), min_i(p3, p4))
+    let int hi ← max_i(max_i(p1, p2), max_i(p3, p4))
+    return range_iv(lo, hi)
+}
+
+fn iv_neg(Interval a) → Interval {
+    mut bool hl ← false
+    mut int lo ← 0
+
+    if a.has_high and a.high ≽ SAFE_LO and a.high ≼ SAFE_HI {
+        hl ← true
+        lo ← 0 - a.high
+    }
+
+    mut bool hh ← false
+    mut int hi ← 0
+
+    if a.has_low and a.low ≽ SAFE_LO and a.low ≼ SAFE_HI {
+        hh ← true
+        hi ← 0 - a.low
+    }
+
+    return Interval { has_low ← hl, low ← lo, has_high ← hh, high ← hi }
+}
+
+fn iv_div(Interval a, Interval b) → Interval {
+    if ¬ a.has_low or ¬ a.has_high or ¬ b.has_low or ¬ b.has_high {
+        return unbounded()
+    }
+
+    if b.low ≼ 0 and b.high ≽ 0 {
+        return unbounded()
+    }
+
+    if b.low ≡ b.high and b.low ≻ 0 {
+        return range_iv(a.low / b.low, a.high / b.low)
+    }
+
+    return unbounded()
+}
+
+fn iv_rem(Interval a, Interval b) → Interval {
+    if a.has_low and a.low ≽ 0 and b.has_low and b.has_high and b.low ≻ 0 {
+        return range_iv(0, b.high - 1)
+    }
+
+    return unbounded()
+}
+
+fn iv_shr(Interval a, Interval b) → Interval {
+    if b.has_low and b.has_high and b.low ≡ b.high and b.low ≽ 0 and b.low ≼ 62 {
+        mut int shift ← 1
+
+        for range 0 ‥ b.low {
+            shift ← shift * 2
+        }
+
+        if a.has_low and a.low ≽ 0 and a.has_high {
+            return range_iv(a.low / shift, a.high / shift)
+        }
+
+        if a.has_low and a.low ≽ 0 {
+            return low_iv(a.low / shift)
+        }
+    }
+
+    return unbounded()
+}
+
+fn iv_bitand(Interval a, Interval b) → Interval {
+    if b.has_low and b.has_high and b.low ≽ 0 and b.high ≼ U32_MAX {
+        return range_iv(0, b.high)
+    }
+
+    if a.has_low and a.has_high and a.low ≽ 0 and a.high ≼ U32_MAX {
+        return range_iv(0, a.high)
+    }
+
+    return unbounded()
+}
+
+fn clone_iv_map(map<int, Interval> src) → map<int, Interval> {
+    mut map<int, Interval> out ← empty
+
+    for from src.keys() let k {
+        out.put(k, src.get(k) ⁇ unbounded())
+    }
+
+    return out
+}
+
+fn clone_bool_map(map<int, bool> src) → map<int, bool> {
+    mut map<int, bool> out ← empty
+
+    for from src.keys() let k {
+        out.put(k, src.get(k) ⁇ false)
+    }
+
+    return out
+}
+
+fn axis_index(string axis) → int {
+    switch axis {
+        case "X" {
+            return 0
+        }
+        case "Y" {
+            return 1
+        }
+        default {
+            return 2
+        }
+    }
+}
+
+fn launch_axis(program.Launch launch, int idx, bool is_grid) → int {
+    let list<program.SizeExpr> arr ← when is_grid then launch.grid else launch.workgroup
+
+    if idx ≺ arr.length() and arr[idx].kind ≡ "Literal" {
+        return arr[idx].literal
+    }
+
+    return -1
+}
+
+@ public {}
+fn new_facts(sexp.Tree tree, program.Work kernel, program.Launch launch, body.Body decoded, bool has_launch) → Facts {
+    mut map<string, string> buf_elems ← empty
+    mut map<string, string> sc_tys ← empty
+    mut map<string, string> sh_elems ← empty
+    mut map<string, string> pr_elems ← empty
+    mut map<string, string> field_tys ← empty
+
+    for from kernel.params let p {
+        if p.kind ≡ "Buffer" and p.type_node ≽ 0 {
+            do {
+                let program.ElementType et ← program.decode_element(tree, p.type_node)
+
+                if et.kind ≡ "Value" and et.type_node ≽ 0 {
+                    let program.TypeInfo ti ← program.decode_type(tree, et.type_node)
+
+                    if ti.kind ≡ "Scalar" {
+                        buf_elems.put(p.name, ti.scalar)
+                    }
+                    elif ti.kind ≡ "Decimal128" {
+                        buf_elems.put(p.name, "Decimal128")
+                    }
+                }
+            }
+            catch err {
+                let _ ? ← err
+            }
+        }
+        elif p.kind ≡ "Scalar" and p.type_node ≽ 0 {
+            do {
+                let program.TypeInfo ti ← program.decode_type(tree, p.type_node)
+
+                if ti.kind ≡ "Scalar" {
+                    sc_tys.put(p.name, ti.scalar)
+                }
+                elif ti.kind ≡ "Record" {
+                    for from ti.fields let f {
+                        let program.TypeInfo fti ← program.decode_type(tree, f.type_node)
+
+                        if fti.kind ≡ "Scalar" {
+                            field_tys.put("§.§"(p.name, f.name), fti.scalar)
+                        }
+                    }
+                }
+            }
+            catch err {
+                let _ ? ← err
+            }
+        }
+    }
+
+    for from kernel.shared_arrays let sh {
+        do {
+            let program.TypeInfo ti ← program.decode_type(tree, sh.type_node)
+
+            if ti.kind ≡ "Scalar" {
+                sh_elems.put(sh.name, ti.scalar)
+            }
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+
+    for from kernel.private_arrays let pr {
+        do {
+            let program.TypeInfo ti ← program.decode_type(tree, pr.type_node)
+
+            if ti.kind ≡ "Scalar" {
+                pr_elems.put(pr.name, ti.scalar)
+            }
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+
+    return Facts { tree ← tree, nodes ← decoded.nodes, folds ← decoded.folds, scans ← decoded.scans, atomics ← decoded.atomics, wg_x ← launch_axis(launch, 0, false), wg_y ← launch_axis(launch, 1, false), wg_z ← launch_axis(launch, 2, false), grid_x ← launch_axis(launch, 0, true), grid_y ← launch_axis(launch, 1, true), grid_z ← launch_axis(launch, 2, true), has_launch ← has_launch, var_ranges ← empty, var_pinned ← empty, let_exprs ← empty, is_const_var ← empty, buffer_elems ← buf_elems, scalar_tys ← sc_tys, shared_elems ← sh_elems, private_elems ← pr_elems, scratch_elems ← empty, field_tys ← field_tys, narrow_vars ← empty, narrowed_consts ← empty }
+}
+
+@ public {}
+fn set_scratch_elem(mut Facts facts, string name, string scalar) → void {
+    facts.scratch_elems.put(name, scalar)
+}
+
+@ public {}
+fn snapshot_flow(Facts facts) → FlowSnapshot {
+    return FlowSnapshot { var_ranges ← clone_iv_map(facts.var_ranges), var_pinned ← clone_bool_map(facts.var_pinned) }
+}
+
+@ public {}
+fn restore_flow(mut Facts facts, FlowSnapshot snap) → void {
+    facts.var_ranges ← snap.var_ranges
+    facts.var_pinned ← snap.var_pinned
+}
+
+@ public {}
+fn pin_let(mut Facts facts, int var_id, int expr_id) → void {
+    facts.let_exprs.put(var_id, expr_id)
+    let Interval iv ← eval_range(facts, expr_id, 0)
+    facts.var_ranges.put(var_id, iv)
+    facts.var_pinned.put(var_id, true)
+}
+
+@ public {}
+fn pin_scalar_range(mut Facts facts, int var_id, string ty) → void {
+    mut string k ← ty
+
+    switch ty {
+        case "i8" {
+            k ← "I8"
+        }
+        case "u8" {
+            k ← "U8"
+        }
+        case "i16" {
+            k ← "I16"
+        }
+        case "u16" {
+            k ← "U16"
+        }
+        case "i32" {
+            k ← "I32"
+        }
+        case "u32" {
+            k ← "U32"
+        }
+        case "i64" {
+            k ← "I64"
+        }
+        case "u64" {
+            k ← "U64"
+        }
+        default {
+            pass
+        }
+    }
+
+    let Interval iv ← scalar_iv(k)
+    facts.var_ranges.put(var_id, iv)
+    facts.var_pinned.put(var_id, true)
+}
+
+@ public {}
+fn invalidate_var(mut Facts facts, int var_id) → void {
+    facts.var_ranges.delete(var_id)
+    facts.var_pinned.delete(var_id)
+}
+
+@ public {}
+fn invalidate_assigned_in(mut Facts facts, list<int> block_roots) → void {
+    mut list<int> stack ← empty
+
+    for from block_roots let r {
+        stack.append(r)
+    }
+
+    mut int sp ← 0
+
+    for ∞ while sp ≺ stack.length() {
+        let int id ← stack[sp]
+        sp ↑
+
+        if id ≺ 0 or id ≽ facts.nodes.length() {
+            continue
+        }
+
+        let body.Node n ← facts.nodes[id]
+
+        if n.kind ≡ "Assign" {
+            invalidate_var(mut facts, n.var)
+        }
+        elif n.kind ≡ "Atomic" and n.meta ≽ 0 and n.meta ≺ facts.atomics.length() {
+            let body.AtomicMeta am ← facts.atomics[n.meta]
+
+            if am.has_result {
+                invalidate_var(mut facts, am.result)
+            }
+        }
+        elif n.kind ≡ "If" {
+            for from n.children let c {
+                if c ≽ 0 and facts.nodes[c].role ≡ "stmt" {
+                    stack.append(c)
+                }
+            }
+        }
+        elif n.kind ≡ "For" or n.kind ≡ "Loop" {
+            for from n.children let c {
+                if c ≽ 0 and facts.nodes[c].role ≡ "stmt" {
+                    stack.append(c)
+                }
+            }
+        }
+    }
+}
+
+fn stmt_block_children(Facts facts, body.Node n) → list<int> {
+    mut list<int> out ← empty
+
+    for from n.children let c {
+        if c ≽ 0 and c ≺ facts.nodes.length() and facts.nodes[c].role ≡ "stmt" {
+            out.append(c)
+        }
+    }
+
+    return out
+}
+
+@ public {}
+fn block_exits_arm(list<body.Node> nodes, list<int> stmts) → bool {
+    if stmts.length() ≡ 0 {
+        return false
+    }
+
+    let body.Node last ← nodes[stmts[stmts.length() - 1]]
+
+    if last.kind ≡ "Return" or last.kind ≡ "Fault" or last.kind ≡ "Break" {
+        return true
+    }
+
+    if last.kind ≡ "If" and last.children.length() ≡ 3 {
+        let int then_id ← last.children[1]
+        let int else_id ← last.children[2]
+        return block_exits_arm(nodes, nodes[then_id].children) and block_exits_arm(nodes, nodes[else_id].children)
+    }
+
+    return false
+}
+
+fn push_var_bound(mut Facts facts, int var_id, Interval bound) → void {
+    let Interval prev ← facts.var_ranges.get(var_id) ⁇ unbounded()
+    facts.var_ranges.put(var_id, iv_intersect(prev, bound))
+}
+
+@ public {}
+fn push_flow_guard(mut Facts facts, int cond_id, bool truth) → void {
+    if cond_id ≺ 0 or cond_id ≽ facts.nodes.length() {
+        return
+    }
+
+    let body.Node cond ← facts.nodes[cond_id]
+
+    if cond.kind ≡ "Unary" and cond.op ≡ "Not" and cond.children.length() ≡ 1 {
+        push_flow_guard(mut facts, cond.children[0], ¬ truth)
+        return
+    }
+
+    if cond.kind ≡ "Arith" and cond.children.length() ≡ 2 {
+        if truth and cond.op ≡ "And" {
+            push_flow_guard(mut facts, cond.children[0], true)
+            push_flow_guard(mut facts, cond.children[1], true)
+            return
+        }
+
+        if ¬ truth and cond.op ≡ "Or" {
+            push_flow_guard(mut facts, cond.children[0], false)
+            push_flow_guard(mut facts, cond.children[1], false)
+            return
+        }
+    }
+
+    if cond.kind ≢ "Compare" or cond.children.length() ≢ 2 {
+        return
+    }
+
+    let int lhs_id ← cond.children[0]
+    let int rhs_id ← cond.children[1]
+    let string op ← cond.op
+    let Interval rhs_iv ← eval_range(facts, rhs_id, 0)
+    let Interval lhs_iv ← eval_range(facts, lhs_id, 0)
+
+    if facts.nodes[lhs_id].kind ≡ "Var" {
+        let int v ← facts.nodes[lhs_id].var
+        let string eff ← when truth then op else negate_cmp(op)
+
+        if eff ≡ "Lt" and rhs_iv.has_high {
+            push_var_bound(mut facts, v, high_iv(rhs_iv.high - 1))
+        }
+        elif eff ≡ "Le" and rhs_iv.has_high {
+            push_var_bound(mut facts, v, high_iv(rhs_iv.high))
+        }
+        elif eff ≡ "Gt" and rhs_iv.has_low {
+            push_var_bound(mut facts, v, low_iv(rhs_iv.low + 1))
+        }
+        elif eff ≡ "Ge" and rhs_iv.has_low {
+            push_var_bound(mut facts, v, low_iv(rhs_iv.low))
+        }
+        elif eff ≡ "Eq" {
+            push_var_bound(mut facts, v, rhs_iv)
+        }
+    }
+
+    if facts.nodes[rhs_id].kind ≡ "Var" {
+        let int v ← facts.nodes[rhs_id].var
+        let string eff ← flip_cmp(when truth then op else negate_cmp(op))
+
+        if eff ≡ "Lt" and lhs_iv.has_high {
+            push_var_bound(mut facts, v, high_iv(lhs_iv.high - 1))
+        }
+        elif eff ≡ "Le" and lhs_iv.has_high {
+            push_var_bound(mut facts, v, high_iv(lhs_iv.high))
+        }
+        elif eff ≡ "Gt" and lhs_iv.has_low {
+            push_var_bound(mut facts, v, low_iv(lhs_iv.low + 1))
+        }
+        elif eff ≡ "Ge" and lhs_iv.has_low {
+            push_var_bound(mut facts, v, low_iv(lhs_iv.low))
+        }
+        elif eff ≡ "Eq" {
+            push_var_bound(mut facts, v, lhs_iv)
+        }
+    }
+}
+
+fn negate_cmp(string op) → string {
+    switch op {
+        case "Eq" {
+            return "Ne"
+        }
+        case "Ne" {
+            return "Eq"
+        }
+        case "Lt" {
+            return "Ge"
+        }
+        case "Le" {
+            return "Gt"
+        }
+        case "Gt" {
+            return "Le"
+        }
+        default {
+            return "Lt"
+        }
+    }
+}
+
+fn flip_cmp(string op) → string {
+    switch op {
+        case "Lt" {
+            return "Gt"
+        }
+        case "Le" {
+            return "Ge"
+        }
+        case "Gt" {
+            return "Lt"
+        }
+        case "Ge" {
+            return "Le"
+        }
+        default {
+            return op
+        }
+    }
+}
+
+fn load_place_elem(Facts facts, int place_id) → string {
+    if place_id ≺ 0 or place_id ≽ facts.nodes.length() {
+        return ""
+    }
+
+    let body.Node p ← facts.nodes[place_id]
+
+    switch p.kind {
+        case "Buffer" {
+            return facts.buffer_elems.get(p.text) ⁇ ""
+        }
+        case "Shared" {
+            return facts.shared_elems.get(p.text) ⁇ ""
+        }
+        case "Private" {
+            return facts.private_elems.get(p.text) ⁇ ""
+        }
+        case "Scratch" {
+            return facts.scratch_elems.get(p.text) ⁇ ""
+        }
+        default {
+            return ""
+        }
+    }
+}
+
+@ public {}
+fn eval_range(Facts facts, int expr_id, int depth) → Interval {
+    if expr_id ≺ 0 or expr_id ≽ facts.nodes.length() or depth ≻ 24 {
+        return unbounded()
+    }
+
+    let body.Node n ← facts.nodes[expr_id]
+
+    switch n.kind {
+        case "Const" {
+            if n.op ≡ "Int" {
+                let int ∪ none parsed ← cuda_types.parse_int_exact(n.text) ⊥ null
+
+                if parsed ≢ null {
+                    return exact_iv(parsed)
+                }
+
+                return scalar_iv(n.ty)
+            }
+
+            return unbounded()
+        }
+        case "Var" {
+            if facts.var_ranges.has(n.var) {
+                return facts.var_ranges.get(n.var) ⁇ unbounded()
+            }
+
+            if facts.narrow_vars.has(n.var) {
+                return scalar_iv(facts.narrow_vars.get(n.var) ⁇ "")
+            }
+
+            return unbounded()
+        }
+        case "ThreadId" {
+            let int idx ← axis_index(n.op)
+            mut int sz ← facts.wg_z
+
+            if idx ≡ 0 {
+                sz ← facts.wg_x
+            }
+            elif idx ≡ 1 {
+                sz ← facts.wg_y
+            }
+
+            if facts.has_launch and sz ≻ 0 {
+                return range_iv(0, sz - 1)
+            }
+
+            return range_iv(0, U32_MAX)
+        }
+        case "GroupId" {
+            let int idx ← axis_index(n.op)
+            mut int sz ← facts.grid_z
+
+            if idx ≡ 0 {
+                sz ← facts.grid_x
+            }
+            elif idx ≡ 1 {
+                sz ← facts.grid_y
+            }
+
+            if facts.has_launch and sz ≻ 0 {
+                return range_iv(0, sz - 1)
+            }
+
+            return range_iv(0, U32_MAX)
+        }
+        case "GroupSize" {
+            let int idx ← axis_index(n.op)
+            mut int sz ← facts.wg_z
+
+            if idx ≡ 0 {
+                sz ← facts.wg_x
+            }
+            elif idx ≡ 1 {
+                sz ← facts.wg_y
+            }
+
+            if facts.has_launch and sz ≻ 0 {
+                return exact_iv(sz)
+            }
+
+            return range_iv(0, U32_MAX)
+        }
+        case "SubgroupLane" {
+            return range_iv(0, 31)
+        }
+        case "SubgroupWidth" {
+            return exact_iv(32)
+        }
+        case "ExtentOf" {
+            return range_iv(0, U32_MAX)
+        }
+        case "PackedLoad" {
+            return range_iv(0, U32_MAX)
+        }
+        case "FloatToBits" {
+            return range_iv(0, 65535)
+        }
+        case "ScalarOf" {
+            return scalar_iv(facts.scalar_tys.get(n.text) ⁇ "")
+        }
+        case "FieldOf" {
+            return scalar_iv(facts.field_tys.get("§.§"(n.text, n.op)) ⁇ "")
+        }
+        case "Load" {
+            if n.children.length() ≡ 1 {
+                return scalar_iv(load_place_elem(facts, n.children[0]))
+            }
+
+            return unbounded()
+        }
+        case "Extract" {
+            if n.children.length() ≡ 1 {
+                let body.Node vec ← facts.nodes[n.children[0]]
+
+                if vec.kind ≡ "RangeOf" {
+                    return range_iv(0, U32_MAX)
+                }
+
+                if vec.kind ≡ "SlabOriginOf" {
+                    return low_iv(0)
+                }
+            }
+
+            return unbounded()
+        }
+        case "Unary" {
+            if n.op ≡ "Neg" and n.children.length() ≡ 1 {
+                return iv_neg(eval_range(facts, n.children[0], depth + 1))
+            }
+
+            return unbounded()
+        }
+        case "Convert" {
+            if n.children.length() ≡ 1 {
+                let Interval inner ← eval_range(facts, n.children[0], depth + 1)
+                let Interval target ← scalar_iv(n.ty)
+
+                if n.policy ≡ "Plain" or n.policy ≡ "Trapping" {
+                    return iv_intersect(inner, target)
+                }
+
+                return target
+            }
+
+            return unbounded()
+        }
+        case "Select" {
+            if n.children.length() ≡ 3 {
+                let Interval a ← eval_range(facts, n.children[1], depth + 1)
+                let Interval b ← eval_range(facts, n.children[2], depth + 1)
+                return iv_join(a, b)
+            }
+
+            return unbounded()
+        }
+        case "Arith" {
+            if n.children.length() ≢ 2 {
+                return unbounded()
+            }
+
+            let Interval a ← eval_range(facts, n.children[0], depth + 1)
+            let Interval b ← eval_range(facts, n.children[1], depth + 1)
+
+            switch n.op {
+                case "Add" {
+                    return iv_add(a, b)
+                }
+                case "Sub" {
+                    return iv_sub(a, b)
+                }
+                case "Mul" {
+                    return iv_mul(a, b)
+                }
+                case "Div" {
+                    return iv_div(a, b)
+                }
+                case "Rem" {
+                    return iv_rem(a, b)
+                }
+                case "Shr" {
+                    return iv_shr(a, b)
+                }
+                case "BitAnd" {
+                    return iv_bitand(a, b)
+                }
+                default {
+                    return unbounded()
+                }
+            }
+        }
+        default {
+            return unbounded()
+        }
+    }
+}
+
+@ public {}
+fn proven_in(Facts facts, int expr_id, int lo, int hi) → bool {
+    let Interval iv ← eval_range(facts, expr_id, 0)
+    return iv.has_low and iv.has_high and iv.low ≽ lo and iv.high ≼ hi
+}
+
+@ public {}
+fn proven_nonneg(Facts facts, int expr_id) → bool {
+    let Interval iv ← eval_range(facts, expr_id, 0)
+    return iv.has_low and iv.low ≽ 0
+}
+
+@ public {}
+fn proven_positive(Facts facts, int expr_id) → bool {
+    let Interval iv ← eval_range(facts, expr_id, 0)
+    return iv.has_low and iv.low ≽ 1
+}
+
+@ public {}
+fn exact_const(Facts facts, int expr_id) → int ∪ none {
+    let Interval iv ← eval_range(facts, expr_id, 0)
+
+    if iv.has_low and iv.has_high and iv.low ≡ iv.high {
+        return iv.low
+    }
+
+    return null
+}
+
+@ public {}
+fn fits_u32(Facts facts, int expr_id) → bool {
+    return proven_in(facts, expr_id, 0, U32_MAX)
+}
+
+# =============================================================================
+# `radix_kir::word_uses::reduced_bindings`
+# =============================================================================
+@ public {}
+fn reduced_bindings(body.Body decoded) → map<int, bool> {
+    mut map<int, int> uses ← empty
+    mut map<int, int> bindings ← empty
+    mut list<int> roots ← empty
+    mut map<int, bool> definitions ← empty
+    mut map<int, bool> duplicates ← empty
+
+    for from decoded.nodes let n {
+        if n.role ≡ "stmt" {
+            if n.kind ≡ "Let" {
+                mark_def(n.var, mut definitions, mut duplicates)
+
+                if n.children.length() ≡ 1 {
+                    bindings.put(n.var, n.children[0])
+                }
+            }
+            elif n.kind ≡ "Var" or n.kind ≡ "For" {
+                mark_def(n.var, mut definitions, mut duplicates)
+            }
+            elif n.kind ≡ "Atomic" and n.meta ≽ 0 and n.meta ≺ decoded.atomics.length() {
+                let body.AtomicMeta am ← decoded.atomics[n.meta]
+
+                if am.has_result {
+                    mark_def(am.result, mut definitions, mut duplicates)
+                }
+            }
+            elif n.kind ≡ "Fold" and n.meta ≽ 0 and n.meta ≺ decoded.folds.length() {
+                let body.FoldMeta fm ← decoded.folds[n.meta]
+                mark_def(fm.domain_index, mut definitions, mut duplicates)
+                mark_def(fm.result, mut definitions, mut duplicates)
+            }
+            elif n.kind ≡ "Scan" and n.meta ≽ 0 and n.meta ≺ decoded.scans.length() {
+                let body.ScanMeta sm ← decoded.scans[n.meta]
+                mark_def(sm.domain_index, mut definitions, mut duplicates)
+            }
+        }
+        elif n.role ≡ "expr" {
+            if n.kind ≡ "Var" {
+                uses.put(n.var, (uses.get(n.var) ⁇ 0) + 1)
+            }
+            elif n.kind ≡ "Convert" and (n.ty ≡ "U32" or n.ty ≡ "I32") and n.policy ≡ "Wrapping" and n.children.length() ≡ 1 {
+                let body.Node inner ← decoded.nodes[n.children[0]]
+
+                if inner.kind ≡ "Var" {
+                    roots.append(inner.var)
+                }
+            }
+        }
+    }
+
+    mut map<int, bool> result ← empty
+
+    for from roots let root_v {
+        mut int v ← root_v
+        mut list<int> chain ← empty
+        mut map<int, bool> in_chain ← empty
+
+        for ∞ {
+            if uses.get(v) ⁇ 0 ≢ 1 or in_chain.has(v) or duplicates.has(v) {
+                break
+            }
+
+            chain.append(v)
+            in_chain.put(v, true)
+
+            if ¬ bindings.has(v) {
+                break
+            }
+
+            let int rhs_id ← bindings.get(v) ⁇ (-1)
+            let body.Node rhs ← decoded.nodes[rhs_id]
+
+            if rhs.kind ≡ "Var" {
+                v ← rhs.var
+            }
+            elif rhs.kind ≡ "Arith" and (rhs.op ≡ "WrapAdd" or rhs.op ≡ "WrapSub" or rhs.op ≡ "WrapMul") {
+                for from chain let cv {
+                    result.put(cv, true)
+                }
+
+                break
+            }
+            else {
+                break
+            }
+        }
+    }
+
+    return result
+}
+
+fn mark_def(int v, mut map<int, bool> defs, mut map<int, bool> dups) → void {
+    if defs.has(v) {
+        dups.put(v, true)
+    }
+    else {
+        defs.put(v, true)
+    }
+}
+
+# =============================================================================
+# `Kernel` queries: record_fields_read, scratch_names, faults_with_scratch
+# =============================================================================
+@ public {}
+fn record_fields_read(body.Body decoded) → list<string> {
+    mut list<string> out ← empty
+    mut map<string, bool> seen ← empty
+
+    for from decoded.nodes let n {
+        if n.role ≡ "expr" and n.kind ≡ "FieldOf" {
+            let string key ← "§.§"(n.text, n.op)
+
+            if ¬ seen.has(key) {
+                seen.put(key, true)
+                out.append(key)
+            }
+        }
+    }
+
+    return out
+}
+
+@ public {}
+fn scratch_names(body.Body decoded) → list<string> {
+    mut list<string> out ← empty
+    mut map<string, bool> seen ← empty
+
+    for from decoded.nodes let n {
+        if n.role ≡ "place" and n.kind ≡ "Scratch" {
+            if ¬ seen.has(n.text) {
+                seen.put(n.text, true)
+                out.append(n.text)
+            }
+        }
+    }
+
+    return out
+}
+
+fn infer_expr_ty(Facts facts, list<body.Node> nodes, map<int, string> var_tys, int id) → string {
+    if id ≺ 0 or id ≽ nodes.length() {
+        return ""
+    }
+
+    let body.Node n ← nodes[id]
+
+    switch n.kind {
+        case "Const" {
+            if n.op ≡ "Bool" {
+                return "Bool"
+            }
+
+            return n.ty
+        }
+        case "Var" {
+            return var_tys.get(n.var) ⁇ ""
+        }
+        case "ScalarOf" {
+            return facts.scalar_tys.get(n.text) ⁇ ""
+        }
+        case "FieldOf" {
+            return facts.field_tys.get("§.§"(n.text, n.op)) ⁇ ""
+        }
+        case "Load" {
+            if n.children.length() ≡ 1 {
+                return load_place_elem(facts, n.children[0])
+            }
+
+            return ""
+        }
+        case "Convert" {
+            return n.ty
+        }
+        case "Bitcast" {
+            return n.ty
+        }
+        case "Unary" {
+            if n.children.length() ≡ 1 {
+                return infer_expr_ty(facts, nodes, var_tys, n.children[0])
+            }
+
+            return ""
+        }
+        case "Select" {
+            if n.children.length() ≡ 3 {
+                return infer_expr_ty(facts, nodes, var_tys, n.children[1])
+            }
+
+            return ""
+        }
+        case "Arith" {
+            if n.children.length() ≢ 2 {
+                return ""
+            }
+
+            let string a ← infer_expr_ty(facts, nodes, var_tys, n.children[0])
+            let string b ← infer_expr_ty(facts, nodes, var_tys, n.children[1])
+
+            if n.op ≡ "Div" and a ≡ "I32" and b ≡ "I32" {
+                return "I64"
+            }
+
+            if n.op ≡ "Add" or n.op ≡ "Sub" or n.op ≡ "Mul" or n.op ≡ "Div" or n.op ≡ "Rem" {
+                if a ≡ "F64" or b ≡ "F64" {
+                    return "F64"
+                }
+
+                if a ≡ "F32" or b ≡ "F32" {
+                    return "F32"
+                }
+
+                if a ≡ "I64" or b ≡ "I64" {
+                    return "I64"
+                }
+
+                if a ≡ "U64" or b ≡ "U64" {
+                    return "U64"
+                }
+
+                if a ≡ "U32" and b ≡ "U32" and n.op ≡ "Mul" {
+                    return "I64"
+                }
+
+                if a ≡ "U32" or b ≡ "U32" {
+                    return "U32"
+                }
+
+                return "I32"
+            }
+
+            return a
+        }
+        default {
+            return ""
+        }
+    }
+}
+
+fn is_int_literal(list<body.Node> nodes, int id) → bool {
+    if id ≺ 0 or id ≽ nodes.length() {
+        return false
+    }
+
+    let body.Node n ← nodes[id]
+    return n.kind ≡ "Const" and n.op ≡ "Int"
+}
+
+@ public {}
+fn faults_with_scratch(Facts facts, body.Body decoded) → bool {
+    mut map<int, string> var_tys ← empty
+
+    for from decoded.nodes let n {
+        if n.role ≡ "stmt" and n.kind ≡ "Fault" {
+            return true
+        }
+
+        if n.role ≡ "stmt" and n.kind ≡ "Store" and n.policy ≡ "Trapping" {
+            return true
+        }
+
+        if n.role ≡ "expr" and n.kind ≡ "Convert" and n.policy ≡ "Trapping" {
+            return true
+        }
+    }
+
+    mut bool changed ← true
+
+    for ∞ while changed {
+        changed ← false
+
+        for from decoded.nodes let n {
+            if n.role ≡ "stmt" and n.kind ≡ "Let" and n.children.length() ≡ 1 {
+                let string t ← infer_expr_ty(facts, decoded.nodes, var_tys, n.children[0])
+
+                if t.length() ≻ 0 and var_tys.get(n.var) ⁇ "" ≢ t {
+                    var_tys.put(n.var, t)
+                    changed ← true
+                }
+            }
+        }
+    }
+
+    for from decoded.nodes let n {
+        if n.role ≡ "expr" and n.kind ≡ "Arith" and n.children.length() ≡ 2 {
+            let string a ← infer_expr_ty(facts, decoded.nodes, var_tys, n.children[0])
+            let string b ← infer_expr_ty(facts, decoded.nodes, var_tys, n.children[1])
+            let bool lit ← is_int_literal(decoded.nodes, n.children[0]) or is_int_literal(decoded.nodes, n.children[1])
+
+            if ¬ lit {
+                if (n.op ≡ "Add" or n.op ≡ "Sub" or n.op ≡ "Mul") and (a ≡ "I64" or b ≡ "I64") {
+                    return true
+                }
+
+                if n.op ≡ "Mul" and a ≡ "U32" and b ≡ "U32" {
+                    return true
+                }
+            }
+        }
+    }
+
+    return false
+}
+
+# =============================================================================
+# `radix_kir::ir::adjacent_sincos`
+# =============================================================================
+@ public {}
+class SincosPair {
+    let int first
+    let int second
+    let int input_var
+    let bool sine_first
+}
+
+@ public {}
+fn adjacent_sincos(list<body.Node> nodes, int first_id, int second_id) → SincosPair ∪ none {
+    let body.Node a ← nodes[first_id]
+    let body.Node b ← nodes[second_id]
+
+    if a.kind ≢ "Let" or b.kind ≢ "Let" or a.children.length() ≢ 1 or b.children.length() ≢ 1 {
+        return null
+    }
+
+    if a.var ≡ b.var {
+        return null
+    }
+
+    let body.Node ea ← nodes[a.children[0]]
+    let body.Node eb ← nodes[b.children[0]]
+
+    if ea.kind ≢ "Math" or eb.kind ≢ "Math" or ea.children.length() ≢ 1 or eb.children.length() ≢ 1 {
+        return null
+    }
+
+    mut bool sine_first ← false
+
+    if ea.op ≡ "Sin" and eb.op ≡ "Cos" {
+        sine_first ← true
+    }
+    elif ea.op ≡ "Cos" and eb.op ≡ "Sin" {
+        sine_first ← false
+    }
+    else {
+        return null
+    }
+
+    let body.Node arg_a ← nodes[ea.children[0]]
+    let body.Node arg_b ← nodes[eb.children[0]]
+
+    if arg_a.kind ≢ "Var" or arg_b.kind ≢ "Var" or arg_a.var ≢ arg_b.var {
+        return null
+    }
+
+    if arg_a.var ≡ a.var or arg_a.var ≡ b.var {
+        return null
+    }
+
+    return SincosPair { first ← a.var, second ← b.var, input_var ← arg_a.var, sine_first ← sine_first }
+}
+
+# =============================================================================
+# `radix_kir::lane_expr::pointwise_extremum`
+# =============================================================================
+@ public {}
+class ExtremumMatch {
+    let int a_id
+    let int b_id
+    let bool greater
+    let bool has_nan_checks
+}
+
+fn node_equal(list<body.Node> nodes, int x, int y) → bool {
+    if x ≡ y {
+        return true
+    }
+
+    let body.Node a ← nodes[x]
+    let body.Node b ← nodes[y]
+
+    if a.kind ≢ b.kind or a.op ≢ b.op or a.ty ≢ b.ty or a.text ≢ b.text or a.var ≢ b.var or a.children.length() ≢ b.children.length() {
+        return false
+    }
+
+    for range 0 ‥ a.children.length() let i {
+        if ¬ node_equal(nodes, a.children[i], b.children[i]) {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn is_stable_leaf(body.Node n) → bool {
+    return n.kind ≡ "Var" or (n.kind ≡ "Const" and n.op ≡ "Float")
+}
+
+@ public {}
+fn match_pointwise_extremum(list<body.Node> nodes, int expr_id) → ExtremumMatch ∪ none {
+    mut int ord_id ← expr_id
+    mut bool has_nan ← false
+    mut int nan_a ← -1
+    mut int nan_b ← -1
+    let body.Node root ← nodes[expr_id]
+
+    if root.kind ≡ "Select" and root.children.length() ≡ 3 {
+        let body.Node c1 ← nodes[root.children[0]]
+        let int a1 ← root.children[1]
+        let body.Node o1 ← nodes[root.children[2]]
+
+        if c1.kind ≡ "Compare" and c1.op ≡ "Ne" and c1.children.length() ≡ 2 and node_equal(nodes, c1.children[0], c1.children[1]) and node_equal(nodes, c1.children[0], a1) and o1.kind ≡ "Select" and o1.children.length() ≡ 3 {
+            let body.Node c2 ← nodes[o1.children[0]]
+            let int b2 ← o1.children[1]
+
+            if c2.kind ≡ "Compare" and c2.op ≡ "Ne" and c2.children.length() ≡ 2 and node_equal(nodes, c2.children[0], c2.children[1]) and node_equal(nodes, c2.children[0], b2) {
+                ord_id ← o1.children[2]
+                has_nan ← true
+                nan_a ← a1
+                nan_b ← b2
+            }
+        }
+    }
+
+    let body.Node ord ← nodes[ord_id]
+
+    if ord.kind ≢ "Select" or ord.children.length() ≢ 3 {
+        return null
+    }
+
+    let body.Node cmp ← nodes[ord.children[0]]
+
+    if cmp.kind ≢ "Compare" or (cmp.op ≢ "Gt" and cmp.op ≢ "Lt") or cmp.children.length() ≢ 2 {
+        return null
+    }
+
+    let int b_id ← ord.children[1]
+    let int a_id ← cmp.children[1]
+
+    if ¬ node_equal(nodes, cmp.children[0], b_id) {
+        return null
+    }
+
+    if ¬ is_stable_leaf(nodes[a_id]) or ¬ is_stable_leaf(nodes[b_id]) {
+        return null
+    }
+
+    if has_nan and (¬ node_equal(nodes, nan_a, a_id) or ¬ node_equal(nodes, nan_b, b_id)) {
+        return null
+    }
+
+    let body.Node else_arm ← nodes[ord.children[2]]
+
+    if else_arm.kind ≢ "Select" or else_arm.children.length() ≢ 3 {
+        return null
+    }
+
+    let body.Node cmp2 ← nodes[else_arm.children[0]]
+
+    if cmp2.kind ≢ "Compare" or cmp2.op ≢ cmp.op or cmp2.children.length() ≢ 2 {
+        return null
+    }
+
+    if ¬ node_equal(nodes, cmp2.children[0], a_id) or ¬ node_equal(nodes, cmp2.children[1], b_id) or ¬ node_equal(nodes, else_arm.children[1], a_id) {
+        return null
+    }
+
+    let body.Node tie ← nodes[else_arm.children[2]]
+
+    if tie.kind ≢ "Select" or tie.children.length() ≢ 3 {
+        return null
+    }
+
+    let body.Node tcmp ← nodes[tie.children[0]]
+
+    if tcmp.kind ≢ "Compare" or tcmp.op ≢ "Eq" or tcmp.children.length() ≢ 2 or ¬ node_equal(nodes, tcmp.children[0], a_id) {
+        return null
+    }
+
+    let body.Node zero ← nodes[tcmp.children[1]]
+
+    if zero.kind ≢ "Const" or zero.op ≢ "Float" or zero.text ≢ "0" {
+        return null
+    }
+
+    if ¬ node_equal(nodes, tie.children[2], a_id) {
+        return null
+    }
+
+    return ExtremumMatch { a_id ← a_id, b_id ← b_id, greater ← cmp.op ≡ "Gt", has_nan_checks ← has_nan }
+}
+
+@ public {}
+fn unused_stmt_children(Facts facts, body.Node n) → list<int> {
+    return stmt_block_children(facts, n)
+}

@@ -1,0 +1,439 @@
++++ toml
+locale = "en"
+
++++ faber
+# Integer cells, store policies, narrow reductions, and trapping stores
+# (including `emit_fault_jump` and `emit_fault_block`).
+#
+# Public import: import from "./cuda_cells" let cuda_cells
+# Depends on: norma:kir/program, ./protocol, ./cuda_types, ./cuda_context, ./cuda_memory
+
+import from "norma:kir/program"
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_context"
+import from "./cuda_memory"
+
+@ public {}
+const int FAULT_FATAL_ARITHMETIC = 2147483650
+
+@ public {}
+fn check_flat_fault_launch(program.Launch launch) → void ⇥ protocol.EmitError {
+    for range 1 ‥ 3 let i {
+        if launch.workgroup[i].kind ≢ "Literal" or launch.workgroup[i].literal ≢ 1 {
+            throw protocol.not_yet("a fault in a launch with a Y or Z extent")
+        }
+
+        if launch.grid[i].kind ≢ "Literal" or launch.grid[i].literal ≢ 1 {
+            throw protocol.not_yet("a fault in a launch with a Y or Z extent")
+        }
+    }
+
+    if launch.workgroup[0].kind ≢ "Literal" or launch.grid[0].kind ≢ "Literal" {
+        throw protocol.not_yet("a fault in a launch whose X extent is not literal")
+    }
+}
+
+@ public {}
+fn emit_fault_jump(mut cuda_context.KernelPrinter kp, int code, string detail_reg, string detail_ty) → void ⇥ protocol.EmitError {
+    check_flat_fault_launch(kp.launch)
+
+    if kp.fault_reg ≡ "" {
+        throw protocol.internal("a fault with no bound fault record")
+    }
+
+    if ¬ kp.fault_target.active {
+        let string lbl ← kp.label()
+        let string creg ← kp.reg(cuda_types.REG_WORD)
+        let string dreg ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.fault_target ← cuda_context.FaultTarget { active ← true, label ← lbl, code_reg ← creg, detail_reg ← dreg }
+    }
+
+    let cuda_context.FaultTarget ft ← kp.fault_target
+    kp.line("mov.u32 §, §;"(ft.code_reg, code))
+
+    if detail_reg ≡ "" {
+        kp.line("mov.u64 §, 0;"(ft.detail_reg))
+    }
+    elif detail_ty ≡ "i64" or detail_ty ≡ "u64" {
+        kp.line("mov.b64 §, §;"(ft.detail_reg, detail_reg))
+    }
+    elif detail_ty ≡ "u32" {
+        kp.line("cvt.u64.u32 §, §;"(ft.detail_reg, detail_reg))
+    }
+    elif detail_ty ≡ "i32" {
+        kp.line("cvt.s64.s32 §, §;"(ft.detail_reg, detail_reg))
+    }
+    else {
+        throw protocol.internal("a fault detail that is not an integer")
+    }
+
+    kp.line("bra §;"(ft.label))
+}
+
+@ public {}
+fn emit_fault_block(mut cuda_context.KernelPrinter kp) → void ⇥ protocol.EmitError {
+    if ¬ kp.fault_target.active {
+        return
+    }
+
+    if kp.fault_reg ≡ "" {
+        throw protocol.internal("a fault with no bound fault record")
+    }
+
+    let cuda_context.FaultTarget ft ← kp.fault_target
+    let string base ← kp.fault_reg
+    kp.start_block(ft.label)
+    let cuda_types.RegValue grp ← kp.special("%ctaid.x")
+    let string want ← kp.reg(cuda_types.REG_DOUBLE)
+
+    if kp.kernel.domain ≡ "CooperativeOuter" {
+        kp.line("cvt.u64.u32 §, §;"(want, grp.reg))
+    }
+    else {
+        let cuda_types.RegValue sz ← kp.special("%ntid.x")
+        let cuda_types.RegValue thr ← kp.special("%tid.x")
+        let string thr64 ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("cvt.u64.u32 §, §;"(thr64, thr.reg))
+        kp.line("mad.wide.u32 §, §, §, §;"(want, grp.reg, sz.reg, thr64))
+    }
+
+    if kp.lane_window ≢ "" {
+        if ¬ kp.ranges.has(kp.lane_window) {
+            throw protocol.internal("range `§` is not a parameter"(kp.lane_window))
+        }
+
+        let list<string> ∪ none maybe_words ← kp.ranges.get(kp.lane_window)
+        let list<string> no_words ← empty
+        let list<string> words ← when maybe_words ≡ null then no_words else maybe_words
+        let string first64 ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("cvt.u64.u32 §, §;"(first64, words[0]))
+        kp.line("add.u64 §, §, §;"(want, want, first64))
+    }
+
+    kp.line("add.u64 §, §, 1;"(want, want))
+    let string old ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("ld.relaxed.gpu.global.u64 §, [§+8];"(old, base))
+    let string head ← kp.label()
+    let string wait ← kp.label()
+    let string done ← kp.label()
+    kp.start_block(head)
+    let string low ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("and.b64 §, §, 0x7fffffffffffffff;"(low, old))
+    let string setp ← kp.reg(cuda_types.REG_PRED)
+    let string not_higher ← kp.reg(cuda_types.REG_PRED)
+    let string settled ← kp.reg(cuda_types.REG_PRED)
+    kp.line("setp.ne.u64 §, §, 0;"(setp, low))
+    kp.line("setp.le.u64 §, §, §;"(not_higher, low, want))
+    kp.line("and.pred §, §, §;"(settled, setp, not_higher))
+    kp.line("@§ bra §;"(settled, done))
+    let string bits ← kp.reg(cuda_types.REG_DOUBLE)
+    let string locked ← kp.reg(cuda_types.REG_PRED)
+    kp.line("and.b64 §, §, 0x8000000000000000;"(bits, old))
+    kp.line("setp.ne.u64 §, §, 0;"(locked, bits))
+    kp.line("@§ bra §;"(locked, wait))
+    let string lock ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("or.b64 §, §, 0x8000000000000000;"(lock, want))
+    let string seen ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("atom.acquire.gpu.global.cas.b64 §, [§+8], §, §;"(seen, base, old, lock))
+    let string won ← kp.reg(cuda_types.REG_PRED)
+    kp.line("setp.eq.u64 §, §, §;"(won, seen, old))
+    kp.line("mov.u64 §, §;"(old, seen))
+    kp.line("@!§ bra §;"(won, head))
+    kp.line("st.relaxed.gpu.global.u32 [§], §;"(base, ft.code_reg))
+    kp.line("st.relaxed.gpu.global.u64 [§+16], §;"(base, ft.detail_reg))
+    kp.line("st.release.gpu.global.u64 [§+8], §;"(base, want))
+    kp.line("bra §;"(done))
+    kp.start_block(wait)
+    kp.line("ld.relaxed.gpu.global.u64 §, [§+8];"(old, base))
+    kp.line("bra §;"(head))
+    kp.start_block(done)
+    kp.line("ret;")
+}
+
+@ public {}
+fn cell_bits(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, string elem) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if ¬ cuda_types.is_integer(v.ty) or ¬ cuda_types.is_integer(elem) {
+        throw protocol.internal("a store of § into a § cell"(v.ty, elem))
+    }
+
+    let bool w_val ← cuda_types.is_double_word(v.ty)
+    let bool w_cell ← cuda_types.is_double_word(elem)
+
+    if w_val ≡ w_cell {
+        return v
+    }
+
+    if w_val {
+        let cuda_types.RegValue out ← kp.fresh("u32")
+        kp.line("cvt.u32.u64 §, §;"(out.reg, v.reg))
+        return out
+    }
+
+    let cuda_types.RegValue out ← kp.fresh("i64")
+    let string ext ← when v.ty ≡ "u32" then "cvt.u64.u32" else "cvt.s64.s32"
+    kp.line("§ §, §;"(ext, out.reg, v.reg))
+    return out
+}
+
+@ public {}
+fn store_low_bytes(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, cuda_types.RegValue v) → void ⇥ protocol.EmitError {
+    let cuda_types.RegValue bits ← cell_bits(mut kp, v, addr.elem)
+    kp.line("st.§.§ [§], §;"(addr.space, cuda_types.ty_suffix(addr.elem), addr.reg, bits.reg))
+}
+
+@ public {}
+fn saturate(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, string to) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let string hi_txt ← cuda_types.int_high_text(to)
+    let string lo_txt ← cuda_types.int_low_text(to)
+
+    if v.ty ≡ "u64" {
+        if to ≡ "u64" {
+            return v
+        }
+
+        let cuda_types.RegValue out ← kp.fresh("i64")
+        kp.line("min.u64 §, §, §;"(out.reg, v.reg, hi_txt))
+        return out
+    }
+
+    mut cuda_types.RegValue cur ← v
+
+    if v.ty ≡ "i64" {
+        cur ← v
+    }
+    elif v.ty ≡ "i32" or v.ty ≡ "u32" {
+        let cuda_types.RegValue out ← kp.fresh("i64")
+        let string ext ← when v.ty ≡ "u32" then "cvt.u64.u32" else "cvt.s64.s32"
+        kp.line("§ §, §;"(ext, out.reg, v.reg))
+        cur ← out
+    }
+    else {
+        throw protocol.not_yet("a saturating store of this value")
+    }
+
+    if cuda_types.below_possible(v.ty, to) {
+        let cuda_types.RegValue out ← kp.fresh("i64")
+        kp.line("max.s64 §, §, §;"(out.reg, cur.reg, lo_txt))
+        cur ← out
+    }
+
+    if cuda_types.above_possible(v.ty, to) and to ≢ "u64" {
+        let cuda_types.RegValue out ← kp.fresh("i64")
+        kp.line("min.s64 §, §, §;"(out.reg, cur.reg, hi_txt))
+        cur ← out
+    }
+
+    if to ≡ "u64" {
+        cur ← cuda_types.val(cur.reg, "u64")
+    }
+
+    return cur
+}
+
+@ public {}
+fn reduce_narrow_word(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let cuda_types.RegValue w ← cell_bits(mut kp, v, "u32")
+    return cuda_types.val(w.reg, "u32")
+}
+
+@ public {}
+fn reduce_narrow(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, string to) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let cuda_types.RegValue low ← cell_bits(mut kp, v, "u32")
+    let cuda_types.RegValue out ← kp.fresh(cuda_types.value_ty(to))
+
+    switch to {
+        case "u8" {
+            kp.line("and.b32 §, §, 255;"(out.reg, low.reg))
+        }
+        case "u16" {
+            kp.line("and.b32 §, §, 65535;"(out.reg, low.reg))
+        }
+        case "i8" {
+            kp.line("cvt.s32.s8 §, §;"(out.reg, low.reg))
+        }
+        case "i16" {
+            kp.line("cvt.s32.s16 §, §;"(out.reg, low.reg))
+        }
+        default {
+            throw protocol.internal("a reduction to a type that is not narrow")
+        }
+    }
+
+    return out
+}
+
+fn check_finite(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v) → void ⇥ protocol.EmitError {
+    let cuda_types.RegValue fin ← kp.fresh("bool")
+    kp.line("testp.finite.§ §, §;"(cuda_types.ty_suffix(v.ty), fin.reg, v.reg))
+    let string fits ← kp.label()
+    kp.line("@§ bra §;"(fin.reg, fits))
+    emit_fault_jump(mut kp, FAULT_FATAL_ARITHMETIC, "", "")
+    kp.start_block(fits)
+}
+
+fn store_trapping_float(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, cuda_types.RegValue v) → void ⇥ protocol.EmitError {
+    let string sp ← addr.space
+    let string elem ← addr.elem
+
+    if (v.ty ≡ "f32" and elem ≡ "f32") or (v.ty ≡ "f64" and elem ≡ "f64") {
+        check_finite(mut kp, v)
+        kp.line("st.§.§ [§], §;"(sp, cuda_types.ty_suffix(elem), addr.reg, v.reg))
+        return
+    }
+
+    if v.ty ≡ "f32" and elem ≡ "f64" {
+        let cuda_types.RegValue wide ← kp.fresh("f64")
+        kp.line("cvt.f64.f32 §, §;"(wide.reg, v.reg))
+        check_finite(mut kp, wide)
+        kp.line("st.§.f64 [§], §;"(sp, addr.reg, wide.reg))
+        return
+    }
+
+    if v.ty ≡ "f64" and elem ≡ "f32" {
+        let cuda_types.RegValue narrow ← kp.fresh("f32")
+        kp.line("cvt.rn.f32.f64 §, §;"(narrow.reg, v.reg))
+        check_finite(mut kp, narrow)
+        kp.line("st.§.f32 [§], §;"(sp, addr.reg, narrow.reg))
+        return
+    }
+
+    if v.ty ≡ "f32" and (elem ≡ "f16" or elem ≡ "bf16") {
+        let string cvt_op ← when elem ≡ "f16" then "cvt.rn.f16.f32" else "cvt.rn.bf16.f32"
+        let string exp_mask ← when elem ≡ "f16" then "0x7c00" else "0x7f80"
+        let string half ← kp.reg(cuda_types.REG_HALF)
+        kp.line("§ §, §;"(cvt_op, half, v.reg))
+        let string bits ← kp.reg(cuda_types.REG_WORD)
+        let string exp ← kp.reg(cuda_types.REG_WORD)
+        let cuda_types.RegValue bad ← kp.fresh("bool")
+        kp.line("cvt.u32.u16 §, §;"(bits, half))
+        kp.line("and.b32 §, §, §;"(exp, bits, exp_mask))
+        kp.line("setp.eq.u32 §, §, §;"(bad.reg, exp, exp_mask))
+        let string fits ← kp.label()
+        kp.line("@!§ bra §;"(bad.reg, fits))
+        emit_fault_jump(mut kp, FAULT_FATAL_ARITHMETIC, "", "")
+        kp.start_block(fits)
+        kp.line("st.§.b16 [§], §;"(sp, addr.reg, half))
+        return
+    }
+
+    throw protocol.not_yet("a trapping store of § into a § cell"(v.ty, elem))
+}
+
+fn range_check(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, string to, bool below_p, bool above_p) → void ⇥ protocol.EmitError {
+    let string lo_txt ← cuda_types.int_low_text(to)
+    let string hi_txt ← cuda_types.int_high_text(to)
+    let cuda_types.RegValue bad ← kp.fresh("bool")
+
+    if v.ty ≡ "u64" {
+        let cuda_types.RegValue lim ← kp.fresh("u64")
+        kp.line("mov.u64 §, §;"(lim.reg, hi_txt))
+        kp.line("setp.gt.u64 §, §, §;"(bad.reg, v.reg, lim.reg))
+    }
+    else {
+        mut string wide ← v.reg
+
+        if v.ty ≡ "i32" or v.ty ≡ "u32" {
+            let cuda_types.RegValue w ← kp.fresh("i64")
+            kp.line("cvt.s64.§ §, §;"(cuda_types.ty_suffix(v.ty), w.reg, v.reg))
+            wide ← w.reg
+        }
+        elif v.ty ≢ "i64" {
+            throw protocol.not_yet("a trapping store of this value")
+        }
+
+        if below_p and ¬ above_p {
+            kp.line("setp.lt.s64 §, §, §;"(bad.reg, wide, lo_txt))
+        }
+        elif ¬ below_p and above_p {
+            kp.line("setp.gt.s64 §, §, §;"(bad.reg, wide, hi_txt))
+        }
+        else {
+            let cuda_types.RegValue b ← kp.fresh("bool")
+            let cuda_types.RegValue a ← kp.fresh("bool")
+            kp.line("setp.lt.s64 §, §, §;"(b.reg, wide, lo_txt))
+            kp.line("setp.gt.s64 §, §, §;"(a.reg, wide, hi_txt))
+            kp.line("or.pred §, §, §;"(bad.reg, b.reg, a.reg))
+        }
+    }
+
+    let string fits ← kp.label()
+    kp.line("@!§ bra §;"(bad.reg, fits))
+    emit_fault_jump(mut kp, FAULT_FATAL_ARITHMETIC, "", "")
+    kp.start_block(fits)
+}
+
+@ public {}
+fn store_trapping(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, cuda_types.RegValue v) → void ⇥ protocol.EmitError {
+    let string elem ← addr.elem
+
+    if cuda_types.is_float(elem) or cuda_types.is_half(elem) {
+        store_trapping_float(mut kp, addr, v)
+        return
+    }
+
+    if ¬ cuda_types.is_integer(elem) or ¬ cuda_types.is_integer(v.ty) {
+        throw protocol.internal("a trapping store of § into a § cell"(v.ty, elem))
+    }
+
+    let bool bp ← cuda_types.below_possible(v.ty, elem)
+    let bool ap ← cuda_types.above_possible(v.ty, elem)
+
+    if bp or ap {
+        range_check(mut kp, v, elem, bp, ap)
+    }
+
+    store_low_bytes(mut kp, addr, v)
+}
+
+@ public {}
+fn store_policy(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, cuda_types.RegValue v, string policy, bool ranged, string lo, string hi) → void ⇥ protocol.EmitError {
+    let bool ints ← cuda_types.is_integer(addr.elem) and cuda_types.is_integer(v.ty)
+
+    if ranged {
+        let string pname ← cuda_types.scalar_policy_name(policy, ranged, lo, hi)
+        throw protocol.internal("a § store of § into a § cell"(pname, v.ty, addr.elem))
+    }
+
+    if policy ≡ "Trapping" {
+        store_trapping(mut kp, addr, v)
+        return
+    }
+
+    if policy ≡ "Plain" or policy ≡ "" {
+        if ints {
+            store_low_bytes(mut kp, addr, v)
+        }
+        else {
+            cuda_memory.store_element(mut kp, addr, v)
+        }
+
+        return
+    }
+
+    if policy ≡ "Wrapping" {
+        if ints {
+            store_low_bytes(mut kp, addr, v)
+            return
+        }
+
+        throw protocol.internal("a wrapping store of § into a § cell"(v.ty, addr.elem))
+    }
+
+    if policy ≡ "Saturating" {
+        if ints {
+            let cuda_types.RegValue clamped ← saturate(mut kp, v, addr.elem)
+            store_low_bytes(mut kp, addr, clamped)
+            return
+        }
+
+        if cuda_types.is_float(addr.elem) or cuda_types.is_half(addr.elem) {
+            cuda_memory.store_element(mut kp, addr, v)
+            return
+        }
+
+        throw protocol.internal("a saturating store of § into a § cell"(v.ty, addr.elem))
+    }
+
+    throw protocol.internal("a § store of § into a § cell"(policy, v.ty, addr.elem))
+}

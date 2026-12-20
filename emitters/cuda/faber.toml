@@ -1,0 +1,23 @@
+[package]
+name = "faber-emit-cuda"
+version = "1.39.0"
+edition = "balbus"
+
+# Emitter role metadata (enabled alongside `faber library install`):
+# [emitter]
+# target = "cuda"
+# entry = "src/main.fab"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+target = "clif"
+
+[locale]
+locale = "en"
+
+[format]
+style = "canonical"

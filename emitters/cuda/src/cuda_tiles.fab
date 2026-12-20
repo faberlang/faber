@@ -1,0 +1,364 @@
++++ toml
+locale = "en"
+
++++ faber
+# Matrix fragment (`mma.sync`) lowering for `faber-emit-cuda`:
+# tf32 `16x8x8`, f16 `16x8x16`, and bf16 `16x8x16`.
+#
+# Public import: import from "./cuda_tiles" let cuda_tiles
+# Depends on: norma:kir/body, ./protocol, ./cuda_types, ./cuda_context,
+#             ./cuda_memory, ./cuda_expr
+
+import from "norma:kir/body"
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_context"
+import from "./cuda_memory"
+import from "./cuda_expr"
+
+fn add_role(mut map<int, list<string>> roles, int frag, string role) → void {
+    let list<string> ∪ none maybe_seen ← roles.get(frag)
+    mut list<string> seen ← empty
+
+    if maybe_seen ≢ null {
+        seen ← copy maybe_seen
+    }
+
+    for from seen let r {
+        if r ≡ role {
+            return
+        }
+    }
+
+    seen.append(role)
+    roles.put(frag, seen)
+}
+
+fn find_frag_role(body.Body decoded, int frag) → string ⇥ protocol.EmitError {
+    mut map<int, list<string>> roles ← empty
+
+    for from decoded.nodes let n {
+        if n.role ≡ "stmt" and n.kind ≡ "TileMma" and n.meta ≽ 0 and n.meta ≺ decoded.frags.length() {
+            let body.FragMeta fm ← decoded.frags[n.meta]
+            add_role(mut roles, fm.a, "A")
+            add_role(mut roles, fm.b, "B")
+            add_role(mut roles, fm.acc, "C")
+        }
+    }
+
+    if ¬ roles.has(frag) {
+        return "A"
+    }
+
+    let list<string> ∪ none maybe_list ← roles.get(frag)
+    let list<string> no_roles ← empty
+    let list<string> list_r ← when maybe_list ≡ null then no_roles else maybe_list
+
+    if list_r.length() ≡ 1 {
+        return list_r[0]
+    }
+
+    throw protocol.not_yet("a fragment used as more than one of left operand, right operand and accumulator")
+}
+
+fn check_spec(body.FragMeta fm) → void ⇥ protocol.EmitError {
+    if fm.elem ≡ "F32" and fm.m ≡ 16 and fm.n ≡ 8 and fm.k ≡ 8 {
+        return
+    }
+
+    if (fm.elem ≡ "Bf16" or fm.elem ≡ "F16") and fm.m ≡ 16 and fm.n ≡ 8 and fm.k ≡ 16 {
+        return
+    }
+
+    throw protocol.not_yet("a § §x§x§ fragment on this target"(fm.elem.lowercase(), fm.m, fm.n, fm.k))
+}
+
+fn int_op(mut cuda_context.KernelPrinter kp, string op, string a, string b) → string {
+    let string out ← kp.reg(cuda_types.REG_WORD)
+    kp.line("§ §, §, §;"(op, out, a, b))
+    return out
+}
+
+fn tile_offset(mut cuda_context.KernelPrinter kp, string row, string col, string pitch, bool transpose) → string {
+    let string major ← when transpose then col else row
+    let string minor ← when transpose then row else col
+    let string prod ← int_op(mut kp, "mul.lo.u32", major, pitch)
+    return int_op(mut kp, "add.u32", prod, minor)
+}
+
+fn tile_base(mut cuda_context.KernelPrinter kp, int place_id, string elem) → cuda_memory.Addr ⇥ protocol.EmitError {
+    let body.Node p ← kp.decoded.nodes[place_id]
+
+    if p.kind ≡ "Private" {
+        throw protocol.not_yet("a fragment in private memory")
+    }
+
+    let cuda_memory.Addr base ← cuda_expr.emit_place(mut kp, place_id)
+
+    if base.elem ≢ elem {
+        throw protocol.not_yet("a fragment access to a § element"(base.elem))
+    }
+
+    if base.space ≡ "const" {
+        throw protocol.not_yet("a fragment in constant memory")
+    }
+
+    if base.space ≡ "local" {
+        throw protocol.not_yet("a fragment in local memory")
+    }
+
+    return base
+}
+
+fn tile_element(mut cuda_context.KernelPrinter kp, cuda_memory.Addr base, string offset) → string {
+    let int bytes ← cuda_types.ty_bytes(base.elem)
+
+    if base.space ≡ "global" {
+        let string out ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("mad.wide.u32 §, §, §, §;"(out, offset, bytes, base.reg))
+        return out
+    }
+
+    let string out ← kp.reg(cuda_types.REG_WORD)
+    kp.line("mad.lo.s32 §, §, §, §;"(out, offset, bytes, base.reg))
+    return out
+}
+
+fn eval_pitch(mut cuda_context.KernelPrinter kp, int pitch_id) → string ⇥ protocol.EmitError {
+    let cuda_types.RegValue v ← cuda_expr.emit_expr(mut kp, pitch_id)
+
+    if ¬ cuda_types.is_word(v.ty) {
+        throw protocol.internal("a fragment pitch that is not a 32-bit integer")
+    }
+
+    return v.reg
+}
+
+@ public {}
+fn emit_frag_fill(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
+    let body.FragMeta fm ← kp.decoded.frags[n.meta]
+    check_spec(fm)
+    let string role ← find_frag_role(kp.decoded, fm.frag)
+
+    if role ≢ "C" {
+        throw protocol.internal("a filled fragment that is not an accumulator")
+    }
+
+    let cuda_types.RegValue v ← cuda_expr.emit_expr(mut kp, n.children[0])
+
+    if v.ty ≢ "f32" {
+        throw protocol.not_yet("a fragment fill that is not an f32")
+    }
+
+    mut list<string> regs ← empty
+
+    if kp.frags.has(fm.frag) {
+        let cuda_context.FragmentState st ← kp.frags.get(fm.frag) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+
+        if st.kind ≡ "Acc" {
+            regs ← st.regs
+        }
+    }
+
+    if regs.length() ≡ 0 {
+        for range 0 ‥ 4 {
+            regs.append(kp.reg(cuda_types.REG_FLOAT))
+        }
+    }
+
+    for from regs let r {
+        kp.line("mov.f32 §, §;"(r, v.reg))
+    }
+
+    kp.frags.put(fm.frag, cuda_context.FragmentState { kind ← "Acc", regs ← regs })
+}
+
+@ public {}
+fn emit_frag_load(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
+    let body.FragMeta fm ← kp.decoded.frags[n.meta]
+    check_spec(fm)
+    let string role ← find_frag_role(kp.decoded, fm.frag)
+
+    if role ≡ "C" {
+        throw protocol.not_yet("a fragment load into an accumulator")
+    }
+
+    if fm.elem ≡ "Bf16" or fm.elem ≡ "F16" {
+        let string elem ← when fm.elem ≡ "Bf16" then "bf16" else "f16"
+        frag_load_narrow(mut kp, fm.frag, n.children[0], n.children[1], fm.transpose, role, elem)
+        return
+    }
+
+    let string pitch ← eval_pitch(mut kp, n.children[1])
+    let string lane ← kp.special("%laneid").reg
+    let string grp ← int_op(mut kp, "shr.u32", lane, "2")
+    let string grp_p ← int_op(mut kp, "add.u32", grp, "8")
+    let string t ← int_op(mut kp, "and.b32", lane, "3")
+    let string t_p ← int_op(mut kp, "add.u32", t, "4")
+    mut list<string> rows ← empty
+    mut list<string> cols ← empty
+
+    if role ≡ "A" {
+        rows ← [grp, grp_p, grp, grp_p]
+        cols ← [t, t, t_p, t_p]
+    }
+    else {
+        rows ← [t, t_p]
+        cols ← [grp, grp]
+    }
+
+    mut list<string> earlier ← empty
+
+    if kp.frags.has(fm.frag) {
+        let cuda_context.FragmentState st ← kp.frags.get(fm.frag) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+
+        if st.kind ≡ "Operand" and st.regs.length() ≡ rows.length() {
+            earlier ← st.regs
+        }
+    }
+
+    let cuda_memory.Addr base ← tile_base(mut kp, n.children[0], "f32")
+    mut list<string> values ← empty
+
+    for range 0 ‥ rows.length() let i {
+        let string off ← tile_offset(mut kp, rows[i], cols[i], pitch, fm.transpose)
+        let string addr ← tile_element(mut kp, base, off)
+        let string v ← kp.reg(cuda_types.REG_FLOAT)
+        kp.line("ld.§.f32 §, [§];"(base.space, v, addr))
+        let string bits ← when i ≺ earlier.length() then earlier[i] else kp.reg(cuda_types.REG_WORD)
+        kp.line("cvt.rna.tf32.f32 §, §;"(bits, v))
+        values.append(bits)
+    }
+
+    kp.frags.put(fm.frag, cuda_context.FragmentState { kind ← "Operand", regs ← values })
+}
+
+fn frag_load_narrow(mut cuda_context.KernelPrinter kp, int frag, int from_id, int pitch_id, bool transpose, string role, string elem) → void ⇥ protocol.EmitError {
+    let string pitch ← eval_pitch(mut kp, pitch_id)
+    let string lane ← kp.special("%laneid").reg
+    let string grp ← int_op(mut kp, "shr.u32", lane, "2")
+    let string grp_p ← int_op(mut kp, "add.u32", grp, "8")
+    let string t ← int_op(mut kp, "and.b32", lane, "3")
+    let string even ← int_op(mut kp, "shl.b32", t, "1")
+    let string odd ← int_op(mut kp, "add.u32", even, "1")
+    let string even_p ← int_op(mut kp, "add.u32", even, "8")
+    let string odd_p ← int_op(mut kp, "add.u32", odd, "8")
+    mut list<string> r0 ← empty
+    mut list<string> c0 ← empty
+    mut list<string> r1 ← empty
+    mut list<string> c1 ← empty
+
+    if role ≡ "A" {
+        r0 ← [grp, grp_p, grp, grp_p]
+        c0 ← [even, even, even_p, even_p]
+        r1 ← [grp, grp_p, grp, grp_p]
+        c1 ← [odd, odd, odd_p, odd_p]
+    }
+    elif role ≡ "B" {
+        r0 ← [even, even_p]
+        c0 ← [grp, grp]
+        r1 ← [odd, odd_p]
+        c1 ← [grp, grp]
+    }
+    else {
+        throw protocol.internal("a fragment load into an accumulator")
+    }
+
+    mut list<string> earlier ← empty
+
+    if kp.frags.has(frag) {
+        let cuda_context.FragmentState st ← kp.frags.get(frag) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+
+        if st.kind ≡ "Operand" and st.regs.length() ≡ r0.length() {
+            earlier ← st.regs
+        }
+    }
+
+    let cuda_memory.Addr base ← tile_base(mut kp, from_id, elem)
+    mut list<string> values ← empty
+
+    for range 0 ‥ r0.length() let i {
+        let string off0 ← tile_offset(mut kp, r0[i], c0[i], pitch, transpose)
+        let string addr0 ← tile_element(mut kp, base, off0)
+        let string h0 ← kp.reg(cuda_types.REG_HALF)
+        kp.line("ld.§.b16 §, [§];"(base.space, h0, addr0))
+        let string off1 ← tile_offset(mut kp, r1[i], c1[i], pitch, transpose)
+        let string addr1 ← tile_element(mut kp, base, off1)
+        let string h1 ← kp.reg(cuda_types.REG_HALF)
+        kp.line("ld.§.b16 §, [§];"(base.space, h1, addr1))
+        let string bits ← when i ≺ earlier.length() then earlier[i] else kp.reg(cuda_types.REG_WORD)
+        kp.line("mov.b32 §, {§, §};"(bits, h0, h1))
+        values.append(bits)
+    }
+
+    kp.frags.put(frag, cuda_context.FragmentState { kind ← "Operand", regs ← values })
+}
+
+@ public {}
+fn emit_frag_store(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
+    let body.FragMeta fm ← kp.decoded.frags[n.meta]
+
+    if fm.epilogue ≽ 0 {
+        let body.EpilogueMeta em ← kp.decoded.epilogues[fm.epilogue]
+
+        if em.kind ≢ "" and em.kind ≢ "None" {
+            throw protocol.not_yet("a fragment store epilogue")
+        }
+    }
+
+    if ¬ kp.frags.has(fm.frag) {
+        throw protocol.internal("a store of a fragment that is not an accumulator")
+    }
+
+    let cuda_context.FragmentState st ← kp.frags.get(fm.frag) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+
+    if st.kind ≢ "Acc" {
+        throw protocol.internal("a store of a fragment that is not an accumulator")
+    }
+
+    let string pitch ← eval_pitch(mut kp, n.children[1])
+    let string lane ← kp.special("%laneid").reg
+    let string grp ← int_op(mut kp, "shr.u32", lane, "2")
+    let string grp_p ← int_op(mut kp, "add.u32", grp, "8")
+    let string t ← int_op(mut kp, "and.b32", lane, "3")
+    let string even ← int_op(mut kp, "shl.b32", t, "1")
+    let string odd ← int_op(mut kp, "add.u32", even, "1")
+    let list<string> rows ← [grp, grp, grp_p, grp_p]
+    let list<string> cols ← [even, odd, even, odd]
+    let cuda_memory.Addr base ← tile_base(mut kp, n.children[0], "f32")
+
+    for range 0 ‥ st.regs.length() let i {
+        let string off ← tile_offset(mut kp, rows[i], cols[i], pitch, false)
+        let string addr ← tile_element(mut kp, base, off)
+        kp.line("st.§.f32 [§], §;"(base.space, addr, st.regs[i]))
+    }
+}
+
+@ public {}
+fn emit_tile_mma(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
+    let body.FragMeta fm ← kp.decoded.frags[n.meta]
+    check_spec(fm)
+    let cuda_context.FragmentState a_st ← kp.frags.get(fm.a) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+    let cuda_context.FragmentState b_st ← kp.frags.get(fm.b) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+    let cuda_context.FragmentState c_st ← kp.frags.get(fm.acc) ⁇ cuda_context.FragmentState { kind ← "", regs ← empty }
+
+    if a_st.kind ≢ "Operand" or b_st.kind ≢ "Operand" {
+        throw protocol.internal("a multiply of a fragment that is not loaded")
+    }
+
+    if c_st.kind ≢ "Acc" {
+        throw protocol.internal("a multiply into a fragment that is not filled")
+    }
+
+    let string c ← c_st.regs.join(", ")
+    mut string opcode ← "mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32"
+
+    if fm.elem ≡ "Bf16" {
+        opcode ← "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32"
+    }
+    elif fm.elem ≡ "F16" {
+        opcode ← "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32"
+    }
+
+    kp.line("§ {§}, {§}, {§}, {§};"(opcode, c, a_st.regs.join(", "), b_st.regs.join(", "), c))
+}

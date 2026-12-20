@@ -1,0 +1,489 @@
++++ toml
+locale = "en"
+
++++ faber
+# Math functions, exact `radix-kir-math` template replay, `fmod`, `ldexp`,
+# and warp shuffle helpers for `faber-emit-cuda`.
+#
+# Public import: import from "./cuda_math" let cuda_math
+# Depends on: ./protocol, ./cuda_types, ./cuda_float, ./cuda_context,
+#             ./cuda_math_f32, ./cuda_math_f64
+
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_float"
+import from "./cuda_context"
+import from "./cuda_math_f32"
+import from "./cuda_math_f64"
+
+@ public {}
+fn math_arity(string func) → int {
+    switch func {
+        case "Pow" {
+            return 2
+        }
+        case "Fmod" {
+            return 2
+        }
+        case "Atan2" {
+            return 2
+        }
+        case "Hypot" {
+            return 2
+        }
+        case "Ldexp" {
+            return 2
+        }
+        default {
+            return 1
+        }
+    }
+}
+
+@ public {}
+fn is_exact_math(string func) → bool {
+    return func ≡ "Abs" or func ≡ "Floor" or func ≡ "Ceil" or func ≡ "Trunc" or func ≡ "Sqrt"
+}
+
+@ public {}
+fn has_expansion(string func) → bool {
+    switch func {
+        case "Exp" {
+            return true
+        }
+        case "Exp2" {
+            return true
+        }
+        case "Log" {
+            return true
+        }
+        case "Log2" {
+            return true
+        }
+        case "Sin" {
+            return true
+        }
+        case "Cos" {
+            return true
+        }
+        case "Tanh" {
+            return true
+        }
+        case "Erf" {
+            return true
+        }
+        case "Pow" {
+            return true
+        }
+        case "Rsqrt" {
+            return true
+        }
+        case "Atan2" {
+            return true
+        }
+        default {
+            return false
+        }
+    }
+}
+
+fn has_approximate_form(string func) → bool {
+    return func ≢ "Erf" and func ≢ "Atan2" and func ≢ "Hypot"
+}
+
+@ public {}
+fn emit_fmod(mut cuda_context.KernelPrinter kp, cuda_types.RegValue a, cuda_types.RegValue b) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if a.ty ≢ b.ty or ¬ cuda_types.is_float(a.ty) {
+        throw protocol.internal("fmod of operands that are not one float type")
+    }
+
+    mut string fn_name ← "kir_fmod_f64"
+    mut string sfx ← "f64"
+
+    if a.ty ≡ "f32" {
+        kp.module.uses_fmod_f32 ← true
+        fn_name ← "kir_fmod_f32"
+        sfx ← "f32"
+    }
+    else {
+        kp.module.uses_fmod ← true
+    }
+
+    let cuda_types.RegValue res ← kp.fresh(a.ty)
+    kp.line("{")
+    kp.line(".param .§ kir_fx;"(sfx))
+    kp.line(".param .§ kir_fy;"(sfx))
+    kp.line(".param .§ kir_fr;"(sfx))
+    kp.line("st.param.§ [kir_fx], §;"(sfx, a.reg))
+    kp.line("st.param.§ [kir_fy], §;"(sfx, b.reg))
+    kp.line("call (kir_fr), §, (kir_fx, kir_fy);"(fn_name))
+    kp.line("ld.param.§ §, [kir_fr];"(sfx, res.reg))
+    kp.line("}")
+    return res
+}
+
+@ public {}
+fn emit_ldexp(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x, cuda_types.RegValue k) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if ¬ cuda_types.is_float(x.ty) {
+        throw protocol.internal("ldexp of anything but a float")
+    }
+
+    let bool is_f32 ← x.ty ≡ "f32"
+    let int limit ← when is_f32 then 278 else 2099
+    let int emin ← when is_f32 then -126 else -1022
+    let int neg_step ← when is_f32 then -102 else -969
+    let int emax ← when is_f32 then 127 else 1023
+    let int bias ← when is_f32 then 127 else 1023
+    let int mant_bits ← when is_f32 then 23 else 52
+    let string kc ← clamp_ldexp_s32(mut kp, k, limit)
+    let list<string> s1 ← ldexp_split_step(mut kp, kc, emin, neg_step, emax)
+    let list<string> s2 ← ldexp_split_step(mut kp, s1[1], emin, neg_step, emax)
+    let cuda_types.RegValue x1 ← ldexp_mul_pow2(mut kp, x, s1[0], bias, mant_bits)
+    let cuda_types.RegValue x2 ← ldexp_mul_pow2(mut kp, x1, s2[0], bias, mant_bits)
+    return ldexp_mul_pow2(mut kp, x2, s2[1], bias, mant_bits)
+}
+
+fn clamp_ldexp_s32(mut cuda_context.KernelPrinter kp, cuda_types.RegValue k, int limit) → string ⇥ protocol.EmitError {
+    let string out ← kp.reg(cuda_types.REG_WORD)
+
+    if k.ty ≡ "i32" or k.ty ≡ "i16" or k.ty ≡ "i8" {
+        let string hi ← kp.reg(cuda_types.REG_WORD)
+        kp.line("min.s32 §, §, §;"(hi, k.reg, limit))
+        kp.line("max.s32 §, §, §;"(out, hi, 0 - limit))
+    }
+    elif k.ty ≡ "u32" or k.ty ≡ "u16" or k.ty ≡ "u8" {
+        kp.line("min.u32 §, §, §;"(out, k.reg, limit))
+    }
+    elif k.ty ≡ "i64" {
+        let string hi ← kp.reg(cuda_types.REG_DOUBLE)
+        let string lo ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("min.s64 §, §, §;"(hi, k.reg, limit))
+        kp.line("max.s64 §, §, §;"(lo, hi, 0 - limit))
+        kp.line("cvt.s32.s64 §, §;"(out, lo))
+    }
+    elif k.ty ≡ "u64" {
+        let string hi ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("min.u64 §, §, §;"(hi, k.reg, limit))
+        kp.line("cvt.s32.u64 §, §;"(out, hi))
+    }
+    else {
+        throw protocol.internal("ldexp exponent is not an integer")
+    }
+
+    return out
+}
+
+fn ldexp_split_step(mut cuda_context.KernelPrinter kp, string k, int emin, int neg_step, int emax) → list<string> {
+    let string capped ← kp.reg(cuda_types.REG_WORD)
+    kp.line("min.s32 §, §, §;"(capped, k, emax))
+    let string too_low ← kp.reg(cuda_types.REG_PRED)
+    kp.line("setp.lt.s32 §, §, §;"(too_low, k, emin))
+    let string step ← kp.reg(cuda_types.REG_WORD)
+    kp.line("selp.s32 §, §, §, §;"(step, neg_step, capped, too_low))
+    let string rem ← kp.reg(cuda_types.REG_WORD)
+    kp.line("sub.s32 §, §, §;"(rem, k, step))
+    return [step, rem]
+}
+
+fn ldexp_mul_pow2(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x, string step, int bias, int mant_bits) → cuda_types.RegValue {
+    let string biased ← kp.reg(cuda_types.REG_WORD)
+    kp.line("add.s32 §, §, §;"(biased, step, bias))
+    let cuda_types.RegValue scale ← kp.fresh(x.ty)
+
+    if x.ty ≡ "f32" {
+        let string bits ← kp.reg(cuda_types.REG_WORD)
+        kp.line("shl.b32 §, §, §;"(bits, biased, mant_bits))
+        kp.line("mov.b32 §, §;"(scale.reg, bits))
+    }
+    else {
+        let string wide ← kp.reg(cuda_types.REG_DOUBLE)
+        let string bits ← kp.reg(cuda_types.REG_DOUBLE)
+        kp.line("cvt.u64.s32 §, §;"(wide, biased))
+        kp.line("shl.b64 §, §, §;"(bits, wide, mant_bits))
+        kp.line("mov.b64 §, §;"(scale.reg, bits))
+    }
+
+    let cuda_types.RegValue out ← kp.fresh(x.ty)
+    kp.line("mul.rn.§ §, §, §;"(cuda_types.ty_suffix(x.ty), out.reg, x.reg, scale.reg))
+    return out
+}
+
+fn replay_raw(mut cuda_context.KernelPrinter kp, int n_labels, string alloc_classes, int out0, int out1, string body, string out_ty, list<cuda_types.RegValue> inputs) → list<cuda_types.RegValue> {
+    mut list<string> lbls ← empty
+
+    for range 0 ‥ n_labels {
+        lbls.append(kp.label())
+    }
+
+    mut list<string> regs ← empty
+    let list<b8> cls_bytes ↤ alloc_classes
+
+    for from cls_bytes let cb {
+        let int cls ← ((cb ↦ u8) ↦ int) - 48
+        regs.append(kp.reg(cls))
+    }
+
+    let list<string> raw_lines ← body.split("\n")
+
+    for from raw_lines let raw {
+        if raw ≡ "" {
+            continue
+        }
+
+        kp.line(substitute_tokens(raw, inputs, regs, lbls))
+    }
+
+    return [cuda_types.val(regs[out0], out_ty), cuda_types.val(regs[out1], out_ty)]
+}
+
+fn substitute_tokens(string line, list<cuda_types.RegValue> inputs, list<string> regs, list<string> lbls) → string {
+    let list<b8> bytes ↤ line
+    let int n ← bytes.length()
+    mut list<string> parts ← empty
+    mut int start ← 0
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b ↤ bytes[i] ↦ u8
+
+        if b ≡ 64 and i + 2 ≺ n {
+            let int kind ↤ bytes[i + 1] ↦ u8
+
+            if kind ≡ 73 or kind ≡ 82 or kind ≡ 76 {
+                if i ≻ start {
+                    parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+                }
+
+                mut int j ← i + 2
+                mut int num ← 0
+
+                for ∞ while j ≺ n {
+                    let int db ↤ bytes[j] ↦ u8
+
+                    if db ≺ 48 or db ≻ 57 {
+                        break
+                    }
+
+                    num ← num * 10 + (db - 48)
+                    j ← j + 1
+                }
+
+                if kind ≡ 73 {
+                    parts.append(inputs[num].reg)
+                }
+                elif kind ≡ 82 {
+                    parts.append(regs[num])
+                }
+                else {
+                    parts.append(lbls[num])
+                }
+
+                start ← j
+                i ← j
+                continue
+            }
+        }
+
+        i ← i + 1
+    }
+
+    if start ≺ n {
+        parts.append(bytes[start ‥ n] ↦ string ⊥ "")
+    }
+
+    return parts.join("")
+}
+
+@ public {}
+fn emit_sincos_expansion(mut cuda_context.KernelPrinter kp, cuda_types.RegValue x) → list<cuda_types.RegValue> ⇥ protocol.EmitError {
+    if x.ty ≡ "f32" {
+        let cuda_math_f32.ExpansionTemplate ∪ none tpl ← cuda_math_f32.lookup("SinCos")
+
+        if tpl ≡ null {
+            throw protocol.internal("missing f32 sincos template")
+        }
+
+        return replay_raw(mut kp, tpl.n_labels, tpl.alloc_classes, tpl.out0, tpl.out1, tpl.body, "f32", [x])
+    }
+
+    if x.ty ≡ "f64" {
+        let cuda_math_f64.F64ExpansionTemplate ∪ none tpl ← cuda_math_f64.lookup("SinCos")
+
+        if tpl ≡ null {
+            throw protocol.internal("missing f64 sincos template")
+        }
+
+        return replay_raw(mut kp, tpl.n_labels, tpl.alloc_classes, tpl.out0, tpl.out1, tpl.body, "f64", [x])
+    }
+
+    throw protocol.internal("sincos of a non-float")
+}
+
+@ public {}
+fn emit_transcendental(mut cuda_context.KernelPrinter kp, string func, list<cuda_types.RegValue> operands) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let string ty ← operands[0].ty
+    let bool is_wide ← ty ≡ "f64"
+
+    for from operands let op {
+        if op.ty ≢ ty {
+            throw protocol.internal("§ of operands that are not all f32 or all f64"(func.lowercase()))
+        }
+    }
+
+    if is_wide {
+        let cuda_math_f64.F64ExpansionTemplate ∪ none tpl ← cuda_math_f64.lookup(func)
+
+        if tpl ≡ null {
+            throw protocol.not_yet("the transcendental `§` of an f64 (no f64 expansion yet; libdevice is never called)"(func.lowercase()))
+        }
+
+        let list<cuda_types.RegValue> outs ← replay_raw(mut kp, tpl.n_labels, tpl.alloc_classes, tpl.out0, tpl.out1, tpl.body, "f64", operands)
+        return outs[0]
+    }
+
+    if kp.fast() and has_approximate_form(func) {
+        return emit_approximate(mut kp, func, operands)
+    }
+
+    let cuda_math_f32.ExpansionTemplate ∪ none tpl ← cuda_math_f32.lookup(func)
+
+    if tpl ≡ null {
+        throw protocol.not_yet("the transcendental `§` (no expansion yet; libdevice is never called)"(func.lowercase()))
+    }
+
+    let list<cuda_types.RegValue> outs ← replay_raw(mut kp, tpl.n_labels, tpl.alloc_classes, tpl.out0, tpl.out1, tpl.body, "f32", operands)
+    return outs[0]
+}
+
+fn emit_approximate(mut cuda_context.KernelPrinter kp, string func, list<cuda_types.RegValue> operands) → cuda_types.RegValue {
+    let cuda_types.RegValue a ← operands[0]
+    let cuda_types.RegValue out ← kp.fresh("f32")
+
+    switch func {
+        case "Exp" {
+            let cuda_types.RegValue scaled ← kp.fresh("f32")
+            kp.line("§ §, §, §;"(kp.contractible_op("mul", "f32"), scaled.reg, a.reg, cuda_float.F32_LOG2_E))
+            kp.line("ex2.approx.ftz.f32 §, §;"(out.reg, scaled.reg))
+        }
+        case "Exp2" {
+            kp.line("ex2.approx.ftz.f32 §, §;"(out.reg, a.reg))
+        }
+        case "Log2" {
+            kp.line("lg2.approx.ftz.f32 §, §;"(out.reg, a.reg))
+        }
+        case "Log" {
+            let cuda_types.RegValue log2 ← kp.fresh("f32")
+            kp.line("lg2.approx.ftz.f32 §, §;"(log2.reg, a.reg))
+            kp.line("§ §, §, §;"(kp.contractible_op("mul", "f32"), out.reg, log2.reg, cuda_float.F32_LN_2))
+        }
+        case "Sin" {
+            kp.line("sin.approx.ftz.f32 §, §;"(out.reg, a.reg))
+        }
+        case "Cos" {
+            kp.line("cos.approx.ftz.f32 §, §;"(out.reg, a.reg))
+        }
+        case "Tanh" {
+            kp.line("tanh.approx.f32 §, §;"(out.reg, a.reg))
+        }
+        case "Rsqrt" {
+            kp.line("rsqrt.approx.ftz.f32 §, §;"(out.reg, a.reg))
+        }
+        case "Pow" {
+            let cuda_types.RegValue log2 ← kp.fresh("f32")
+            kp.line("lg2.approx.ftz.f32 §, §;"(log2.reg, a.reg))
+            let cuda_types.RegValue prod ← kp.fresh("f32")
+            kp.line("§ §, §, §;"(kp.contractible_op("mul", "f32"), prod.reg, log2.reg, operands[1].reg))
+            kp.line("ex2.approx.ftz.f32 §, §;"(out.reg, prod.reg))
+        }
+        default {
+            let _ ? ← 0
+        }
+    }
+
+    return out
+}
+
+@ public {}
+fn emit_exact_math(mut cuda_context.KernelPrinter kp, string func, cuda_types.RegValue a) → cuda_types.RegValue {
+    let string ty ← a.ty
+    let string sfx ← cuda_types.ty_suffix(ty)
+    let cuda_types.RegValue out ← kp.fresh(ty)
+
+    switch func {
+        case "Abs" {
+            kp.line("abs§.§ §, §;"(kp.ftz(ty), sfx, out.reg, a.reg))
+        }
+        case "Floor" {
+            kp.line("cvt.rmi.§.§ §, §;"(sfx, sfx, out.reg, a.reg))
+        }
+        case "Ceil" {
+            kp.line("cvt.rpi.§.§ §, §;"(sfx, sfx, out.reg, a.reg))
+        }
+        case "Trunc" {
+            kp.line("cvt.rzi.§.§ §, §;"(sfx, sfx, out.reg, a.reg))
+        }
+        default {
+            if ty ≡ "f32" and kp.fast() {
+                kp.line("sqrt.approx.ftz.f32 §, §;"(out.reg, a.reg))
+            }
+            else {
+                kp.line("sqrt.rn.§ §, §;"(sfx, out.reg, a.reg))
+            }
+        }
+    }
+
+    return out
+}
+
+@ public {}
+fn shfl_word(mut cuda_context.KernelPrinter kp, string mode, string bits, string operand) → string {
+    let string out ← kp.reg(cuda_types.REG_WORD)
+    kp.line("shfl.sync.§.b32 §, §, §, 31, 0xffffffff;"(mode, out, bits, operand))
+    return out
+}
+
+@ public {}
+fn move_across(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, string mode, string operand) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if v.ty ≡ "i32" or v.ty ≡ "u32" {
+        return cuda_types.val(shfl_word(mut kp, mode, v.reg, operand), v.ty)
+    }
+
+    if v.ty ≡ "f32" {
+        let string bits ← kp.reg(cuda_types.REG_WORD)
+        kp.line("mov.b32 §, §;"(bits, v.reg))
+        let string moved ← shfl_word(mut kp, mode, bits, operand)
+        let cuda_types.RegValue out ← kp.fresh("f32")
+        kp.line("mov.b32 §, §;"(out.reg, moved))
+        return out
+    }
+
+    if v.ty ≡ "f64" or v.ty ≡ "i64" or v.ty ≡ "u64" {
+        let string lo ← kp.reg(cuda_types.REG_WORD)
+        let string hi ← kp.reg(cuda_types.REG_WORD)
+        kp.line("mov.b64 {§, §}, §;"(lo, hi, v.reg))
+        let string mlo ← shfl_word(mut kp, mode, lo, operand)
+        let string mhi ← shfl_word(mut kp, mode, hi, operand)
+        let cuda_types.RegValue out ← kp.fresh(v.ty)
+        kp.line("mov.b64 §, {§, §};"(out.reg, mlo, mhi))
+        return out
+    }
+
+    if cuda_types.is_half(v.ty) or v.ty ≡ "bool" {
+        throw protocol.not_yet("a lane shuffle of a bool, f16 or bf16 value")
+    }
+
+    if cuda_types.is_narrow(v.ty) {
+        throw protocol.not_yet("a lane shuffle of a narrow integer cell")
+    }
+
+    throw protocol.not_yet("a lane shuffle of a decimal value")
+}
+
+@ public {}
+fn shuffle_from(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v, cuda_types.RegValue lane) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if ¬ cuda_types.is_word(lane.ty) {
+        throw protocol.internal("a shuffle source lane that is not a 32-bit integer")
+    }
+
+    return move_across(mut kp, v, "idx", lane.reg)
+}
