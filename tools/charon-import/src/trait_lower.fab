@@ -35,6 +35,8 @@ class ClosureCapture {
     let string faber_name
     let ir_decode.IrType inner_ty
     let bool is_mut
+    let CallbackBinding ∪ none nested_cb = null
+    let bool is_callback_cap = false
 }
 
 @ public
@@ -311,6 +313,45 @@ fn ir_type_spec_key(ir_decode.IrType ty) → string {
     return parts.join(":")
 }
 
+fn append_cb_spec_key(CallbackBinding cb, mut list<string> parts, int depth) → void {
+    parts.append("CB:§:§:§"(cb.param_index, cb.closure_type_id, cb.call_fun_id))
+
+    if depth ≻ 8 then return
+
+    for from cb.captures let cap {
+        if cap.is_callback_cap and cap.nested_cb ≢ null {
+            parts.append("N§"(cap.field_index))
+            append_cb_spec_key(cap.nested_cb, mut parts, depth + 1)
+        }
+    }
+}
+
+fn append_cb_tag_ids(CallbackBinding cb, mut list<string> ids, int depth) → void {
+    ids.append("§"(cb.closure_type_id))
+
+    if depth ≻ 8 then return
+
+    for from cb.captures let cap {
+        if cap.is_callback_cap and cap.nested_cb ≢ null {
+            append_cb_tag_ids(cap.nested_cb, mut ids, depth + 1)
+        }
+    }
+}
+
+@ public
+fn cb_sig_key(CallbackBinding cb) → string {
+    mut list<string> parts ← []
+    append_cb_spec_key(cb, mut parts, 0)
+    return parts.join("|")
+}
+
+@ public
+fn cb_tag_suffix(CallbackBinding cb) → string {
+    mut list<string> ids ← []
+    append_cb_tag_ids(cb, mut ids, 0)
+    return ids.join("_")
+}
+
 @ public
 fn build_spec_key(int fun_def_id, list<ir_decode.IrType> type_args, list<CallbackBinding> cb_bindings) → string {
     if type_args.length() ≡ 0 and cb_bindings.length() ≡ 0 {
@@ -324,7 +365,7 @@ fn build_spec_key(int fun_def_id, list<ir_decode.IrType> type_args, list<Callbac
     }
 
     for from cb_bindings let cb {
-        parts.append("CB:§:§:§"(cb.param_index, cb.closure_type_id, cb.call_fun_id))
+        append_cb_spec_key(cb, mut parts, 0)
     }
 
     return parts.join("|")
@@ -346,7 +387,7 @@ fn build_spec_faber_name(string base_name, ir_decode.IrEnv env, list<ir_decode.I
         mut list<string> cb_ids ← ["cb"]
 
         for from cb_bindings let cb {
-            cb_ids.append("§"(cb.closure_type_id))
+            append_cb_tag_ids(cb, mut cb_ids, 0)
         }
 
         tags.append(cb_ids.join("_"))
