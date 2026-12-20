@@ -62,8 +62,8 @@ pub use blob_envelope::{
     validate_v2_header_bounds,
 };
 pub use blob_store::{
-    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
-    BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
+    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobDurability, BlobMissReason, BlobPublishOutcome,
+    BlobReadOutcome, BlobStore, BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
 };
 pub use combined_invalidation::{
     ALLOWLIST_SCHEMA_VERSION, AllowlistEntry, AllowlistLayer, ColdPathExclusion,

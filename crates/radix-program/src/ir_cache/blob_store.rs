@@ -5,11 +5,15 @@
 //! validated before joining, every cache-owned directory and file component is checked against
 //! symlinks and canonical containment escapes, and reads never return unverified bytes.
 //!
-//! Publication writes to a uniquely named temporary file with `create_new(true)`, flushes and
-//! syncs the bytes, verifies length and SHA-256 by reading back from the open descriptor, and
-//! publishes atomically via `hard_link` (keeping existing verified winners intact) or `rename`
-//! (replacing corrupt entries or when hard links are unavailable). Any failure before publication
-//! removes the temporary staging file.
+//! Publication writes to a uniquely named temporary file with `create_new(true)`, flushes
+//! (and syncs when [`BlobDurability::Durable`] is selected), verifies length and SHA-256 by
+//! reading back from the open descriptor, and publishes atomically via `hard_link` (keeping
+//! existing verified winners intact) or `rename` (replacing corrupt entries or when hard links
+//! are unavailable). Any failure before publication removes the temporary staging file.
+//!
+//! Integrity digests protect against accidental corruption, truncation, and partial writes in a
+//! local checkout; they do not authenticate against an adversary who can already write to the
+//! checkout or cache directory.
 //!
 //! Generation manifest commits and garbage collection live outside this module.
 
@@ -304,38 +308,78 @@ impl BlobPublishOutcome {
     }
 }
 
+/// Persistence durability policy for [`BlobStore`] staging and publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlobDurability {
+    /// Flush and `sync_all` staged files and parent shard directories (legacy v1 default).
+    #[default]
+    Durable,
+    /// Skip `sync_all` / `sync_data` calls on disposable cache writes while preserving
+    /// write -> flush -> descriptor verification -> atomic `hard_link`/`rename` ordering.
+    DisposableCache,
+}
+
 /// Local immutable content-addressed blob store rooted under a cache-owned directory.
 #[derive(Debug, Clone)]
 pub struct BlobStore {
     root: PathBuf,
     format: BlobStorageFormat,
+    durability: BlobDurability,
 }
 
 impl BlobStore {
-    /// Construct a handle for a legacy v1 (uncompressed) blob store rooted at `root`.
+    /// Construct a handle for a legacy v1 (uncompressed) blob store rooted at `root` with
+    /// [`BlobDurability::Durable`].
     ///
     /// No directories are created until [`Self::publish`] or [`Self::publish_bytes`] is called.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self {
-            root: root.into(),
-            format: BlobStorageFormat::RawV1,
-        }
+        Self::with_format_and_durability(root, BlobStorageFormat::RawV1, BlobDurability::Durable)
     }
 
     /// Construct a handle for a v2 (versioned envelope + Zstd-1 / raw fallback) blob store rooted
-    /// at `root`.
+    /// at `root` with [`BlobDurability::DisposableCache`] (zero `sync_all` / `sync_data`).
     ///
     /// No directories are created until [`Self::publish`] or [`Self::publish_bytes`] is called.
     pub fn new_v2(root: impl Into<PathBuf>) -> Self {
+        Self::with_format_and_durability(
+            root,
+            BlobStorageFormat::EnvelopeV2,
+            BlobDurability::DisposableCache,
+        )
+    }
+
+    /// Construct a handle for a legacy v1 blob store rooted at `root` with an explicit
+    /// [`BlobDurability`].
+    ///
+    /// No directories are created until [`Self::publish`] or [`Self::publish_bytes`] is called.
+    pub fn with_durability(root: impl Into<PathBuf>, durability: BlobDurability) -> Self {
+        Self::with_format_and_durability(root, BlobStorageFormat::RawV1, durability)
+    }
+
+    /// Construct a handle for a blob store rooted at `root` with explicit [`BlobStorageFormat`]
+    /// and [`BlobDurability`].
+    ///
+    /// No directories are created until [`Self::publish`] or [`Self::publish_bytes`] is called.
+    pub fn with_format_and_durability(
+        root: impl Into<PathBuf>,
+        format: BlobStorageFormat,
+        durability: BlobDurability,
+    ) -> Self {
         Self {
             root: root.into(),
-            format: BlobStorageFormat::EnvelopeV2,
+            format,
+            durability,
         }
     }
 
     /// Return the on-disk blob storage format configured for this handle.
     pub const fn format(&self) -> BlobStorageFormat {
         self.format
+    }
+
+    /// Return the configured [`BlobDurability`] mode for this store handle.
+    pub const fn durability(&self) -> BlobDurability {
+        self.durability
     }
 
     /// Return the configured cache root directory.
@@ -479,9 +523,11 @@ impl BlobStore {
         tmp_file
             .flush()
             .map_err(|error| BlobStoreError::io(&tmp_path, "flush staging blob", &error))?;
-        tmp_file
-            .sync_all()
-            .map_err(|error| BlobStoreError::io(&tmp_path, "sync staging blob", &error))?;
+        if self.durability == BlobDurability::Durable {
+            tmp_file
+                .sync_all()
+                .map_err(|error| BlobStoreError::io(&tmp_path, "sync staging blob", &error))?;
+        }
         verify_staged_descriptor(&mut tmp_file, &tmp_path, expected, self.format)?;
         drop(tmp_file);
 
@@ -491,7 +537,9 @@ impl BlobStore {
         match fs::hard_link(&tmp_path, &blob_path) {
             Ok(()) => {
                 // Destination is now linked; drop guard removes only the staging alias.
-                sync_dir_best_effort(&shard_dir);
+                if self.durability == BlobDurability::Durable {
+                    sync_dir_best_effort(&shard_dir);
+                }
                 Ok(BlobPublishOutcome::Published { path: blob_path })
             }
             // Handles both `AlreadyExists` races and filesystems without hard-link support.
@@ -503,6 +551,7 @@ impl BlobStore {
                 &expected_canonical,
                 expected,
                 self.format,
+                self.durability,
                 &mut guard,
             ),
         }
@@ -918,6 +967,7 @@ fn resolve_existing_winner(
     expected_canonical: &Path,
     expected: &PayloadDigest,
     format: BlobStorageFormat,
+    durability: BlobDurability,
     guard: &mut StagingGuard,
 ) -> Result<BlobPublishOutcome, BlobStoreError> {
     for _ in 0..3 {
@@ -934,14 +984,14 @@ fn resolve_existing_winner(
                 });
             }
             TargetState::Corrupt(reason) => {
-                rename_into_place(tmp_path, blob_path, shard_dir, guard)?;
+                rename_into_place(tmp_path, blob_path, shard_dir, durability, guard)?;
                 return Ok(BlobPublishOutcome::ReplacedCorrupt {
                     path: blob_path.to_path_buf(),
                     reason,
                 });
             }
             TargetState::Missing => {
-                rename_into_place(tmp_path, blob_path, shard_dir, guard)?;
+                rename_into_place(tmp_path, blob_path, shard_dir, durability, guard)?;
                 return Ok(BlobPublishOutcome::Published {
                     path: blob_path.to_path_buf(),
                 });
@@ -1259,12 +1309,15 @@ fn rename_into_place(
     tmp_path: &Path,
     blob_path: &Path,
     shard_dir: &Path,
+    durability: BlobDurability,
     guard: &mut StagingGuard,
 ) -> Result<(), BlobStoreError> {
     fs::rename(tmp_path, blob_path)
         .map_err(|error| BlobStoreError::io(blob_path, "rename staging blob", &error))?;
     guard.disarm();
-    sync_dir_best_effort(shard_dir);
+    if durability == BlobDurability::Durable {
+        sync_dir_best_effort(shard_dir);
+    }
     Ok(())
 }
 

@@ -69,6 +69,20 @@
 //!   deleting unlocked.
 //! - Shared/exclusive lock probes **cannot** enumerate active reader counts; [`V2Store::probe_locks`]
 //!   reports contention status only ([`V2LockContentionStatus`]).
+//!
+//! # Durability and local checkout trust boundary
+//!
+//! Disposable v2 cache writes skip `sync_all` / `sync_data` and parent directory `fsync` to avoid
+//! per-artifact write amplification on APFS/NVMe. Publication strictly preserves ordering:
+//! immutable blobs -> verified generation manifest -> named head pointer via atomic `rename`.
+//! Every read path revalidates live inputs and verifies consumed dependencies (SHA-256 + byte
+//! length for blobs; canonical schema and digest checks for manifests and heads), so missing,
+//! zero-byte, torn, stale, or reordered-persistence entries fail closed to a clean miss.
+//!
+//! **Trust boundary:** Integrity digests protect against accidental corruption, truncation, and
+//! crash reordering inside a trusted local checkout. They are **not** a cryptographic signature
+//! against an adversary with write access to the checkout or cache directory (keep this boundary
+//! explicit before enabling any native-code cache reuse).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -84,7 +98,7 @@ use super::generation_store::{
     ContainerCheck, ManifestState, ManifestTargetState, ReadFileState, StagingGuard,
     check_container_for_read, create_staging_file, ensure_safe_dir, generation_file_name,
     inspect_manifest_target, merge_manifests, parse_versioned_object_for_version,
-    read_contained_regular_utf8, same_file_identity, sync_dir_best_effort, validate_manifest_full,
+    read_contained_regular_utf8, same_file_identity, validate_manifest_full,
     verify_staged_descriptor,
 };
 use super::maintenance::{BlobFileEntry, is_older_or_equal_age};
@@ -2913,20 +2927,14 @@ impl V2Store {
         tmp_file
             .flush()
             .map_err(|error| V2StoreError::io(&tmp_path, "flush staging manifest", &error))?;
-        tmp_file
-            .sync_all()
-            .map_err(|error| V2StoreError::io(&tmp_path, "sync staging manifest", &error))?;
         verify_staged_descriptor(&mut tmp_file, &tmp_path, &expected_digest)
             .map_err(V2StoreError::from_generation_error)?;
         drop(tmp_file);
 
-        let generations_dir = ensure_safe_dir(&self.root, canonical_root, &[GENERATIONS_DIR_NAME])
+        ensure_safe_dir(&self.root, canonical_root, &[GENERATIONS_DIR_NAME])
             .map_err(V2StoreError::from_generation_error)?;
         match fs::hard_link(&tmp_path, &manifest_path) {
-            Ok(()) => {
-                sync_dir_best_effort(&generations_dir);
-                Ok(manifest_path)
-            }
+            Ok(()) => Ok(manifest_path),
             Err(_) => {
                 for _ in 0..3 {
                     match inspect_manifest_target(
@@ -2943,7 +2951,6 @@ impl V2Store {
                                 V2StoreError::io(&manifest_path, "rename staging manifest", &error)
                             })?;
                             guard.disarm();
-                            sync_dir_best_effort(&generations_dir);
                             return Ok(manifest_path);
                         }
                         ManifestTargetState::Unsafe(detail) => {
@@ -3405,9 +3412,6 @@ fn write_head_v2_file(
     tmp_file
         .flush()
         .map_err(|error| V2StoreError::io(&tmp_path, "flush staging v2 head", &error))?;
-    tmp_file
-        .sync_all()
-        .map_err(|error| V2StoreError::io(&tmp_path, "sync staging v2 head", &error))?;
     verify_staged_descriptor(&mut tmp_file, &tmp_path, &expected_digest)
         .map_err(V2StoreError::from_generation_error)?;
     drop(tmp_file);
@@ -3415,7 +3419,6 @@ fn write_head_v2_file(
     fs::rename(&tmp_path, &head_path)
         .map_err(|error| V2StoreError::io(&head_path, "rename staging v2 head", &error))?;
     guard.disarm();
-    sync_dir_best_effort(&heads_dir);
     Ok(())
 }
 
