@@ -1304,6 +1304,9 @@ impl FnLowerer<'_> {
                     };
                     return Ok(self.lower_complex_part_read(ptr, *part, cursor));
                 }
+                if let Some(stepped) = self.try_lower_stepped_element(place, cursor)? {
+                    return Ok(stepped);
+                }
                 let resolved = self.resolve_place_typed(place, cursor, completed)?;
                 Ok(self.read_resolved_place(resolved, cursor))
             }

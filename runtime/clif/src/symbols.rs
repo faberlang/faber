@@ -10,8 +10,8 @@ use crate as root;
 use crate::{
     bits_words, cli_entry, complex, dec, dynamic, format_rt, inf, ins, interval, list, map,
     numeric, packed_byte_list, pages, producer, rational, regex_rt, rt_v1, rt_v1_collections,
-    rt_v1_containers, rt_v1_numerics, rt_v1_provider, rt_v1_wide, sermo, tensor, tensor_bytes,
-    tensor_routed, tensor_scaled, tensor_topk, text, values, wide_limbs,
+    rt_v1_containers, rt_v1_lifecycle, rt_v1_numerics, rt_v1_provider, rt_v1_wide, sermo, tensor,
+    tensor_bytes, tensor_routed, tensor_scaled, tensor_topk, text, values, wide_limbs,
 };
 
 macro_rules! sym {
@@ -894,5 +894,19 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1_numerics, __faber_rt_v1_interval_step),
         sym!(rt_v1_numerics, __faber_rt_v1_interval_inclusive),
         sym!(rt_v1_numerics, __faber_rt_v1_interval_text),
+        // Lifecycle, child arena, producer, and eligibility scope helpers.
+        sym!(rt_v1_lifecycle, __faber_rt_v1_call_enter),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_call_leave),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_arena_enter),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_arena_detach),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_arena_promote),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_arena_release),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_producer_start),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_producer_next),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_producer_yield),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_producer_fail),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_producer_finish),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_eligibility_enter),
+        sym!(rt_v1_lifecycle, __faber_rt_v1_eligibility_exit),
     ]
 }

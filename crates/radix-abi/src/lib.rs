@@ -842,8 +842,35 @@ abi_string_family! {
         SYMBOL_INTERVAL_STEP = "__faber_rt_v1_interval_step",
         SYMBOL_INTERVAL_INCLUSIVE = "__faber_rt_v1_interval_inclusive",
         SYMBOL_INTERVAL_TEXT = "__faber_rt_v1_interval_text",
+        // Execution-model lifecycle helpers: recursion depth, child arenas,
+        // resumable producers (lazy generators), and eligibility scopes.
+        SYMBOL_CALL_ENTER = "__faber_rt_v1_call_enter",
+        SYMBOL_CALL_LEAVE = "__faber_rt_v1_call_leave",
+        SYMBOL_ARENA_ENTER = "__faber_rt_v1_arena_enter",
+        SYMBOL_ARENA_DETACH = "__faber_rt_v1_arena_detach",
+        SYMBOL_ARENA_PROMOTE = "__faber_rt_v1_arena_promote",
+        SYMBOL_ARENA_RELEASE = "__faber_rt_v1_arena_release",
+        SYMBOL_PRODUCER_START = "__faber_rt_v1_producer_start",
+        SYMBOL_PRODUCER_NEXT = "__faber_rt_v1_producer_next",
+        SYMBOL_PRODUCER_YIELD = "__faber_rt_v1_producer_yield",
+        SYMBOL_PRODUCER_FAIL = "__faber_rt_v1_producer_fail",
+        SYMBOL_PRODUCER_FINISH = "__faber_rt_v1_producer_finish",
+        SYMBOL_ELIGIBILITY_ENTER = "__faber_rt_v1_eligibility_enter",
+        SYMBOL_ELIGIBILITY_EXIT = "__faber_rt_v1_eligibility_exit",
     }
 }
+
+/// Discriminants for `__faber_rt_v1_arena_promote(arena, child, kind, bits)`.
+pub const PROMOTE_KIND_PASSTHROUGH: i32 = 0;
+pub const PROMOTE_KIND_TEXT: i32 = 1;
+pub const PROMOTE_KIND_BYTES: i32 = 2;
+pub const PROMOTE_KIND_ARRAY: i32 = 3;
+pub const PROMOTE_KIND_MAP: i32 = 4;
+pub const PROMOTE_KIND_LEDGER: i32 = 5;
+pub const PROMOTE_KIND_SET: i32 = 6;
+pub const PROMOTE_KIND_REGEX: i32 = 7;
+pub const PROMOTE_KIND_MATCH: i32 = 8;
+pub const PROMOTE_KIND_VALUE: i32 = 9;
 
 // Genus extraction needs named fields because the dynamic table has no physical struct offsets.
 // SYMBOL_VALOR_GET_GENUS receives parallel arrays in declaration order: UTF-8 names, VALUE_KIND_*
