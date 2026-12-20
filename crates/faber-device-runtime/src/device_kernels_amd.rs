@@ -57,13 +57,29 @@ mod protocol {
         })
     }
 
-    pub fn invoke(profile: &str, document: String, mode: Mode<'_>) -> Result<String, InvokeError> {
+    pub fn invoke(
+        profile: &str,
+        document: String,
+        mode: Mode<'_>,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+    ) -> Result<String, InvokeError> {
         #[cfg(feature = "test-device")]
         if super::replay::active() {
-            return invoke_at(&super::replay::path(), profile, document, mode);
+            return invoke_at(
+                &super::replay::path(),
+                profile,
+                document,
+                mode,
+                batch_size,
+                metrics,
+            );
         }
-        let path = discover("amd").map_err(InvokeError::MissingPlugin)?;
-        invoke_at(&path, profile, document, mode)
+        let path = {
+            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
+            discover("amd").map_err(InvokeError::MissingPlugin)?
+        };
+        invoke_at(&path, profile, document, mode, batch_size, metrics)
     }
 
     pub fn invoke_at(
@@ -71,16 +87,25 @@ mod protocol {
         profile: &str,
         document: String,
         mode: Mode<'_>,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
     ) -> Result<String, InvokeError> {
-        let caps = capabilities(path, "amd").map_err(|e| InvokeError::Other(e.to_string()))?;
-        if caps.input_tiers.len() != 1
-            || caps.input_tiers[0].tier != Tier::Kir
-            || caps.kir_profile() != Some(profile)
         {
-            return Err(InvokeError::Other(format!(
-                "AMD emitter requires an incompatible KIR tier or profile for {profile}"
-            )));
+            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
+            metrics.capability_processes = metrics.capability_processes.saturating_add(1);
+            let caps = capabilities(path, "amd").map_err(|e| InvokeError::Other(e.to_string()))?;
+            if caps.input_tiers.len() != 1
+                || caps.input_tiers[0].tier != Tier::Kir
+                || caps.kir_profile() != Some(profile)
+            {
+                return Err(InvokeError::Other(format!(
+                    "AMD emitter requires an incompatible KIR tier or profile for {profile}"
+                )));
+            }
         }
+        metrics.emit_processes = metrics.emit_processes.saturating_add(1);
+        metrics.record_batch_size(batch_size);
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
         let mut cmd = Command::new(path);
         cmd.arg("emit");
         match mode {
@@ -304,15 +329,26 @@ fn build_printed(
 
 #[allow(dead_code)]
 pub fn print_llvm(program: &Program, target: &Target) -> Result<Printed, PrintError> {
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+    print_llvm_with_metrics(program, target, &mut metrics)
+}
+
+#[allow(dead_code)]
+pub fn print_llvm_with_metrics(
+    program: &Program,
+    target: &Target,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+) -> Result<Printed, PrintError> {
     radix_kir::printer::admit(program, target, target.kind, "amd")?;
-    let doc = radix_kir::program_codec::encode_program(program, target)
-        .map_err(|error| PrintError::internal(error.to_string(), "amd"))?;
-    let text = protocol::invoke(
-        &target.id.0,
-        format!("+++ sexp kir\n{doc}\n"),
-        protocol::Mode::LlvmJson,
-    )
-    .map_err(|error| refusal_to_print_error(program, target, error))?;
+    let document = {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+        let doc = radix_kir::program_codec::encode_program(program, target)
+            .map_err(|error| PrintError::internal(error.to_string(), "amd"))?;
+        format!("+++ sexp kir\n{doc}\n")
+    };
+    let text = protocol::invoke(&target.id.0, document, protocol::Mode::LlvmJson, 1, metrics)
+        .map_err(|error| refusal_to_print_error(program, target, error))?;
+    let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let [reply]: [LlvmResponse; 1] = serde_json::from_str(&text).map_err(|error| {
         PrintError::internal(
             format!("invalid AMD emitter LLVM dispatch response: {error}"),
@@ -324,16 +360,22 @@ pub fn print_llvm(program: &Program, target: &Target) -> Result<Printed, PrintEr
     build_printed(program, Artifact::Text(reply.llvm_ir), &reply.dispatch)
 }
 
-fn print_binary(
+fn print_binary_with_metrics(
     program: &Program,
     target: &Target,
     mode: protocol::Mode<'_>,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
 ) -> Result<Printed, PrintError> {
     radix_kir::printer::admit(program, target, target.kind, "amd")?;
-    let doc = radix_kir::program_codec::encode_program(program, target)
-        .map_err(|error| PrintError::internal(error.to_string(), "amd"))?;
-    let text = protocol::invoke(&target.id.0, format!("+++ sexp kir\n{doc}\n"), mode)
+    let document = {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+        let doc = radix_kir::program_codec::encode_program(program, target)
+            .map_err(|error| PrintError::internal(error.to_string(), "amd"))?;
+        format!("+++ sexp kir\n{doc}\n")
+    };
+    let text = protocol::invoke(&target.id.0, document, mode, 1, metrics)
         .map_err(|error| refusal_to_print_error(program, target, error))?;
+    let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let [reply]: [HsacoResponse; 1] = serde_json::from_str(&text).map_err(|error| {
         PrintError::internal(
             format!("invalid AMD emitter HSACO dispatch response: {error}"),
@@ -347,7 +389,17 @@ fn print_binary(
 
 #[allow(dead_code)]
 pub fn print_direct(program: &Program, target: &Target) -> Result<Printed, PrintError> {
-    print_binary(program, target, protocol::Mode::DirectJson)
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+    print_direct_with_metrics(program, target, &mut metrics)
+}
+
+#[allow(dead_code)]
+pub fn print_direct_with_metrics(
+    program: &Program,
+    target: &Target,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+) -> Result<Printed, PrintError> {
+    print_binary_with_metrics(program, target, protocol::Mode::DirectJson, metrics)
 }
 
 #[allow(dead_code)]
@@ -356,7 +408,23 @@ pub fn print_hsaco(
     target: &Target,
     device_libs: Option<&Path>,
 ) -> Result<Printed, PrintError> {
-    print_binary(program, target, protocol::Mode::HsacoJson { device_libs })
+    let mut metrics = crate::receipt::KirEmitterMetrics::default();
+    print_hsaco_with_metrics(program, target, device_libs, &mut metrics)
+}
+
+#[allow(dead_code)]
+pub fn print_hsaco_with_metrics(
+    program: &Program,
+    target: &Target,
+    device_libs: Option<&Path>,
+    metrics: &mut crate::receipt::KirEmitterMetrics,
+) -> Result<Printed, PrintError> {
+    print_binary_with_metrics(
+        program,
+        target,
+        protocol::Mode::HsacoJson { device_libs },
+        metrics,
+    )
 }
 
 /// Test-only replay selector for recorded standalone AMD emitter replies.

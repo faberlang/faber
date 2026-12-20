@@ -42,8 +42,15 @@
 //!   within `host_encode_ns`. CPU execution usually happens later, inside read/sync calls.
 //! - `transfer_write_api_ns` / `transfer_read_api_ns`: tensor session-call windows, not
 //!   complete staging phases. Read includes synchronization/execution; never add it to waits.
-//! - `prepare_ns`, `image_build_ns`, `module_compile_ns`, `host_compile_ns`: cold startup,
-//!   outside `execution_ns`; do not amortize these as though every launch repeats compilation.
+//! - `prepare_ns`, `image_build_ns`, `kir_prepare.total_ns`, `module_compile_ns`,
+//!   `host_compile_ns`: cold startup, disjoint sequential windows outside `execution_ns`; do not
+//!   amortize these as though every launch repeats compilation. `kir_prepare` splits the session
+//!   preparation window containing `kir_session_units` and `ModuleSink::finish` (or `finish_cpu`)
+//!   into seven mutually disjoint buckets (`classification_lowering_ns`, `input_serialize_ns`,
+//!   `discovery_capability_ns`, `child_invoke_ns`, `response_parse_validate_ns`,
+//!   `sink_finalize_ns`, and `residual_ns`). First driver module load remains separate in
+//!   `cuda_driver_module_load_ns` (overlapping `execution_ns`). Absent `kir_prepare` means no KIR
+//!   session preparation ran or the artifact predates the block, not zero cost.
 //! - `gpu_busy_ns`: the GPU's own clock over completed device work; CUDA sums
 //!   per-launch event durations and reports per-batch idle as `wall_ns - gpu_busy_ns`.
 //! - `runtime.cpu_partitions.work`: CPU-only observations. `queue_residence_ns` sums
@@ -214,6 +221,10 @@ pub struct ColdStartMetadata {
     /// inputs included); never counts stale re-uploads or relayout re-sends.
     #[serde(default)]
     pub model_bytes_uploaded: u64,
+    /// Disjoint KIR session-preparation timings and process/program counts;
+    /// absent on kernel-free runs and older artifacts. Mirrors `device.kir_prepare`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kir_prepare: Option<DeviceKirPrepareMetadata>,
     /// Whether the run reused an already-open device session. Always `false`:
     /// every current route opens a fresh session per run.
     #[serde(default)]
@@ -320,9 +331,62 @@ pub struct DeviceMetadata {
     /// absent when the run had neither and in artifacts from before the block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kir: Option<DeviceKirMetadata>,
+    /// Disjoint KIR session-preparation timings and process/program counts;
+    /// absent when no KIR session preparation ran and in older artifacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kir_prepare: Option<DeviceKirPrepareMetadata>,
     /// Streaming accounting; defaults for device-stat artifacts written before this block.
     #[serde(default)]
     pub stream: DeviceStreamMetadata,
+}
+
+/// Disjoint timings and independent counts for KIR session preparation
+/// (`kir_session_units` through `ModuleSink::finish` or `finish_cpu`).
+///
+/// Parent interval: `total_ns`, disjoint from `image_build_ns`, `module_compile_ns`,
+/// `host_compile_ns`, and `execution_ns`. First driver module load remains separate
+/// in `cuda_driver_module_load_ns` (overlapping `execution_ns`).
+///
+/// All seven duration buckets are mutually disjoint (no nested duration added twice):
+/// `classification_lowering_ns + input_serialize_ns + discovery_capability_ns +
+/// child_invoke_ns + response_parse_validate_ns + sink_finalize_ns + residual_ns == total_ns`.
+///
+/// Independent counters avoid per-element logging: `emit_batch_sizes` maps each
+/// batch size (programs sent in one `emit` call) to its invocation count, with
+/// `sum(emit_batch_sizes.values()) == emit_processes`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct DeviceKirPrepareMetadata {
+    /// Total wall nanoseconds of the KIR session-preparation interval.
+    pub total_ns: u64,
+    /// `kir_session_units` wall time minus nested emitter phases.
+    /// Includes classification, lowering, and (on CPU) Cranelift printing/compilation.
+    pub classification_lowering_ns: u64,
+    /// KIR codec validation and input serialization/framing nanoseconds.
+    pub input_serialize_ns: u64,
+    /// Emitter discovery, `capabilities` subprocess execution, and validation nanoseconds.
+    pub discovery_capability_ns: u64,
+    /// Emitter `emit` subprocess spawn, pipe I/O, wait, and stderr refusal parsing nanoseconds.
+    pub child_invoke_ns: u64,
+    /// Emitter response JSON parsing, entry/signature validation, and `DispatchRecord` check.
+    pub response_parse_validate_ns: u64,
+    /// Non-emitter wall nanoseconds inside `ModuleSink::finish` or `ModuleSink::finish_cpu`.
+    pub sink_finalize_ns: u64,
+    /// Unattributed wall nanoseconds inside `total_ns` outside the six disjoint phases above.
+    pub residual_ns: u64,
+    /// Kernel units included in the device image build (`units.len()`).
+    pub image_kernel_count: u64,
+    /// Surviving KIR class programs prepared in `kir_units.units`.
+    pub prepared_class_programs: u64,
+    /// Histogram of `batch_size -> invocation_count` for attempted `emit` invocations.
+    pub emit_batch_sizes: std::collections::BTreeMap<u64, u64>,
+    /// Independent count of emitter `capabilities` subprocess invocations.
+    pub capability_processes: u64,
+    /// Independent count of emitter `emit` subprocess invocations attempted.
+    pub emit_processes: u64,
+    /// Distinct kernel entries launched during execution (`kir_launches` with `calls > 0`
+    /// union `old_path` with `launches > 0`).
+    pub distinct_launched_entries: u64,
 }
 
 /// Chunked-streaming counters and eligibility audit copied from the device receipt.

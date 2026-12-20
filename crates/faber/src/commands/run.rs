@@ -295,6 +295,7 @@ pub(super) fn cmd_run(
                             cuda_driver_module_load_ns: 0,
                             model_upload_ns: 0,
                             model_bytes_uploaded: 0,
+                            kir_prepare: None,
                             session_reuse: false,
                             execution_ns,
                         };
