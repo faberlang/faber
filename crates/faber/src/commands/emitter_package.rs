@@ -49,7 +49,7 @@ use super::phase_counts;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-fn relative_package_source(root: &Path, path: &Path) -> Result<String, Failure> {
+pub(super) fn relative_package_source(root: &Path, path: &Path) -> Result<String, Failure> {
     let path = path
         .strip_prefix(root)
         .map_err(|_| source_error("package module is outside the package root"))?;
@@ -504,7 +504,7 @@ fn count_carried_provider_snapshots(
 }
 
 #[cfg(feature = "hir-fhir")]
-fn prepare_package_module_hir_with_layout(
+pub(super) fn prepare_package_module_hir_with_layout(
     source: &str,
     unit: &radix::module::driver::AnalyzedModule,
     config: &radix::Config,
@@ -2198,7 +2198,7 @@ pub(super) fn prepare_from_incremental_package(
 }
 
 #[cfg(feature = "hir-fhir")]
-fn omitted_spellings_for_analyzed_node(
+pub(super) fn omitted_spellings_for_analyzed_node(
     importer: &str,
     id: &radix::program::analyze::ModuleId,
     node: &radix::program::analyze::AnalyzedProgramNode,
@@ -2255,7 +2255,7 @@ fn omitted_spellings_for_analyzed_node(
 }
 
 #[cfg(feature = "hir-fhir")]
-fn collect_observed_imports_from_contract(
+pub(super) fn collect_observed_imports_from_contract(
     from_file: &Path,
     contract: &radix::program::ir_cache::ResolvedImportContract,
     out: &mut Vec<radix::program::ir_cache::ObservedImport>,
@@ -2291,7 +2291,7 @@ fn collect_observed_imports_from_contract(
 }
 
 #[cfg(feature = "hir-fhir")]
-fn collect_observed_hir_imports(
+pub(super) fn collect_observed_hir_imports(
     from_file: &Path,
     analysis: &radix::module::driver::AnalyzedModule,
     out: &mut Vec<radix::program::ir_cache::ObservedImport>,
