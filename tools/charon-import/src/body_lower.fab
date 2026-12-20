@@ -5220,6 +5220,7 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
                             else {
                                 dv ← "variant §"(ev.faber_name)
                             }
+
                             break
                         }
                     }
