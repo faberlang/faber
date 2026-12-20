@@ -1,0 +1,267 @@
+{
+  "baselines_from_465": {
+    "radix_hir_faber_large_api_no_code_duplication": {
+      "byte_length": 259962083,
+      "decline_reason": "file_too_large",
+      "peak_rss_bytes": 161038336,
+      "status": "declined",
+      "wall_time_ms": 1104
+    },
+    "radix_hir_faber_small_api_default_structured": {
+      "byte_length": 4896137,
+      "peak_rss_bytes": 2437693440,
+      "rss_expansion_ratio": 497.9,
+      "status": "accepted",
+      "wall_time_ms": 15080
+    },
+    "scalar_control_warm": {
+      "byte_length": 68043,
+      "peak_rss_bytes": 171606016,
+      "status": "accepted",
+      "wall_time_ms": 1332
+    }
+  },
+  "binary": {
+    "build_command": "faber build --target clif --out-dir <tmp> tools/charon-import/src/clif_inspect.fab",
+    "full_package_build_command": "faber build --target clif --out-dir <tmp> tools/charon-import",
+    "new_rust_dependencies": 0,
+    "target": "clif"
+  },
+  "budgets": {
+    "max_peak_rss_bytes": 1610612736,
+    "max_wall_time_ms": 15000
+  },
+  "dedup_size_reduction": {
+    "radix_hir_faber_default_structured": {
+      "dedup_bytes": 77576491,
+      "no_dedup_bytes": 367246633,
+      "ratio": 4.73,
+      "reduction_percent": 78.9
+    },
+    "radix_hir_faber_no_code_duplication": {
+      "dedup_bytes": 56237285,
+      "no_dedup_bytes": 260026466,
+      "ratio": 4.62,
+      "reduction_percent": 78.4
+    },
+    "scalar_fixture": {
+      "dedup_bytes": 47898,
+      "no_dedup_bytes": 68043,
+      "ratio": 1.42,
+      "reduction_percent": 29.6
+    }
+  },
+  "epic": "#654",
+  "issue": "#655",
+  "notes": [
+    "All measurements recorded on Darwin arm64 with faber 1.40.0-edge native CLIF backend and Charon 0.1.343.",
+    "Small files (<= 4 MiB) use full byte-by-byte UTF-8, depth, and truncation scanning via norma:fs.reader.",
+    "Large files (> 4 MiB) use indexed section scanning via norma:fs.find (O(1) Rust window), targeted norma:fs.read_range slices, zero-DOM fast name/dedup parsing, and streaming norma:fs.digest_file SHA-256.",
+    "No bulk LLBC files or temporary build outputs are committed to the repository."
+  ],
+  "runs": [
+    {
+      "byte_length": 67375,
+      "counts": {
+        "error": 0,
+        "foreign": 6,
+        "fun": 7,
+        "global": 1,
+        "local": 2,
+        "missing": 0,
+        "ok": 8,
+        "skipped": 3,
+        "type": 3
+      },
+      "encoding_mode": "untagged",
+      "fixture": "fixtures/charon/scalar/scalar.llbc.json",
+      "max_depth_seen": 42,
+      "peak_rss_bytes": 12255232,
+      "resolved_roots": [
+        "fun:0",
+        "fun:1"
+      ],
+      "sha256": "ffc24dcd1f8cce973a2758a7277f59058fe41e1b0f3c2089387d28465ccf144d",
+      "status": "accepted",
+      "wall_time_ms": 10
+    },
+    {
+      "byte_length": 47898,
+      "counts": {
+        "error": 0,
+        "foreign": 6,
+        "fun": 7,
+        "global": 1,
+        "local": 2,
+        "missing": 0,
+        "ok": 8,
+        "skipped": 3,
+        "type": 3
+      },
+      "dedup": {
+        "backrefs": 17,
+        "resolved": 17,
+        "unresolved": 0,
+        "value_defs": 50
+      },
+      "encoding_mode": "deduplicated",
+      "fixture": "<tmp>/scalar-dedup.llbc.json",
+      "max_depth_seen": 43,
+      "peak_rss_bytes": 10797056,
+      "resolved_roots": [
+        "fun:0",
+        "fun:1"
+      ],
+      "sha256": "f5d1a586cc35f2e2fd761a70be7568af9fa1a8b44d2ad1944cf394e3dcc7d94a",
+      "status": "accepted",
+      "wall_time_ms": 10
+    },
+    {
+      "byte_length": 67558,
+      "counts": {
+        "error": 0,
+        "foreign": 6,
+        "fun": 8,
+        "global": 1,
+        "local": 2,
+        "missing": 0,
+        "ok": 8,
+        "skipped": 3,
+        "type": 2
+      },
+      "encoding_mode": "untagged",
+      "fixture": "fixtures/charon/calendar/expanded.llbc.json",
+      "max_depth_seen": 31,
+      "peak_rss_bytes": 12648448,
+      "resolved_roots": [
+        "fun:0"
+      ],
+      "sha256": "8b64fcc2afd3f8e8329a60b4b5a0c0e0772779e479ed2222a4432a9ac56fdfb9",
+      "status": "accepted",
+      "wall_time_ms": 10
+    },
+    {
+      "byte_length": 195835,
+      "counts": {
+        "error": 0,
+        "foreign": 15,
+        "fun": 9,
+        "global": 7,
+        "local": 3,
+        "missing": 0,
+        "ok": 18,
+        "skipped": 11,
+        "type": 13
+      },
+      "encoding_mode": "untagged",
+      "fixture": "fixtures/charon/hamming/specialized.llbc.json",
+      "max_depth_seen": 44,
+      "peak_rss_bytes": 18464768,
+      "resolved_roots": [
+        "fun:0"
+      ],
+      "sha256": "217f55a774787255b5633f52bc0884c71eb8995f304b9c07bc89139c382966cd",
+      "status": "accepted",
+      "wall_time_ms": 20
+    },
+    {
+      "byte_length": 56237285,
+      "counts": {
+        "error": 0,
+        "foreign": 951,
+        "fun": 1846,
+        "global": 1436,
+        "local": 2129,
+        "missing": 0,
+        "ok": 3080,
+        "skipped": 828,
+        "type": 626
+      },
+      "crate_name": "radix_hir_faber",
+      "dedup": {
+        "backrefs": 4251,
+        "resolved": 4210,
+        "unresolved": 41,
+        "value_defs": 7540
+      },
+      "encoding_mode": "deduplicated",
+      "fixture": "crates/radix-hir-faber::FaberCodegen::generate (dedup + --no-code-duplication)",
+      "peak_memory_footprint_bytes": 277545776,
+      "peak_rss_bytes": 282722304,
+      "resolved_roots": [
+        "fun:0"
+      ],
+      "sha256": "a095dcad058faeb9f50226144fc6939b45225fa7089a13c89c6841d2be42dd95",
+      "status": "accepted",
+      "trait_decl_count": 57,
+      "trait_impl_count": 751,
+      "wall_time_ms": 1490
+    },
+    {
+      "byte_length": 77576491,
+      "counts": {
+        "error": 0,
+        "foreign": 951,
+        "fun": 1846,
+        "global": 1436,
+        "local": 2129,
+        "missing": 0,
+        "ok": 3080,
+        "skipped": 828,
+        "type": 626
+      },
+      "crate_name": "radix_hir_faber",
+      "dedup": {
+        "backrefs": 4251,
+        "resolved": 4210,
+        "unresolved": 41,
+        "value_defs": 7540
+      },
+      "encoding_mode": "deduplicated",
+      "fixture": "crates/radix-hir-faber::FaberCodegen::generate (dedup + default structured)",
+      "peak_memory_footprint_bytes": 277103408,
+      "peak_rss_bytes": 282279936,
+      "resolved_roots": [
+        "fun:0"
+      ],
+      "sha256": "caffdd8fa66f257dc3ff8f5a761c8ece2a6ff478a724acc5cdbeec5354e03d30",
+      "status": "accepted",
+      "trait_decl_count": 57,
+      "trait_impl_count": 751,
+      "wall_time_ms": 1190
+    },
+    {
+      "byte_length": 260026466,
+      "counts": {
+        "error": 0,
+        "foreign": 951,
+        "fun": 1846,
+        "global": 1436,
+        "local": 2129,
+        "missing": 0,
+        "ok": 3080,
+        "skipped": 828,
+        "type": 626
+      },
+      "crate_name": "radix_hir_faber",
+      "encoding_mode": "untagged",
+      "fixture": "crates/radix-hir-faber::FaberCodegen::generate (--no-dedup + --no-code-duplication)",
+      "peak_memory_footprint_bytes": 297304928,
+      "peak_rss_bytes": 302448640,
+      "resolved_roots": [
+        "fun:0"
+      ],
+      "sha256": "6b3968e7ef0cd41917ad9f4bdc6871cef61e40d80ed9e4cec5cdd5e947741377",
+      "status": "accepted",
+      "trait_decl_count": 57,
+      "trait_impl_count": 751,
+      "wall_time_ms": 3530
+    }
+  ],
+  "schema_version": "1",
+  "toolchain": {
+    "charon_version": "0.1.343",
+    "faber_version": "1.40.0-edge",
+    "host_os_arch": "Darwin arm64"
+  }
+}

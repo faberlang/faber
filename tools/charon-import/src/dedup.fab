@@ -1,0 +1,1397 @@
++++ toml
+locale = "en"
+
++++ faber
+# Charon 0.1.343 Deduplicated<T> AST encoding support (`Untagged`, `Value: [id, T]`, `Deduplicated: id`).
+# Supports both `--no-dedup-serialized-ast` and default deduplicated LLBC files across per-type ID spaces.
+
+import from "norma:value"
+
+@ public
+const string MODE_UNTAGGED = "untagged"
+
+@ public
+const string MODE_DEDUPLICATED = "deduplicated"
+
+@ public
+const string MODE_MIXED = "mixed"
+
+@ public
+const string NS_NAME = "name"
+
+@ public
+const string NS_TYPE = "type"
+
+@ public
+const string NS_SPAN = "span"
+
+@ public
+const string NS_TRAIT_DECL_REF = "trait_decl_ref"
+
+@ public
+const string NS_TRAIT_REF = "trait_ref"
+
+@ public
+const string NS_CONST_EXPR = "const_expr"
+
+@ public
+const string NS_LAYOUT_EXPR = "layout_expr"
+
+@ public
+const string NS_BOOL_EXPR = "bool_expr"
+
+@ public
+const string NS_GENERIC = "generic"
+
+@ public
+const string WRAPPER_UNTAGGED = "untagged"
+
+@ public
+const string WRAPPER_VALUE = "value"
+
+@ public
+const string WRAPPER_DEDUPLICATED = "deduplicated"
+
+@ public
+const string WRAPPER_PLAIN = "plain"
+
+@ public
+const int MAX_RESOLVE_DEPTH = 256
+
+@ public
+class DedupStats {
+    mut int untagged_count = 0
+    mut int value_def_count = 0
+    mut int backref_count = 0
+    mut int resolved_count = 0
+    mut int unresolved_count = 0
+}
+
+@ public
+class DedupTable {
+    mut map<string, value> ns_name = empty
+    mut map<string, value> ns_type = empty
+    mut map<string, value> ns_span = empty
+    mut map<string, value> ns_trait_decl_ref = empty
+    mut map<string, value> ns_trait_ref = empty
+    mut map<string, value> ns_const_expr = empty
+    mut map<string, value> ns_layout_expr = empty
+    mut map<string, value> ns_bool_expr = empty
+    mut map<string, value> ns_generic = empty
+    mut map<string, string> name_paths = empty
+    mut map<string, string> type_labels = empty
+    mut DedupStats stats
+}
+
+@ public
+class UnwrapResult {
+    let string wrapper_kind
+    let int ∪ none def_id
+    let value resolved
+    let bool ok
+    let string ∪ none error
+}
+
+@ public
+fn new_table() → DedupTable {
+    return DedupTable { stats ← DedupStats {} }
+}
+
+@ public
+fn encoding_mode(DedupTable tbl) → string {
+    let bool has_untagged ← tbl.stats.untagged_count ≻ 0
+    let bool has_dedup ← tbl.stats.value_def_count ≻ 0 or tbl.stats.backref_count ≻ 0
+
+    if has_dedup and has_untagged {
+        return MODE_MIXED
+    }
+
+    if has_dedup {
+        return MODE_DEDUPLICATED
+    }
+
+    return MODE_UNTAGGED
+}
+
+@ public
+fn encoding_mode_from_counts(int untagged_count, int value_def_count, int backref_count) → string {
+    let bool has_dedup ← value_def_count ≻ 0 or backref_count ≻ 0
+
+    if has_dedup and untagged_count ≻ 0 {
+        return MODE_MIXED
+    }
+
+    if has_dedup {
+        return MODE_DEDUPLICATED
+    }
+
+    return MODE_UNTAGGED
+}
+
+fn single_key_map(value node, string key) → bool {
+    if node ⊭ map<string, value> then return false
+
+    let map<string, value> m ↤ node ⊥ empty
+    return m.length() ≡ 1 and m.has(key)
+}
+
+@ public
+fn is_untagged_wrapper(value node) → bool {
+    return single_key_map(node, "Untagged")
+}
+
+@ public
+fn is_dedup_value_wrapper(value node) → bool {
+    if ¬ single_key_map(node, "Value") then return false
+
+    let value inner ← value.get(node, "Value")
+
+    if inner ⊭ list<value> then return false
+
+    let list<value> pair ↤ inner ⊥ []
+
+    if pair.length() ≢ 2 then return false
+
+    return pair[0] ⊨ int
+}
+
+@ public
+fn is_dedup_backref(value node) → bool {
+    if ¬ single_key_map(node, "Deduplicated") then return false
+
+    let value id_val ← value.get(node, "Deduplicated")
+    return id_val ⊨ int
+}
+
+@ public
+fn classify_wrapper_kind(value node) → string {
+    if is_untagged_wrapper(node) then return WRAPPER_UNTAGGED
+
+    if is_dedup_value_wrapper(node) then return WRAPPER_VALUE
+
+    if is_dedup_backref(node) then return WRAPPER_DEDUPLICATED
+
+    return WRAPPER_PLAIN
+}
+
+fn store_entry(mut DedupTable tbl, string ns, string key, value inner) → void {
+    if ns ≡ NS_NAME {
+        tbl.ns_name[key] ← inner
+    }
+    elif ns ≡ NS_TYPE {
+        tbl.ns_type[key] ← inner
+    }
+    elif ns ≡ NS_SPAN {
+        tbl.ns_span[key] ← inner
+    }
+    elif ns ≡ NS_TRAIT_DECL_REF {
+        tbl.ns_trait_decl_ref[key] ← inner
+    }
+    elif ns ≡ NS_TRAIT_REF {
+        tbl.ns_trait_ref[key] ← inner
+    }
+    elif ns ≡ NS_CONST_EXPR {
+        tbl.ns_const_expr[key] ← inner
+    }
+    elif ns ≡ NS_LAYOUT_EXPR {
+        tbl.ns_layout_expr[key] ← inner
+    }
+    elif ns ≡ NS_BOOL_EXPR {
+        tbl.ns_bool_expr[key] ← inner
+    }
+    else {
+        tbl.ns_generic[key] ← inner
+    }
+}
+
+fn lookup_entry(DedupTable tbl, string ns, string key) → value ∪ none {
+    mut value found ← null
+
+    if ns ≡ NS_NAME {
+        found ← tbl.ns_name.get(key)
+    }
+    elif ns ≡ NS_TYPE {
+        found ← tbl.ns_type.get(key)
+    }
+    elif ns ≡ NS_SPAN {
+        found ← tbl.ns_span.get(key)
+    }
+    elif ns ≡ NS_TRAIT_DECL_REF {
+        found ← tbl.ns_trait_decl_ref.get(key)
+    }
+    elif ns ≡ NS_TRAIT_REF {
+        found ← tbl.ns_trait_ref.get(key)
+    }
+    elif ns ≡ NS_CONST_EXPR {
+        found ← tbl.ns_const_expr.get(key)
+    }
+    elif ns ≡ NS_LAYOUT_EXPR {
+        found ← tbl.ns_layout_expr.get(key)
+    }
+    elif ns ≡ NS_BOOL_EXPR {
+        found ← tbl.ns_bool_expr.get(key)
+    }
+    else {
+        found ← tbl.ns_generic.get(key)
+    }
+
+    if found ⊨ none then return null
+
+    return found
+}
+
+@ public
+fn unwrap_node(mut DedupTable tbl, string ns, value node) → UnwrapResult {
+    if is_untagged_wrapper(node) {
+        tbl.stats.untagged_count ↑
+        let value inner ← value.get(node, "Untagged")
+        return UnwrapResult { wrapper_kind ← WRAPPER_UNTAGGED, def_id ← null, resolved ← inner, ok ← true, error ← null }
+    }
+
+    if is_dedup_value_wrapper(node) {
+        let value raw_pair ← value.get(node, "Value")
+        let list<value> pair ↤ raw_pair ⊥ []
+        let int did ← pair[0] ↦ int ⊥ -1
+        let value inner ← pair[1]
+        tbl.stats.value_def_count ↑
+        store_entry(mut tbl, ns, "§"(did), inner)
+        return UnwrapResult { wrapper_kind ← WRAPPER_VALUE, def_id ← did, resolved ← inner, ok ← true, error ← null }
+    }
+
+    if is_dedup_backref(node) {
+        let int did ← value.get(node, "Deduplicated") ↦ int ⊥ -1
+        tbl.stats.backref_count ↑
+        let value ∪ none found ← lookup_entry(tbl, ns, "§"(did))
+
+        if found ≢ null {
+            tbl.stats.resolved_count ↑
+            return UnwrapResult { wrapper_kind ← WRAPPER_DEDUPLICATED, def_id ← did, resolved ← found, ok ← true, error ← null }
+        }
+
+        tbl.stats.unresolved_count ↑
+        return UnwrapResult { wrapper_kind ← WRAPPER_DEDUPLICATED, def_id ← did, resolved ← node, ok ← false, error ← "unresolved deduplicated backref §:§"(ns, did) }
+    }
+
+    return UnwrapResult { wrapper_kind ← WRAPPER_PLAIN, def_id ← null, resolved ← node, ok ← true, error ← null }
+}
+
+@ public
+fn register_name_path(mut DedupTable tbl, int def_id, string path) → void {
+    tbl.name_paths["§"(def_id)] ← path
+}
+
+@ public
+fn lookup_name_path(DedupTable tbl, int def_id) → string ∪ none {
+    return tbl.name_paths.get("§"(def_id))
+}
+
+fn ascii_lower(string s) → string {
+    let list<b8> src ↤ s
+    mut list<b8> out ← []
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw_byte)
+        }
+    }
+
+    return out ↦ string ⊥ s
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn format_scalar_label(value scalar_val) → string {
+    if scalar_val ⊨ string {
+        let string s ← scalar_val ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return "bool"
+
+        if s ≡ "Char" then return "char"
+
+        return s
+    }
+
+    let value int_val ← value.get(scalar_val, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        let value sv ← value.get(int_val, "Signed")
+
+        if sv ⊨ string then return ascii_lower(sv ↦ string ⊥ "")
+
+        let value uv ← value.get(int_val, "Unsigned")
+
+        if uv ⊨ string then return ascii_lower(uv ↦ string ⊥ "")
+    }
+
+    let value flt_val ← value.get(scalar_val, "Float")
+
+    if flt_val ⊨ string then return ascii_lower(flt_val ↦ string ⊥ "")
+
+    let string ∪ none k ← first_map_key(scalar_val)
+
+    if k ≢ null then return k
+
+    return "scalar"
+}
+
+fn format_ident_pair(value ident_val) → string {
+    if ident_val ⊨ string then return ident_val ↦ string ⊥ ""
+
+    if ident_val ⊭ list<value> then return "unknown"
+
+    let list<value> parts ↤ ident_val ⊥ []
+
+    if parts.length() ≡ 0 or parts[0] ⊭ string then return "unknown"
+
+    let string base ← parts[0] ↦ string ⊥ ""
+
+    if parts.length() ≽ 2 and parts[1] ⊨ int {
+        let int disambig ← parts[1] ↦ int ⊥ 0
+
+        if disambig ≢ 0 then return "§#§"(base, disambig)
+    }
+
+    return base
+}
+
+fn format_builtin_segment(value builtin_val) → string {
+    if builtin_val ⊭ list<value> then return "Builtin"
+
+    let list<value> parts ↤ builtin_val ⊥ []
+
+    if parts.length() ≡ 0 then return "Builtin"
+
+    mut string bname ← "Builtin"
+
+    if parts[0] ⊨ string {
+        bname ← parts[0] ↦ string ⊥ "Builtin"
+    }
+    elif parts[0] ⊨ map<string, value> {
+        let value tval ← value.get(parts[0], "Tuple")
+
+        if tval ⊨ int {
+            bname ← "Tuple(§)"(tval ↦ int ⊥ 0)
+        }
+        else {
+            let string ∪ none k ← first_map_key(parts[0])
+
+            if k ≢ null {
+                bname ← k
+            }
+        }
+    }
+
+    if parts.length() ≽ 2 and parts[1] ⊨ int {
+        let int dis ← parts[1] ↦ int ⊥ 0
+
+        if dis ≢ 0 then return "§#§"(bname, dis)
+    }
+
+    return bname
+}
+
+fn format_adt_label(mut DedupTable tbl, value adt_val, int depth) → string {
+    let value builtin_val ← value.get(adt_val, "builtin")
+
+    if builtin_val ⊨ string {
+        let string bname ← builtin_val ↦ string ⊥ ""
+
+        if bname ≡ "Tuple" {
+            let value types_val ← value.get(value.get(adt_val, "generics"), "types")
+
+            if types_val ⊨ list<value> {
+                let list<value> ts ↤ types_val ⊥ []
+                mut list<string> parts ← []
+
+                for from ts let t {
+                    parts.append(resolve_type_text_rec(mut tbl, t, depth + 1))
+                }
+
+                return "(§)"(parts.join(", "))
+            }
+        }
+
+        return bname
+    }
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊨ int {
+        return "type:§"(id_val ↦ int ⊥ -1)
+    }
+
+    return "Adt"
+}
+
+fn format_ref_label(mut DedupTable tbl, value raw, int depth) → string ∪ none {
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊨ list<value> {
+        let list<value> parts ↤ ref_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            let string inner ← resolve_type_text_rec(mut tbl, parts[1], depth + 1)
+            let bool is_mut ← parts.length() ≽ 3 and parts[2] ⊨ string and parts[2] ↦ string ⊥ "" ≡ "Mut"
+            return when is_mut then "&mut §"(inner) else "&§"(inner)
+        }
+    }
+
+    let value ptr_val ← value.get(raw, "RawPtr")
+
+    if ptr_val ⊨ list<value> {
+        let list<value> parts ↤ ptr_val ⊥ []
+
+        if parts.length() ≽ 2 {
+            let string inner ← resolve_type_text_rec(mut tbl, parts[0], depth + 1)
+            let bool is_mut ← parts[1] ⊨ string and parts[1] ↦ string ⊥ "" ≡ "Mut"
+            return when is_mut then "*mut §"(inner) else "*const §"(inner)
+        }
+    }
+
+    return null
+}
+
+fn resolve_type_text_rec(mut DedupTable tbl, value node, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    let UnwrapResult uw ← unwrap_node(mut tbl, NS_TYPE, node)
+
+    if uw.wrapper_kind ≡ WRAPPER_DEDUPLICATED and uw.def_id ≢ null {
+        let string ∪ none cached ← tbl.type_labels.get("§"(uw.def_id))
+
+        if cached ≢ null then return cached
+    }
+
+    if ¬ uw.ok and uw.def_id ≢ null {
+        return "type_ref:§"(uw.def_id)
+    }
+
+    let string label ← format_type_inner(mut tbl, uw.resolved, depth)
+
+    if uw.wrapper_kind ≡ WRAPPER_VALUE and uw.def_id ≢ null {
+        tbl.type_labels["§"(uw.def_id)] ← label
+    }
+
+    return label
+}
+
+fn format_type_inner(mut DedupTable tbl, value raw, int depth) → string {
+    if raw ⊨ string {
+        let string s ← raw ↦ string ⊥ ""
+        return when s ≡ "Never" then "!" else s
+    }
+
+    if raw ⊭ map<string, value> then return "unknown"
+
+    let value scalar_val ← value.get(raw, "Scalar")
+
+    if scalar_val ⊭ none then return format_scalar_label(scalar_val)
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> then return format_adt_label(mut tbl, adt_val, depth)
+
+    let string ∪ none ptr ← format_ref_label(mut tbl, raw, depth)
+
+    if ptr ≢ null then return ptr
+
+    if value.get(raw, "TypeVar") ⊭ none then return "T"
+
+    let string ∪ none key ← first_map_key(raw)
+
+    if key ≢ null then return key
+
+    return "unknown"
+}
+
+@ public
+fn resolve_type_text(mut DedupTable tbl, value node) → string {
+    return resolve_type_text_rec(mut tbl, node, 0)
+}
+
+fn format_impl_segment(mut DedupTable tbl, value impl_val, int depth) → string {
+    let value inherent_val ← value.get(impl_val, "Inherent")
+
+    if inherent_val ⊭ none {
+        let value ty_node ← when inherent_val ⊨ map<string, value> and value.get(inherent_val, "ty") ⊭ none then value.get(inherent_val, "ty") else inherent_val
+        return "<impl §>"(resolve_type_text_rec(mut tbl, ty_node, depth + 1))
+    }
+
+    let value ty_impl_val ← value.get(impl_val, "Ty")
+
+    if ty_impl_val ⊨ map<string, value> {
+        let value sb ← value.get(ty_impl_val, "skip_binder")
+        let value ty_node ← when sb ⊭ none then sb else ty_impl_val
+        return "<impl §>"(resolve_type_text_rec(mut tbl, ty_node, depth + 1))
+    }
+
+    let value trait_val ← value.get(impl_val, "Trait")
+
+    if trait_val ⊨ map<string, value> {
+        let UnwrapResult uw_trait ← unwrap_node(mut tbl, NS_TRAIT_DECL_REF, value.get(trait_val, "impl_trait"))
+        let value skip_binder ← value.get(uw_trait.resolved, "skip_binder")
+        let value target_ref ← when skip_binder ⊭ none then skip_binder else uw_trait.resolved
+        let value tid_val ← value.get(target_ref, "id")
+        let string trait_name ← when tid_val ⊨ int then "trait:§"(tid_val ↦ int ⊥ -1) else "Trait"
+        let value types_val ← value.get(value.get(target_ref, "generics"), "types")
+
+        if types_val ⊨ list<value> {
+            let list<value> ts ↤ types_val ⊥ []
+
+            if ts.length() ≽ 1 {
+                let string self_ty ← resolve_type_text_rec(mut tbl, ts[0], depth + 1)
+                return "<impl § for §>"(trait_name, self_ty)
+            }
+        }
+
+        return "<impl §>"(trait_name)
+    }
+
+    return "Impl"
+}
+
+fn format_name_elem_text(mut DedupTable tbl, value elem, int depth) → string {
+    if elem ⊭ map<string, value> {
+        return when elem ⊨ string then elem ↦ string ⊥ "" else "unknown"
+    }
+
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊭ none then return format_ident_pair(ident_val)
+
+    let value crate_val ← value.get(elem, "Crate")
+
+    if crate_val ⊨ string then return crate_val ↦ string ⊥ ""
+
+    let value dis_val ← value.get(elem, "Disambiguator")
+
+    if dis_val ⊨ int then return "#§"(dis_val ↦ int ⊥ 0)
+
+    let value builtin_val ← value.get(elem, "Builtin")
+
+    if builtin_val ⊭ none then return format_builtin_segment(builtin_val)
+
+    let value impl_val ← value.get(elem, "Impl")
+
+    if impl_val ⊨ map<string, value> then return format_impl_segment(mut tbl, impl_val, depth)
+
+    let value type_elem ← value.get(elem, "Type")
+
+    if type_elem ⊭ none then return "<impl §>"(resolve_type_text_rec(mut tbl, type_elem, depth + 1))
+
+    let string ∪ none k ← first_map_key(elem)
+
+    if k ≢ null then return k
+
+    return "unknown"
+}
+
+fn resolve_name_text_rec(mut DedupTable tbl, value node, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    if node ⊨ none then return ""
+
+    let UnwrapResult uw ← unwrap_node(mut tbl, NS_NAME, node)
+
+    if uw.wrapper_kind ≡ WRAPPER_DEDUPLICATED and uw.def_id ≢ null {
+        let string ∪ none cached ← tbl.name_paths.get("§"(uw.def_id))
+
+        if cached ≢ null then return cached
+    }
+
+    if ¬ uw.ok and uw.def_id ≢ null {
+        return "name_ref:§"(uw.def_id)
+    }
+
+    let value inner ← uw.resolved
+
+    if inner ⊭ map<string, value> then return ""
+
+    let value elem ← value.get(inner, "elem")
+
+    if elem ⊨ none then return ""
+
+    let string seg ← format_name_elem_text(mut tbl, elem, depth)
+    let value parent_val ← value.get(inner, "parent")
+    mut string full ← seg
+
+    if parent_val ⊭ none {
+        let string prefix ← resolve_name_text_rec(mut tbl, parent_val, depth + 1)
+
+        if prefix.length() ≻ 0 {
+            full ← "§::§"(prefix, seg)
+        }
+    }
+
+    if uw.wrapper_kind ≡ WRAPPER_VALUE and uw.def_id ≢ null {
+        tbl.name_paths["§"(uw.def_id)] ← full
+    }
+
+    return full
+}
+
+@ public
+fn resolve_name_text(mut DedupTable tbl, value node) → string {
+    return resolve_name_text_rec(mut tbl, node, 0)
+}
+
+@ public
+fn register_raw_name_json(mut DedupTable tbl, string raw_json) → string {
+    return register_raw_name_fast(mut tbl, raw_json)
+}
+
+class FastCursor {
+    let string src
+    let list<b8> bytes
+    let int len
+    mut int pos = 0
+}
+
+fn make_cursor(string src, int start_pos) → FastCursor {
+    let list<b8> raw ↤ src
+    return FastCursor { src ← src, bytes ← raw, len ← raw.length(), pos ← start_pos }
+}
+
+fn fc_byte(FastCursor c, int idx) → int {
+    if idx ≺ 0 or idx ≽ c.len then return -1
+
+    return (c.bytes[idx] ↦ u8) ↦ int
+}
+
+fn fc_skip_ws(mut FastCursor c) → void {
+    for ∞ while c.pos ≺ c.len {
+        let int b ← fc_byte(c, c.pos)
+
+        if b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9 {
+            c.pos ↑
+        }
+        else {
+            break
+        }
+    }
+}
+
+fn fc_read_string(mut FastCursor c) → string {
+    fc_skip_ws(mut c)
+
+    if fc_byte(c, c.pos) ≢ 34 then return ""
+
+    c.pos ↑
+    mut list<b8> buf ← []
+    mut bool esc ← false
+
+    for ∞ while c.pos ≺ c.len {
+        let int b ← fc_byte(c, c.pos)
+        c.pos ↑
+
+        if esc {
+            esc ← false
+            buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif b ≡ 92 {
+            esc ← true
+        }
+        elif b ≡ 34 {
+            break
+        }
+        else {
+            buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+        }
+    }
+
+    return buf ↦ string ⊥ ""
+}
+
+fn fc_read_int(mut FastCursor c) → int {
+    fc_skip_ws(mut c)
+    mut int sign ← 1
+
+    if fc_byte(c, c.pos) ≡ 45 {
+        sign ← -1
+        c.pos ↑
+    }
+
+    mut int acc ← 0
+
+    for ∞ while c.pos ≺ c.len {
+        let int b ← fc_byte(c, c.pos)
+
+        if b ≽ 48 and b ≼ 57 {
+            acc ← acc * 10 + (b - 48)
+            c.pos ↑
+        }
+        else {
+            break
+        }
+    }
+
+    return sign * acc
+}
+
+fn fc_skip_value_and_capture(mut FastCursor c) → string {
+    fc_skip_ws(mut c)
+    let int start ← c.pos
+    mut int depth ← 0
+    mut bool in_str ← false
+    mut bool esc ← false
+
+    for ∞ while c.pos ≺ c.len {
+        let int b ← fc_byte(c, c.pos)
+
+        if in_str {
+            c.pos ↑
+
+            if esc {
+                esc ← false
+            }
+            elif b ≡ 92 {
+                esc ← true
+            }
+            elif b ≡ 34 {
+                in_str ← false
+
+                if depth ≡ 0 then break
+            }
+        }
+        elif b ≡ 34 {
+            in_str ← true
+            c.pos ↑
+        }
+        elif b ≡ 123 or b ≡ 91 {
+            depth ↑
+            c.pos ↑
+        }
+        elif b ≡ 125 or b ≡ 93 {
+            if depth ≡ 0 then break
+
+            depth ↓
+            c.pos ↑
+
+            if depth ≡ 0 then break
+        }
+        elif depth ≡ 0 and b ≡ 44 {
+            break
+        }
+        else {
+            c.pos ↑
+        }
+    }
+
+    return c.src.slice(start, c.pos) ⊥ ""
+}
+
+fn fc_expect_byte(mut FastCursor c, int expected) → bool {
+    fc_skip_ws(mut c)
+
+    if fc_byte(c, c.pos) ≡ expected {
+        c.pos ↑
+        return true
+    }
+
+    return false
+}
+
+fn extract_impl_label_from_raw(string raw_elem) → string {
+    if raw_elem.contains(«"Inherent"») or raw_elem.contains(«"InherentImplBlock"») or raw_elem.contains(«"Ty"») {
+        let int ∪ none adt_pos ← raw_elem.find(«"Adt":{"id":»)
+
+        if adt_pos ≢ null {
+            let int start ← adt_pos + 12
+            let string tail ← raw_elem.slice(start, raw_elem.length()) ⊥ ""
+            mut FastCursor tc ← make_cursor(tail, 0)
+            let int tid ← fc_read_int(mut tc)
+            return "<impl type:§>"(tid)
+        }
+
+        return "<impl>"
+    }
+
+    if raw_elem.contains(«"Trait"») {
+        return "<impl Trait>"
+    }
+
+    return "Impl"
+}
+
+fn parse_fast_elem(mut FastCursor c) → string {
+    fc_skip_ws(mut c)
+    let string raw_elem ← fc_skip_value_and_capture(mut c)
+
+    if raw_elem.starts_with(«{"Ident":["») {
+        mut FastCursor ec ← make_cursor(raw_elem, 10)
+        let string ident ← fc_read_string(mut ec)
+        let bool ? ← fc_expect_byte(mut ec, 44)
+        let int dis ← fc_read_int(mut ec)
+
+        if dis ≢ 0 then return "§#§"(ident, dis)
+
+        return ident
+    }
+
+    if raw_elem.starts_with(«{"Crate":"») {
+        mut FastCursor ec ← make_cursor(raw_elem, 9)
+        return fc_read_string(mut ec)
+    }
+
+    if raw_elem.starts_with(«{"Disambiguator":») {
+        mut FastCursor ec ← make_cursor(raw_elem, 17)
+        return "#§"(fc_read_int(mut ec))
+    }
+
+    if raw_elem.starts_with(«{"Impl":») {
+        return extract_impl_label_from_raw(raw_elem)
+    }
+
+    if raw_elem.starts_with(«{"Builtin":[») {
+        return "Builtin"
+    }
+
+    if raw_elem.starts_with(«{"Type":») {
+        return "<impl>"
+    }
+
+    return "unknown"
+}
+
+fn parse_fast_name_inner(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    fc_skip_ws(mut c)
+
+    if fc_byte(c, c.pos) ≢ 123 then return ""
+
+    c.pos ↑
+    mut string parent_path ← ""
+    mut string elem_seg ← ""
+
+    for ∞ while c.pos ≺ c.len {
+        fc_skip_ws(mut c)
+
+        if fc_byte(c, c.pos) ≡ 125 {
+            c.pos ↑
+            break
+        }
+
+        let string key ← fc_read_string(mut c)
+
+        if key.length() ≡ 0 {
+            c.pos ↑
+            continue
+        }
+
+        let bool ? ← fc_expect_byte(mut c, 58)
+
+        if key ≡ "parent" {
+            fc_skip_ws(mut c)
+
+            if fc_byte(c, c.pos) ≡ 110 {
+                c.pos ← c.pos + 4
+            }
+            else {
+                parent_path ← parse_fast_name(mut tbl, mut c, depth + 1)
+            }
+        }
+        elif key ≡ "elem" {
+            elem_seg ← parse_fast_elem(mut c)
+        }
+        else {
+            let string ? ← fc_skip_value_and_capture(mut c)
+        }
+
+        fc_skip_ws(mut c)
+
+        if fc_byte(c, c.pos) ≡ 44 {
+            c.pos ↑
+        }
+    }
+
+    if parent_path.length() ≻ 0 and elem_seg.length() ≻ 0 {
+        return "§::§"(parent_path, elem_seg)
+    }
+
+    return elem_seg
+}
+
+fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    fc_skip_ws(mut c)
+    let int first ← fc_byte(c, c.pos)
+
+    if first ≡ 110 {
+        c.pos ← c.pos + 4
+        return ""
+    }
+
+    if first ≢ 123 then return ""
+
+    c.pos ↑
+    let string tag ← fc_read_string(mut c)
+    let bool ? ← fc_expect_byte(mut c, 58)
+    mut string result ← ""
+
+    if tag ≡ "Untagged" {
+        tbl.stats.untagged_count ↑
+        result ← parse_fast_name_inner(mut tbl, mut c, depth + 1)
+    }
+    elif tag ≡ "Value" {
+        let bool ? ← fc_expect_byte(mut c, 91)
+        let int did ← fc_read_int(mut c)
+        let bool ? ← fc_expect_byte(mut c, 44)
+        tbl.stats.value_def_count ↑
+        result ← parse_fast_name_inner(mut tbl, mut c, depth + 1)
+        let bool ? ← fc_expect_byte(mut c, 93)
+        tbl.name_paths["§"(did)] ← result
+    }
+    elif tag ≡ "Deduplicated" {
+        let int did ← fc_read_int(mut c)
+        tbl.stats.backref_count ↑
+        let string ∪ none cached ← tbl.name_paths.get("§"(did))
+
+        if cached ≢ null {
+            tbl.stats.resolved_count ↑
+            result ← cached
+        }
+        else {
+            tbl.stats.unresolved_count ↑
+            result ← "name_ref:§"(did)
+        }
+    }
+    else {
+        let string ? ← fc_skip_value_and_capture(mut c)
+    }
+
+    let bool ? ← fc_expect_byte(mut c, 125)
+    return result
+}
+
+@ public
+fn register_raw_name_fast(mut DedupTable tbl, string raw_json) → string {
+    let string trimmed ← raw_json.trim()
+
+    if trimmed.length() ≡ 0 or trimmed ≡ "null" then return ""
+
+    mut FastCursor c ← make_cursor(trimmed, 0)
+    return parse_fast_name(mut tbl, mut c, 0)
+}
+
+@ public
+fn register_raw_name_bytes(mut DedupTable tbl, list<b8> raw_bytes, int start, int end_pos) → string {
+    if end_pos ≼ start then return ""
+
+    mut FastCursor c ← FastCursor { src ← "", bytes ← raw_bytes, len ← end_pos, pos ← start }
+    return parse_fast_name_bytes_only(mut tbl, mut c, 0)
+}
+
+@ public
+fn register_raw_name_bytes_pos(mut DedupTable tbl, list<b8> raw_bytes, int start, int end_pos) → int {
+    if end_pos ≼ start then return start
+
+    mut FastCursor c ← FastCursor { src ← "", bytes ← raw_bytes, len ← end_pos, pos ← start }
+    let string ? ← parse_fast_name_bytes_only(mut tbl, mut c, 0)
+
+    if c.pos ≻ start then return c.pos
+
+    return start + 1
+}
+
+fn fc_slice_ascii(FastCursor c, int s, int e) → string {
+    mut list<b8> out ← []
+    mut int i ← s
+
+    for ∞ while i ≺ e and i ≺ c.len {
+        out.append(c.bytes[i])
+        i ↑
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+fn fc_skip_val_range(mut FastCursor c) → list<int> {
+    fc_skip_ws(mut c)
+    let int start ← c.pos
+    mut int depth ← 0
+    mut bool in_str ← false
+    mut bool esc ← false
+
+    for ∞ while c.pos ≺ c.len {
+        let int b ← fc_byte(c, c.pos)
+
+        if in_str {
+            c.pos ↑
+
+            if esc {
+                esc ← false
+            }
+            elif b ≡ 92 {
+                esc ← true
+            }
+            elif b ≡ 34 {
+                in_str ← false
+
+                if depth ≡ 0 then break
+            }
+        }
+        elif b ≡ 34 {
+            in_str ← true
+            c.pos ↑
+        }
+        elif b ≡ 123 or b ≡ 91 {
+            depth ↑
+            c.pos ↑
+        }
+        elif b ≡ 125 or b ≡ 93 {
+            if depth ≡ 0 then break
+
+            depth ↓
+            c.pos ↑
+
+            if depth ≡ 0 then break
+        }
+        elif depth ≡ 0 and b ≡ 44 {
+            break
+        }
+        else {
+            c.pos ↑
+        }
+    }
+
+    return [start, c.pos]
+}
+
+fn parse_fast_elem_bytes(mut FastCursor c) → string {
+    fc_skip_ws(mut c)
+    let list<int> span ← fc_skip_val_range(mut c)
+    let string raw_elem ← fc_slice_ascii(c, span[0], span[1])
+
+    if raw_elem.starts_with(«{"Ident":["») {
+        mut FastCursor ec ← make_cursor(raw_elem, 10)
+        let string ident ← fc_read_string(mut ec)
+        let bool ? ← fc_expect_byte(mut ec, 44)
+        let int dis ← fc_read_int(mut ec)
+
+        if dis ≢ 0 then return "§#§"(ident, dis)
+
+        return ident
+    }
+
+    if raw_elem.starts_with(«{"Crate":"») {
+        mut FastCursor ec ← make_cursor(raw_elem, 9)
+        return fc_read_string(mut ec)
+    }
+
+    if raw_elem.starts_with(«{"Disambiguator":») {
+        mut FastCursor ec ← make_cursor(raw_elem, 17)
+        return "#§"(fc_read_int(mut ec))
+    }
+
+    if raw_elem.starts_with(«{"Impl":») {
+        return extract_impl_label_from_raw(raw_elem)
+    }
+
+    if raw_elem.starts_with(«{"Builtin":[») {
+        return "Builtin"
+    }
+
+    if raw_elem.starts_with(«{"Type":») {
+        return "<impl>"
+    }
+
+    return "unknown"
+}
+
+fn parse_fast_name_inner_bytes(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    fc_skip_ws(mut c)
+
+    if fc_byte(c, c.pos) ≢ 123 then return ""
+
+    c.pos ↑
+    mut string parent_path ← ""
+    mut string elem_seg ← ""
+
+    for ∞ while c.pos ≺ c.len {
+        fc_skip_ws(mut c)
+
+        if fc_byte(c, c.pos) ≡ 125 {
+            c.pos ↑
+            break
+        }
+
+        let string key ← fc_read_string(mut c)
+
+        if key.length() ≡ 0 {
+            c.pos ↑
+            continue
+        }
+
+        let bool ? ← fc_expect_byte(mut c, 58)
+
+        if key ≡ "parent" {
+            fc_skip_ws(mut c)
+
+            if fc_byte(c, c.pos) ≡ 110 {
+                c.pos ← c.pos + 4
+            }
+            else {
+                parent_path ← parse_fast_name_bytes_only(mut tbl, mut c, depth + 1)
+            }
+        }
+        elif key ≡ "elem" {
+            elem_seg ← parse_fast_elem_bytes(mut c)
+        }
+        else {
+            let list<int> ? ← fc_skip_val_range(mut c)
+        }
+
+        fc_skip_ws(mut c)
+
+        if fc_byte(c, c.pos) ≡ 44 {
+            c.pos ↑
+        }
+    }
+
+    if parent_path.length() ≻ 0 and elem_seg.length() ≻ 0 {
+        return "§::§"(parent_path, elem_seg)
+    }
+
+    return elem_seg
+}
+
+fn parse_fast_name_bytes_only(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    fc_skip_ws(mut c)
+    let int first ← fc_byte(c, c.pos)
+
+    if first ≡ 110 {
+        c.pos ← c.pos + 4
+        return ""
+    }
+
+    if first ≢ 123 then return ""
+
+    c.pos ↑
+    let string tag ← fc_read_string(mut c)
+    let bool ? ← fc_expect_byte(mut c, 58)
+    mut string result ← ""
+
+    if tag ≡ "Untagged" {
+        tbl.stats.untagged_count ↑
+        result ← parse_fast_name_inner_bytes(mut tbl, mut c, depth + 1)
+    }
+    elif tag ≡ "Value" {
+        let bool ? ← fc_expect_byte(mut c, 91)
+        let int did ← fc_read_int(mut c)
+        let bool ? ← fc_expect_byte(mut c, 44)
+        tbl.stats.value_def_count ↑
+        result ← parse_fast_name_inner_bytes(mut tbl, mut c, depth + 1)
+        let bool ? ← fc_expect_byte(mut c, 93)
+        tbl.name_paths["§"(did)] ← result
+    }
+    elif tag ≡ "Deduplicated" {
+        let int did ← fc_read_int(mut c)
+        tbl.stats.backref_count ↑
+        let string ∪ none cached ← tbl.name_paths.get("§"(did))
+
+        if cached ≢ null {
+            tbl.stats.resolved_count ↑
+            result ← cached
+        }
+        else {
+            tbl.stats.unresolved_count ↑
+            result ← "name_ref:§"(did)
+        }
+    }
+    else {
+        let list<int> ? ← fc_skip_val_range(mut c)
+    }
+
+    let bool ? ← fc_expect_byte(mut c, 125)
+    return result
+}
+
+fn infer_ns_from_value(value inner, string fallback_ns) → string {
+    if inner ⊭ map<string, value> then return fallback_ns
+
+    if value.get(inner, "elem") ⊭ none then return NS_NAME
+
+    if value.get(inner, "generated_from_span") ⊭ none then return NS_SPAN
+
+    if value.get(inner, "skip_binder") ⊭ none then return NS_TRAIT_REF
+
+    if value.get(inner, "trait_decl_ref") ⊭ none then return NS_TRAIT_REF
+
+    return fallback_ns
+}
+
+fn resolve_list_items(mut DedupTable tbl, string ns, list<value> items, int depth) → value {
+    mut list<value> out ← []
+
+    for from items let item {
+        out.append(resolve_all_in_value_rec(mut tbl, ns, item, depth + 1))
+    }
+
+    return out ↦ value
+}
+
+fn child_namespace_for_key(string key, string fallback_ns) → string {
+    if key ≡ "name" then return NS_NAME
+
+    if key ≡ "span" then return NS_SPAN
+
+    if key ≡ "ty" or key ≡ "output" then return NS_TYPE
+
+    if key ≡ "impl_trait" then return NS_TRAIT_DECL_REF
+
+    return fallback_ns
+}
+
+fn resolve_map_entries(mut DedupTable tbl, string ns, map<string, value> m, int depth) → value {
+    mut map<string, value> out ← empty
+    let list<string> keys ← m.keys()
+
+    for from keys let key {
+        let string child_ns ← child_namespace_for_key(key, ns)
+        out[key] ← resolve_all_in_value_rec(mut tbl, child_ns, m.get(key), depth + 1)
+    }
+
+    return out ↦ value
+}
+
+fn resolve_all_in_value_rec(mut DedupTable tbl, string ns, value node, int depth) → value {
+    if depth ≻ MAX_RESOLVE_DEPTH then return node
+
+    if is_untagged_wrapper(node) or is_dedup_value_wrapper(node) or is_dedup_backref(node) {
+        mut string eff_ns ← ns
+
+        if is_dedup_value_wrapper(node) {
+            let value raw_pair ← value.get(node, "Value")
+            let list<value> pair ↤ raw_pair ⊥ []
+
+            if pair.length() ≽ 2 {
+                eff_ns ← infer_ns_from_value(pair[1], ns)
+            }
+        }
+
+        let UnwrapResult uw ← unwrap_node(mut tbl, eff_ns, node)
+
+        if ¬ uw.ok then return node
+
+        let value inner ← resolve_all_in_value_rec(mut tbl, eff_ns, uw.resolved, depth + 1)
+        mut map<string, value> wrapped ← empty
+        wrapped["Untagged"] ← inner
+        return wrapped ↦ value
+    }
+
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+        return resolve_list_items(mut tbl, ns, items, depth)
+    }
+
+    if node ⊨ map<string, value> {
+        let map<string, value> m ↤ node ⊥ empty
+        return resolve_map_entries(mut tbl, ns, m, depth)
+    }
+
+    return node
+}
+
+@ public
+fn resolve_all_in_value(mut DedupTable tbl, value node) → value {
+    return resolve_all_in_value_rec(mut tbl, NS_GENERIC, node, 0)
+}
+
+@ public
+fn resolve_placeholder_name(DedupTable tbl, string path) → string {
+    if ¬ path.starts_with("name_ref:") then return path
+
+    let string id_text ← path.slice(9, path.length()) ⊥ ""
+
+    do {
+        let int did ↤ id_text
+        let string ∪ none resolved ← lookup_name_path(tbl, did)
+
+        if resolved ≢ null then return resolved
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    return path
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+fn parse_val(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "dedup test JSON parse failed: §"(err)
+    }
+}
+
+describe "Charon Deduplicated<T> wrapper classification" {
+    test "distinguishes Untagged, Value [id, T], Deduplicated id, and Rvalue Value object" {
+        assert classify_wrapper_kind(parse_val(«{"Untagged":{"Scalar":"Bool"}}»)) ≡ WRAPPER_UNTAGGED
+        assert classify_wrapper_kind(parse_val(«{"Value":[7,{"Scalar":"Bool"}]}»)) ≡ WRAPPER_VALUE
+        assert classify_wrapper_kind(parse_val(«{"Deduplicated":7}»)) ≡ WRAPPER_DEDUPLICATED
+        assert classify_wrapper_kind(parse_val(«{"Value":{"Move":{"kind":{"Local":1}}}}»)) ≡ WRAPPER_PLAIN
+        assert classify_wrapper_kind(parse_val(«{"Scalar":"Bool"}»)) ≡ WRAPPER_PLAIN
+    }
+}
+
+describe "deduplicated name and type resolution" {
+    test "resolves chained Value and Deduplicated name references with per-type isolation" {
+        mut DedupTable tbl ← new_table()
+        let string n0 ← register_raw_name_json(mut tbl, «{"Value":[27,{"parent":{"Value":[28,{"parent":null,"elem":{"Ident":["charon_scalar_fixture",0]}}]},"elem":{"Ident":["add_pair",0]}}]}»)
+        let string n1 ← register_raw_name_json(mut tbl, «{"Value":[29,{"parent":{"Deduplicated":28},"elem":{"Ident":["clamp_u8",0]}}]}»)
+        assert n0 ≡ "charon_scalar_fixture::add_pair"
+        assert n1 ≡ "charon_scalar_fixture::clamp_u8"
+        assert encoding_mode(tbl) ≡ MODE_DEDUPLICATED
+        assert tbl.stats.value_def_count ≡ 3
+        assert tbl.stats.backref_count ≡ 1
+        assert tbl.stats.resolved_count ≡ 1
+        assert tbl.stats.unresolved_count ≡ 0
+    }
+
+    test "resolves Untagged fixtures cleanly in untagged mode" {
+        mut DedupTable tbl ← new_table()
+        let string n ← register_raw_name_json(mut tbl, «{"Untagged":{"parent":{"Untagged":{"parent":null,"elem":{"Ident":["demo",0]}}},"elem":{"Ident":["add",0]}}}»)
+        assert n ≡ "demo::add"
+        assert encoding_mode(tbl) ≡ MODE_UNTAGGED
+    }
+
+    test "materializes per-type Value/Deduplicated trees back to Untagged for compatibility" {
+        mut DedupTable tbl ← new_table()
+        let value doc ← parse_val(«[{"name":{"Value":[0,{"parent":null,"elem":{"Ident":["foo",0]}}]},"ty":{"Value":[0,{"Scalar":"Bool"}]}},{"name":{"Deduplicated":0},"ty":{"Deduplicated":0}}]»)
+        let value resolved ← resolve_all_in_value(mut tbl, doc)
+        let list<value> items ↤ resolved ⊥ []
+        assert items.length() ≡ 2
+        let value second_name ← value.get(value.get(items[1], "name"), "Untagged")
+        let value second_ty ← value.get(value.get(items[1], "ty"), "Untagged")
+        assert (value.get(second_name, "elem") ⊭ none)
+        assert (value.get(second_ty, "Scalar") ⊨ string)
+        assert tbl.stats.unresolved_count ≡ 0
+    }
+}

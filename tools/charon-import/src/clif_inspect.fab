@@ -1,0 +1,436 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Native CLIF-compilable streaming LLBC inspector (`clif_inspect`).
+# Uses `intake.fab` + `dedup.fab` to inspect both `--no-dedup` and default deduplicated LLBC files
+# (including 260+ MiB emitter-sized extractions) with bounded memory and linear-pass scanning.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./intake"
+
+class InspectArgs {
+    mut bool wants_help = false
+    mut string input = ""
+    mut bool has_input = false
+    mut list<string> roots = []
+    mut string dest = ""
+    mut string ∪ none record = null
+    mut int max_bytes = intake.DEFAULT_MAX_BYTES
+    mut int max_depth = intake.DEFAULT_MAX_DEPTH
+    mut int chunk_bytes = intake.DEFAULT_CHUNK_BYTES
+    mut list<string> sections = []
+    mut bool capture_bodies = false
+    mut bool include_headers = false
+    mut diagnostic.Diagnostic ∪ none error = null
+}
+
+fn fail_exit(diagnostic.Diagnostic diag, int code) → never {
+    diagnostic.write_diagnostic(diag)
+    process.exit_process(code)
+}
+
+fn write_line_or_exit(string text) → void {
+    do {
+        console.write_line(text)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}
+
+fn parse_pos_int(string raw) → int ∪ none {
+    do {
+        let int n ↤ raw.trim()
+
+        if n ≻ 0 then return n
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    return null
+}
+
+fn split_flag_eq(string arg) → list<string> {
+    let int ∪ none pos ← arg.find("=")
+
+    if pos ≡ null then return [arg]
+
+    let string name ← arg.slice(0, pos) ⊥ arg
+    let string val ← arg.slice(pos + 1, arg.length()) ⊥ ""
+    return [name, val]
+}
+
+fn set_arg_error(mut InspectArgs cfg, string message) → void {
+    if cfg.error ≢ null then return
+
+    cfg.error ← diagnostic.make_diagnostic("cli", "invalid_arguments", null, null, message)
+}
+
+fn apply_int_flag(mut InspectArgs cfg, string flag, string raw) → void {
+    let int ∪ none parsed ← parse_pos_int(raw)
+
+    if parsed ≡ null {
+        set_arg_error(mut cfg, "`§` expects a positive integer, got `§`"(flag, raw))
+        return
+    }
+
+    if flag ≡ "--max-bytes" {
+        cfg.max_bytes ← parsed
+    }
+    elif flag ≡ "--max-depth" {
+        cfg.max_depth ← parsed
+    }
+    elif flag ≡ "--chunk-bytes" {
+        cfg.chunk_bytes ← parsed
+    }
+}
+
+fn apply_value_flag(mut InspectArgs cfg, string flag, string val) → void {
+    if flag ≡ "--input" {
+        cfg.input ← val
+        cfg.has_input ← true
+    }
+    elif flag ≡ "--root" {
+        cfg.roots.append(val)
+    }
+    elif flag ≡ "--dest" {
+        cfg.dest ← val
+    }
+    elif flag ≡ "--record" {
+        cfg.record ← val
+    }
+    elif flag ≡ "--section" {
+        cfg.sections.append(val)
+    }
+    elif flag ≡ "--max-bytes" or flag ≡ "--max-depth" or flag ≡ "--chunk-bytes" {
+        apply_int_flag(mut cfg, flag, val)
+    }
+    else {
+        set_arg_error(mut cfg, "unknown flag `§`"(flag))
+    }
+}
+
+fn parse_cli(list<string> argv) → InspectArgs {
+    mut InspectArgs cfg ← InspectArgs {}
+    mut int i ← 1
+
+    if i ≺ argv.length() and argv[i] ≡ "inspect" {
+        i ↑
+    }
+
+    for ∞ while i ≺ argv.length() {
+        let string raw ← argv[i]
+
+        if raw ≡ "--help" or raw ≡ "-h" {
+            cfg.wants_help ← true
+            return cfg
+        }
+
+        if raw ≡ "--capture-bodies" {
+            cfg.capture_bodies ← true
+            i ↑
+            continue
+        }
+
+        if raw ≡ "--include-headers" {
+            cfg.include_headers ← true
+            i ↑
+            continue
+        }
+
+        let list<string> parts ← split_flag_eq(raw)
+        let string flag ← parts[0]
+
+        if parts.length() ≡ 2 {
+            apply_value_flag(mut cfg, flag, parts[1])
+            i ↑
+            continue
+        }
+
+        if i + 1 ≽ argv.length() {
+            set_arg_error(mut cfg, "`§` requires a value"(flag))
+            return cfg
+        }
+
+        apply_value_flag(mut cfg, flag, argv[i + 1])
+        i ← i + 2
+    }
+
+    if ¬ cfg.has_input {
+        set_arg_error(mut cfg, "missing required `--input <llbc-json>` flag")
+    }
+
+    return cfg
+}
+
+fn usage_text() → string {
+    return "usage: clif_inspect [inspect] --input <llbc-json> [--root <item>...] [--dest <dir>] [--record <provenance-json>] [--section <fun|type|global|trait_decl|trait_impl>...] [--max-bytes <N>] [--max-depth <N>] [--chunk-bytes <N>] [--capture-bodies] [--include-headers]"
+}
+
+fn list_has_string(value list_val, string needle) → bool {
+    if list_val ⊭ list<value> then return false
+
+    let list<value> items ↤ list_val ⊥ []
+
+    for from items let entry {
+        if entry ⊨ string and entry ↦ string ⊥ "" ≡ needle then return true
+    }
+
+    return false
+}
+
+fn verify_provenance_record(string record_path, intake.IntakeSummary summary, list<string> requested_roots) → string ∪ diagnostic.Diagnostic {
+    if ¬ fs.exists(record_path) or fs.is_directory(record_path) {
+        return diagnostic.make_diagnostic("intake", "missing_input", record_path, null, "provenance record does not exist or is a directory: §"(record_path))
+    }
+
+    mut string raw_text ← ""
+
+    do {
+        raw_text ← fs.read_file<string>(record_path)
+    }
+    catch err {
+        return diagnostic.make_diagnostic("intake", "unreadable_input", record_path, null, "failed to read provenance record: §"(err))
+    }
+
+    mut value root ← null
+
+    do {
+        let json doc ← json_codec.parse(raw_text)
+        root ← doc ↦ value
+    }
+    catch err {
+        return diagnostic.make_diagnostic("intake", "invalid_json", record_path, null, "failed to parse provenance record JSON: §"(err))
+    }
+
+    let value schema_val ← value.get(root, "schema_version")
+
+    if schema_val ⊭ string or schema_val ↦ string ⊥ "" ≢ "1" {
+        return diagnostic.make_diagnostic("validate", "unsupported_schema_version", null, null, «provenance record requires `schema_version = "1"`»)
+    }
+
+    let value llbc_info ← value.get(root, "llbc")
+    let value expected_sha ← value.get(llbc_info, "sha256")
+
+    if expected_sha ⊨ string {
+        let string exp_hex ← expected_sha ↦ string ⊥ ""
+
+        if exp_hex.length() ≻ 0 and exp_hex ≢ summary.sha256 {
+            return diagnostic.make_diagnostic("validate", "digest_mismatch", null, null, "LLBC SHA-256 mismatch: computed §, provenance expects §"(summary.sha256, exp_hex))
+        }
+    }
+
+    let value expected_bytes ← value.get(llbc_info, "byte_length")
+
+    if expected_bytes ⊨ int {
+        let int exp_len ← expected_bytes ↦ int ⊥ -1
+
+        if exp_len ≢ summary.byte_length {
+            return diagnostic.make_diagnostic("validate", "byte_length_mismatch", null, null, "LLBC byte length mismatch: computed §, provenance expects §"(summary.byte_length, exp_len))
+        }
+    }
+
+    let value start_from ← value.get(value.get(root, "selection"), "start_from")
+
+    if start_from ⊨ list<value> {
+        for from requested_roots let r {
+            let string crate_prefix ← "§::"(summary.crate_name)
+            mut bool matched ← list_has_string(start_from, r)
+
+            if ¬ matched and summary.crate_name.length() ≻ 0 and r.starts_with(crate_prefix) {
+                let string tail ← r.slice(crate_prefix.length(), r.length()) ⊥ ""
+                matched ← list_has_string(start_from, "crate::" + tail)
+            }
+
+            if ¬ matched {
+                return diagnostic.make_diagnostic("validate", "root_selection_mismatch", r, null, "requested root `§` is not present in provenance `selection.start_from`"(r))
+            }
+        }
+    }
+
+    return "1"
+}
+
+fn str_list_value(list<string> xs) → value {
+    mut list<value> out ← []
+
+    for from xs let x {
+        out.append(x ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn opt_str_value(string ∪ none opt) → value {
+    if opt ≢ null {
+        return opt ↦ value
+    }
+
+    return null
+}
+
+fn opt_bool_value(bool ∪ none opt) → value {
+    if opt ≢ null {
+        return opt ↦ value
+    }
+
+    return null
+}
+
+fn headers_to_value(list<intake.DeclHeader> headers) → value {
+    mut list<value> out ← []
+
+    for from headers let h {
+        mut map<string, value> obj ← empty
+        obj["typed_id"] ← h.typed_id ↦ value
+        obj["kind"] ← h.kind ↦ value
+        obj["id"] ← h.id ↦ value
+        obj["slot_index"] ← h.slot_index ↦ value
+        obj["path"] ← h.path ↦ value
+        obj["origin"] ← h.origin ↦ value
+        obj["opacity"] ← h.opacity ↦ value
+        obj["status"] ← h.status ↦ value
+        obj["error_reason"] ← opt_str_value(h.error_reason)
+        obj["body_status"] ← h.body_status ↦ value
+        out.append(obj ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn render_result_json(InspectArgs cfg, intake.IntakeSummary summary, list<string> resolved_roots, string ∪ none schema_version, bool digest_verified, list<intake.DeclHeader> headers, map<string, string> captured_bodies) → string {
+    mut map<string, value> counts ← empty
+    counts["error"] ← summary.error_count ↦ value
+    counts["foreign"] ← summary.foreign_count ↦ value
+    counts["fun"] ← summary.fun_decl_count ↦ value
+    counts["global"] ← summary.global_decl_count ↦ value
+    counts["local"] ← summary.local_count ↦ value
+    counts["missing"] ← summary.missing_count ↦ value
+    counts["ok"] ← summary.ok_count ↦ value
+    counts["skipped"] ← summary.skipped_count ↦ value
+    counts["type"] ← summary.type_decl_count ↦ value
+    mut map<string, value> dedup_info ← empty
+    dedup_info["untagged_wrappers"] ← summary.untagged_wrapper_count ↦ value
+    dedup_info["value_defs"] ← summary.dedup_value_def_count ↦ value
+    dedup_info["backrefs"] ← summary.dedup_backref_count ↦ value
+    dedup_info["resolved"] ← summary.dedup_resolved_count ↦ value
+    dedup_info["unresolved"] ← summary.dedup_unresolved_count ↦ value
+    mut int cap_bytes ← 0
+
+    for from captured_bodies.keys() let k {
+        let string ∪ none body_txt ← captured_bodies.get(k)
+
+        if body_txt ≢ null {
+            cap_bytes ← cap_bytes + body_txt.length()
+        }
+    }
+
+    mut map<string, value> obj ← empty
+    obj["ok"] ← true ↦ value
+    obj["stage"] ← "validate" ↦ value
+    obj["command"] ← "inspect" ↦ value
+    obj["engine"] ← "clif_streaming_intake" ↦ value
+    obj["input"] ← cfg.input ↦ value
+    obj["crate_name"] ← summary.crate_name ↦ value
+    obj["preset"] ← summary.preset ↦ value
+    obj["dest"] ← cfg.dest ↦ value
+    obj["record"] ← opt_str_value(cfg.record)
+    obj["roots"] ← str_list_value(cfg.roots)
+    obj["resolved_roots"] ← str_list_value(resolved_roots)
+    obj["charon_version"] ← summary.charon_version ↦ value
+    obj["schema_version"] ← opt_str_value(schema_version)
+    obj["target"] ← summary.target ↦ value
+    obj["pointer_width"] ← summary.pointer_width ↦ value
+    obj["overflow_checks"] ← summary.overflow_checks ↦ value
+    obj["ub_checks"] ← opt_bool_value(summary.ub_checks)
+    obj["contract_checks"] ← opt_bool_value(summary.contract_checks)
+    obj["encoding_mode"] ← summary.encoding_mode ↦ value
+    obj["dedup"] ← dedup_info ↦ value
+    obj["fun_decl_count"] ← summary.fun_decl_count ↦ value
+    obj["type_decl_count"] ← summary.type_decl_count ↦ value
+    obj["global_decl_count"] ← summary.global_decl_count ↦ value
+    obj["trait_decl_count"] ← summary.trait_decl_count ↦ value
+    obj["trait_impl_count"] ← summary.trait_impl_count ↦ value
+    obj["counts"] ← counts ↦ value
+    obj["byte_length"] ← summary.byte_length ↦ value
+    obj["max_depth_seen"] ← summary.max_depth_seen ↦ value
+    obj["sha256"] ← summary.sha256 ↦ value
+    obj["digest_verified"] ← digest_verified ↦ value
+    obj["captured_body_count"] ← captured_bodies.length() ↦ value
+    obj["captured_body_bytes"] ← cap_bytes ↦ value
+
+    if cfg.include_headers {
+        obj["headers"] ← headers_to_value(headers)
+    }
+
+    do {
+        let json doc ↤ obj ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "clif_inspect: failed to serialize output JSON: §"(err)
+    }
+}
+
+main {
+    let InspectArgs cfg ← parse_cli(process.argv())
+
+    if cfg.wants_help {
+        write_line_or_exit(usage_text())
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    if cfg.error ≢ null {
+        fail_exit(cfg.error, diagnostic.EXIT_USAGE)
+    }
+
+    let list<string> sections ← when cfg.sections.length() ≻ 0 then cfg.sections else ["fun", "type", "global"]
+    let list<string> body_ids ← when cfg.capture_bodies then cfg.roots else []
+    let intake.IntakeOptions opts ← intake.IntakeOptions { max_bytes ← cfg.max_bytes, max_depth ← cfg.max_depth, chunk_bytes ← cfg.chunk_bytes, compute_digest ← true, capture_sections ← sections, capture_body_ids ← body_ids, max_captured_body_bytes ← intake.DEFAULT_MAX_CAPTURED_BODY_BYTES }
+    let intake.IntakeResult res ← intake.scan_file_streaming(cfg.input, opts)
+
+    if ¬ res.ok or res.summary ≡ null {
+        let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("intake", "scan_failed", null, null, "streaming LLBC intake failed")
+        fail_exit(diag, res.exit_code)
+    }
+
+    let intake.IntakeSummary summary ← res.summary
+    mut string ∪ none schema_ver ← null
+    mut bool digest_verified ← false
+
+    if cfg.record ≢ null {
+        let string ∪ diagnostic.Diagnostic rec_check ← verify_provenance_record(cfg.record, summary, cfg.roots)
+
+        if rec_check ⊨ diagnostic.Diagnostic {
+            fail_exit(rec_check, diagnostic.EXIT_DATA_ERR)
+        }
+
+        schema_ver ← rec_check ↦ string
+        digest_verified ← true
+    }
+
+    let list<string> resolved_roots ← intake.resolve_roots_from_headers(res.headers, cfg.roots)
+
+    if cfg.roots.length() ≻ 0 and resolved_roots.length() ≺ cfg.roots.length() {
+        fail_exit(diagnostic.make_diagnostic("index", "unknown_root", cfg.roots[0], null, "one or more requested roots were not found in declaration headers"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string out_json ← render_result_json(cfg, summary, resolved_roots, schema_ver, digest_verified, res.headers, res.captured_bodies)
+    write_line_or_exit(out_json)
+    process.exit_process(diagnostic.EXIT_OK)
+}

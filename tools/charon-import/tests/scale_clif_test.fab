@@ -1,0 +1,288 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verification for issue #655:
+# - Native CLIF build of `tools/charon-import/src/clif_inspect.fab`
+# - Exact count/digest/root parity with `fsh tools/charon-import/src/main.fab inspect` on #430 fixtures
+# - Streaming negative checks (oversized, depth limit, truncated JSON, invalid UTF-8, ULLBC)
+# - Live Charon deduplicated extraction on `fixtures/charon/scalar/`
+# - Live `radix-hir-faber::module::FaberCodegen::generate` inspection under < 1.5 GiB RSS and < 15 s
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+const int MAX_RSS_BYTES = 1610612736
+
+const int MAX_WALL_MS = 15000
+
+fn fail(string msg) → never {
+    console.warn_line("FAIL: §"(msg)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn assert_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected {
+        fail("§: expected `§`, got `§`"(label, expected, actual))
+    }
+}
+
+fn assert_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected {
+        fail("§: expected §, got §"(label, expected, actual))
+    }
+}
+
+fn assert_true(bool cond, string label) → void {
+    if ¬ cond {
+        fail(label)
+    }
+}
+
+fn parse_json_obj(string wire, string label) → value {
+    do {
+        let json doc ← json_codec.parse(wire)
+        return doc ↦ value
+    }
+    catch err {
+        fail("§: invalid JSON: § (raw: §)"(label, err, wire))
+    }
+}
+
+class CmdOutput {
+    let int code
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(string exe, list<string> args) → CmdOutput {
+    mut list<string> argv ← [exe]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    do {
+        let value raw ← process.capture(argv)
+        let int code ← value.get(raw, "status") ↦ int ⊥ -1
+        let string stdout ← value.get(raw, "stdout") ↦ string ⊥ ""
+        let string stderr ← value.get(raw, "stderr") ↦ string ⊥ ""
+        return CmdOutput { code ← code, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        fail("failed to run `§`: §"(exe, err))
+    }
+}
+
+fn measure_cmd_with_rss(string exe, list<string> args) → list<value> {
+    let int t0 ← time.monotonic()
+    let list<string> time_args ← ["-l", exe]
+    mut list<string> full_args ← []
+
+    for from time_args let a {
+        full_args.append(a)
+    }
+
+    for from args let a {
+        full_args.append(a)
+    }
+
+    let CmdOutput out ← run_cmd("/usr/bin/time", full_args)
+    let int wall_ms ← (time.monotonic() - t0) / 1000000
+    mut int peak_rss ← 0
+
+    for from out.stderr.split("\n") let line {
+        if line.contains("maximum resident set size") {
+            let list<string> toks ← line.trim().split(" ")
+
+            if toks.length() ≻ 0 {
+                let string head_tok ← toks[0].trim()
+                let int parsed ↤ head_tok ⊥ 0
+                peak_rss ← parsed
+            }
+        }
+    }
+
+    return [out.code ↦ value, out.stdout ↦ value, out.stderr ↦ value, wall_ms ↦ value, peak_rss ↦ value]
+}
+
+fn check_parity_fixture(string clif_bin, string label, string llbc_path, string record_path, list<string> roots) → void {
+    mut list<string> fsh_args ← ["tools/charon-import/src/main.fab", "inspect", "--input", llbc_path, "--dest", "/tmp/unused-scale-parity", "--record", record_path]
+    mut list<string> clif_args ← ["inspect", "--input", llbc_path, "--record", record_path]
+
+    for from roots let r {
+        fsh_args.append("--root")
+        fsh_args.append(r)
+        clif_args.append("--root")
+        clif_args.append(r)
+    }
+
+    let CmdOutput fsh_out ← run_cmd("fsh", fsh_args)
+    assert_eq_int(fsh_out.code, 0, "§ fsh exit code"(label))
+    let CmdOutput clif_out ← run_cmd(clif_bin, clif_args)
+    assert_eq_int(clif_out.code, 0, "§ clif exit code"(label))
+    let value fdoc ← parse_json_obj(fsh_out.stdout, "§ fsh json"(label))
+    let value cdoc ← parse_json_obj(clif_out.stdout, "§ clif json"(label))
+    let value fcounts ← value.get(value.get(fdoc, "inventory"), "counts")
+    let value ccounts ← value.get(cdoc, "counts")
+    assert_eq_str(value.get(cdoc, "charon_version") ↦ string ⊥ "", value.get(fdoc, "charon_version") ↦ string ⊥ "", "§ charon_version"(label))
+    assert_eq_str(value.get(cdoc, "target") ↦ string ⊥ "", value.get(fdoc, "target") ↦ string ⊥ "", "§ target"(label))
+    assert_eq_int(value.get(cdoc, "pointer_width") ↦ int ⊥ -1, value.get(fdoc, "pointer_width") ↦ int ⊥ -2, "§ pointer_width"(label))
+    assert_eq_int(value.get(cdoc, "byte_length") ↦ int ⊥ -1, value.get(fdoc, "byte_length") ↦ int ⊥ -2, "§ byte_length"(label))
+    assert_eq_int(value.get(cdoc, "max_depth_seen") ↦ int ⊥ -1, value.get(fdoc, "max_depth_seen") ↦ int ⊥ -2, "§ max_depth_seen"(label))
+    assert_eq_str(value.get(cdoc, "sha256") ↦ string ⊥ "", value.get(fdoc, "sha256") ↦ string ⊥ "", "§ sha256"(label))
+    assert_eq_int(value.get(ccounts, "fun") ↦ int ⊥ -1, value.get(fcounts, "fun") ↦ int ⊥ -2, "§ fun count"(label))
+    assert_eq_int(value.get(ccounts, "type") ↦ int ⊥ -1, value.get(fcounts, "type") ↦ int ⊥ -2, "§ type count"(label))
+    assert_eq_int(value.get(ccounts, "global") ↦ int ⊥ -1, value.get(fcounts, "global") ↦ int ⊥ -2, "§ global count"(label))
+    assert_eq_int(value.get(ccounts, "ok") ↦ int ⊥ -1, value.get(fcounts, "ok") ↦ int ⊥ -2, "§ ok count"(label))
+    assert_eq_int(value.get(ccounts, "skipped") ↦ int ⊥ -1, value.get(fcounts, "skipped") ↦ int ⊥ -2, "§ skipped count"(label))
+    assert_eq_int(value.get(ccounts, "error") ↦ int ⊥ -1, value.get(fcounts, "error") ↦ int ⊥ -2, "§ error count"(label))
+    assert_eq_int(value.get(ccounts, "missing") ↦ int ⊥ -1, value.get(fcounts, "missing") ↦ int ⊥ -2, "§ missing count"(label))
+    assert_eq_int(value.get(ccounts, "local") ↦ int ⊥ -1, value.get(fcounts, "local") ↦ int ⊥ -2, "§ local count"(label))
+    assert_eq_int(value.get(ccounts, "foreign") ↦ int ⊥ -1, value.get(fcounts, "foreign") ↦ int ⊥ -2, "§ foreign count"(label))
+    let value froots_raw ← value.get(fdoc, "resolved_roots")
+    let list<value> froots ↤ froots_raw ⊥ []
+    let value croots_raw ← value.get(cdoc, "resolved_roots")
+    let list<value> croots ↤ croots_raw ⊥ []
+    assert_eq_int(croots.length(), froots.length(), "§ resolved_roots length"(label))
+    console.write_line("ok   parity §"(label)) ⊥ pass
+}
+
+fn check_negative_case(string clif_bin, string label, string path, list<string> extra_args, string expected_reason) → void {
+    mut list<string> args ← ["inspect", "--input", path]
+
+    for from extra_args let a {
+        args.append(a)
+    }
+
+    let CmdOutput out ← run_cmd(clif_bin, args)
+    assert_eq_int(out.code, 65, "§ exit code"(label))
+    let value diag ← parse_json_obj(out.stderr, "§ stderr json"(label))
+    assert_eq_str(value.get(diag, "reason") ↦ string ⊥ "", expected_reason, "§ reason"(label))
+    console.write_line("ok   negative § (§)"(label, expected_reason)) ⊥ pass
+}
+
+fn check_negative_suite(string clif_bin, string work_dir) → void {
+    let string scalar ← "fixtures/charon/scalar/scalar.llbc.json"
+    check_negative_case(clif_bin, "oversized", scalar, ["--max-bytes", "100"], "file_too_large")
+    check_negative_case(clif_bin, "too_deep", scalar, ["--max-depth", "4"], "nesting_depth_exceeded")
+    let string trunc_path ← fs.join([work_dir, "trunc.llbc.json"])
+    let string bad_utf8_path ← fs.join([work_dir, "bad_utf8.llbc.json"])
+    let string ullbc_path ← fs.join([work_dir, "ullbc.llbc.json"])
+
+    do {
+        fs.write_file(trunc_path, «{"charon_version":"0.1.343","translated":{»)
+        fs.write_bytes(bad_utf8_path, [123 ∷ b8, 34 ∷ b8, 255 ∷ b8, 34 ∷ b8, 125 ∷ b8])
+        fs.write_file(ullbc_path, «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"x","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":null},"body":{"Unstructured":{}}}}]}}»)
+    }
+    catch err {
+        fail("failed to write negative test inputs: §"(err))
+    }
+
+    check_negative_case(clif_bin, "truncated", trunc_path, [], "invalid_json")
+    check_negative_case(clif_bin, "invalid_utf8", bad_utf8_path, [], "invalid_json")
+    check_negative_case(clif_bin, "ullbc", ullbc_path, [], "unstructured_llbc_unsupported")
+}
+
+fn check_live_dedup_scalar(string clif_bin, string work_dir, string charon_bin) → void {
+    let string out_path ← fs.join([work_dir, "scalar-dedup.llbc.json"])
+    let string tgt_dir ← fs.join([work_dir, "target-scalar"])
+    let CmdOutput ext ← run_cmd("sh", ["-c", "cd fixtures/charon/scalar && CARGO_TARGET_DIR='§' '§' cargo --sysroot default --no-doc-comments --mir elaborated --format json --start-from charon_scalar_fixture::add_pair --start-from charon_scalar_fixture::clamp_u8 --dest-file '§'"(tgt_dir, charon_bin, out_path)])
+    assert_eq_int(ext.code, 0, "charon scalar dedup exit code")
+    let CmdOutput out ← run_cmd(clif_bin, ["inspect", "--input", out_path, "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8"])
+    assert_eq_int(out.code, 0, "clif inspect scalar-dedup exit code")
+    let value doc ← parse_json_obj(out.stdout, "scalar-dedup json")
+    let int dedup_bytes ← value.get(doc, "byte_length") ↦ int ⊥ 999999
+    assert_true(dedup_bytes ≺ 67375, "deduped scalar should be smaller than non-deduped fixture")
+    assert_eq_str(value.get(doc, "encoding_mode") ↦ string ⊥ "", "deduplicated", "scalar-dedup encoding_mode")
+    assert_eq_int(value.get(value.get(doc, "dedup"), "unresolved") ↦ int ⊥ -1, 0, "scalar-dedup unresolved backrefs")
+    assert_eq_int(value.get(value.get(doc, "counts"), "ok") ↦ int ⊥ -1, 8, "scalar-dedup ok count")
+    console.write_line("ok   live dedup scalar (§ bytes)"(dedup_bytes)) ⊥ pass
+}
+
+fn check_live_hir_mode(string clif_bin, string label, string llbc_path) → void {
+    let list<value> measured ← measure_cmd_with_rss(clif_bin, ["inspect", "--input", llbc_path, "--root", "radix_hir_faber::module::FaberCodegen::generate"])
+    let int code ← measured[0] ↦ int ⊥ -1
+    let string stdout ← measured[1] ↦ string ⊥ ""
+    let int wall_ms ← measured[3] ↦ int ⊥ 999999
+    let int peak_rss ← measured[4] ↦ int ⊥ 999999999999
+    assert_eq_int(code, 0, "§ exit code"(label))
+    assert_true(wall_ms ≺ MAX_WALL_MS, "§ wall time §ms exceeded 15000ms"(label, wall_ms))
+    assert_true(peak_rss ≻ 0 and peak_rss ≺ MAX_RSS_BYTES, "§ peak RSS § exceeded 1.5 GiB"(label, peak_rss))
+    let value doc ← parse_json_obj(stdout, "§ json"(label))
+    assert_eq_int(value.get(doc, "fun_decl_count") ↦ int ⊥ -1, 1846, "§ fun_decl_count"(label))
+    assert_eq_int(value.get(doc, "type_decl_count") ↦ int ⊥ -1, 626, "§ type_decl_count"(label))
+    assert_eq_int(value.get(doc, "global_decl_count") ↦ int ⊥ -1, 1436, "§ global_decl_count"(label))
+    assert_eq_int(value.get(doc, "trait_decl_count") ↦ int ⊥ -1, 57, "§ trait_decl_count"(label))
+    assert_eq_int(value.get(doc, "trait_impl_count") ↦ int ⊥ -1, 751, "§ trait_impl_count"(label))
+    assert_eq_int(value.get(value.get(doc, "counts"), "ok") ↦ int ⊥ -1, 3080, "§ ok count"(label))
+    assert_eq_int(value.get(value.get(doc, "counts"), "skipped") ↦ int ⊥ -1, 828, "§ skipped count"(label))
+    let value roots_raw ← value.get(doc, "resolved_roots")
+    let list<value> roots ↤ roots_raw ⊥ []
+    assert_eq_int(roots.length(), 1, "§ resolved_roots len"(label))
+    assert_eq_str(roots[0] ↦ string ⊥ "", "fun:0", "§ resolved_roots[0]"(label))
+    console.write_line("ok   radix-hir-faber § (wall=§ms rss=§ MiB bytes=§)"(label, wall_ms, peak_rss / 1048576, value.get(doc, "byte_length") ↦ int ⊥ 0)) ⊥ pass
+}
+
+fn check_live_radix_hir_faber(string clif_bin, string work_dir, string charon_bin) → void {
+    let string tgt_dir ← fs.join([work_dir, "target-hir"])
+    let string dedup_path ← fs.join([work_dir, "hir-dedup-nocodedup.llbc.json"])
+    let string nodedup_path ← fs.join([work_dir, "hir-nodedup-nocodedup.llbc.json"])
+    let CmdOutput e1 ← run_cmd("sh", ["-c", "cd crates/radix-hir-faber && CARGO_TARGET_DIR='§' '§' cargo --sysroot default --no-code-duplication --no-doc-comments --mir elaborated --format json --start-from radix_hir_faber::module::FaberCodegen::generate --dest-file '§'"(tgt_dir, charon_bin, dedup_path)])
+    assert_eq_int(e1.code, 0, "charon hir dedup extraction exit code")
+    let CmdOutput e2 ← run_cmd("sh", ["-c", "cd crates/radix-hir-faber && CARGO_TARGET_DIR='§' '§' cargo --sysroot default --no-dedup-serialized-ast --no-code-duplication --no-doc-comments --mir elaborated --format json --start-from radix_hir_faber::module::FaberCodegen::generate --dest-file '§'"(tgt_dir, charon_bin, nodedup_path)])
+    assert_eq_int(e2.code, 0, "charon hir nodedup extraction exit code")
+    check_live_hir_mode(clif_bin, "dedup+no-code-duplication", dedup_path)
+    check_live_hir_mode(clif_bin, "no-dedup+no-code-duplication", nodedup_path)
+}
+
+fn find_charon_bin() → string ∪ none {
+    let CmdOutput which_out ← run_cmd("sh", ["-c", "command -v charon || true"])
+    let string p ← which_out.stdout.trim()
+
+    if p.length() ≻ 0 and fs.exists(p) then return p
+
+    return null
+}
+
+main {
+    let string work_dir ← run_cmd("mktemp", ["-d"]).stdout.trim()
+    let string bin_dir ← fs.join([work_dir, "bin"])
+    let CmdOutput build_out ← run_cmd("faber", ["build", "--target", "clif", "--out-dir", bin_dir, "tools/charon-import/src/clif_inspect.fab"])
+    assert_eq_int(build_out.code, 0, "faber build --target clif clif_inspect.fab")
+    let string clif_bin ← fs.join([bin_dir, "charon-import"])
+    assert_true(fs.exists(clif_bin), "native CLIF binary exists")
+    console.write_line("ok   native CLIF build") ⊥ pass
+    check_parity_fixture(clif_bin, "scalar", "fixtures/charon/scalar/scalar.llbc.json", "fixtures/charon/scalar/scalar.provenance.json", ["charon_scalar_fixture::add_pair", "charon_scalar_fixture::clamp_u8"])
+    check_parity_fixture(clif_bin, "calendar/expanded", "fixtures/charon/calendar/expanded.llbc.json", "fixtures/charon/calendar/expanded.provenance.json", ["time_core::util::days_in_year"])
+    check_parity_fixture(clif_bin, "hamming/specialized", "fixtures/charon/hamming/specialized.llbc.json", "fixtures/charon/hamming/specialized.provenance.json", ["strsim::hamming"])
+    check_negative_suite(clif_bin, work_dir)
+    let string ∪ none charon_bin ← find_charon_bin()
+
+    if charon_bin ≢ null {
+        check_live_dedup_scalar(clif_bin, work_dir, charon_bin)
+        check_live_radix_hir_faber(clif_bin, work_dir, charon_bin)
+    }
+    else {
+        console.write_line("skip live Charon checks (charon not on PATH)") ⊥ pass
+    }
+
+    do {
+        fs.remove_tree(work_dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    console.write_line("scale_clif_test: ALL PASSED") ⊥ pass
+}

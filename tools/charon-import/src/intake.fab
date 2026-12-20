@@ -1,0 +1,2154 @@
++++ toml
+locale = "en"
+
++++ faber
+# Streaming, chunked, linear-pass LLBC JSON reader and section-filtered declaration intake.
+# Reads files in bounded chunks via `norma:fs.reader`, validates UTF-8/depth/truncation inline,
+# hashes via streaming `norma:fs.digest_file`, and extracts declaration headers without building
+# a full-file `norma:json` DOM (keeping RSS bounded even on 260+ MiB LLBC files).
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./dedup"
+
+import from "./diagnostic"
+
+@ public
+const string SUPPORTED_CHARON_VERSION = "0.1.343"
+
+@ public
+const int DEFAULT_MAX_BYTES = 536870912
+
+@ public
+const int DEFAULT_MAX_DEPTH = 256
+
+@ public
+const int DEFAULT_CHUNK_BYTES = 4194304
+
+@ public
+const int DEFAULT_MAX_CAPTURED_BODY_BYTES = 8388608
+
+@ public
+const int INDEXED_SCAN_THRESHOLD_BYTES = 4194304
+
+const int FIND_WINDOW_BYTES = 4194304
+
+const int KIND_OBJ = 1
+
+const int KIND_ARR = 2
+
+const int ST_EXPECT_KEY = 0
+
+const int ST_EXPECT_COLON = 1
+
+const int ST_EXPECT_VALUE = 2
+
+const int ST_EXPECT_COMMA = 3
+
+const int SEC_NONE = 0
+
+const int SEC_FUN = 1
+
+const int SEC_TYPE = 2
+
+const int SEC_GLOBAL = 3
+
+const int SEC_TRAIT_DECL = 4
+
+const int SEC_TRAIT_IMPL = 5
+
+const int SEC_SHORT_NAMES = 6
+
+const int CAP_NONE = 0
+
+const int CAP_TARGET_INFO = 1
+
+const int CAP_RUNTIME_CHECKS = 2
+
+const int CAP_SHORT_NAME_VAL = 3
+
+const int CAP_DECL_NAME = 4
+
+const int CAP_SELECTED_BODY = 5
+
+const int MAX_BODY_PEEK_BYTES = 48
+
+@ public
+class DeclHeader {
+    let string typed_id
+    let string kind
+    let int id
+    let int slot_index
+    let string path
+    let string origin
+    let string opacity
+    let string status
+    let string ∪ none error_reason
+    let string body_status
+}
+
+@ public
+class IntakeOptions {
+    let int max_bytes
+    let int max_depth
+    let int chunk_bytes
+    let bool compute_digest
+    let list<string> capture_sections
+    let list<string> capture_body_ids
+    let int max_captured_body_bytes
+}
+
+@ public
+class IntakeSummary {
+    let string charon_version
+    let string crate_name
+    let string preset
+    let string target
+    let int pointer_width
+    let bool overflow_checks
+    let bool ∪ none ub_checks
+    let bool ∪ none contract_checks
+    let int fun_decl_count
+    let int type_decl_count
+    let int global_decl_count
+    let int trait_decl_count
+    let int trait_impl_count
+    let int ok_count
+    let int skipped_count
+    let int error_count
+    let int missing_count
+    let int local_count
+    let int foreign_count
+    let int byte_length
+    let int max_depth_seen
+    let string sha256
+    let string encoding_mode
+    let int untagged_wrapper_count
+    let int dedup_value_def_count
+    let int dedup_backref_count
+    let int dedup_resolved_count
+    let int dedup_unresolved_count
+    let bool has_errors
+}
+
+@ public
+class IntakeResult {
+    let bool ok
+    let IntakeSummary ∪ none summary
+    let list<DeclHeader> headers
+    let map<string, string> captured_bodies
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class PendingDecl {
+    mut bool active = false
+    mut bool is_ok = false
+    mut bool is_err = false
+    mut bool has_def_id = false
+    mut int def_id = -1
+    mut int slot_index = 0
+    mut string section_kind = ""
+    mut string name_path = ""
+    mut string origin = "unknown"
+    mut string opacity = "unknown"
+    mut string error_reason = ""
+    mut string body_status = "none"
+}
+
+class ScanCtx {
+    let string path
+    let int max_bytes
+    let int max_depth
+    let bool want_fun
+    let bool want_type
+    let bool want_global
+    let bool want_trait_decl
+    let bool want_trait_impl
+    let map<string, bool> capture_body_set
+    let int max_captured_body_bytes
+
+    # Streaming byte/position/UTF-8 state
+    mut int byte_offset = 0
+    mut int line = 1
+    mut int col = 1
+    mut int utf8_needed = 0
+    mut int utf8_code = 0
+    mut int utf8_min = 0
+
+    # JSON lexical/nesting state
+    mut bool in_string = false
+    mut bool escaped = false
+    mut int depth = 0
+    mut int max_depth_seen = 0
+    mut list<int> frame_kind = []
+    mut list<int> frame_state = []
+    mut list<string> frame_key = []
+
+    # Fast-skip state (0 = not skipping, >0 = return when depth drops to skip_exit_depth)
+    mut bool fast_skip = false
+    mut int skip_exit_depth = 0
+    mut bool peeking_body = false
+    mut list<b8> body_peek = []
+
+    # Scalar token capture
+    mut bool in_key = false
+    mut bool in_scalar_str = false
+    mut bool in_scalar_lit = false
+    mut list<b8> tok_buf = []
+    mut int tok_depth = 0
+    mut int tok_section = 0
+    mut string tok_key = ""
+
+    # Raw JSON subtree capture
+    mut int cap_mode = 0
+    mut int cap_depth = 0
+    mut list<b8> cap_buf = []
+    mut string cap_body_id = ""
+
+    # Section tracking
+    mut int cur_section = 0
+    mut bool in_translated = false
+    mut int fun_slots = 0
+    mut int type_slots = 0
+    mut int global_slots = 0
+    mut int trait_decl_slots = 0
+    mut int trait_impl_slots = 0
+
+    # Collected metadata
+    mut string charon_version = ""
+    mut bool has_charon_version = false
+    mut bool has_errors = false
+    mut bool saw_translated = false
+    mut string crate_name = ""
+    mut string preset = ""
+    mut string target_info_json = ""
+    mut string runtime_checks_json = ""
+    mut int ok_count = 0
+    mut int skipped_count = 0
+    mut int error_count = 0
+    mut int missing_count = 0
+    mut int local_count = 0
+    mut int foreign_count = 0
+
+    # Collected declarations & dedup state
+    mut PendingDecl pending
+    mut list<DeclHeader> headers = []
+    mut map<string, string> captured_bodies = empty
+    mut dedup.DedupTable dedup_tbl
+    mut diagnostic.Diagnostic ∪ none error = null
+    mut int exit_code = 0
+}
+
+@ public
+fn default_options(int max_bytes, int max_depth) → IntakeOptions {
+    return IntakeOptions { max_bytes ← max_bytes, max_depth ← max_depth, chunk_bytes ← DEFAULT_CHUNK_BYTES, compute_digest ← true, capture_sections ← ["fun", "type", "global"], capture_body_ids ← [], max_captured_body_bytes ← DEFAULT_MAX_CAPTURED_BODY_BYTES }
+}
+
+fn empty_pending() → PendingDecl {
+    return PendingDecl {}
+}
+
+fn section_code_for_key(string key) → int {
+    if key ≡ "fun_decls" then return SEC_FUN
+
+    if key ≡ "type_decls" then return SEC_TYPE
+
+    if key ≡ "global_decls" then return SEC_GLOBAL
+
+    if key ≡ "trait_decls" then return SEC_TRAIT_DECL
+
+    if key ≡ "trait_impls" then return SEC_TRAIT_IMPL
+
+    if key ≡ "short_names" then return SEC_SHORT_NAMES
+
+    return SEC_NONE
+}
+
+fn section_kind_name(int sec) → string {
+    if sec ≡ SEC_FUN then return "fun"
+
+    if sec ≡ SEC_TYPE then return "type"
+
+    if sec ≡ SEC_GLOBAL then return "global"
+
+    if sec ≡ SEC_TRAIT_DECL then return "trait_decl"
+
+    if sec ≡ SEC_TRAIT_IMPL then return "trait_impl"
+
+    return ""
+}
+
+fn wants_section(ScanCtx ctx, int sec) → bool {
+    if sec ≡ SEC_FUN then return ctx.want_fun
+
+    if sec ≡ SEC_TYPE then return ctx.want_type
+
+    if sec ≡ SEC_GLOBAL then return ctx.want_global
+
+    if sec ≡ SEC_TRAIT_DECL then return ctx.want_trait_decl
+
+    if sec ≡ SEC_TRAIT_IMPL then return ctx.want_trait_impl
+
+    return false
+}
+
+fn is_primary_decl_section(int sec) → bool {
+    return sec ≡ SEC_FUN or sec ≡ SEC_TYPE or sec ≡ SEC_GLOBAL
+}
+
+fn is_whitespace(int b) → bool {
+    return b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
+}
+
+fn is_unstructured_marker(string s) → bool {
+    return s.contains("ullbc") or s.contains("ULLBC") or s.contains("unstructured") or s.contains("Unstructured")
+}
+
+fn fail_ctx(mut ScanCtx ctx, string stage, string reason, string message, int exit_code) → void {
+    if ctx.error ≢ null then return
+
+    let diagnostic.SourceLocation loc ← diagnostic.source_location(ctx.path, ctx.line, ctx.col)
+    ctx.error ← diagnostic.make_diagnostic(stage, reason, null, loc, message)
+    ctx.exit_code ← exit_code
+}
+
+fn fail_intake(string stage, string reason, string message, int exit_code) → IntakeResult {
+    let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, null, null, message)
+    return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, error ← diag, exit_code ← exit_code }
+}
+
+fn check_utf8_lead(mut ScanCtx ctx, int b) → void {
+    if b ≺ 128 then return
+
+    if b ≽ 194 and b ≼ 223 {
+        ctx.utf8_needed ← 1
+        ctx.utf8_code ← b ∧ 31
+        ctx.utf8_min ← 128
+        return
+    }
+
+    if b ≽ 224 and b ≼ 239 {
+        ctx.utf8_needed ← 2
+        ctx.utf8_code ← b ∧ 15
+        ctx.utf8_min ← 2048
+        return
+    }
+
+    if b ≽ 240 and b ≼ 244 {
+        ctx.utf8_needed ← 3
+        ctx.utf8_code ← b ∧ 7
+        ctx.utf8_min ← 65536
+        return
+    }
+
+    fail_ctx(mut ctx, "intake", "invalid_json", "invalid UTF-8 lead byte in LLBC input", diagnostic.EXIT_DATA_ERR)
+}
+
+fn check_utf8_cont(mut ScanCtx ctx, int b) → void {
+    if b ≺ 128 or b ≻ 191 {
+        fail_ctx(mut ctx, "intake", "invalid_json", "invalid UTF-8 continuation byte in LLBC input", diagnostic.EXIT_DATA_ERR)
+        return
+    }
+
+    ctx.utf8_code ← (ctx.utf8_code ⇐ 6) ∨ (b ∧ 63)
+    ctx.utf8_needed ↓
+
+    if ctx.utf8_needed ≡ 0 {
+        let int cp ← ctx.utf8_code
+
+        if cp ≺ ctx.utf8_min or cp ≻ 1114111 or (cp ≽ 55296 and cp ≼ 57343) {
+            fail_ctx(mut ctx, "intake", "invalid_json", "invalid UTF-8 scalar sequence in LLBC input", diagnostic.EXIT_DATA_ERR)
+        }
+    }
+}
+
+fn validate_utf8_byte(mut ScanCtx ctx, int b) → void {
+    if ctx.utf8_needed ≡ 0 {
+        if b ≺ 128 then return
+
+        check_utf8_lead(mut ctx, b)
+        return
+    }
+
+    check_utf8_cont(mut ctx, b)
+}
+
+fn push_frame(mut ScanCtx ctx, int kind, int state) → void {
+    let int cur_d ← ctx.depth
+    let int next_d ← cur_d + 1
+    ctx.depth ← next_d
+
+    if next_d ≻ ctx.max_depth_seen {
+        ctx.max_depth_seen ← next_d
+    }
+
+    if next_d ≻ ctx.max_depth {
+        let int limit ← ctx.max_depth
+        fail_ctx(mut ctx, "intake", "nesting_depth_exceeded", "JSON nesting depth § exceeds configured limit §"(next_d, limit), diagnostic.EXIT_DATA_ERR)
+        return
+    }
+
+    if cur_d ≺ ctx.frame_kind.length() {
+        ctx.frame_kind[cur_d] ← kind
+        ctx.frame_state[cur_d] ← state
+        ctx.frame_key[cur_d] ← ""
+    }
+    else {
+        ctx.frame_kind.append(kind)
+        ctx.frame_state.append(state)
+        ctx.frame_key.append("")
+    }
+}
+
+fn pop_frame(mut ScanCtx ctx) → void {
+    if ctx.depth ≼ 0 {
+        fail_ctx(mut ctx, "intake", "invalid_json", "unexpected closing delimiter in JSON input", diagnostic.EXIT_DATA_ERR)
+        return
+    }
+
+    ctx.depth ↓
+}
+
+fn current_key(ScanCtx ctx, int depth_1_based) → string {
+    let int idx ← depth_1_based - 1
+
+    if idx ≺ 0 or idx ≽ ctx.frame_key.length() then return ""
+
+    return ctx.frame_key[idx]
+}
+
+fn set_top_key(mut ScanCtx ctx, string key) → void {
+    let int idx ← ctx.depth - 1
+
+    if idx ≽ 0 and idx ≺ ctx.frame_key.length() {
+        ctx.frame_key[idx] ← key
+    }
+}
+
+fn set_top_state(mut ScanCtx ctx, int state) → void {
+    let int idx ← ctx.depth - 1
+
+    if idx ≽ 0 and idx ≺ ctx.frame_state.length() {
+        ctx.frame_state[idx] ← state
+    }
+}
+
+fn top_kind(ScanCtx ctx) → int {
+    let int idx ← ctx.depth - 1
+
+    if idx ≺ 0 or idx ≽ ctx.frame_kind.length() then return 0
+
+    return ctx.frame_kind[idx]
+}
+
+fn top_state(ScanCtx ctx) → int {
+    let int idx ← ctx.depth - 1
+
+    if idx ≺ 0 or idx ≽ ctx.frame_state.length() then return 0
+
+    return ctx.frame_state[idx]
+}
+
+fn bump_section_slot(mut ScanCtx ctx, int sec) → int {
+    if sec ≡ SEC_FUN {
+        let int s ← ctx.fun_slots
+        ctx.fun_slots ↑
+        return s
+    }
+
+    if sec ≡ SEC_TYPE {
+        let int s ← ctx.type_slots
+        ctx.type_slots ↑
+        return s
+    }
+
+    if sec ≡ SEC_GLOBAL {
+        let int s ← ctx.global_slots
+        ctx.global_slots ↑
+        return s
+    }
+
+    if sec ≡ SEC_TRAIT_DECL {
+        let int s ← ctx.trait_decl_slots
+        ctx.trait_decl_slots ↑
+        return s
+    }
+
+    if sec ≡ SEC_TRAIT_IMPL {
+        let int s ← ctx.trait_impl_slots
+        ctx.trait_impl_slots ↑
+        return s
+    }
+
+    return 0
+}
+
+fn begin_pending_decl(mut ScanCtx ctx, int sec) → void {
+    let int slot ← bump_section_slot(mut ctx, sec)
+    ctx.pending ← PendingDecl { active ← true, slot_index ← slot, section_kind ← section_kind_name(sec) }
+}
+
+fn finish_pending_decl(mut ScanCtx ctx) → void {
+    if ¬ ctx.pending.active then return
+
+    let int sec ← ctx.cur_section
+    let bool primary ← is_primary_decl_section(sec)
+    let int slot ← ctx.pending.slot_index
+    let int eff_id ← when ctx.pending.has_def_id then ctx.pending.def_id else slot
+    let string kind ← ctx.pending.section_kind
+    let string typed_id ← "§:§"(kind, eff_id)
+    mut string status ← "missing"
+    mut string body_status ← "none"
+    mut string ∪ none err_reason ← null
+
+    if ctx.pending.is_ok {
+        status ← "ok"
+        body_status ← ctx.pending.body_status
+
+        if primary {
+            ctx.ok_count ↑
+
+            if ctx.pending.origin ≡ "local" {
+                ctx.local_count ↑
+            }
+            elif ctx.pending.origin ≡ "foreign" {
+                ctx.foreign_count ↑
+            }
+        }
+    }
+    elif ctx.pending.is_err {
+        err_reason ← ctx.pending.error_reason
+
+        if ctx.pending.error_reason ≡ "NotUsed" {
+            status ← "skipped"
+
+            if primary {
+                ctx.skipped_count ↑
+            }
+        }
+        else {
+            status ← "error"
+            body_status ← "error"
+
+            if primary {
+                ctx.error_count ↑
+            }
+        }
+    }
+    else {
+        if primary {
+            ctx.missing_count ↑
+        }
+    }
+
+    if wants_section(ctx, sec) {
+        ctx.headers.append(DeclHeader { typed_id ← typed_id, kind ← kind, id ← eff_id, slot_index ← slot, path ← ctx.pending.name_path, origin ← ctx.pending.origin, opacity ← ctx.pending.opacity, status ← status, error_reason ← err_reason, body_status ← body_status })
+    }
+
+    ctx.pending ← empty_pending()
+}
+
+fn unescape_simple_string(list<b8> buf) → string {
+    return buf ↦ string ⊥ ""
+}
+
+fn parse_int_token(string raw) → int ∪ none {
+    do {
+        let int v ↤ raw.trim()
+        return v
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn classify_body_peek(mut ScanCtx ctx) → void {
+    let string peek ← ctx.body_peek ↦ string ⊥ ""
+    ctx.peeking_body ← false
+    ctx.body_peek ← []
+
+    if peek.starts_with(«"Opaque"») {
+        ctx.pending.body_status ← "opaque"
+        return
+    }
+
+    if peek.starts_with(«"Missing"») {
+        ctx.pending.body_status ← "missing"
+        return
+    }
+
+    if peek.starts_with(«"Intrinsic"») or peek.starts_with(«{"Intrinsic"») {
+        ctx.pending.body_status ← "intrinsic"
+        return
+    }
+
+    if peek.starts_with(«{"Unstructured"») {
+        fail_ctx(mut ctx, "validate", "unstructured_llbc_unsupported", "unstructured LLBC (ULLBC) function body is not supported; extract structured LLBC", diagnostic.EXIT_DATA_ERR)
+        return
+    }
+
+    if peek.starts_with(«{"Structured"») {
+        ctx.pending.body_status ← "structured"
+        return
+    }
+
+    if peek.starts_with(«{"Opaque"») {
+        ctx.pending.body_status ← "opaque"
+        return
+    }
+
+    if peek.starts_with(«{"Missing"») {
+        ctx.pending.body_status ← "missing"
+        return
+    }
+}
+
+fn classify_type_kind_peek(mut ScanCtx ctx) → void {
+    let string peek ← ctx.body_peek ↦ string ⊥ ""
+    ctx.peeking_body ← false
+    ctx.body_peek ← []
+
+    if peek.starts_with(«"Opaque"») or peek.starts_with(«{"Opaque"») {
+        ctx.pending.body_status ← "opaque"
+        return
+    }
+
+    if peek.starts_with(«{"Struct"») or peek.starts_with(«{"Enum"») or peek.starts_with(«{"Union"») or peek.starts_with(«{"Alias"») {
+        ctx.pending.body_status ← "structured"
+    }
+}
+
+fn finish_capture(mut ScanCtx ctx) → void {
+    let int mode ← ctx.cap_mode
+    let string raw ← ctx.cap_buf ↦ string ⊥ ""
+    ctx.cap_mode ← CAP_NONE
+    ctx.cap_buf ← []
+
+    if mode ≡ CAP_TARGET_INFO {
+        ctx.target_info_json ← raw
+        return
+    }
+
+    if mode ≡ CAP_RUNTIME_CHECKS {
+        ctx.runtime_checks_json ← raw
+        return
+    }
+
+    if mode ≡ CAP_SHORT_NAME_VAL {
+        let string ? ← dedup.register_raw_name_json(mut ctx.dedup_tbl, raw)
+        return
+    }
+
+    if mode ≡ CAP_DECL_NAME {
+        ctx.pending.name_path ← dedup.register_raw_name_json(mut ctx.dedup_tbl, raw)
+        return
+    }
+
+    if mode ≡ CAP_SELECTED_BODY {
+        if ctx.cap_body_id.length() ≻ 0 and raw.length() ≼ ctx.max_captured_body_bytes {
+            ctx.captured_bodies[ctx.cap_body_id] ← raw
+        }
+
+        ctx.cap_body_id ← ""
+    }
+}
+
+fn apply_top_scalar(mut ScanCtx ctx, string key, string val_text, bool is_str) → void {
+    if key ≡ "charon_version" and is_str {
+        ctx.charon_version ← val_text
+        ctx.has_charon_version ← true
+
+        if val_text ≢ SUPPORTED_CHARON_VERSION {
+            fail_ctx(mut ctx, "validate", "unsupported_charon_version", "unsupported Charon version `§`; expected `§`"(val_text, SUPPORTED_CHARON_VERSION), diagnostic.EXIT_DATA_ERR)
+        }
+
+        return
+    }
+
+    if key ≡ "has_errors" and ¬ is_str and val_text ≡ "true" {
+        ctx.has_errors ← true
+        fail_ctx(mut ctx, "validate", "llbc_has_errors", "LLBC input reports extraction errors (`has_errors: true`)", diagnostic.EXIT_DATA_ERR)
+        return
+    }
+
+    if (key ≡ "format" or key ≡ "representation") and is_str and is_unstructured_marker(val_text) {
+        fail_ctx(mut ctx, "validate", "unstructured_llbc_unsupported", "unstructured LLBC § `§` is not supported"(key, val_text), diagnostic.EXIT_DATA_ERR)
+    }
+}
+
+fn apply_translated_scalar(mut ScanCtx ctx, string key, string val_text, bool is_str) → void {
+    if key ≡ "crate_name" and is_str {
+        ctx.crate_name ← val_text
+        return
+    }
+
+    if key ≡ "preset" and is_str {
+        ctx.preset ← val_text
+
+        if is_unstructured_marker(val_text) {
+            fail_ctx(mut ctx, "validate", "unstructured_llbc_unsupported", "unstructured LLBC preset `§` is not supported"(val_text), diagnostic.EXIT_DATA_ERR)
+        }
+    }
+}
+
+fn apply_decl_scalar(mut ScanCtx ctx, string key, string val_text, bool is_str) → void {
+    if ctx.tok_depth ≡ 5 {
+        if key ≡ "def_id" and ¬ is_str {
+            let int ∪ none parsed ← parse_int_token(val_text)
+
+            if parsed ≢ null {
+                ctx.pending.has_def_id ← true
+                ctx.pending.def_id ← parsed
+            }
+
+            return
+        }
+
+        if key ≡ "reason" and is_str {
+            ctx.pending.error_reason ← val_text
+            return
+        }
+
+        if key ≡ "body" and is_str {
+            if val_text ≡ "Opaque" {
+                ctx.pending.body_status ← "opaque"
+            }
+            elif val_text ≡ "Missing" {
+                ctx.pending.body_status ← "missing"
+            }
+            elif val_text ≡ "Intrinsic" {
+                ctx.pending.body_status ← "intrinsic"
+            }
+
+            return
+        }
+
+        if key ≡ "kind" and is_str and ctx.tok_section ≡ SEC_TYPE and val_text ≡ "Opaque" {
+            ctx.pending.body_status ← "opaque"
+        }
+
+        return
+    }
+
+    if ctx.tok_depth ≡ 6 and current_key(ctx, 5) ≡ "item_meta" {
+        if key ≡ "is_local" and ¬ is_str {
+            ctx.pending.origin ← when val_text ≡ "true" then "local" else "foreign"
+            return
+        }
+
+        if key ≡ "opacity" and is_str {
+            ctx.pending.opacity ← val_text
+        }
+    }
+}
+
+fn flush_scalar_token(mut ScanCtx ctx, bool is_str) → void {
+    let string val_text ← unescape_simple_string(ctx.tok_buf)
+    let int d ← ctx.tok_depth
+    let string key ← ctx.tok_key
+    ctx.tok_buf ← []
+    ctx.in_scalar_str ← false
+    ctx.in_scalar_lit ← false
+
+    if d ≡ 1 {
+        apply_top_scalar(mut ctx, key, val_text, is_str)
+        return
+    }
+
+    if d ≡ 2 and ctx.in_translated {
+        apply_translated_scalar(mut ctx, key, val_text, is_str)
+        return
+    }
+
+    if d ≡ 3 and ctx.cur_section ≢ SEC_NONE and ctx.cur_section ≢ SEC_SHORT_NAMES and ¬ is_str and val_text ≡ "null" {
+        let int sec ← ctx.cur_section
+        begin_pending_decl(mut ctx, sec)
+        finish_pending_decl(mut ctx)
+        return
+    }
+
+    if d ≽ 5 and ctx.pending.active {
+        apply_decl_scalar(mut ctx, key, val_text, is_str)
+    }
+}
+
+fn on_key_finished(mut ScanCtx ctx, string key) → void {
+    set_top_key(mut ctx, key)
+    set_top_state(mut ctx, ST_EXPECT_COLON)
+
+    if ctx.depth ≡ 1 {
+        if key ≡ "ullbc" or key ≡ "unstructured" {
+            fail_ctx(mut ctx, "validate", "unstructured_llbc_unsupported", "unstructured LLBC (ULLBC) field `§` is not supported"(key), diagnostic.EXIT_DATA_ERR)
+        }
+
+        return
+    }
+
+    if ctx.depth ≡ 2 and ctx.in_translated {
+        if key ≡ "ullbc" or key ≡ "unstructured" {
+            fail_ctx(mut ctx, "validate", "unstructured_llbc_unsupported", "unstructured LLBC field `translated.§` is not supported"(key), diagnostic.EXIT_DATA_ERR)
+        }
+
+        return
+    }
+
+    if ctx.depth ≡ 4 and ctx.cur_section ≢ SEC_NONE and ctx.cur_section ≢ SEC_SHORT_NAMES {
+        if key ≡ "Ok" {
+            ctx.pending.is_ok ← true
+        }
+        elif key ≡ "Err" {
+            ctx.pending.is_err ← true
+        }
+    }
+}
+
+fn should_capture_selected_body(ScanCtx ctx) → string ∪ none {
+    if ctx.cur_section ≢ SEC_FUN or ¬ ctx.pending.active or ¬ ctx.pending.is_ok then return null
+
+    let int eff_id ← when ctx.pending.has_def_id then ctx.pending.def_id else ctx.pending.slot_index
+    let string typed_id ← "fun:§"(eff_id)
+
+    if ctx.capture_body_set.has(typed_id) then return typed_id
+
+    if ctx.pending.name_path.length() ≻ 0 and ctx.capture_body_set.has(ctx.pending.name_path) then return typed_id
+
+    return null
+}
+
+fn maybe_fast_skip_container(mut ScanCtx ctx, int b) → void {
+    if b ≡ 123 or b ≡ 91 {
+        ctx.fast_skip ← true
+        ctx.skip_exit_depth ← ctx.depth
+    }
+}
+
+fn enter_translated_value(mut ScanCtx ctx, string key, int b) → void {
+    let int sec ← section_code_for_key(key)
+
+    if sec ≢ SEC_NONE {
+        ctx.cur_section ← sec
+        return
+    }
+
+    if key ≡ "target_information" {
+        ctx.cap_mode ← CAP_TARGET_INFO
+        ctx.cap_depth ← ctx.depth
+        ctx.cap_buf ← []
+        return
+    }
+
+    if key ≡ "runtime_checks" {
+        ctx.cap_mode ← CAP_RUNTIME_CHECKS
+        ctx.cap_depth ← ctx.depth
+        ctx.cap_buf ← []
+        return
+    }
+
+    if key ≡ "files" or key ≡ "assoc_item_names" or key ≡ "ordered_decls" or key ≡ "entry_point" {
+        maybe_fast_skip_container(mut ctx, b)
+    }
+}
+
+fn enter_decl_field_value(mut ScanCtx ctx, string key, int b) → void {
+    if key ≡ "body" and ctx.cur_section ≡ SEC_FUN {
+        let string ∪ none cap_id ← should_capture_selected_body(ctx)
+
+        if cap_id ≢ null {
+            ctx.cap_mode ← CAP_SELECTED_BODY
+            ctx.cap_depth ← ctx.depth
+            ctx.cap_buf ← []
+            ctx.cap_body_id ← cap_id
+            ctx.peeking_body ← true
+            ctx.body_peek ← []
+            return
+        }
+
+        ctx.peeking_body ← true
+        ctx.body_peek ← []
+        maybe_fast_skip_container(mut ctx, b)
+        return
+    }
+
+    if key ≡ "kind" and ctx.cur_section ≡ SEC_TYPE {
+        ctx.peeking_body ← true
+        ctx.body_peek ← []
+        maybe_fast_skip_container(mut ctx, b)
+        return
+    }
+
+    if key ≡ "name" and ctx.pending.is_err {
+        ctx.cap_mode ← CAP_DECL_NAME
+        ctx.cap_depth ← ctx.depth
+        ctx.cap_buf ← []
+        return
+    }
+
+    if key ≡ "signature" or key ≡ "generics" or key ≡ "layout" or key ≡ "monomorphic_layouts" or key ≡ "marker_traits" or key ≡ "vtable" or key ≡ "init" or key ≡ "drop_glue" or key ≡ "trait_ref" or key ≡ "consts" or key ≡ "types" or key ≡ "methods" or key ≡ "parent_trait_refs" or key ≡ "src" or key ≡ "ptr_metadata" {
+        maybe_fast_skip_container(mut ctx, b)
+    }
+}
+
+fn should_capture_scalar_key(int d, string key) → bool {
+    if d ≡ 1 {
+        return key ≡ "charon_version" or key ≡ "has_errors" or key ≡ "format" or key ≡ "representation"
+    }
+
+    if d ≡ 2 {
+        return key ≡ "crate_name" or key ≡ "preset"
+    }
+
+    if d ≡ 5 {
+        return key ≡ "def_id" or key ≡ "reason" or key ≡ "body" or key ≡ "kind"
+    }
+
+    if d ≡ 6 {
+        return key ≡ "is_local" or key ≡ "opacity"
+    }
+
+    return false
+}
+
+fn prepare_value_start(mut ScanCtx ctx, int b) → void {
+    let int d ← ctx.depth
+    let string key ← current_key(ctx, d)
+
+    if d ≡ 1 and key ≡ "translated" {
+        ctx.in_translated ← true
+        ctx.saw_translated ← true
+        return
+    }
+
+    if d ≡ 2 and ctx.in_translated {
+        enter_translated_value(mut ctx, key, b)
+        return
+    }
+
+    if d ≡ 3 and ctx.cur_section ≢ SEC_NONE and ctx.cur_section ≢ SEC_SHORT_NAMES and b ≡ 123 {
+        let int sec ← ctx.cur_section
+        begin_pending_decl(mut ctx, sec)
+        return
+    }
+
+    if d ≡ 4 and ctx.cur_section ≡ SEC_SHORT_NAMES and key ≡ "value" {
+        ctx.cap_mode ← CAP_SHORT_NAME_VAL
+        ctx.cap_depth ← d
+        ctx.cap_buf ← []
+        return
+    }
+
+    if d ≡ 5 and ctx.pending.active {
+        enter_decl_field_value(mut ctx, key, b)
+        return
+    }
+
+    if d ≡ 6 and current_key(ctx, 5) ≡ "item_meta" {
+        if key ≡ "name" {
+            ctx.cap_mode ← CAP_DECL_NAME
+            ctx.cap_depth ← d
+            ctx.cap_buf ← []
+            return
+        }
+
+        if key ≡ "span" or key ≡ "attr_info" or key ≡ "lang_item" or key ≡ "source_text" {
+            maybe_fast_skip_container(mut ctx, b)
+        }
+    }
+}
+
+fn after_value_closed(mut ScanCtx ctx, int closed_depth) → void {
+    if ctx.cap_mode ≢ CAP_NONE and closed_depth ≡ ctx.cap_depth {
+        finish_capture(mut ctx)
+    }
+
+    if ctx.peeking_body and closed_depth ≡ 5 {
+        if ctx.cur_section ≡ SEC_FUN {
+            classify_body_peek(mut ctx)
+        }
+        elif ctx.cur_section ≡ SEC_TYPE {
+            classify_type_kind_peek(mut ctx)
+        }
+        else {
+            ctx.peeking_body ← false
+            ctx.body_peek ← []
+        }
+    }
+
+    if closed_depth ≡ 3 and ctx.cur_section ≢ SEC_NONE and ctx.cur_section ≢ SEC_SHORT_NAMES {
+        finish_pending_decl(mut ctx)
+    }
+    elif closed_depth ≡ 2 and ctx.cur_section ≢ SEC_NONE {
+        ctx.cur_section ← SEC_NONE
+    }
+    elif closed_depth ≡ 1 and ctx.in_translated {
+        ctx.in_translated ← false
+    }
+
+    if ctx.depth ≻ 0 {
+        set_top_state(mut ctx, ST_EXPECT_COMMA)
+    }
+}
+
+fn step_body_peek(mut ScanCtx ctx, int b) → void {
+    if ¬ ctx.peeking_body or is_whitespace(b) then return
+
+    if ctx.body_peek.length() ≺ MAX_BODY_PEEK_BYTES {
+        ctx.body_peek.append((b ↦ u8 ⊥ 0) ↦ b8)
+    }
+
+    if ctx.body_peek.length() ≽ MAX_BODY_PEEK_BYTES {
+        if ctx.cur_section ≡ SEC_FUN {
+            classify_body_peek(mut ctx)
+        }
+        elif ctx.cur_section ≡ SEC_TYPE {
+            classify_type_kind_peek(mut ctx)
+        }
+    }
+}
+
+fn step_fast_skip(mut ScanCtx ctx, int b) → void {
+    if ctx.peeking_body {
+        step_body_peek(mut ctx, b)
+    }
+
+    if ctx.in_string {
+        if ctx.escaped {
+            ctx.escaped ← false
+        }
+        elif b ≡ 92 {
+            ctx.escaped ← true
+        }
+        elif b ≡ 34 {
+            ctx.in_string ← false
+        }
+
+        return
+    }
+
+    if b ≡ 34 {
+        ctx.in_string ← true
+        return
+    }
+
+    if b ≡ 123 or b ≡ 91 {
+        ctx.depth ↑
+
+        if ctx.depth ≻ ctx.max_depth_seen {
+            ctx.max_depth_seen ← ctx.depth
+        }
+
+        if ctx.depth ≻ ctx.max_depth {
+            let int d ← ctx.depth
+            let int limit ← ctx.max_depth
+            fail_ctx(mut ctx, "intake", "nesting_depth_exceeded", "JSON nesting depth § exceeds configured limit §"(d, limit), diagnostic.EXIT_DATA_ERR)
+        }
+
+        return
+    }
+
+    if b ≡ 125 or b ≡ 93 {
+        ctx.depth ↓
+
+        if ctx.depth ≺ ctx.skip_exit_depth {
+            fail_ctx(mut ctx, "intake", "invalid_json", "unexpected closing delimiter in JSON input", diagnostic.EXIT_DATA_ERR)
+            return
+        }
+
+        if ctx.depth ≡ ctx.skip_exit_depth {
+            ctx.fast_skip ← false
+            let int exit_d ← ctx.skip_exit_depth
+            after_value_closed(mut ctx, exit_d)
+        }
+    }
+}
+
+fn step_string_normal(mut ScanCtx ctx, int b) → void {
+    if ctx.escaped {
+        ctx.escaped ← false
+
+        if ctx.in_key or ctx.in_scalar_str {
+            ctx.tok_buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+        }
+
+        return
+    }
+
+    if b ≡ 92 {
+        ctx.escaped ← true
+
+        if ctx.in_key or ctx.in_scalar_str {
+            ctx.tok_buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+        }
+
+        return
+    }
+
+    if b ≡ 34 {
+        ctx.in_string ← false
+
+        if ctx.in_key {
+            ctx.in_key ← false
+            let string key ← unescape_simple_string(ctx.tok_buf)
+            ctx.tok_buf ← []
+            on_key_finished(mut ctx, key)
+            return
+        }
+
+        if ctx.in_scalar_str {
+            flush_scalar_token(mut ctx, true)
+        }
+
+        let int d ← ctx.depth
+        after_value_closed(mut ctx, d)
+        return
+    }
+
+    if ctx.in_key or ctx.in_scalar_str {
+        ctx.tok_buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+    }
+}
+
+fn step_open_container(mut ScanCtx ctx, int b) → void {
+    let int kind ← when b ≡ 123 then KIND_OBJ else KIND_ARR
+    let int state ← when b ≡ 123 then ST_EXPECT_KEY else ST_EXPECT_VALUE
+    push_frame(mut ctx, kind, state)
+}
+
+fn step_close_container(mut ScanCtx ctx) → void {
+    if ctx.in_scalar_lit {
+        flush_scalar_token(mut ctx, false)
+    }
+
+    pop_frame(mut ctx)
+
+    if ctx.error ≢ null then return
+
+    let int d ← ctx.depth
+    after_value_closed(mut ctx, d)
+}
+
+fn step_structural_normal(mut ScanCtx ctx, int b) → void {
+    if is_whitespace(b) {
+        if ctx.in_scalar_lit {
+            flush_scalar_token(mut ctx, false)
+            let int d ← ctx.depth
+            after_value_closed(mut ctx, d)
+        }
+
+        return
+    }
+
+    if b ≡ 58 {
+        if ctx.depth ≻ 0 {
+            set_top_state(mut ctx, ST_EXPECT_VALUE)
+        }
+
+        return
+    }
+
+    if b ≡ 44 {
+        if ctx.in_scalar_lit {
+            flush_scalar_token(mut ctx, false)
+            let int d ← ctx.depth
+            after_value_closed(mut ctx, d)
+        }
+        elif ctx.cap_mode ≢ CAP_NONE and ctx.depth ≡ ctx.cap_depth {
+            finish_capture(mut ctx)
+        }
+
+        if ctx.depth ≻ 0 {
+            let int next_st ← when top_kind(ctx) ≡ KIND_OBJ then ST_EXPECT_KEY else ST_EXPECT_VALUE
+            set_top_state(mut ctx, next_st)
+        }
+
+        return
+    }
+
+    if b ≡ 125 or b ≡ 93 {
+        if ctx.cap_mode ≢ CAP_NONE and ctx.depth ≡ ctx.cap_depth {
+            finish_capture(mut ctx)
+        }
+
+        step_close_container(mut ctx)
+        return
+    }
+
+    if ctx.in_scalar_lit {
+        ctx.tok_buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+        return
+    }
+
+    let int st ← top_state(ctx)
+
+    if st ≡ ST_EXPECT_KEY and b ≡ 34 {
+        ctx.in_string ← true
+        ctx.in_key ← true
+        ctx.tok_buf ← []
+        return
+    }
+
+    let int prev_cap ← ctx.cap_mode
+    prepare_value_start(mut ctx, b)
+
+    if ctx.error ≢ null then return
+
+    if prev_cap ≡ CAP_NONE and ctx.cap_mode ≢ CAP_NONE {
+        ctx.cap_buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+    }
+
+    if ctx.fast_skip {
+        step_fast_skip(mut ctx, b)
+        return
+    }
+
+    if b ≡ 123 or b ≡ 91 {
+        step_open_container(mut ctx, b)
+        return
+    }
+
+    if b ≡ 34 {
+        ctx.in_string ← true
+
+        if ctx.cap_mode ≡ CAP_NONE and should_capture_scalar_key(ctx.depth, current_key(ctx, ctx.depth)) {
+            ctx.in_scalar_str ← true
+            ctx.tok_buf ← []
+            ctx.tok_depth ← ctx.depth
+            ctx.tok_section ← ctx.cur_section
+            ctx.tok_key ← current_key(ctx, ctx.depth)
+        }
+
+        return
+    }
+
+    let string k ← current_key(ctx, ctx.depth)
+
+    if ctx.cap_mode ≡ CAP_NONE and (should_capture_scalar_key(ctx.depth, k) or (ctx.depth ≡ 3 and ctx.cur_section ≢ SEC_NONE and ctx.cur_section ≢ SEC_SHORT_NAMES and b ≡ 110)) {
+        ctx.in_scalar_lit ← true
+        ctx.tok_buf ← [(b ↦ u8 ⊥ 0) ↦ b8]
+        ctx.tok_depth ← ctx.depth
+        ctx.tok_section ← ctx.cur_section
+        ctx.tok_key ← k
+    }
+}
+
+fn step_byte(mut ScanCtx ctx, int b) → void {
+    ctx.byte_offset ↑
+
+    if ctx.byte_offset ≻ ctx.max_bytes {
+        let int limit ← ctx.max_bytes
+        fail_ctx(mut ctx, "intake", "file_too_large", "LLBC input exceeds configured limit § bytes"(limit), diagnostic.EXIT_DATA_ERR)
+        return
+    }
+
+    validate_utf8_byte(mut ctx, b)
+
+    if ctx.error ≢ null then return
+
+    if ctx.cap_mode ≢ CAP_NONE {
+        ctx.cap_buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+    }
+
+    if ctx.peeking_body and ¬ ctx.fast_skip {
+        step_body_peek(mut ctx, b)
+    }
+
+    if ctx.fast_skip {
+        step_fast_skip(mut ctx, b)
+    }
+    elif ctx.in_string {
+        step_string_normal(mut ctx, b)
+    }
+    else {
+        step_structural_normal(mut ctx, b)
+    }
+
+    if b ≡ 10 {
+        ctx.line ↑
+        ctx.col ← 1
+    }
+    else {
+        ctx.col ↑
+    }
+}
+
+fn parse_target_info(string raw) → list<value> {
+    if raw.trim().length() ≡ 0 then return []
+
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value tree ← doc ↦ value
+
+        if tree ⊨ list<value> {
+            let list<value> items ↤ tree ⊥ []
+            return items
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    return []
+}
+
+class ParsedTarget {
+    let string target
+    let int pointer_width
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn extract_target(ScanCtx ctx) → ParsedTarget {
+    let list<value> info ← parse_target_info(ctx.target_info_json)
+
+    if info.length() ≡ 0 {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC input missing or empty `translated.target_information` array") }
+    }
+
+    let value first ← info[0]
+    let value key_val ← value.get(first, "key")
+    let value obj_val ← value.get(first, "value")
+
+    if key_val ⊭ string or obj_val ⊭ map<string, value> {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC `translated.target_information[0]` missing target key or value object") }
+    }
+
+    let value ptr_val ← value.get(obj_val, "target_pointer_size")
+
+    if ptr_val ⊭ int {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC target information missing integer `target_pointer_size`") }
+    }
+
+    let int ptr_bytes ← ptr_val ↦ int ⊥ 0
+
+    if ptr_bytes ≺ 1 {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC `target_pointer_size` must be positive, got §"(ptr_bytes)) }
+    }
+
+    return ParsedTarget { target ← key_val ↦ string ⊥ "", pointer_width ← ptr_bytes * 8, error ← null }
+}
+
+class ParsedRuntime {
+    let bool overflow_checks
+    let bool ∪ none ub_checks
+    let bool ∪ none contract_checks
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn extract_runtime(ScanCtx ctx) → ParsedRuntime {
+    if ctx.runtime_checks_json.trim().length() ≡ 0 {
+        return ParsedRuntime { overflow_checks ← false, ub_checks ← null, contract_checks ← null, error ← diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "LLBC input missing `translated.runtime_checks` object") }
+    }
+
+    do {
+        let json doc ← json_codec.parse(ctx.runtime_checks_json)
+        let value tree ← doc ↦ value
+        let value ov ← value.get(tree, "overflow_checks")
+
+        if ov ⊭ bool {
+            return ParsedRuntime { overflow_checks ← false, ub_checks ← null, contract_checks ← null, error ← diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "LLBC `translated.runtime_checks.overflow_checks` must be a boolean") }
+        }
+
+        let value ub ← value.get(tree, "ub_checks")
+        let value cc ← value.get(tree, "contract_checks")
+        let bool ∪ none ub_opt ← when ub ⊨ bool then ub ↦ bool ⊥ false else null
+        let bool ∪ none cc_opt ← when cc ⊨ bool then cc ↦ bool ⊥ false else null
+        return ParsedRuntime { overflow_checks ← ov ↦ bool ⊥ false, ub_checks ← ub_opt, contract_checks ← cc_opt, error ← null }
+    }
+    catch err {
+        return ParsedRuntime { overflow_checks ← false, ub_checks ← null, contract_checks ← null, error ← diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "failed to parse `translated.runtime_checks`: §"(err)) }
+    }
+}
+
+fn resolve_header_names(ScanCtx ctx) → list<DeclHeader> {
+    mut list<DeclHeader> out ← []
+
+    for from ctx.headers let h {
+        let string resolved_path ← dedup.resolve_placeholder_name(ctx.dedup_tbl, h.path)
+
+        if resolved_path ≡ h.path {
+            out.append(h)
+        }
+        else {
+            out.append(DeclHeader { typed_id ← h.typed_id, kind ← h.kind, id ← h.id, slot_index ← h.slot_index, path ← resolved_path, origin ← h.origin, opacity ← h.opacity, status ← h.status, error_reason ← h.error_reason, body_status ← h.body_status })
+        }
+    }
+
+    return out
+}
+
+fn build_scan_ctx(string path, IntakeOptions opts) → ScanCtx {
+    mut bool want_fun ← false
+    mut bool want_type ← false
+    mut bool want_global ← false
+    mut bool want_trait_decl ← false
+    mut bool want_trait_impl ← false
+
+    for from opts.capture_sections let sec {
+        if sec ≡ "fun" {
+            want_fun ← true
+        }
+        elif sec ≡ "type" {
+            want_type ← true
+        }
+        elif sec ≡ "global" {
+            want_global ← true
+        }
+        elif sec ≡ "trait_decl" {
+            want_trait_decl ← true
+        }
+        elif sec ≡ "trait_impl" {
+            want_trait_impl ← true
+        }
+    }
+
+    mut map<string, bool> body_set ← empty
+
+    for from opts.capture_body_ids let bid {
+        body_set[bid] ← true
+    }
+
+    return ScanCtx { path ← path, max_bytes ← opts.max_bytes, max_depth ← opts.max_depth, want_fun ← want_fun, want_type ← want_type, want_global ← want_global, want_trait_decl ← want_trait_decl, want_trait_impl ← want_trait_impl, capture_body_set ← body_set, max_captured_body_bytes ← opts.max_captured_body_bytes, pending ← empty_pending(), dedup_tbl ← dedup.new_table() }
+}
+
+fn finalize_scan(ScanCtx ctx, string path, IntakeOptions opts) → IntakeResult {
+    if ctx.error ≢ null {
+        return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, error ← ctx.error, exit_code ← ctx.exit_code }
+    }
+
+    if ctx.utf8_needed ≢ 0 {
+        return fail_intake("intake", "invalid_json", "truncated UTF-8 sequence at EOF", diagnostic.EXIT_DATA_ERR)
+    }
+
+    if ctx.in_string {
+        return fail_intake("intake", "invalid_json", "truncated JSON input: unterminated string", diagnostic.EXIT_DATA_ERR)
+    }
+
+    if ctx.depth ≢ 0 {
+        return fail_intake("intake", "invalid_json", "truncated JSON input: unclosed container (depth §)"(ctx.depth), diagnostic.EXIT_DATA_ERR)
+    }
+
+    if ¬ ctx.has_charon_version {
+        return fail_intake("validate", "unsupported_charon_version", "missing `charon_version`; expected `§`"(SUPPORTED_CHARON_VERSION), diagnostic.EXIT_DATA_ERR)
+    }
+
+    if ¬ ctx.saw_translated {
+        return fail_intake("validate", "invalid_llbc_structure", "LLBC input missing `translated` object", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let ParsedTarget target_facts ← extract_target(ctx)
+
+    if target_facts.error ≢ null {
+        return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, error ← target_facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let ParsedRuntime rc_facts ← extract_runtime(ctx)
+
+    if rc_facts.error ≢ null {
+        return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, error ← rc_facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut string sha256_hex ← ""
+
+    if opts.compute_digest {
+        do {
+            sha256_hex ← fs.digest_file(path)
+        }
+        catch err {
+            return fail_intake("intake", "unreadable_input", "failed to compute streaming SHA-256: §"(err), diagnostic.EXIT_NO_INPUT)
+        }
+    }
+
+    let list<DeclHeader> final_headers ← resolve_header_names(ctx)
+    let string enc_mode ← dedup.encoding_mode(ctx.dedup_tbl)
+    let IntakeSummary summary ← IntakeSummary { charon_version ← ctx.charon_version, crate_name ← ctx.crate_name, preset ← ctx.preset, target ← target_facts.target, pointer_width ← target_facts.pointer_width, overflow_checks ← rc_facts.overflow_checks, ub_checks ← rc_facts.ub_checks, contract_checks ← rc_facts.contract_checks, fun_decl_count ← ctx.fun_slots, type_decl_count ← ctx.type_slots, global_decl_count ← ctx.global_slots, trait_decl_count ← ctx.trait_decl_slots, trait_impl_count ← ctx.trait_impl_slots, ok_count ← ctx.ok_count, skipped_count ← ctx.skipped_count, error_count ← ctx.error_count, missing_count ← ctx.missing_count, local_count ← ctx.local_count, foreign_count ← ctx.foreign_count, byte_length ← ctx.byte_offset, max_depth_seen ← ctx.max_depth_seen, sha256 ← sha256_hex, encoding_mode ← enc_mode, untagged_wrapper_count ← ctx.dedup_tbl.stats.untagged_count, dedup_value_def_count ← ctx.dedup_tbl.stats.value_def_count, dedup_backref_count ← ctx.dedup_tbl.stats.backref_count, dedup_resolved_count ← ctx.dedup_tbl.stats.resolved_count, dedup_unresolved_count ← ctx.dedup_tbl.stats.unresolved_count, has_errors ← ctx.has_errors }
+    return IntakeResult { ok ← true, summary ← summary, headers ← final_headers, captured_bodies ← ctx.captured_bodies, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+@ public
+fn scan_bytes(string path, list<b8> raw_bytes, IntakeOptions opts) → IntakeResult {
+    if raw_bytes.length() ≻ opts.max_bytes {
+        return fail_intake("intake", "file_too_large", "LLBC input size § bytes exceeds configured limit § bytes: §"(raw_bytes.length(), opts.max_bytes, path), diagnostic.EXIT_DATA_ERR)
+    }
+
+    mut ScanCtx ctx ← build_scan_ctx(path, opts)
+
+    for from raw_bytes let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+        step_byte(mut ctx, b)
+
+        if ctx.error ≢ null then break
+    }
+
+    let IntakeOptions no_digest ← IntakeOptions { max_bytes ← opts.max_bytes, max_depth ← opts.max_depth, chunk_bytes ← opts.chunk_bytes, compute_digest ← false, capture_sections ← opts.capture_sections, capture_body_ids ← opts.capture_body_ids, max_captured_body_bytes ← opts.max_captured_body_bytes }
+    return finalize_scan(ctx, path, no_digest)
+}
+
+fn find_in_range(string path, string pat, int start, int end_pos) → int ⇥ string {
+    let int pat_len ← pat.length()
+    mut int pos ← start
+    mut int win ← 4096
+
+    do {
+        for ∞ while pos ≺ end_pos {
+            let int rem ← end_pos - pos
+            let int len ← when rem ≺ win then rem else win
+            let int found ← fs.find(path, pat, pos, len)
+
+            if found ≽ 0 {
+                return found
+            }
+
+            if pos + len ≽ end_pos then break
+
+            pos ← pos + len - pat_len
+
+            if win ≺ 65536 {
+                win ← 65536
+            }
+            elif win ≺ FIND_WINDOW_BYTES {
+                win ← FIND_WINDOW_BYTES
+            }
+        }
+    }
+    catch err {
+        throw "§"(err)
+    }
+
+    return -1
+}
+
+fn read_text_slice(string path, int offset, int length) → string {
+    if length ≼ 0 then return ""
+
+    do {
+        let list<b8> raw ← fs.read_range(path, offset, length)
+        return raw ↦ string ⊥ ""
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+fn extract_balanced_json_slice(string path, int start, int file_len, int max_len) → string {
+    let int cap ← when file_len - start ≺ max_len then file_len - start else max_len
+    mut int win ← when cap ≺ 1024 then cap else 1024
+
+    for ∞ {
+        let string text ← read_text_slice(path, start, win)
+
+        if text.length() ≡ 0 then return ""
+
+        let list<b8> bytes ↤ text
+        mut int depth ← 0
+        mut bool in_str ← false
+        mut bool esc ← false
+        mut bool started ← false
+        mut int i ← 0
+
+        for from bytes let rb {
+            let int b ← (rb ↦ u8) ↦ int
+
+            if in_str {
+                if esc {
+                    esc ← false
+                }
+                elif b ≡ 92 {
+                    esc ← true
+                }
+                elif b ≡ 34 {
+                    in_str ← false
+                }
+            }
+            elif b ≡ 34 {
+                in_str ← true
+
+                if ¬ started {
+                    started ← true
+                }
+            }
+            elif b ≡ 123 or b ≡ 91 {
+                depth ↑
+                started ← true
+            }
+            elif b ≡ 125 or b ≡ 93 {
+                depth ↓
+
+                if started and depth ≡ 0 {
+                    return text.slice(0, i + 1) ⊥ text
+                }
+            }
+            elif ¬ started and ¬ is_whitespace(b) {
+                started ← true
+            }
+            elif started and depth ≡ 0 and (b ≡ 44 or b ≡ 125 or b ≡ 93) {
+                return text.slice(0, i) ⊥ text
+            }
+
+            i ↑
+        }
+
+        if win ≽ cap then return text
+
+        let int doubled ← win * 2
+        win ← when doubled ≺ cap then doubled else cap
+    }
+}
+
+fn extract_json_int_after(string text, string key) → int ∪ none {
+    let int ∪ none pos ← text.find(key)
+
+    if pos ≡ null then return null
+
+    let int start ← pos + key.length()
+    let string tail ← text.slice(start, text.length()) ⊥ ""
+    mut string digits ← ""
+    mut bool started ← false
+
+    for from tail let ch {
+        let string cs ← ch
+
+        if ¬ started and (cs ≡ " " or cs ≡ "\t") {
+            continue
+        }
+
+        if ch.digit() or (¬ started and cs ≡ "-") {
+            started ← true
+            digits ← digits + cs
+        }
+        else {
+            break
+        }
+    }
+
+    if digits.length() ≡ 0 then return null
+
+    return parse_int_token(digits)
+}
+
+fn extract_json_string_after(string text, string key) → string ∪ none {
+    let int ∪ none pos ← text.find(key)
+
+    if pos ≡ null then return null
+
+    let int start ← pos + key.length()
+    let string tail ← (text.slice(start, text.length()) ⊥ "").trim()
+
+    if ¬ tail.starts_with(«"») then return null
+
+    let string after_q1 ← tail.slice(1, tail.length()) ⊥ ""
+    let int ∪ none q2 ← after_q1.find(«"»)
+
+    if q2 ≡ null then return null
+
+    return after_q1.slice(0, q2) ⊥ ""
+}
+
+fn first_non_ws_is(string s, string expected) → bool {
+    let string t ← s.trim()
+
+    if t.length() ≡ 0 then return false
+
+    return t.starts_with(expected)
+}
+
+fn last_non_ws_is(string s, string expected) → bool {
+    let string t ← s.trim()
+
+    if t.length() ≡ 0 then return false
+
+    return t.ends_with(expected)
+}
+
+fn count_pattern_in_range(string path, string pat, int start, int end_pos) → int {
+    let int pat_len ← pat.length()
+    mut int pos ← start
+    mut int count ← 0
+
+    for ∞ while pos ≺ end_pos {
+        let int found ← find_in_range(path, pat, pos, end_pos) ⊥ -1
+
+        if found ≺ 0 then break
+
+        count ↑
+        pos ← found + pat_len
+    }
+
+    return count
+}
+
+fn parse_top_target_from_slice(string raw) → ParsedTarget {
+    let list<value> info ← parse_target_info(raw)
+
+    if info.length() ≡ 0 {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC input missing or empty `translated.target_information` array") }
+    }
+
+    let value first ← info[0]
+    let value key_val ← value.get(first, "key")
+    let value obj_val ← value.get(first, "value")
+
+    if key_val ⊭ string or obj_val ⊭ map<string, value> {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC `translated.target_information[0]` missing target key or value object") }
+    }
+
+    let value ptr_val ← value.get(obj_val, "target_pointer_size")
+
+    if ptr_val ⊭ int {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC target information missing integer `target_pointer_size`") }
+    }
+
+    let int ptr_bytes ← ptr_val ↦ int ⊥ 0
+
+    if ptr_bytes ≺ 1 {
+        return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC `target_pointer_size` must be positive, got §"(ptr_bytes)) }
+    }
+
+    return ParsedTarget { target ← key_val ↦ string ⊥ "", pointer_width ← ptr_bytes * 8, error ← null }
+}
+
+fn parse_runtime_from_slice(string raw) → ParsedRuntime {
+    if raw.trim().length() ≡ 0 {
+        return ParsedRuntime { overflow_checks ← false, ub_checks ← null, contract_checks ← null, error ← diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "LLBC input missing `translated.runtime_checks` object") }
+    }
+
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value tree ← doc ↦ value
+        let value ov ← value.get(tree, "overflow_checks")
+
+        if ov ⊭ bool {
+            return ParsedRuntime { overflow_checks ← false, ub_checks ← null, contract_checks ← null, error ← diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "LLBC `translated.runtime_checks.overflow_checks` must be a boolean") }
+        }
+
+        let value ub ← value.get(tree, "ub_checks")
+        let value cc ← value.get(tree, "contract_checks")
+        let bool ∪ none ub_opt ← when ub ⊨ bool then ub ↦ bool ⊥ false else null
+        let bool ∪ none cc_opt ← when cc ⊨ bool then cc ↦ bool ⊥ false else null
+        return ParsedRuntime { overflow_checks ← ov ↦ bool ⊥ false, ub_checks ← ub_opt, contract_checks ← cc_opt, error ← null }
+    }
+    catch err {
+        return ParsedRuntime { overflow_checks ← false, ub_checks ← null, contract_checks ← null, error ← diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "failed to parse `translated.runtime_checks`: §"(err)) }
+    }
+}
+
+fn index_short_names(string path, int sec_start, int sec_end, int file_len, mut dedup.DedupTable tbl) → void {
+    let int total ← sec_end - sec_start
+
+    if total ≼ 0 then return
+
+    let int cap ← when total ≺ file_len then total else file_len
+
+    do {
+        let list<b8> raw ← fs.read_range(path, sec_start, cap)
+        let int rlen ← raw.length()
+
+        # Scan directly for `"value":` (bytes 34,118,97,108,117,101,34,58)
+        mut int i ← 0
+
+        for ∞ while i + 8 ≺ rlen {
+            let int b0 ← (raw[i] ↦ u8) ↦ int
+
+            if b0 ≡ 34 and (raw[i + 1] ↦ u8) ↦ int ≡ 118 and (raw[i + 2] ↦ u8) ↦ int ≡ 97 and (raw[i + 3] ↦ u8) ↦ int ≡ 108 and (raw[i + 4] ↦ u8) ↦ int ≡ 117 and (raw[i + 5] ↦ u8) ↦ int ≡ 101 and (raw[i + 6] ↦ u8) ↦ int ≡ 34 and (raw[i + 7] ↦ u8) ↦ int ≡ 58 {
+                let int val_start ← i + 8
+
+                if val_start ≺ rlen and (raw[val_start] ↦ u8) ↦ int ≡ 123 {
+                    i ← dedup.register_raw_name_bytes_pos(mut tbl, raw, val_start, rlen)
+                }
+                else {
+                    i ← val_start + 1
+                }
+            }
+            else {
+                i ↑
+            }
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn classify_indexed_body_status(string path, string kind, int item_meta_pos, int sec_end) → string {
+    if kind ≡ "fun" {
+        let int body_pos ← find_in_range(path, «"body":», item_meta_pos, item_meta_pos + 65536 ⊓ sec_end) ⊥ -1
+
+        if body_pos ≺ 0 then return "none"
+
+        let string peek ← read_text_slice(path, body_pos + 7, 32).trim()
+
+        if peek.starts_with(«"Opaque"») or peek.starts_with(«{"Opaque"») then return "opaque"
+
+        if peek.starts_with(«"Missing"») or peek.starts_with(«{"Missing"») then return "missing"
+
+        if peek.starts_with(«"Intrinsic"») or peek.starts_with(«{"Intrinsic"») then return "intrinsic"
+
+        if peek.starts_with(«{"Structured"») then return "structured"
+
+        return "none"
+    }
+
+    if kind ≡ "type" {
+        let int kind_pos ← find_in_range(path, «"kind":», item_meta_pos, item_meta_pos + 65536 ⊓ sec_end) ⊥ -1
+
+        if kind_pos ≺ 0 then return "none"
+
+        let string peek ← read_text_slice(path, kind_pos + 7, 32).trim()
+
+        if peek.starts_with(«"Opaque"») or peek.starts_with(«{"Opaque"») then return "opaque"
+
+        if peek.starts_with(«{"Struct"») or peek.starts_with(«{"Enum"») or peek.starts_with(«{"Union"») or peek.starts_with(«{"Alias"») then return "structured"
+    }
+
+    return "none"
+}
+
+fn extract_origin_and_opacity(string path, int name_end_pos, int sec_end) → list<string> {
+    let int local_pos ← find_in_range(path, «"is_local":», name_end_pos, name_end_pos + 65536 ⊓ sec_end) ⊥ -1
+
+    if local_pos ≺ 0 then return ["unknown", "unknown"]
+
+    let string meta_tail ← read_text_slice(path, local_pos, 160)
+    mut string origin ← "unknown"
+
+    if meta_tail.starts_with(«"is_local":true») {
+        origin ← "local"
+    }
+    elif meta_tail.starts_with(«"is_local":false») {
+        origin ← "foreign"
+    }
+
+    let string opacity ← extract_json_string_after(meta_tail, «"opacity":») ⁇ "unknown"
+    return [origin, opacity]
+}
+
+fn index_ok_entries(string path, string kind, int sec_start, int sec_end, int file_len, bool want_headers, mut dedup.DedupTable tbl, mut list<DeclHeader> headers) → list<int> {
+    mut int pos ← sec_start
+    mut int ok_cnt ← 0
+    mut int local_cnt ← 0
+    mut int foreign_cnt ← 0
+
+    for ∞ while pos ≺ sec_end {
+        let int meta_pos ← find_in_range(path, «"item_meta":», pos, sec_end) ⊥ -1
+
+        if meta_pos ≺ 0 then break
+
+        let int back_start ← when meta_pos ≻ 64 then meta_pos - 64 else 0
+        let string pre_meta ← read_text_slice(path, back_start, meta_pos - back_start)
+        let int eff_id ← extract_json_int_after(pre_meta, «"def_id":») ⁇ ok_cnt
+        let string name_head ← read_text_slice(path, meta_pos, 48)
+        let int ∪ none name_rel ← name_head.find(«"name":»)
+        mut string name_path ← ""
+        mut int after_name ← meta_pos + 12
+
+        if name_rel ≢ null {
+            let int name_start ← meta_pos + name_rel + 7
+            let int name_cap ← when file_len - name_start ≺ 2048 then file_len - name_start else 2048
+            let list<b8> name_raw ← fs.read_range(path, name_start, name_cap) ⊥ []
+            name_path ← dedup.register_raw_name_bytes(mut tbl, name_raw, 0, name_raw.length())
+            after_name ← name_start + 16
+        }
+
+        let list<string> orig_op ← extract_origin_and_opacity(path, after_name, sec_end)
+        let string origin ← orig_op[0]
+        let string opacity ← orig_op[1]
+        ok_cnt ↑
+
+        if origin ≡ "local" {
+            local_cnt ↑
+        }
+        elif origin ≡ "foreign" {
+            foreign_cnt ↑
+        }
+
+        if want_headers {
+            let string body_st ← classify_indexed_body_status(path, kind, meta_pos, sec_end)
+            headers.append(DeclHeader { typed_id ← "§:§"(kind, eff_id), kind ← kind, id ← eff_id, slot_index ← eff_id, path ← name_path, origin ← origin, opacity ← opacity, status ← "ok", error_reason ← null, body_status ← body_st })
+        }
+
+        pos ← after_name
+    }
+
+    return [ok_cnt, local_cnt, foreign_cnt]
+}
+
+fn scan_file_indexed(string path, int disk_bytes, IntakeOptions opts) → IntakeResult {
+    let string head ← read_text_slice(path, 0, 2048)
+    let string tail ← read_text_slice(path, when disk_bytes ≻ 256 then disk_bytes - 256 else 0, 256)
+
+    if ¬ first_non_ws_is(head, "{") or ¬ last_non_ws_is(tail, "}") {
+        return fail_intake("intake", "invalid_json", "truncated or non-object JSON input", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string ∪ none ver ← extract_json_string_after(head, «"charon_version":»)
+
+    if ver ≡ null or ver ≢ SUPPORTED_CHARON_VERSION {
+        return fail_intake("validate", "unsupported_charon_version", "missing or unsupported `charon_version`; expected `§`"(SUPPORTED_CHARON_VERSION), diagnostic.EXIT_DATA_ERR)
+    }
+
+    if tail.contains(«"has_errors":true») {
+        return fail_intake("validate", "llbc_has_errors", "LLBC input reports extraction errors (`has_errors: true`)", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let int target_pos ← find_in_range(path, «"target_information":», 0, disk_bytes) ⊥ -1
+    let int rc_pos ← find_in_range(path, «"runtime_checks":», 0, disk_bytes) ⊥ -1
+    let int short_pos ← find_in_range(path, «"short_names":», 0, disk_bytes) ⊥ -1
+    let int type_pos ← find_in_range(path, «"type_decls":», 0, disk_bytes) ⊥ -1
+    let int fun_pos ← find_in_range(path, «"fun_decls":», 0, disk_bytes) ⊥ -1
+    let int glob_pos ← find_in_range(path, «"global_decls":», 0, disk_bytes) ⊥ -1
+    let int trait_decl_pos ← find_in_range(path, «"trait_decls":», 0, disk_bytes) ⊥ -1
+    let int trait_impl_pos ← find_in_range(path, «"trait_impls":», 0, disk_bytes) ⊥ -1
+    let int ordered_pos ← find_in_range(path, «"ordered_decls":», 0, disk_bytes) ⊥ -1
+
+    if type_pos ≺ 0 or fun_pos ≺ 0 or glob_pos ≺ 0 or target_pos ≺ 0 or rc_pos ≺ 0 {
+        return fail_intake("validate", "invalid_llbc_structure", "LLBC input missing required top-level translated sections", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let int ullbc_hit ← find_in_range(path, «"body":{"Unstructured"», fun_pos, glob_pos) ⊥ -1
+
+    if ullbc_hit ≽ 0 {
+        return fail_intake("validate", "unstructured_llbc_unsupported", "unstructured LLBC (ULLBC) function body is not supported; extract structured LLBC", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let ParsedTarget target_facts ← parse_top_target_from_slice(extract_balanced_json_slice(path, target_pos + 21, disk_bytes, 65536))
+
+    if target_facts.error ≢ null {
+        return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, error ← target_facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let ParsedRuntime rc_facts ← parse_runtime_from_slice(extract_balanced_json_slice(path, rc_pos + 17, disk_bytes, 4096))
+
+    if rc_facts.error ≢ null {
+        return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, error ← rc_facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let bool is_dedup ← (find_in_range(path, «"Deduplicated":», type_pos, type_pos + 262144 ⊓ fun_pos) ⊥ -1) ≽ 0
+    mut dedup.DedupTable tbl ← dedup.new_table()
+
+    if is_dedup and short_pos ≽ 0 and type_pos ≻ short_pos {
+        index_short_names(path, short_pos, type_pos, disk_bytes, mut tbl)
+    }
+
+    mut list<DeclHeader> headers ← []
+    let list<int> type_stats ← index_ok_entries(path, "type", type_pos, fun_pos, disk_bytes, true, mut tbl, mut headers)
+    let int type_err_cnt ← count_pattern_in_range(path, «{"Err":», type_pos, fun_pos)
+    let list<int> fun_stats ← index_ok_entries(path, "fun", fun_pos, glob_pos, disk_bytes, true, mut tbl, mut headers)
+    let int fun_err_cnt ← count_pattern_in_range(path, «{"Err":», fun_pos, glob_pos)
+    let int glob_end ← when trait_decl_pos ≻ glob_pos then trait_decl_pos else disk_bytes
+    let list<int> glob_stats ← index_ok_entries(path, "global", glob_pos, glob_end, disk_bytes, true, mut tbl, mut headers)
+    let int glob_err_cnt ← count_pattern_in_range(path, «{"Err":», glob_pos, glob_end)
+    let int trait_decl_end ← when trait_impl_pos ≻ trait_decl_pos then trait_impl_pos else disk_bytes
+    let int trait_decl_cnt ← when trait_decl_pos ≽ 0 then count_pattern_in_range(path, «{"Ok":», trait_decl_pos, trait_decl_end) + count_pattern_in_range(path, «{"Err":», trait_decl_pos, trait_decl_end) else 0
+    let int trait_impl_end ← when ordered_pos ≻ trait_impl_pos then ordered_pos else disk_bytes
+    let int trait_impl_cnt ← when trait_impl_pos ≽ 0 then count_pattern_in_range(path, «{"Ok":», trait_impl_pos, trait_impl_end) + count_pattern_in_range(path, «{"Err":», trait_impl_pos, trait_impl_end) else 0
+    let int type_total ← type_stats[0] + type_err_cnt
+    let int fun_total ← fun_stats[0] + fun_err_cnt
+    let int glob_total ← glob_stats[0] + glob_err_cnt
+    let int ok_total ← type_stats[0] + fun_stats[0] + glob_stats[0]
+    let int skip_total ← type_err_cnt + fun_err_cnt + glob_err_cnt
+    let int local_total ← type_stats[1] + fun_stats[1] + glob_stats[1]
+    let int foreign_total ← type_stats[2] + fun_stats[2] + glob_stats[2]
+    let string crate_name ← extract_json_string_after(head, «"crate_name":») ⁇ ""
+    let string preset ← extract_json_string_after(head, «"preset":») ⁇ ""
+    mut string sha256_hex ← ""
+
+    if opts.compute_digest {
+        do {
+            sha256_hex ← fs.digest_file(path)
+        }
+        catch err {
+            return fail_intake("intake", "unreadable_input", "failed to compute streaming SHA-256: §"(err), diagnostic.EXIT_NO_INPUT)
+        }
+    }
+
+    let string enc_mode ← when is_dedup then dedup.MODE_DEDUPLICATED else dedup.encoding_mode(tbl)
+    let IntakeSummary summary ← IntakeSummary { charon_version ← ver, crate_name ← crate_name, preset ← preset, target ← target_facts.target, pointer_width ← target_facts.pointer_width, overflow_checks ← rc_facts.overflow_checks, ub_checks ← rc_facts.ub_checks, contract_checks ← rc_facts.contract_checks, fun_decl_count ← fun_total, type_decl_count ← type_total, global_decl_count ← glob_total, trait_decl_count ← trait_decl_cnt, trait_impl_count ← trait_impl_cnt, ok_count ← ok_total, skipped_count ← skip_total, error_count ← 0, missing_count ← 0, local_count ← local_total, foreign_count ← foreign_total, byte_length ← disk_bytes, max_depth_seen ← 0, sha256 ← sha256_hex, encoding_mode ← enc_mode, untagged_wrapper_count ← tbl.stats.untagged_count, dedup_value_def_count ← tbl.stats.value_def_count, dedup_backref_count ← tbl.stats.backref_count, dedup_resolved_count ← tbl.stats.resolved_count, dedup_unresolved_count ← tbl.stats.unresolved_count, has_errors ← false }
+    return IntakeResult { ok ← true, summary ← summary, headers ← headers, captured_bodies ← empty, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+@ public
+fn scan_file_streaming(string path, IntakeOptions opts) → IntakeResult {
+    if ¬ fs.exists(path) {
+        return fail_intake("intake", "missing_input", "LLBC input file does not exist: §"(path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    if fs.is_directory(path) {
+        return fail_intake("intake", "invalid_input", "LLBC input path is a directory, expected a JSON file: §"(path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    if ¬ fs.is_readable(path) {
+        return fail_intake("intake", "unreadable_input", "LLBC input file is not readable: §"(path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    mut int disk_bytes ← 0
+
+    do {
+        disk_bytes ← fs.byte_length(path)
+
+        if disk_bytes ≻ opts.max_bytes {
+            return fail_intake("intake", "file_too_large", "LLBC input size § bytes exceeds configured limit § bytes: §"(disk_bytes, opts.max_bytes, path), diagnostic.EXIT_DATA_ERR)
+        }
+    }
+    catch err {
+        return fail_intake("intake", "unreadable_input", "failed to stat LLBC input: §"(err), diagnostic.EXIT_NO_INPUT)
+    }
+
+    if disk_bytes ≻ INDEXED_SCAN_THRESHOLD_BYTES {
+        return scan_file_indexed(path, disk_bytes, opts)
+    }
+
+    mut ScanCtx ctx ← build_scan_ctx(path, opts)
+    let int chunk_sz ← when opts.chunk_bytes ≻ 0 then opts.chunk_bytes else DEFAULT_CHUNK_BYTES
+
+    do {
+        let fs.Reader reader ← fs.reader(path)
+
+        for ∞ {
+            let list<b8> ∪ none chunk ← reader.next(chunk_sz)
+
+            if chunk ≡ null then break
+
+            for from chunk let raw_byte {
+                let int b ← (raw_byte ↦ u8) ↦ int
+                step_byte(mut ctx, b)
+
+                if ctx.error ≢ null then break
+            }
+
+            if ctx.error ≢ null then break
+        }
+
+        reader.close()
+    }
+    catch err {
+        return fail_intake("intake", "unreadable_input", "failed to stream LLBC input: §"(err), diagnostic.EXIT_NO_INPUT)
+    }
+
+    return finalize_scan(ctx, path, opts)
+}
+
+fn resolve_type_impl_alias(map<string, string> type_short, string path) → string {
+    let int ∪ none marker ← path.find("<impl type:")
+
+    if marker ≡ null then return path
+
+    let string prefix ← path.slice(0, marker) ⊥ ""
+    let string rest ← path.slice(marker + 11, path.length()) ⊥ ""
+    let int ∪ none close_pos ← rest.find(">")
+
+    if close_pos ≡ null then return path
+
+    let string tid ← rest.slice(0, close_pos) ⊥ ""
+    let string suffix ← rest.slice(close_pos + 1, rest.length()) ⊥ ""
+    let string ∪ none short_name ← type_short.get(tid)
+
+    if short_name ≡ null then return path
+
+    return "§§§"(prefix, short_name, suffix)
+}
+
+@ public
+fn resolve_roots_from_headers(list<DeclHeader> headers, list<string> requested_roots) → list<string> {
+    mut map<string, string> type_short ← empty
+
+    for from headers let h {
+        if h.kind ≡ "type" and h.path.length() ≻ 0 {
+            let list<string> segs ← h.path.split("::")
+
+            if segs.length() ≻ 0 {
+                type_short["§"(h.id)] ← segs[segs.length() - 1]
+            }
+        }
+    }
+
+    mut list<string> resolved ← []
+
+    for from requested_roots let root {
+        mut string ∪ none found ← null
+
+        for from headers let h {
+            if h.typed_id ≡ root or h.path ≡ root {
+                found ← h.typed_id
+                break
+            }
+
+            if resolve_type_impl_alias(type_short, h.path) ≡ root {
+                found ← h.typed_id
+                break
+            }
+        }
+
+        if found ≢ null {
+            resolved.append(found)
+        }
+    }
+
+    return resolved
+}
+
++++ faber test
+describe "streaming LLBC intake" {
+    test "parses untagged and deduplicated headers without full DOM materialization" {
+        let string raw_dedup ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"crate_name":"demo","target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"short_names":[{"key":0,"value":{"Value":[10,{"parent":null,"elem":{"Ident":["demo",0]}}]}}],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[11,{"parent":{"Deduplicated":10},"elem":{"Ident":["Pair",0]}}]},"span":null},"kind":{"Struct":[]}}}],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[12,{"parent":{"Deduplicated":10},"elem":{"Ident":["add",0]}}]},"span":null},"body":{"Structured":{"locals":{},"body":{}}}}},{"Err":{"name":{"Untagged":{"parent":null,"elem":{"Ident":["unused",0]}}},"reason":"NotUsed"}}],"global_decls":[null],"trait_decls":[],"trait_impls":[]}}»
+        let list<b8> bytes ↤ raw_dedup
+        let IntakeResult res ← scan_bytes("mem.json", bytes, default_options(1048576, 64))
+        assert res.ok
+        assert res.summary ≢ null
+
+        if res.summary ≢ null {
+            assert res.summary.charon_version ≡ "0.1.343"
+            assert res.summary.crate_name ≡ "demo"
+            assert res.summary.target ≡ "aarch64-apple-darwin"
+            assert res.summary.pointer_width ≡ 64
+            assert res.summary.overflow_checks
+            assert res.summary.fun_decl_count ≡ 2
+            assert res.summary.type_decl_count ≡ 1
+            assert res.summary.global_decl_count ≡ 1
+            assert res.summary.ok_count ≡ 2
+            assert res.summary.skipped_count ≡ 1
+            assert res.summary.missing_count ≡ 1
+            assert res.summary.local_count ≡ 2
+            assert res.summary.foreign_count ≡ 0
+            assert res.summary.dedup_value_def_count ≽ 3
+            assert res.summary.dedup_backref_count ≽ 2
+            assert res.summary.dedup_unresolved_count ≡ 0
+        }
+
+        let list<string> roots ← resolve_roots_from_headers(res.headers, ["demo::add"])
+        assert roots.length() ≡ 1
+        assert roots[0] ≡ "fun:0"
+    }
+
+    test "rejects unstructured LLBC, bad depth, and truncated JSON" {
+        let list<b8> ullbc ↤ «{"charon_version":"0.1.343","has_errors":false,"translated":{"target_information":[{"key":"x","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":null},"body":{"Unstructured":{}}}}]}}»
+        let IntakeResult r1 ← scan_bytes("u.json", ullbc, default_options(1048576, 64))
+        assert ¬ r1.ok
+        assert r1.error ≢ null
+
+        if r1.error ≢ null {
+            assert r1.error.reason ≡ "unstructured_llbc_unsupported"
+        }
+
+        let list<b8> deep ↤ «{"a":{"b":{"c":1}}}»
+        let IntakeResult r2 ← scan_bytes("d.json", deep, default_options(1048576, 2))
+        assert ¬ r2.ok
+        assert r2.error ≢ null
+
+        if r2.error ≢ null {
+            assert r2.error.reason ≡ "nesting_depth_exceeded"
+        }
+
+        let list<b8> trunc ↤ «{"charon_version":"0.1.343","translated":{»
+        let IntakeResult r3 ← scan_bytes("t.json", trunc, default_options(1048576, 64))
+        assert ¬ r3.ok
+        assert r3.error ≢ null
+
+        if r3.error ≢ null {
+            assert r3.error.reason ≡ "invalid_json"
+        }
+    }
+}
