@@ -1,0 +1,455 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end differential verification for general multi-variant Rust enums,
+# recursive `Box<Self>` ADTs, mutually recursive SCC ordering, and exhaustive
+# `match` lowering (Issue #665).
+# Stages `diagnostic.fab`, `naming.fab`, `lower_scalar.fab`, and `lower_enum.fab`
+# into a temp directory (respecting E0570 no-parent-import), then:
+# 1. Lowers the real pinned Charon 0.1.343 `fixtures/charon/enums/enums.llbc.json`
+#    types (`BinOp`, `Expr`) and functions (`op_precedence`, `eval_expr`) into
+#    `generated_enums.fab`, verifying Tarjan SCC order and `is_recursive`.
+# 2. Verifies `generated_enums.fab` passes `faber check --lower` and
+#    `faber format --check` directly.
+# 3. Compiles a separate Faber consumer to a native CLIF binary via
+#    `faber build --target clif` and a matching Rust driver linked against
+#    `fixtures/charon/enums/src/lib.rs` with `rustc --edition=2021`, checking
+#    exact stdout parity across precedence, unit/tuple/struct variants, deep
+#    recursive ASTs, negation, and wrapping `i64` arithmetic.
+# 4. Verifies mutually recursive `Box<B>`/`Box<A>` SCC lowering + CLIF execution.
+# 5. Verifies 11 fail-closed negative controls (unguarded payload read,
+#    wrong-variant guard, ambiguous or-pattern payload read, generic enum,
+#    non-indirected infinite value cycle, Rust union, raw pointer field,
+#    interior mutability, non-exhaustive match, unknown variant tag, empty enum).
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class EnumRunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → EnumRunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return EnumRunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn driver_source(string fixture_llbc, string out_fab, string mutual_fab) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "norma:fs"»)
+    lines.append("")
+    lines.append(«import from "./lower_enum"»)
+    lines.append("")
+    lines.append("fn check_neg_type(value doc, list<int> roots, string expected_reason, string label) → void {")
+    lines.append("    let lower_enum.EnumTypeResult r ← lower_enum.lower_enum_decls(doc, roots)")
+    lines.append(«    if r.ok { panic "expected type refusal for §"(label) }»)
+    lines.append(«    if r.diagnostics.length() ≡ 0 { panic "expected diagnostic for §"(label) }»)
+    lines.append(«    if r.diagnostics[0].stage ≢ "lower" { panic "expected lower stage for §"(label) }»)
+    lines.append(«    if r.diagnostics[0].reason ≢ expected_reason { panic "§: expected § got §"(label, expected_reason, r.diagnostics[0].reason) }»)
+    lines.append(«    console.out ⇇ "neg ok: § -> §\n"(label, r.diagnostics[0].reason)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn check_neg_fn(value doc, list<int> troots, int fn_id, string expected_reason, string label) → void {")
+    lines.append("    let lower_enum.EnumTypeResult tr ← lower_enum.lower_enum_decls(doc, troots)")
+    lines.append(«    if ¬tr.ok { panic "expected types ok for §: §"(label, tr.diagnostics[0].message) }»)
+    lines.append("    let lower_enum.LoweredEnumFn fr ← lower_enum.lower_enum_function(doc, tr, fn_id, true)")
+    lines.append(«    if fr.ok { panic "expected fn refusal for §"(label) }»)
+    lines.append(«    if fr.diagnostics.length() ≡ 0 { panic "expected diagnostic for §"(label) }»)
+    lines.append(«    if fr.diagnostics[0].stage ≢ "lower" { panic "expected lower stage for §"(label) }»)
+    lines.append(«    if fr.diagnostics[0].reason ≢ expected_reason { panic "§: expected § got §"(label, expected_reason, fr.diagnostics[0].reason) }»)
+    lines.append(«    console.out ⇇ "neg ok: § -> §\n"(label, fr.diagnostics[0].reason)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    let lower_enum.EnumModuleResult mod_res ← lower_enum.lower_enum_crate_from_file("§", [1, 2], [0, 1], true)»(fixture_llbc))
+    lines.append("    if ¬mod_res.ok {")
+    lines.append("        for from mod_res.diagnostics let d {")
+    lines.append(«            console.warn_line("LOWER ERR [§]: §"(d.reason, d.message))»)
+    lines.append("        }")
+    lines.append(«        panic "lower_enum_crate_from_file failed"»)
+    lines.append("    }")
+    lines.append("    assert mod_res.enums.length() ≡ 2")
+    lines.append(«    assert mod_res.enums[0].faber_name ≡ "BinOp"»)
+    lines.append("    assert ¬mod_res.enums[0].is_recursive")
+    lines.append(«    assert mod_res.enums[1].faber_name ≡ "Expr"»)
+    lines.append("    assert mod_res.enums[1].is_recursive")
+    lines.append("    assert mod_res.enums[1].variants.length() ≡ 4")
+    lines.append(«    assert mod_res.enums[1].variants[0].kind ≡ "unit"»)
+    lines.append(«    assert mod_res.enums[1].variants[1].kind ≡ "tuple"»)
+    lines.append(«    assert mod_res.enums[1].variants[2].kind ≡ "tuple"»)
+    lines.append(«    assert mod_res.enums[1].variants[3].kind ≡ "struct"»)
+    lines.append("    assert mod_res.functions.length() ≡ 2")
+    lines.append(«    console.out ⇇ "real enums ok: types=§ fns=§ sccs=§\n"(mod_res.enums.length(), mod_res.functions.length(), mod_res.scc_groups.length())»)
+    lines.append("    do {")
+    lines.append(«        fs.write_file("§", mod_res.faber_source)»(out_fab))
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "failed to write generated_enums.fab: §"(err)»)
+    lines.append("    }")
+    lines.append("    let json mutual_json ← {")
+    lines.append(«        "translated": {»)
+    lines.append(«            "files": [],»)
+    lines.append(«            "type_decls": [»)
+    lines.append(«                { "Ok": { "def_id": 1, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["NodeA", 0] }, "parent": null } } }, "kind": { "Enum": [{ "discriminant": { "Signed": ["Isize", "0"] }, "fields": [], "name": "Leaf" }, { "discriminant": { "Signed": ["Isize", "1"] }, "fields": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "Adt": { "builtin": "Box", "generics": { "types": [{ "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 2 } } }] } } } } }], "name": "ToB" }] } } },»)
+    lines.append(«                { "Ok": { "def_id": 2, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["NodeB", 0] }, "parent": null } } }, "kind": { "Enum": [{ "discriminant": { "Signed": ["Isize", "0"] }, "fields": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }], "name": "Num" }, { "discriminant": { "Signed": ["Isize", "1"] }, "fields": [{ "is_positional": false, "name": "next", "ty": { "Untagged": { "Adt": { "builtin": "Box", "generics": { "types": [{ "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } }] } } } } }], "name": "ToA" }] } } }»)
+    lines.append("            ],")
+    lines.append(«            "fun_decls": [»)
+    lines.append(«                { "Ok": { "def_id": 10, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["sum_a", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "index": 1, "name": "a", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "index": 2, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 2 }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }, { "Discriminant": { "kind": { "Local": 1 }, "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } } }] } }, { "kind": { "Switch": { "branches": [{ "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "Use": { "Const": { "Untagged": { "kind": { "Integer": { "Signed": ["I64", "1"] } } } } } }] } }, { "kind": "Return" }] }, { "statements": [{ "kind": { "Call": { "call": { "args": [{ "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 }, "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "Field": [1, 0] }] } } }], "func": { "Regular": { "kind": { "Fun": 11 } } } }, "dest": { "kind": { "Local": 0 } } } } }, { "kind": "Return" }] }, { "statements": [{ "kind": "UndefinedBehavior" }] }], "data": { "branches": [[{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "0"] } } } }, 0], [{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "1"] } } } }, 1]], "fallback": 2, "scrutinee": { "Value": { "Move": { "kind": { "Local": 2 } } } } } } } }] } } } } },»)
+    lines.append(«                { "Ok": { "def_id": 11, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["sum_b", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "index": 1, "name": "b", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 2 } } } }, { "index": 2, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 2 }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }, { "Discriminant": { "kind": { "Local": 1 }, "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 2 } } } } }] } }, { "kind": { "Switch": { "branches": [{ "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 }, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "Use": { "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 }, "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 2 } } } }, { "Field": [0, 0] }] } } } }] } }, { "kind": "Return" }] }, { "statements": [{ "kind": { "Call": { "call": { "args": [{ "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 }, "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 2 } } } }, { "Field": [1, 0] }] } } }], "func": { "Regular": { "kind": { "Fun": 10 } } } }, "dest": { "kind": { "Local": 0 } } } } }, { "kind": "Return" }] }, { "statements": [{ "kind": "UndefinedBehavior" }] }], "data": { "branches": [[{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "0"] } } } }, 0], [{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "1"] } } } }, 1]], "fallback": 2, "scrutinee": { "Value": { "Move": { "kind": { "Local": 2 } } } } } } } }] } } } } }»)
+    lines.append("            ]")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    let lower_enum.EnumModuleResult mres ← lower_enum.lower_enum_module(mutual_json ↦ value, [1], [10, 11], true)")
+    lines.append("    assert mres.ok")
+    lines.append("    assert mres.scc_groups.length() ≡ 1")
+    lines.append("    assert mres.scc_groups[0].is_cyclic")
+    lines.append("    assert mres.scc_groups[0].members.length() ≡ 2")
+    lines.append("    assert mres.enums[0].is_recursive")
+    lines.append("    assert mres.enums[1].is_recursive")
+    lines.append("    do {")
+    lines.append(«        fs.write_file("§", mres.faber_source)»(mutual_fab))
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "failed to write mutual_enums.fab: §"(err)»)
+    lines.append("    }")
+    lines.append(«    console.out ⇇ "mutual scc ok: groups=§ cyclic=§ members=§\n"(mres.scc_groups.length(), mres.scc_groups[0].is_cyclic, mres.scc_groups[0].members.length())»)
+    lines.append("    let json neg_types ← {")
+    lines.append(«        "translated": {»)
+    lines.append(«            "files": [],»)
+    lines.append(«            "type_decls": [»)
+    lines.append(«                { "Ok": { "def_id": 1, "generics": { "types": [{ "name": "T" }] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["GenEnum", 0] }, "parent": null } } }, "kind": { "Enum": [{ "discriminant": 0, "fields": [], "name": "A" }] } } },»)
+    lines.append(«                { "Ok": { "def_id": 2, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["UnboxedCycle", 0] }, "parent": null } } }, "kind": { "Enum": [{ "discriminant": 0, "fields": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 2 } } } }], "name": "Loop" }] } } },»)
+    lines.append(«                { "Ok": { "def_id": 3, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["RawUnion", 0] }, "parent": null } } }, "kind": { "Union": [] } } },»)
+    lines.append(«                { "Ok": { "def_id": 4, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["PtrEnum", 0] }, "parent": null } } }, "kind": { "Enum": [{ "discriminant": 0, "fields": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "RawPtr": [{ "Untagged": { "Scalar": { "Integer": { "Signed": "I32" } } } }, "Shared"] } } }], "name": "Ptr" }] } } },»)
+    lines.append(«                { "Ok": { "def_id": 5, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["Cell", 0] }, "parent": null } } }, "kind": { "Struct": [] } } },»)
+    lines.append(«                { "Ok": { "def_id": 6, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["CellEnum", 0] }, "parent": null } } }, "kind": { "Enum": [{ "discriminant": 0, "fields": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 5 } } } }], "name": "Wrap" }] } } },»)
+    lines.append(«                { "Ok": { "def_id": 7, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["EmptyEnum", 0] }, "parent": null } } }, "kind": { "Enum": [] } } }»)
+    lines.append("            ]")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    let value neg_td ← neg_types ↦ value")
+    lines.append(«    check_neg_type(neg_td, [1], "generic_enum_unsupported", "GenEnum")»)
+    lines.append(«    check_neg_type(neg_td, [2], "infinite_value_cycle", "UnboxedCycle")»)
+    lines.append(«    check_neg_type(neg_td, [3], "unsupported_union_type", "RawUnion")»)
+    lines.append(«    check_neg_type(neg_td, [4], "unsupported_field_type", "PtrEnum")»)
+    lines.append(«    check_neg_type(neg_td, [6], "shared_mutation", "CellEnum")»)
+    lines.append(«    check_neg_type(neg_td, [7], "unsupported_enum_layout", "EmptyEnum")»)
+    lines.append("    let json neg_fns ← {")
+    lines.append(«        "translated": {»)
+    lines.append(«            "files": [],»)
+    lines.append(«            "type_decls": [»)
+    lines.append(«                { "Ok": { "def_id": 1, "generics": { "types": [] }, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["Two", 0] }, "parent": null } } }, "kind": { "Enum": [{ "discriminant": 0, "fields": [], "name": "Zero" }, { "discriminant": 1, "fields": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }], "name": "One" }, { "discriminant": 2, "fields": [{ "is_positional": true, "name": "_0", "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }], "name": "Two" }] } } }»)
+    lines.append("            ],")
+    lines.append(«            "fun_decls": [»)
+    lines.append(«                { "Ok": { "def_id": 20, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["unguarded", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "index": 1, "name": "x", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 } }, { "Use": { "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 } }, { "Field": [1, 0] }] } } } }] } }, { "kind": "Return" }] } } } } },»)
+    lines.append(«                { "Ok": { "def_id": 21, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["wrong_variant", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "index": 1, "name": "x", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "index": 2, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 2 } }, { "Discriminant": { "kind": { "Local": 1 } } }] } }, { "kind": { "Switch": { "branches": [{ "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 } }, { "Use": { "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 } }, { "Field": [2, 0] }] } } } }] } }, { "kind": "Return" }] }, { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 } }, { "Use": { "Const": { "Untagged": { "kind": { "Integer": { "Signed": ["I64", "0"] } } } } } }] } }, { "kind": "Return" }] }], "data": { "branches": [[{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "1"] } } } }, 0]], "fallback": 1, "scrutinee": { "Value": { "Move": { "kind": { "Local": 2 } } } } } } } }] } } } } },»)
+    lines.append(«                { "Ok": { "def_id": 22, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["or_payload_read", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "index": 1, "name": "x", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "index": 2, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 2 } }, { "Discriminant": { "kind": { "Local": 1 } } }] } }, { "kind": { "Switch": { "branches": [{ "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 } }, { "Use": { "Copy": { "kind": { "Projection": [{ "kind": { "Local": 1 } }, { "Field": [1, 0] }] } } } }] } }, { "kind": "Return" }] }, { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 } }, { "Use": { "Const": { "Untagged": { "kind": { "Integer": { "Signed": ["I64", "0"] } } } } } }] } }, { "kind": "Return" }] }], "data": { "branches": [[{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "1"] } } } }, 0], [{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "2"] } } } }, 0]], "fallback": 1, "scrutinee": { "Value": { "Move": { "kind": { "Local": 2 } } } } } } } }] } } } } },»)
+    lines.append(«                { "Ok": { "def_id": 23, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["non_exhaustive", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "index": 1, "name": "x", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "index": 2, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 2 } }, { "Discriminant": { "kind": { "Local": 1 } } }] } }, { "kind": { "Switch": { "branches": [{ "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 } }, { "Use": { "Const": { "Untagged": { "kind": { "Integer": { "Signed": ["I64", "0"] } } } } } }] } }, { "kind": "Return" }] }, { "statements": [{ "kind": "UndefinedBehavior" }] }], "data": { "branches": [[{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "0"] } } } }, 0]], "fallback": 1, "scrutinee": { "Value": { "Move": { "kind": { "Local": 2 } } } } } } } }] } } } } },»)
+    lines.append(«                { "Ok": { "def_id": 24, "item_meta": { "attr_info": { "public": true }, "is_local": true, "name": { "Untagged": { "elem": { "Ident": ["unknown_tag", 0] }, "parent": null } } }, "body": { "Structured": { "locals": { "arg_count": 1, "locals": [{ "index": 0, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "I64" } } } } }, { "index": 1, "name": "x", "ty": { "Untagged": { "Adt": { "builtin": null, "generics": { "types": [] }, "id": 1 } } } }, { "index": 2, "name": null, "ty": { "Untagged": { "Scalar": { "Integer": { "Signed": "Isize" } } } } }] }, "body": { "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 2 } }, { "Discriminant": { "kind": { "Local": 1 } } }] } }, { "kind": { "Switch": { "branches": [{ "statements": [{ "kind": { "Assign": [{ "kind": { "Local": 0 } }, { "Use": { "Const": { "Untagged": { "kind": { "Integer": { "Signed": ["I64", "0"] } } } } } }] } }, { "kind": "Return" }] }, { "statements": [{ "kind": "UndefinedBehavior" }] }], "data": { "branches": [[{ "Untagged": { "kind": { "Integer": { "Signed": ["Isize", "99"] } } } }, 0]], "fallback": 1, "scrutinee": { "Value": { "Move": { "kind": { "Local": 2 } } } } } } } }] } } } } }»)
+    lines.append("            ]")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("    let value neg_fd ← neg_fns ↦ value")
+    lines.append(«    check_neg_fn(neg_fd, [1], 20, "unguarded_payload_read", "unguarded")»)
+    lines.append(«    check_neg_fn(neg_fd, [1], 21, "wrong_variant_payload_read", "wrong_variant")»)
+    lines.append(«    check_neg_fn(neg_fd, [1], 22, "unguarded_payload_read", "or_payload_read")»)
+    lines.append(«    check_neg_fn(neg_fd, [1], 23, "non_exhaustive_match", "non_exhaustive")»)
+    lines.append(«    check_neg_fn(neg_fd, [1], 24, "unknown_variant_tag", "unknown_tag")»)
+    lines.append(«    console.out ⇇ "lower ok\n"»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn faber_consumer_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "./generated_enums"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    console.out ⇇ "prec=§,§,§\n"(generated_enums.op_precedence(variant Add), generated_enums.op_precedence(variant Sub), generated_enums.op_precedence(variant Mul))»)
+    lines.append("    let generated_enums.Expr e0 ← variant Zero")
+    lines.append("    let generated_enums.Expr e1 ← variant Lit { f0 = 42 }")
+    lines.append("    let generated_enums.Expr e2 ← variant Lit { f0 = -7 }")
+    lines.append("    let generated_enums.Expr e3 ← variant Neg { f0 = e1 }")
+    lines.append("    let generated_enums.Expr e4 ← variant Neg { f0 = e3 }")
+    lines.append("    let generated_enums.Expr e5 ← variant Bin { op = variant Add, lhs = e1, rhs = e2 }")
+    lines.append("    let generated_enums.Expr e6 ← variant Bin { op = variant Sub, lhs = e5, rhs = variant Lit { f0 = 100 } }")
+    lines.append("    let generated_enums.Expr e7 ← variant Bin { op = variant Mul, lhs = variant Neg { f0 = e6 }, rhs = variant Lit { f0 = 3 } }")
+    lines.append("    let generated_enums.Expr e8 ← variant Bin { op = variant Add, lhs = variant Lit { f0 = 9223372036854775807 }, rhs = variant Lit { f0 = 1 } }")
+    lines.append("    let generated_enums.Expr e9 ← variant Bin { op = variant Mul, lhs = variant Lit { f0 = 9223372036854775807 }, rhs = variant Lit { f0 = 2 } }")
+    lines.append("    let generated_enums.Expr e10 ← variant Neg { f0 = variant Lit { f0 = -9223372036854775808 } }")
+    lines.append(«    console.out ⇇ "e0=§\n"(generated_enums.eval_expr(e0))»)
+    lines.append(«    console.out ⇇ "e1=§\n"(generated_enums.eval_expr(e1))»)
+    lines.append(«    console.out ⇇ "e2=§\n"(generated_enums.eval_expr(e2))»)
+    lines.append(«    console.out ⇇ "e3=§\n"(generated_enums.eval_expr(e3))»)
+    lines.append(«    console.out ⇇ "e4=§\n"(generated_enums.eval_expr(e4))»)
+    lines.append(«    console.out ⇇ "e5=§\n"(generated_enums.eval_expr(e5))»)
+    lines.append(«    console.out ⇇ "e6=§\n"(generated_enums.eval_expr(e6))»)
+    lines.append(«    console.out ⇇ "e7=§\n"(generated_enums.eval_expr(e7))»)
+    lines.append(«    console.out ⇇ "e8=§\n"(generated_enums.eval_expr(e8))»)
+    lines.append(«    console.out ⇇ "e9=§\n"(generated_enums.eval_expr(e9))»)
+    lines.append(«    console.out ⇇ "e10=§\n"(generated_enums.eval_expr(e10))»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn mutual_consumer_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append(«import from "./mutual_enums"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append("    let mutual_enums.NodeA leaf ← variant Leaf")
+    lines.append("    let mutual_enums.NodeB b_num ← variant Num { f0 = 77 }")
+    lines.append("    let mutual_enums.NodeA a1 ← variant ToB { f0 = b_num }")
+    lines.append("    let mutual_enums.NodeB b_chain ← variant ToA { next = a1 }")
+    lines.append("    let mutual_enums.NodeA a2 ← variant ToB { f0 = b_chain }")
+    lines.append(«    console.out ⇇ "leaf=§ a1=§ a2=§\n"(mutual_enums.sum_a(leaf), mutual_enums.sum_a(a1), mutual_enums.sum_a(a2))»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn rust_driver_source(string lib_rs_path) → string {
+    mut list<string> lines ← []
+    lines.append(«#[path = "§"]»(lib_rs_path))
+    lines.append("mod e;")
+    lines.append("")
+    lines.append("fn main() {")
+    lines.append("    use e::{op_precedence, eval_expr, BinOp, Expr};")
+    lines.append(«    println!("prec={},{},{}", op_precedence(BinOp::Add), op_precedence(BinOp::Sub), op_precedence(BinOp::Mul));»)
+    lines.append("    let e0 = Expr::Zero;")
+    lines.append("    let e1 = Expr::Lit(42);")
+    lines.append("    let e2 = Expr::Lit(-7);")
+    lines.append("    let e3 = Expr::Neg(Box::new(Expr::Lit(42)));")
+    lines.append("    let e4 = Expr::Neg(Box::new(Expr::Neg(Box::new(Expr::Lit(42)))));")
+    lines.append("    let e5 = Expr::Bin { op: BinOp::Add, lhs: Box::new(Expr::Lit(42)), rhs: Box::new(Expr::Lit(-7)) };")
+    lines.append("    let e6 = Expr::Bin { op: BinOp::Sub, lhs: Box::new(Expr::Bin { op: BinOp::Add, lhs: Box::new(Expr::Lit(42)), rhs: Box::new(Expr::Lit(-7)) }), rhs: Box::new(Expr::Lit(100)) };")
+    lines.append("    let e7 = Expr::Bin { op: BinOp::Mul, lhs: Box::new(Expr::Neg(Box::new(Expr::Bin { op: BinOp::Sub, lhs: Box::new(Expr::Bin { op: BinOp::Add, lhs: Box::new(Expr::Lit(42)), rhs: Box::new(Expr::Lit(-7)) }), rhs: Box::new(Expr::Lit(100)) }))), rhs: Box::new(Expr::Lit(3)) };")
+    lines.append("    let e8 = Expr::Bin { op: BinOp::Add, lhs: Box::new(Expr::Lit(i64::MAX)), rhs: Box::new(Expr::Lit(1)) };")
+    lines.append("    let e9 = Expr::Bin { op: BinOp::Mul, lhs: Box::new(Expr::Lit(i64::MAX)), rhs: Box::new(Expr::Lit(2)) };")
+    lines.append("    let e10 = Expr::Neg(Box::new(Expr::Lit(i64::MIN)));")
+    lines.append(«    println!("e0={}", eval_expr(&e0));»)
+    lines.append(«    println!("e1={}", eval_expr(&e1));»)
+    lines.append(«    println!("e2={}", eval_expr(&e2));»)
+    lines.append(«    println!("e3={}", eval_expr(&e3));»)
+    lines.append(«    println!("e4={}", eval_expr(&e4));»)
+    lines.append(«    println!("e5={}", eval_expr(&e5));»)
+    lines.append(«    println!("e6={}", eval_expr(&e6));»)
+    lines.append(«    println!("e7={}", eval_expr(&e7));»)
+    lines.append(«    println!("e8={}", eval_expr(&e8));»)
+    lines.append(«    println!("e9={}", eval_expr(&e9));»)
+    lines.append(«    println!("e10={}", eval_expr(&e10));»)
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn run_tests(string repo_root, string tmp_dir) → void ⇥ string {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string rustc_bin ← find_binary("rustc")
+    let string src_dir ← "§/tools/charon-import/src"(repo_root)
+    let string llbc_path ← "§/fixtures/charon/enums/enums.llbc.json"(repo_root)
+    let string lib_rs_path ← "§/fixtures/charon/enums/src/lib.rs"(repo_root)
+    make_dir(tmp_dir)
+    copy_text_file("§/diagnostic.fab"(src_dir), "§/diagnostic.fab"(tmp_dir))
+    copy_text_file("§/index.fab"(src_dir), "§/index.fab"(tmp_dir))
+    copy_text_file("§/naming.fab"(src_dir), "§/naming.fab"(tmp_dir))
+    copy_text_file("§/lower_scalar.fab"(src_dir), "§/lower_scalar.fab"(tmp_dir))
+    copy_text_file("§/lower_enum.fab"(src_dir), "§/lower_enum.fab"(tmp_dir))
+    let string gen_fab ← "§/generated_enums.fab"(tmp_dir)
+    let string mutual_fab ← "§/mutual_enums.fab"(tmp_dir)
+    let string driver_fab ← "§/driver.fab"(tmp_dir)
+    write_text(driver_fab, driver_source(llbc_path, gen_fab, mutual_fab))
+    let EnumRunResult drv ← run_cmd([fsh_bin, driver_fab])
+
+    if drv.status ≢ 0 {
+        throw "driver failed (exit §):\nstdout:\n§\nstderr:\n§"(drv.status, drv.stdout, drv.stderr)
+    }
+
+    console.out ⇇ "§"(drv.stdout)
+    let EnumRunResult chk ← run_cmd([faber_bin, "check", "--lower", gen_fab])
+
+    if chk.status ≢ 0 {
+        throw "generated_enums.fab failed faber check --lower:\n§\n§"(chk.stdout, chk.stderr)
+    }
+
+    let EnumRunResult fmt ← run_cmd([faber_bin, "format", "--check", gen_fab])
+
+    if fmt.status ≢ 0 {
+        throw "generated_enums.fab failed faber format --check:\n§\n§"(fmt.stdout, fmt.stderr)
+    }
+
+    let EnumRunResult mchk ← run_cmd([faber_bin, "check", "--lower", mutual_fab])
+
+    if mchk.status ≢ 0 {
+        throw "mutual_enums.fab failed faber check --lower:\n§\n§"(mchk.stdout, mchk.stderr)
+    }
+
+    let EnumRunResult mfmt ← run_cmd([faber_bin, "format", "--check", mutual_fab])
+
+    if mfmt.status ≢ 0 {
+        throw "mutual_enums.fab failed faber format --check:\n§\n§"(mfmt.stdout, mfmt.stderr)
+    }
+
+    let string consumer_fab ← "§/consumer.fab"(tmp_dir)
+    let string clif_out ← "§/clif_out"(tmp_dir)
+    make_dir(clif_out)
+    write_text(consumer_fab, faber_consumer_source())
+    let EnumRunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "-o", clif_out, consumer_fab])
+
+    if bld.status ≢ 0 {
+        throw "faber build --target clif failed:\n§\n§"(bld.stdout, bld.stderr)
+    }
+
+    let EnumRunResult fab_run ← run_cmd(["§/consumer"(clif_out)])
+
+    if fab_run.status ≢ 0 {
+        throw "native CLIF consumer failed (exit §):\n§\n§"(fab_run.status, fab_run.stdout, fab_run.stderr)
+    }
+
+    let string mconsumer_fab ← "§/mconsumer.fab"(tmp_dir)
+    let string mclif_out ← "§/mclif_out"(tmp_dir)
+    make_dir(mclif_out)
+    write_text(mconsumer_fab, mutual_consumer_source())
+    let EnumRunResult mbld ← run_cmd([faber_bin, "build", "--target", "clif", "-o", mclif_out, mconsumer_fab])
+
+    if mbld.status ≢ 0 {
+        throw "mutual faber build --target clif failed:\n§\n§"(mbld.stdout, mbld.stderr)
+    }
+
+    let EnumRunResult mrun ← run_cmd(["§/mconsumer"(mclif_out)])
+
+    if mrun.status ≢ 0 or mrun.stdout.trim() ≢ "leaf=1 a1=77 a2=77" {
+        throw "mutual CLIF consumer mismatch (exit §): §\n§"(mrun.status, mrun.stdout, mrun.stderr)
+    }
+
+    console.out ⇇ "mutual CLIF ok: §\n"(mrun.stdout.trim())
+    let string rust_drv ← "§/rust_driver.rs"(tmp_dir)
+    let string rust_bin ← "§/rust_driver"(tmp_dir)
+    write_text(rust_drv, rust_driver_source(lib_rs_path))
+    let EnumRunResult rc ← run_cmd([rustc_bin, "--edition=2021", "-C", "overflow-checks=no", rust_drv, "-o", rust_bin])
+
+    if rc.status ≢ 0 {
+        throw "rustc compile failed:\n§\n§"(rc.stdout, rc.stderr)
+    }
+
+    let EnumRunResult rs_run ← run_cmd([rust_bin])
+
+    if rs_run.status ≢ 0 {
+        throw "rustc driver failed (exit §):\n§\n§"(rs_run.status, rs_run.stdout, rs_run.stderr)
+    }
+
+    if fab_run.stdout ≢ rs_run.stdout {
+        throw "differential mismatch!\nfaber:\n§\nrustc:\n§"(fab_run.stdout, rs_run.stdout)
+    }
+
+    console.out ⇇ "diff ok (CLIF == rustc -C overflow-checks=no):\n§"(fab_run.stdout)
+}
+
+main {
+    let string repo_root ← fs.resolve(".")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-lower-enum-§"(process.pid())])
+    cleanup_temp(tmp_dir)
+    mut int exit_code ← 0
+
+    do {
+        run_tests(repo_root, tmp_dir)
+        console.out ⇇ "ALL ISSUE #665 ENUM LOWERING CHECKS PASSED\n"
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

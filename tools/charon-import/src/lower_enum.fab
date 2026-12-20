@@ -1,0 +1,2772 @@
++++ toml
+locale = "en"
+
++++ faber
+# General multi-variant Rust enum, recursive ADT, and exhaustive match lowering
+# for `charon-import` (Issue #665).
+# Extends `lower_adt.fab` and `lower_struct.fab` beyond `Option<char>` and
+# `Result<usize, StrSimError>` to arbitrary concrete Rust enums (unit, tuple, and
+# named struct variants), nested enums, `Box<Self>` recursive ADTs, and mutually
+# recursive enum cycles ordered deterministically via Tarjan SCCs.
+# Lowers multi-arm `Switch` statements on `Discriminant` values — including
+# or-patterns, wildcard/fallback arms, empty fallthrough arms, nested matches,
+# `BoxDerefTransmute` chains, and guarded payload reads — into exhaustive Faber
+# `union` declarations and `match` statements.
+# Fails closed with structured stage `"lower"` diagnostics on unguarded payload
+# reads (`unguarded_payload_read`), mismatched variant guards
+# (`wrong_variant_payload_read`), unknown variant tags (`unknown_variant_tag`),
+# non-exhaustive matches (`non_exhaustive_match`), generic uninstantiated enums
+# (`generic_enum_unsupported`), unsupported representations/fields
+# (`unsupported_enum_layout`, `unsupported_field_type`, `unsupported_union_type`,
+# `shared_mutation`), and non-indirected infinite value cycles
+# (`infinite_value_cycle`).
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_UNGUARDED_PAYLOAD = "unguarded_payload_read"
+
+@ public
+const string REASON_WRONG_VARIANT_GUARD = "wrong_variant_payload_read"
+
+@ public
+const string REASON_UNKNOWN_VARIANT = "unknown_variant_tag"
+
+@ public
+const string REASON_INVALID_FIELD = "invalid_field_projection"
+
+@ public
+const string REASON_NON_EXHAUSTIVE = "non_exhaustive_match"
+
+@ public
+const string REASON_GENERIC_ENUM = "generic_enum_unsupported"
+
+@ public
+const string REASON_UNSUPPORTED_ENUM = "unsupported_enum_layout"
+
+@ public
+const string REASON_UNSUPPORTED_UNION = "unsupported_union_type"
+
+@ public
+const string REASON_UNSUPPORTED_FIELD = "unsupported_field_type"
+
+@ public
+const string REASON_SHARED_MUTATION = "shared_mutation"
+
+@ public
+const string REASON_VALUE_CYCLE = "infinite_value_cycle"
+
+@ public
+const string REASON_UNSUPPORTED_BODY = "unsupported_enum_body"
+
+@ public
+const string VARIANT_KIND_UNIT = "unit"
+
+@ public
+const string VARIANT_KIND_TUPLE = "tuple"
+
+@ public
+const string VARIANT_KIND_STRUCT = "struct"
+
+@ public
+class EnumField {
+    let int index
+    let string rust_name
+    let string faber_name
+    let string rust_type
+    let string faber_type
+    let bool is_boxed
+    let bool is_positional
+    let int ∪ none adt_def_id
+}
+
+@ public
+class EnumVariant {
+    let int variant_id
+    let string discriminant
+    let string rust_name
+    let string faber_name
+    let string kind
+    let list<EnumField> fields
+}
+
+@ public
+class LoweredEnum {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string faber_name
+    let bool is_public
+    let bool is_recursive
+    let list<EnumVariant> variants
+}
+
+@ public
+class EnumSccGroup {
+    let list<int> members
+    let bool is_cyclic
+}
+
+@ public
+class EnumTypeResult {
+    let bool ok
+    let list<LoweredEnum> enums
+    let list<EnumSccGroup> scc_groups
+    let map<string, LoweredEnum> by_def_id
+    let map<string, LoweredEnum> by_faber_name
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class LoweredEnumFn {
+    let bool ok
+    let int def_id
+    let string faber_name
+    let bool is_public
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class EnumModuleResult {
+    let bool ok
+    let list<LoweredEnum> enums
+    let list<EnumSccGroup> scc_groups
+    let list<LoweredEnumFn> functions
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class EnumTypeRef {
+    let string rust_type
+    let string faber_type
+    let bool is_boxed
+    let bool is_ref
+    let int ∪ none enum_def_id
+    let bool is_unit
+}
+
+class EnumTypeCheck {
+    let EnumTypeRef ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class EnumDraft {
+    let int def_id
+    let string typed_id
+    let string rust_path
+    let string base_name
+    let bool is_public
+    let list<EnumVariant> variants
+    let list<int> dep_ids
+    let list<int> unboxed_dep_ids
+}
+
+class EnumDeclCtx {
+    let map<string, string> files
+    let map<string, value> type_decls
+    mut map<string, int> visit_state
+    mut map<string, EnumDraft> drafts
+    mut list<int> seen_order
+    mut map<string, int> used_names
+    mut list<diagnostic.Diagnostic> diagnostics
+}
+
+class EnumTarjanState {
+    let map<string, list<int>> adj
+    mut int next_index
+    mut map<string, int> indices
+    mut map<string, int> lowlinks
+    mut map<string, bool> on_stack
+    mut list<int> stack
+    mut list<EnumSccGroup> groups
+}
+
+class EnumLocalInfo {
+    let int local_id
+    let string faber_name
+    let EnumTypeRef ty
+    mut bool is_declared
+    mut string ∪ none expr_override
+    mut string ∪ none disc_of_key
+    mut int ∪ none disc_enum_id
+    mut string ∪ none alias_of_key
+    mut int ∪ none alias_enum_id
+    mut int ∪ none alias_variant_id
+    mut int ∪ none alias_field_idx
+    mut string ∪ none box_of_key
+    mut int ∪ none box_enum_id
+}
+
+class EnumGuardEntry {
+    let int enum_def_id
+    let int variant_id
+    let bool is_ambiguous
+}
+
+class EnumSwitchBranchInfo {
+    let int branch_idx
+    let list<int> variant_ids
+}
+
+class EnumFnCtx {
+    let int def_id
+    let string fn_name
+    let string rust_path
+    let int arg_count
+    let EnumTypeResult lowered_enums
+    let map<string, string> files
+    let map<string, value> fun_decls
+    let diagnostic.SourceLocation ∪ none fn_source
+    mut map<string, EnumLocalInfo> locals
+    mut list<int> local_order
+    mut map<string, int> used_names
+    mut map<string, string> fn_name_by_id
+    mut int temp_seq
+    mut list<diagnostic.Diagnostic> diagnostics
+}
+
+class EnumPlaceInfo {
+    let string key
+    let string expr
+    let EnumTypeRef ty
+    let bool has_variant_field
+    let int ∪ none base_enum_id
+    let int ∪ none variant_id
+    let int ∪ none field_idx
+    let string ∪ none base_key
+}
+
+class EnumPlaceResult {
+    let EnumPlaceInfo ∪ none place
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class EnumTextResult {
+    let string ∪ none text
+    let string ∪ none key
+    let EnumTypeRef ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class EnumEmitResult {
+    let bool ok
+    let list<string> lines
+    let bool terminated
+}
+
+class EnumDiscriminantInfo {
+    let string place_key
+    let string subject_expr
+    let int enum_def_id
+}
+
+fn enum_unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn enum_list_field(value obj, string key) → list<value> {
+    if obj ⊭ map<string, value> then return []
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ list<value> then return []
+
+    return v ↦ list<value> ⊥ []
+}
+
+fn enum_first_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn enum_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn enum_indent(int depth) → string {
+    mut string out ← ""
+
+    for exclusive depth {
+        out ← out + "    "
+    }
+
+    return out
+}
+
+fn enum_build_files(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let list<value> items ← enum_list_field(translated, "files")
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let value name_val ← value.get(item, "name")
+            mut string fname ← ""
+
+            if name_val ⊨ string {
+                fname ← name_val ↦ string ⊥ ""
+            }
+            elif name_val ⊨ map<string, value> {
+                let value local_val ← value.get(name_val, "Local")
+
+                if local_val ⊨ string {
+                    fname ← local_val ↦ string ⊥ ""
+                }
+                else {
+                    let value virt_val ← value.get(name_val, "Virtual")
+
+                    if virt_val ⊨ string {
+                        fname ← virt_val ↦ string ⊥ ""
+                    }
+                }
+            }
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn enum_index_ok_decls(value translated, string table_key) → map<string, value> {
+    mut map<string, value> out ← empty
+    let list<value> items ← enum_list_field(translated, table_key)
+    mut int idx ← 0
+
+    for from items let entry {
+        if entry ⊨ map<string, value> {
+            let value ok_val ← value.get(entry, "Ok")
+
+            if ok_val ⊨ map<string, value> {
+                let value id_val ← value.get(ok_val, "def_id")
+                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                out["§"(did)] ← ok_val
+            }
+        }
+
+        idx ↑
+    }
+
+    return out
+}
+
+fn enum_decl_source(value decl_obj, map<string, string> files) → diagnostic.SourceLocation ∪ none {
+    if decl_obj ⊭ map<string, value> then return null
+
+    let value item_meta ← value.get(decl_obj, "item_meta")
+    return lower_scalar.extract_source_location(item_meta, files)
+}
+
+fn enum_extract_path_segments(value name_node) → list<string> {
+    mut list<string> rev ← []
+    mut value cur ← enum_unwrap_untagged(name_node)
+
+    for exclusive 64 {
+        if cur ⊭ map<string, value> then break
+
+        let value elem ← value.get(cur, "elem")
+
+        if elem ⊨ map<string, value> {
+            let value ident_val ← value.get(elem, "Ident")
+
+            if ident_val ⊨ list<value> {
+                let list<value> pair ↤ ident_val ⊥ []
+
+                if pair.length() ≻ 0 and pair[0] ⊨ string {
+                    rev.append(pair[0] ↦ string ⊥ "")
+                }
+            }
+            elif ident_val ⊨ string {
+                rev.append(ident_val ↦ string ⊥ "")
+            }
+            else {
+                let value crate_val ← value.get(elem, "Crate")
+
+                if crate_val ⊨ string {
+                    rev.append(crate_val ↦ string ⊥ "")
+                }
+            }
+        }
+
+        let value parent_val ← value.get(cur, "parent")
+
+        if parent_val ⊨ none then break
+
+        cur ← enum_unwrap_untagged(parent_val)
+    }
+
+    mut list<string> out ← []
+    mut int idx ← rev.length() - 1
+
+    for exclusive rev.length() {
+        out.append(rev[idx])
+        idx ↓
+    }
+
+    return out
+}
+
+fn enum_decl_segments(value decl_obj) → list<string> {
+    if decl_obj ⊭ map<string, value> then return []
+
+    let value item_meta ← value.get(decl_obj, "item_meta")
+
+    if item_meta ⊭ map<string, value> then return []
+
+    return enum_extract_path_segments(value.get(item_meta, "name"))
+}
+
+fn enum_decl_rust_path(value decl_obj) → string {
+    let list<string> segs ← enum_decl_segments(decl_obj)
+
+    if segs.length() ≡ 0 then return "<unknown>"
+
+    return segs.join("::")
+}
+
+fn enum_decl_short_name(value decl_obj, int def_id) → string {
+    let list<string> segs ← enum_decl_segments(decl_obj)
+
+    if segs.length() ≻ 0 {
+        let string last ← segs[segs.length() - 1]
+
+        if last.length() ≻ 0 then return last
+    }
+
+    return "Enum§"(def_id)
+}
+
+fn enum_is_public_decl(value decl_obj) → bool {
+    if decl_obj ⊭ map<string, value> then return true
+
+    let value item_meta ← value.get(decl_obj, "item_meta")
+
+    if item_meta ⊭ map<string, value> then return true
+
+    let value attr_info ← value.get(item_meta, "attr_info")
+
+    if attr_info ⊭ map<string, value> then return true
+
+    let value pub_val ← value.get(attr_info, "public")
+    return pub_val ⊨ bool and pub_val ↦ bool ⊥ false
+}
+
+fn enum_is_interior_mutability_name(string name) → bool {
+    if name ≡ "Cell" or name ≡ "RefCell" or name ≡ "UnsafeCell" then return true
+
+    if name ≡ "OnceCell" or name ≡ "SyncUnsafeCell" or name ≡ "LazyCell" then return true
+
+    if name ≡ "Mutex" or name ≡ "RwLock" or name ≡ "OnceLock" or name ≡ "LazyLock" then return true
+
+    return false
+}
+
+fn enum_is_interior_mutability_decl(value decl_obj) → bool {
+    let list<string> segs ← enum_decl_segments(decl_obj)
+
+    if segs.length() ≻ 0 and enum_is_interior_mutability_name(segs[segs.length() - 1]) then return true
+
+    if decl_obj ⊨ map<string, value> {
+        let value item_meta ← value.get(decl_obj, "item_meta")
+
+        if item_meta ⊨ map<string, value> {
+            let value diag_item ← value.get(item_meta, "diagnostic_item")
+
+            if diag_item ⊨ string and enum_is_interior_mutability_name(diag_item ↦ string ⊥ "") then return true
+        }
+    }
+
+    return false
+}
+
+fn enum_has_unresolved_generics(value decl_obj) → bool {
+    let value gens ← value.get(decl_obj, "generics")
+
+    if gens ⊭ map<string, value> then return false
+
+    if enum_list_field(gens, "types").length() ≻ 0 then return true
+
+    if enum_list_field(gens, "const_generics").length() ≻ 0 then return true
+
+    if enum_list_field(gens, "trait_clauses").length() ≻ 0 then return true
+
+    return false
+}
+
+fn enum_allocate_unique(string cand, mut map<string, int> used, string fallback) → string {
+    mut string base ← cand
+
+    if base.length() ≡ 0 {
+        base ← fallback
+    }
+
+    if ¬ used.has(base) {
+        used[base] ← 1
+        return base
+    }
+
+    mut int suffix ← 2
+
+    for exclusive 10000 {
+        let string alt ← "§_§"(base, suffix)
+
+        if ¬ used.has(alt) {
+            used[alt] ← 1
+            return alt
+        }
+
+        suffix ↑
+    }
+
+    return "§_fallback"(base)
+}
+
+fn enum_sanitize_type_name(string raw, int def_id) → string {
+    mut string cand ← naming.sanitize_identifier(raw)
+
+    if cand.length() ≡ 0 {
+        cand ← "Enum§"(def_id)
+    }
+
+    if naming.is_reserved_name(cand, naming.DEFAULT_LOCALE) {
+        cand ← "§_enum"(cand)
+    }
+
+    return cand
+}
+
+fn enum_sanitize_variant_name(string raw, int variant_id, mut map<string, int> used) → string {
+    mut string cand ← naming.sanitize_identifier(raw)
+
+    if cand.length() ≡ 0 {
+        cand ← "Variant§"(variant_id)
+    }
+
+    if naming.is_reserved_name(cand, naming.DEFAULT_LOCALE) {
+        cand ← "§Variant"(cand)
+    }
+
+    return enum_allocate_unique(cand, mut used, "Variant§"(variant_id))
+}
+
+fn enum_sanitize_field_name(string raw, int idx, bool is_positional, mut map<string, int> used) → string {
+    mut string cand ← ""
+
+    if is_positional {
+        cand ← "f§"(idx)
+    }
+    else {
+        cand ← naming.sanitize_identifier(raw)
+
+        if cand.length() ≡ 0 {
+            cand ← "f§"(idx)
+        }
+
+        if naming.is_reserved_name(cand, naming.DEFAULT_LOCALE) {
+            cand ← "§_field"(cand)
+        }
+    }
+
+    return enum_allocate_unique(cand, mut used, "f§"(idx))
+}
+
+fn enum_sanitize_fn_name(string raw, int def_id, mut map<string, int> used) → string {
+    mut string cand ← naming.sanitize_identifier(raw)
+
+    if cand.length() ≡ 0 {
+        cand ← "enum_fn_§"(def_id)
+    }
+
+    if naming.is_reserved_name(cand, naming.DEFAULT_LOCALE) {
+        cand ← "§_fn"(cand)
+    }
+
+    return enum_allocate_unique(cand, mut used, "enum_fn_§"(def_id))
+}
+
+fn enum_parse_discriminant(value disc_val, int fallback_id) → string ∪ none {
+    if disc_val ⊨ none then return "§"(fallback_id)
+
+    if disc_val ⊨ int {
+        return "§"(disc_val ↦ int ⊥ fallback_id)
+    }
+
+    if disc_val ⊨ string {
+        let string ds ← disc_val ↦ string ⊥ ""
+        let int parsed ↤ ds ⊥ fallback_id
+
+        if "§"(parsed) ≡ ds then return ds
+
+        return null
+    }
+
+    if disc_val ⊨ map<string, value> {
+        let value sval ← value.get(disc_val, "Signed")
+
+        if sval ⊨ list<value> {
+            let list<value> parts ↤ sval ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "§"(fallback_id)
+        }
+
+        let value uval ← value.get(disc_val, "Unsigned")
+
+        if uval ⊨ list<value> {
+            let list<value> parts ↤ uval ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "§"(fallback_id)
+        }
+    }
+
+    return null
+}
+
+fn enum_is_unit_tuple_ty(value ty_val) → bool {
+    let value u ← enum_unwrap_untagged(ty_val)
+
+    if u ⊭ map<string, value> then return false
+
+    let value adt ← value.get(u, "Adt")
+
+    if adt ⊭ map<string, value> then return false
+
+    let value builtin ← value.get(adt, "builtin")
+
+    if ¬ (builtin ⊨ string and builtin ↦ string ⊥ "" ≡ "Tuple") then return false
+
+    let value gens ← value.get(adt, "generics")
+
+    if gens ⊭ map<string, value> then return false
+
+    return enum_list_field(gens, "types").length() ≡ 0
+}
+
+fn enum_has_unsupported_repr(value decl_obj) → bool {
+    let value layout ← value.get(decl_obj, "layout")
+
+    if layout ⊭ map<string, value> then return false
+
+    let value repr_val ← value.get(layout, "repr_options")
+
+    if repr_val ⊭ map<string, value> then return false
+
+    let value flags ← value.get(repr_val, "repr_kind")
+
+    if flags ⊨ string {
+        let string rk ← flags ↦ string ⊥ ""
+
+        if rk ≡ "Transparent" or rk ≡ "Packed" or rk ≡ "Simd" then return true
+    }
+
+    return false
+}
+
+fn enum_decode_scalar_name(value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → EnumTypeCheck {
+    let lower_scalar.ScalarTypeResult sr ← lower_scalar.decode_scalar_type(ty_val, item, source)
+
+    if sr.ty ≢ null {
+        return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← sr.ty.name, faber_type ← sr.ty.name, is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← false }, error ← null }
+    }
+
+    let value u ← enum_unwrap_untagged(ty_val)
+    let value sc ← value.get(u, "Scalar")
+
+    if sc ⊨ string {
+        let string s ← sc ↦ string ⊥ ""
+
+        if s ≡ "Char" {
+            return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "char", faber_type ← "u32", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← false }, error ← null }
+        }
+    }
+
+    if sc ⊨ map<string, value> {
+        let value fv ← value.get(sc, "Float")
+
+        if fv ⊨ string {
+            let string ft ← fv ↦ string ⊥ ""
+
+            if ft ≡ "F32" then return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "f32", faber_type ← "f32", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← false }, error ← null }
+
+            if ft ≡ "F64" then return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "f64", faber_type ← "f64", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← false }, error ← null }
+        }
+
+        let value iv ← value.get(sc, "Integer")
+
+        if iv ⊨ map<string, value> {
+            let value sv ← value.get(iv, "Signed")
+
+            if sv ⊨ string and sv ↦ string ⊥ "" ≡ "Isize" {
+                return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "isize", faber_type ← "i64", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← false }, error ← null }
+            }
+
+            let value uv ← value.get(iv, "Unsigned")
+
+            if uv ⊨ string and uv ↦ string ⊥ "" ≡ "Usize" {
+                return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "usize", faber_type ← "u64", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← false }, error ← null }
+            }
+        }
+    }
+
+    return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported scalar type in enum") }
+}
+
+fn enum_decode_field_ty(value ty_val, bool boxed_ctx, mut EnumDeclCtx ctx, string ∪ none item, diagnostic.SourceLocation ∪ none source) → EnumTypeCheck {
+    if enum_is_unit_tuple_ty(ty_val) {
+        return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "()", faber_type ← "void", is_boxed ← boxed_ctx, is_ref ← false, enum_def_id ← null, is_unit ← true }, error ← null }
+    }
+
+    let value u ← enum_unwrap_untagged(ty_val)
+
+    if u ⊭ map<string, value> {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported non-object field type in enum") }
+    }
+
+    if value.get(u, "TypeVar") ⊭ none {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_GENERIC_ENUM, item, source, "unresolved generic type variable (`TypeVar`) in enum field") }
+    }
+
+    if value.get(u, "RawPtr") ⊭ none {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "raw pointer field is not supported in enum") }
+    }
+
+    if value.get(u, "Ref") ⊭ none {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "borrowed reference field is not supported in enum") }
+    }
+
+    if value.get(u, "Slice") ⊭ none {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsized slice field is not supported in enum") }
+    }
+
+    if value.get(u, "DynTrait") ⊭ none {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "dynamic trait object field is not supported in enum") }
+    }
+
+    let value lit_val ← value.get(u, "Literal")
+
+    if lit_val ⊨ string and lit_val ↦ string ⊥ "" ≡ "Str" {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsized str field is not supported in enum") }
+    }
+
+    if value.get(u, "Scalar") ⊭ none {
+        let EnumTypeCheck sc ← enum_decode_scalar_name(u, item, source)
+
+        if sc.ty ≢ null {
+            return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← sc.ty.rust_type, faber_type ← sc.ty.faber_type, is_boxed ← boxed_ctx, is_ref ← false, enum_def_id ← null, is_unit ← false }, error ← null }
+        }
+
+        return sc
+    }
+
+    let value adt_val ← value.get(u, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value builtin_val ← value.get(adt_val, "builtin")
+
+        if builtin_val ⊨ string {
+            let string bname ← builtin_val ↦ string ⊥ ""
+
+            if bname ≡ "Box" {
+                let value gens ← value.get(adt_val, "generics")
+                let list<value> gtypes ← enum_list_field(gens, "types")
+
+                if gtypes.length() ≺ 1 or gtypes.length() ≻ 2 {
+                    return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "Box<T> enum field must have 1 or 2 type arguments") }
+                }
+
+                return enum_decode_field_ty(gtypes[0], true, mut ctx, item, source)
+            }
+
+            return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported builtin ADT field type `§` in enum"(bname)) }
+        }
+
+        let value gens ← value.get(adt_val, "generics")
+
+        if gens ⊨ map<string, value> and enum_list_field(gens, "types").length() ≻ 0 {
+            return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_GENERIC_ENUM, item, source, "generic ADT field is not supported in concrete enum lowering") }
+        }
+
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊭ int {
+            return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "ADT field missing integer def_id") }
+        }
+
+        let int target_id ← id_val ↦ int ⊥ -1
+        let string tkey ← "§"(target_id)
+        let value ∪ none target_decl ← ctx.type_decls.get(tkey)
+
+        if target_decl ≡ null {
+            return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_ENUM, item, source, "unresolved enum field def_id §"(target_id)) }
+        }
+
+        if enum_is_interior_mutability_decl(target_decl) {
+            return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_SHARED_MUTATION, item, source, "interior mutability field (`§`) is not supported in enum"(enum_decl_rust_path(target_decl))) }
+        }
+
+        let string target_base ← enum_sanitize_type_name(enum_decl_short_name(target_decl, target_id), target_id)
+        let string target_path ← enum_decl_rust_path(target_decl)
+        let int prev_state ← ctx.visit_state.get(tkey) ⁇ 0
+
+        if prev_state ≡ 0 {
+            if ¬ enum_visit_decl(mut ctx, target_id) {
+                return EnumTypeCheck { ty ← null, error ← null }
+            }
+        }
+
+        return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← target_path, faber_type ← target_base, is_boxed ← boxed_ctx, is_ref ← false, enum_def_id ← target_id, is_unit ← false }, error ← null }
+    }
+
+    let string ∪ none kname ← enum_first_key(u)
+    return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported enum field type kind: §"(kname ⁇ "unknown")) }
+}
+
+fn enum_visit_decl(mut EnumDeclCtx ctx, int def_id) → bool {
+    let string key ← "§"(def_id)
+    let int state ← ctx.visit_state.get(key) ⁇ 0
+
+    if state ≻ 0 then return true
+
+    let value ∪ none decl_opt ← ctx.type_decls.get(key)
+
+    if decl_opt ≡ null {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, null, null, "missing type_decl for enum def_id §"(def_id)))
+        return false
+    }
+
+    let string rust_path ← enum_decl_rust_path(decl_opt)
+    let diagnostic.SourceLocation ∪ none source ← enum_decl_source(decl_opt, ctx.files)
+
+    if enum_is_interior_mutability_decl(decl_opt) {
+        ctx.diagnostics.append(enum_diag(REASON_SHARED_MUTATION, rust_path, source, "interior mutability type `§` is not supported"(rust_path)))
+        return false
+    }
+
+    if enum_has_unresolved_generics(decl_opt) {
+        ctx.diagnostics.append(enum_diag(REASON_GENERIC_ENUM, rust_path, source, "generic uninstantiated enum `§` is not supported"(rust_path)))
+        return false
+    }
+
+    if enum_has_unsupported_repr(decl_opt) {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, rust_path, source, "unsupported representation attribute on enum `§`"(rust_path)))
+        return false
+    }
+
+    let value kind_val ← value.get(decl_opt, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, rust_path, source, "unsupported type declaration kind for `§`"(rust_path)))
+        return false
+    }
+
+    if value.get(kind_val, "Union") ⊭ none {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_UNION, rust_path, source, "Rust union `§` is not supported"(rust_path)))
+        return false
+    }
+
+    let value enum_val ← value.get(kind_val, "Enum")
+
+    if enum_val ⊭ list<value> {
+        let string ∪ none kname ← enum_first_key(kind_val)
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, rust_path, source, "unsupported ADT kind `§` for `§` in enum lowering"(kname ⁇ "unknown", rust_path)))
+        return false
+    }
+
+    let list<value> raw_variants ↤ enum_val ⊥ []
+
+    if raw_variants.length() ≡ 0 {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, rust_path, source, "empty enum `§` is not supported"(rust_path)))
+        return false
+    }
+
+    ctx.visit_state[key] ← 1
+    let int diag_before ← ctx.diagnostics.length()
+    let string base_name ← enum_allocate_unique(enum_sanitize_type_name(enum_decl_short_name(decl_opt, def_id), def_id), mut ctx.used_names, "Enum§"(def_id))
+    mut map<string, int> used_variants ← empty
+    mut list<EnumVariant> variants ← []
+    mut list<int> dep_ids ← []
+    mut list<int> unboxed_dep_ids ← []
+    mut map<string, bool> dep_seen ← empty
+    mut map<string, bool> unboxed_seen ← empty
+    mut int vid ← 0
+
+    for from raw_variants let rv {
+        if rv ⊭ map<string, value> {
+            ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, rust_path, source, "malformed variant in enum `§`"(rust_path)))
+            return false
+        }
+
+        let value vname_val ← value.get(rv, "name")
+        let string vrust_name ← when vname_val ⊨ string then vname_val ↦ string ⊥ "Variant§"(vid) else "Variant§"(vid)
+        let string vfaber_name ← enum_sanitize_variant_name(vrust_name, vid, mut used_variants)
+        let string ∪ none disc ← enum_parse_discriminant(value.get(rv, "discriminant"), vid)
+
+        if disc ≡ null {
+            ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, rust_path, source, "unsupported non-integer discriminant on variant `§::§`"(rust_path, vrust_name)))
+            return false
+        }
+
+        let list<value> raw_fields ← enum_list_field(rv, "fields")
+        mut list<EnumField> fields ← []
+        mut map<string, int> used_fields ← empty
+        mut bool any_positional ← false
+        mut int fidx ← 0
+
+        for from raw_fields let rf {
+            if rf ⊭ map<string, value> {
+                ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_FIELD, rust_path, source, "malformed field in variant `§::§`"(rust_path, vrust_name)))
+                return false
+            }
+
+            let value ip_val ← value.get(rf, "is_positional")
+            let value fname_val ← value.get(rf, "name")
+            let string frust_name ← when fname_val ⊨ string then fname_val ↦ string ⊥ "f§"(fidx) else ""
+            let bool is_pos ← (ip_val ⊨ bool and ip_val ↦ bool ⊥ false) or frust_name.length() ≡ 0
+
+            if is_pos {
+                any_positional ← true
+            }
+
+            let EnumTypeCheck tc ← enum_decode_field_ty(value.get(rf, "ty"), false, mut ctx, rust_path, source)
+
+            if tc.error ≢ null {
+                ctx.diagnostics.append(tc.error)
+                return false
+            }
+
+            let EnumTypeRef ∪ none topt ← tc.ty
+
+            if topt ≡ null {
+                return false
+            }
+
+            if topt.enum_def_id ≢ null {
+                let int did ← topt.enum_def_id
+                let string dkey ← "§"(did)
+
+                if ¬ dep_seen.has(dkey) {
+                    dep_seen[dkey] ← true
+                    dep_ids.append(did)
+                }
+
+                if ¬ topt.is_boxed and ¬ unboxed_seen.has(dkey) {
+                    unboxed_seen[dkey] ← true
+                    unboxed_dep_ids.append(did)
+                }
+            }
+
+            let string ffaber_name ← enum_sanitize_field_name(frust_name, fidx, is_pos, mut used_fields)
+            fields.append(EnumField { index ← fidx, rust_name ← frust_name, faber_name ← ffaber_name, rust_type ← topt.rust_type, faber_type ← topt.faber_type, is_boxed ← topt.is_boxed, is_positional ← is_pos, adt_def_id ← topt.enum_def_id })
+            fidx ↑
+        }
+
+        mut string vkind ← VARIANT_KIND_UNIT
+
+        if fields.length() ≻ 0 {
+            vkind ← when any_positional then VARIANT_KIND_TUPLE else VARIANT_KIND_STRUCT
+        }
+
+        variants.append(EnumVariant { variant_id ← vid, discriminant ← disc, rust_name ← vrust_name, faber_name ← vfaber_name, kind ← vkind, fields ← fields })
+        vid ↑
+    }
+
+    if ctx.diagnostics.length() ≻ diag_before then return false
+
+    ctx.drafts[key] ← EnumDraft { def_id ← def_id, typed_id ← "type:§"(def_id), rust_path ← rust_path, base_name ← base_name, is_public ← enum_is_public_decl(decl_opt), variants ← variants, dep_ids ← dep_ids, unboxed_dep_ids ← unboxed_dep_ids }
+    ctx.seen_order.append(def_id)
+    ctx.visit_state[key] ← 2
+    return true
+}
+
+fn enum_tarjan_visit(mut EnumTarjanState st, int v) → void {
+    let string vkey ← "§"(v)
+    let int cur_idx ← st.next_index
+    st.next_index ↑
+    st.indices[vkey] ← cur_idx
+    st.lowlinks[vkey] ← cur_idx
+    st.stack.append(v)
+    st.on_stack[vkey] ← true
+    let list<int> neighbors ← when st.adj.has(vkey) then st.adj[vkey] else []
+
+    for from neighbors let w {
+        let string wkey ← "§"(w)
+
+        if ¬ st.indices.has(wkey) {
+            enum_tarjan_visit(mut st, w)
+            let int lw ← st.lowlinks.get(wkey) ⁇ cur_idx
+            let int lv ← st.lowlinks.get(vkey) ⁇ cur_idx
+
+            if lw ≺ lv {
+                st.lowlinks[vkey] ← lw
+            }
+        }
+        elif st.on_stack.get(wkey) ⁇ false {
+            let int iw ← st.indices.get(wkey) ⁇ cur_idx
+            let int lv ← st.lowlinks.get(vkey) ⁇ cur_idx
+
+            if iw ≺ lv {
+                st.lowlinks[vkey] ← iw
+            }
+        }
+    }
+
+    if st.lowlinks.get(vkey) ⁇ (-1) ≡ cur_idx {
+        mut list<int> members ← []
+
+        for ∞ {
+            let int last_idx ← st.stack.length() - 1
+            let int w ← st.stack[last_idx]
+            st.stack ← st.stack.take(last_idx) ⊥ []
+            st.on_stack["§"(w)] ← false
+            members.append(w)
+
+            if w ≡ v then break
+        }
+
+        let list<int> sorted_members ← sort via asc from members
+        mut bool is_cyclic ← sorted_members.length() ≻ 1
+
+        if ¬ is_cyclic and sorted_members.length() ≡ 1 {
+            let int only ← sorted_members[0]
+
+            for from neighbors let w {
+                if w ≡ only {
+                    is_cyclic ← true
+                }
+            }
+        }
+
+        st.groups.append(EnumSccGroup { members ← sorted_members, is_cyclic ← is_cyclic })
+    }
+}
+
+fn enum_compute_sccs(list<int> node_ids, map<string, list<int>> adj) → list<EnumSccGroup> {
+    let list<int> sorted_nodes ← sort via asc from node_ids
+    mut EnumTarjanState st ← EnumTarjanState { adj ← adj, next_index ← 0, indices ← empty, lowlinks ← empty, on_stack ← empty, stack ← [], groups ← [] }
+
+    for from sorted_nodes let nid {
+        if ¬ st.indices.has("§"(nid)) {
+            enum_tarjan_visit(mut st, nid)
+        }
+    }
+
+    return st.groups
+}
+
+fn enum_render_union_decl(LoweredEnum en) → string {
+    mut list<string> lines ← []
+
+    if en.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("union § {"(en.faber_name))
+    mut int vi ← 0
+
+    for from en.variants let v {
+        let string comma ← when vi + 1 ≺ en.variants.length() then "," else ""
+
+        if v.fields.length() ≡ 0 {
+            lines.append("    §§"(v.faber_name, comma))
+        }
+        else {
+            lines.append("    § {"(v.faber_name))
+
+            for from v.fields let f {
+                lines.append("        § §"(f.faber_type, f.faber_name))
+            }
+
+            lines.append("    }§"(comma))
+        }
+
+        vi ↑
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+fn enum_render_types_source(list<LoweredEnum> enums) → string {
+    mut list<string> blocks ← []
+
+    for from enums let en {
+        blocks.append(enum_render_union_decl(en))
+    }
+
+    return «+++ toml↵locale = "en"↵↵+++ faber↵» + blocks.join("\n\n") + "\n"
+}
+
+@ public
+fn lower_enum_decls(value llbc_doc, list<int> root_def_ids) → EnumTypeResult {
+    let value translated ← value.get(llbc_doc, "translated")
+
+    if translated ⊭ map<string, value> {
+        let diagnostic.Diagnostic d ← enum_diag(REASON_UNSUPPORTED_ENUM, null, null, "LLBC document missing `translated` object")
+        return EnumTypeResult { ok ← false, enums ← [], scc_groups ← [], by_def_id ← empty, by_faber_name ← empty, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let map<string, string> files ← enum_build_files(translated)
+    let map<string, value> type_decls ← enum_index_ok_decls(translated, "type_decls")
+    mut EnumDeclCtx ctx ← EnumDeclCtx { files ← files, type_decls ← type_decls, visit_state ← empty, drafts ← empty, seen_order ← [], used_names ← empty, diagnostics ← [] }
+
+    for from root_def_ids let rid {
+        if ¬ enum_visit_decl(mut ctx, rid) {
+            return EnumTypeResult { ok ← false, enums ← [], scc_groups ← [], by_def_id ← empty, by_faber_name ← empty, faber_source ← "", diagnostics ← ctx.diagnostics }
+        }
+    }
+
+    mut map<string, list<int>> unboxed_adj ← empty
+    mut map<string, list<int>> all_adj ← empty
+
+    for from ctx.seen_order let nid {
+        let string k ← "§"(nid)
+        let EnumDraft d ← ctx.drafts[k]
+        unboxed_adj[k] ← d.unboxed_dep_ids
+        all_adj[k] ← d.dep_ids
+    }
+
+    let list<EnumSccGroup> unboxed_sccs ← enum_compute_sccs(ctx.seen_order, unboxed_adj)
+
+    for from unboxed_sccs let g {
+        if g.is_cyclic {
+            let EnumDraft first ← ctx.drafts["§"(g.members[0])]
+            let diagnostic.Diagnostic d ← enum_diag(REASON_VALUE_CYCLE, first.rust_path, null, "non-indirected infinite value cycle involving `§` (missing Box indirection)"(first.rust_path))
+            return EnumTypeResult { ok ← false, enums ← [], scc_groups ← [], by_def_id ← empty, by_faber_name ← empty, faber_source ← "", diagnostics ← [d] }
+        }
+    }
+
+    let list<EnumSccGroup> sccs ← enum_compute_sccs(ctx.seen_order, all_adj)
+    mut map<string, bool> recursive_map ← empty
+
+    for from sccs let g {
+        if g.is_cyclic {
+            for from g.members let mid {
+                recursive_map["§"(mid)] ← true
+            }
+        }
+    }
+
+    mut map<string, string> final_name_by_id ← empty
+
+    for from ctx.seen_order let nid {
+        let EnumDraft d ← ctx.drafts["§"(nid)]
+        final_name_by_id["§"(nid)] ← d.base_name
+    }
+
+    mut list<LoweredEnum> enums ← []
+    mut map<string, LoweredEnum> by_def_id ← empty
+    mut map<string, LoweredEnum> by_faber_name ← empty
+
+    for from sccs let g {
+        for from g.members let mid {
+            let string mkey ← "§"(mid)
+            let EnumDraft d ← ctx.drafts[mkey]
+            mut list<EnumVariant> final_variants ← []
+
+            for from d.variants let v {
+                mut list<EnumField> final_fields ← []
+
+                for from v.fields let f {
+                    let string ftype ← when f.adt_def_id ≢ null then final_name_by_id.get("§"(f.adt_def_id)) ⁇ f.faber_type else f.faber_type
+                    final_fields.append(EnumField { index ← f.index, rust_name ← f.rust_name, faber_name ← f.faber_name, rust_type ← f.rust_type, faber_type ← ftype, is_boxed ← f.is_boxed, is_positional ← f.is_positional, adt_def_id ← f.adt_def_id })
+                }
+
+                final_variants.append(EnumVariant { variant_id ← v.variant_id, discriminant ← v.discriminant, rust_name ← v.rust_name, faber_name ← v.faber_name, kind ← v.kind, fields ← final_fields })
+            }
+
+            let LoweredEnum en ← LoweredEnum { def_id ← d.def_id, typed_id ← d.typed_id, rust_path ← d.rust_path, faber_name ← d.base_name, is_public ← d.is_public, is_recursive ← recursive_map.get(mkey) ⁇ false, variants ← final_variants }
+            enums.append(en)
+            by_def_id[mkey] ← en
+            by_faber_name[en.faber_name] ← en
+        }
+    }
+
+    return EnumTypeResult { ok ← true, enums ← enums, scc_groups ← sccs, by_def_id ← by_def_id, by_faber_name ← by_faber_name, faber_source ← enum_render_types_source(enums), diagnostics ← [] }
+}
+
+fn enum_decode_body_ty(value ty_val, EnumTypeResult lowered_enums, string ∪ none item, diagnostic.SourceLocation ∪ none source) → EnumTypeCheck {
+    if enum_is_unit_tuple_ty(ty_val) {
+        return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "()", faber_type ← "void", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← true }, error ← null }
+    }
+
+    let value u ← enum_unwrap_untagged(ty_val)
+
+    if u ⊭ map<string, value> {
+        return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_BODY, item, source, "non-object type in enum function body") }
+    }
+
+    let value ref_val ← value.get(u, "Ref")
+
+    if ref_val ⊨ list<value> {
+        let list<value> rparts ↤ ref_val ⊥ []
+
+        if rparts.length() ≽ 2 {
+            let EnumTypeCheck inner ← enum_decode_body_ty(rparts[1], lowered_enums, item, source)
+
+            if inner.ty ≢ null {
+                return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← inner.ty.rust_type, faber_type ← inner.ty.faber_type, is_boxed ← inner.ty.is_boxed, is_ref ← true, enum_def_id ← inner.ty.enum_def_id, is_unit ← inner.ty.is_unit }, error ← null }
+            }
+
+            return inner
+        }
+    }
+
+    let value raw_ptr ← value.get(u, "RawPtr")
+
+    if raw_ptr ⊨ list<value> {
+        let list<value> pparts ↤ raw_ptr ⊥ []
+
+        if pparts.length() ≽ 1 {
+            let EnumTypeCheck inner ← enum_decode_body_ty(pparts[0], lowered_enums, item, source)
+
+            if inner.ty ≢ null {
+                return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← inner.ty.rust_type, faber_type ← inner.ty.faber_type, is_boxed ← inner.ty.is_boxed, is_ref ← true, enum_def_id ← inner.ty.enum_def_id, is_unit ← inner.ty.is_unit }, error ← null }
+            }
+        }
+    }
+
+    if value.get(u, "Scalar") ⊭ none {
+        return enum_decode_scalar_name(u, item, source)
+    }
+
+    let value adt_val ← value.get(u, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value builtin_val ← value.get(adt_val, "builtin")
+
+        if builtin_val ⊨ string {
+            let string bname ← builtin_val ↦ string ⊥ ""
+
+            if bname ≡ "Box" {
+                let value gens ← value.get(adt_val, "generics")
+                let list<value> gtypes ← enum_list_field(gens, "types")
+
+                if gtypes.length() ≽ 1 and gtypes.length() ≼ 2 {
+                    let EnumTypeCheck inner ← enum_decode_body_ty(gtypes[0], lowered_enums, item, source)
+
+                    if inner.ty ≢ null {
+                        return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← inner.ty.rust_type, faber_type ← inner.ty.faber_type, is_boxed ← true, is_ref ← inner.ty.is_ref, enum_def_id ← inner.ty.enum_def_id, is_unit ← inner.ty.is_unit }, error ← null }
+                    }
+
+                    return inner
+                }
+            }
+
+            return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← bname, faber_type ← "void", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← true }, error ← null }
+        }
+
+        let value id_val ← value.get(adt_val, "id")
+
+        if id_val ⊨ int {
+            let int did ← id_val ↦ int ⊥ -1
+            let LoweredEnum ∪ none en ← lowered_enums.by_def_id.get("§"(did))
+
+            if en ≢ null {
+                return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← en.rust_path, faber_type ← en.faber_name, is_boxed ← false, is_ref ← false, enum_def_id ← did, is_unit ← false }, error ← null }
+            }
+        }
+    }
+
+    return EnumTypeCheck { ty ← EnumTypeRef { rust_type ← "unknown", faber_type ← "void", is_boxed ← false, is_ref ← false, enum_def_id ← null, is_unit ← true }, error ← null }
+}
+
+fn enum_extract_operand_place(value op_node) → value ∪ none {
+    if op_node ⊭ map<string, value> then return null
+
+    let value copy_val ← value.get(op_node, "Copy")
+
+    if copy_val ⊨ map<string, value> then return copy_val
+
+    if copy_val ⊨ list<value> {
+        let list<value> parts ↤ copy_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ map<string, value> then return parts[0]
+    }
+
+    let value move_val ← value.get(op_node, "Move")
+
+    if move_val ⊨ map<string, value> then return move_val
+
+    if move_val ⊨ list<value> {
+        let list<value> parts ↤ move_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ map<string, value> then return parts[0]
+    }
+
+    let value read_val ← value.get(op_node, "Read")
+
+    if read_val ⊨ map<string, value> then return read_val
+
+    return null
+}
+
+fn enum_unwrap_use(value rv) → value ∪ none {
+    if rv ⊭ map<string, value> then return null
+
+    let value use_val ← value.get(rv, "Use")
+
+    if use_val ⊨ map<string, value> then return use_val
+
+    if use_val ⊨ list<value> {
+        let list<value> parts ↤ use_val ⊥ []
+
+        if parts.length() ≽ 1 then return parts[0]
+    }
+
+    return null
+}
+
+fn enum_copy_guards(map<string, EnumGuardEntry> guards) → map<string, EnumGuardEntry> {
+    mut map<string, EnumGuardEntry> next ← empty
+
+    for ref guards let k {
+        next[k] ← guards[k]
+    }
+
+    return next
+}
+
+fn enum_resolve_const_text(value op_node) → string ∪ none {
+    if op_node ⊭ map<string, value> then return null
+
+    let value c_val ← value.get(op_node, "Const")
+
+    if c_val ⊭ map<string, value> then return null
+
+    let value cu ← enum_unwrap_untagged(c_val)
+    let value kind ← value.get(cu, "kind")
+
+    if kind ⊭ map<string, value> then return null
+
+    let value bool_val ← value.get(kind, "Bool")
+
+    if bool_val ⊨ bool {
+        return when bool_val ↦ bool ⊥ false then "true" else "false"
+    }
+
+    let value int_val ← value.get(kind, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        let value sv ← value.get(int_val, "Signed")
+
+        if sv ⊨ list<value> {
+            let list<value> parts ↤ sv ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "0"
+        }
+
+        let value uv ← value.get(int_val, "Unsigned")
+
+        if uv ⊨ list<value> {
+            let list<value> parts ↤ uv ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "0"
+        }
+    }
+
+    let value lit_val ← value.get(kind, "Literal")
+
+    if lit_val ⊨ map<string, value> {
+        let value sc ← value.get(lit_val, "Scalar")
+
+        if sc ⊨ map<string, value> {
+            let value bv ← value.get(sc, "Bool")
+
+            if bv ⊨ bool {
+                return when bv ↦ bool ⊥ false then "true" else "false"
+            }
+        }
+    }
+
+    return null
+}
+
+fn enum_const_discriminant(value const_node) → string ∪ none {
+    let value cu ← enum_unwrap_untagged(const_node)
+
+    if cu ⊭ map<string, value> then return null
+
+    let value kind ← value.get(cu, "kind")
+
+    if kind ⊭ map<string, value> then return null
+
+    let value int_val ← value.get(kind, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        let value sv ← value.get(int_val, "Signed")
+
+        if sv ⊨ list<value> {
+            let list<value> parts ↤ sv ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "0"
+        }
+
+        let value uv ← value.get(int_val, "Unsigned")
+
+        if uv ⊨ list<value> {
+            let list<value> parts ↤ uv ⊥ []
+
+            if parts.length() ≽ 2 and parts[1] ⊨ string then return parts[1] ↦ string ⊥ "0"
+        }
+    }
+
+    let value sc_val ← value.get(kind, "Scalar")
+
+    if sc_val ⊨ map<string, value> {
+        return enum_parse_discriminant(sc_val, 0)
+    }
+
+    return null
+}
+
+fn enum_find_variant_by_disc(LoweredEnum en, string disc) → EnumVariant ∪ none {
+    for from en.variants let v {
+        if v.discriminant ≡ disc then return v
+    }
+
+    return null
+}
+
+fn enum_check_field_guard(EnumFnCtx ctx, map<string, EnumGuardEntry> guards, string base_key, int base_enum_id, int variant_id, int field_idx) → diagnostic.Diagnostic ∪ none {
+    let LoweredEnum ∪ none en ← ctx.lowered_enums.by_def_id.get("§"(base_enum_id))
+
+    if en ≡ null {
+        return enum_diag(REASON_UNSUPPORTED_ENUM, ctx.rust_path, ctx.fn_source, "variant field access references unknown enum def_id §"(base_enum_id))
+    }
+
+    if variant_id ≺ 0 or variant_id ≽ en.variants.length() {
+        return enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "variant index § out of range for enum `§`"(variant_id, en.rust_path))
+    }
+
+    let EnumVariant variant_info ← en.variants[variant_id]
+
+    if field_idx ≺ 0 or field_idx ≽ variant_info.fields.length() {
+        return enum_diag(REASON_INVALID_FIELD, ctx.rust_path, ctx.fn_source, "field index § out of range for variant `§::§`"(field_idx, en.rust_path, variant_info.rust_name))
+    }
+
+    let EnumGuardEntry ∪ none guard ← guards.get(base_key)
+
+    if guard ≡ null or guard.is_ambiguous {
+        return enum_diag(REASON_UNGUARDED_PAYLOAD, ctx.rust_path, ctx.fn_source, "unguarded payload read of `§::§` field § without dominating discriminant match"(en.rust_path, variant_info.rust_name, field_idx))
+    }
+
+    if guard.enum_def_id ≢ base_enum_id or guard.variant_id ≢ variant_id {
+        return enum_diag(REASON_WRONG_VARIANT_GUARD, ctx.rust_path, ctx.fn_source, "payload read of `§::§` conflicts with dominating guard for variant §"(en.rust_path, variant_info.rust_name, guard.variant_id))
+    }
+
+    return null
+}
+
+fn enum_resolve_place(EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value place_node, bool check_guards) → EnumPlaceResult {
+    if place_node ⊭ map<string, value> {
+        return EnumPlaceResult { place ← null, error ← enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed MIR place in enum function") }
+    }
+
+    let value pk ← value.get(place_node, "kind")
+
+    if pk ⊭ map<string, value> {
+        return EnumPlaceResult { place ← null, error ← enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed MIR place kind") }
+    }
+
+    let value loc_val ← value.get(pk, "Local")
+
+    if loc_val ⊨ int {
+        let int lid ← loc_val ↦ int ⊥ -1
+        let EnumLocalInfo ∪ none info ← ctx.locals.get("§"(lid))
+
+        if info ≡ null {
+            return EnumPlaceResult { place ← null, error ← enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unknown local _§ in enum function"(lid)) }
+        }
+
+        mut string eff_key ← "local:§"(lid)
+        let string eff_expr ← when info.expr_override ≢ null then info.expr_override else info.faber_name
+
+        if info.box_of_key ≢ null {
+            eff_key ← info.box_of_key
+        }
+
+        if info.alias_of_key ≢ null {
+            eff_key ← "field:§:v§:f§"(info.alias_of_key, info.alias_variant_id ⁇ (-1), info.alias_field_idx ⁇ (-1))
+        }
+
+        return EnumPlaceResult { place ← EnumPlaceInfo { key ← eff_key, expr ← eff_expr, ty ← info.ty, has_variant_field ← false, base_enum_id ← null, variant_id ← null, field_idx ← null, base_key ← null }, error ← null }
+    }
+
+    let value proj_val ← value.get(pk, "Projection")
+
+    if proj_val ⊨ list<value> {
+        let list<value> pparts ↤ proj_val ⊥ []
+
+        if pparts.length() ≢ 2 {
+            return EnumPlaceResult { place ← null, error ← enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed Projection place") }
+        }
+
+        let EnumPlaceResult base_res ← enum_resolve_place(ctx, guards, pparts[0], check_guards)
+
+        if base_res.error ≢ null or base_res.place ≡ null then return base_res
+
+        let EnumPlaceInfo base ← base_res.place
+        let value pelem ← pparts[1]
+
+        if pelem ⊨ string and pelem ↦ string ⊥ "" ≡ "Deref" {
+            let EnumTypeRef deref_ty ← EnumTypeRef { rust_type ← base.ty.rust_type, faber_type ← base.ty.faber_type, is_boxed ← false, is_ref ← false, enum_def_id ← base.ty.enum_def_id, is_unit ← base.ty.is_unit }
+            return EnumPlaceResult { place ← EnumPlaceInfo { key ← base.key, expr ← base.expr, ty ← deref_ty, has_variant_field ← false, base_enum_id ← null, variant_id ← null, field_idx ← null, base_key ← null }, error ← null }
+        }
+
+        if pelem ⊨ map<string, value> {
+            let value field_val ← value.get(pelem, "Field")
+
+            if field_val ⊨ list<value> {
+                let list<value> fparts ↤ field_val ⊥ []
+
+                if fparts.length() ≢ 2 {
+                    return EnumPlaceResult { place ← null, error ← enum_diag(REASON_INVALID_FIELD, ctx.rust_path, ctx.fn_source, "malformed Field projection") }
+                }
+
+                let int fidx ← when fparts[1] ⊨ int then fparts[1] ↦ int ⊥ -1 else -1
+
+                if fparts[0] ⊨ none {
+                    return EnumPlaceResult { place ← EnumPlaceInfo { key ← base.key, expr ← base.expr, ty ← base.ty, has_variant_field ← false, base_enum_id ← null, variant_id ← null, field_idx ← fidx, base_key ← base.key }, error ← null }
+                }
+
+                let int vid ← when fparts[0] ⊨ int then fparts[0] ↦ int ⊥ -1 else -1
+                let int ∪ none benum_id ← base.ty.enum_def_id
+
+                if benum_id ≡ null {
+                    return EnumPlaceResult { place ← null, error ← enum_diag(REASON_UNSUPPORTED_ENUM, ctx.rust_path, ctx.fn_source, "variant Field projection on non-enum place `§`"(base.expr)) }
+                }
+
+                if check_guards {
+                    let diagnostic.Diagnostic ∪ none gerr ← enum_check_field_guard(ctx, guards, base.key, benum_id, vid, fidx)
+
+                    if gerr ≢ null then return EnumPlaceResult { place ← null, error ← gerr }
+                }
+
+                let LoweredEnum en ← ctx.lowered_enums.by_def_id["§"(benum_id)]
+                let EnumVariant vinfo ← en.variants[vid]
+                let EnumField finfo ← vinfo.fields[fidx]
+                let string fkey ← "field:§:v§:f§"(base.key, vid, fidx)
+                let EnumTypeRef fty ← EnumTypeRef { rust_type ← finfo.rust_type, faber_type ← finfo.faber_type, is_boxed ← finfo.is_boxed, is_ref ← false, enum_def_id ← finfo.adt_def_id, is_unit ← false }
+                let string bound_name ← "§_v§_f§"(base.expr.replace(".", "_"), vid, fidx)
+                return EnumPlaceResult { place ← EnumPlaceInfo { key ← fkey, expr ← bound_name, ty ← fty, has_variant_field ← true, base_enum_id ← benum_id, variant_id ← vid, field_idx ← fidx, base_key ← base.key }, error ← null }
+            }
+        }
+    }
+
+    return EnumPlaceResult { place ← null, error ← enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported MIR place kind in enum function") }
+}
+
+fn enum_resolve_operand(EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value op_node) → EnumTextResult {
+    let string ∪ none ctext ← enum_resolve_const_text(op_node)
+
+    if ctext ≢ null {
+        return EnumTextResult { text ← ctext, key ← null, ty ← null, error ← null }
+    }
+
+    let value ∪ none place_node ← enum_extract_operand_place(op_node)
+
+    if place_node ≡ null {
+        let string ∪ none ok ← enum_first_key(op_node)
+        return EnumTextResult { text ← null, key ← null, ty ← null, error ← enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported operand `§` in enum function"(ok ⁇ "unknown")) }
+    }
+
+    let EnumPlaceResult pr ← enum_resolve_place(ctx, guards, place_node, true)
+
+    if pr.error ≢ null or pr.place ≡ null {
+        return EnumTextResult { text ← null, key ← null, ty ← null, error ← pr.error }
+    }
+
+    return EnumTextResult { text ← pr.place.expr, key ← pr.place.key, ty ← pr.place.ty, error ← null }
+}
+
+fn enum_format_binop(value op_val) → string ∪ none {
+    if op_val ⊨ string {
+        let string s ← op_val ↦ string ⊥ ""
+
+        if s ≡ "Eq" then return "≡"
+
+        if s ≡ "Ne" then return "≢"
+
+        if s ≡ "Lt" then return "≺"
+
+        if s ≡ "Le" then return "≼"
+
+        if s ≡ "Gt" then return "≻"
+
+        if s ≡ "Ge" then return "≽"
+
+        if s ≡ "BitAnd" then return "∧"
+
+        if s ≡ "BitOr" then return "∨"
+
+        if s ≡ "BitXor" then return "⊻"
+
+        if s ≡ "Shl" then return "⇐"
+
+        if s ≡ "Shr" then return "⇒"
+
+        if s ≡ "Add" then return "+"
+
+        if s ≡ "Sub" then return "-"
+
+        if s ≡ "Mul" then return "*"
+
+        if s ≡ "Div" then return "/"
+
+        if s ≡ "Rem" then return "%"
+    }
+
+    if op_val ⊨ map<string, value> {
+        if value.get(op_val, "Add") ⊭ none then return "+"
+
+        if value.get(op_val, "Sub") ⊭ none then return "-"
+
+        if value.get(op_val, "Mul") ⊭ none then return "*"
+
+        if value.get(op_val, "Div") ⊭ none then return "/"
+
+        if value.get(op_val, "Rem") ⊭ none then return "%"
+    }
+
+    return null
+}
+
+fn enum_binop_is_wrapping(value op_val) → bool {
+    if op_val ⊨ map<string, value> {
+        let string ∪ none k ← enum_first_key(op_val)
+
+        if k ≢ null {
+            let value mode ← value.get(op_val, k)
+
+            if mode ⊨ string and mode ↦ string ⊥ "" ≡ "Wrap" then return true
+        }
+    }
+
+    return false
+}
+
+fn enum_is_integer_type(string faber_ty) → bool {
+    if faber_ty ≡ "i8" or faber_ty ≡ "i16" or faber_ty ≡ "i32" or faber_ty ≡ "i64" then return true
+
+    if faber_ty ≡ "u8" or faber_ty ≡ "u16" or faber_ty ≡ "u32" or faber_ty ≡ "u64" then return true
+
+    return false
+}
+
+fn enum_wrap_expr(string expr, string faber_ty, bool wrapping) → string {
+    if wrapping and enum_is_integer_type(faber_ty) {
+        if expr.contains(" + ") or expr.contains(" - ") {
+            return "((§) ↦ wrapping<§>) ↦ §"(expr, faber_ty, faber_ty)
+        }
+
+        return "(§ ↦ wrapping<§>) ↦ §"(expr, faber_ty, faber_ty)
+    }
+
+    return expr
+}
+
+fn enum_snapshot_declared(EnumFnCtx ctx) → map<string, bool> {
+    mut map<string, bool> snap ← empty
+
+    for from ctx.local_order let lid {
+        let string k ← "§"(lid)
+        let EnumLocalInfo info ← ctx.locals[k]
+        snap[k] ← info.is_declared
+    }
+
+    return snap
+}
+
+fn enum_restore_declared(mut EnumFnCtx ctx, map<string, bool> snap) → void {
+    for from ctx.local_order let lid {
+        let string k ← "§"(lid)
+        mut EnumLocalInfo info ← ctx.locals[k]
+        info.is_declared ← snap.get(k) ⁇ false
+        ctx.locals[k] ← info
+    }
+}
+
+fn enum_emit_local_assign(mut EnumFnCtx ctx, int lhs_id, string rhs_expr, int depth) → string {
+    mut EnumLocalInfo info ← ctx.locals["§"(lhs_id)]
+    let string sp ← enum_indent(depth)
+
+    if lhs_id ≡ 0 {
+        if ¬ info.is_declared {
+            info.is_declared ← true
+            ctx.locals["§"(lhs_id)] ← info
+            return "§let § § ← §"(sp, info.ty.faber_type, info.faber_name, rhs_expr)
+        }
+
+        return "§§ ← §"(sp, info.faber_name, rhs_expr)
+    }
+
+    if ¬ info.is_declared {
+        info.is_declared ← true
+        ctx.locals["§"(lhs_id)] ← info
+        return "§mut § § ← §"(sp, info.ty.faber_type, info.faber_name, rhs_expr)
+    }
+
+    return "§§ ← §"(sp, info.faber_name, rhs_expr)
+}
+
+fn enum_collect_block_bound_fields(value stmts_val, string subject_key, int enum_id, int variant_id, mut map<string, bool> used_fields) → void {
+    if stmts_val ⊭ list<value> then return
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        if st ⊭ map<string, value> then continue
+
+        let value k ← value.get(st, "kind")
+
+        if k ⊭ map<string, value> then continue
+
+        let value call_val ← value.get(k, "Call")
+
+        if call_val ⊨ map<string, value> {
+            let value inner_call ← value.get(call_val, "call")
+            let list<value> cargs ← enum_list_field(inner_call, "args")
+
+            for from cargs let carg {
+                let value ∪ none cp ← enum_extract_operand_place(carg)
+
+                if cp ≢ null {
+                    enum_scan_place_fields(cp, subject_key, enum_id, variant_id, mut used_fields)
+                }
+            }
+        }
+
+        let value assign_val ← value.get(k, "Assign")
+
+        if assign_val ⊨ list<value> {
+            let list<value> aparts ↤ assign_val ⊥ []
+
+            if aparts.length() ≡ 2 {
+                let value rv ← aparts[1]
+
+                if rv ⊨ map<string, value> {
+                    let value ref_val ← value.get(rv, "Ref")
+
+                    if ref_val ⊨ map<string, value> {
+                        enum_scan_place_fields(value.get(ref_val, "place"), subject_key, enum_id, variant_id, mut used_fields)
+                    }
+
+                    let value use_op ← enum_unwrap_use(rv)
+
+                    if use_op ≢ null {
+                        let value ∪ none up ← enum_extract_operand_place(use_op)
+
+                        if up ≢ null {
+                            enum_scan_place_fields(up, subject_key, enum_id, variant_id, mut used_fields)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn enum_scan_place_fields(value place_node, string subject_key, int enum_id, int variant_id, mut map<string, bool> used_fields) → void {
+    if place_node ⊭ map<string, value> then return
+
+    let value pk ← value.get(place_node, "kind")
+
+    if pk ⊭ map<string, value> then return
+
+    let value proj_val ← value.get(pk, "Projection")
+
+    if proj_val ⊨ list<value> {
+        let list<value> pparts ↤ proj_val ⊥ []
+
+        if pparts.length() ≡ 2 {
+            let value pelem ← pparts[1]
+
+            if pelem ⊨ map<string, value> {
+                let value fv ← value.get(pelem, "Field")
+
+                if fv ⊨ list<value> {
+                    let list<value> fparts ↤ fv ⊥ []
+
+                    if fparts.length() ≡ 2 and fparts[0] ⊨ int and fparts[1] ⊨ int {
+                        let int vid ← fparts[0] ↦ int ⊥ -1
+                        let int fid ← fparts[1] ↦ int ⊥ -1
+
+                        if vid ≡ variant_id {
+                            let _ ? ← subject_key
+                            let _ ? ← enum_id
+                            used_fields["§"(fid)] ← true
+                        }
+                    }
+                }
+            }
+
+            enum_scan_place_fields(pparts[0], subject_key, enum_id, variant_id, mut used_fields)
+        }
+    }
+}
+
+fn enum_is_ub_branch(value branch_obj) → bool {
+    let list<value> stmts ← enum_list_field(branch_obj, "statements")
+
+    if stmts.length() ≡ 1 {
+        let value k ← value.get(stmts[0], "kind")
+
+        if k ⊨ string and k ↦ string ⊥ "" ≡ "UndefinedBehavior" then return true
+    }
+
+    return false
+}
+
+fn enum_tail_list(list<value> stmts, int start_idx) → list<value> {
+    mut list<value> out ← []
+    mut int idx ← start_idx
+
+    for ∞ while idx ≺ stmts.length() {
+        out.append(stmts[idx])
+        idx ↑
+    }
+
+    return out
+}
+
+fn enum_branch_binder_name(EnumFnCtx ctx, string subject_expr, int vid, int fid) → string {
+    let _ ? ← ctx
+    return "§_v§_f§"(subject_expr.replace(".", "_"), vid, fid)
+}
+
+fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<string, EnumDiscriminantInfo> disc_map, value sw_obj, list<value> trailing_stmts, int depth) → EnumEmitResult {
+    let value data_obj ← value.get(sw_obj, "data")
+    let list<value> branch_objs ← enum_list_field(sw_obj, "branches")
+
+    if data_obj ⊭ map<string, value> {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed Switch statement in enum function"))
+        return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+    }
+
+    let value scr_obj ← value.get(data_obj, "scrutinee")
+    let value scr_op ← when scr_obj ⊨ map<string, value> then value.get(scr_obj, "Value") else null
+    let value ∪ none scr_place ← enum_extract_operand_place(scr_op)
+
+    if scr_place ≡ null {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Switch scrutinee is not a local discriminant"))
+        return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+    }
+
+    let value scr_pk ← value.get(scr_place, "kind")
+    let value scr_lid_val ← when scr_pk ⊨ map<string, value> then value.get(scr_pk, "Local") else null
+
+    if scr_lid_val ⊭ int {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Switch scrutinee is not a tracked local"))
+        return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+    }
+
+    let int scr_lid ← scr_lid_val ↦ int ⊥ -1
+    let EnumDiscriminantInfo ∪ none dinfo ← disc_map.get("§"(scr_lid))
+
+    if dinfo ≡ null {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Switch on non-discriminant local _§ in enum lowering"(scr_lid)))
+        return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+    }
+
+    let LoweredEnum ∪ none en ← ctx.lowered_enums.by_def_id.get("§"(dinfo.enum_def_id))
+
+    if en ≡ null {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, ctx.rust_path, ctx.fn_source, "Switch references unknown enum def_id §"(dinfo.enum_def_id)))
+        return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+    }
+
+    let list<value> pairs ← enum_list_field(data_obj, "branches")
+    mut map<string, list<int>> grouped_vids ← empty
+    mut list<int> branch_order ← []
+    mut map<string, bool> seen_branch ← empty
+    mut map<string, bool> covered_vids ← empty
+
+    for from pairs let pair {
+        if pair ⊭ list<value> {
+            ctx.diagnostics.append(enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "malformed Switch branch entry"))
+            return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+        }
+
+        let list<value> pitems ↤ pair ⊥ []
+
+        if pitems.length() ≢ 2 or pitems[1] ⊭ int {
+            ctx.diagnostics.append(enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "malformed Switch branch target"))
+            return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+        }
+
+        let string ∪ none disc_str ← enum_const_discriminant(pitems[0])
+
+        if disc_str ≡ null {
+            ctx.diagnostics.append(enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "non-integer Switch discriminant for enum `§`"(en.rust_path)))
+            return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+        }
+
+        let EnumVariant ∪ none matched_v ← enum_find_variant_by_disc(en, disc_str)
+
+        if matched_v ≡ null {
+            ctx.diagnostics.append(enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "unknown discriminant `§` for enum `§`"(disc_str, en.rust_path)))
+            return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+        }
+
+        let int bidx ← pitems[1] ↦ int ⊥ -1
+        let string bkey ← "§"(bidx)
+
+        if ¬ seen_branch.has(bkey) {
+            seen_branch[bkey] ← true
+            branch_order.append(bidx)
+            grouped_vids[bkey] ← []
+        }
+
+        mut list<int> vlist ← grouped_vids[bkey]
+        vlist.append(matched_v.variant_id)
+        grouped_vids[bkey] ← vlist
+        covered_vids["§"(matched_v.variant_id)] ← true
+    }
+
+    let value fb_val ← value.get(data_obj, "fallback")
+    let int fb_idx ← when fb_val ⊨ int then fb_val ↦ int ⊥ -1 else -1
+    let bool fb_is_empty ← fb_idx ≽ 0 and fb_idx ≺ branch_objs.length() and enum_list_field(branch_objs[fb_idx], "statements").length() ≡ 0
+    let bool all_covered ← covered_vids.length() ≽ en.variants.length()
+    let bool has_real_fb ← fb_idx ≽ 0 and fb_idx ≺ branch_objs.length() and ¬ enum_is_ub_branch(branch_objs[fb_idx]) and ¬ (all_covered and fb_is_empty)
+
+    if ¬ has_real_fb and covered_vids.length() ≺ en.variants.length() {
+        ctx.diagnostics.append(enum_diag(REASON_NON_EXHAUSTIVE, ctx.rust_path, ctx.fn_source, "non-exhaustive match on enum `§` (covered § of § variants without wildcard fallback)"(en.rust_path, covered_vids.length(), en.variants.length())))
+        return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+    }
+
+    let string sp ← enum_indent(depth)
+    let string asp ← enum_indent(depth + 1)
+    mut list<string> lines ← []
+    lines.append("§match § {"(sp, dinfo.subject_expr))
+    let map<string, bool> outer_declared ← enum_snapshot_declared(ctx)
+    mut bool all_terminated ← true
+
+    for from branch_order let bidx {
+        if bidx ≺ 0 or bidx ≽ branch_objs.length() {
+            ctx.diagnostics.append(enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "branch index § out of bounds in Switch"(bidx)))
+            return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+        }
+
+        let value bobj ← branch_objs[bidx]
+        let list<value> raw_bstmts ← enum_list_field(bobj, "statements")
+        mut list<value> effective_stmts ← copy raw_bstmts
+
+        if raw_bstmts.length() ≡ 0 and trailing_stmts.length() ≻ 0 {
+            effective_stmts ← trailing_stmts
+        }
+
+        let list<int> vids ← grouped_vids["§"(bidx)]
+
+        if vids.length() ≡ 1 {
+            let int vid ← vids[0]
+            let EnumVariant vinfo ← en.variants[vid]
+            mut map<string, EnumGuardEntry> arm_guards ← enum_copy_guards(guards)
+            arm_guards[dinfo.place_key] ← EnumGuardEntry { enum_def_id ← en.def_id, variant_id ← vid, is_ambiguous ← false }
+            mut string header ← "§case § {"(asp, vinfo.faber_name)
+
+            if vinfo.fields.length() ≻ 0 {
+                mut map<string, bool> used_f ← empty
+                enum_collect_block_bound_fields(effective_stmts ↦ value, dinfo.place_key, en.def_id, vid, mut used_f)
+                mut list<string> binders ← []
+
+                for from vinfo.fields let f {
+                    if used_f.has("§"(f.index)) {
+                        binders.append(enum_branch_binder_name(ctx, dinfo.subject_expr, vid, f.index))
+                    }
+                    else {
+                        binders.append("?")
+                    }
+                }
+
+                header ← "§case § let § {"(asp, vinfo.faber_name, binders.join(", "))
+            }
+
+            lines.append(header)
+            enum_restore_declared(mut ctx, outer_declared)
+            let EnumEmitResult arm_res ← enum_lower_stmts(mut ctx, arm_guards, disc_map, effective_stmts, depth + 2)
+
+            if ¬ arm_res.ok then return arm_res
+
+            for from arm_res.lines let ln {
+                lines.append(ln)
+            }
+
+            lines.append("§}"(asp))
+
+            if ¬ arm_res.terminated {
+                all_terminated ← false
+            }
+        }
+        else {
+            mut bool all_unit ← true
+            mut list<string> vnames ← []
+
+            for from vids let vid {
+                let EnumVariant vinfo ← en.variants[vid]
+                vnames.append(vinfo.faber_name)
+
+                if vinfo.fields.length() ≻ 0 {
+                    all_unit ← false
+                }
+            }
+
+            mut map<string, EnumGuardEntry> arm_guards ← enum_copy_guards(guards)
+            arm_guards[dinfo.place_key] ← EnumGuardEntry { enum_def_id ← en.def_id, variant_id ← -1, is_ambiguous ← true }
+            enum_restore_declared(mut ctx, outer_declared)
+            let EnumEmitResult arm_res ← enum_lower_stmts(mut ctx, arm_guards, disc_map, effective_stmts, depth + 2)
+
+            if ¬ arm_res.ok then return arm_res
+
+            if all_unit {
+                lines.append("§case § {"(asp, vnames.join(" or ")))
+
+                for from arm_res.lines let ln {
+                    lines.append(ln)
+                }
+
+                lines.append("§}"(asp))
+            }
+            else {
+                for from vids let vid {
+                    let EnumVariant vinfo ← en.variants[vid]
+
+                    if vinfo.fields.length() ≡ 0 {
+                        lines.append("§case § {"(asp, vinfo.faber_name))
+                    }
+                    else {
+                        mut list<string> holes ← []
+
+                        for exclusive vinfo.fields.length() {
+                            holes.append("?")
+                        }
+
+                        lines.append("§case § let § {"(asp, vinfo.faber_name, holes.join(", ")))
+                    }
+
+                    for from arm_res.lines let ln {
+                        lines.append(ln)
+                    }
+
+                    lines.append("§}"(asp))
+                }
+            }
+
+            if ¬ arm_res.terminated {
+                all_terminated ← false
+            }
+        }
+    }
+
+    if has_real_fb {
+        let list<value> fb_stmts ← enum_list_field(branch_objs[fb_idx], "statements")
+        mut list<value> effective_fb ← copy fb_stmts
+
+        if fb_stmts.length() ≡ 0 and trailing_stmts.length() ≻ 0 {
+            effective_fb ← trailing_stmts
+        }
+
+        mut map<string, EnumGuardEntry> fb_guards ← enum_copy_guards(guards)
+        fb_guards[dinfo.place_key] ← EnumGuardEntry { enum_def_id ← en.def_id, variant_id ← -1, is_ambiguous ← true }
+        enum_restore_declared(mut ctx, outer_declared)
+        let EnumEmitResult fb_res ← enum_lower_stmts(mut ctx, fb_guards, disc_map, effective_fb, depth + 2)
+
+        if ¬ fb_res.ok then return fb_res
+
+        lines.append("§default {"(asp))
+
+        for from fb_res.lines let ln {
+            lines.append(ln)
+        }
+
+        lines.append("§}"(asp))
+
+        if ¬ fb_res.terminated {
+            all_terminated ← false
+        }
+    }
+
+    enum_restore_declared(mut ctx, outer_declared)
+    lines.append("§}"(sp))
+    return EnumEmitResult { ok ← true, lines ← lines, terminated ← all_terminated }
+}
+
+fn enum_lower_assign(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, mut map<string, EnumDiscriminantInfo> disc_map, value assign_val, int depth, mut list<string> out_lines) → bool {
+    if assign_val ⊭ list<value> {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed Assign statement"))
+        return false
+    }
+
+    let list<value> aparts ↤ assign_val ⊥ []
+
+    if aparts.length() ≢ 2 {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Assign statement must have 2 operands"))
+        return false
+    }
+
+    let value lhs_node ← aparts[0]
+    let value rhs_node ← aparts[1]
+    let value lhs_pk ← value.get(lhs_node, "kind")
+    let value lhs_lid_val ← when lhs_pk ⊨ map<string, value> then value.get(lhs_pk, "Local") else null
+
+    if lhs_lid_val ⊭ int {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported non-local Assign target in enum function"))
+        return false
+    }
+
+    let int lhs_id ← lhs_lid_val ↦ int ⊥ -1
+    mut EnumLocalInfo lhs_info ← ctx.locals["§"(lhs_id)]
+
+    if rhs_node ⊭ map<string, value> {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed Assign rvalue"))
+        return false
+    }
+
+    let value disc_val ← value.get(rhs_node, "Discriminant")
+
+    if disc_val ⊭ none {
+        let EnumPlaceResult pr ← enum_resolve_place(ctx, guards, disc_val, true)
+
+        if pr.error ≢ null or pr.place ≡ null {
+            ctx.diagnostics.append(pr.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Discriminant place"))
+            return false
+        }
+
+        let EnumPlaceInfo pinfo ← pr.place
+
+        if pinfo.ty.enum_def_id ≡ null {
+            ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_ENUM, ctx.rust_path, ctx.fn_source, "Discriminant read on non-enum place `§`"(pinfo.expr)))
+            return false
+        }
+
+        disc_map["§"(lhs_id)] ← EnumDiscriminantInfo { place_key ← pinfo.key, subject_expr ← pinfo.expr, enum_def_id ← pinfo.ty.enum_def_id }
+        lhs_info.disc_of_key ← pinfo.key
+        lhs_info.disc_enum_id ← pinfo.ty.enum_def_id
+        ctx.locals["§"(lhs_id)] ← lhs_info
+        return true
+    }
+
+    let value ref_val ← value.get(rhs_node, "Ref")
+
+    if ref_val ⊨ map<string, value> {
+        let EnumPlaceResult pr ← enum_resolve_place(ctx, guards, value.get(ref_val, "place"), true)
+
+        if pr.error ≢ null or pr.place ≡ null {
+            ctx.diagnostics.append(pr.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Ref place"))
+            return false
+        }
+
+        let EnumPlaceInfo pinfo ← pr.place
+        lhs_info.expr_override ← pinfo.expr
+
+        if pinfo.has_variant_field {
+            lhs_info.alias_of_key ← pinfo.base_key
+            lhs_info.alias_enum_id ← pinfo.base_enum_id
+            lhs_info.alias_variant_id ← pinfo.variant_id
+            lhs_info.alias_field_idx ← pinfo.field_idx
+            lhs_info.box_of_key ← pinfo.key
+        }
+        else {
+            lhs_info.box_of_key ← pinfo.key
+        }
+
+        ctx.locals["§"(lhs_id)] ← lhs_info
+        return true
+    }
+
+    let value read_val ← value.get(rhs_node, "Read")
+
+    if read_val ⊭ none {
+        let EnumPlaceResult pr ← enum_resolve_place(ctx, guards, read_val, true)
+
+        if pr.error ≢ null or pr.place ≡ null {
+            ctx.diagnostics.append(pr.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Read place"))
+            return false
+        }
+
+        let EnumPlaceInfo pinfo ← pr.place
+        lhs_info.expr_override ← pinfo.expr
+        lhs_info.box_of_key ← pinfo.key
+        lhs_info.box_enum_id ← pinfo.ty.enum_def_id
+        ctx.locals["§"(lhs_id)] ← lhs_info
+        return true
+    }
+
+    let value un_val ← value.get(rhs_node, "UnaryOp")
+
+    if un_val ⊨ list<value> {
+        let list<value> uparts ↤ un_val ⊥ []
+
+        if uparts.length() ≢ 2 {
+            ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed UnaryOp"))
+            return false
+        }
+
+        let value uop ← uparts[0]
+
+        if uop ⊨ map<string, value> {
+            let value cast_val ← value.get(uop, "Cast")
+
+            if cast_val ⊨ map<string, value> and value.get(cast_val, "BoxDerefTransmute") ⊭ none {
+                let EnumTextResult op_res ← enum_resolve_operand(ctx, guards, uparts[1])
+
+                if op_res.error ≢ null or op_res.text ≡ null {
+                    ctx.diagnostics.append(op_res.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve BoxDerefTransmute operand"))
+                    return false
+                }
+
+                lhs_info.expr_override ← op_res.text
+                lhs_info.box_of_key ← op_res.key
+                ctx.locals["§"(lhs_id)] ← lhs_info
+                return true
+            }
+
+            if value.get(uop, "Neg") ⊭ none {
+                let EnumTextResult op_res ← enum_resolve_operand(ctx, guards, uparts[1])
+
+                if op_res.error ≢ null or op_res.text ≡ null {
+                    ctx.diagnostics.append(op_res.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Neg operand"))
+                    return false
+                }
+
+                let string expr ← enum_wrap_expr("0 - §"(op_res.text), lhs_info.ty.faber_type, enum_binop_is_wrapping(uop))
+                out_lines.append(enum_emit_local_assign(mut ctx, lhs_id, expr, depth))
+                return true
+            }
+        }
+
+        if uop ⊨ string and uop ↦ string ⊥ "" ≡ "Not" {
+            let EnumTextResult op_res ← enum_resolve_operand(ctx, guards, uparts[1])
+
+            if op_res.error ≢ null or op_res.text ≡ null {
+                ctx.diagnostics.append(op_res.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Not operand"))
+                return false
+            }
+
+            let string expr ← when lhs_info.ty.faber_type ≡ "bool" then "¬ (§)"(op_res.text) else "∼ (§)"(op_res.text)
+            out_lines.append(enum_emit_local_assign(mut ctx, lhs_id, expr, depth))
+            return true
+        }
+
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported UnaryOp in enum function"))
+        return false
+    }
+
+    let value bin_val ← value.get(rhs_node, "BinaryOp")
+
+    if bin_val ⊨ list<value> {
+        let list<value> bparts ↤ bin_val ⊥ []
+
+        if bparts.length() ≢ 3 {
+            ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed BinaryOp"))
+            return false
+        }
+
+        let string ∪ none sym ← enum_format_binop(bparts[0])
+
+        if sym ≡ null {
+            ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported BinaryOp in enum function"))
+            return false
+        }
+
+        let EnumTextResult lr ← enum_resolve_operand(ctx, guards, bparts[1])
+
+        if lr.error ≢ null or lr.text ≡ null {
+            ctx.diagnostics.append(lr.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve BinaryOp lhs"))
+            return false
+        }
+
+        let EnumTextResult rr ← enum_resolve_operand(ctx, guards, bparts[2])
+
+        if rr.error ≢ null or rr.text ≡ null {
+            ctx.diagnostics.append(rr.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve BinaryOp rhs"))
+            return false
+        }
+
+        let string raw_expr ← "§ § §"(lr.text, sym, rr.text)
+        let string expr ← enum_wrap_expr(raw_expr, lhs_info.ty.faber_type, enum_binop_is_wrapping(bparts[0]))
+        out_lines.append(enum_emit_local_assign(mut ctx, lhs_id, expr, depth))
+        return true
+    }
+
+    let value ∪ none use_op ← enum_unwrap_use(rhs_node)
+
+    if use_op ≢ null {
+        let EnumTextResult op_res ← enum_resolve_operand(ctx, guards, use_op)
+
+        if op_res.error ≢ null or op_res.text ≡ null {
+            ctx.diagnostics.append(op_res.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Use operand"))
+            return false
+        }
+
+        let string op_text ← op_res.text
+
+        if lhs_id ≢ 0 and (lhs_info.ty.is_boxed or (use_op ⊨ map<string, value> and value.get(use_op, "Read") ⊭ none)) {
+            lhs_info.expr_override ← op_text
+            lhs_info.box_of_key ← op_res.key
+            ctx.locals["§"(lhs_id)] ← lhs_info
+            return true
+        }
+
+        out_lines.append(enum_emit_local_assign(mut ctx, lhs_id, op_text, depth))
+        return true
+    }
+
+    let value agg_val ← value.get(rhs_node, "Aggregate")
+
+    if agg_val ⊨ map<string, value> {
+        let value kind ← value.get(agg_val, "kind")
+        let list<value> ops ← enum_list_field(agg_val, "ops")
+        let value adt_kind ← when kind ⊨ map<string, value> then value.get(kind, "Adt") else null
+        mut int adt_id ← -1
+        mut int vid ← -1
+
+        if adt_kind ⊨ map<string, value> {
+            let value id_v ← value.get(adt_kind, "id")
+            let value vid_v ← value.get(adt_kind, "variant_id")
+            adt_id ← when id_v ⊨ int then id_v ↦ int ⊥ -1 else -1
+            vid ← when vid_v ⊨ int then vid_v ↦ int ⊥ -1 else -1
+        }
+        elif adt_kind ⊨ list<value> {
+            let list<value> ap ↤ adt_kind ⊥ []
+
+            if ap.length() ≽ 2 and ap[0] ⊨ map<string, value> and ap[1] ⊨ int {
+                let value aid ← value.get(ap[0], "Adt")
+                adt_id ← when aid ⊨ int then aid ↦ int ⊥ -1 else -1
+                vid ← ap[1] ↦ int ⊥ -1
+            }
+        }
+
+        let LoweredEnum ∪ none en ← ctx.lowered_enums.by_def_id.get("§"(adt_id))
+
+        if en ≡ null or vid ≺ 0 or vid ≽ en.variants.length() {
+            ctx.diagnostics.append(enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "Aggregate references unknown enum/variant (§, §)"(adt_id, vid)))
+            return false
+        }
+
+        let EnumVariant vinfo ← en.variants[vid]
+
+        if ops.length() ≢ vinfo.fields.length() {
+            ctx.diagnostics.append(enum_diag(REASON_INVALID_FIELD, ctx.rust_path, ctx.fn_source, "Aggregate arity mismatch for `§::§`: got § expected §"(en.rust_path, vinfo.rust_name, ops.length(), vinfo.fields.length())))
+            return false
+        }
+
+        if vinfo.fields.length() ≡ 0 {
+            out_lines.append(enum_emit_local_assign(mut ctx, lhs_id, "variant §"(vinfo.faber_name), depth))
+            return true
+        }
+
+        mut list<string> finits ← []
+        mut int fi ← 0
+
+        for from ops let op_item {
+            let EnumTextResult op_res ← enum_resolve_operand(ctx, guards, op_item)
+
+            if op_res.error ≢ null or op_res.text ≡ null {
+                ctx.diagnostics.append(op_res.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Aggregate field operand"))
+                return false
+            }
+
+            finits.append("§ = §"(vinfo.fields[fi].faber_name, op_res.text))
+            fi ↑
+        }
+
+        out_lines.append(enum_emit_local_assign(mut ctx, lhs_id, "variant § { § }"(vinfo.faber_name, finits.join(", ")), depth))
+        return true
+    }
+
+    let string ∪ none rkey ← enum_first_key(rhs_node)
+    ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported rvalue `§` in enum function"(rkey ⁇ "unknown")))
+    return false
+}
+
+fn enum_lower_call(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value call_obj, int depth, mut list<string> out_lines) → bool {
+    let value inner_call ← value.get(call_obj, "call")
+    let value dest_obj ← value.get(call_obj, "dest")
+
+    if inner_call ⊭ map<string, value> or dest_obj ⊭ map<string, value> {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed Call statement"))
+        return false
+    }
+
+    let value func_obj ← value.get(inner_call, "func")
+    let value reg_obj ← when func_obj ⊨ map<string, value> then value.get(func_obj, "Regular") else null
+    let value fkind ← when reg_obj ⊨ map<string, value> then value.get(reg_obj, "kind") else null
+    let value target_id_val ← when fkind ⊨ map<string, value> then value.get(fkind, "Fun") else null
+
+    if target_id_val ⊭ int {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported indirect or intrinsic Call in enum function"))
+        return false
+    }
+
+    let int target_id ← target_id_val ↦ int ⊥ -1
+    let string ∪ none callee_name ← ctx.fn_name_by_id.get("§"(target_id))
+
+    if callee_name ≡ null {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Call target fun:§ is not lowered"(target_id)))
+        return false
+    }
+
+    let list<value> raw_args ← enum_list_field(inner_call, "args")
+    mut list<string> arg_exprs ← []
+
+    for from raw_args let arg {
+        let EnumTextResult ar ← enum_resolve_operand(ctx, guards, arg)
+
+        if ar.error ≢ null or ar.text ≡ null {
+            ctx.diagnostics.append(ar.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "failed to resolve Call argument"))
+            return false
+        }
+
+        arg_exprs.append(ar.text)
+    }
+
+    let value dest_pk ← value.get(dest_obj, "kind")
+    let value dest_lid_val ← when dest_pk ⊨ map<string, value> then value.get(dest_pk, "Local") else null
+
+    if dest_lid_val ⊭ int {
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Call destination must be a local"))
+        return false
+    }
+
+    let int dest_id ← dest_lid_val ↦ int ⊥ -1
+    let string call_expr ← "§(§)"(callee_name, arg_exprs.join(", "))
+    out_lines.append(enum_emit_local_assign(mut ctx, dest_id, call_expr, depth))
+    return true
+}
+
+fn enum_lower_stmts(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<string, EnumDiscriminantInfo> parent_disc, list<value> stmts, int depth) → EnumEmitResult {
+    mut list<string> lines ← []
+    mut map<string, EnumDiscriminantInfo> disc_map ← empty
+
+    for ref parent_disc let k {
+        disc_map[k] ← parent_disc[k]
+    }
+
+    let string sp ← enum_indent(depth)
+    mut int idx ← 0
+
+    for ∞ while idx ≺ stmts.length() {
+        let value st ← stmts[idx]
+
+        if st ⊭ map<string, value> {
+            idx ↑
+            continue
+        }
+
+        let value kind ← value.get(st, "kind")
+
+        if kind ⊨ string {
+            let string ks ← kind ↦ string ⊥ ""
+
+            if ks ≡ "Return" {
+                let EnumLocalInfo ret_info ← ctx.locals["0"]
+
+                if ret_info.ty.is_unit {
+                    lines.append("§return"(sp))
+                }
+                else {
+                    lines.append("§return §"(sp, ret_info.faber_name))
+                }
+
+                return EnumEmitResult { ok ← true, lines ← lines, terminated ← true }
+            }
+
+            if ks ≡ "UndefinedBehavior" {
+                lines.append("§panic \"unreachable\""(sp))
+                return EnumEmitResult { ok ← true, lines ← lines, terminated ← true }
+            }
+
+            if ks ≡ "Nop" or ks ≡ "UnwindResume" {
+                idx ↑
+                continue
+            }
+
+            ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported statement kind `§`"(ks)))
+            return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+        }
+
+        if kind ⊭ map<string, value> {
+            idx ↑
+            continue
+        }
+
+        if value.get(kind, "StorageLive") ⊭ none or value.get(kind, "StorageDead") ⊭ none {
+            idx ↑
+            continue
+        }
+
+        let value assign_val ← value.get(kind, "Assign")
+
+        if assign_val ⊭ none {
+            if ¬ enum_lower_assign(mut ctx, guards, mut disc_map, assign_val, depth, mut lines) {
+                return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+            }
+
+            idx ↑
+            continue
+        }
+
+        let value call_val ← value.get(kind, "Call")
+
+        if call_val ⊨ map<string, value> {
+            if ¬ enum_lower_call(mut ctx, guards, call_val, depth, mut lines) {
+                return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+            }
+
+            idx ↑
+            continue
+        }
+
+        let value sw_val ← value.get(kind, "Switch")
+
+        if sw_val ⊨ map<string, value> {
+            let list<value> tail ← enum_tail_list(stmts, idx + 1)
+            let EnumEmitResult sw_res ← enum_lower_switch(mut ctx, guards, disc_map, sw_val, tail, depth)
+
+            if ¬ sw_res.ok then return sw_res
+
+            if lines.length() ≻ 0 and lines[lines.length() - 1] ≢ "" {
+                lines.append("")
+            }
+
+            for from sw_res.lines let ln {
+                lines.append(ln)
+            }
+
+            if sw_res.terminated {
+                return EnumEmitResult { ok ← true, lines ← lines, terminated ← true }
+            }
+
+            idx ↑
+            continue
+        }
+
+        let string ∪ none skey ← enum_first_key(kind)
+        ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported statement `§` in enum function"(skey ⁇ "unknown")))
+        return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
+    }
+
+    return EnumEmitResult { ok ← true, lines ← lines, terminated ← false }
+}
+
+fn enum_build_fn_map(map<string, value> fun_decls, list<int> fn_ids) → map<string, string> {
+    mut map<string, string> used ← empty
+    mut map<string, string> out ← empty
+    mut map<string, int> used_names ← empty
+
+    for from fn_ids let fid {
+        let string k ← "§"(fid)
+        let value ∪ none fdecl ← fun_decls.get(k)
+
+        if fdecl ≢ null {
+            let string short_n ← enum_decl_short_name(fdecl, fid)
+            let string fname ← enum_sanitize_fn_name(short_n, fid, mut used_names)
+            out[k] ← fname
+            used[fname] ← k
+        }
+    }
+
+    let _ ? ← used
+    return out
+}
+
+fn enum_lower_fn_with_map(value llbc_doc, EnumTypeResult lowered_enums, map<string, string> fn_name_map, int fn_def_id, bool is_public) → LoweredEnumFn {
+    let value translated ← value.get(llbc_doc, "translated")
+
+    if translated ⊭ map<string, value> {
+        let diagnostic.Diagnostic d ← enum_diag(REASON_UNSUPPORTED_BODY, null, null, "LLBC document missing `translated` object")
+        return LoweredEnumFn { ok ← false, def_id ← fn_def_id, faber_name ← "", is_public ← is_public, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let map<string, string> files ← enum_build_files(translated)
+    let map<string, value> fun_decls ← enum_index_ok_decls(translated, "fun_decls")
+    let value ∪ none decl_opt ← fun_decls.get("§"(fn_def_id))
+
+    if decl_opt ≡ null {
+        let diagnostic.Diagnostic d ← enum_diag(REASON_UNSUPPORTED_BODY, null, null, "missing fun_decl for def_id §"(fn_def_id))
+        return LoweredEnumFn { ok ← false, def_id ← fn_def_id, faber_name ← "", is_public ← is_public, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let string rust_path ← enum_decl_rust_path(decl_opt)
+    let diagnostic.SourceLocation ∪ none source ← enum_decl_source(decl_opt, files)
+    let string fn_name ← fn_name_map.get("§"(fn_def_id)) ⁇ naming.sanitize_identifier(enum_decl_short_name(decl_opt, fn_def_id))
+    let value body_val ← value.get(decl_opt, "body")
+    let value struct_body ← when body_val ⊨ map<string, value> then value.get(body_val, "Structured") else null
+
+    if struct_body ⊭ map<string, value> {
+        let diagnostic.Diagnostic d ← enum_diag(REASON_UNSUPPORTED_BODY, rust_path, source, "function `§` has no Structured LLBC body"(rust_path))
+        return LoweredEnumFn { ok ← false, def_id ← fn_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let value locals_obj ← value.get(struct_body, "locals")
+    let list<value> raw_locals ← enum_list_field(locals_obj, "locals")
+    let int arg_count ← when locals_obj ⊨ map<string, value> and value.get(locals_obj, "arg_count") ⊨ int then value.get(locals_obj, "arg_count") ↦ int ⊥ 0 else 0
+    mut EnumFnCtx ctx ← EnumFnCtx { def_id ← fn_def_id, fn_name ← fn_name, rust_path ← rust_path, arg_count ← arg_count, lowered_enums ← lowered_enums, files ← files, fun_decls ← fun_decls, fn_source ← source, locals ← empty, local_order ← [], used_names ← empty, fn_name_by_id ← fn_name_map, temp_seq ← 0, diagnostics ← [] }
+    mut list<string> param_sigs ← []
+    mut int lidx ← 0
+
+    for from raw_locals let rloc {
+        if rloc ⊭ map<string, value> {
+            lidx ↑
+            continue
+        }
+
+        let int lid ← when value.get(rloc, "index") ⊨ int then value.get(rloc, "index") ↦ int ⊥ lidx else lidx
+        let EnumTypeCheck tc ← enum_decode_body_ty(value.get(rloc, "ty"), lowered_enums, rust_path, source)
+
+        if tc.error ≢ null or tc.ty ≡ null {
+            ctx.diagnostics.append(tc.error ⁇ enum_diag(REASON_UNSUPPORTED_BODY, rust_path, source, "unsupported local type in `§`"(rust_path)))
+            return LoweredEnumFn { ok ← false, def_id ← fn_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← ctx.diagnostics }
+        }
+
+        let EnumTypeRef local_ty ← tc.ty
+        let value lname_val ← value.get(rloc, "name")
+        let string raw_n ← when lname_val ⊨ string then lname_val ↦ string ⊥ "" else ""
+        mut string fab_name ← ""
+
+        if lid ≡ 0 {
+            fab_name ← "ret_0"
+        }
+        elif lid ≽ 1 and lid ≼ arg_count {
+            let string clean_p ← naming.sanitize_identifier(raw_n)
+            fab_name ← when clean_p.length() ≻ 0 then "p_§"(clean_p) else "p_§"(lid)
+            param_sigs.append("§ §"(local_ty.faber_type, fab_name))
+        }
+        else {
+            fab_name ← "l_§"(lid)
+        }
+
+        let string unique_n ← enum_allocate_unique(fab_name, mut ctx.used_names, "l_§"(lid))
+        ctx.locals["§"(lid)] ← EnumLocalInfo { local_id ← lid, faber_name ← unique_n, ty ← local_ty, is_declared ← lid ≽ 1 and lid ≼ arg_count, expr_override ← null, disc_of_key ← null, disc_enum_id ← null, alias_of_key ← null, alias_enum_id ← null, alias_variant_id ← null, alias_field_idx ← null, box_of_key ← null, box_enum_id ← null }
+        ctx.local_order.append(lid)
+        lidx ↑
+    }
+
+    let EnumLocalInfo ∪ none ret_loc ← ctx.locals.get("0")
+
+    if ret_loc ≡ null {
+        let diagnostic.Diagnostic d ← enum_diag(REASON_UNSUPPORTED_BODY, rust_path, source, "function `§` missing return local _0"(rust_path))
+        return LoweredEnumFn { ok ← false, def_id ← fn_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← [d] }
+    }
+
+    let value root_blk ← value.get(struct_body, "body")
+    let list<value> root_stmts ← enum_list_field(root_blk, "statements")
+    let map<string, EnumGuardEntry> init_guards ← empty
+    let map<string, EnumDiscriminantInfo> init_disc ← empty
+    let EnumEmitResult res ← enum_lower_stmts(mut ctx, init_guards, init_disc, root_stmts, 1)
+
+    if ¬ res.ok {
+        return LoweredEnumFn { ok ← false, def_id ← fn_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← "", diagnostics ← ctx.diagnostics }
+    }
+
+    mut list<string> fn_lines ← []
+
+    if is_public {
+        fn_lines.append("@ public")
+    }
+
+    fn_lines.append("fn §(§) → § {"(fn_name, param_sigs.join(", "), ret_loc.ty.faber_type))
+
+    for from res.lines let ln {
+        fn_lines.append(ln)
+    }
+
+    fn_lines.append("}")
+    return LoweredEnumFn { ok ← true, def_id ← fn_def_id, faber_name ← fn_name, is_public ← is_public, faber_source ← fn_lines.join("\n"), diagnostics ← [] }
+}
+
+@ public
+fn lower_enum_function(value llbc_doc, EnumTypeResult lowered_enums, int fn_def_id, bool is_public) → LoweredEnumFn {
+    let value translated ← value.get(llbc_doc, "translated")
+    let map<string, value> fun_decls ← when translated ⊨ map<string, value> then enum_index_ok_decls(translated, "fun_decls") else empty
+    let map<string, string> fn_map ← enum_build_fn_map(fun_decls, [fn_def_id])
+    return enum_lower_fn_with_map(llbc_doc, lowered_enums, fn_map, fn_def_id, is_public)
+}
+
+@ public
+fn lower_enum_module(value llbc_doc, list<int> root_type_ids, list<int> root_fn_ids, bool is_public) → EnumModuleResult {
+    let EnumTypeResult types_res ← lower_enum_decls(llbc_doc, root_type_ids)
+
+    if ¬ types_res.ok {
+        return EnumModuleResult { ok ← false, enums ← [], scc_groups ← [], functions ← [], faber_source ← "", diagnostics ← types_res.diagnostics }
+    }
+
+    let value translated ← value.get(llbc_doc, "translated")
+    let map<string, value> fun_decls ← when translated ⊨ map<string, value> then enum_index_ok_decls(translated, "fun_decls") else empty
+    let map<string, string> fn_map ← enum_build_fn_map(fun_decls, root_fn_ids)
+    mut list<LoweredEnumFn> funcs ← []
+    mut list<string> blocks ← []
+
+    for from types_res.enums let en {
+        blocks.append(enum_render_union_decl(en))
+    }
+
+    for from root_fn_ids let fid {
+        let LoweredEnumFn fres ← enum_lower_fn_with_map(llbc_doc, types_res, fn_map, fid, is_public)
+
+        if ¬ fres.ok {
+            return EnumModuleResult { ok ← false, enums ← types_res.enums, scc_groups ← types_res.scc_groups, functions ← funcs, faber_source ← "", diagnostics ← fres.diagnostics }
+        }
+
+        funcs.append(fres)
+        blocks.append(fres.faber_source)
+    }
+
+    return EnumModuleResult { ok ← true, enums ← types_res.enums, scc_groups ← types_res.scc_groups, functions ← funcs, faber_source ← «+++ toml↵locale = "en"↵↵+++ faber↵» + blocks.join("\n\n") + "\n", diagnostics ← [] }
+}
+
+@ public
+fn lower_general_enums_from_json(string json_text, list<int> root_type_ids, list<int> root_fn_ids, bool is_public) → EnumModuleResult {
+    do {
+        let json doc ← json_codec.parse(json_text)
+        return lower_enum_module(doc ↦ value, root_type_ids, root_fn_ids, is_public)
+    }
+    catch err {
+        let diagnostic.Diagnostic d ← enum_diag(REASON_UNSUPPORTED_ENUM, null, null, "failed to parse LLBC JSON: §"(err))
+        return EnumModuleResult { ok ← false, enums ← [], scc_groups ← [], functions ← [], faber_source ← "", diagnostics ← [d] }
+    }
+}
+
+@ public
+fn lower_enum_crate_from_file(string llbc_path, list<int> root_type_ids, list<int> root_fn_ids, bool is_public) → EnumModuleResult {
+    do {
+        let string raw ← fs.read_file<string>(llbc_path)
+        return lower_general_enums_from_json(raw, root_type_ids, root_fn_ids, is_public)
+    }
+    catch err {
+        let diagnostic.Diagnostic d ← enum_diag(REASON_UNSUPPORTED_ENUM, llbc_path, null, "failed to read LLBC file `§`: §"(llbc_path, err))
+        return EnumModuleResult { ok ← false, enums ← [], scc_groups ← [], functions ← [], faber_source ← "", diagnostics ← [d] }
+    }
+}
