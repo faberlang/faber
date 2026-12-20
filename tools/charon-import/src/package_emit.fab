@@ -866,6 +866,11 @@ fn append_json_value(mut list<string> out, value v) → void {
         return
     }
 
+    if v ⊨ inf {
+        out.append("§"(v ↦ inf ⊥ 0))
+        return
+    }
+
     if v ⊨ string {
         append_json_string(mut out, v ↦ string ⊥ "")
         return

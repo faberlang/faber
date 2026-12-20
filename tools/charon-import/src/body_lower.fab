@@ -4633,7 +4633,7 @@ fn op_reads_variant_for(ir_decode.IrOperand ∪ none op, int local_id) → bool 
 }
 
 fn stmt_reads_variant_for(ir_decode.IrStmt s, int local_id) → bool {
-    if place_reads_variant_for(s.lhs, local_id) or place_reads_variant_for(s.switch_place, local_id) then return true
+    if place_reads_variant_for(s.lhs, local_id) or place_reads_variant_for(s.switch_place, local_id) or place_reads_variant_for(s.drop_place, local_id) or op_reads_variant_for(s.cond, local_id) then return true
 
     let ir_decode.IrRvalue ∪ none rv ← s.rhs
 
@@ -4648,6 +4648,8 @@ fn stmt_reads_variant_for(ir_decode.IrStmt s, int local_id) → bool {
     let ir_decode.IrCallInfo ∪ none ci ← s.call
 
     if ci ≢ null {
+        if place_reads_variant_for(ci.dest, local_id) then return true
+
         for from ci.args let a {
             if op_reads_variant_for(a, local_id) then return true
         }

@@ -1674,8 +1674,8 @@ fn scan_call_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tc
     walk_generic_refs_tape(t, json_tape.obj_get(t, call_obj, "args"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_arg_type", EDGE_CALL, "call_arg_fun", "call_arg_global")
     walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "dest"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_dest_type", EDGE_CALL, "call_dest_fun", "call_dest_global")
 
-    # `decl_table.fab` skips `on_unwind` when decoding declarations, so the tape path
-    # matches that contract instead of pulling in unreachable unwind-only drop glue.
+    # `decl_table.fab:375` (`is_skippable_key`) omits `on_unwind` when decoding declarations;
+    # the table-backed tape path matches that exact contract (avoiding unwind-only drop glue).
 }
 
 fn scan_assert_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
@@ -1692,8 +1692,8 @@ fn scan_assert_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx 
     walk_generic_refs_tape(t, json_tape.obj_get(t, assert_obj, "cond"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "assert_cond_type", EDGE_CALL, "assert_cond_fun", "assert_cond_global")
     walk_generic_refs_tape(t, json_tape.obj_get(t, assert_obj, "check_kind"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "assert_check_type", EDGE_CALL, "assert_check_fun", "assert_check_global")
 
-    # `decl_table.fab` skips `on_unwind` when decoding declarations, so the tape path
-    # matches that contract instead of pulling in unreachable unwind-only drop glue.
+    # `decl_table.fab:375` (`is_skippable_key`) omits `on_unwind` when decoding declarations;
+    # the table-backed tape path matches that exact contract (avoiding unwind-only drop glue).
 }
 
 fn scan_switch_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
