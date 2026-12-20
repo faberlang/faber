@@ -292,13 +292,13 @@ fn host_lir_cache_matches_clif_host_target_and_revalidates_against_fresh_emit() 
         package_transport: false,
     };
 
-    // Package LIR transport remains disabled.
+    // Package LIR transport derives a distinct key separated from single-file host LIR.
     let mut pkg_lir = base.clone();
     pkg_lir.package_transport = true;
-    assert_eq!(
-        HostLirCacheKey::derive(&pkg_lir).expect_err("package LIR stays disabled"),
-        HostLirCacheKeyError::PackageLirDisabled
-    );
+    let base_key = HostLirCacheKey::derive(&base).expect("base host LIR key");
+    let pkg_key = HostLirCacheKey::derive(&pkg_lir).expect("package LIR key");
+    assert_ne!(pkg_key.digest(), base_key.digest());
+    assert_ne!(pkg_key.derivation_key(), base_key.derivation_key());
 
     let emit_count = AtomicUsize::new(0);
     let compute = || {
@@ -664,8 +664,12 @@ fn host_lir_cache_route_invalidates_on_source_manifest_target_abi_and_policy_cha
         "Linked and Portable routes must share canonical thread_arena"
     );
     assert!(
-        !key_inputs.package_transport,
-        "package_transport must remain disabled"
+        key_inputs.package_transport,
+        "manifest-backed linked package LIR must set package_transport = true"
+    );
+    assert!(
+        !portable_key_inputs.package_transport,
+        "portable stamped LIR must keep package_transport = false"
     );
 
     let pkg_calls = AtomicUsize::new(0);

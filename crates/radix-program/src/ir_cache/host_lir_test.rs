@@ -190,12 +190,21 @@ fn host_lir_key_changes_independently_for_every_profile_abi_input_and_schema_fie
 }
 
 #[test]
-fn host_lir_key_rejects_package_transport_unknown_build_and_invalid_abi() {
+fn host_lir_key_separates_package_transport_and_rejects_unknown_build_and_invalid_abi() {
+    let base = HostLirCacheKey::derive(&sample_inputs()).expect("derive base host LIR key");
     let mut pkg = sample_inputs();
     pkg.package_transport = true;
-    assert_eq!(
-        HostLirCacheKey::derive(&pkg).expect_err("package LIR must remain disabled"),
-        HostLirCacheKeyError::PackageLirDisabled
+    let pkg_key =
+        HostLirCacheKey::derive(&pkg).expect("package LIR transport must derive a valid key");
+    assert_ne!(
+        pkg_key.digest(),
+        base.digest(),
+        "package_transport must separate outer cache key"
+    );
+    assert_ne!(
+        pkg_key.derivation_key(),
+        base.derivation_key(),
+        "package_transport must separate derivation key"
     );
 
     let mut bad_cache_schema = sample_inputs();

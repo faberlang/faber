@@ -1298,13 +1298,13 @@ impl Capabilities {
                 format!("plugin `{}` does not support packages", self.target),
             ));
         }
-        // Package transport prepares HIR/MIR/KIR only; AIR and LIR stay on the single-document
-        // multi-tier path until per-module package seams exist.
+        // Whole-program package LIR is admitted when the plugin declares `supports_package: true`;
+        // AIR stays on the single-document multi-tier path until per-module package seams exist.
         if package
             && let Some(request) = self
                 .input_tiers
                 .iter()
-                .find(|request| matches!(request.tier, Tier::Air | Tier::Lir))
+                .find(|request| request.tier == Tier::Air)
         {
             return Err(Failure::new(
                 UNAVAILABLE,

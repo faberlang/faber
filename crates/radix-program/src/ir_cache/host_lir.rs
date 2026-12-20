@@ -4,8 +4,9 @@
 //! lowering configuration, target identity, and effective ABI/layout profile. The current
 //! `clif-host` derivation remains intentionally profile-specific pending canonical IR work.
 //!
-//! Package LIR transport stays disabled here: callers setting `package_transport = true`
-//! are rejected fail-closed with [`HostLirCacheKeyError::PackageLirDisabled`].
+//! Whole-program package LIR transport (`package_transport = true`) is supported and
+//! strictly domain-separated from single-file host LIR entries via both
+//! [`DerivationKey`] and the outer cache key digest.
 //!
 //! Every cache lookup verifies three independent gates before exposing bytes to a caller:
 //! 1. Exact key and profile match against the pinned [`GenerationManifest`] entry
@@ -269,21 +270,18 @@ pub struct HostLirCacheKeyInputs {
     pub abi: HostLirAbiProfile,
     /// Effective lowering settings participating in host LIR emission.
     pub lowering: HostLirLoweringSettings,
-    /// Package LIR transport flag; MUST remain `false` (package LIR is disabled).
+    /// Whether this entry covers whole-program linked package LIR transport.
     #[serde(default)]
     pub package_transport: bool,
 }
 
 impl HostLirCacheKeyInputs {
-    /// Validate all key inputs fail-closed, rejecting package LIR transport and unknown builds.
+    /// Validate all key inputs fail-closed, rejecting unknown builds and invalid ABI profiles.
     ///
     /// # Errors
     ///
     /// Returns [`HostLirCacheKeyError`] for the first violated invariant.
     pub fn validate(&self) -> Result<(), HostLirCacheKeyError> {
-        if self.package_transport {
-            return Err(HostLirCacheKeyError::PackageLirDisabled);
-        }
         if self.cache_schema_version != HOST_LIR_CACHE_SCHEMA_VERSION {
             return Err(HostLirCacheKeyError::UnsupportedCacheSchema {
                 found: self.cache_schema_version,
@@ -484,6 +482,10 @@ impl HostLirCacheKey {
         semantic_options.insert(
             "host_lir.infer_kernel_helpers".to_owned(),
             inputs.lowering.infer_kernel_helpers.to_string(),
+        );
+        semantic_options.insert(
+            "host_lir.package_transport".to_owned(),
+            inputs.package_transport.to_string(),
         );
         semantic_options.insert(
             "host_lir.producer_build_identity".to_owned(),
@@ -806,7 +808,7 @@ impl HostLirCache {
     /// # Errors
     ///
     /// Returns [`HostLirCacheError::InvalidKey`] if `inputs` fail validation (such as
-    /// `package_transport = true` or unknown producer build identity), or
+    /// unknown producer build identity or invalid ABI profile), or
     /// [`HostLirCacheError::Maintenance`] on unrecoverable/strict-mode storage errors.
     pub fn lookup(
         &self,

@@ -1669,3 +1669,118 @@ fn add_console(
         }
     }
 }
+
+#[test]
+fn disambiguates_duplicate_module_local_names_and_suffix_collisions() {
+    use std::collections::HashSet;
+
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+
+    let helper_sym = interner.intern("helper");
+    let colliding_sym = interner.intern("helper_f1");
+    let main_sym = interner.intern("main");
+
+    let mk_const_fn = |id: u32,
+                       source: Option<DefId>,
+                       name: Option<radix_lexer::Symbol>,
+                       val: i64| MirFunction {
+        id: MirFunctionId(id),
+        source,
+        name,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(val)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let synthetic_main = MirFunction {
+        id: MirFunctionId(5),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let mir = ValidatedMir::new(
+        MirProgram {
+            functions: vec![
+                mk_const_fn(1, Some(DefId(101)), Some(helper_sym), 10),
+                mk_const_fn(2, Some(DefId(102)), Some(helper_sym), 20),
+                mk_const_fn(3, Some(DefId(103)), Some(colliding_sym), 30),
+                mk_const_fn(4, Some(DefId(104)), Some(main_sym), 40),
+                synthetic_main,
+            ],
+        },
+        ctx,
+    )
+    .expect("valid multi-module MIR");
+
+    let program = lower_program(&mir).expect("lower with duplicate module-local names");
+    radix_lir::validate(&program).expect("validated LIR");
+
+    let fn_names: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    let unique_fns: HashSet<&str> = fn_names.iter().copied().collect();
+    assert_eq!(
+        unique_fns.len(),
+        fn_names.len(),
+        "every lowered LIR function must have a unique name: {fn_names:?}"
+    );
+
+    let entry_names: Vec<&str> = program.entries.iter().map(|e| e.name.as_str()).collect();
+    let unique_entries: HashSet<&str> = entry_names.iter().copied().collect();
+    assert_eq!(
+        unique_entries.len(),
+        entry_names.len(),
+        "every LIR entry must have a unique name: {entry_names:?}"
+    );
+
+    assert!(fn_names.contains(&"helper_f1"), "{fn_names:?}");
+    assert!(fn_names.contains(&"helper_f1_0"), "{fn_names:?}");
+    assert!(fn_names.contains(&"helper_f2"), "{fn_names:?}");
+    assert!(fn_names.contains(&"main"), "{fn_names:?}");
+    assert!(fn_names.contains(&"main_f4"), "{fn_names:?}");
+
+    let main_entry = program
+        .entries
+        .iter()
+        .find(|e| e.kind == radix_lir::EntryKind::Main)
+        .expect("synthetic main entry");
+    assert_eq!(main_entry.name, "main");
+}

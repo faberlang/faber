@@ -1612,11 +1612,21 @@ fn emit_with_artifact(
         Some(negotiated) => negotiated.use_bundle_verb,
         None => build_dir.is_some() && caps.package_files_v1 && (package || prior_bundle_owner),
     };
+    // Whole-program LIR packages lower all linked modules into one `+++ sexp lir` document
+    // via the single-document tier-preparation path instead of per-module HIR/MIR transport.
+    let whole_program_lir_package = dispatch_package
+        && !files
+        && caps.input_tiers.iter().any(|r| r.tier == Tier::Lir)
+        && caps
+            .input_tiers
+            .iter()
+            .all(|r| matches!(r.tier, Tier::Lir | Tier::Kir));
     // Racket path inputs can import Norma providers even without a manifest.
     // Preserve the source stem for builds while transporting the resolved graph.
     let per_module_package = (dispatch_package || files || (target == "sexp" && input != "-"))
+        && !whole_program_lir_package
         && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
-    phase_counts::set_package_mode(per_module_package);
+    phase_counts::set_package_mode(per_module_package || whole_program_lir_package);
     let verb = radix_codegen_shared::emitter_operation::verb(
         build_dir.is_some(),
         caps.distinct_build_verb,
