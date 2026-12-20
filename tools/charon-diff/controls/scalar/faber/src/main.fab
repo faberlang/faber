@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+
++++ faber
+# CLI driver for the Faber scalar control, separate from subject.fab.
+
+import from "norma:console"
+
+import from "norma:process"
+
+import from "./subject"
+
+fn parse_i64(string raw, string label) → i64 {
+    do {
+        let i64 parsed ↤ raw
+        return parsed
+    }
+    catch err {
+        let _ ? ← err
+        let void ? ← console.warn_line("invalid integer `§`: §"(label, raw)) ⊥ pass
+        process.exit_process(64)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≢ 3 {
+        let void ? ← console.warn_line("usage: scalar-faber <add|sub|mul|div> <a> <b>") ⊥ pass
+        process.exit_process(64)
+    }
+
+    let string op ← args[0]
+    let i64 a ← parse_i64(args[1], "a")
+    let i64 b ← parse_i64(args[2], "b")
+    mut i64 out ← 0
+
+    switch op {
+        case "add" {
+            out ← subject.scalar_add(a, b)
+        }
+        case "sub" {
+            out ← subject.scalar_sub(a, b)
+        }
+        case "mul" {
+            out ← subject.scalar_mul(a, b)
+        }
+        case "div" {
+            out ← subject.scalar_div(a, b)
+        }
+        default {
+            let void ? ← console.warn_line("unknown op: §"(op)) ⊥ pass
+            process.exit_process(64)
+        }
+    }
+
+    let void ? ← console.write_line(out ↦ string) ⊥ pass
+}
