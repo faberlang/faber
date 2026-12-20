@@ -1,0 +1,169 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/program" let program
+
+import from "norma:lir/types" let types
+
+import from "./local_types"
+
+import from "./lib"
+
+@ public
+fn cl_170_p0_fn576(local_types.Tuple1_Tuple2_int_u32 tupled_args) → local_types.Tuple2_int_SlotLoc {
+    mut local_types.Tuple2_int_SlotLoc t0
+    mut local_types.Tuple2_int_u32 t3
+    mut int s ← 0
+    mut u32 off ← 0
+    mut int t6 ← 0
+    mut local_types.SlotLoc t7
+    mut u32 t8 ← 0
+    t3 ← tupled_args.f0
+    s ← t3.f0
+    off ← t3.f1
+    t6 ← s
+    t8 ← off
+    t7 ← local_types.mk_SlotLoc_Stack(t8)
+    t0 ← local_types.Tuple2_int_SlotLoc { f0 ← t6, f1 ← t7 }
+    return t0
+}
+
+@ public
+fn cl_171_p0_fn577(local_types.Tuple1_Tuple2_int_u32 tupled_args) → local_types.Tuple2_int_ValLoc {
+    mut local_types.Tuple2_int_ValLoc t0
+    mut local_types.Tuple2_int_u32 t3
+    mut int v ← 0
+    mut u32 off ← 0
+    mut int t6 ← 0
+    mut local_types.ValLoc t7
+    mut u32 t8 ← 0
+    t3 ← tupled_args.f0
+    v ← t3.f0
+    off ← t3.f1
+    t6 ← v
+    t8 ← off
+    t7 ← local_types.mk_ValLoc_Stack(t8)
+    t0 ← local_types.Tuple2_int_ValLoc { f0 ← t6, f1 ← t7 }
+    return t0
+}
+
+@ public
+fn baseline(program.Function func) → local_types.AllocPlan {
+    mut local_types.AllocPlan t0
+    mut local_types.FrameLayout layout
+    mut map<int, local_types.SlotLoc> slot_locs ← empty
+    mut map<int, u32> t7 ← empty
+    mut map<int, local_types.ValLoc> val_locs ← empty
+    mut map<int, u32> t12 ← empty
+    mut map<int, local_types.SlotLoc> t14 ← empty
+    mut map<int, local_types.ValLoc> t15 ← empty
+    mut map<int, types.Ty> t16 ← empty
+    mut map<int, int> t17 ← empty
+    mut map<int, u8> t18 ← empty
+    mut list<u8> t19 ← []
+    mut map<int, u64> t20 ← empty
+    mut u32 t21 ← 0
+    mut u32 t22 ← 0
+    mut bool t23 ← false
+    mut bool t24 ← false
+    mut bool t25 ← false
+    t23 ← false
+    t25 ← false
+    t24 ← false
+    t24 ← true
+    t25 ← true
+    layout ← lib.compute(func)
+
+    for ∞ {
+        t7 ← layout.slot_offsets
+        let list<int> bm_keys_6 ← sort via asc from t7.keys()
+        mut list<local_types.Tuple2_int_u32> bm_pairs_6 ← []
+
+        for from bm_keys_6 let bm_k_6 {
+            let _ bm_v_6 ← t7.get(bm_k_6)
+
+            if bm_v_6 ≢ null { bm_pairs_6.append(local_types.Tuple2_int_u32 { f0 ← bm_k_6, f1 ← bm_v_6 }) }
+        }
+
+        mut int bm_idx_6 ← 0
+        mut map<int, local_types.SlotLoc> __col_1 ← empty
+
+        for from bm_pairs_6 let __itv_1 {
+            let _ __kv_1 ← cl_170_p0_fn576(local_types.Tuple1_Tuple2_int_u32 { f0 ← __itv_1 })
+            __col_1[__kv_1.f0] ← __kv_1.f1
+        }
+
+        slot_locs ← __col_1
+
+        for ∞ {
+            t23 ← true
+            t25 ← false
+            t12 ← layout.val_offsets
+            let list<int> bm_keys_11 ← sort via asc from t12.keys()
+            mut list<local_types.Tuple2_int_u32> bm_pairs_11 ← []
+
+            for from bm_keys_11 let bm_k_11 {
+                let _ bm_v_11 ← t12.get(bm_k_11)
+
+                if bm_v_11 ≢ null { bm_pairs_11.append(local_types.Tuple2_int_u32 { f0 ← bm_k_11, f1 ← bm_v_11 }) }
+            }
+
+            mut int bm_idx_11 ← 0
+            mut map<int, local_types.ValLoc> __col_2 ← empty
+
+            for from bm_pairs_11 let __itv_2 {
+                let _ __kv_2 ← cl_171_p0_fn577(local_types.Tuple1_Tuple2_int_u32 { f0 ← __itv_2 })
+                __col_2[__kv_2.f0] ← __kv_2.f1
+            }
+
+            val_locs ← __col_2
+
+            for ∞ {
+                t23 ← false
+                t14 ← slot_locs
+                t15 ← val_locs
+                t24 ← false
+                t16 ← layout.val_types
+                t17 ← empty
+
+                for ∞ {
+                    t18 ← empty
+                    t19 ← []
+                    t20 ← empty
+                    t21 ← layout.slots_region_bytes
+                    t22 ← layout.frame_size
+                    t0 ← local_types.AllocPlan { slot_locs ← t14, val_locs ← t15, val_types ← t16, promoted_addr_of ← t17, slot_load_alias ← t18, used_callee_saved ← t19, val_use_counts ← t20, slots_region_bytes ← t21, frame_size ← t22 }
+                    t23 ← false
+                    t24 ← false
+                    t25 ← false
+                    return t0
+                    break
+                }
+
+                break
+            }
+
+            break
+        }
+
+        if ¬ (t23) {
+        }
+        else {
+        }
+
+        break
+    }
+
+    if ¬ (t25) {
+    }
+    else {
+    }
+
+    if ¬ (t24) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}

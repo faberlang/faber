@@ -10,6 +10,8 @@ locale = "en"
 
 import from "./body_lower"
 
+import from "./boundary"
+
 import from "./boundary_lower"
 
 import from "./call_lower"
@@ -420,13 +422,30 @@ fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> 
     return EmitUnitResult { ok ← true, modules ← mods, exported_names ← exported, is_multi_module ← false, primary_source ← src, diagnostics ← [] }
 }
 
+fn shared_types_mod_name(body_lower.CoreLowerEnv cenv) → string {
+    let boundary.BoundarySet ∪ none bs ← cenv.boundaries
+
+    if bs ≢ null and bs.active {
+        for from bs.manifests let m {
+            for from m.bindings let b {
+                if boundary.faber_module_alias(b.faber_module) ≡ "types" {
+                    return "local_types"
+                }
+            }
+        }
+    }
+
+    return "types"
+}
+
 fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> mod_keys, list<string> exported, string library_provider) → EmitUnitResult {
     # Shared types/tuples/globals live in `src/types.fab` when cross-module imports would otherwise cycle;
     # functions are grouped strictly by their Rust submodule (`src/<mod>.fab`) with relative imports
     # (or `<provider>:<mod>` imports with provider-prefixed aliases when `library_provider` is set).
     let bool use_prov ← library_provider.length() ≻ 0
     let string alias_prefix ← when use_prov then (library_provider.replace("-", "_") + "_") else ""
-    let string types_alias ← when use_prov then (alias_prefix + "types") else "types"
+    let string st_mod ← shared_types_mod_name(cenv)
+    let string types_alias ← when use_prov then (alias_prefix + st_mod) else st_mod
     let bool has_shared_types ← adts.length() ≻ 0 or cenv.types.tuple_classes.length() ≻ 0 or cenv.globals.globals.length() ≻ 0
     mut list<EmittedModule> out_mods ← []
     mut map<string, string> type_quals ← empty
@@ -491,7 +510,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         }
 
         append_block(mut tlines, t_body)
-        out_mods.append(EmittedModule { rel_path ← "src/types.fab", module_key ← "types", source ← tlines.join("\n") + "\n" })
+        out_mods.append(EmittedModule { rel_path ← "src/§.fab"(st_mod), module_key ← st_mod, source ← tlines.join("\n") + "\n" })
     }
 
     mut string primary_src ← ""
@@ -532,10 +551,10 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 
         if has_shared_types and has_module_qualifier(fn_text, types_alias) {
             if use_prov {
-                append_block(mut mlines, [«import from "§:types" let §»(library_provider, types_alias)])
+                append_block(mut mlines, [«import from "§:§" let §»(library_provider, st_mod, types_alias)])
             }
             else {
-                append_block(mut mlines, [«import from "./types"»])
+                append_block(mut mlines, [«import from "./§"»(st_mod)])
             }
         }
 
@@ -623,9 +642,11 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
             mut map<string, string> pre_tq ← empty
             mut map<string, string> pre_gq ← empty
             mut map<string, string> pre_fq ← empty
-            pre_tq["__tuple__"] ← types_alias
-            pre_tq["*"] ← types_alias
-            pre_gq["*"] ← types_alias
+            let string st_mod ← shared_types_mod_name(cenv)
+            let string pre_ta ← when use_prov then (alias_prefix + st_mod) else st_mod
+            pre_tq["__tuple__"] ← pre_ta
+            pre_tq["*"] ← pre_ta
+            pre_gq["*"] ← pre_ta
 
             if use_prov {
                 pre_fq["__prefix__"] ← alias_prefix
@@ -689,18 +710,20 @@ fn emit_lowered_unit_with_provider(mut body_lower.CoreLowerEnv cenv, list<int> r
         mut map<string, string> t_quals ← empty
         mut map<string, string> g_quals ← empty
         mut map<string, string> f_quals ← empty
-        t_quals["__tuple__"] ← types_alias
+        let string st_mod ← shared_types_mod_name(cenv)
+        let string eff_ta ← when use_prov then (alias_prefix + st_mod) else st_mod
+        t_quals["__tuple__"] ← eff_ta
 
         if use_prov {
             f_quals["__prefix__"] ← alias_prefix
         }
 
         for from adts let adt {
-            t_quals["§"(adt.def_id)] ← types_alias
+            t_quals["§"(adt.def_id)] ← eff_ta
         }
 
         for from cenv.globals.globals let g {
-            g_quals["§"(g.def_id)] ← types_alias
+            g_quals["§"(g.def_id)] ← eff_ta
         }
 
         for from cenv.fun_order let fn_item {

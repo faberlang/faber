@@ -1,0 +1,155 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir/ir" let ir
+
+import from "norma:lir/types" let types
+
+@ public
+const list<u8> Builtin = [99, 121, 99, 108, 101, 32, 109, 117, 115, 116, 32, 99, 108, 111, 115, 101]
+
+@ public
+const list<u8> Builtin_2 = [0, 0, 0, 0]
+
+@ public
+const int order_blocks_Builtin = 0
+
+@ public
+const list<u8> Builtin_3 = [1]
+
+@ public
+class Tuple2_u32_u32 {
+    mut u32 f0 = 0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple1_Tuple2_u32_u32 {
+    let Tuple2_u32_u32 f0
+}
+
+@ public
+class Tuple2_int_types_Ty {
+    mut int f0 = 0
+    mut types.Ty f1
+}
+
+@ public
+class Tuple2_int_u32 {
+    mut int f0 = 0
+    mut u32 f1 = 0
+}
+
+@ public
+class Tuple2_int_SlotLoc {
+    mut int f0 = 0
+    mut SlotLoc f1
+}
+
+@ public
+class Tuple1_Tuple2_int_u32 {
+    let Tuple2_int_u32 f0
+}
+
+@ public
+class Tuple2_int_ValLoc {
+    mut int f0 = 0
+    mut ValLoc f1
+}
+
+@ public
+class FrameLayout {
+    mut map<int, u32> slot_offsets = empty
+    mut map<int, u32> val_offsets = empty
+    mut map<int, types.Ty> val_types = empty
+    mut u32 slots_region_bytes = 0
+    mut u32 frame_size = 0
+}
+
+@ public
+union CopyStep {
+    Move {
+        u32 src
+        u32 dst
+    },
+    SaveToScratch {
+        u32 src
+    },
+    RestoreFromScratch {
+        u32 dst
+    }
+}
+
+@ public
+fn mk_CopyStep_Move(u32 src, u32 dst) → CopyStep {
+    return variant CopyStep.Move { src ← src, dst ← dst }
+}
+
+@ public
+fn mk_CopyStep_SaveToScratch(u32 src) → CopyStep {
+    return variant CopyStep.SaveToScratch { src ← src }
+}
+
+@ public
+fn mk_CopyStep_RestoreFromScratch(u32 dst) → CopyStep {
+    return variant CopyStep.RestoreFromScratch { dst ← dst }
+}
+
+@ public
+union ValLoc {
+    Reg {
+        u8 f0
+    },
+    Stack {
+        u32 f0
+    }
+}
+
+@ public
+fn mk_ValLoc_Reg(u8 f0) → ValLoc {
+    return variant ValLoc.Reg { f0 ← f0 }
+}
+
+@ public
+fn mk_ValLoc_Stack(u32 f0) → ValLoc {
+    return variant ValLoc.Stack { f0 ← f0 }
+}
+
+@ public
+union SlotLoc {
+    PromotedReg {
+        u8 f0
+    },
+    Stack {
+        u32 f0
+    }
+}
+
+@ public
+fn mk_SlotLoc_PromotedReg(u8 f0) → SlotLoc {
+    return variant SlotLoc.PromotedReg { f0 ← f0 }
+}
+
+@ public
+fn mk_SlotLoc_Stack(u32 f0) → SlotLoc {
+    return variant SlotLoc.Stack { f0 ← f0 }
+}
+
+@ public
+class AllocPlan {
+    mut map<int, SlotLoc> slot_locs = empty
+    mut map<int, ValLoc> val_locs = empty
+    mut map<int, types.Ty> val_types = empty
+    mut map<int, int> promoted_addr_of = empty
+    mut map<int, u8> slot_load_alias = empty
+    mut list<u8> used_callee_saved = []
+    mut map<int, u64> val_use_counts = empty
+    mut u32 slots_region_bytes = 0
+    mut u32 frame_size = 0
+}
+
+@ public
+fn Builtin_4() → ir.BlockHint {
+    return variant ir.BlockHint.Cold
+}

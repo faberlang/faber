@@ -324,7 +324,7 @@ fn is_int_intrinsic_op(string p) → string ∪ none {
 fn is_common_trait_op(string p) → string ∪ none {
     let string m ← method_tail_of(p)
 
-    if m ≡ "eq" or m ≡ "ne" or m ≡ "min" or m ≡ "max" or m ≡ "clamp" or m ≡ "clone" or m ≡ "default" or m ≡ "from" or m ≡ "into" or m ≡ "try_from" or m ≡ "deref" or m ≡ "deref_mut" or m ≡ "as_ref" then return m
+    if m ≡ "eq" or m ≡ "ne" or m ≡ "cmp" or m ≡ "min" or m ≡ "max" or m ≡ "clamp" or m ≡ "clone" or m ≡ "default" or m ≡ "from" or m ≡ "into" or m ≡ "try_from" or m ≡ "deref" or m ≡ "deref_mut" or m ≡ "as_ref" then return m
 
     return null
 }
@@ -980,6 +980,10 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
         return ok_lines_outcome(["§§.append(§)"(sp, args[0], args[1])], [], false)
     }
 
+    if op ≡ "insert" and args.length() ≽ 3 {
+        return ok_lines_outcome(["§§.insert((§) ↦ int ⊥ 0, §) ⊥ pass"(sp, args[0], args[1], args[2])], [], false)
+    }
+
     if op ≡ "pop" and args.length() ≽ 1 {
         return assign_or_ignore(req, "when §.length() ≡ 0 then null else §.remove_last()"(args[0], args[0]), [], false)
     }
@@ -1353,6 +1357,10 @@ fn lower_common_trait_op(CallRequest req, string op) → CallOutcome {
 
     if op ≡ "ne" and args.length() ≽ 2 {
         return assign_or_ignore(req, "((§) ≢ (§))"(args[0], args[1]), [], false)
+    }
+
+    if op ≡ "cmp" and args.length() ≽ 2 {
+        return assign_or_ignore(req, "when (§) ≺ (§) then -1 else when (§) ≻ (§) then 1 else 0"(args[0], args[1], args[0], args[1]), [], false)
     }
 
     if op ≡ "min" and args.length() ≽ 2 {

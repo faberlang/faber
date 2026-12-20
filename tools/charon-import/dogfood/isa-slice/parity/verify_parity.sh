@@ -40,7 +40,10 @@ OBJ_COUNT="$(grep -c '^OBJ ' "$WORK_DIR/faber.dump")"
 ALIGN_COUNT="$(grep -c '^ALIGN ' "$WORK_DIR/faber.dump")"
 TRAP_COUNT="$(grep -c '^TRAP ' "$WORK_DIR/faber.dump")"
 RPC_COUNT="$(grep -c '^RPC ' "$WORK_DIR/faber.dump")"
-echo "POSITIVE CONTROL PASSED: ${LINE_COUNT} lines, 0 diffs (obj=${OBJ_COUNT}, align=${ALIGN_COUNT}, trap=${TRAP_COUNT}, rpc=${RPC_COUNT})"
+ORDER_COUNT="$(grep -c '^ORDER ' "$WORK_DIR/faber.dump")"
+FRAME_COUNT="$(grep -c '^FRAME ' "$WORK_DIR/faber.dump")"
+PLAN_COUNT="$(grep -c '^PLAN ' "$WORK_DIR/faber.dump")"
+echo "POSITIVE CONTROL PASSED: ${LINE_COUNT} lines, 0 diffs (obj=${OBJ_COUNT}, align=${ALIGN_COUNT}, trap=${TRAP_COUNT}, rpc=${RPC_COUNT}, order=${ORDER_COUNT}, frame=${FRAME_COUNT}, plan=${PLAN_COUNT})"
 
 # 4. Negative control A: flip one hex nibble in Mach-O .o payload and assert diff detects it.
 python3 - "$WORK_DIR/faber.dump" "$WORK_DIR/faber-mutated-obj.dump" <<'PY'
@@ -82,3 +85,21 @@ if diff -u "$SCRIPT_DIR/expected.dump" "$WORK_DIR/faber-mutated-rpc.dump" >/dev/
     exit 1
 fi
 echo "NEGATIVE CONTROL B PASSED: deliberate CopyStep order mutation detected (non-zero diff)"
+
+# 6. Negative control C: perturb one frame_size byte in FrameLayout::compute output and assert diff detects it.
+python3 - "$WORK_DIR/faber.dump" "$WORK_DIR/faber-mutated-frame.dump" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+text = open(src).read()
+needle = "FRAME a slots=0:0,1:8,2:16 vals=0:24,1:32,2:48 region=24 size=64"
+replacement = "FRAME a slots=0:0,1:8,2:16 vals=0:24,1:32,2:48 region=24 size=72"
+if needle not in text:
+    raise SystemExit("no FRAME a line found to mutate")
+open(dst, "w").write(text.replace(needle, replacement, 1))
+PY
+
+if diff -u "$SCRIPT_DIR/expected.dump" "$WORK_DIR/faber-mutated-frame.dump" >/dev/null 2>&1; then
+    echo "NEGATIVE CONTROL C FAILED: FrameLayout::compute mutation was not detected!" >&2
+    exit 1
+fi
+echo "NEGATIVE CONTROL C PASSED: deliberate FrameLayout frame_size mutation detected (non-zero diff)"

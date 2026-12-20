@@ -299,13 +299,34 @@ fn is_transparent_type_binding(BoundaryBinding b) → bool {
 }
 
 @ public
+fn is_primitive_faber_symbol(string sym) → bool {
+    return sym ≡ "int" or sym ≡ "i8" or sym ≡ "i16" or sym ≡ "i32" or sym ≡ "i64" or sym ≡ "u8" or sym ≡ "u16" or sym ≡ "u32" or sym ≡ "u64" or sym ≡ "f32" or sym ≡ "f64" or sym ≡ "bool" or sym ≡ "string"
+}
+
+@ public
+fn is_transparent_primitive_newtype(BoundaryBinding b) → bool {
+    return b.transparent and b.kind ≡ "struct" and b.has_fields and b.fields.length() ≡ 1 and is_primitive_faber_symbol(b.faber_symbol)
+}
+
+@ public
 fn binding_symbol_kind_key(string rust_symbol, string kind) → string {
     return "§|§"(rust_symbol, kind)
 }
 
 @ public
 fn faber_module_alias(string faber_module) → string {
-    mut string cleaned ← faber_module.trim().replace(":", "_")
+    let string trimmed ← faber_module.trim()
+
+    # Preserve canonical default aliases for nested `norma:<pkg>/<mod>` imports so
+    # generated packages match intra-Norma sibling imports without E0470 alias conflicts.
+    if trimmed.starts_with("norma:") and trimmed.contains("/") {
+        let list<string> parts ← trimmed.split("/")
+        let string tail ← parts[parts.length() - 1].replace("-", "_").replace(".", "_")
+
+        if tail.length() ≻ 0 then return tail
+    }
+
+    mut string cleaned ← trimmed.replace(":", "_")
     cleaned ← cleaned.replace("/", "_")
     cleaned ← cleaned.replace("-", "_")
     cleaned ← cleaned.replace(".", "_")
