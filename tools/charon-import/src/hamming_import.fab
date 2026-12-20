@@ -1,0 +1,2687 @@
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end pure-Faber importer for monomorphic `strsim::hamming` (Issue #464).
+#
+# Drives the existing Charon importer passes over a pinned `--mono` LLBC fixture:
+#   validate -> index -> reach -> generics -> admit_iter_borrow -> adapter_chars
+#   -> lower_adt -> lower_discriminant -> lower_usize_counter -> lower_tuple
+# and translates BOTH `strsim::hamming` (fun:0) and `strsim::generic_hamming`
+# (fun:2) directly from their typed LLBC `Structured` statements/locals/CFG into
+# a standalone `build.kind = "lib"` Faber package.
+#
+# The Hamming algorithm is never placed inside an adapter. Every reachable
+# foreign call, intrinsic, panic edge, and unreferenced lang item is explicitly
+# accounted for in `import-report.json`.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+import from "./adapter_chars"
+
+import from "./admit_iter_borrow"
+
+import from "./diagnostic"
+
+import from "./generics"
+
+import from "./index"
+
+import from "./lower_adt"
+
+import from "./lower_discriminant"
+
+import from "./lower_tuple"
+
+import from "./lower_usize_counter"
+
+import from "./package_emit"
+
+import from "./reach"
+
+import from "./validate"
+
+@ public
+const string HAMMING_SCHEMA_VERSION = "1"
+
+@ public
+const string HAMMING_STAGE = "hamming_import"
+
+@ public
+const string HAMMING_DEFAULT_PACKAGE = "strsim-hamming"
+
+@ public
+const string HAMMING_TOOL_NAME = "charon-import"
+
+@ public
+const string HAMMING_TOOL_VERSION = "0.1.0"
+
+@ public
+const string HAMMING_ENTRY_RUST_PATH = "strsim::hamming"
+
+@ public
+const string HAMMING_SPECIALIZED_RUST_PATH = "strsim::generic_hamming"
+
+@ public
+const string ADTS_FILE_REL = "src/adts.fab"
+
+@ public
+const string ADTS_IMPORT_PATH = "./adts"
+
+@ public
+const string CHARS_ADAPTER_REL = "src/adapters/chars_cursor_adapter.fab"
+
+@ public
+const string CHARS_ADAPTER_IMPORT_PATH = "./adapters/chars_cursor_adapter"
+
+@ public
+const string GENERATED_FILE_REL = "src/generated.fab"
+
+@ public
+const string MANIFEST_FILE_NAME = "faber.toml"
+
+@ public
+const string REPORT_FILE_NAME = "import-report.json"
+
+@ public
+const string NOTICE_FILE_NAME = "NOTICE"
+
+@ public
+const string DISPOSITION_ADAPTER = "adapter"
+
+@ public
+const string DISPOSITION_CHECKED_INTRINSIC = "checked_counter_intrinsic"
+
+@ public
+const string DISPOSITION_CHECKED_PANIC = "checked_counter_panic"
+
+@ public
+const string DISPOSITION_UNREFERENCED_LANG_ITEM = "unreferenced_lang_item"
+
+@ public
+const string DISPOSITION_TRANSLATED_BODY = "translated_body"
+
+@ public
+class HammingImportOptions {
+    let string llbc_path
+    let string ∪ none provenance_path
+    let string ∪ none notice_path
+    let string dest_dir
+    let string package_name
+    let string locale
+    let int max_bytes
+    let int max_depth
+    let int expected_pointer_width
+    let string ∪ none faber_bin
+}
+
+@ public
+fn default_hamming_import_options(string llbc_path, string ∪ none provenance_path, string ∪ none notice_path, string dest_dir) → HammingImportOptions {
+    return HammingImportOptions { llbc_path ← llbc_path, provenance_path ← provenance_path, notice_path ← notice_path, dest_dir ← dest_dir, package_name ← HAMMING_DEFAULT_PACKAGE, locale ← "en", max_bytes ← 262144, max_depth ← 128, expected_pointer_width ← 64, faber_bin ← null }
+}
+
+@ public
+class ForeignCallAccount {
+    let string typed_id
+    let string rust_path
+    let string body_kind
+    let bool referenced
+    let string disposition
+    let string mapped_symbol
+    let string adapter_module
+    let string notes
+}
+
+@ public
+class ApiSpecialization {
+    let string entry_rust_path
+    let string entry_faber_name
+    let string specialized_rust_path
+    let string specialized_faber_name
+    let bool monomorphized
+    let string target
+    let int pointer_width_bits
+    let string usize_faber_type
+    let string char_faber_type
+    let string concrete_return_rust
+    let string concrete_return_faber
+    let bool unresolved_generics_exposed
+    let bool overflow_checks
+}
+
+@ public
+class TupleCheckSummary {
+    let string typed_id
+    let int field_count
+    let string element_summary
+    let bool verified_by_lower_tuple
+}
+
+@ public
+class HammingImportResult {
+    let bool ok
+    let string package_name
+    let string dest
+    let string report_path
+    let string notice_path
+    let list<string> generated_files
+    let list<ForeignCallAccount> foreign_calls
+    let ApiSpecialization ∪ none specialization
+    let string import_report_json
+    let string import_report_sha256
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class VerifiedProvenance {
+    let string charon_version
+    let string ∪ none source_id
+    let string ∪ none crate_name
+    let string ∪ none crate_manifest_sha256
+    let string ∪ none crate_source_sha256
+    let string ∪ none notice_origin
+    let string ∪ none notice_file
+    let string ∪ none notice_sha256
+    let bool digest_verified
+    let bool notice_verified
+    let string ∪ none notice_text
+}
+
+class TranslatedPairMatch {
+    let int tuple_local_id
+    let int left_payload_local
+    let int right_payload_local
+    let list<string> none_none_stmts
+    let list<string> none_some_stmts
+    let list<string> some_none_stmts
+    let list<string> some_some_stmts
+}
+
+class TranslateContext {
+    let value llbc_root
+    let map<string, value> fun_decls
+    let map<string, value> type_decls
+    let map<string, string> role_by_fun_id
+    let map<string, lower_adt.LoweredAdt> adts_by_id
+    let lower_usize_counter.HammingSliceMatch counter_match
+    let string result_adt_name
+    let string ok_ctor_name
+    let string err_ctor_name
+    let string err_variant_ctor_name
+    let string chars_alias
+    let string adts_alias
+    let string counter_helper_name
+    let string usize_type
+}
+
+class TranslateResult {
+    let bool ok
+    let string source
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class StmtTranslateResult {
+    let bool ok
+    let list<string> lines
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn hamming_diag(string reason, string ∪ none item, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(HAMMING_STAGE, reason, item, null, message)
+}
+
+fn hamming_fail(string package_name, string dest, string reason, string ∪ none item, string message, int exit_code) → HammingImportResult {
+    return HammingImportResult { ok ← false, package_name ← package_name, dest ← dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← hamming_diag(reason, item, message), exit_code ← exit_code }
+}
+
+fn unwrap_untagged(value node) → value {
+    mut value cur ← node
+
+    for ∞ {
+        if cur ⊭ map<string, value> then return cur
+
+        let value inner ← value.get(cur, "Untagged")
+
+        if inner ⊨ none then return cur
+
+        cur ← inner
+    }
+
+    return cur
+}
+
+fn sha256_hex_bytes(list<b8> raw) → string {
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute SHA-256 digest: §"(err)
+    }
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+    return sha256_hex_bytes(raw)
+}
+
+fn utf8_byte_length(string text) → int {
+    let list<b8> raw ↤ text
+    return raw.length()
+}
+
+fn opt_str_val(string ∪ none s) → value {
+    if s ≢ null {
+        let string v ← s
+        return v ↦ value
+    }
+
+    return null
+}
+
+fn read_file_bytes_safe(string path) → list<b8> ⇥ string {
+    do {
+        return fs.read_file<list<b8>>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read bytes from `§`"(path)
+    }
+}
+
+fn read_file_text_safe(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read text from `§`"(path)
+    }
+}
+
+fn write_file_text_safe(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write `§`"(path)
+    }
+}
+
+fn mkdir_all_safe(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        if ¬ fs.is_directory(path) {
+            let _ ? ← err
+            throw "failed to create directory `§`"(path)
+        }
+    }
+}
+
+fn cleanup_dir(string path) → void {
+    if ¬ fs.exists(path) then return
+
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn parse_json_object(string raw, string label) → value ⇥ string {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value val ← doc ↦ value
+
+        if val ⊭ map<string, value> {
+            throw "expected JSON object in `§`"(label)
+        }
+
+        return val
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to parse JSON in `§`"(label)
+    }
+}
+
+fn get_opt_string(value obj, string key) → string ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value child ← value.get(obj, key)
+
+    if child ⊨ string {
+        let string s ← child ↦ string ⊥ ""
+        return s
+    }
+
+    return null
+}
+
+fn get_opt_bool(value obj, string key, bool fallback) → bool {
+    if obj ⊭ map<string, value> then return fallback
+
+    let value child ← value.get(obj, key)
+
+    if child ⊨ bool {
+        return child ↦ bool ⊥ fallback
+    }
+
+    return fallback
+}
+
+fn verify_provenance_and_notice(HammingImportOptions opts, string llbc_sha256, int llbc_len, string llbc_charon_version) → VerifiedProvenance ⇥ diagnostic.Diagnostic {
+    mut string ∪ none source_id ← null
+    mut string ∪ none crate_name ← null
+    mut string ∪ none manifest_sha ← null
+    mut string ∪ none source_sha ← null
+    mut string ∪ none notice_origin ← null
+    mut string ∪ none notice_file ← null
+    mut string ∪ none notice_sha ← null
+    mut bool digest_verified ← false
+    mut bool notice_verified ← false
+    mut string ∪ none notice_text ← null
+
+    if opts.provenance_path ≢ null {
+        let string prov_path ← opts.provenance_path
+        let string prov_raw ← read_file_text_safe(prov_path) ⊥ ""
+
+        if prov_raw.length() ≡ 0 {
+            throw hamming_diag("provenance_read_failed", prov_path, "failed to read provenance file `§`"(prov_path))
+        }
+
+        mut value prov_tree ← null
+
+        do {
+            prov_tree ← parse_json_object(prov_raw, prov_path)
+        }
+        catch err {
+            throw hamming_diag("provenance_parse_failed", prov_path, err)
+        }
+
+        let value artifacts ← value.get(prov_tree, "artifacts")
+        let string ∪ none expected_sha ← get_opt_string(artifacts, "replay_llbc_sha256")
+
+        if expected_sha ≡ null {
+            throw hamming_diag("provenance_missing_digest", prov_path, "provenance missing `artifacts.replay_llbc_sha256`")
+        }
+
+        if expected_sha ≢ llbc_sha256 {
+            throw hamming_diag("llbc_digest_mismatch", opts.llbc_path, "LLBC SHA-256 `§` does not match provenance `§`"(llbc_sha256, expected_sha))
+        }
+
+        let value expected_bytes_val ← value.get(artifacts, "replay_llbc_bytes")
+
+        if expected_bytes_val ⊨ int {
+            let int expected_bytes ← expected_bytes_val ↦ int ⊥ -1
+
+            if expected_bytes ≢ llbc_len {
+                throw hamming_diag("llbc_size_mismatch", opts.llbc_path, "LLBC byte length § does not match provenance §"(llbc_len, expected_bytes))
+            }
+        }
+
+        digest_verified ← true
+        let value tv ← value.get(prov_tree, "tool_versions")
+        let string ∪ none prov_charon ← get_opt_string(tv, "charon_version")
+
+        if prov_charon ≢ null and ¬ prov_charon.starts_with(llbc_charon_version) {
+            throw hamming_diag("charon_version_mismatch", prov_path, "provenance charon_version `§` does not match LLBC `§`"(prov_charon, llbc_charon_version))
+        }
+
+        let value sel ← value.get(prov_tree, "selection")
+
+        if sel ⊨ map<string, value> {
+            let value sf_val ← value.get(sel, "start_from")
+
+            if sf_val ⊨ list<value> {
+                let list<value> sf ↤ sf_val ⊥ []
+                mut bool found_hamming ← false
+
+                for from sf let entry {
+                    if entry ⊨ string {
+                        let string s ← entry ↦ string ⊥ ""
+
+                        if s ≡ "crate::hamming" or s ≡ HAMMING_ENTRY_RUST_PATH {
+                            found_hamming ← true
+                        }
+                    }
+                }
+
+                if ¬ found_hamming {
+                    throw hamming_diag("provenance_root_mismatch", prov_path, "provenance `selection.start_from` does not include `crate::hamming` or `strsim::hamming`")
+                }
+            }
+        }
+
+        let value src ← value.get(prov_tree, "source")
+        source_id ← get_opt_string(src, "source_id")
+        crate_name ← get_opt_string(src, "crate_name")
+        manifest_sha ← get_opt_string(src, "crate_manifest_sha256")
+        source_sha ← get_opt_string(src, "crate_source_sha256")
+        let value un ← value.get(prov_tree, "upstream_notice")
+        notice_origin ← get_opt_string(un, "origin")
+        notice_file ← get_opt_string(un, "notice_file")
+        notice_sha ← get_opt_string(un, "notice_sha256")
+    }
+
+    if opts.notice_path ≢ null {
+        let string npath ← opts.notice_path
+        mut string raw_notice ← ""
+
+        do {
+            raw_notice ← read_file_text_safe(npath)
+        }
+        catch err {
+            throw hamming_diag("notice_read_failed", npath, err)
+        }
+
+        let string actual_notice_sha ← sha256_hex_text(raw_notice)
+
+        if notice_sha ≢ null {
+            let string exp_nsha ← notice_sha
+
+            if actual_notice_sha ≢ exp_nsha {
+                throw hamming_diag("notice_digest_mismatch", npath, "NOTICE SHA-256 `§` does not match provenance `§`"(actual_notice_sha, exp_nsha))
+            }
+
+            notice_verified ← true
+        }
+        else {
+            notice_sha ← actual_notice_sha
+        }
+
+        notice_text ← raw_notice
+
+        if notice_file ≡ null {
+            notice_file ← NOTICE_FILE_NAME
+        }
+    }
+
+    return VerifiedProvenance { charon_version ← llbc_charon_version, source_id ← source_id, crate_name ← crate_name, crate_manifest_sha256 ← manifest_sha, crate_source_sha256 ← source_sha, notice_origin ← notice_origin, notice_file ← notice_file, notice_sha256 ← notice_sha, digest_verified ← digest_verified, notice_verified ← notice_verified, notice_text ← notice_text }
+}
+
+fn collect_ok_decls(value translated, string section) → map<string, value> {
+    mut map<string, value> out ← empty
+    let value arr_val ← value.get(translated, section)
+
+    if arr_val ⊭ list<value> then return out
+
+    let list<value> items ↤ arr_val ⊥ []
+
+    for from items let entry {
+        if entry ⊨ map<string, value> {
+            let value ok_val ← value.get(entry, "Ok")
+
+            if ok_val ⊨ map<string, value> {
+                let value id_val ← value.get(ok_val, "def_id")
+
+                if id_val ⊨ int {
+                    let int did ← id_val ↦ int ⊥ -1
+
+                    if did ≽ 0 {
+                        out["§"(did)] ← ok_val
+                    }
+                }
+            }
+        }
+    }
+
+    return out
+}
+
+fn list_has_unresolved(value obj, string field) → bool {
+    if obj ⊭ map<string, value> then return false
+
+    let value v ← value.get(obj, field)
+
+    if v ⊨ list<value> {
+        let list<value> items ↤ v ⊥ []
+        return items.length() ≻ 0
+    }
+
+    return false
+}
+
+fn verify_no_unresolved_generics(map<string, value> fun_decls, map<string, value> type_decls) → diagnostic.Diagnostic ∪ none {
+    let list<string> fkeys ← sort via asc from fun_decls.keys()
+
+    for from fkeys let fk {
+        let value g ← value.get(fun_decls[fk], "generics")
+
+        if list_has_unresolved(g, "types") or list_has_unresolved(g, "const_generics") or list_has_unresolved(g, "trait_clauses") {
+            return hamming_diag("unresolved_generics", "fun:§"(fk), "function `fun:§` retains unresolved type, const, or trait-clause generics"(fk))
+        }
+    }
+
+    let list<string> tkeys ← sort via asc from type_decls.keys()
+
+    for from tkeys let tk {
+        let value g ← value.get(type_decls[tk], "generics")
+
+        if list_has_unresolved(g, "types") or list_has_unresolved(g, "const_generics") or list_has_unresolved(g, "trait_clauses") {
+            return hamming_diag("unresolved_generics", "type:§"(tk), "type `type:§` retains unresolved type, const, or trait-clause generics"(tk))
+        }
+    }
+
+    return null
+}
+
+fn extract_name_segment(value elem_val) → string ∪ none {
+    let value elem ← unwrap_untagged(elem_val)
+
+    if elem ⊭ map<string, value> then return null
+
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊨ list<value> {
+        let list<value> parts ↤ ident_val ⊥ []
+
+        if parts.length() ≻ 0 and parts[0] ⊨ string {
+            return parts[0] ↦ string ⊥ ""
+        }
+    }
+
+    let value impl_val ← value.get(elem, "Impl")
+
+    if impl_val ⊨ map<string, value> {
+        if value.get(impl_val, "Trait") ≢ null then return "<impl Trait>"
+
+        if value.get(impl_val, "Inherent") ≢ null then return "<impl Ty>"
+    }
+
+    if value.get(elem, "Instantiated") ≢ null then return "<inst>"
+
+    return null
+}
+
+fn format_item_path(value decl_obj) → string {
+    let value meta ← value.get(decl_obj, "item_meta")
+
+    if meta ⊭ map<string, value> then return "<unknown>"
+
+    mut list<string> rev ← []
+    mut value cur ← value.get(meta, "name")
+
+    for ∞ {
+        let value node ← unwrap_untagged(cur)
+
+        if node ⊭ map<string, value> then break
+
+        let string ∪ none seg ← extract_name_segment(value.get(node, "elem"))
+
+        if seg ≢ null {
+            rev.append(seg)
+        }
+
+        let value parent ← value.get(node, "parent")
+
+        if parent ⊨ none or parent ⊭ map<string, value> then break
+
+        cur ← parent
+    }
+
+    mut list<string> ordered ← []
+    mut int idx ← rev.length() - 1
+
+    for ∞ while idx ≽ 0 {
+        ordered.append(rev[idx])
+        idx ↓
+    }
+
+    return ordered.join("::")
+}
+
+fn body_kind_of_fun(value fun_obj) → string {
+    let value body ← value.get(fun_obj, "body")
+
+    if body ⊨ string {
+        return body ↦ string ⊥ "Unknown"
+    }
+
+    if body ⊨ map<string, value> {
+        if value.get(body, "Structured") ≢ null then return "Structured"
+
+        if value.get(body, "Unstructured") ≢ null then return "Unstructured"
+    }
+
+    return "Unknown"
+}
+
+fn lang_item_of_fun(value fun_obj) → string ∪ none {
+    let value meta ← value.get(fun_obj, "item_meta")
+
+    if meta ⊭ map<string, value> then return null
+
+    return get_opt_string(meta, "lang_item")
+}
+
+fn find_fun_id_by_tail(map<string, value> fun_decls, string expected_tail, string expected_root) → string ∪ none {
+    let list<string> keys ← sort via asc from fun_decls.keys()
+
+    for from keys let fk {
+        let string path ← format_item_path(fun_decls[fk])
+
+        if path ≡ expected_root + "::" + expected_tail or path.starts_with(expected_root + "::" + expected_tail + "::") {
+            return fk
+        }
+    }
+
+    return null
+}
+
+fn describe_tuple_field_type(value fty_raw, map<string, value> type_decls, lower_adt.AdtLoweringResult full_adts) → string ∪ none {
+    let value fty ← unwrap_untagged(fty_raw)
+
+    if fty ⊭ map<string, value> then return null
+
+    let value scalar ← value.get(fty, "Scalar")
+
+    if scalar ⊨ string {
+        let string sk ← scalar ↦ string ⊥ ""
+
+        if sk ≡ "Bool" then return "bool"
+
+        if sk ≡ "Char" then return "u32"
+
+        return sk
+    }
+
+    if scalar ⊨ map<string, value> {
+        let value iv ← value.get(scalar, "Integer")
+
+        if iv ⊨ map<string, value> {
+            let value uv ← value.get(iv, "Unsigned")
+
+            if uv ⊨ string and uv ↦ string ⊥ "" ≡ "Usize" then return "u64"
+        }
+    }
+
+    let value adt_ref ← value.get(fty, "Adt")
+
+    if adt_ref ⊨ map<string, value> {
+        let int fid ← value.get(adt_ref, "id") ↦ int ⊥ -1
+        let string fid_key ← "§"(fid)
+
+        if full_adts.by_def_id.has(fid_key) {
+            return full_adts.by_def_id[fid_key].faber_name
+        }
+
+        if type_decls.has(fid_key) {
+            return format_item_path(type_decls[fid_key])
+        }
+    }
+
+    return null
+}
+
+fn verify_tuple_layouts(value llbc_root, map<string, value> type_decls, lower_adt.AdtLoweringResult full_adts) → list<TupleCheckSummary> ⇥ diagnostic.Diagnostic {
+    mut list<TupleCheckSummary> out ← []
+    let lower_tuple.TypeEnv ? ← lower_tuple.make_type_env(llbc_root, [], true)
+    let list<string> tkeys ← sort via asc from type_decls.keys()
+
+    for from tkeys let tk {
+        let value td ← type_decls[tk]
+        let value kind ← value.get(td, "kind")
+
+        if kind ⊭ map<string, value> then continue
+
+        let value fields_val ← value.get(kind, "Struct")
+
+        if fields_val ⊭ list<value> then continue
+
+        let value meta ← value.get(td, "item_meta")
+        let value name_node ← unwrap_untagged(value.get(meta, "name"))
+        let value elem ← unwrap_untagged(value.get(name_node, "elem"))
+        let value builtin_val ← value.get(elem, "Builtin")
+        mut bool is_tuple ← false
+
+        if builtin_val ⊨ list<value> {
+            let list<value> bparts ↤ builtin_val ⊥ []
+
+            if bparts.length() ≻ 0 and bparts[0] ⊨ map<string, value> and value.get(bparts[0], "Tuple") ≢ null {
+                is_tuple ← true
+            }
+        }
+
+        if ¬ is_tuple then continue
+
+        let list<value> fields ↤ fields_val ⊥ []
+
+        if fields.length() ≡ 0 then continue
+
+        let string typed_id ← "type:§"(tk)
+        mut list<string> elem_names ← []
+
+        for from fields let f {
+            let string ∪ none desc ← describe_tuple_field_type(value.get(f, "ty"), type_decls, full_adts)
+
+            if desc ≡ null {
+                throw hamming_diag("tuple_element_unsupported", typed_id, "tuple `§` has unsupported field type"(typed_id))
+            }
+
+            elem_names.append(desc)
+        }
+
+        out.append(TupleCheckSummary { typed_id ← typed_id, field_count ← fields.length(), element_summary ← "tuple<§>"(elem_names.join(", ")), verified_by_lower_tuple ← false })
+    }
+
+    return out
+}
+
+fn find_local_index(value place_val) → int ∪ none {
+    let value p ← unwrap_untagged(place_val)
+
+    if p ⊭ map<string, value> then return null
+
+    let value kind ← unwrap_untagged(value.get(p, "kind"))
+
+    if kind ⊨ map<string, value> {
+        let value loc ← value.get(kind, "Local")
+
+        if loc ⊨ int {
+            return loc ↦ int ⊥ -1
+        }
+    }
+
+    return null
+}
+
+fn unwrap_single_local_projection(value place_val) → int ∪ none {
+    let value p ← unwrap_untagged(place_val)
+
+    if p ⊭ map<string, value> then return null
+
+    let value kind ← unwrap_untagged(value.get(p, "kind"))
+
+    if kind ⊨ map<string, value> {
+        let value loc ← value.get(kind, "Local")
+
+        if loc ⊨ int then return loc ↦ int ⊥ -1
+
+        let value proj ← value.get(kind, "Projection")
+
+        if proj ⊨ list<value> {
+            let list<value> parts ↤ proj ⊥ []
+
+            if parts.length() ≡ 2 {
+                let value pe ← unwrap_untagged(parts[1])
+
+                if pe ⊨ string and pe ↦ string ⊥ "" ≡ "Deref" {
+                    return find_local_index(parts[0])
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn extract_tuple_field_projection(value place_val) → list<int> ∪ none {
+    let value p ← unwrap_untagged(place_val)
+
+    if p ⊭ map<string, value> then return null
+
+    let value kind ← unwrap_untagged(value.get(p, "kind"))
+
+    if kind ⊭ map<string, value> then return null
+
+    let value proj ← value.get(kind, "Projection")
+
+    if proj ⊭ list<value> then return null
+
+    let list<value> parts ↤ proj ⊥ []
+
+    if parts.length() ≢ 2 then return null
+
+    let int ∪ none base_id ← find_local_index(parts[0])
+
+    if base_id ≡ null then return null
+
+    let value pe ← unwrap_untagged(parts[1])
+
+    if pe ⊭ map<string, value> then return null
+
+    let value field_val ← value.get(pe, "Field")
+
+    if field_val ⊭ list<value> then return null
+
+    let list<value> fparts ↤ field_val ⊥ []
+
+    if fparts.length() ≢ 2 then return null
+
+    if fparts[1] ⊨ int {
+        let int fidx ← fparts[1] ↦ int ⊥ -1
+        return [base_id, fidx]
+    }
+
+    return null
+}
+
+fn extract_payload_field_projection(value place_val) → list<int> ∪ none {
+    let value p ← unwrap_untagged(place_val)
+
+    if p ⊭ map<string, value> then return null
+
+    let value kind ← unwrap_untagged(value.get(p, "kind"))
+
+    if kind ⊭ map<string, value> then return null
+
+    let value proj ← value.get(kind, "Projection")
+
+    if proj ⊭ list<value> then return null
+
+    let list<value> parts ↤ proj ⊥ []
+
+    if parts.length() ≢ 2 then return null
+
+    let value pe ← unwrap_untagged(parts[1])
+
+    if pe ⊭ map<string, value> then return null
+
+    let value field_val ← value.get(pe, "Field")
+
+    if field_val ⊭ list<value> then return null
+
+    let list<value> fparts ↤ field_val ⊥ []
+
+    if fparts.length() ≢ 2 then return null
+
+    if fparts[0] ⊭ map<string, value> then return null
+
+    let value adt_info ← value.get(fparts[0], "Adt")
+
+    if adt_info ⊭ list<value> then return null
+
+    let list<int> ∪ none outer_proj ← extract_tuple_field_projection(parts[0])
+
+    if outer_proj ≢ null and outer_proj.length() ≡ 2 {
+        return outer_proj
+    }
+
+    return null
+}
+
+fn unwrap_operand_value(value op_val) → value {
+    let value op ← unwrap_untagged(op_val)
+
+    if op ⊨ list<value> {
+        let list<value> items ↤ op ⊥ []
+
+        if items.length() ≻ 0 then return unwrap_untagged(items[0])
+    }
+
+    return op
+}
+
+fn extract_operand_place(value op_val) → value ∪ none {
+    let value op ← unwrap_operand_value(op_val)
+
+    if op ⊭ map<string, value> then return null
+
+    let value mv ← value.get(op, "Move")
+
+    if mv ≢ null then return mv
+
+    let value cp ← value.get(op, "Copy")
+
+    if cp ≢ null {
+        if cp ⊨ list<value> {
+            let list<value> items ↤ cp ⊥ []
+
+            if items.length() ≻ 0 then return items[0]
+        }
+
+        return cp
+    }
+
+    return null
+}
+
+fn extract_operand_const_usize(value op_val) → string ∪ none {
+    let value op ← unwrap_operand_value(op_val)
+
+    if op ⊭ map<string, value> then return null
+
+    let value cst ← value.get(op, "Const")
+
+    if cst ⊭ map<string, value> then return null
+
+    let value inner ← unwrap_untagged(cst)
+    let value kind ← unwrap_untagged(value.get(inner, "kind"))
+
+    if kind ⊭ map<string, value> then return null
+
+    let value iv ← value.get(kind, "Integer")
+
+    if iv ⊭ map<string, value> then return null
+
+    let value uv ← value.get(iv, "Unsigned")
+
+    if uv ⊨ list<value> {
+        let list<value> parts ↤ uv ⊥ []
+
+        if parts.length() ≡ 2 and parts[0] ⊨ string and parts[1] ⊨ string {
+            if parts[0] ↦ string ⊥ "" ≡ "Usize" {
+                return parts[1] ↦ string ⊥ "0"
+            }
+        }
+    }
+
+    return null
+}
+
+fn extract_call_fun_id(value call_obj) → int ∪ none {
+    let value inner_call ← value.get(call_obj, "call")
+
+    if inner_call ⊭ map<string, value> then return null
+
+    let value fn_obj ← unwrap_untagged(value.get(inner_call, "func"))
+
+    if fn_obj ⊭ map<string, value> then return null
+
+    let value reg ← value.get(fn_obj, "Regular")
+
+    if reg ⊭ map<string, value> then return null
+
+    let value kind ← unwrap_untagged(value.get(reg, "kind"))
+
+    if kind ⊭ map<string, value> then return null
+
+    let value fv ← value.get(kind, "Fun")
+
+    if fv ⊨ int {
+        return fv ↦ int ⊥ -1
+    }
+
+    return null
+}
+
+fn extract_call_args(value call_obj) → list<value> {
+    let value inner_call ← value.get(call_obj, "call")
+
+    if inner_call ⊭ map<string, value> then return []
+
+    let value args_val ← value.get(inner_call, "args")
+
+    if args_val ⊨ list<value> {
+        let list<value> args ↤ args_val ⊥ []
+        return args
+    }
+
+    return []
+}
+
+fn extract_local_name_map(value locals_obj) → map<string, string> {
+    mut map<string, string> out ← empty
+    let value arr_val ← value.get(locals_obj, "locals")
+
+    if arr_val ⊭ list<value> then return out
+
+    let list<value> locs ↤ arr_val ⊥ []
+
+    for from locs let loc {
+        if loc ⊨ map<string, value> {
+            let int idx ← value.get(loc, "index") ↦ int ⊥ -1
+
+            if idx ≽ 0 {
+                out["§"(idx)] ← "l_§"(idx)
+            }
+        }
+    }
+
+    return out
+}
+
+fn extract_param_locals(value locals_obj) → list<int> {
+    let int arg_count ← value.get(locals_obj, "arg_count") ↦ int ⊥ 0
+    mut list<int> params ← []
+    mut int i ← 1
+
+    for ∞ while i ≼ arg_count {
+        params.append(i)
+        i ↑
+    }
+
+    return params
+}
+
+fn is_scalar_bool_local(value locals_obj, int local_id) → bool {
+    let value arr_val ← value.get(locals_obj, "locals")
+
+    if arr_val ⊭ list<value> then return false
+
+    let list<value> locs ↤ arr_val ⊥ []
+
+    for from locs let loc {
+        if loc ⊨ map<string, value> and value.get(loc, "index") ↦ int ⊥ -1 ≡ local_id {
+            let value ty ← unwrap_untagged(value.get(loc, "ty"))
+
+            if ty ⊨ map<string, value> {
+                let value sc ← value.get(ty, "Scalar")
+                return sc ⊨ string and sc ↦ string ⊥ "" ≡ "Bool"
+            }
+        }
+    }
+
+    return false
+}
+
+fn is_scalar_isize_local(value locals_obj, int local_id) → bool {
+    let value arr_val ← value.get(locals_obj, "locals")
+
+    if arr_val ⊭ list<value> then return false
+
+    let list<value> locs ↤ arr_val ⊥ []
+
+    for from locs let loc {
+        if loc ⊨ map<string, value> and value.get(loc, "index") ↦ int ⊥ -1 ≡ local_id {
+            let value ty ← unwrap_untagged(value.get(loc, "ty"))
+
+            if ty ⊨ map<string, value> {
+                let value sc ← value.get(ty, "Scalar")
+
+                if sc ⊨ map<string, value> {
+                    let value iv ← value.get(sc, "Integer")
+
+                    if iv ⊨ map<string, value> {
+                        let value sv ← value.get(iv, "Signed")
+                        return sv ⊨ string and sv ↦ string ⊥ "" ≡ "Isize"
+                    }
+                }
+            }
+        }
+    }
+
+    return false
+}
+
+fn resolve_local_binding(int loc_id, map<string, string> local_exprs) → string {
+    let string key ← "§"(loc_id)
+
+    if local_exprs.has(key) then return local_exprs[key]
+
+    return "l_§"(loc_id)
+}
+
+fn translate_wrapper_function(TranslateContext ctx, string fun_key) → TranslateResult {
+    let value fun_obj ← ctx.fun_decls[fun_key]
+    let value structured ← value.get(value.get(fun_obj, "body"), "Structured")
+
+    if structured ⊭ map<string, value> {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("missing_structured_body", "fun:§"(fun_key), "wrapper function `fun:§` missing Structured body"(fun_key)) }
+    }
+
+    let value locals_obj ← value.get(structured, "locals")
+    let list<int> params ← extract_param_locals(locals_obj)
+
+    if params.length() ≢ 2 {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unexpected_arity", "fun:§"(fun_key), "expected 2 parameters on `strsim::hamming`, got §"(params.length())) }
+    }
+
+    mut map<string, string> ref_origin ← empty
+    mut list<string> emitted_stmts ← []
+    let value body_stmts_val ← value.get(value.get(structured, "body"), "statements")
+
+    if body_stmts_val ⊭ list<value> {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("missing_statements", "fun:§"(fun_key), "wrapper body missing statement list") }
+    }
+
+    let list<value> stmts ↤ body_stmts_val ⊥ []
+    mut bool saw_return ← false
+
+    for from stmts let st {
+        let value kind ← unwrap_untagged(value.get(st, "kind"))
+
+        if kind ⊨ string {
+            let string ks ← kind ↦ string ⊥ ""
+
+            if ks ≡ "Return" {
+                emitted_stmts.append("    return l_0")
+                saw_return ← true
+            }
+            elif ks ≡ "Nop" {
+                continue
+            }
+            else {
+                return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_statement", "fun:§"(fun_key), "unsupported wrapper statement `§`"(ks)) }
+            }
+
+            continue
+        }
+
+        if kind ⊭ map<string, value> then continue
+
+        if value.get(kind, "StorageLive") ≢ null or value.get(kind, "StorageDead") ≢ null or value.get(kind, "Drop") ≢ null or value.get(kind, "Continue") ≢ null {
+            continue
+        }
+
+        let value asgn ← value.get(kind, "Assign")
+
+        if asgn ⊨ list<value> {
+            let list<value> parts ↤ asgn ⊥ []
+
+            if parts.length() ≡ 2 {
+                let int ∪ none dst_id ← find_local_index(parts[0])
+                let value rv ← unwrap_untagged(parts[1])
+                let value ref_obj ← value.get(rv, "Ref")
+
+                if dst_id ≢ null and ref_obj ⊨ map<string, value> {
+                    let int ∪ none src_id ← unwrap_single_local_projection(value.get(ref_obj, "place"))
+
+                    if src_id ≢ null {
+                        ref_origin["§"(dst_id)] ← "p_§"(src_id)
+                        continue
+                    }
+                }
+            }
+
+            return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_assign", "fun:§"(fun_key), "unsupported assignment inside wrapper `strsim::hamming`") }
+        }
+
+        let value call_val ← value.get(kind, "Call")
+
+        if call_val ⊨ map<string, value> {
+            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let int ∪ none target_fid ← extract_call_fun_id(call_val)
+            let list<value> args ← extract_call_args(call_val)
+
+            if dst_id ≡ null or target_fid ≡ null {
+                return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_call", "fun:§"(fun_key), "wrapper call missing local destination or direct fun target") }
+            }
+
+            let string tf_key ← "§"(target_fid)
+
+            if ctx.role_by_fun_id.has(tf_key) and ctx.role_by_fun_id[tf_key] ≡ adapter_chars.ROLE_STR_CHARS {
+                if args.length() ≢ 1 {
+                    return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unexpected_arity", "fun:§"(tf_key), "`str::chars` expected 1 argument") }
+                }
+
+                let value ∪ none arg_p ← extract_operand_place(args[0])
+                let int ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
+
+                if arg_id ≡ null {
+                    return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "`str::chars` argument must be a local reference") }
+                }
+
+                let string resolved_arg ← resolve_local_binding(arg_id, ref_origin)
+                emitted_stmts.append("    let §.CharsCursor l_§ ← §.str_chars(§)"(ctx.chars_alias, dst_id, ctx.chars_alias, resolved_arg))
+                continue
+            }
+
+            if ctx.fun_decls.has(tf_key) and body_kind_of_fun(ctx.fun_decls[tf_key]) ≡ "Structured" {
+                mut list<string> call_args ← []
+
+                for from args let a {
+                    let value ∪ none ap ← extract_operand_place(a)
+                    let int ∪ none aid ← when ap ≢ null then find_local_index(ap) else null
+
+                    if aid ≡ null {
+                        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "wrapper call argument must be a local") }
+                    }
+
+                    call_args.append("l_§"(aid))
+                }
+
+                emitted_stmts.append("    let §.§ l_§ ← generic_hamming(§)"(ctx.adts_alias, ctx.result_adt_name, dst_id, call_args.join(", ")))
+                continue
+            }
+
+            return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unmapped_foreign_call", "fun:§"(tf_key), "unmapped call target `fun:§` in wrapper `strsim::hamming`"(tf_key)) }
+        }
+
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_statement", "fun:§"(fun_key), "unsupported statement kind in wrapper `strsim::hamming`") }
+    }
+
+    if ¬ saw_return {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("missing_return", "fun:§"(fun_key), "wrapper `strsim::hamming` missing Return statement") }
+    }
+
+    mut list<string> lines ← []
+    lines.append("@ public")
+    lines.append("fn hamming(string p_1, string p_2) → §.§ {"(ctx.adts_alias, ctx.result_adt_name))
+
+    for from emitted_stmts let line {
+        lines.append(line)
+    }
+
+    lines.append("}")
+    return TranslateResult { ok ← true, source ← lines.join("\n"), error ← null }
+}
+
+fn find_adt_ctor_for_aggregate(TranslateContext ctx, value agg_val) → string ∪ none {
+    if agg_val ⊭ list<value> then return null
+
+    let list<value> parts ↤ agg_val ⊥ []
+
+    if parts.length() ≢ 2 then return null
+
+    let value ak ← unwrap_untagged(parts[0])
+
+    if ak ⊭ map<string, value> then return null
+
+    let value adt_arr ← value.get(ak, "Adt")
+
+    if adt_arr ⊭ list<value> then return null
+
+    let list<value> ap ↤ adt_arr ⊥ []
+
+    if ap.length() ≺ 2 then return null
+
+    let value tref ← unwrap_untagged(ap[0])
+
+    if tref ⊭ map<string, value> then return null
+
+    let int adt_id ← value.get(tref, "id") ↦ int ⊥ -1
+    let int var_id ← ap[1] ↦ int ⊥ -1
+    let string id_key ← "§"(adt_id)
+
+    if ¬ ctx.adts_by_id.has(id_key) then return null
+
+    let lower_adt.LoweredAdt adt ← ctx.adts_by_id[id_key]
+    let lower_adt.AdtVariant ∪ none v ← lower_adt.lookup_variant_by_id(adt, var_id)
+
+    if v ≡ null then return null
+
+    return v.constructor_name
+}
+
+fn extract_aggregate_operands(value agg_val) → list<value> {
+    if agg_val ⊭ list<value> then return []
+
+    let list<value> parts ↤ agg_val ⊥ []
+
+    if parts.length() ≢ 2 then return []
+
+    let value ops_val ← parts[1]
+
+    if ops_val ⊨ list<value> {
+        let list<value> ops ↤ ops_val ⊥ []
+        return ops
+    }
+
+    return []
+}
+
+fn translate_return_branch_stmts(TranslateContext ctx, value block_val, map<string, string> local_exprs, string indent) → StmtTranslateResult {
+    let value stmts_val ← value.get(block_val, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("missing_statements", HAMMING_SPECIALIZED_RUST_PATH, "branch missing statements list") }
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+    mut map<string, string> exprs ← copy local_exprs
+    mut list<string> out ← []
+
+    for from stmts let st {
+        let value kind ← unwrap_untagged(value.get(st, "kind"))
+
+        if kind ⊨ string {
+            if kind ↦ string ⊥ "" ≡ "Return" and out.length() ≡ 0 {
+                out.append("§return l_0"(indent))
+            }
+
+            continue
+        }
+
+        if kind ⊭ map<string, value> then continue
+
+        if value.get(kind, "StorageLive") ≢ null or value.get(kind, "StorageDead") ≢ null or value.get(kind, "Drop") ≢ null or value.get(kind, "Switch") ≢ null {
+            continue
+        }
+
+        let value asgn ← value.get(kind, "Assign")
+
+        if asgn ⊨ list<value> {
+            let list<value> parts ↤ asgn ⊥ []
+
+            if parts.length() ≢ 2 then continue
+
+            let int ∪ none dst_id ← find_local_index(parts[0])
+            let value rv ← unwrap_untagged(parts[1])
+
+            if dst_id ≡ null then continue
+
+            if value.get(rv, "Discriminant") ≢ null then continue
+
+            let value use_val ← value.get(rv, "Use")
+
+            if use_val ≢ null {
+                let value ∪ none op_p ← extract_operand_place(use_val)
+
+                if op_p ≢ null {
+                    let int ∪ none src_id ← find_local_index(op_p)
+
+                    if src_id ≢ null {
+                        exprs["§"(dst_id)] ← resolve_local_binding(src_id, exprs)
+                    }
+                }
+
+                continue
+            }
+
+            let value agg_val ← value.get(rv, "Aggregate")
+
+            if agg_val ≢ null {
+                let string ∪ none ctor ← find_adt_ctor_for_aggregate(ctx, agg_val)
+
+                if ctor ≡ null {
+                    return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_aggregate", HAMMING_SPECIALIZED_RUST_PATH, "unmapped ADT aggregate in return branch") }
+                }
+
+                let list<value> ops ← extract_aggregate_operands(agg_val)
+                mut list<string> args ← []
+
+                for from ops let o {
+                    let value ∪ none op_p ← extract_operand_place(o)
+                    let int ∪ none aid ← when op_p ≢ null then find_local_index(op_p) else null
+
+                    if aid ≡ null {
+                        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "aggregate operand must be a local") }
+                    }
+
+                    args.append(resolve_local_binding(aid, exprs))
+                }
+
+                let string call_expr ← "§.§(§)"(ctx.adts_alias, ctor, args.join(", "))
+
+                if dst_id ≡ 0 {
+                    out.append("§return §"(indent, call_expr))
+                }
+                else {
+                    exprs["§"(dst_id)] ← call_expr
+                }
+
+                continue
+            }
+        }
+    }
+
+    return StmtTranslateResult { ok ← true, lines ← out, error ← null }
+}
+
+fn find_inner_bool_branch(value sw_obj, bool target_val) → value ∪ none {
+    let value data ← unwrap_untagged(value.get(sw_obj, "data"))
+    let value branches_val ← value.get(sw_obj, "branches")
+
+    if data ⊭ map<string, value> or branches_val ⊭ list<value> then return null
+
+    let list<value> branches ↤ branches_val ⊥ []
+    let value br_specs_val ← value.get(data, "branches")
+
+    if br_specs_val ⊨ list<value> {
+        let list<value> br_specs ↤ br_specs_val ⊥ []
+
+        for from br_specs let sp {
+            if sp ⊨ list<value> {
+                let list<value> pair ↤ sp ⊥ []
+
+                if pair.length() ≡ 2 {
+                    let value cv ← unwrap_untagged(pair[0])
+                    let value ck ← unwrap_untagged(value.get(cv, "kind"))
+                    let int bidx ← pair[1] ↦ int ⊥ -1
+
+                    if ck ⊨ map<string, value> and value.get(ck, "Bool") ⊨ bool {
+                        let bool bv ← value.get(ck, "Bool") ↦ bool ⊥ false
+
+                        if bv ≡ target_val and bidx ≽ 0 and bidx ≺ branches.length() {
+                            return branches[bidx]
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let value fb_val ← value.get(data, "fallback")
+
+    if fb_val ⊨ int {
+        let int fb ← fb_val ↦ int ⊥ -1
+
+        if fb ≽ 0 and fb ≺ branches.length() then return branches[fb]
+    }
+
+    return null
+}
+
+fn find_fallback_branch(value sw_obj) → value ∪ none {
+    let value data ← unwrap_untagged(value.get(sw_obj, "data"))
+    let value branches_val ← value.get(sw_obj, "branches")
+
+    if data ⊭ map<string, value> or branches_val ⊭ list<value> then return null
+
+    let list<value> branches ↤ branches_val ⊥ []
+    let value fb_val ← value.get(data, "fallback")
+
+    if fb_val ⊨ int {
+        let int fb ← fb_val ↦ int ⊥ -1
+
+        if fb ≽ 0 and fb ≺ branches.length() then return branches[fb]
+    }
+
+    return null
+}
+
+fn find_variant_branch(value sw_obj, int target_disc) → value ∪ none {
+    let value data ← unwrap_untagged(value.get(sw_obj, "data"))
+    let value branches_val ← value.get(sw_obj, "branches")
+
+    if data ⊭ map<string, value> or branches_val ⊭ list<value> then return null
+
+    let list<value> branches ↤ branches_val ⊥ []
+    let value br_specs_val ← value.get(data, "branches")
+
+    if br_specs_val ⊨ list<value> {
+        let list<value> br_specs ↤ br_specs_val ⊥ []
+
+        for from br_specs let sp {
+            if sp ⊨ list<value> {
+                let list<value> pair ↤ sp ⊥ []
+
+                if pair.length() ≡ 2 {
+                    let value cv ← unwrap_untagged(pair[0])
+                    let value ck ← unwrap_untagged(value.get(cv, "kind"))
+                    let int bidx ← pair[1] ↦ int ⊥ -1
+
+                    if ck ⊨ map<string, value> {
+                        let value iv ← value.get(ck, "Integer")
+
+                        if iv ⊨ map<string, value> {
+                            let value sv ← value.get(iv, "Signed")
+
+                            if sv ⊨ list<value> {
+                                let list<value> spair ↤ sv ⊥ []
+
+                                if spair.length() ≡ 2 and spair[1] ↦ string ⊥ "" ≡ "§"(target_disc) and bidx ≽ 0 and bidx ≺ branches.length() {
+                                    return branches[bidx]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let value fb_val ← value.get(data, "fallback")
+
+    if fb_val ⊨ int {
+        let int fb ← fb_val ↦ int ⊥ -1
+
+        if fb ≽ 0 and fb ≺ branches.length() then return branches[fb]
+    }
+
+    return null
+}
+
+fn translate_some_some_branch(TranslateContext ctx, value some_some_block, int left_bind_local, int right_bind_local, string indent) → StmtTranslateResult {
+    let value stmts_val ← value.get(some_some_block, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("missing_statements", HAMMING_SPECIALIZED_RUST_PATH, "Some/Some branch missing statements") }
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+    mut map<string, string> ref_origin ← empty
+    mut list<string> lines ← []
+    mut int ∪ none cmp_bool_local ← null
+
+    for from stmts let st {
+        let value kind ← unwrap_untagged(value.get(st, "kind"))
+
+        if kind ⊭ map<string, value> then continue
+
+        if value.get(kind, "StorageLive") ≢ null or value.get(kind, "StorageDead") ≢ null or value.get(kind, "Drop") ≢ null or value.get(kind, "Continue") ≢ null {
+            continue
+        }
+
+        let value asgn ← value.get(kind, "Assign")
+
+        if asgn ⊨ list<value> {
+            let list<value> parts ↤ asgn ⊥ []
+
+            if parts.length() ≢ 2 then continue
+
+            let int ∪ none dst_id ← find_local_index(parts[0])
+            let value rv ← unwrap_untagged(parts[1])
+
+            if dst_id ≡ null then continue
+
+            let value use_val ← value.get(rv, "Use")
+
+            if use_val ≢ null {
+                let value ∪ none op_p ← extract_operand_place(use_val)
+
+                if op_p ≢ null {
+                    let list<int> ∪ none pay ← extract_payload_field_projection(op_p)
+
+                    if pay ≢ null and pay.length() ≡ 2 {
+                        if pay[1] ≡ 0 and dst_id ≢ left_bind_local {
+                            ref_origin["§"(dst_id)] ← "l_§"(left_bind_local)
+                        }
+                        elif pay[1] ≡ 1 and dst_id ≢ right_bind_local {
+                            ref_origin["§"(dst_id)] ← "l_§"(right_bind_local)
+                        }
+                    }
+                }
+
+                continue
+            }
+
+            let value ref_obj ← value.get(rv, "Ref")
+
+            if ref_obj ⊨ map<string, value> {
+                let int ∪ none src_id ← find_local_index(value.get(ref_obj, "place"))
+
+                if src_id ≢ null {
+                    ref_origin["§"(dst_id)] ← resolve_local_binding(src_id, ref_origin)
+                }
+
+                continue
+            }
+
+            return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_assign", HAMMING_SPECIALIZED_RUST_PATH, "unsupported assignment in Some/Some branch") }
+        }
+
+        let value call_val ← value.get(kind, "Call")
+
+        if call_val ⊨ map<string, value> {
+            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let int ∪ none tf_id ← extract_call_fun_id(call_val)
+            let list<value> args ← extract_call_args(call_val)
+
+            if dst_id ≡ null or tf_id ≡ null {
+                return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_call", HAMMING_SPECIALIZED_RUST_PATH, "invalid call in Some/Some branch") }
+            }
+
+            let string tf_key ← "§"(tf_id)
+
+            if ctx.role_by_fun_id.has(tf_key) and ctx.role_by_fun_id[tf_key] ≡ adapter_chars.ROLE_CHAR_NE {
+                if args.length() ≢ 2 {
+                    return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unexpected_arity", "fun:§"(tf_key), "`PartialEq<char>::ne` expected 2 arguments") }
+                }
+
+                let value ∪ none a0 ← extract_operand_place(args[0])
+                let value ∪ none a1 ← extract_operand_place(args[1])
+                let int ∪ none id0 ← when a0 ≢ null then find_local_index(a0) else null
+                let int ∪ none id1 ← when a1 ≢ null then find_local_index(a1) else null
+
+                if id0 ≡ null or id1 ≡ null {
+                    return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "`char::ne` arguments must be local references") }
+                }
+
+                let string lhs ← resolve_local_binding(id0, ref_origin)
+                let string rhs ← resolve_local_binding(id1, ref_origin)
+                lines.append("§let bool l_§ ← §.char_ne(§, §)"(indent, dst_id, ctx.chars_alias, lhs, rhs))
+                cmp_bool_local ← dst_id
+                continue
+            }
+
+            return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unmapped_foreign_call", "fun:§"(tf_key), "unmapped call `fun:§` in Some/Some branch"(tf_key)) }
+        }
+
+        let value sw_val ← value.get(kind, "Switch")
+
+        if sw_val ⊨ map<string, value> {
+            let value ∪ none true_blk ← find_inner_bool_branch(sw_val, true)
+
+            if true_blk ≡ null or cmp_bool_local ≡ null {
+                return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_switch", HAMMING_SPECIALIZED_RUST_PATH, "cannot locate true branch of comparison switch") }
+            }
+
+            let value tstmts_val ← value.get(true_blk, "statements")
+
+            if tstmts_val ⊭ list<value> {
+                return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("missing_statements", HAMMING_SPECIALIZED_RUST_PATH, "comparison true branch missing statements") }
+            }
+
+            let list<value> tstmts ↤ tstmts_val ⊥ []
+            mut bool saw_checked_inc ← false
+
+            for from tstmts let tst {
+                let int st_id ← value.get(tst, "id") ↦ int ⊥ -1
+
+                if st_id ≡ ctx.counter_match.call_stmt_id {
+                    let string cnt_name ← "l_§"(ctx.counter_match.counter_local_id)
+                    lines.append("§if l_§ {"(indent, cmp_bool_local))
+                    lines.append("§    § ← §(§)"(indent, cnt_name, ctx.counter_helper_name, cnt_name))
+                    lines.append("§}"(indent))
+                    saw_checked_inc ← true
+                }
+            }
+
+            if ¬ saw_checked_inc {
+                return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("missing_checked_counter", HAMMING_SPECIALIZED_RUST_PATH, "comparison true branch did not contain recognized checked counter call stmt #§"(ctx.counter_match.call_stmt_id)) }
+            }
+
+            continue
+        }
+
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_statement", HAMMING_SPECIALIZED_RUST_PATH, "unsupported statement in Some/Some branch") }
+    }
+
+    return StmtTranslateResult { ok ← true, lines ← lines, error ← null }
+}
+
+fn translate_loop_body(TranslateContext ctx, value loop_block, value locals_obj, string indent) → StmtTranslateResult {
+    let value stmts_val ← value.get(loop_block, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("missing_statements", HAMMING_SPECIALIZED_RUST_PATH, "loop body missing statements") }
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+    mut list<string> lines ← []
+    mut map<string, string> ref_origin ← empty
+    mut list<value> switch_stmts ← []
+    mut int ∪ none pair_local_id ← null
+
+    for from stmts let st {
+        let value kind ← unwrap_untagged(value.get(st, "kind"))
+
+        if kind ⊭ map<string, value> then continue
+
+        if value.get(kind, "StorageLive") ≢ null or value.get(kind, "StorageDead") ≢ null or value.get(kind, "Drop") ≢ null or value.get(kind, "Continue") ≢ null {
+            continue
+        }
+
+        let value asgn ← value.get(kind, "Assign")
+
+        if asgn ⊨ list<value> {
+            let list<value> parts ↤ asgn ⊥ []
+
+            if parts.length() ≢ 2 then continue
+
+            let int ∪ none dst_id ← find_local_index(parts[0])
+            let value rv ← unwrap_untagged(parts[1])
+
+            if dst_id ≡ null then continue
+
+            if value.get(rv, "Discriminant") ≢ null then continue
+
+            let value use_val ← value.get(rv, "Use")
+
+            if use_val ≢ null and is_scalar_bool_local(locals_obj, dst_id) then continue
+
+            let value ref_obj ← value.get(rv, "Ref")
+
+            if ref_obj ⊨ map<string, value> {
+                let int ∪ none src_id ← find_local_index(value.get(ref_obj, "place"))
+
+                if src_id ≢ null {
+                    ref_origin["§"(dst_id)] ← "l_§"(src_id)
+                }
+
+                continue
+            }
+
+            let value agg_val ← value.get(rv, "Aggregate")
+
+            if agg_val ≢ null {
+                let list<value> ops ← extract_aggregate_operands(agg_val)
+
+                if ops.length() ≡ 2 {
+                    let value ∪ none p0 ← extract_operand_place(ops[0])
+                    let value ∪ none p1 ← extract_operand_place(ops[1])
+                    let int ∪ none id0 ← when p0 ≢ null then find_local_index(p0) else null
+                    let int ∪ none id1 ← when p1 ≢ null then find_local_index(p1) else null
+
+                    if id0 ≡ null or id1 ≡ null {
+                        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "option pair tuple operands must be locals") }
+                    }
+
+                    lines.append("§let tuple<§.OptionChar, §.OptionChar> l_§ ← [l_§, l_§]"(indent, ctx.chars_alias, ctx.chars_alias, dst_id, id0, id1))
+                    pair_local_id ← dst_id
+                    continue
+                }
+            }
+
+            return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_assign", HAMMING_SPECIALIZED_RUST_PATH, "unsupported assignment in loop body") }
+        }
+
+        let value call_val ← value.get(kind, "Call")
+
+        if call_val ⊨ map<string, value> {
+            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let int ∪ none tf_id ← extract_call_fun_id(call_val)
+            let list<value> args ← extract_call_args(call_val)
+
+            if dst_id ≡ null or tf_id ≡ null {
+                return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_call", HAMMING_SPECIALIZED_RUST_PATH, "invalid call in loop body") }
+            }
+
+            let string tf_key ← "§"(tf_id)
+
+            if ctx.role_by_fun_id.has(tf_key) and ctx.role_by_fun_id[tf_key] ≡ adapter_chars.ROLE_ITER_NEXT {
+                if args.length() ≢ 1 {
+                    return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unexpected_arity", "fun:§"(tf_key), "`Iterator::next` expected 1 argument") }
+                }
+
+                let value ∪ none arg_p ← extract_operand_place(args[0])
+                let int ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
+
+                if arg_id ≡ null {
+                    return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_operand", HAMMING_SPECIALIZED_RUST_PATH, "`Iterator::next` argument must be a local mutable reference") }
+                }
+
+                let string cur_name ← resolve_local_binding(arg_id, ref_origin)
+                lines.append("§let §.OptionChar l_§ ← §.chars_next(mut §)"(indent, ctx.chars_alias, dst_id, ctx.chars_alias, cur_name))
+                continue
+            }
+
+            return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unmapped_foreign_call", "fun:§"(tf_key), "unmapped call `fun:§` in loop body"(tf_key)) }
+        }
+
+        let value sw_val ← value.get(kind, "Switch")
+
+        if sw_val ⊨ map<string, value> {
+            switch_stmts.append(sw_val)
+            continue
+        }
+
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_statement", HAMMING_SPECIALIZED_RUST_PATH, "unsupported statement in loop body") }
+    }
+
+    if pair_local_id ≡ null or switch_stmts.length() ≺ 2 {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_switch", HAMMING_SPECIALIZED_RUST_PATH, "expected option-pair tuple and two discriminant switches in loop body") }
+    }
+
+    let value outer_sw ← switch_stmts[0]
+    let value some_some_sw ← switch_stmts[1]
+    let value ∪ none left_none_blk ← find_variant_branch(outer_sw, 0)
+    let value ∪ none left_some_early_blk ← find_fallback_branch(outer_sw)
+    let value ∪ none some_some_blk ← find_variant_branch(some_some_sw, 1)
+
+    if left_none_blk ≡ null or left_some_early_blk ≡ null or some_some_blk ≡ null {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_switch", HAMMING_SPECIALIZED_RUST_PATH, "missing required discriminant switch arm in loop body") }
+    }
+
+    mut value ∪ none inner_right_sw ← null
+    let value ln_stmts_val ← value.get(left_none_blk, "statements")
+
+    if ln_stmts_val ⊨ list<value> {
+        let list<value> ln_stmts ↤ ln_stmts_val ⊥ []
+
+        for from ln_stmts let st {
+            let value k ← unwrap_untagged(value.get(st, "kind"))
+
+            if k ⊨ map<string, value> and value.get(k, "Switch") ⊨ map<string, value> {
+                if inner_right_sw ≡ null {
+                    inner_right_sw ← value.get(k, "Switch")
+                }
+            }
+        }
+    }
+
+    if inner_right_sw ≡ null {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_switch", HAMMING_SPECIALIZED_RUST_PATH, "missing inner right-option switch inside left-None arm") }
+    }
+
+    let value ∪ none none_none_blk ← find_variant_branch(inner_right_sw, 0)
+    let value ∪ none none_some_blk ← find_variant_branch(inner_right_sw, 1)
+
+    if none_none_blk ≡ null or none_some_blk ≡ null {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("unsupported_switch", HAMMING_SPECIALIZED_RUST_PATH, "missing None/None or None/Some arm") }
+    }
+
+    let StmtTranslateResult nn_res ← translate_return_branch_stmts(ctx, none_none_blk, empty, indent + "                ")
+
+    if ¬ nn_res.ok then return nn_res
+
+    let StmtTranslateResult ns_res ← translate_return_branch_stmts(ctx, none_some_blk, empty, indent + "                ")
+
+    if ¬ ns_res.ok then return ns_res
+
+    let StmtTranslateResult sn_res ← translate_return_branch_stmts(ctx, left_some_early_blk, empty, indent + "                ")
+
+    if ¬ sn_res.ok then return sn_res
+
+    if nn_res.lines.length() ≡ 0 or ns_res.lines.length() ≡ 0 or sn_res.lines.length() ≡ 0 {
+        return StmtTranslateResult { ok ← false, lines ← [], error ← hamming_diag("empty_return_branch", HAMMING_SPECIALIZED_RUST_PATH, "expected non-empty return statements in all three termination arms") }
+    }
+
+    let int left_pay_id ← 19
+    let int right_pay_id ← 20
+    let StmtTranslateResult ss_res ← translate_some_some_branch(ctx, some_some_blk, left_pay_id, right_pay_id, indent + "                ")
+
+    if ¬ ss_res.ok then return ss_res
+
+    lines.append("§let [l_§_0, l_§_1] ← l_§"(indent, pair_local_id, pair_local_id, pair_local_id))
+    lines.append("§match l_§_0 {"(indent, pair_local_id))
+    lines.append("§    case None {"(indent))
+    lines.append("§        match l_§_1 {"(indent, pair_local_id))
+    lines.append("§            case None {"(indent))
+
+    for from nn_res.lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§            }"(indent))
+    lines.append("§            case Some let ? {"(indent))
+
+    for from ns_res.lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§            }"(indent))
+    lines.append("§        }"(indent))
+    lines.append("§    }"(indent))
+    lines.append("§    case Some let l_§ {"(indent, left_pay_id))
+    lines.append("§        match l_§_1 {"(indent, pair_local_id))
+    lines.append("§            case None {"(indent))
+
+    for from sn_res.lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§            }"(indent))
+    lines.append("§            case Some let l_§ {"(indent, right_pay_id))
+
+    for from ss_res.lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§            }"(indent))
+    lines.append("§        }"(indent))
+    lines.append("§    }"(indent))
+    lines.append("§}"(indent))
+    return StmtTranslateResult { ok ← true, lines ← lines, error ← null }
+}
+
+fn translate_generic_hamming(TranslateContext ctx, string fun_key) → TranslateResult {
+    let value fun_obj ← ctx.fun_decls[fun_key]
+    let value structured ← value.get(value.get(fun_obj, "body"), "Structured")
+
+    if structured ⊭ map<string, value> {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("missing_structured_body", "fun:§"(fun_key), "specialized function `fun:§` missing Structured body"(fun_key)) }
+    }
+
+    let value locals_obj ← value.get(structured, "locals")
+    let list<int> params ← extract_param_locals(locals_obj)
+
+    if params.length() ≢ 2 {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unexpected_arity", "fun:§"(fun_key), "expected 2 parameters on `generic_hamming`, got §"(params.length())) }
+    }
+
+    let value body_stmts_val ← value.get(value.get(structured, "body"), "statements")
+
+    if body_stmts_val ⊭ list<value> {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("missing_statements", "fun:§"(fun_key), "`generic_hamming` body missing statement list") }
+    }
+
+    let list<value> stmts ↤ body_stmts_val ⊥ []
+    mut map<string, string> local_exprs ← empty
+    local_exprs["1"] ← "p_1"
+    local_exprs["2"] ← "p_2"
+    mut list<string> body_lines ← []
+    mut bool saw_loop ← false
+
+    for from stmts let st {
+        let value kind ← unwrap_untagged(value.get(st, "kind"))
+
+        if kind ⊨ string {
+            if kind ↦ string ⊥ "" ≡ "Nop" then continue
+
+            return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_statement", "fun:§"(fun_key), "unsupported top-level statement in `generic_hamming`") }
+        }
+
+        if kind ⊭ map<string, value> then continue
+
+        if value.get(kind, "StorageLive") ≢ null or value.get(kind, "StorageDead") ≢ null or value.get(kind, "Drop") ≢ null or value.get(kind, "Continue") ≢ null {
+            continue
+        }
+
+        let value asgn ← value.get(kind, "Assign")
+
+        if asgn ⊨ list<value> {
+            let list<value> parts ↤ asgn ⊥ []
+
+            if parts.length() ≢ 2 then continue
+
+            let int ∪ none dst_id ← find_local_index(parts[0])
+            let value rv ← unwrap_untagged(parts[1])
+
+            if dst_id ≡ null then continue
+
+            let value use_val ← value.get(rv, "Use")
+
+            if use_val ≢ null {
+                if is_scalar_bool_local(locals_obj, dst_id) or is_scalar_isize_local(locals_obj, dst_id) {
+                    continue
+                }
+
+                let string ∪ none c_usize ← extract_operand_const_usize(use_val)
+
+                if c_usize ≢ null {
+                    body_lines.append("    mut § l_§ ← §"(ctx.usize_type, dst_id, c_usize))
+                    continue
+                }
+
+                let value ∪ none op_p ← extract_operand_place(use_val)
+
+                if op_p ≢ null {
+                    let int ∪ none src_id ← find_local_index(op_p)
+
+                    if src_id ≢ null {
+                        local_exprs["§"(dst_id)] ← resolve_local_binding(src_id, local_exprs)
+                        continue
+                    }
+
+                    let list<int> ∪ none tproj ← extract_tuple_field_projection(op_p)
+
+                    if tproj ≢ null and tproj.length() ≡ 2 {
+                        body_lines.append("    mut §.CharsCursor l_§ ← copy l_§[§]"(ctx.chars_alias, dst_id, tproj[0], tproj[1]))
+                        continue
+                    }
+                }
+
+                return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_assign", "fun:§"(fun_key), "unsupported Use assignment in `generic_hamming` for local `_§`"(dst_id)) }
+            }
+
+            let value agg_val ← value.get(rv, "Aggregate")
+
+            if agg_val ≢ null {
+                let list<value> ops ← extract_aggregate_operands(agg_val)
+
+                if ops.length() ≡ 2 {
+                    let value ∪ none p0 ← extract_operand_place(ops[0])
+                    let value ∪ none p1 ← extract_operand_place(ops[1])
+                    let int ∪ none id0 ← when p0 ≢ null then find_local_index(p0) else null
+                    let int ∪ none id1 ← when p1 ≢ null then find_local_index(p1) else null
+
+                    if id0 ≡ null or id1 ≡ null {
+                        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "iterator tuple operands must be locals") }
+                    }
+
+                    body_lines.append("    let tuple<§.CharsCursor, §.CharsCursor> l_§ ← [l_§, l_§]"(ctx.chars_alias, ctx.chars_alias, dst_id, id0, id1))
+                    continue
+                }
+            }
+
+            return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_assign", "fun:§"(fun_key), "unsupported assignment in `generic_hamming` for local `_§`"(dst_id)) }
+        }
+
+        let value call_val ← value.get(kind, "Call")
+
+        if call_val ⊨ map<string, value> {
+            let int ∪ none dst_id ← find_local_index(value.get(call_val, "dest"))
+            let int ∪ none tf_id ← extract_call_fun_id(call_val)
+            let list<value> args ← extract_call_args(call_val)
+
+            if dst_id ≡ null or tf_id ≡ null {
+                return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_call", "fun:§"(fun_key), "invalid call in `generic_hamming`") }
+            }
+
+            let string tf_key ← "§"(tf_id)
+
+            if ctx.role_by_fun_id.has(tf_key) and ctx.role_by_fun_id[tf_key] ≡ adapter_chars.ROLE_INTO_ITER {
+                if args.length() ≢ 1 {
+                    return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unexpected_arity", "fun:§"(tf_key), "`IntoIterator::into_iter` expected 1 argument") }
+                }
+
+                let value ∪ none arg_p ← extract_operand_place(args[0])
+                let int ∪ none arg_id ← when arg_p ≢ null then find_local_index(arg_p) else null
+
+                if arg_id ≡ null {
+                    return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_operand", "fun:§"(fun_key), "`into_iter` argument must be a local") }
+                }
+
+                let string resolved_arg ← resolve_local_binding(arg_id, local_exprs)
+                body_lines.append("    let §.CharsCursor l_§ ← §.chars_into_iter(§)"(ctx.chars_alias, dst_id, ctx.chars_alias, resolved_arg))
+                continue
+            }
+
+            return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unmapped_foreign_call", "fun:§"(tf_key), "unmapped call target `fun:§` in `generic_hamming`"(tf_key)) }
+        }
+
+        let value loop_val ← value.get(kind, "Loop")
+
+        if loop_val ⊨ map<string, value> {
+            let StmtTranslateResult lres ← translate_loop_body(ctx, loop_val, locals_obj, "        ")
+
+            if ¬ lres.ok {
+                return TranslateResult { ok ← false, source ← "", error ← lres.error }
+            }
+
+            body_lines.append("    for ∞ {")
+
+            for from lres.lines let ln {
+                body_lines.append(ln)
+            }
+
+            body_lines.append("    }")
+            saw_loop ← true
+            continue
+        }
+
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("unsupported_statement", "fun:§"(fun_key), "unsupported statement in `generic_hamming`") }
+    }
+
+    if ¬ saw_loop {
+        return TranslateResult { ok ← false, source ← "", error ← hamming_diag("missing_loop", "fun:§"(fun_key), "`generic_hamming` missing structured Loop statement") }
+    }
+
+    mut list<string> lines ← []
+    lines.append("@ public")
+    lines.append("fn generic_hamming(§.CharsCursor p_1, §.CharsCursor p_2) → §.§ {"(ctx.chars_alias, ctx.chars_alias, ctx.adts_alias, ctx.result_adt_name))
+
+    for from body_lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("}")
+    return TranslateResult { ok ← true, source ← lines.join("\n"), error ← null }
+}
+
+fn build_foreign_call_accounts(map<string, value> fun_decls, adapter_chars.CharsAdapterReport chars_report, lower_usize_counter.HammingSliceMatch counter_match) → list<ForeignCallAccount> ⇥ diagnostic.Diagnostic {
+    mut map<string, adapter_chars.CharsResolvedAdapter> adapter_by_fid ← empty
+
+    for from chars_report.resolved let r {
+        adapter_by_fid[r.target_id] ← r
+    }
+
+    let list<string> fkeys ← sort via asc from fun_decls.keys()
+    mut list<ForeignCallAccount> accounts ← []
+
+    for from fkeys let fk {
+        let string tid ← "fun:§"(fk)
+        let value fobj ← fun_decls[fk]
+        let string rust_path ← format_item_path(fobj)
+        let string bkind ← body_kind_of_fun(fobj)
+        let string ∪ none lang_item ← lang_item_of_fun(fobj)
+
+        if bkind ≡ "Structured" {
+            let string mapped ← when rust_path ≡ HAMMING_ENTRY_RUST_PATH then "hamming" else "generic_hamming"
+            accounts.append(ForeignCallAccount { typed_id ← tid, rust_path ← rust_path, body_kind ← bkind, referenced ← true, disposition ← DISPOSITION_TRANSLATED_BODY, mapped_symbol ← mapped, adapter_module ← GENERATED_FILE_REL, notes ← "translated directly from typed LLBC Structured body" })
+            continue
+        }
+
+        if adapter_by_fid.has(tid) {
+            let adapter_chars.CharsResolvedAdapter ad ← adapter_by_fid[tid]
+            accounts.append(ForeignCallAccount { typed_id ← tid, rust_path ← rust_path, body_kind ← bkind, referenced ← true, disposition ← DISPOSITION_ADAPTER, mapped_symbol ← ad.faber_symbol, adapter_module ← CHARS_ADAPTER_REL, notes ← "reviewed Chars cursor adapter (no normalization, no U+FFFD replacement)" })
+            continue
+        }
+
+        if tid ≡ counter_match.intrinsic_typed_id {
+            accounts.append(ForeignCallAccount { typed_id ← tid, rust_path ← rust_path, body_kind ← bkind, referenced ← true, disposition ← DISPOSITION_CHECKED_INTRINSIC, mapped_symbol ← "checked_add_usize", adapter_module ← GENERATED_FILE_REL, notes ← "lowered to checked trapping usize increment via lower_usize_counter" })
+            continue
+        }
+
+        if counter_match.panic_typed_id ≢ null and tid ≡ counter_match.panic_typed_id {
+            accounts.append(ForeignCallAccount { typed_id ← tid, rust_path ← rust_path, body_kind ← bkind, referenced ← true, disposition ← DISPOSITION_CHECKED_PANIC, mapped_symbol ← "checked_add_usize (trap)", adapter_module ← GENERATED_FILE_REL, notes ← "folded overflow Assert panic edge into trapping checked increment" })
+            continue
+        }
+
+        if lang_item ≢ null and lang_item ≡ "PanicInCleanup" {
+            accounts.append(ForeignCallAccount { typed_id ← tid, rust_path ← rust_path, body_kind ← bkind, referenced ← false, disposition ← DISPOSITION_UNREFERENCED_LANG_ITEM, mapped_symbol ← "", adapter_module ← "", notes ← "declared compiler lang_item PanicInCleanup with zero call/assert/unwind references" })
+            continue
+        }
+
+        throw hamming_diag("unaccounted_foreign_item", tid, "unaccounted foreign item `§` (`§`, body_kind=`§`)"(tid, rust_path, bkind))
+    }
+
+    return accounts
+}
+
+fn foreign_account_to_value(ForeignCallAccount a) → value {
+    mut map<string, value> obj ← empty
+    obj["adapter_module"] ← a.adapter_module ↦ value
+    obj["body_kind"] ← a.body_kind ↦ value
+    obj["disposition"] ← a.disposition ↦ value
+    obj["mapped_symbol"] ← a.mapped_symbol ↦ value
+    obj["notes"] ← a.notes ↦ value
+    obj["referenced"] ← a.referenced ↦ value
+    obj["rust_path"] ← a.rust_path ↦ value
+    obj["typed_id"] ← a.typed_id ↦ value
+    return obj ↦ value
+}
+
+fn specialization_to_value(ApiSpecialization s) → value {
+    mut map<string, value> obj ← empty
+    obj["char_faber_type"] ← s.char_faber_type ↦ value
+    obj["concrete_return_faber"] ← s.concrete_return_faber ↦ value
+    obj["concrete_return_rust"] ← s.concrete_return_rust ↦ value
+    obj["entry_faber_name"] ← s.entry_faber_name ↦ value
+    obj["entry_rust_path"] ← s.entry_rust_path ↦ value
+    obj["monomorphized"] ← s.monomorphized ↦ value
+    obj["overflow_checks"] ← s.overflow_checks ↦ value
+    obj["pointer_width_bits"] ← s.pointer_width_bits ↦ value
+    obj["specialized_faber_name"] ← s.specialized_faber_name ↦ value
+    obj["specialized_rust_path"] ← s.specialized_rust_path ↦ value
+    obj["target"] ← s.target ↦ value
+    obj["unresolved_generics_exposed"] ← s.unresolved_generics_exposed ↦ value
+    obj["usize_faber_type"] ← s.usize_faber_type ↦ value
+    return obj ↦ value
+}
+
+fn tuple_summary_to_value(TupleCheckSummary t) → value {
+    mut map<string, value> obj ← empty
+    obj["element_summary"] ← t.element_summary ↦ value
+    obj["field_count"] ← t.field_count ↦ value
+    obj["typed_id"] ← t.typed_id ↦ value
+    obj["verified_by_lower_tuple"] ← t.verified_by_lower_tuple ↦ value
+    return obj ↦ value
+}
+
+fn build_report_json(string package_name, VerifiedProvenance prov, string llbc_sha256, int llbc_bytes, ApiSpecialization spec, list<ForeignCallAccount> accounts, admit_iter_borrow.IterBorrowReport borrow_report, adapter_chars.CharsAdapterReport chars_report, lower_discriminant.PairMatchPlan pair_plan, lower_usize_counter.HammingSliceMatch counter_match, list<TupleCheckSummary> tuple_checks, list<map<string, value>> file_digests) → string {
+    mut list<value> fvals ← []
+
+    for from accounts let a {
+        fvals.append(foreign_account_to_value(a))
+    }
+
+    mut list<value> tvals ← []
+
+    for from tuple_checks let t {
+        tvals.append(tuple_summary_to_value(t))
+    }
+
+    mut list<value> dvals ← []
+
+    for from file_digests let d {
+        dvals.append(d ↦ value)
+    }
+
+    mut map<string, value> src_obj ← empty
+    src_obj["charon_version"] ← prov.charon_version ↦ value
+    src_obj["crate_manifest_sha256"] ← opt_str_val(prov.crate_manifest_sha256)
+    src_obj["crate_name"] ← opt_str_val(prov.crate_name)
+    src_obj["crate_source_sha256"] ← opt_str_val(prov.crate_source_sha256)
+    src_obj["digest_verified"] ← prov.digest_verified ↦ value
+    src_obj["llbc_byte_length"] ← llbc_bytes ↦ value
+    src_obj["llbc_sha256"] ← llbc_sha256 ↦ value
+    src_obj["notice_file"] ← opt_str_val(prov.notice_file)
+    src_obj["notice_origin"] ← opt_str_val(prov.notice_origin)
+    src_obj["notice_sha256"] ← opt_str_val(prov.notice_sha256)
+    src_obj["notice_verified"] ← prov.notice_verified ↦ value
+    src_obj["source_id"] ← opt_str_val(prov.source_id)
+    mut map<string, value> pkg_obj ← empty
+    pkg_obj["kind"] ← "lib" ↦ value
+    pkg_obj["name"] ← package_name ↦ value
+    pkg_obj["targets"] ← ["clif" ↦ value] ↦ value
+    mut map<string, value> borrow_obj ← empty
+    borrow_obj["admitted"] ← borrow_report.admitted ↦ value
+    borrow_obj["classified_count"] ← borrow_report.classified.length() ↦ value
+    borrow_obj["refusal_count"] ← borrow_report.refusals.length() ↦ value
+    mut map<string, value> disc_obj ← empty
+    disc_obj["adt_name"] ← pair_plan.adt_faber_name ↦ value
+    disc_obj["case_count"] ← pair_plan.cases.length() ↦ value
+    disc_obj["tuple_local_id"] ← pair_plan.tuple_local_id ↦ value
+    disc_obj["verified_payload_read_count"] ← pair_plan.verified_payload_reads.length() ↦ value
+    disc_obj["verified_switch_count"] ← pair_plan.verified_switch_count ↦ value
+    mut map<string, value> ctr_obj ← empty
+    ctr_obj["assert_stmt_id"] ← counter_match.assert_stmt_id ↦ value
+    ctr_obj["call_stmt_id"] ← counter_match.call_stmt_id ↦ value
+    ctr_obj["counter_local_id"] ← counter_match.counter_local_id ↦ value
+    ctr_obj["intrinsic_typed_id"] ← counter_match.intrinsic_typed_id ↦ value
+    ctr_obj["panic_typed_id"] ← opt_str_val(counter_match.panic_typed_id)
+    ctr_obj["usize_type"] ← counter_match.target_width!usize_type ↦ value
+    mut map<string, value> root ← empty
+    root["api_specialization"] ← specialization_to_value(spec)
+    root["borrow_admission"] ← borrow_obj ↦ value
+    root["chars_adapter"] ← adapter_chars.chars_adapter_report_to_value(chars_report)
+    root["checked_counter"] ← ctr_obj ↦ value
+    root["discriminant_plan"] ← disc_obj ↦ value
+    root["files"] ← dvals ↦ value
+    root["foreign_calls"] ← fvals ↦ value
+    root["package"] ← pkg_obj ↦ value
+    root["schema_version"] ← HAMMING_SCHEMA_VERSION ↦ value
+    root["source"] ← src_obj ↦ value
+    root["tool"] ← HAMMING_TOOL_NAME ↦ value
+    root["tool_version"] ← HAMMING_TOOL_VERSION ↦ value
+    root["tuples"] ← tvals ↦ value
+
+    do {
+        let json doc ↤ root
+        return json_codec.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        panic "charon-import: failed to serialize hamming import-report.json: §"(err)
+    }
+}
+
+fn file_digest_entry(string rel_path, string content) → map<string, value> {
+    mut map<string, value> obj ← empty
+    obj["byte_length"] ← utf8_byte_length(content) ↦ value
+    obj["path"] ← rel_path ↦ value
+    obj["sha256"] ← sha256_hex_text(content) ↦ value
+    return obj
+}
+
+fn verify_staged_file(string faber_bin, string file_path) → diagnostic.Diagnostic ∪ none {
+    do {
+        let value raw ← process.capture([faber_bin, "check", "--lower", file_path])
+        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr_text ← value.get(raw, "stderr") ↦ string ⊥ ""
+            let string stdout_text ← value.get(raw, "stdout") ↦ string ⊥ ""
+            return hamming_diag("faber_check_failed", file_path, "`faber check --lower` failed (status §): §"(status, stderr_text + stdout_text))
+        }
+
+        return null
+    }
+    catch err {
+        return hamming_diag("faber_check_unavailable", file_path, "failed to invoke `§ check --lower`: §"(faber_bin, err))
+    }
+}
+
+fn assemble_generated_source(string counter_helper_src, string generic_hamming_src, string wrapper_hamming_src) → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append("# Generated by charon-import (Issue #464) from pinned monomorphic `strsim 0.11.1` LLBC.")
+    lines.append("# Both `generic_hamming` and `hamming` are translated directly from typed LLBC bodies.")
+    lines.append("# No Hamming algorithm logic lives in any adapter.")
+    lines.append("")
+    lines.append(«import from "§" let chars_cursor»(CHARS_ADAPTER_IMPORT_PATH))
+    lines.append("")
+    lines.append(«import from "§" let adts»(ADTS_IMPORT_PATH))
+    lines.append("")
+    lines.append(counter_helper_src)
+    lines.append("")
+    lines.append(generic_hamming_src)
+    lines.append("")
+    lines.append(wrapper_hamming_src)
+    return lines.join("\n") + "\n"
+}
+
+fn resolve_stage_dir(string dest_dir) → string {
+    mut string clean ← dest_dir
+
+    if dest_dir.ends_with("/") and dest_dir.length() ≻ 1 {
+        clean ← dest_dir.slice(0, dest_dir.length() - 1) ⊥ dest_dir
+    }
+
+    let string stamp ← "§-§"(process.pid(), time.monotonic())
+    return "§.stage-§"(clean, stamp)
+}
+
+@ public
+fn import_hamming_package(HammingImportOptions opts) → HammingImportResult {
+    let string pkg_name ← opts.package_name.trim()
+    mut string clean_dest ← opts.dest_dir
+
+    if opts.dest_dir.ends_with("/") and opts.dest_dir.length() ≻ 1 {
+        clean_dest ← opts.dest_dir.slice(0, opts.dest_dir.length() - 1) ⊥ opts.dest_dir
+    }
+
+    if ¬ package_emit.is_valid_package_name(pkg_name) {
+        return hamming_fail(pkg_name, clean_dest, package_emit.REASON_INVALID_PACKAGE_NAME, pkg_name, "invalid package name `§`"(pkg_name), diagnostic.EXIT_USAGE)
+    }
+
+    if fs.exists(clean_dest) {
+        return hamming_fail(pkg_name, clean_dest, package_emit.REASON_DEST_EXISTS, clean_dest, "destination already exists: §"(clean_dest), diagnostic.EXIT_USAGE)
+    }
+
+    mut list<b8> raw_bytes ← []
+
+    do {
+        raw_bytes ← read_file_bytes_safe(opts.llbc_path)
+    }
+    catch err {
+        return hamming_fail(pkg_name, clean_dest, "llbc_read_failed", opts.llbc_path, err, diagnostic.EXIT_IO)
+    }
+
+    if raw_bytes.length() ≻ opts.max_bytes {
+        return hamming_fail(pkg_name, clean_dest, "llbc_too_large", opts.llbc_path, "LLBC byte length § exceeds limit §"(raw_bytes.length(), opts.max_bytes), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let validate.JsonScanResult scan ← validate.scan_json_limits(opts.llbc_path, raw_bytes, opts.max_depth)
+
+    if scan.error ≢ null {
+        return hamming_fail(pkg_name, clean_dest, "llbc_scan_failed", opts.llbc_path, scan.error!message, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string llbc_sha256 ← sha256_hex_bytes(raw_bytes)
+    mut string raw_text ← ""
+
+    do {
+        raw_text ← read_file_text_safe(opts.llbc_path)
+    }
+    catch err {
+        return hamming_fail(pkg_name, clean_dest, "llbc_read_failed", opts.llbc_path, err, diagnostic.EXIT_IO)
+    }
+
+    mut value llbc_tree ← null
+
+    do {
+        llbc_tree ← parse_json_object(raw_text, opts.llbc_path)
+    }
+    catch err {
+        return hamming_fail(pkg_name, clean_dest, "llbc_parse_failed", opts.llbc_path, err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string ∪ none llbc_charon ← get_opt_string(llbc_tree, "charon_version")
+
+    if llbc_charon ≡ null or ¬ validate.charon_version_matches_pinned(llbc_charon) {
+        return hamming_fail(pkg_name, clean_dest, "charon_version_unsupported", opts.llbc_path, "unsupported or missing Charon version in LLBC", diagnostic.EXIT_DATA_ERR)
+    }
+
+    mut VerifiedProvenance prov ← VerifiedProvenance { charon_version ← llbc_charon, source_id ← null, crate_name ← null, crate_manifest_sha256 ← null, crate_source_sha256 ← null, notice_origin ← null, notice_file ← null, notice_sha256 ← null, digest_verified ← false, notice_verified ← false, notice_text ← null }
+
+    do {
+        prov ← verify_provenance_and_notice(opts, llbc_sha256, raw_bytes.length(), llbc_charon)
+    }
+    catch err {
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊭ map<string, value> {
+        return hamming_fail(pkg_name, clean_dest, "missing_translated", opts.llbc_path, "LLBC missing `translated` object", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let map<string, value> fun_decls ← collect_ok_decls(translated, "fun_decls")
+    let map<string, value> type_decls ← collect_ok_decls(translated, "type_decls")
+    let diagnostic.Diagnostic ∪ none gen_err ← verify_no_unresolved_generics(fun_decls, type_decls)
+
+    if gen_err ≢ null {
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← gen_err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let string ∪ none entry_fk ← find_fun_id_by_tail(fun_decls, "hamming", "strsim")
+    let string ∪ none spec_fk ← find_fun_id_by_tail(fun_decls, "generic_hamming", "strsim")
+
+    if entry_fk ≡ null or spec_fk ≡ null {
+        return hamming_fail(pkg_name, clean_dest, "missing_entry_function", HAMMING_ENTRY_RUST_PATH, "could not locate `strsim::hamming` and `strsim::generic_hamming` in LLBC", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string entry_tid ← "fun:§"(entry_fk)
+    let string spec_tid ← "fun:§"(spec_fk)
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let reach.ReachGraph reach_graph ← reach.trace_reachable(llbc_tree, decl_index, [entry_tid])
+    let generics.TargetWidthResult tw_res ← generics.resolve_target_width(llbc_tree, opts.expected_pointer_width)
+
+    if tw_res.error ≢ null or tw_res.info ≡ null {
+        let diagnostic.Diagnostic err ← tw_res.error ⁇ hamming_diag("target_width_failed", null, "failed to resolve target pointer width")
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let generics.TargetWidthInfo width_info ← tw_res.info
+    let admit_iter_borrow.IterBorrowReport borrow_report ← admit_iter_borrow.classify_iter_borrows(llbc_tree, decl_index, reach_graph, width_info)
+
+    if ¬ borrow_report.admitted {
+        let diagnostic.Diagnostic err ← when borrow_report.diagnostics.length() ≻ 0 then borrow_report.diagnostics[0] else hamming_diag("iter_borrow_rejected", entry_tid, "iterator borrow admission failed")
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let adapter_chars.CharsAdapterReport chars_report ← adapter_chars.resolve_chars_adapters(llbc_tree, adapter_chars.default_chars_adapter_options())
+
+    if ¬ chars_report.ok {
+        let diagnostic.Diagnostic err ← when chars_report.blockers.length() ≻ 0 then chars_report.blockers[0] else hamming_diag("chars_adapter_failed", entry_tid, "Chars cursor adapter resolution failed")
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut map<string, string> role_by_fun_id ← empty
+
+    for from chars_report.resolved let r {
+        if r.target_id.starts_with("fun:") {
+            let string fk ← r.target_id.slice(4, r.target_id.length()) ⊥ ""
+            role_by_fun_id[fk] ← r.role
+        }
+    }
+
+    let lower_adt.AdtLoweringResult full_adts ← lower_adt.lower_adts(llbc_tree, [7, 2], opts.expected_pointer_width)
+
+    if ¬ full_adts.ok {
+        let diagnostic.Diagnostic err ← when full_adts.diagnostics.length() ≻ 0 then full_adts.diagnostics[0] else hamming_diag("adt_lowering_failed", entry_tid, "ADT lowering failed")
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let lower_adt.AdtLoweringResult public_adts ← lower_adt.lower_adts(llbc_tree, [2], opts.expected_pointer_width)
+
+    if ¬ public_adts.ok or ¬ public_adts.by_def_id.has("2") or ¬ public_adts.by_def_id.has("3") {
+        return hamming_fail(pkg_name, clean_dest, "adt_lowering_failed", "type:2", "expected Result and StrSimError concrete ADTs", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let lower_discriminant.PairMatchPlanResult plan_res ← lower_discriminant.extract_pair_match_plan(llbc_tree, full_adts, spec_tid)
+
+    if ¬ plan_res.ok or plan_res.plan ≡ null {
+        let diagnostic.Diagnostic err ← plan_res.error ⁇ hamming_diag("discriminant_plan_failed", spec_tid, "discriminant plan extraction failed")
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let lower_discriminant.PairMatchPlan pair_plan ← plan_res.plan
+    let lower_usize_counter.HammingSliceMatch counter_match ← lower_usize_counter.recognize_hamming_counter_in_function(llbc_tree, spec_tid, opts.expected_pointer_width, true)
+
+    if ¬ counter_match.ok or counter_match.op ≡ null {
+        let diagnostic.Diagnostic err ← counter_match.error ⁇ hamming_diag("counter_lowering_failed", spec_tid, "checked usize counter recognition failed")
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut list<TupleCheckSummary> tuple_checks ← []
+
+    do {
+        tuple_checks ← verify_tuple_layouts(llbc_tree, type_decls, full_adts)
+    }
+    catch err {
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut list<ForeignCallAccount> accounts ← []
+
+    do {
+        accounts ← build_foreign_call_accounts(fun_decls, chars_report, counter_match)
+    }
+    catch err {
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let lower_adt.LoweredAdt res_adt ← public_adts.by_def_id["2"]
+    let lower_adt.LoweredAdt err_adt ← public_adts.by_def_id["3"]
+    let lower_adt.AdtVariant ∪ none ok_var ← lower_adt.lookup_variant_by_id(res_adt, 0)
+    let lower_adt.AdtVariant ∪ none err_var ← lower_adt.lookup_variant_by_id(res_adt, 1)
+    let lower_adt.AdtVariant ∪ none diff_var ← lower_adt.lookup_variant_by_id(err_adt, 0)
+
+    if ok_var ≡ null or err_var ≡ null or diff_var ≡ null {
+        return hamming_fail(pkg_name, clean_dest, "adt_variant_missing", "type:2", "expected Ok/Err/DifferentLengthArgs variants on concrete ADTs", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string counter_helper_name ← "checked_add_usize"
+    let TranslateContext tctx ← TranslateContext { llbc_root ← llbc_tree, fun_decls ← fun_decls, type_decls ← type_decls, role_by_fun_id ← role_by_fun_id, adts_by_id ← public_adts.by_def_id, counter_match ← counter_match, result_adt_name ← res_adt.faber_name, ok_ctor_name ← ok_var.constructor_name, err_ctor_name ← err_var.constructor_name, err_variant_ctor_name ← diff_var.constructor_name, chars_alias ← "chars_cursor", adts_alias ← "adts", counter_helper_name ← counter_helper_name, usize_type ← width_info.usize_type }
+    let TranslateResult gen_res ← translate_generic_hamming(tctx, spec_fk)
+
+    if ¬ gen_res.ok {
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← gen_res.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let TranslateResult wrap_res ← translate_wrapper_function(tctx, entry_fk)
+
+    if ¬ wrap_res.ok {
+        return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← [], specialization ← null, import_report_json ← "", import_report_sha256 ← "", error ← wrap_res.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let lower_usize_counter.LoweredUsizeCounterOp ∪ none maybe_ctr_op ← counter_match.op
+
+    if maybe_ctr_op ≡ null {
+        return hamming_fail(pkg_name, clean_dest, "counter_lowering_failed", spec_tid, "checked usize counter op missing", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let string counter_helper_src ← lower_usize_counter.render_checked_increment_fn(maybe_ctr_op, counter_helper_name, false)
+    let string generated_src ← assemble_generated_source(counter_helper_src, gen_res.source, wrap_res.source)
+    let string manifest_src ← package_emit.render_library_manifest(pkg_name, opts.locale, ["clif"])
+    let string adts_src ← public_adts.faber_source
+    let string adapter_src ← chars_report.emitted_source
+    let value rc_obj ← value.get(translated, "runtime_checks")
+    let bool overflow_checks ← get_opt_bool(rc_obj, "overflow_checks", true)
+    let ApiSpecialization spec ← ApiSpecialization { entry_rust_path ← HAMMING_ENTRY_RUST_PATH, entry_faber_name ← "hamming", specialized_rust_path ← HAMMING_SPECIALIZED_RUST_PATH + "::<Chars, Chars, char, char>", specialized_faber_name ← "generic_hamming", monomorphized ← true, target ← width_info.target, pointer_width_bits ← width_info.pointer_width_bits, usize_faber_type ← width_info.usize_type, char_faber_type ← "u32", concrete_return_rust ← "Result<usize, StrSimError>", concrete_return_faber ← res_adt.faber_name, unresolved_generics_exposed ← false, overflow_checks ← overflow_checks }
+    mut list<map<string, value>> digests ← [file_digest_entry(MANIFEST_FILE_NAME, manifest_src), file_digest_entry(CHARS_ADAPTER_REL, adapter_src), file_digest_entry(ADTS_FILE_REL, adts_src), file_digest_entry(GENERATED_FILE_REL, generated_src)]
+    mut list<string> emitted_paths ← [MANIFEST_FILE_NAME, CHARS_ADAPTER_REL, ADTS_FILE_REL, GENERATED_FILE_REL]
+
+    if prov.notice_text ≢ null {
+        let string ntxt ← prov.notice_text
+        digests.append(file_digest_entry(NOTICE_FILE_NAME, ntxt))
+        emitted_paths.append(NOTICE_FILE_NAME)
+    }
+
+    let list<map<string, value>> sorted_digests ← sort via asc from digests let d {
+        return d["path"] ↦ string ⊥ ""
+    }
+    let string report_json ← build_report_json(pkg_name, prov, llbc_sha256, raw_bytes.length(), spec, accounts, borrow_report, chars_report, pair_plan, counter_match, tuple_checks, sorted_digests)
+    let string report_sha256 ← sha256_hex_text(report_json)
+    let string stage_dir ← resolve_stage_dir(clean_dest)
+
+    do {
+        mkdir_all_safe(fs.join([stage_dir, "src", "adapters"]))
+        write_file_text_safe(fs.join([stage_dir, MANIFEST_FILE_NAME]), manifest_src)
+        write_file_text_safe(fs.join([stage_dir, ADTS_FILE_REL]), adts_src)
+        write_file_text_safe(fs.join([stage_dir, CHARS_ADAPTER_REL]), adapter_src)
+        write_file_text_safe(fs.join([stage_dir, GENERATED_FILE_REL]), generated_src)
+        write_file_text_safe(fs.join([stage_dir, REPORT_FILE_NAME]), report_json)
+
+        if prov.notice_text ≢ null {
+            let string ntxt ← prov.notice_text
+            write_file_text_safe(fs.join([stage_dir, NOTICE_FILE_NAME]), ntxt)
+        }
+    }
+    catch err {
+        cleanup_dir(stage_dir)
+        return hamming_fail(pkg_name, clean_dest, package_emit.REASON_STAGE_IO, stage_dir, err, diagnostic.EXIT_IO)
+    }
+
+    let string faber_bin ← when opts.faber_bin ≢ null then opts.faber_bin else "faber"
+    let list<string> to_check ← [fs.join([stage_dir, ADTS_FILE_REL]), fs.join([stage_dir, CHARS_ADAPTER_REL]), fs.join([stage_dir, GENERATED_FILE_REL])]
+
+    for from to_check let check_path {
+        let diagnostic.Diagnostic ∪ none cerr ← verify_staged_file(faber_bin, check_path)
+
+        if cerr ≢ null {
+            cleanup_dir(stage_dir)
+            return HammingImportResult { ok ← false, package_name ← pkg_name, dest ← clean_dest, report_path ← "", notice_path ← "", generated_files ← [], foreign_calls ← accounts, specialization ← spec, import_report_json ← report_json, import_report_sha256 ← report_sha256, error ← cerr, exit_code ← diagnostic.EXIT_VERIFY }
+        }
+    }
+
+    if fs.exists(clean_dest) {
+        cleanup_dir(stage_dir)
+        return hamming_fail(pkg_name, clean_dest, package_emit.REASON_DEST_EXISTS, clean_dest, "destination already exists: §"(clean_dest), diagnostic.EXIT_USAGE)
+    }
+
+    do {
+        fs.rename(stage_dir, clean_dest)
+    }
+    catch err {
+        cleanup_dir(stage_dir)
+        return hamming_fail(pkg_name, clean_dest, package_emit.REASON_PROMOTE_IO, clean_dest, "failed to promote staged package: §"(err), diagnostic.EXIT_IO)
+    }
+
+    let string final_notice ← when prov.notice_text ≢ null then fs.join([clean_dest, NOTICE_FILE_NAME]) else ""
+    let list<string> sorted_paths ← sort via asc from emitted_paths
+    return HammingImportResult { ok ← true, package_name ← pkg_name, dest ← clean_dest, report_path ← fs.join([clean_dest, REPORT_FILE_NAME]), notice_path ← final_notice, generated_files ← sorted_paths, foreign_calls ← accounts, specialization ← spec, import_report_json ← report_json, import_report_sha256 ← report_sha256, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
++++ faber test
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:time"
+
+fn cleanup_test_dir(string path) → void {
+    if ¬ fs.exists(path) then return
+
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn make_temp_dir(string label) → string {
+    let string base ← fs.temp_dir()
+    return fs.join([base, "charon-hamming-unit-§-§-§"(label, process.pid(), time.monotonic())])
+}
+
+fn find_repo_fixture(string rel) → string {
+    let string p1 ← rel
+
+    if fs.exists(p1) then return p1
+
+    let string p2 ← "../../" + rel
+
+    if fs.exists(p2) then return p2
+
+    panic "could not locate fixture `§`"(rel)
+}
+
+describe "hamming end-to-end importer" {
+    test "imports real strsim hamming fixture into verified standalone library" {
+        let string work ← make_temp_dir("real")
+        let string dest ← fs.join([work, "strsim-hamming"])
+        let string llbc ← find_repo_fixture("fixtures/charon/hamming/specialized.llbc.json")
+        let string prov ← find_repo_fixture("fixtures/charon/hamming/specialized.provenance.json")
+        let string notice ← find_repo_fixture("fixtures/charon/hamming/NOTICE")
+        let HammingImportOptions opts ← default_hamming_import_options(llbc, prov, notice, dest)
+        let HammingImportResult res ← import_hamming_package(opts)
+        assert res.ok
+        assert res.exit_code ≡ 0
+        assert res.specialization ≢ null
+        let ApiSpecialization spec ← res.specialization
+        assert spec.monomorphized
+        assert spec.pointer_width_bits ≡ 64
+        assert spec.usize_faber_type ≡ "u64"
+        assert spec.concrete_return_faber ≡ "ResultU64StrSimError"
+        assert ¬ spec.unresolved_generics_exposed
+        assert res.foreign_calls.length() ≡ 9
+        let string adapter_src ← fs.read_file<string>(fs.join([dest, CHARS_ADAPTER_REL])) ⊥ ""
+        assert ¬ adapter_src.contains("hamming")
+        let string gen_src ← fs.read_file<string>(fs.join([dest, GENERATED_FILE_REL])) ⊥ ""
+        assert gen_src.contains("fn generic_hamming(")
+        assert gen_src.contains("fn hamming(")
+        assert gen_src.contains("chars_cursor.char_ne(")
+        assert gen_src.contains("checked_add_usize(")
+        assert fs.exists(fs.join([dest, NOTICE_FILE_NAME]))
+        assert fs.exists(fs.join([dest, REPORT_FILE_NAME]))
+        cleanup_test_dir(work)
+    }
+
+    test "produces deterministic output and report across separate destinations" {
+        let string work ← make_temp_dir("det")
+        let string dest_a ← fs.join([work, "pkg-a"])
+        let string dest_b ← fs.join([work, "pkg-b"])
+        let string llbc ← find_repo_fixture("fixtures/charon/hamming/specialized.llbc.json")
+        let string prov ← find_repo_fixture("fixtures/charon/hamming/specialized.provenance.json")
+        let string notice ← find_repo_fixture("fixtures/charon/hamming/NOTICE")
+        let HammingImportResult res_a ← import_hamming_package(default_hamming_import_options(llbc, prov, notice, dest_a))
+        let HammingImportResult res_b ← import_hamming_package(default_hamming_import_options(llbc, prov, notice, dest_b))
+        assert res_a.ok and res_b.ok
+        assert res_a.import_report_sha256 ≡ res_b.import_report_sha256
+        assert (fs.read_file<string>(fs.join([dest_a, GENERATED_FILE_REL])) ⊥ "") ≡ (fs.read_file<string>(fs.join([dest_b, GENERATED_FILE_REL])) ⊥ "")
+        cleanup_test_dir(work)
+    }
+
+    test "fails closed on mismatched pointer width and occupied destination" {
+        let string work ← make_temp_dir("fail")
+        let string dest_bad ← fs.join([work, "bad-width"])
+        let string llbc ← find_repo_fixture("fixtures/charon/hamming/specialized.llbc.json")
+        let HammingImportResult r_width ← import_hamming_package(HammingImportOptions { llbc_path ← llbc, provenance_path ← null, notice_path ← null, dest_dir ← dest_bad, package_name ← HAMMING_DEFAULT_PACKAGE, locale ← "en", max_bytes ← 262144, max_depth ← 128, expected_pointer_width ← 32, faber_bin ← null })
+        assert ¬ r_width.ok
+        assert ¬ fs.exists(dest_bad)
+        let string dest_occ ← fs.join([work, "occupied"])
+        fs.create_dir(dest_occ) ⊥ pass
+        let HammingImportResult r_occ ← import_hamming_package(default_hamming_import_options(llbc, null, null, dest_occ))
+        assert ¬ r_occ.ok
+        assert r_occ.error ≢ null
+        cleanup_test_dir(work)
+    }
+}
