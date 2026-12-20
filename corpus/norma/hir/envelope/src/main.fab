@@ -1420,13 +1420,14 @@ fn all_types_and_indices_test(string fixture, envelope.Limits budget) → void �
     # 12 IndexExpr variants (indices 0..=11)
     let string idx ← "(indices (literal 4) (param \"T\") (runtime (scalar-binding (def user 0))) (length-range 1 8 " + "#true) (affine 0 +2) (divide 0 2) (tuple 0 1) (infer 3) (unspecified) (add 0 1) (subtract 1 0) (scale 0 3))"
 
-    # Remaining 42 Type variants added after the 18 primitives (0..=17) => total 60!
+    # Remaining 43 Type variants added after the 18 primitives (0..=17) => total 77 entries covering all 60 Type variants!
     let string more_types ← "(primitive decimal)" +
         " (tensor-edge-policy clamp)" +
         " (sized-instant millis)" +
         " (sized-numeric int i32)" +
         " (policy-float trapping f32)" +
         " (modular-word (unsigned-bits 24))" +
+        " (saturating-word (unsigned-bits 24))" +
         " (bits (bits-width 24))" +
         " (rational)" +
         " (ranged-int trapping i32 0 10)" +
@@ -1487,7 +1488,7 @@ fn all_types_and_indices_test(string fixture, envelope.Limits budget) → void �
     let envelope.Envelope env ← hir.decode(full_src ↦ list<b8>, owner, big)
     let types.Tables tables ← hir.decode_tables(env)
     assert tables.index_count ≡ 12
-    assert tables.type_count ≡ 76
+    assert tables.type_count ≡ 77
 
     # Check every index variant decodes without error.
     for range 0 ‥ 12 let i {
@@ -1508,21 +1509,28 @@ fn all_types_and_indices_test(string fixture, envelope.Limits budget) → void �
         case _ { panic "expected unspecified index" }
     }
 
-    # Check every single one of the 76 type entries (covering all 60 variants) decodes.
-    for range 0 ‥ 76 let i {
+    # Check every single one of the 77 type entries (covering all 60 variants) decodes.
+    for range 0 ‥ 77 let i {
         hir.type_of(tables, envelope.TypeId { owner = owner, index = i })
     }
 
-    let types.TypeNode ty28 ← hir.type_of(tables, envelope.TypeId { owner = owner, index = 28 })
+    let types.TypeNode ty23 ← hir.type_of(tables, envelope.TypeId { owner = owner, index = 23 })
 
-    match ty28 {
+    match ty23 {
+        case Scalar let kind, detail, width_node, node { assert kind ≡ "saturating-word" }
+        case _ { panic "expected saturating-word" }
+    }
+
+    let types.TypeNode ty29 ← hir.type_of(tables, envelope.TypeId { owner = owner, index = 29 })
+
+    match ty29 {
         case Array let element { assert element.index ≡ 1 }
         case _ { panic "expected array" }
     }
 
-    let types.TypeNode ty75 ← hir.type_of(tables, envelope.TypeId { owner = owner, index = 75 })
+    let types.TypeNode ty76 ← hir.type_of(tables, envelope.TypeId { owner = owner, index = 76 })
 
-    match ty75 {
+    match ty76 {
         case SymbolicDecimal let width, scale {
             assert width.index ≡ 0
             assert scale.index ≡ 0
@@ -1759,6 +1767,8 @@ main {
     assert outcome(fixture.replace("(kernel-requirements)", "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-amd " + "#true " + "#false (callees) (widths (width (span 0 0) integer i32 exact) (width (span 0 0) integer (signed-bits 24) exact) (width (span 0 0) float (float-bits " + "#true 5 4) exact) (width (span 0 0) integer (decimal-bits 32 2) exact)) (extents) (traps) (failures (recursive-call)))) (carried)))"), budget) ≡ "ok"
     assert outcome(fixture.replace("(primitive string)", "(modular-word garbage)"), budget) ≡ "malformed"
     assert outcome(fixture.replace("(primitive string)", "(modular-word (unsigned-bits 24))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(saturating-word garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(saturating-word (unsigned-bits 24))"), budget) ≡ "ok"
     assert outcome(fixture.replace("(primitive string)", "(bits (bits-width 16))"), budget) ≡ "malformed"
     assert outcome(fixture.replace("(primitive string)", "(bits (bits-width 24))"), budget) ≡ "ok"
     assert outcome(fixture.replace("(unspecified-shape " + "#nil)", "(unspecified-shape garbage)"), budget) ≡ "malformed"
