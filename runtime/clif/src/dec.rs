@@ -301,7 +301,6 @@ pub(crate) unsafe fn num(handle: *const u8) -> Num {
 /// # Safety
 ///
 /// `arena` is live and `handle` came from this module.
-#[allow(dead_code)] // consumed by #520 CLIF lowering via promote_to_arena
 pub(crate) unsafe fn clone_into(arena: *const super::Arena, handle: *const u8) -> *const u8 {
     let dec = unsafe { load(handle) };
     if dec.wide.is_null() {

@@ -1847,6 +1847,8 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         state: &mut state,
         abi,
         return_ty: MirType::semantic(types.primitive(Primitive::Int)),
+        error_ty: None,
+        arena_prev: None,
         cfg: FunctionCfg::default(),
         slots: SlotStorage::default(),
         int_carriers: IntCarrierState::new(Default::default()),

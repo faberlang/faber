@@ -4218,6 +4218,30 @@ pub const CALL_LEAVE: RuntimeSymbol = RuntimeSymbol {
     params: &[],
     ret: None,
 };
+/// Enter a pooled child arena scope on the root arena, returning the previous active pointer.
+pub const ARENA_ENTER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_arena_enter",
+    params: &[],
+    ret: Some(Ptr),
+};
+/// Restore `root.active` to `prev` and return the detached child arena pointer.
+pub const ARENA_DETACH: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_arena_detach",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Promote `(tag, bits)` out of detached `child` into `root`'s active parent arena.
+pub const ARENA_PROMOTE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_arena_promote",
+    params: &[Ptr, I32, I64],
+    ret: Some(I64),
+};
+/// Reset detached `child` and return it to `root`'s child pool.
+pub const ARENA_RELEASE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_arena_release",
+    params: &[Ptr],
+    ret: None,
+};
 
 /// Runtime import catalogue whose names must match the `runtime/clif` exports.
 ///
@@ -4230,6 +4254,10 @@ pub const CALL_LEAVE: RuntimeSymbol = RuntimeSymbol {
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     CALL_ENTER,
     CALL_LEAVE,
+    ARENA_ENTER,
+    ARENA_DETACH,
+    ARENA_PROMOTE,
+    ARENA_RELEASE,
     MAIN,
     ENTRY_ARGS,
     PRINT_I64,
