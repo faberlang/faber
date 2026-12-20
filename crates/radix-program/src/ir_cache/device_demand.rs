@@ -887,7 +887,14 @@ fn build_module_id_map(
         .unwrap_or("package");
     let package = PackageInstanceId::new(package_name, "0.0.0-local", "root")
         .map_err(|err| format!("invalid package instance `{package_name}`: {err}"))?;
+    let map = build_module_id_map_for_package(&package, program)?;
+    Ok((package, map))
+}
 
+fn build_module_id_map_for_package(
+    package: &PackageInstanceId,
+    program: &AnalyzedProgram,
+) -> Result<BTreeMap<ModuleId, LogicalModuleId>, String> {
     let mut map = BTreeMap::new();
     for (mod_id, node) in &program.nodes {
         let rel = node
@@ -900,7 +907,7 @@ fn build_module_id_map(
             .map_err(|err| format!("invalid logical module `{}`: {err}", node.path.display()))?;
         map.insert(mod_id.clone(), logical);
     }
-    Ok((package, map))
+    Ok(map)
 }
 
 fn convert_raw_module_summary(
@@ -976,6 +983,38 @@ pub fn extract_module_demand_summary(
     convert_module_summary(module_id, &logical_map, program)
 }
 
+/// Extract a single module's direct caller demand summary bound to an explicit [`PackageInstanceId`].
+///
+/// # Errors
+///
+/// Returns an error string if the module path cannot be normalized or a target module id is absent.
+pub fn extract_module_demand_summary_for_package(
+    package: &PackageInstanceId,
+    program: &AnalyzedProgram,
+    module_id: &ModuleId,
+) -> Result<ModuleDeviceDemandSummary, String> {
+    let logical_map = build_module_id_map_for_package(package, program)?;
+    convert_module_summary(module_id, &logical_map, program)
+}
+
+/// Extract all modules' direct caller demand summaries bound to an explicit [`PackageInstanceId`].
+///
+/// # Errors
+///
+/// Returns an error string if any module path cannot be normalized or a target module id is absent.
+pub fn extract_all_module_demand_summaries_for_package(
+    package: &PackageInstanceId,
+    program: &AnalyzedProgram,
+) -> Result<BTreeMap<LogicalModuleId, ModuleDeviceDemandSummary>, String> {
+    let logical_map = build_module_id_map_for_package(package, program)?;
+    let mut out = BTreeMap::new();
+    for mod_id in program.nodes.keys() {
+        let summary = convert_module_summary(mod_id, &logical_map, program)?;
+        out.insert(summary.module.clone(), summary);
+    }
+    Ok(out)
+}
+
 /// Capture a complete, digest-signed [`DeviceDemandSnapshot`] from an analyzed package and the
 /// report emitted by [`crate::qualify::qualify_program_with_report`].
 ///
@@ -988,6 +1027,60 @@ pub fn capture_device_demand_snapshot(
     report: &QualificationDeviceReport,
 ) -> Result<DeviceDemandSnapshot, String> {
     let (package, logical_map) = build_module_id_map(program)?;
+    capture_device_demand_snapshot_inner(package, logical_map, program, config, report)
+}
+
+/// Capture a complete, digest-signed [`DeviceDemandSnapshot`] bound to an explicit
+/// [`PackageInstanceId`].
+///
+/// # Errors
+///
+/// Returns an error string if any module path cannot be normalized to a [`LogicalModuleId`].
+pub fn capture_device_demand_snapshot_for_package(
+    package: PackageInstanceId,
+    program: &AnalyzedProgram,
+    config: &Config,
+    report: &QualificationDeviceReport,
+) -> Result<DeviceDemandSnapshot, String> {
+    let logical_map = build_module_id_map_for_package(&package, program)?;
+    capture_device_demand_snapshot_inner(package, logical_map, program, config, report)
+}
+
+/// Capture a read-only [`DeviceDemandSnapshot`] only when `program` contains device roots,
+/// `kernel` functions, or caller-driven device demand edges.
+///
+/// Returns `Ok(None)` for pure host packages so non-device Wasm packages incur no false fallback
+/// from external host library calls (such as `norma:console`).
+///
+/// # Errors
+///
+/// Returns an error string if any module path cannot be normalized to a [`LogicalModuleId`].
+pub fn capture_device_demand_snapshot_if_applicable(
+    package: PackageInstanceId,
+    program: &AnalyzedProgram,
+    config: &Config,
+) -> Result<Option<DeviceDemandSnapshot>, String> {
+    let report = crate::qualify::collect_readonly_device_demand_report(program);
+    let has_device = !report.device_demand_edges.is_empty()
+        || !report.external_device_helpers.is_empty()
+        || report.module_demands.values().any(|raw| {
+            !raw.local_device_roots.is_empty()
+                || !raw.kernel_functions.is_empty()
+                || !raw.own_device_demands.is_empty()
+        });
+    if !has_device {
+        return Ok(None);
+    }
+    capture_device_demand_snapshot_for_package(package, program, config, &report).map(Some)
+}
+
+fn capture_device_demand_snapshot_inner(
+    package: PackageInstanceId,
+    logical_map: BTreeMap<ModuleId, LogicalModuleId>,
+    program: &AnalyzedProgram,
+    config: &Config,
+    report: &QualificationDeviceReport,
+) -> Result<DeviceDemandSnapshot, String> {
     let policy = DeviceDemandPolicyProfile::from_config(config);
 
     let mut module_summaries = BTreeMap::new();
