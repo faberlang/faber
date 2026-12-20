@@ -481,6 +481,7 @@ main {
         let package.Package fpkg ← package.decode(focus_wire, limits)
         let package.TestFocus ∪ none tf ← package.test_focus(fpkg)
         assert tf ≢ null
+
         if tf ≢ null {
             assert tf.focused ≡ true
             assert tf.total_cases ≡ 3

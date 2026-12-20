@@ -1596,31 +1596,33 @@ fn prepare_with_options_inner(
             .map_err(source_error)
         })
         .transpose()?;
+    let test_units_by_id = test_plan
+        .as_ref()
+        .map(radix::program::test_plan::PackageTestPlan::units_by_id);
     let test_sources_by_id = test_plan
         .as_ref()
         .map(radix::program::test_plan::PackageTestPlan::sources_by_id);
+    let is_entryless_lib = || -> Result<bool, Failure> {
+        if !(package.spec.manifest_backed && !package.spec.explicit_file_input) {
+            return Ok(false);
+        }
+        let manifest =
+            faber_cli::package::read_manifest(&root.join("faber.toml")).map_err(|diagnostic| {
+                source_error(radix::module::diagnostics::render_plain(&diagnostic))
+            })?;
+        Ok(manifest.build.kind == "lib" && manifest.paths.entry.is_none())
+    };
     let entry = if let Some(plan) = &test_plan {
         let entry_unit = package
             .entry
             .as_ref()
-            .and_then(|entry_id| plan.unit_for(entry_id));
+            .and_then(|entry_id| test_units_by_id.as_ref()?.get(entry_id).copied());
         match entry_unit {
             Some(unit) if unit.kind == radix::program::test_plan::TestUnitKind::Module => {
                 Some(unit.source.clone())
             }
             Some(_) | None if allow_entryless => {
-                if package.spec.manifest_backed && !package.spec.explicit_file_input {
-                    let manifest = faber_cli::package::read_manifest(&root.join("faber.toml"))
-                        .map_err(|diagnostic| {
-                            source_error(radix::module::diagnostics::render_plain(&diagnostic))
-                        })?;
-                    let is_entryless_lib =
-                        manifest.build.kind == "lib" && manifest.paths.entry.is_none();
-                    if !is_entryless_lib && !plan.has_test_units() {
-                        return Err(source_error("package has no entry module"));
-                    }
-                    None
-                } else if plan.has_test_units() {
+                if is_entryless_lib()? || plan.has_test_units() {
                     None
                 } else {
                     return Err(source_error("package has no entry module"));
@@ -1637,15 +1639,8 @@ fn prepare_with_options_inner(
                     .ok_or_else(|| source_error("package entry is missing"))?
                     .path,
             )?),
-            None if allow_entryless
-                && package.spec.manifest_backed
-                && !package.spec.explicit_file_input =>
-            {
-                let manifest = faber_cli::package::read_manifest(&root.join("faber.toml"))
-                    .map_err(|diagnostic| {
-                        source_error(radix::module::diagnostics::render_plain(&diagnostic))
-                    })?;
-                if manifest.build.kind != "lib" || manifest.paths.entry.is_some() {
+            None if allow_entryless => {
+                if !is_entryless_lib()? {
                     return Err(source_error("package has no entry module"));
                 }
                 None
@@ -1954,7 +1949,10 @@ fn prepare_with_options_inner(
             "source": source, "segments": id.segments,
             "document": document, "imports": imports, "providers": providers,
         });
-        if let Some(unit_plan) = test_plan.as_ref().and_then(|plan| plan.unit_for(id)) {
+        if let Some(unit_plan) = test_units_by_id
+            .as_ref()
+            .and_then(|map| map.get(id).copied())
+        {
             record["kind"] = serde_json::json!(unit_plan.kind.as_str());
             if let Some(owner) = &unit_plan.owner {
                 record["owner"] = serde_json::json!(owner);

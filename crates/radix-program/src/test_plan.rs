@@ -107,6 +107,15 @@ impl PackageTestPlan {
         self.units.iter().find(|unit| &unit.module_id == module_id)
     }
 
+    /// Map each [`ModuleId`] to its planned unit entry for O(log n) lookup.
+    #[must_use]
+    pub fn units_by_id(&self) -> BTreeMap<&ModuleId, &TestUnitPlan> {
+        self.units
+            .iter()
+            .map(|unit| (&unit.module_id, unit))
+            .collect()
+    }
+
     /// Map each [`ModuleId`] to its safe transport `source` path.
     #[must_use]
     pub fn sources_by_id(&self) -> BTreeMap<ModuleId, String> {
