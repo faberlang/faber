@@ -1,0 +1,2299 @@
++++ toml
+locale = "en"
+
++++ faber
+# Admission pass over the selected reachability graph for `charon-import` (Issue #442).
+# Checks both declaration metadata and reachable structured-LLBC operations against
+# an explicit `AdmissionPolicy` (defaulting to the strict scalar-only subset, with
+# extension points for scoped iterator borrows, noncapturing closures, and explicitly
+# mapped foreign adapters).
+#
+# Every unknown statement, rvalue, operand, projection, or type variant fails closed
+# with a structured `AdmissionRefusal` carrying the typed ID, resolved path, exact
+# operation, stable machine-readable reason code, available source span, and root-to-item
+# dependency path from `reach.ReachGraph`. Unreachable declarations in the same LLBC
+# document are never walked and cannot poison an independent valid root.
+#
+# Unwind / cleanup admissibility policy:
+#   - Ordinary/default `on_unwind` continuations on admitted scalar `Call` or `Assert`
+#     statements are admissible when `on_unwind` is absent/null, has an empty `statements`
+#     list, or contains only trivial `UnwindResume` (and/or `Nop`) statements with no
+#     cleanup actions. (This matches Charon 0.1.343 output on pure scalar call chains
+#     such as `fixtures/charon/calendar/expanded.llbc.json`.)
+#   - Nontrivial `on_unwind` blocks — any block containing `Abort`, `UnwindTerminate`,
+#     `Drop`, `Call`, `Assign`, `Switch`, `Loop`, `Assert`, `Sequence`,
+#     `UndefinedBehavior`, or any unknown statement — are refused because the importer
+#     cannot preserve their cleanup or termination semantics.
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./reach"
+
+@ public
+const string STAGE_ADMIT = "admit"
+
+@ public
+const string REASON_UNSAFE_ITEM = "unsafe_item"
+
+@ public
+const string REASON_UNSAFE_OPERATION = "unsafe_operation"
+
+@ public
+const string REASON_RAW_POINTER = "raw_pointer"
+
+@ public
+const string REASON_RAW_DEREF = "raw_deref"
+
+@ public
+const string REASON_OPAQUE_FOREIGN_CALL = "opaque_foreign_call"
+
+@ public
+const string REASON_FOREIGN_ABI = "foreign_abi"
+
+@ public
+const string REASON_VARIADIC_FUNCTION = "variadic_function"
+
+@ public
+const string REASON_ESCAPING_BORROW = "escaping_borrow"
+
+@ public
+const string REASON_SHARED_MUTATION = "shared_mutation"
+
+@ public
+const string REASON_NONTRIVIAL_DROP = "nontrivial_drop"
+
+@ public
+const string REASON_NONTRIVIAL_UNWIND = "nontrivial_unwind"
+
+@ public
+const string REASON_ABORT_TERMINATOR = "abort_terminator"
+
+@ public
+const string REASON_MISSING_DEFINITION = "missing_definition"
+
+@ public
+const string REASON_UNSUPPORTED_REFERENCE = "unsupported_reference"
+
+@ public
+const string REASON_UNSUPPORTED_CALL = "unsupported_call"
+
+@ public
+const string REASON_UNSUPPORTED_TYPE = "unsupported_type"
+
+@ public
+const string REASON_UNKNOWN_STATEMENT = "unknown_statement"
+
+@ public
+const string REASON_UNKNOWN_RVALUE = "unknown_rvalue"
+
+@ public
+const string REASON_UNKNOWN_OPERAND = "unknown_operand"
+
+@ public
+const string REASON_UNKNOWN_PROJECTION = "unknown_projection"
+
+@ public
+const string REASON_UNKNOWN_TYPE = "unknown_type"
+
+@ public
+const string REASON_UNKNOWN_OPERATION = "unknown_operation"
+
+@ public
+class AdmissionPolicy {
+    let string name
+    let bool allow_scoped_iterator_borrows
+    let bool allow_noncapturing_closures
+    let list<string> admitted_adapter_ids
+}
+
+@ public
+class AdmissionRefusal {
+    let string item_id
+    let string item_path
+    let string operation
+    let string reason
+    let string message
+    let diagnostic.SourceLocation ∪ none source
+    let list<string> dependency_path
+}
+
+@ public
+class AdmissionReport {
+    let bool admitted
+    let string policy_name
+    let list<string> checked_items
+    let list<AdmissionRefusal> refusals
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class ItemContext {
+    let string item_id
+    let string item_path
+    let diagnostic.SourceLocation ∪ none item_source
+    let list<string> dependency_path
+    let AdmissionPolicy policy
+    let index.DeclIndex decl_index
+    let map<string, string> files
+    let map<string, value> locals
+    mut map<string, bool> mut_borrows = empty
+    mut map<string, bool> ref_locals = empty
+    mut map<string, bool> seen_refusals = empty
+    mut list<AdmissionRefusal> refusals = []
+}
+
+@ public
+fn default_scalar_policy() → AdmissionPolicy {
+    return AdmissionPolicy { name ← "scalar-only", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← [] }
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn map_first_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn copy_string_list(list<string> src) → list<string> {
+    mut list<string> out ← []
+
+    for from src let s {
+        out.append(s)
+    }
+
+    return out
+}
+
+fn list_contains(list<string> items, string needle) → bool {
+    for from items let item {
+        if item ≡ needle then return true
+    }
+
+    return false
+}
+
+fn policy_admits_adapter(AdmissionPolicy policy, string typed_id, string path) → bool {
+    if list_contains(policy.admitted_adapter_ids, typed_id) then return true
+
+    if path.length() ≻ 0 and list_contains(policy.admitted_adapter_ids, path) then return true
+
+    return false
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_table(value llbc_tree) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value files_val ← value.get(value.get(llbc_tree, "translated"), "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn collect_raw_section(value translated, string field_name, string kind, mut map<string, value> out) → void {
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int slot ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let string tid ← index.format_typed_id(kind, did)
+
+            if ¬ out.has(tid) {
+                out[tid] ← ok_val
+            }
+        }
+
+        slot ↑
+    }
+}
+
+fn build_raw_decl_map(value llbc_tree) → map<string, value> {
+    mut map<string, value> out ← empty
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊭ map<string, value> then return out
+
+    collect_raw_section(translated, "fun_decls", index.KIND_FUN, mut out)
+    collect_raw_section(translated, "type_decls", index.KIND_TYPE, mut out)
+    collect_raw_section(translated, "global_decls", index.KIND_GLOBAL, mut out)
+    return out
+}
+
+fn decl_span_to_source(index.DeclSpan ∪ none span) → diagnostic.SourceLocation ∪ none {
+    if span ≡ null then return null
+
+    if span.file.length() ≡ 0 and span.start_line ≡ 0 and span.start_col ≡ 0 then return null
+
+    return diagnostic.source_location(span.file, span.start_line, span.start_col)
+}
+
+fn extract_node_source(value node, map<string, string> files) → diagnostic.SourceLocation ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let value span_val ← unwrap_untagged(value.get(node, "span"))
+    let value data_val ← value.get(span_val, "data")
+
+    if data_val ⊭ map<string, value> then return null
+
+    let value beg_val ← value.get(data_val, "beg")
+
+    if beg_val ⊭ map<string, value> then return null
+
+    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
+    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let value file_id_val ← value.get(data_val, "file_id")
+    mut string file_name ← ""
+
+    if file_id_val ⊨ int {
+        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+        let string ∪ none resolved ← files.get(fid)
+        file_name ← when resolved ≢ null then resolved else "file:§"(fid)
+    }
+
+    return diagnostic.source_location(file_name, line, col)
+}
+
+fn record_refusal(mut ItemContext ctx, string operation, string reason, string message, diagnostic.SourceLocation ∪ none source) → void {
+    let string dedup_key ← "§\t§\t§\t§"(ctx.item_id, reason, operation, message)
+
+    if ctx.seen_refusals.has(dedup_key) then return
+
+    ctx.seen_refusals[dedup_key] ← true
+    let diagnostic.SourceLocation ∪ none loc ← when source ≢ null then source else ctx.item_source
+    ctx.refusals.append(AdmissionRefusal { item_id ← ctx.item_id, item_path ← ctx.item_path, operation ← operation, reason ← reason, message ← message, source ← loc, dependency_path ← copy_string_list(ctx.dependency_path) })
+}
+
+fn is_interior_mutability_path(string path) → bool {
+    if path.length() ≡ 0 then return false
+
+    let list<string> parts ← path.split("::")
+    let string leaf ← parts[parts.length() - 1]
+
+    if leaf ≡ "UnsafeCell" or leaf ≡ "Cell" or leaf ≡ "RefCell" or leaf ≡ "Mutex" or leaf ≡ "RwLock" or leaf ≡ "OnceCell" or leaf ≡ "OnceLock" or leaf ≡ "SyncUnsafeCell" then return true
+
+    if leaf.starts_with("Atomic") and (path.contains("atomic") or path.contains("core::sync") or path.contains("std::sync") or leaf ≡ "AtomicBool" or leaf ≡ "AtomicIsize" or leaf ≡ "AtomicUsize" or leaf ≡ "AtomicPtr" or leaf.starts_with("AtomicI") or leaf.starts_with("AtomicU")) then return true
+
+    return false
+}
+
+fn is_unsafe_intrinsic_path(string path) → bool {
+    if path.length() ≡ 0 then return false
+
+    return path.contains("transmute") or path.contains("::offset") or path.contains("copy_nonoverlapping") or path.contains("volatile_") or path.contains("atomic_") or path.contains("::uninit") or path.contains("::zeroed") or path.contains("::assume") or path.contains("::abort") or path.contains("ptr::read") or path.contains("ptr::write")
+}
+
+fn type_contains_ref(value ty_val, int depth) → bool {
+    if depth ≻ 32 then return false
+
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    if value.get(raw, "Ref") ⊭ none then return true
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value types_val ← value.get(value.get(adt_val, "generics"), "types")
+
+        if types_val ⊨ list<value> {
+            let list<value> items ↤ types_val ⊥ []
+
+            for from items let t {
+                if type_contains_ref(t, depth + 1) then return true
+            }
+        }
+    }
+
+    let value arr_val ← value.get(raw, "Array")
+
+    if arr_val ⊨ list<value> {
+        let list<value> items ↤ arr_val ⊥ []
+
+        if items.length() ≽ 1 then return type_contains_ref(items[0], depth + 1)
+    }
+
+    let value sl_val ← value.get(raw, "Slice")
+
+    if sl_val ⊭ none then return type_contains_ref(sl_val, depth + 1)
+
+    return false
+}
+
+fn type_is_raw_ptr(value ty_val) → bool {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    return value.get(raw, "RawPtr") ⊭ none
+}
+
+fn type_is_mut_ref(value ty_val) → bool {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊭ list<value> then return false
+
+    let list<value> parts ↤ ref_val ⊥ []
+    return parts.length() ≽ 3 and parts[2] ⊨ string and parts[2] ↦ string ⊥ "" ≡ "Mut"
+}
+
+fn is_pure_scalar_type(value ty_val, int depth) → bool {
+    if depth ≻ 16 then return false
+
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊨ string then return raw ↦ string ⊥ "" ≡ "Never"
+
+    if raw ⊭ map<string, value> then return false
+
+    if value.get(raw, "Scalar") ⊭ none then return true
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value builtin_val ← value.get(adt_val, "builtin")
+
+        if builtin_val ⊨ string and builtin_val ↦ string ⊥ "" ≡ "Tuple" {
+            let value types_val ← value.get(value.get(adt_val, "generics"), "types")
+
+            if types_val ⊨ list<value> {
+                let list<value> items ↤ types_val ⊥ []
+
+                for from items let t {
+                    if ¬ is_pure_scalar_type(t, depth + 1) then return false
+                }
+
+                return true
+            }
+
+            return true
+        }
+    }
+
+    return false
+}
+
+fn check_scalar_type(value scalar_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if scalar_val ⊨ string {
+        let string s ← scalar_val ↦ string ⊥ ""
+
+        if s ≡ "Bool" or s ≡ "Char" then return
+
+        record_refusal(mut ctx, "type:Scalar:§"(s), REASON_UNKNOWN_TYPE, "unknown scalar type variant `§` in §"(s, context_op), source)
+        return
+    }
+
+    if scalar_val ⊭ map<string, value> {
+        record_refusal(mut ctx, "type:Scalar", REASON_UNKNOWN_TYPE, "invalid scalar type encoding in §"(context_op), source)
+        return
+    }
+
+    let value int_val ← value.get(scalar_val, "Integer")
+
+    if int_val ⊨ map<string, value> {
+        if value.get(int_val, "Signed") ⊨ string or value.get(int_val, "Unsigned") ⊨ string then return
+
+        record_refusal(mut ctx, "type:Scalar.Integer", REASON_UNKNOWN_TYPE, "unknown integer scalar variant in §"(context_op), source)
+        return
+    }
+
+    let value float_val ← value.get(scalar_val, "Float")
+
+    if float_val ⊨ string then return
+
+    let string ∪ none k ← map_first_key(scalar_val)
+    let string label ← when k ≢ null then k else "unknown"
+    record_refusal(mut ctx, "type:Scalar:§"(label), REASON_UNKNOWN_TYPE, "unknown scalar type variant `§` in §"(label, context_op), source)
+}
+
+fn check_adt_type(value adt_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊨ int {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+        let index.DeclEntry ∪ none entry ← index.lookup_entry(ctx.decl_index, tid)
+
+        if entry ≢ null and is_interior_mutability_path(entry.path) {
+            record_refusal(mut ctx, "type:interior_mutability:§"(entry.path), REASON_SHARED_MUTATION, "interior mutability type `§` is not admitted in §"(entry.path, context_op), source)
+        }
+    }
+
+    let value types_val ← value.get(value.get(adt_val, "generics"), "types")
+
+    if types_val ⊨ list<value> {
+        let list<value> items ↤ types_val ⊥ []
+
+        for from items let t {
+            check_type(t, mut ctx, context_op, source)
+        }
+    }
+}
+
+fn check_ref_type(value ref_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if ref_val ⊭ list<value> {
+        record_refusal(mut ctx, "type:Ref", REASON_UNKNOWN_TYPE, "invalid `Ref` type encoding in §"(context_op), source)
+        return
+    }
+
+    let list<value> parts ↤ ref_val ⊥ []
+
+    if parts.length() ≺ 2 {
+        record_refusal(mut ctx, "type:Ref", REASON_UNKNOWN_TYPE, "truncated `Ref` type encoding in §"(context_op), source)
+        return
+    }
+
+    check_type(parts[1], mut ctx, context_op, source)
+}
+
+fn check_raw_ptr_type(value ptr_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    mut string mut_label ← "const"
+
+    if ptr_val ⊨ list<value> {
+        let list<value> parts ↤ ptr_val ⊥ []
+
+        if parts.length() ≽ 2 and parts[1] ⊨ string and parts[1] ↦ string ⊥ "" ≡ "Mut" {
+            mut_label ← "mut"
+        }
+    }
+
+    record_refusal(mut ctx, "type:RawPtr(*§)"(mut_label), REASON_RAW_POINTER, "raw pointer type `*§` is not admitted in §"(mut_label, context_op), source)
+}
+
+fn check_type_map_variant(string key, value raw, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if key ≡ "Scalar" {
+        check_scalar_type(value.get(raw, "Scalar"), mut ctx, context_op, source)
+        return
+    }
+
+    if key ≡ "Adt" {
+        let value adt_val ← value.get(raw, "Adt")
+
+        if adt_val ⊨ map<string, value> {
+            check_adt_type(adt_val, mut ctx, context_op, source)
+            return
+        }
+
+        record_refusal(mut ctx, "type:Adt", REASON_UNKNOWN_TYPE, "invalid `Adt` type encoding in §"(context_op), source)
+        return
+    }
+
+    if key ≡ "Ref" {
+        check_ref_type(value.get(raw, "Ref"), mut ctx, context_op, source)
+        return
+    }
+
+    if key ≡ "RawPtr" {
+        check_raw_ptr_type(value.get(raw, "RawPtr"), mut ctx, context_op, source)
+        return
+    }
+
+    if key ≡ "TypeVar" or key ≡ "Literal" then return
+
+    if key ≡ "Slice" {
+        check_type(value.get(raw, "Slice"), mut ctx, context_op, source)
+        return
+    }
+
+    if key ≡ "Array" {
+        let value arr_val ← value.get(raw, "Array")
+
+        if arr_val ⊨ list<value> {
+            let list<value> parts ↤ arr_val ⊥ []
+
+            if parts.length() ≽ 1 {
+                check_type(parts[0], mut ctx, context_op, source)
+            }
+        }
+
+        return
+    }
+
+    if key ≡ "FnPtr" {
+        record_refusal(mut ctx, "type:FnPtr", REASON_UNSUPPORTED_CALL, "function pointer type `FnPtr` is not admitted in §"(context_op), source)
+        return
+    }
+
+    if key ≡ "DynTrait" or key ≡ "TraitType" {
+        record_refusal(mut ctx, "type:§"(key), REASON_UNSUPPORTED_TYPE, "dynamic/trait type `§` is not admitted in §"(key, context_op), source)
+        return
+    }
+
+    if key ≡ "PtrMetadata" {
+        record_refusal(mut ctx, "type:PtrMetadata", REASON_RAW_POINTER, "pointer metadata type `PtrMetadata` is not admitted in §"(context_op), source)
+        return
+    }
+
+    record_refusal(mut ctx, "type:§"(key), REASON_UNKNOWN_TYPE, "unrecognized LLBC type variant `§` in §"(key, context_op), source)
+}
+
+fn check_type(value ty_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊨ none then return
+
+    if raw ⊨ string {
+        let string s ← raw ↦ string ⊥ ""
+
+        if s ≡ "Never" then return
+
+        record_refusal(mut ctx, "type:§"(s), REASON_UNKNOWN_TYPE, "unrecognized LLBC type variant `§` in §"(s, context_op), source)
+        return
+    }
+
+    if raw ⊭ map<string, value> {
+        record_refusal(mut ctx, "type:invalid", REASON_UNKNOWN_TYPE, "non-object LLBC type encoding in §"(context_op), source)
+        return
+    }
+
+    let string ∪ none k ← map_first_key(raw)
+
+    if k ≡ null {
+        record_refusal(mut ctx, "type:empty", REASON_UNKNOWN_TYPE, "empty LLBC type object in §"(context_op), source)
+        return
+    }
+
+    check_type_map_variant(k, raw, mut ctx, context_op, source)
+}
+
+fn build_local_type_map(value structured) → map<string, value> {
+    mut map<string, value> out ← empty
+    let value locals_obj ← value.get(structured, "locals")
+    let value list_val ← value.get(locals_obj, "locals")
+
+    if list_val ⊭ list<value> then return out
+
+    let list<value> items ↤ list_val ⊥ []
+    mut int idx ← 0
+
+    for from items let loc {
+        if loc ⊨ map<string, value> {
+            let value id_val ← value.get(loc, "index")
+            let int lid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let value ty_val ← value.get(loc, "ty")
+
+            if ty_val ⊭ none {
+                out["§"(lid)] ← ty_val
+            }
+        }
+
+        idx ↑
+    }
+
+    return out
+}
+
+fn resolve_place_type(value place, ItemContext ctx) → value {
+    let value direct_ty ← value.get(place, "ty")
+
+    if direct_ty ⊭ none then return direct_ty
+
+    let value kind_val ← value.get(place, "kind")
+
+    if kind_val ⊨ map<string, value> {
+        let value local_val ← value.get(kind_val, "Local")
+
+        if local_val ⊨ int {
+            let string key ← "§"(local_val ↦ int ⊥ -1)
+
+            if ctx.locals.has(key) then return ctx.locals[key]
+        }
+    }
+
+    return null
+}
+
+fn root_local_key(value place) → string ∪ none {
+    if place ⊭ map<string, value> then return null
+
+    let value kind_val ← value.get(place, "kind")
+
+    if kind_val ⊭ map<string, value> then return null
+
+    let value local_val ← value.get(kind_val, "Local")
+
+    if local_val ⊨ int then return "§"(local_val ↦ int ⊥ -1)
+
+    let value proj_val ← value.get(kind_val, "Projection")
+
+    if proj_val ⊨ list<value> {
+        let list<value> parts ↤ proj_val ⊥ []
+
+        if parts.length() ≽ 1 then return root_local_key(parts[0])
+    }
+
+    return null
+}
+
+fn is_direct_return_local(value place) → bool {
+    if place ⊭ map<string, value> then return false
+
+    let value kind_val ← value.get(place, "kind")
+
+    if kind_val ⊭ map<string, value> then return false
+
+    let value local_val ← value.get(kind_val, "Local")
+    return local_val ⊨ int and local_val ↦ int ⊥ -1 ≡ 0
+}
+
+fn is_projected_place(value place) → bool {
+    if place ⊭ map<string, value> then return false
+
+    let value kind_val ← value.get(place, "kind")
+
+    if kind_val ⊭ map<string, value> then return false
+
+    return value.get(kind_val, "Projection") ⊭ none
+}
+
+fn is_global_place(value place) → bool {
+    if place ⊭ map<string, value> then return false
+
+    let value kind_val ← value.get(place, "kind")
+
+    if kind_val ⊭ map<string, value> then return false
+
+    return value.get(kind_val, "Global") ⊭ none or value.get(kind_val, "Static") ⊭ none
+}
+
+fn check_proj_elem(value proj_elem, value base_ty, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if proj_elem ⊨ string {
+        let string p ← proj_elem ↦ string ⊥ ""
+
+        if p ≡ "Deref" {
+            if type_is_raw_ptr(base_ty) {
+                record_refusal(mut ctx, "proj:Deref(RawPtr)", REASON_RAW_DEREF, "raw pointer dereference in § is not admitted"(context_op), source)
+            }
+
+            return
+        }
+
+        record_refusal(mut ctx, "proj:§"(p), REASON_UNKNOWN_PROJECTION, "unrecognized projection variant `§` in §"(p, context_op), source)
+        return
+    }
+
+    if proj_elem ⊭ map<string, value> {
+        record_refusal(mut ctx, "proj:invalid", REASON_UNKNOWN_PROJECTION, "invalid projection encoding in §"(context_op), source)
+        return
+    }
+
+    let string ∪ none k ← map_first_key(proj_elem)
+
+    if k ≡ null {
+        record_refusal(mut ctx, "proj:empty", REASON_UNKNOWN_PROJECTION, "empty projection object in §"(context_op), source)
+        return
+    }
+
+    if k ≡ "Deref" {
+        if type_is_raw_ptr(base_ty) {
+            record_refusal(mut ctx, "proj:Deref(RawPtr)", REASON_RAW_DEREF, "raw pointer dereference in § is not admitted"(context_op), source)
+        }
+
+        return
+    }
+
+    if k ≡ "Field" or k ≡ "Index" or k ≡ "Subslice" or k ≡ "Downcast" then return
+
+    if k ≡ "PtrMetadata" {
+        record_refusal(mut ctx, "proj:PtrMetadata", REASON_RAW_POINTER, "pointer metadata projection in § is not admitted"(context_op), source)
+        return
+    }
+
+    record_refusal(mut ctx, "proj:§"(k), REASON_UNKNOWN_PROJECTION, "unrecognized projection variant `§` in §"(k, context_op), source)
+}
+
+fn check_place(value place, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if place ⊭ map<string, value> then return
+
+    let value ty_val ← value.get(place, "ty")
+
+    if ty_val ⊭ none {
+        check_type(ty_val, mut ctx, context_op, source)
+    }
+
+    let value kind_val ← value.get(place, "kind")
+
+    if kind_val ⊨ none then return
+
+    if kind_val ⊭ map<string, value> {
+        record_refusal(mut ctx, "place:invalid", REASON_UNKNOWN_OPERATION, "invalid place kind encoding in §"(context_op), source)
+        return
+    }
+
+    let string ∪ none k ← map_first_key(kind_val)
+
+    if k ≡ null then return
+
+    if k ≡ "Local" or k ≡ "Global" or k ≡ "Static" then return
+
+    if k ≡ "Projection" {
+        let value proj_val ← value.get(kind_val, "Projection")
+
+        if proj_val ⊨ list<value> {
+            let list<value> parts ↤ proj_val ⊥ []
+
+            if parts.length() ≽ 2 {
+                let value base_place ← parts[0]
+                let value base_ty ← resolve_place_type(base_place, ctx)
+                check_proj_elem(parts[1], base_ty, mut ctx, context_op, source)
+                check_place(base_place, mut ctx, context_op, source)
+                return
+            }
+        }
+
+        record_refusal(mut ctx, "place:Projection", REASON_UNKNOWN_PROJECTION, "invalid `Projection` place encoding in §"(context_op), source)
+        return
+    }
+
+    record_refusal(mut ctx, "place:§"(k), REASON_UNKNOWN_OPERATION, "unrecognized place kind `§` in §"(k, context_op), source)
+}
+
+fn check_copy_payload(value copy_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if copy_val ⊨ list<value> {
+        let list<value> parts ↤ copy_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            check_place(parts[0], mut ctx, context_op, source)
+            return
+        }
+
+        record_refusal(mut ctx, "operand:Copy", REASON_UNKNOWN_OPERAND, "empty `Copy` operand list in §"(context_op), source)
+        return
+    }
+
+    if copy_val ⊨ map<string, value> {
+        check_place(copy_val, mut ctx, context_op, source)
+        return
+    }
+
+    record_refusal(mut ctx, "operand:Copy", REASON_UNKNOWN_OPERAND, "invalid `Copy` operand encoding in §"(context_op), source)
+}
+
+fn check_operand(value op, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if op ⊨ none then return
+
+    if op ⊭ map<string, value> {
+        let string label ← when op ⊨ string then op ↦ string ⊥ "invalid" else "invalid"
+        record_refusal(mut ctx, "operand:§"(label), REASON_UNKNOWN_OPERAND, "unrecognized operand variant `§` in §"(label, context_op), source)
+        return
+    }
+
+    let string ∪ none k ← map_first_key(op)
+
+    if k ≡ null {
+        record_refusal(mut ctx, "operand:empty", REASON_UNKNOWN_OPERAND, "empty operand object in §"(context_op), source)
+        return
+    }
+
+    if k ≡ "Copy" {
+        check_copy_payload(value.get(op, "Copy"), mut ctx, context_op, source)
+        return
+    }
+
+    if k ≡ "Move" {
+        check_place(value.get(op, "Move"), mut ctx, context_op, source)
+        return
+    }
+
+    if k ≡ "Const" {
+        let value cval ← unwrap_untagged(value.get(op, "Const"))
+
+        if cval ⊨ map<string, value> {
+            check_type(value.get(cval, "ty"), mut ctx, context_op, source)
+        }
+
+        return
+    }
+
+    record_refusal(mut ctx, "operand:§"(k), REASON_UNKNOWN_OPERAND, "unrecognized operand variant `§` in §"(k, context_op), source)
+}
+
+fn operand_is_borrow(value op, ItemContext ctx) → bool {
+    if op ⊭ map<string, value> then return false
+
+    let value copy_val ← value.get(op, "Copy")
+
+    if copy_val ⊨ list<value> {
+        let list<value> parts ↤ copy_val ⊥ []
+
+        if parts.length() ≽ 1 then return type_contains_ref(resolve_place_type(parts[0], ctx), 0)
+    }
+    elif copy_val ⊨ map<string, value> {
+        return type_contains_ref(resolve_place_type(copy_val, ctx), 0)
+    }
+
+    let value move_val ← value.get(op, "Move")
+
+    if move_val ⊨ map<string, value> then return type_contains_ref(resolve_place_type(move_val, ctx), 0)
+
+    return false
+}
+
+fn check_unary_op(value unop_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if unop_val ⊭ list<value> {
+        record_refusal(mut ctx, "rval:UnaryOp", REASON_UNKNOWN_RVALUE, "invalid `UnaryOp` encoding in §"(context_op), source)
+        return
+    }
+
+    let list<value> parts ↤ unop_val ⊥ []
+
+    if parts.length() ≺ 2 {
+        record_refusal(mut ctx, "rval:UnaryOp", REASON_UNKNOWN_RVALUE, "truncated `UnaryOp` encoding in §"(context_op), source)
+        return
+    }
+
+    let value op_kind ← parts[0]
+
+    if op_kind ⊨ map<string, value> {
+        let value cast_val ← value.get(op_kind, "Cast")
+
+        if cast_val ⊭ none {
+            if cast_val ⊨ string {
+                let string cs ← cast_val ↦ string ⊥ ""
+
+                if cs ≡ "Transmute" {
+                    record_refusal(mut ctx, "cast:Transmute", REASON_UNSAFE_OPERATION, "unsafe `Transmute` cast is not admitted in §"(context_op), source)
+                }
+                elif cs ≡ "PointerExposeProvenance" or cs ≡ "PointerWithExposedProvenance" or cs ≡ "PtrToPtr" {
+                    record_refusal(mut ctx, "cast:§"(cs), REASON_RAW_POINTER, "raw pointer cast `§` is not admitted in §"(cs, context_op), source)
+                }
+            }
+            elif cast_val ⊨ map<string, value> {
+                let value transmute_val ← value.get(cast_val, "Transmute")
+
+                if transmute_val ⊭ none {
+                    record_refusal(mut ctx, "cast:Transmute", REASON_UNSAFE_OPERATION, "unsafe `Transmute` cast is not admitted in §"(context_op), source)
+                }
+                elif value.get(cast_val, "Scalar") ⊭ none {
+                    check_scalar_type(value.get(cast_val, "Scalar"), mut ctx, "cast", source)
+                }
+                elif value.get(cast_val, "RawPtr") ⊭ none {
+                    record_refusal(mut ctx, "cast:RawPtr", REASON_RAW_POINTER, "cast to raw pointer is not admitted in §"(context_op), source)
+                }
+                elif value.get(cast_val, "FnPtr") ⊭ none {
+                    record_refusal(mut ctx, "cast:FnPtr", REASON_UNSUPPORTED_CALL, "cast to function pointer is not admitted in §"(context_op), source)
+                }
+                else {
+                    check_type(cast_val, mut ctx, "cast", source)
+                }
+            }
+        }
+    }
+
+    check_operand(parts[1], mut ctx, context_op, source)
+}
+
+fn check_aggregate_rval(value agg_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
+    if agg_val ⊭ list<value> {
+        record_refusal(mut ctx, "rval:Aggregate", REASON_UNKNOWN_RVALUE, "invalid `Aggregate` encoding in §"(context_op), source)
+        return
+    }
+
+    let list<value> parts ↤ agg_val ⊥ []
+
+    if parts.length() ≺ 2 {
+        record_refusal(mut ctx, "rval:Aggregate", REASON_UNKNOWN_RVALUE, "truncated `Aggregate` encoding in §"(context_op), source)
+        return
+    }
+
+    let value agg_kind ← parts[0]
+    let bool is_closure ← agg_kind ⊨ map<string, value> and value.get(agg_kind, "Closure") ⊭ none
+    mut int op_count ← 0
+
+    if parts[1] ⊨ list<value> {
+        let list<value> ops ↤ parts[1] ⊥ []
+        op_count ← ops.length()
+
+        for from ops let op {
+            check_operand(op, mut ctx, context_op, source)
+
+            if operand_is_borrow(op, ctx) {
+                record_refusal(mut ctx, "aggregate:store_borrow", REASON_ESCAPING_BORROW, "storing a borrowed reference in an aggregate or closure is not admitted in §"(context_op), source)
+            }
+        }
+    }
+
+    if is_closure {
+        if op_count ≻ 0 {
+            record_refusal(mut ctx, "rval:Closure(capturing)", REASON_ESCAPING_BORROW, "capturing closure construction is not admitted in §"(context_op), source)
+        }
+        elif ¬ ctx.policy.allow_noncapturing_closures {
+            let string pname ← ctx.policy.name
+            record_refusal(mut ctx, "rval:Closure", REASON_UNSUPPORTED_CALL, "closure construction is not admitted under policy `§`"(pname), source)
+        }
+    }
+}
+
+fn check_ref_rval(value ref_val, value lhs_place, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if ref_val ⊭ map<string, value> {
+        record_refusal(mut ctx, "rval:Ref", REASON_UNKNOWN_RVALUE, "invalid `Ref` rvalue encoding", source)
+        return
+    }
+
+    let value borrowed_place ← value.get(ref_val, "place")
+    check_place(borrowed_place, mut ctx, "rval:Ref", source)
+    let value kind_val ← value.get(ref_val, "kind")
+    let bool is_mut ← kind_val ⊨ string and kind_val ↦ string ⊥ "" ≡ "Mut"
+
+    if is_direct_return_local(lhs_place) {
+        record_refusal(mut ctx, "assign:return_borrow", REASON_ESCAPING_BORROW, "returning a borrowed reference from a function is not admitted", source)
+        return
+    }
+
+    if is_projected_place(lhs_place) {
+        record_refusal(mut ctx, "assign:store_borrow", REASON_ESCAPING_BORROW, "storing a borrowed reference into a field or projected place is not admitted", source)
+        return
+    }
+
+    let string ∪ none src_key ← root_local_key(borrowed_place)
+
+    if is_mut {
+        let string track_key ← when src_key ≢ null then src_key else "unknown"
+
+        if ctx.mut_borrows.has(track_key) {
+            record_refusal(mut ctx, "borrow:mut_alias", REASON_SHARED_MUTATION, "overlapping mutable borrow on local `§` is not admitted"(track_key), source)
+        }
+        else {
+            ctx.mut_borrows[track_key] ← true
+        }
+    }
+
+    let string ∪ none dst_key ← root_local_key(lhs_place)
+
+    if dst_key ≢ null {
+        ctx.ref_locals[dst_key] ← true
+    }
+}
+
+fn check_rvalue(value rval, value lhs_place, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if rval ⊨ string {
+        let string s ← rval ↦ string ⊥ ""
+        record_refusal(mut ctx, "rval:§"(s), REASON_UNKNOWN_RVALUE, "unrecognized LLBC rvalue variant `§`"(s), source)
+        return
+    }
+
+    if rval ⊭ map<string, value> {
+        record_refusal(mut ctx, "rval:invalid", REASON_UNKNOWN_RVALUE, "invalid LLBC rvalue encoding", source)
+        return
+    }
+
+    let string ∪ none k ← map_first_key(rval)
+
+    if k ≡ null {
+        record_refusal(mut ctx, "rval:empty", REASON_UNKNOWN_RVALUE, "empty LLBC rvalue object", source)
+        return
+    }
+
+    if k ≡ "Use" {
+        let value use_val ← value.get(rval, "Use")
+
+        if use_val ⊨ list<value> {
+            let list<value> parts ↤ use_val ⊥ []
+
+            if parts.length() ≽ 1 {
+                check_operand(parts[0], mut ctx, "rval:Use", source)
+            }
+        }
+        else {
+            check_operand(use_val, mut ctx, "rval:Use", source)
+        }
+
+        return
+    }
+
+    if k ≡ "BinaryOp" {
+        let value bin_val ← value.get(rval, "BinaryOp")
+
+        if bin_val ⊨ list<value> {
+            let list<value> parts ↤ bin_val ⊥ []
+
+            if parts.length() ≽ 3 {
+                check_operand(parts[1], mut ctx, "rval:BinaryOp", source)
+                check_operand(parts[2], mut ctx, "rval:BinaryOp", source)
+                return
+            }
+        }
+
+        record_refusal(mut ctx, "rval:BinaryOp", REASON_UNKNOWN_RVALUE, "invalid `BinaryOp` encoding", source)
+        return
+    }
+
+    if k ≡ "UnaryOp" {
+        check_unary_op(value.get(rval, "UnaryOp"), mut ctx, "rval:UnaryOp", source)
+        return
+    }
+
+    if k ≡ "Ref" {
+        check_ref_rval(value.get(rval, "Ref"), lhs_place, mut ctx, source)
+        return
+    }
+
+    if k ≡ "RawPtr" {
+        record_refusal(mut ctx, "rval:RawPtr", REASON_RAW_POINTER, "raw pointer creation `RawPtr` is not admitted", source)
+        return
+    }
+
+    if k ≡ "Aggregate" {
+        check_aggregate_rval(value.get(rval, "Aggregate"), mut ctx, "rval:Aggregate", source)
+        return
+    }
+
+    if k ≡ "Discriminant" {
+        check_place(value.get(rval, "Discriminant"), mut ctx, "rval:Discriminant", source)
+        return
+    }
+
+    if k ≡ "Len" or k ≡ "Repeat" {
+        let value payload ← value.get(rval, k)
+
+        if payload ⊨ list<value> {
+            let list<value> parts ↤ payload ⊥ []
+
+            if parts.length() ≽ 1 {
+                if k ≡ "Len" {
+                    check_place(parts[0], mut ctx, "rval:Len", source)
+                }
+                else {
+                    check_operand(parts[0], mut ctx, "rval:Repeat", source)
+                }
+            }
+
+            if parts.length() ≽ 2 {
+                check_type(parts[1], mut ctx, "rval:§"(k), source)
+            }
+        }
+        elif k ≡ "Len" {
+            check_place(payload, mut ctx, "rval:Len", source)
+        }
+
+        return
+    }
+
+    if k ≡ "NullaryOp" or k ≡ "Global" or k ≡ "GlobalRef" then return
+
+    if k ≡ "ShallowInitBox" {
+        record_refusal(mut ctx, "rval:ShallowInitBox", REASON_NONTRIVIAL_DROP, "heap box initialization `ShallowInitBox` is not admitted", source)
+        return
+    }
+
+    record_refusal(mut ctx, "rval:§"(k), REASON_UNKNOWN_RVALUE, "unrecognized LLBC rvalue variant `§`"(k), source)
+}
+
+fn check_assign_stmt(value assign_val, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if assign_val ⊭ list<value> {
+        record_refusal(mut ctx, "stmt:Assign", REASON_UNKNOWN_STATEMENT, "invalid `Assign` statement encoding", source)
+        return
+    }
+
+    let list<value> parts ↤ assign_val ⊥ []
+
+    if parts.length() ≺ 2 {
+        record_refusal(mut ctx, "stmt:Assign", REASON_UNKNOWN_STATEMENT, "truncated `Assign` statement encoding", source)
+        return
+    }
+
+    let value lhs ← parts[0]
+    let value rhs ← parts[1]
+    check_place(lhs, mut ctx, "assign.lhs", source)
+
+    if is_global_place(lhs) {
+        record_refusal(mut ctx, "assign:global_write", REASON_SHARED_MUTATION, "write to static/global place is not admitted", source)
+    }
+
+    check_rvalue(rhs, lhs, mut ctx, source)
+    let value lhs_ty ← resolve_place_type(lhs, ctx)
+
+    if type_contains_ref(lhs_ty, 0) {
+        if is_direct_return_local(lhs) {
+            record_refusal(mut ctx, "assign:return_borrow", REASON_ESCAPING_BORROW, "returning a borrowed reference from a function is not admitted", source)
+        }
+        elif is_projected_place(lhs) {
+            record_refusal(mut ctx, "assign:store_borrow", REASON_ESCAPING_BORROW, "storing a borrowed reference into a projected place is not admitted", source)
+        }
+    }
+}
+
+fn check_drop_stmt(value drop_val, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    mut value place ← null
+
+    if drop_val ⊨ list<value> {
+        let list<value> parts ↤ drop_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            place ← parts[0]
+        }
+    }
+    elif drop_val ⊨ map<string, value> {
+        place ← drop_val
+    }
+
+    check_place(place, mut ctx, "stmt:Drop", source)
+    let value drop_ty ← resolve_place_type(place, ctx)
+
+    if is_pure_scalar_type(drop_ty, 0) then return
+
+    record_refusal(mut ctx, "stmt:Drop", REASON_NONTRIVIAL_DROP, "nontrivial destructor (`Drop`) on non-scalar type is not admitted", source)
+}
+
+fn check_unwind_block(value unwind_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none fallback_source) → void {
+    if unwind_val ⊨ none then return
+
+    if unwind_val ⊭ map<string, value> {
+        record_refusal(mut ctx, "on_unwind:invalid", REASON_NONTRIVIAL_UNWIND, "invalid `on_unwind` block encoding in §"(context_op), fallback_source)
+        return
+    }
+
+    let value stmts_val ← value.get(unwind_val, "statements")
+
+    if stmts_val ⊭ list<value> then return
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let stmt {
+        let diagnostic.SourceLocation ∪ none stmt_src ← extract_node_source(stmt, ctx.files)
+        let value kind_val ← value.get(stmt, "kind")
+
+        if kind_val ⊨ string {
+            let string sk ← kind_val ↦ string ⊥ ""
+
+            if sk ≡ "UnwindResume" or sk ≡ "Nop" then continue
+
+            if sk ≡ "Abort" {
+                record_refusal(mut ctx, "on_unwind:Abort", REASON_ABORT_TERMINATOR, "abort terminator inside `on_unwind` cleanup block in § is not admitted"(context_op), stmt_src)
+                continue
+            }
+
+            if sk ≡ "UnwindTerminate" {
+                record_refusal(mut ctx, "on_unwind:UnwindTerminate", REASON_NONTRIVIAL_UNWIND, "`UnwindTerminate` inside `on_unwind` block in § is not admitted"(context_op), stmt_src)
+                continue
+            }
+
+            record_refusal(mut ctx, "on_unwind:§"(sk), REASON_NONTRIVIAL_UNWIND, "nontrivial unwind statement `§` in § is not admitted"(sk, context_op), stmt_src)
+            continue
+        }
+
+        if kind_val ⊨ map<string, value> {
+            let string ∪ none k ← map_first_key(kind_val)
+            let string label ← when k ≢ null then k else "unknown"
+
+            if label ≡ "Abort" {
+                record_refusal(mut ctx, "on_unwind:Abort", REASON_ABORT_TERMINATOR, "abort terminator inside `on_unwind` cleanup block in § is not admitted"(context_op), stmt_src)
+            }
+            else {
+                record_refusal(mut ctx, "on_unwind:§"(label), REASON_NONTRIVIAL_UNWIND, "nontrivial unwind cleanup statement `§` in § is not admitted"(label, context_op), stmt_src)
+            }
+
+            continue
+        }
+
+        record_refusal(mut ctx, "on_unwind:invalid", REASON_NONTRIVIAL_UNWIND, "invalid statement inside `on_unwind` block in §"(context_op), stmt_src)
+    }
+}
+
+fn check_call_func(value raw_func, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    let value func ← unwrap_untagged(raw_func)
+
+    if func ⊭ map<string, value> {
+        let string label ← when func ⊨ string then func ↦ string ⊥ "unknown" else "unknown"
+        record_refusal(mut ctx, "call:§"(label), REASON_UNKNOWN_OPERATION, "unrecognized callable form `§`"(label), source)
+        return
+    }
+
+    let value reg_val ← value.get(func, "Regular")
+
+    if reg_val ⊨ map<string, value> {
+        let value kind_val ← value.get(reg_val, "kind")
+
+        if kind_val ⊨ map<string, value> {
+            if value.get(kind_val, "Fun") ⊭ none or value.get(kind_val, "Builtin") ⊭ none then return
+
+            if value.get(kind_val, "TraitMethod") ⊭ none {
+                let string pname ← ctx.policy.name
+                record_refusal(mut ctx, "call:TraitMethod", REASON_UNSUPPORTED_CALL, "trait method call `TraitMethod` is not admitted under policy `§`"(pname), source)
+                return
+            }
+
+            let string ∪ none k ← map_first_key(kind_val)
+            let string label ← when k ≢ null then k else "Regular.kind"
+            record_refusal(mut ctx, "call:§"(label), REASON_UNKNOWN_OPERATION, "unrecognized regular callable kind `§`"(label), source)
+            return
+        }
+
+        return
+    }
+
+    if value.get(func, "Builtin") ⊭ none then return
+
+    if value.get(func, "FnPtr") ⊭ none {
+        record_refusal(mut ctx, "call:FnPtr", REASON_UNSUPPORTED_CALL, "indirect function-pointer call `FnPtr` is not admitted", source)
+        return
+    }
+
+    if value.get(func, "Dynamic") ⊭ none {
+        record_refusal(mut ctx, "call:Dynamic", REASON_UNSUPPORTED_CALL, "dynamic dispatch call `Dynamic` is not admitted", source)
+        return
+    }
+
+    if value.get(func, "Closure") ⊭ none {
+        if ¬ ctx.policy.allow_noncapturing_closures {
+            let string pname ← ctx.policy.name
+            record_refusal(mut ctx, "call:Closure", REASON_UNSUPPORTED_CALL, "closure call `Closure` is not admitted under policy `§`"(pname), source)
+        }
+
+        return
+    }
+
+    let string ∪ none k ← map_first_key(func)
+    let string label ← when k ≢ null then k else "unknown"
+    record_refusal(mut ctx, "call:§"(label), REASON_UNKNOWN_OPERATION, "unrecognized callable form `§`"(label), source)
+}
+
+fn check_call_stmt(value call_payload, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if call_payload ⊭ map<string, value> {
+        record_refusal(mut ctx, "stmt:Call", REASON_UNKNOWN_STATEMENT, "invalid `Call` statement encoding", source)
+        return
+    }
+
+    let value inner ← value.get(call_payload, "call")
+    let value call_obj ← when inner ⊨ map<string, value> then inner else call_payload
+    let value safety_val ← value.get(call_obj, "safety")
+
+    if safety_val ⊨ string {
+        let string sf ← safety_val ↦ string ⊥ ""
+
+        if sf ≢ "Inherit" and sf ≢ "Safe" {
+            record_refusal(mut ctx, "call.safety:§"(sf), REASON_UNSAFE_OPERATION, "unsafe call site (`safety: §`) is not admitted"(sf), source)
+        }
+    }
+
+    check_call_func(value.get(call_obj, "func"), mut ctx, source)
+    let value args_val ← value.get(call_obj, "args")
+
+    if args_val ⊨ list<value> {
+        let list<value> args ↤ args_val ⊥ []
+
+        for from args let arg {
+            check_operand(arg, mut ctx, "call.arg", source)
+        }
+    }
+
+    check_place(value.get(call_payload, "dest"), mut ctx, "call.dest", source)
+    check_unwind_block(value.get(call_payload, "on_unwind"), mut ctx, "call", source)
+}
+
+fn check_assert_stmt(value assert_payload, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if assert_payload ⊭ map<string, value> {
+        record_refusal(mut ctx, "stmt:Assert", REASON_UNKNOWN_STATEMENT, "invalid `Assert` statement encoding", source)
+        return
+    }
+
+    let value inner ← value.get(assert_payload, "assert")
+    let value assert_obj ← when inner ⊨ map<string, value> then inner else assert_payload
+    check_operand(value.get(assert_obj, "cond"), mut ctx, "assert.cond", source)
+    let value call_obj ← value.get(assert_obj, "call")
+
+    if call_obj ⊨ map<string, value> {
+        check_call_stmt(call_obj, mut ctx, source)
+    }
+
+    check_unwind_block(value.get(assert_payload, "on_unwind"), mut ctx, "assert", source)
+}
+
+fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if switch_payload ⊭ map<string, value> {
+        record_refusal(mut ctx, "stmt:Switch", REASON_UNKNOWN_STATEMENT, "invalid `Switch` statement encoding", source)
+        return
+    }
+
+    let value data_val ← value.get(switch_payload, "data")
+
+    if data_val ⊨ map<string, value> {
+        let value scrut ← value.get(data_val, "scrutinee")
+
+        if scrut ⊨ map<string, value> {
+            let value sval ← value.get(scrut, "Value")
+
+            if sval ⊭ none {
+                check_operand(sval, mut ctx, "switch.scrutinee", source)
+            }
+            else {
+                let value pval ← value.get(scrut, "Place")
+
+                if pval ⊭ none {
+                    check_place(pval, mut ctx, "switch.scrutinee", source)
+                }
+            }
+        }
+    }
+
+    let value branches_val ← value.get(switch_payload, "branches")
+
+    if branches_val ⊨ list<value> {
+        let list<value> branches ↤ branches_val ⊥ []
+
+        for from branches let branch {
+            check_block(branch, mut ctx)
+        }
+    }
+
+    let value if_val ← value.get(switch_payload, "If")
+
+    if if_val ⊨ list<value> {
+        let list<value> parts ↤ if_val ⊥ []
+
+        if parts.length() ≽ 3 {
+            check_operand(parts[0], mut ctx, "switch.if", source)
+            check_block(parts[1], mut ctx)
+            check_block(parts[2], mut ctx)
+        }
+    }
+
+    let value si_val ← value.get(switch_payload, "SwitchInt")
+
+    if si_val ⊨ list<value> {
+        let list<value> parts ↤ si_val ⊥ []
+
+        if parts.length() ≽ 4 {
+            check_operand(parts[0], mut ctx, "switch.int", source)
+
+            if parts[2] ⊨ list<value> {
+                let list<value> arms ↤ parts[2] ⊥ []
+
+                for from arms let arm {
+                    if arm ⊨ list<value> {
+                        let list<value> ap ↤ arm ⊥ []
+
+                        if ap.length() ≽ 2 {
+                            check_block(ap[1], mut ctx)
+                        }
+                    }
+                }
+            }
+
+            check_block(parts[3], mut ctx)
+        }
+    }
+
+    let value match_val ← value.get(switch_payload, "Match")
+
+    if match_val ⊨ list<value> {
+        let list<value> parts ↤ match_val ⊥ []
+
+        if parts.length() ≽ 3 {
+            check_place(parts[0], mut ctx, "switch.match", source)
+
+            if parts[1] ⊨ list<value> {
+                let list<value> arms ↤ parts[1] ⊥ []
+
+                for from arms let arm {
+                    if arm ⊨ list<value> {
+                        let list<value> ap ↤ arm ⊥ []
+
+                        if ap.length() ≽ 2 {
+                            check_block(ap[1], mut ctx)
+                        }
+                    }
+                }
+            }
+
+            check_block(parts[2], mut ctx)
+        }
+    }
+}
+
+fn check_sequence_stmt(value seq_val, mut ItemContext ctx) → void {
+    if seq_val ⊨ list<value> {
+        let list<value> parts ↤ seq_val ⊥ []
+
+        for from parts let part {
+            check_block(part, mut ctx)
+        }
+
+        return
+    }
+
+    if seq_val ⊭ map<string, value> then return
+
+    if value.get(seq_val, "statements") ⊨ list<value> {
+        check_block(seq_val, mut ctx)
+        return
+    }
+
+    check_block(value.get(seq_val, "first"), mut ctx)
+    check_block(value.get(seq_val, "second"), mut ctx)
+}
+
+fn check_stmt_string(string sk, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if sk ≡ "Return" or sk ≡ "Nop" or sk ≡ "Break" or sk ≡ "Continue" then return
+
+    if sk ≡ "Abort" {
+        record_refusal(mut ctx, "stmt:Abort", REASON_ABORT_TERMINATOR, "abort terminator `Abort` is not admitted", source)
+        return
+    }
+
+    if sk ≡ "UnwindTerminate" or sk ≡ "UnwindResume" {
+        record_refusal(mut ctx, "stmt:§"(sk), REASON_NONTRIVIAL_UNWIND, "unwind statement `§` outside an admissible empty/resume unwind continuation is not admitted"(sk), source)
+        return
+    }
+
+    if sk ≡ "UndefinedBehavior" {
+        record_refusal(mut ctx, "stmt:UndefinedBehavior", REASON_UNSAFE_OPERATION, "`UndefinedBehavior` statement is not admitted", source)
+        return
+    }
+
+    record_refusal(mut ctx, "stmt:§"(sk), REASON_UNKNOWN_STATEMENT, "unrecognized LLBC statement variant `§`"(sk), source)
+}
+
+fn check_stmt_map(string k, value kind_val, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if k ≡ "StorageLive" or k ≡ "StorageDead" or k ≡ "Break" or k ≡ "Continue" or k ≡ "Nop" then return
+
+    if k ≡ "Assign" {
+        check_assign_stmt(value.get(kind_val, "Assign"), mut ctx, source)
+        return
+    }
+
+    if k ≡ "Drop" {
+        check_drop_stmt(value.get(kind_val, "Drop"), mut ctx, source)
+        return
+    }
+
+    if k ≡ "Call" {
+        check_call_stmt(value.get(kind_val, "Call"), mut ctx, source)
+        return
+    }
+
+    if k ≡ "Assert" {
+        check_assert_stmt(value.get(kind_val, "Assert"), mut ctx, source)
+        return
+    }
+
+    if k ≡ "Switch" {
+        check_switch_stmt(value.get(kind_val, "Switch"), mut ctx, source)
+        return
+    }
+
+    if k ≡ "Loop" {
+        let value loop_val ← value.get(kind_val, "Loop")
+        let value inner ← value.get(loop_val, "body")
+
+        if inner ⊭ none {
+            check_block(inner, mut ctx)
+        }
+        else {
+            check_block(loop_val, mut ctx)
+        }
+
+        return
+    }
+
+    if k ≡ "Sequence" {
+        check_sequence_stmt(value.get(kind_val, "Sequence"), mut ctx)
+        return
+    }
+
+    if k ≡ "SetDiscriminant" {
+        let value sd_val ← value.get(kind_val, "SetDiscriminant")
+
+        if sd_val ⊨ list<value> {
+            let list<value> parts ↤ sd_val ⊥ []
+
+            if parts.length() ≽ 1 {
+                check_place(parts[0], mut ctx, "stmt:SetDiscriminant", source)
+            }
+        }
+
+        return
+    }
+
+    if k ≡ "PlaceMention" {
+        check_place(value.get(kind_val, "PlaceMention"), mut ctx, "stmt:PlaceMention", source)
+        return
+    }
+
+    if k ≡ "CopyNonOverlapping" {
+        record_refusal(mut ctx, "stmt:CopyNonOverlapping", REASON_UNSAFE_OPERATION, "raw memory copy `CopyNonOverlapping` is not admitted", source)
+        return
+    }
+
+    if k ≡ "Abort" {
+        record_refusal(mut ctx, "stmt:Abort", REASON_ABORT_TERMINATOR, "abort terminator `Abort` is not admitted", source)
+        return
+    }
+
+    if k ≡ "UnwindTerminate" {
+        record_refusal(mut ctx, "stmt:UnwindTerminate", REASON_NONTRIVIAL_UNWIND, "`UnwindTerminate` statement is not admitted", source)
+        return
+    }
+
+    if k ≡ "Deinit" {
+        check_drop_stmt(value.get(kind_val, "Deinit"), mut ctx, source)
+        return
+    }
+
+    record_refusal(mut ctx, "stmt:§"(k), REASON_UNKNOWN_STATEMENT, "unrecognized LLBC statement variant `§`"(k), source)
+}
+
+fn check_block(value block_val, mut ItemContext ctx) → void {
+    if block_val ⊨ list<value> {
+        let list<value> items ↤ block_val ⊥ []
+
+        for from items let item {
+            check_block(item, mut ctx)
+        }
+
+        return
+    }
+
+    if block_val ⊭ map<string, value> then return
+
+    let value stmts_val ← value.get(block_val, "statements")
+
+    if stmts_val ⊭ list<value> then return
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let stmt {
+        if stmt ⊭ map<string, value> then continue
+
+        let diagnostic.SourceLocation ∪ none stmt_src ← extract_node_source(stmt, ctx.files)
+        let value kind_val ← value.get(stmt, "kind")
+
+        if kind_val ⊨ string {
+            check_stmt_string(kind_val ↦ string ⊥ "", mut ctx, stmt_src)
+        }
+        elif kind_val ⊨ map<string, value> {
+            let string ∪ none k ← map_first_key(kind_val)
+
+            if k ≡ null {
+                record_refusal(mut ctx, "stmt:empty", REASON_UNKNOWN_STATEMENT, "empty LLBC statement kind object", stmt_src)
+            }
+            else {
+                check_stmt_map(k, kind_val, mut ctx, stmt_src)
+            }
+        }
+        else {
+            record_refusal(mut ctx, "stmt:invalid", REASON_UNKNOWN_STATEMENT, "invalid LLBC statement kind encoding", stmt_src)
+        }
+    }
+}
+
+fn check_fun_signature(value ok_val, mut ItemContext ctx) → void {
+    let value sig_val ← value.get(ok_val, "signature")
+
+    if sig_val ⊭ map<string, value> then return
+
+    let string path ← ctx.item_path
+    let value unsafe_val ← value.get(sig_val, "is_unsafe")
+
+    if unsafe_val ⊨ bool and unsafe_val ↦ bool ⊥ false {
+        record_refusal(mut ctx, "signature.is_unsafe", REASON_UNSAFE_ITEM, "unsafe function `§` is not admitted"(path), null)
+    }
+
+    let value var_val ← value.get(sig_val, "is_variadic")
+
+    if var_val ⊨ bool and var_val ↦ bool ⊥ false {
+        record_refusal(mut ctx, "signature.is_variadic", REASON_VARIADIC_FUNCTION, "variadic function `§` is not admitted"(path), null)
+    }
+
+    let value abi_val ← value.get(sig_val, "abi")
+
+    if abi_val ⊨ string {
+        let string abi ← abi_val ↦ string ⊥ ""
+        let bool closure_abi_ok ← ctx.policy.allow_noncapturing_closures and abi ≡ "RustCall"
+
+        if abi.length() ≻ 0 and abi ≢ "Rust" and ¬ closure_abi_ok {
+            record_refusal(mut ctx, "signature.abi:§"(abi), REASON_FOREIGN_ABI, "foreign ABI `§` on function `§` is not admitted"(abi, path), null)
+        }
+    }
+
+    mut int mut_ref_inputs ← 0
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊨ list<value> {
+        let list<value> inputs ↤ inputs_val ⊥ []
+
+        for from inputs let inp {
+            check_type(inp, mut ctx, "signature.input", null)
+
+            if type_is_mut_ref(inp) {
+                mut_ref_inputs ↑
+            }
+        }
+    }
+
+    if mut_ref_inputs ≽ 2 {
+        record_refusal(mut ctx, "signature.input:multiple_mut_refs", REASON_SHARED_MUTATION, "multiple `&mut` parameters risk aliasing and are not admitted in scalar mode", null)
+    }
+
+    let value out_val ← value.get(sig_val, "output")
+
+    if out_val ⊭ none {
+        check_type(out_val, mut ctx, "signature.output", null)
+
+        if type_contains_ref(out_val, 0) {
+            record_refusal(mut ctx, "signature.output:Ref", REASON_ESCAPING_BORROW, "function `§` returns a borrowed reference which cannot escape"(path), null)
+        }
+    }
+}
+
+fn check_fun_decl(value ok_val, mut ItemContext ctx) → void {
+    check_fun_signature(ok_val, mut ctx)
+    let value structured ← value.get(value.get(ok_val, "body"), "Structured")
+
+    if structured ⊭ map<string, value> then return
+
+    let value locals_obj ← value.get(structured, "locals")
+    let value locals_list ← value.get(locals_obj, "locals")
+
+    if locals_list ⊨ list<value> {
+        let list<value> items ↤ locals_list ⊥ []
+
+        for from items let loc {
+            if loc ⊨ map<string, value> {
+                let diagnostic.SourceLocation ∪ none loc_src ← extract_node_source(loc, ctx.files)
+                check_type(value.get(loc, "ty"), mut ctx, "local.ty", loc_src)
+            }
+        }
+    }
+
+    check_block(value.get(structured, "body"), mut ctx)
+}
+
+fn check_type_fields(value fields_val, mut ItemContext ctx, string op_prefix) → void {
+    if fields_val ⊭ list<value> then return
+
+    let list<value> fields ↤ fields_val ⊥ []
+    let string path ← ctx.item_path
+
+    for from fields let field {
+        if field ⊭ map<string, value> then continue
+
+        let value fty ← value.get(field, "ty")
+        let diagnostic.SourceLocation ∪ none fsrc ← extract_node_source(field, ctx.files)
+        check_type(fty, mut ctx, op_prefix, fsrc)
+
+        if type_contains_ref(fty, 0) {
+            record_refusal(mut ctx, "§:Ref"(op_prefix), REASON_ESCAPING_BORROW, "type `§` stores a borrowed reference which is not admitted"(path), fsrc)
+        }
+    }
+}
+
+fn check_type_decl(value ok_val, mut ItemContext ctx) → void {
+    let string path ← ctx.item_path
+
+    if is_interior_mutability_path(path) {
+        record_refusal(mut ctx, "type:interior_mutability:§"(path), REASON_SHARED_MUTATION, "interior mutability type `§` is not admitted"(path), null)
+    }
+
+    let value kind_val ← value.get(ok_val, "kind")
+
+    if kind_val ⊨ string {
+        let string ks ← kind_val ↦ string ⊥ ""
+
+        if ks ≡ "Opaque" then return
+
+        record_refusal(mut ctx, "type_decl:§"(ks), REASON_UNKNOWN_TYPE, "unrecognized type declaration kind `§`"(ks), null)
+        return
+    }
+
+    if kind_val ⊭ map<string, value> then return
+
+    let string ∪ none k ← map_first_key(kind_val)
+
+    if k ≡ null then return
+
+    if k ≡ "Opaque" then return
+
+    if k ≡ "Struct" {
+        check_type_fields(value.get(kind_val, "Struct"), mut ctx, "type.field")
+        return
+    }
+
+    if k ≡ "Union" {
+        record_refusal(mut ctx, "type_decl:Union", REASON_UNSAFE_ITEM, "Rust `union` type `§` requires unsafe field reads and is not admitted"(path), null)
+        check_type_fields(value.get(kind_val, "Union"), mut ctx, "type.union_field")
+        return
+    }
+
+    if k ≡ "Enum" {
+        let value variants_val ← value.get(kind_val, "Enum")
+
+        if variants_val ⊨ list<value> {
+            let list<value> variants ↤ variants_val ⊥ []
+
+            for from variants let var_obj {
+                if var_obj ⊨ map<string, value> {
+                    check_type_fields(value.get(var_obj, "fields"), mut ctx, "type.variant_field")
+                }
+            }
+        }
+
+        return
+    }
+
+    if k ≡ "Alias" {
+        let value aliased ← value.get(kind_val, "Alias")
+        check_type(aliased, mut ctx, "type.alias", null)
+
+        if type_contains_ref(aliased, 0) {
+            record_refusal(mut ctx, "type.alias:Ref", REASON_ESCAPING_BORROW, "type alias `§` contains a borrowed reference which is not admitted"(path), null)
+        }
+
+        return
+    }
+
+    record_refusal(mut ctx, "type_decl:§"(k), REASON_UNKNOWN_TYPE, "unrecognized type declaration kind `§`"(k), null)
+}
+
+fn check_global_decl(value ok_val, mut ItemContext ctx) → void {
+    let string path ← ctx.item_path
+    let value gkind_val ← value.get(ok_val, "global_kind")
+    mut string gkind ← ""
+
+    if gkind_val ⊨ string {
+        gkind ← gkind_val ↦ string ⊥ ""
+    }
+    else {
+        let string ∪ none k ← map_first_key(gkind_val)
+        gkind ← when k ≢ null then k else ""
+    }
+
+    let value is_mut_val ← value.get(ok_val, "is_mut")
+    let bool is_mut ← is_mut_val ⊨ bool and is_mut_val ↦ bool ⊥ false
+
+    if is_mut or gkind.contains("Mut") {
+        record_refusal(mut ctx, "global:mutable_static", REASON_SHARED_MUTATION, "mutable static/global `§` is not admitted"(path), null)
+    }
+
+    let value ty_val ← value.get(ok_val, "ty")
+    check_type(ty_val, mut ctx, "global.ty", null)
+
+    if type_contains_ref(ty_val, 0) {
+        record_refusal(mut ctx, "global.ty:Ref", REASON_ESCAPING_BORROW, "global `§` holds a borrowed reference which escapes local scope"(path), null)
+    }
+}
+
+fn check_reach_node_category(reach.ReachNode node, mut ItemContext ctx) → bool {
+    if node.category ≡ reach.CATEGORY_EXTERNAL_OBLIGATION {
+        if policy_admits_adapter(ctx.policy, node.typed_id, node.path) then return true
+
+        let string detail ← node.blocker_reason ⁇ "opaque_foreign"
+        record_refusal(mut ctx, "call:§"(detail), REASON_OPAQUE_FOREIGN_CALL, "reachable external/opaque item `§` (`§`) has no admitted body or adapter"(node.path, node.typed_id), null)
+        return false
+    }
+
+    if node.category ≡ reach.CATEGORY_MISSING_DEFINITION {
+        let string detail ← node.blocker_reason ⁇ "missing_definition"
+        record_refusal(mut ctx, "decl:§"(detail), REASON_MISSING_DEFINITION, "reachable item `§` is missing its definition (§)"(node.typed_id, detail), null)
+        return false
+    }
+
+    if node.category ≡ reach.CATEGORY_UNSUPPORTED_REFERENCE {
+        let string detail ← node.blocker_reason ⁇ node.path
+
+        if ctx.policy.allow_noncapturing_closures and detail ≡ "indirect_closure_call" then return true
+
+        record_refusal(mut ctx, "ref:§"(detail), REASON_UNSUPPORTED_REFERENCE, "unsupported indirect reference `§` (§)"(node.path, detail), null)
+        return false
+    }
+
+    if node.category ≡ reach.CATEGORY_INTRINSIC and is_unsafe_intrinsic_path(node.path) {
+        record_refusal(mut ctx, "intrinsic:§"(node.path), REASON_UNSAFE_OPERATION, "unsafe intrinsic `§` is not admitted"(node.path), null)
+        return false
+    }
+
+    return true
+}
+
+fn refusal_sort_key(AdmissionRefusal r) → string {
+    return "§\t§\t§\t§"(r.item_id, r.reason, r.operation, r.message)
+}
+
+fn resolve_item_path(reach.ReachNode node, index.DeclEntry ∪ none entry) → string {
+    if node.path.length() ≻ 0 then return node.path
+
+    if entry ≢ null and entry.path.length() ≻ 0 then return entry.path
+
+    return node.typed_id
+}
+
+@ public
+fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph reach_graph, AdmissionPolicy policy) → AdmissionReport {
+    let map<string, string> files ← build_file_table(llbc_tree)
+    let map<string, value> raw_by_id ← build_raw_decl_map(llbc_tree)
+    mut list<string> checked_items ← []
+    mut list<AdmissionRefusal> all_refusals ← []
+
+    for from reach_graph.nodes let node {
+        checked_items.append(node.typed_id)
+        let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, node.typed_id)
+        let diagnostic.SourceLocation ∪ none item_source ← when entry ≢ null then decl_span_to_source(entry.span) else null
+        let string item_path ← resolve_item_path(node, entry)
+        mut map<string, value> locals ← empty
+
+        if raw_by_id.has(node.typed_id) and node.kind ≡ index.KIND_FUN {
+            let value structured ← value.get(value.get(raw_by_id[node.typed_id], "body"), "Structured")
+
+            if structured ⊨ map<string, value> {
+                locals ← build_local_type_map(structured)
+            }
+        }
+
+        mut ItemContext ctx ← ItemContext { item_id ← node.typed_id, item_path ← item_path, item_source ← item_source, dependency_path ← node.root_path, policy ← policy, decl_index ← decl_index, files ← files, locals ← locals }
+        let bool keep_checking ← check_reach_node_category(node, mut ctx)
+
+        if keep_checking and raw_by_id.has(node.typed_id) {
+            let value ok_val ← raw_by_id[node.typed_id]
+
+            if node.kind ≡ index.KIND_FUN {
+                check_fun_decl(ok_val, mut ctx)
+            }
+            elif node.kind ≡ index.KIND_TYPE {
+                check_type_decl(ok_val, mut ctx)
+            }
+            elif node.kind ≡ index.KIND_GLOBAL {
+                check_global_decl(ok_val, mut ctx)
+            }
+        }
+
+        for from ctx.refusals let r {
+            all_refusals.append(r)
+        }
+    }
+
+    let list<AdmissionRefusal> sorted_refusals ← sort via asc from all_refusals let r {
+        return refusal_sort_key(r)
+    }
+    mut list<diagnostic.Diagnostic> diags ← []
+
+    for from sorted_refusals let r {
+        diags.append(diagnostic.make_diagnostic(STAGE_ADMIT, r.reason, r.item_id, r.source, r.message))
+    }
+
+    return AdmissionReport { admitted ← sorted_refusals.length() ≡ 0, policy_name ← policy.name, checked_items ← checked_items, refusals ← sorted_refusals, diagnostics ← diags }
+}
+
+fn source_to_value(diagnostic.SourceLocation ∪ none loc) → value {
+    if loc ≡ null then return null
+
+    mut map<string, value> obj ← empty
+    obj["file"] ← loc.file ↦ value
+    obj["line"] ← loc.line ↦ value
+    obj["column"] ← loc.column ↦ value
+    return obj ↦ value
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn refusal_to_value(AdmissionRefusal r) → value {
+    mut map<string, value> obj ← empty
+    obj["item_id"] ← r.item_id ↦ value
+    obj["item_path"] ← r.item_path ↦ value
+    obj["operation"] ← r.operation ↦ value
+    obj["reason"] ← r.reason ↦ value
+    obj["message"] ← r.message ↦ value
+    obj["source"] ← source_to_value(r.source)
+    obj["dependency_path"] ← str_list_to_value(r.dependency_path)
+    return obj ↦ value
+}
+
+fn diagnostic_to_value(diagnostic.Diagnostic d) → value {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← d.stage ↦ value
+    obj["reason"] ← d.reason ↦ value
+    obj["item"] ← when d.item ≢ null then d.item ↦ value else null
+    obj["source"] ← source_to_value(d.source)
+    obj["message"] ← d.message ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn admission_to_value(AdmissionReport report) → value {
+    mut list<value> refusal_vals ← []
+
+    for from report.refusals let r {
+        refusal_vals.append(refusal_to_value(r))
+    }
+
+    mut list<value> diag_vals ← []
+
+    for from report.diagnostics let d {
+        diag_vals.append(diagnostic_to_value(d))
+    }
+
+    mut map<string, value> obj ← empty
+    obj["admitted"] ← report.admitted ↦ value
+    obj["policy"] ← report.policy_name ↦ value
+    obj["checked_items"] ← str_list_to_value(report.checked_items)
+    obj["refusals"] ← refusal_vals ↦ value
+    obj["diagnostics"] ← diag_vals ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn admission_to_json(AdmissionReport report) → string {
+    do {
+        let json doc ↤ admission_to_value(report)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize admission report JSON: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+import from "./reach"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn run_admit(string raw, list<string> roots) → AdmissionReport {
+    let value doc ← parse_doc(raw)
+    let index.DeclIndex idx ← index.build_index(doc)
+    let reach.ReachGraph g ← reach.trace_reachable(doc, idx, roots)
+    return admit_reachable(doc, idx, g, default_scalar_policy())
+}
+
+fn has_reason(AdmissionReport report, string reason) → bool {
+    for from report.refusals let r {
+        if r.reason ≡ reason then return true
+    }
+
+    return false
+}
+
+describe "admission pass" {
+    test "admits clean scalar function and ordinary UnwindResume continuation" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/scalar.rs"}}],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["add", 0]}, "parent": null}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 1, "col": 0}, "end": {"line": 3, "col": 1}}}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {"locals": [{"index": 0, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"index": 1, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}]},
+              "body": {
+                "statements": [
+                  {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 1}, "generics": {}}}, "args": [{"Move": {"kind": {"Local": 1}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}}], "safety": "Inherit"}, "dest": {"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "on_unwind": {"statements": [{"kind": "UnwindResume"}]}}}},
+                  {"kind": "Return"}
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "Ok": {
+          "def_id": 1,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["id_i32", 0]}, "parent": null}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 5, "col": 0}, "end": {"line": 7, "col": 1}}}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {"locals": [{"index": 0, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"index": 1, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}]},
+              "body": {
+                "statements": [
+                  {"kind": {"Assign": [{"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Copy": [{"kind": {"Local": 1}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {}]}, "Yes"]}]}},
+                  {"kind": {"Drop": [{"kind": {"Local": 1}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}]}},
+                  {"kind": "Return"}
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}»
+        let AdmissionReport rep ← run_admit(raw, ["fun:0"])
+        assert rep.admitted
+        assert rep.refusals.length() ≡ 0
+        assert rep.checked_items.length() ≡ 2
+    }
+
+    test "refuses unsafe signature, raw pointer deref, foreign ABI, and variadic function" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/bad.rs"}}],
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["deref_raw", 0]}, "parent": null}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 10, "col": 2}, "end": {"line": 12, "col": 1}}}}},
+          "signature": {"abi": "C", "is_unsafe": true, "is_variadic": true, "inputs": [{"Untagged": {"RawPtr": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}, "Const"]}}], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {"locals": [{"index": 0, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"index": 1, "ty": {"Untagged": {"RawPtr": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}, "Const"]}}}]},
+              "body": {
+                "statements": [
+                  {"kind": {"Assign": [{"kind": {"Local": 0}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"Use": [{"Copy": [{"kind": {"Projection": [{"kind": {"Local": 1}, "ty": {"Untagged": {"RawPtr": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}, "Const"]}}}, "Deref"]}, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {}]}, "Yes"]}]}},
+                  {"kind": "Return"}
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}»
+        let AdmissionReport rep ← run_admit(raw, ["fun:0"])
+        assert ¬ rep.admitted
+        assert has_reason(rep, REASON_UNSAFE_ITEM)
+        assert has_reason(rep, REASON_FOREIGN_ABI)
+        assert has_reason(rep, REASON_VARIADIC_FUNCTION)
+        assert has_reason(rep, REASON_RAW_POINTER)
+        assert has_reason(rep, REASON_RAW_DEREF)
+    }
+
+    test "refuses nontrivial Drop, escaping borrow, overlapping mut borrow, and nontrivial on_unwind" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/mem.rs"}}],
+    "type_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["Handle", 0]}, "parent": null}}}, "generics": {}, "kind": {"Struct": []}}}
+    ],
+    "global_decls": [],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["bad_mem", 0]}, "parent": null}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 20, "col": 0}, "end": {"line": 28, "col": 1}}}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [{"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}], "output": {"Untagged": {"Ref": [{}, {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}, "Mut"]}}},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {"locals": [{"index": 1, "ty": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, {"index": 2, "ty": {"Untagged": {"Adt": {"id": 0, "builtin": null, "generics": {"types": []}}}}}]},
+              "body": {
+                "statements": [
+                  {"kind": {"Assign": [{"kind": {"Local": 3}}, {"Ref": {"kind": "Mut", "place": {"kind": {"Local": 1}}}}]}},
+                  {"kind": {"Assign": [{"kind": {"Local": 4}}, {"Ref": {"kind": "Mut", "place": {"kind": {"Local": 1}}}}]}},
+                  {"kind": {"Drop": [{"kind": {"Local": 2}, "ty": {"Untagged": {"Adt": {"id": 0, "builtin": null, "generics": {"types": []}}}}}]}},
+                  {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 1}, "generics": {}}}, "args": [], "safety": "Inherit"}, "dest": {"kind": {"Local": 5}}, "on_unwind": {"statements": [{"kind": {"Drop": [{"kind": {"Local": 2}}]}}]}}}},
+                  {"kind": "Return"}
+                ]
+              }
+            }
+          }
+        }
+      },
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["noop", 0]}, "parent": null}}}, "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": "Return"}]}}}}}
+    ]
+  }
+}»
+        let AdmissionReport rep ← run_admit(raw, ["fun:0"])
+        assert ¬ rep.admitted
+        assert has_reason(rep, REASON_ESCAPING_BORROW)
+        assert has_reason(rep, REASON_SHARED_MUTATION)
+        assert has_reason(rep, REASON_NONTRIVIAL_DROP)
+        assert has_reason(rep, REASON_NONTRIVIAL_UNWIND)
+    }
+
+    test "fails closed on unknown statement, rvalue, operand, projection, and type variants" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["mystery", 0]}, "parent": null}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [{"Untagged": {"FutureType": {}}}], "output": null},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {},
+              "body": {
+                "statements": [
+                  {"kind": {"FutureStmt": {}}},
+                  {"kind": {"Assign": [{"kind": {"Projection": [{"kind": {"Local": 0}}, {"FutureProj": {}}]}}, {"FutureRval": {}}]}},
+                  {"kind": {"Assign": [{"kind": {"Local": 1}}, {"Use": [{"FutureOp": {}}, "Yes"]}]}},
+                  {"kind": "Abort"}
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}»
+        let AdmissionReport rep ← run_admit(raw, ["fun:0"])
+        assert ¬ rep.admitted
+        assert has_reason(rep, REASON_UNKNOWN_TYPE)
+        assert has_reason(rep, REASON_UNKNOWN_STATEMENT)
+        assert has_reason(rep, REASON_UNKNOWN_RVALUE)
+        assert has_reason(rep, REASON_UNKNOWN_OPERAND)
+        assert has_reason(rep, REASON_UNKNOWN_PROJECTION)
+        assert has_reason(rep, REASON_ABORT_TERMINATOR)
+    }
+
+    test "walks nested Switch and Loop arms and isolates unreachable negative functions" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["clean_root", 0]}, "parent": null}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [], "output": null},
+          "generics": {},
+          "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": "Return"}]}}}
+        }
+      },
+      {
+        "Ok": {
+          "def_id": 1,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["hidden_bad", 0]}, "parent": null}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [], "output": null},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {},
+              "body": {
+                "statements": [
+                  {
+                    "kind": {
+                      "Switch": {
+                        "data": {},
+                        "branches": [
+                          {
+                            "statements": [
+                              {
+                                "kind": {
+                                  "Loop": {
+                                    "statements": [
+                                      {"kind": {"Assign": [{"kind": {"Local": 0}}, {"RawPtr": {}}]}}
+                                    ]
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}»
+        let AdmissionReport clean_rep ← run_admit(raw, ["fun:0"])
+        assert clean_rep.admitted
+        assert clean_rep.refusals.length() ≡ 0
+        let AdmissionReport bad_rep ← run_admit(raw, ["fun:1"])
+        assert ¬ bad_rep.admitted
+        assert has_reason(bad_rep, REASON_RAW_POINTER)
+    }
+}
