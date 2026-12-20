@@ -135,7 +135,7 @@ pub fn emit_portable_hir_document_with_host_float_widen(
         .and_then(crate::driver::FileFrontmatter::edition);
     let canonical = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
     let text = if host_float_widen {
-        adapt_portable_hir_document_host_floats(name, &canonical, config)?
+        adapt_portable_hir_document_host_floats_with_roots(name, &canonical, config, &unit.graphics_stage_roots)?
     } else {
         canonical
     };
@@ -202,7 +202,7 @@ fn emit_executable_hir_inner(
         .and_then(crate::driver::FileFrontmatter::edition);
     let canonical = encode_portable_hir_document(name, &unit, &content_hash, edition)?;
     let text = if host_float_widen {
-        adapt_portable_hir_document_host_floats(name, &canonical, config)?
+        adapt_portable_hir_document_host_floats_with_roots(name, &canonical, config, &unit.graphics_stage_roots)?
     } else {
         canonical
     };
@@ -255,16 +255,32 @@ fn provider_view_has_pending_comptime(view: &ProviderUnitView, visited: &mut BTr
 
 /// Apply legacy host-float widening to a decoded canonical HIR artifact.
 ///
-/// Reconstructs unit-local arenas from `artifact`, runs host-float literal
-/// folding, device-helper specialization, and `f64` host widening (preserving
-/// kernel and device-helper arithmetic), and re-serializes the adapted snapshot
-/// without mutating canonical HIR bytes, caches, or caller-owned arenas.
+/// Validates `artifact` with [`radix_hir_fhir::validate_hir_artifact`],
+/// reconstructs unit-local arenas, runs host-float literal folding,
+/// device-helper specialization, and `f64` host widening (preserving kernel and
+/// device-helper arithmetic), and re-serializes the adapted snapshot without
+/// mutating canonical HIR bytes, caches, or caller-owned arenas.
 ///
 /// # Errors
-/// Returns diagnostics if reconstructing the decoded artifact fails.
+/// Returns diagnostics if validation or reconstruction of the artifact fails.
 pub fn adapt_decoded_hir_host_floats(
     artifact: radix_hir_fhir::HirArtifact,
     config: &Config,
+) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
+    radix_hir_fhir::validate_hir_artifact(&artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to validate canonical HIR for host-float adaptation: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(artifact.source_identity.relative_path.clone()),
+        ]
+    })?;
+    adapt_validated_hir_host_floats_with_roots(artifact, config, &handroll::FxHashSet::default())
+}
+
+fn adapt_validated_hir_host_floats_with_roots(
+    artifact: radix_hir_fhir::HirArtifact,
+    config: &Config,
+    graphics_stage_roots: &handroll::FxHashSet<crate::hir::DefId>,
 ) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
     let source_identity = artifact.source_identity.clone();
     let portable_policy = artifact.portable_policy.clone();
@@ -278,6 +294,9 @@ pub fn adapt_decoded_hir_host_floats(
         ]
     })?;
     unit.portable_policy = portable_policy;
+    // Restore graphics/shader stage roots dropped by arena reconstruction so
+    // stage bodies and cross-provider device demand remain narrow.
+    unit.graphics_stage_roots.clone_from(graphics_stage_roots);
     crate::driver::widen_portable_host_floats(&mut unit, config);
     let mut adapted =
         crate::hir::serialize::from_analyzed(&unit, &source_identity.content_hash, &source_identity.relative_path);
@@ -300,6 +319,15 @@ pub fn adapt_portable_hir_document_host_floats(
     document: &str,
     config: &Config,
 ) -> Result<String, Vec<Diagnostic>> {
+    adapt_portable_hir_document_host_floats_with_roots(name, document, config, &handroll::FxHashSet::default())
+}
+
+fn adapt_portable_hir_document_host_floats_with_roots(
+    name: &str,
+    document: &str,
+    config: &Config,
+    graphics_stage_roots: &handroll::FxHashSet<crate::hir::DefId>,
+) -> Result<String, Vec<Diagnostic>> {
     let split = split_frontmatter(document).map_err(|error| {
         vec![source_load_diagnostic(
             name,
@@ -320,7 +348,7 @@ pub fn adapt_portable_hir_document_host_floats(
                 .with_file(name.to_owned()),
         ]
     })?;
-    let adapted = adapt_decoded_hir_host_floats(artifact, config)?;
+    let adapted = adapt_validated_hir_host_floats_with_roots(artifact, config, graphics_stage_roots)?;
     let payload = encode_hir_artifact_payload(name, &adapted, SexpLayout::Pretty)?;
     let edition = peel_raw_source(name, document).ok().and_then(|peeled| {
         peeled
@@ -428,7 +456,7 @@ fn prepare_portable_hir_package_document_with_layout(
     let mut artifact = crate::hir::serialize::from_analyzed(unit, "", &relative_path);
     artifact.analysis_stamp = 0;
     if host_float_widen {
-        artifact = adapt_decoded_hir_host_floats(artifact, config)?;
+        artifact = adapt_validated_hir_host_floats_with_roots(artifact, config, &unit.graphics_stage_roots)?;
     }
     let payload = encode_hir_artifact_payload(name, &artifact, layout)?;
     Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
@@ -553,7 +581,7 @@ fn prepare_portable_hir_package_document_with_omitted_providers_and_layout(
         crate::hir::serialize::from_analyzed_with_omitted_providers(&unit, "", &relative_path, omitted_providers);
     artifact.analysis_stamp = 0;
     if host_float_widen {
-        artifact = adapt_decoded_hir_host_floats(artifact, config)?;
+        artifact = adapt_validated_hir_host_floats_with_roots(artifact, config, &unit.graphics_stage_roots)?;
     }
     let payload = encode_hir_artifact_payload(name, &artifact, layout)?;
     Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
@@ -592,7 +620,7 @@ pub fn prepare_portable_hir_package_bfab(
     };
     artifact.analysis_stamp = 0;
     if host_float_widen {
-        artifact = adapt_decoded_hir_host_floats(artifact, config)?;
+        artifact = adapt_validated_hir_host_floats_with_roots(artifact, config, &unit.graphics_stage_roots)?;
     }
     let bytes = radix_hir_fhir::encode_bfab(&artifact).map_err(|error| {
         vec![
