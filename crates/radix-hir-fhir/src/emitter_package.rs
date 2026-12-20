@@ -31,6 +31,30 @@ pub struct EmitterModule {
     /// Optional lowercase SHA-256 hex `TransportReuseKey` digest (capability-negotiated).
     #[serde(default)]
     pub module_digest: Option<String>,
+    /// Unit classification: `"module"` (default), `"test_section"`, or `"test_file"`.
+    #[serde(default = "default_module_kind")]
+    pub kind: String,
+    /// Relative source path of the owning production module (`"test_section"` only).
+    /// Each `"module"` record may own at most one `"test_section"` unit.
+    #[serde(default)]
+    pub owner: Option<String>,
+    /// Optional unique `safe_path`-compliant identity for test units.
+    /// May equal this unit's own `source`, but must not collide with any other
+    /// module's `source` or `unit_id`.
+    #[serde(default)]
+    pub unit_id: Option<String>,
+}
+
+impl EmitterModule {
+    /// Returns the explicit `unit_id` when present, otherwise `source`.
+    #[must_use]
+    pub fn effective_unit_id(&self) -> &str {
+        self.unit_id.as_deref().unwrap_or(&self.source)
+    }
+}
+
+fn default_module_kind() -> String {
+    "module".to_owned()
 }
 
 /// A local import edge, named in the source module's namespace.
@@ -86,8 +110,11 @@ impl EmitterPackage {
             return Err("unsupported emitter package version".into());
         }
         let mut sources = HashSet::new();
+        let mut production_sources = HashSet::new();
         let mut identities = HashSet::new();
         let mut documents = HashSet::new();
+        let mut unit_ids = HashSet::new();
+        let mut test_section_owners = HashSet::new();
         for module in &self.modules {
             if !safe_path(&module.source) || !safe_path(&module.document) {
                 return Err("invalid module path".into());
@@ -100,29 +127,72 @@ impl EmitterPackage {
             {
                 return Err("invalid module digest".into());
             }
-            if !sources.insert(&module.source)
+            match module.kind.as_str() {
+                "module" | "test_file" => {
+                    if module.owner.is_some() {
+                        return Err("owner is only permitted for test_section units".into());
+                    }
+                }
+                "test_section" => {
+                    let Some(owner) = &module.owner else {
+                        return Err("test_section unit requires owner".into());
+                    };
+                    if !safe_path(owner) {
+                        return Err("invalid owner path".into());
+                    }
+                }
+                _ => return Err("invalid module kind".into()),
+            }
+            if let Some(unit_id) = &module.unit_id {
+                if !safe_path(unit_id) {
+                    return Err("invalid unit id".into());
+                }
+                if !unit_ids.insert(unit_id.as_str()) {
+                    return Err("duplicate unit id".into());
+                }
+            }
+            if !sources.insert(module.source.as_str())
                 || !identities.insert(&module.segments)
-                || !documents.insert(&module.document)
+                || !documents.insert(module.document.as_str())
             {
                 return Err("duplicate module identity or document".into());
             }
+            if module.kind == "module" {
+                production_sources.insert(module.source.as_str());
+            }
         }
         if let Some(entry) = &self.entry {
-            if !sources.contains(entry) {
+            if !production_sources.contains(entry.as_str()) {
                 return Err("entry does not name a module".into());
             }
         }
         if let Some(device) = &self.device {
-            if !safe_path(device) || !documents.insert(device) {
+            if !safe_path(device) || !documents.insert(device.as_str()) {
                 return Err("invalid device document".into());
             }
         }
         for module in &self.modules {
+            if let Some(unit_id) = &module.unit_id
+                && unit_id.as_str() != module.source.as_str()
+                && sources.contains(unit_id.as_str())
+            {
+                return Err("unit id collides with another module source".into());
+            }
+            if module.kind == "test_section"
+                && let Some(owner) = &module.owner
+            {
+                if !production_sources.contains(owner.as_str()) {
+                    return Err("test_section owner does not name a module".into());
+                }
+                if !test_section_owners.insert(owner.as_str()) {
+                    return Err("duplicate test_section owner".into());
+                }
+            }
             let mut bindings = HashSet::new();
             for edge in &module.imports {
                 if edge.binding.is_empty()
                     || !bindings.insert(&edge.binding)
-                    || !sources.contains(&edge.source)
+                    || !production_sources.contains(edge.source.as_str())
                 {
                     return Err("invalid local import".into());
                 }
