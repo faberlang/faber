@@ -1038,7 +1038,7 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
 
     if mod_node ≡ -1 then return emit_err("wgsl_schema_error", "artifact", "expected top-level (artifact ...) form")
 
-    if mod_node ≡ -3 then return emit_err("wgsl_schema_error", "hir schema", "unsupported HIR schema or wire shape; expected schema 168")
+    if mod_node ≡ -3 then return emit_err("wgsl_schema_error", "hir schema", "unsupported HIR schema or wire shape; expected schema 169")
 
     if mod_node ≺ 0 then return emit_err("wgsl_schema_error", "module", "missing (module ...) section in artifact")
 

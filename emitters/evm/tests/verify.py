@@ -773,7 +773,7 @@ def main() -> int:
         assert caps["protocol_version"] == 1
         assert caps["target"] == "evm"
         assert caps["input_tiers"] == ["hir", "mir"]
-        assert caps["schema_versions"] == {"hir": 168, "mir": 2}
+        assert caps["schema_versions"] == {"hir": 169, "mir": 2}
         env = dict(os.environ)
         env["PATH"] = f"{out_dir}{os.pathsep}{env.get('PATH', '')}"
         tgt = subprocess.run([FABER, "targets"], capture_output=True, text=True, env=env)

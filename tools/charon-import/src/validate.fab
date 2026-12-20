@@ -912,6 +912,43 @@ fn check_record_runtime_checks(value record_root, LlbcFacts facts) → diagnosti
     return check_optional_runtime_flag(rec_rc_val, "contract_checks", facts.contract_checks)
 }
 
+fn record_crate_name(value record_root) → string ∪ none {
+    let value src_val ← value.get(record_root, "source")
+
+    if src_val ⊭ map<string, value> then return null
+
+    let value name_val ← value.get(src_val, "crate_name")
+
+    if name_val ⊭ string then return null
+
+    let string name ← (name_val ↦ string ⊥ "").trim()
+
+    if name.length() ≡ 0 then return null
+
+    return name
+}
+
+fn root_matches_start_from(value start_from_val, string root_name, string ∪ none crate_name) → bool {
+    if list_contains_string(start_from_val, root_name) then return true
+
+    if crate_name ≡ null then return false
+
+    let string crate_prefix ← "crate::"
+    let string named_prefix ← "§::"(crate_name)
+
+    if root_name.starts_with(named_prefix) {
+        let string tail ← root_name.slice(named_prefix.length(), root_name.length()) ⊥ ""
+        return list_contains_string(start_from_val, crate_prefix + tail)
+    }
+
+    if root_name.starts_with(crate_prefix) {
+        let string tail ← root_name.slice(crate_prefix.length(), root_name.length()) ⊥ ""
+        return list_contains_string(start_from_val, named_prefix + tail)
+    }
+
+    return false
+}
+
 fn check_record_roots(value record_root, list<string> requested_roots) → diagnostic.Diagnostic ∪ none {
     let value sel_val ← value.get(record_root, "selection")
 
@@ -925,8 +962,10 @@ fn check_record_roots(value record_root, list<string> requested_roots) → diagn
         return diagnostic.make_diagnostic("validate", "invalid_provenance_record", null, null, "provenance record missing `selection.start_from` array")
     }
 
+    let string ∪ none crate_name ← record_crate_name(record_root)
+
     for from requested_roots let root_name {
-        if ¬ list_contains_string(start_from_val, root_name) {
+        if ¬ root_matches_start_from(start_from_val, root_name, crate_name) {
             return diagnostic.make_diagnostic("validate", "root_selection_mismatch", root_name, null, "requested root `§` is not present in provenance `selection.start_from`"(root_name))
         }
     }

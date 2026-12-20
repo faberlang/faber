@@ -13,7 +13,7 @@ const string TARGET = "pascal"
 const string OUTPUT_EXT = "pas"
 
 @ public
-const int HIR_SCHEMA = 168
+const int HIR_SCHEMA = 169
 
 @ public
 const string ISSUE_UNSUPPORTED = "pascal_target_unsupported"
@@ -42,7 +42,7 @@ fn capabilities_json() → string {
   "supports_run": false,
   "input_tiers": ["hir"],
   "schema_versions": {
-    "hir": 168
+    "hir": 169
   }
 }»
 }

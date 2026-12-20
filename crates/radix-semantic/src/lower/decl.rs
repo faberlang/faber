@@ -753,6 +753,7 @@ impl Lowerer<'_> {
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
             is_static: qualifiers.is_static,
+            is_arena: decl.is_arena,
         };
 
         Some(HirItem {
@@ -1144,6 +1145,7 @@ impl Lowerer<'_> {
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
             is_static: qualifiers.is_static,
+            is_arena: method.is_arena,
         };
 
         let method_def_id = self.next_def_id();

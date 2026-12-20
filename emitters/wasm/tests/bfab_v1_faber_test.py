@@ -215,7 +215,7 @@ class BfabFaberReaderTests(unittest.TestCase):
         root = ref.v_list(
             [
                 ref.v_sym("artifact"),
-                ref.v_list([ref.v_sym("header"), ref.v_uint(168), ref.v_uint(42)]),
+                ref.v_list([ref.v_sym("header"), ref.v_uint(169), ref.v_uint(42)]),
                 ref.v_list(
                     [
                         ref.v_sym("modules"),
@@ -225,7 +225,7 @@ class BfabFaberReaderTests(unittest.TestCase):
                 ),
             ]
         )
-        res = ref.encode_container([("hir", 168, root, True)])
+        res = ref.encode_container([("hir", 169, root, True)])
         blob = res[0] if isinstance(res, tuple) else res
         path = pathlib.Path(self._tmpdir.name) / "synthetic.bfab"
         path.write_bytes(blob)

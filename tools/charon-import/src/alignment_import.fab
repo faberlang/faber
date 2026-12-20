@@ -1,0 +1,1070 @@
++++ toml
+locale = "en"
+
++++ faber
+# Alignment arithmetic LLBC importer for `charon-import` (Issue #453).
+# Runs the real importer passes (`validate`, `index`, `reach`, `admit`, `naming`,
+# `lower_scalar`, `lower_branch`, `lower_checked_arith`, `package_emit`) over the
+# pinned Charon 0.1.343 alignment LLBC fixture (`align_up_u32`, `align_up_u64`),
+# verifying every assert-only `core::panicking::panic_const::*` obligation is
+# discharged by explicit Faber remainder-by-zero panic guards and `trapping<W>`
+# checked arithmetic stores, then emitting a verified standalone `build.kind = "lib"`
+# Faber package via `package_emit.emit_verified_package`.
+
+import from "norma:value"
+
+import from "./admit"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_branch"
+
+import from "./lower_checked_arith"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+import from "./package_emit"
+
+import from "./reach"
+
+import from "./validate"
+
+const string STAGE_LOWER = "lower"
+
+const string PANIC_CONST_PREFIX = "core::panicking::panic_const::"
+
+const string INTRINSIC_SUB_OVF = "core::intrinsics::sub_with_overflow"
+
+const string INTRINSIC_ADD_OVF = "core::intrinsics::add_with_overflow"
+
+@ public
+class AlignmentImportRequest {
+    let string input_path
+    let string ∪ none record_path
+    let list<string> roots
+    let string dest
+    let string package_name
+    let string locale
+    let int max_bytes
+    let int max_depth
+    let string ∪ none faber_bin
+}
+
+@ public
+class AlignmentImportResult {
+    let bool ok
+    let package_emit.EmitResult ∪ none emitted
+    let int raw_blocker_count
+    let list<string> discharged_panic_helpers
+    let int admission_refusal_count
+    let bool admission_admitted
+    let string generated_source
+    let list<string> resolved_root_ids
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class PendingCheckedCall {
+    let string op_glyph
+    let string op_kind
+    let lower_scalar.ScalarType ty
+    let string lhs_temp
+    let string rhs_temp
+    let string result_temp
+    mut bool asserted
+}
+
+class LowerState {
+    let string typed_id
+    let index.DeclIndex decl_index
+    let naming.BodyNameTable body_names
+    let map<string, lower_scalar.ScalarType> local_types
+    let map<string, bool> is_tuple_local
+    mut map<string, string> expr_of
+    mut map<string, bool> zero_eq_of
+    mut map<string, string> zero_eq_target
+    mut map<string, bool> zero_guarded
+    mut map<string, PendingCheckedCall> pending_ovf
+    let diagnostic.SourceLocation ∪ none source
+    let int arg_count
+    let lower_scalar.ScalarType return_ty
+    mut list<string> lines
+}
+
+class AlignFnResult {
+    let bool ok
+    let string code
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn lower_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
+}
+
+fn fail_import(diagnostic.Diagnostic err, int exit_code, int raw_blockers, list<string> discharged, int refusal_count, bool admitted, list<string> resolved_ids) → AlignmentImportResult {
+    return AlignmentImportResult { ok ← false, emitted ← null, raw_blocker_count ← raw_blockers, discharged_panic_helpers ← discharged, admission_refusal_count ← refusal_count, admission_admitted ← admitted, generated_source ← "", resolved_root_ids ← resolved_ids, error ← err, exit_code ← exit_code }
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn list_contains_str(list<string> items, string target) → bool {
+    for from items let item {
+        if item ≡ target then return true
+    }
+
+    return false
+}
+
+@ public
+fn is_assert_panic_const_path(string path) → bool {
+    if ¬ path.starts_with(PANIC_CONST_PREFIX) then return false
+
+    return path ≡ "core::panicking::panic_const::panic_const_rem_by_zero" or path ≡ "core::panicking::panic_const::panic_const_div_by_zero" or path ≡ "core::panicking::panic_const::panic_const_add_overflow" or path ≡ "core::panicking::panic_const::panic_const_sub_overflow"
+}
+
+fn build_discharged_reach_graph(reach.ReachGraph raw, list<string> discharged_ids) → reach.ReachGraph {
+    mut list<reach.ReachNode> nodes ← []
+    mut int rem_blockers ← 0
+
+    for from raw.nodes let n {
+        if n.is_blocker and list_contains_str(discharged_ids, n.typed_id) {
+            nodes.append(reach.ReachNode { typed_id ← n.typed_id, kind ← n.kind, path ← n.path, category ← n.category, origin ← n.origin, body_status ← n.body_status, is_root ← n.is_root, is_blocker ← false, blocker_reason ← null, root_path ← n.root_path })
+        }
+        else {
+            if n.is_blocker then rem_blockers ↑
+
+            nodes.append(n)
+        }
+    }
+
+    let reach.ReachCounts rc ← reach.ReachCounts { body_count ← raw.counts.body_count, external_obligation_count ← raw.counts.external_obligation_count, intrinsic_count ← raw.counts.intrinsic_count, missing_definition_count ← raw.counts.missing_definition_count, unsupported_reference_count ← raw.counts.unsupported_reference_count, blocker_count ← rem_blockers, node_count ← raw.counts.node_count, edge_count ← raw.counts.edge_count }
+    return reach.ReachGraph { roots ← raw.roots, nodes ← nodes, edges ← raw.edges, bodies ← raw.bodies, blockers ← [], counts ← rc, complete ← rem_blockers ≡ 0 }
+}
+
+fn find_fun_decl_ok(value llbc_root, index.DeclEntry entry) → value ∪ none {
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> then return null
+
+    let value decls_val ← value.get(translated, "fun_decls")
+
+    if decls_val ⊭ list<value> then return null
+
+    let list<value> decls ↤ decls_val ⊥ []
+
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ decls.length() then return null
+
+    let value slot ← decls[entry.slot_index]
+
+    if slot ⊭ map<string, value> then return null
+
+    let value ok_val ← value.get(slot, "Ok")
+
+    if ok_val ⊭ map<string, value> then return null
+
+    return ok_val
+}
+
+fn decode_place_local_and_field(value place_val) → list<int> ∪ none {
+    if place_val ⊭ map<string, value> then return null
+
+    let value kind ← value.get(place_val, "kind")
+
+    if kind ⊭ map<string, value> then return null
+
+    let value local_v ← value.get(kind, "Local")
+
+    if local_v ⊨ int {
+        return [local_v ↦ int ⊥ -1, -1]
+    }
+
+    let value proj_v ← value.get(kind, "Projection")
+
+    if proj_v ⊨ list<value> {
+        let list<value> parts ↤ proj_v ⊥ []
+
+        if parts.length() ≡ 2 {
+            let value inner_place ← parts[0]
+            let value proj_elem ← parts[1]
+            let value inner_kind ← value.get(inner_place, "kind")
+            let value base_local ← value.get(inner_kind, "Local")
+            let value field_v ← value.get(proj_elem, "Field")
+
+            if base_local ⊨ int and field_v ⊨ list<value> {
+                let list<value> fparts ↤ field_v ⊥ []
+
+                if fparts.length() ≡ 2 and fparts[1] ⊨ int {
+                    return [base_local ↦ int ⊥ -1, fparts[1] ↦ int ⊥ -1]
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn extract_operand_place(value op_node) → value ∪ none {
+    let value raw ← unwrap_untagged(op_node)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value move_v ← value.get(raw, "Move")
+
+    if move_v ⊨ map<string, value> then return move_v
+
+    let value copy_v ← value.get(raw, "Copy")
+
+    if copy_v ⊨ list<value> {
+        let list<value> parts ↤ copy_v ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ map<string, value> then return parts[0]
+    }
+
+    return null
+}
+
+fn resolve_operand_expr(LowerState st, value op_node, diagnostic.SourceLocation ∪ none source) → string ∪ none {
+    let value raw ← unwrap_untagged(op_node)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value place_opt ← extract_operand_place(raw)
+
+    if place_opt ≢ null {
+        let list<int> ∪ none lf ← decode_place_local_and_field(place_opt)
+
+        if lf ≡ null then return null
+
+        let int lid ← lf[0]
+        let int fid ← lf[1]
+        let string key ← "§"(lid)
+
+        if fid ≡ 0 {
+            if st.pending_ovf.has(key) {
+                let PendingCheckedCall pc ← st.pending_ovf[key]
+
+                if ¬ pc.asserted then return null
+
+                return pc.result_temp
+            }
+
+            return null
+        }
+
+        if fid ≢ -1 then return null
+
+        if st.expr_of.has(key) then return st.expr_of[key]
+
+        let string ∪ none lname ← naming.lookup_local_name(st.body_names, lid)
+
+        if lname ≢ null then return lname
+
+        return null
+    }
+
+    let value const_v ← value.get(raw, "Const")
+
+    if const_v ⊨ map<string, value> {
+        let lower_scalar.ScalarConstResult cr ← lower_scalar.decode_scalar_constant(const_v, st.typed_id, source)
+
+        if cr.error ≡ null and cr.const_val ≢ null then return cr.const_val.literal
+    }
+
+    return null
+}
+
+fn is_const_zero_operand(value op_node) → bool {
+    let value raw ← unwrap_untagged(op_node)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value const_v ← value.get(raw, "Const")
+
+    if const_v ⊭ map<string, value> then return false
+
+    let value inner ← unwrap_untagged(const_v)
+    let value kind ← value.get(inner, "kind")
+
+    if kind ⊭ map<string, value> then return false
+
+    let value int_v ← value.get(kind, "Integer")
+
+    if int_v ⊭ map<string, value> then return false
+
+    let value uns_v ← value.get(int_v, "Unsigned")
+
+    if uns_v ⊨ list<value> {
+        let list<value> parts ↤ uns_v ⊥ []
+
+        if parts.length() ≡ 2 and parts[1] ⊨ string {
+            return parts[1] ↦ string ⊥ "" ≡ "0"
+        }
+    }
+
+    if uns_v ⊨ map<string, value> {
+        let value val_v ← value.get(uns_v, "val")
+
+        if val_v ⊨ string then return val_v ↦ string ⊥ "" ≡ "0"
+    }
+
+    return false
+}
+
+fn is_bool_const_value(value val_node, bool expected) → bool {
+    let value inner ← unwrap_untagged(val_node)
+    let value kind ← value.get(inner, "kind")
+
+    if kind ⊭ map<string, value> then return false
+
+    let value bool_v ← value.get(kind, "Bool")
+
+    if bool_v ⊭ bool then return false
+
+    return bool_v ↦ bool ⊥ ¬ expected ≡ expected
+}
+
+fn extract_binop_tag(value op_node) → string ∪ none {
+    if op_node ⊨ string then return op_node ↦ string ⊥ ""
+
+    if op_node ⊨ map<string, value> {
+        if value.get(op_node, "Rem") ⊭ none then return "Rem"
+
+        if value.get(op_node, "Add") ⊭ none then return "Add"
+
+        if value.get(op_node, "Sub") ⊭ none then return "Sub"
+    }
+
+    return null
+}
+
+fn local_display_name(LowerState st, int lid) → string {
+    let string ∪ none found ← naming.lookup_local_name(st.body_names, lid)
+
+    if found ≢ null then return found
+
+    return "v_§"(lid)
+}
+
+fn check_trivial_unwind(value on_unwind_val, string typed_id, string ctx_label) → diagnostic.Diagnostic ∪ none {
+    if on_unwind_val ⊭ map<string, value> then return null
+
+    let value stmts_val ← value.get(on_unwind_val, "statements")
+
+    if stmts_val ⊭ list<value> then return null
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        let value k ← value.get(st, "kind")
+
+        if k ⊨ string {
+            let string ks ← k ↦ string ⊥ ""
+
+            if ks ≢ "UnwindResume" and ks ≢ "UndefinedBehavior" and ks ≢ "Abort" {
+                return lower_diag("nontrivial_unwind", typed_id, null, "non-trivial unwind action `§` in §"(ks, ctx_label))
+            }
+        }
+    }
+
+    return null
+}
+
+fn lower_assign_statement(mut LowerState st, value assign_val, string indent) → diagnostic.Diagnostic ∪ none {
+    if assign_val ⊭ list<value> then return lower_diag("invalid_assign", st.typed_id, st.source, "Assign payload must be a 2-element array")
+
+    let list<value> parts ↤ assign_val ⊥ []
+
+    if parts.length() ≢ 2 then return lower_diag("invalid_assign", st.typed_id, st.source, "Assign payload must have [place, rvalue]")
+
+    let list<int> ∪ none dst_lf ← decode_place_local_and_field(parts[0])
+
+    if dst_lf ≡ null or dst_lf[1] ≢ -1 {
+        return lower_diag("unsupported_place", st.typed_id, st.source, "alignment Assign target must be a scalar local")
+    }
+
+    let int dst_lid ← dst_lf[0]
+    let string dst_key ← "§"(dst_lid)
+    let value rv ← unwrap_untagged(parts[1])
+
+    if rv ⊭ map<string, value> then return lower_diag("unsupported_rvalue", st.typed_id, st.source, "Assign rvalue must be an object")
+
+    let value use_v ← value.get(rv, "Use")
+
+    if use_v ⊨ list<value> {
+        let list<value> uparts ↤ use_v ⊥ []
+
+        if uparts.length() ≺ 1 then return lower_diag("invalid_use", st.typed_id, st.source, "empty Use rvalue")
+
+        let string ∪ none expr ← resolve_operand_expr(st, uparts[0], st.source)
+
+        if expr ≡ null then return lower_diag("unsupported_operand", st.typed_id, st.source, "failed to resolve Use operand for local `§`"(dst_lid))
+
+        if dst_lid ≡ 0 {
+            st.expr_of[dst_key] ← expr
+        }
+        else {
+            st.expr_of[dst_key] ← expr
+            let value src_place ← extract_operand_place(uparts[0])
+
+            if src_place ≢ null {
+                let list<int> ∪ none slf ← decode_place_local_and_field(src_place)
+
+                if slf ≢ null and slf[1] ≡ -1 {
+                    let string skey ← "§"(slf[0])
+
+                    if st.zero_eq_target.has(skey) {
+                        st.zero_eq_target[dst_key] ← st.zero_eq_target[skey]
+                    }
+                    else {
+                        st.zero_eq_target[dst_key] ← skey
+                    }
+                }
+            }
+        }
+
+        return null
+    }
+
+    let value bin_v ← value.get(rv, "BinaryOp")
+
+    if bin_v ⊨ list<value> {
+        let list<value> bparts ↤ bin_v ⊥ []
+
+        if bparts.length() ≢ 3 then return lower_diag("invalid_binop", st.typed_id, st.source, "BinaryOp must have 3 elements")
+
+        let string ∪ none op_tag ← extract_binop_tag(bparts[0])
+
+        if op_tag ≡ null then return lower_diag("unsupported_binop", st.typed_id, st.source, "unsupported BinaryOp tag")
+
+        let string ∪ none lhs_expr ← resolve_operand_expr(st, bparts[1], st.source)
+        let string ∪ none rhs_expr ← resolve_operand_expr(st, bparts[2], st.source)
+
+        if lhs_expr ≡ null or rhs_expr ≡ null {
+            return lower_diag("unsupported_operand", st.typed_id, st.source, "failed to resolve BinaryOp operands")
+        }
+
+        if op_tag ≡ "Eq" or op_tag ≡ "Ne" {
+            let string ∪ none glyph ← lower_branch.comparison_glyph(op_tag)
+
+            if glyph ≡ null then return lower_diag("unsupported_binop", st.typed_id, st.source, "no glyph for comparison `§`"(op_tag))
+
+            let string cond_name ← "cond_§"(dst_lid)
+            st.lines.append("§let bool § ← § § §"(indent, cond_name, lhs_expr, glyph, rhs_expr))
+            st.expr_of[dst_key] ← cond_name
+
+            if op_tag ≡ "Eq" and is_const_zero_operand(bparts[2]) {
+                st.zero_eq_of[dst_key] ← true
+                let value lhs_place ← extract_operand_place(bparts[1])
+
+                if lhs_place ≢ null {
+                    let list<int> ∪ none llf ← decode_place_local_and_field(lhs_place)
+
+                    if llf ≢ null and llf[1] ≡ -1 {
+                        let string lkey ← "§"(llf[0])
+                        let string tracked ← when st.zero_eq_target.has(lkey) then st.zero_eq_target[lkey] else lkey
+                        st.zero_eq_target[dst_key] ← tracked
+                    }
+                }
+            }
+
+            return null
+        }
+
+        if op_tag ≡ "Rem" {
+            if ¬ st.local_types.has(dst_key) then return lower_diag("missing_local_type", st.typed_id, st.source, "Rem destination local `§` missing type"(dst_lid))
+
+            let lower_scalar.ScalarType dst_ty ← st.local_types[dst_key]
+
+            if ¬ lower_checked_arith.is_supported_unsigned_rem_type(dst_ty.name) {
+                return lower_diag("unsupported_type", st.typed_id, st.source, "unsigned remainder requires unsigned scalar type, got `§`"(dst_ty.name))
+            }
+
+            let value rhs_place ← extract_operand_place(bparts[2])
+            mut bool is_guarded ← false
+
+            if rhs_place ≢ null {
+                let list<int> ∪ none rlf ← decode_place_local_and_field(rhs_place)
+
+                if rlf ≢ null and rlf[1] ≡ -1 {
+                    let string rkey ← "§"(rlf[0])
+                    let string tracked ← when st.zero_eq_target.has(rkey) then st.zero_eq_target[rkey] else rkey
+
+                    if st.zero_guarded.has(rkey) and st.zero_guarded[rkey] {
+                        is_guarded ← true
+                    }
+                    elif st.zero_guarded.has(tracked) and st.zero_guarded[tracked] {
+                        is_guarded ← true
+                    }
+                }
+            }
+
+            if ¬ is_guarded {
+                return lower_diag("unchecked_remainder_by_zero", st.typed_id, st.source, "Rem(UB) on `§` lacks matching RemainderByZero assert"(dst_ty.name))
+            }
+
+            let string lhs_tmp ← "op_lhs_§"(dst_lid)
+            let string rhs_tmp ← "op_rhs_§"(dst_lid)
+            let string rem_name ← local_display_name(st, dst_lid)
+            st.lines.append("§let § § ← §"(indent, dst_ty.name, lhs_tmp, lhs_expr))
+            st.lines.append("§let § § ← §"(indent, dst_ty.name, rhs_tmp, rhs_expr))
+            st.lines.append("§let §<§> § ← § % §"(indent, lower_checked_arith.POLICY_TRAPPING, dst_ty.name, rem_name, lhs_tmp, rhs_tmp))
+            st.expr_of[dst_key] ← rem_name
+            return null
+        }
+
+        return lower_diag("unsupported_binop", st.typed_id, st.source, "unsupported BinaryOp `§` in alignment function"(op_tag))
+    }
+
+    return lower_diag("unsupported_rvalue", st.typed_id, st.source, "unsupported rvalue in alignment Assign")
+}
+
+fn lower_assert_statement(mut LowerState st, value assert_stmt_val, string indent) → diagnostic.Diagnostic ∪ none {
+    let diagnostic.Diagnostic ∪ none unwind_err ← check_trivial_unwind(value.get(assert_stmt_val, "on_unwind"), st.typed_id, "Assert")
+
+    if unwind_err ≢ null then return unwind_err
+
+    let value on_fail ← value.get(assert_stmt_val, "on_failure")
+
+    if on_fail ⊭ string or on_fail ↦ string ⊥ "" ≢ "Panic" {
+        return lower_diag("unsupported_assert", st.typed_id, st.source, "Assert must use Panic failure mode")
+    }
+
+    let value inner ← value.get(assert_stmt_val, "assert")
+
+    if inner ⊭ map<string, value> then return lower_diag("unsupported_assert", st.typed_id, st.source, "Assert missing inner `assert` object")
+
+    let value exp_val ← value.get(inner, "expected")
+
+    if exp_val ⊭ bool or exp_val ↦ bool ⊥ true {
+        return lower_diag("unsupported_assert", st.typed_id, st.source, "Assert `expected` must be false")
+    }
+
+    let value ck ← value.get(inner, "check_kind")
+
+    if ck ⊭ map<string, value> then return lower_diag("unsupported_assert", st.typed_id, st.source, "Assert missing `check_kind`")
+
+    let value cond_place ← extract_operand_place(value.get(inner, "cond"))
+
+    if cond_place ≡ null then return lower_diag("unsupported_assert", st.typed_id, st.source, "Assert cond must be Move or Copy place")
+
+    let list<int> ∪ none clf ← decode_place_local_and_field(cond_place)
+
+    if clf ≡ null then return lower_diag("unsupported_assert", st.typed_id, st.source, "failed to decode Assert cond place")
+
+    let string ckey ← "§"(clf[0])
+
+    if value.get(ck, "RemainderByZero") ⊭ none or value.get(ck, "DivisionByZero") ⊭ none {
+        if ¬ st.zero_eq_of.has(ckey) or ¬ st.zero_eq_of[ckey] {
+            return lower_diag("unsupported_assert", st.typed_id, st.source, "RemainderByZero assert condition must originate from Eq(divisor, 0)")
+        }
+
+        let string cond_expr ← when st.expr_of.has(ckey) then st.expr_of[ckey] else local_display_name(st, clf[0])
+        st.lines.append("§if § then panic \"remainder by zero\""(indent, cond_expr))
+
+        if st.zero_eq_target.has(ckey) {
+            let string target_key ← st.zero_eq_target[ckey]
+            st.zero_guarded[target_key] ← true
+        }
+
+        return null
+    }
+
+    if value.get(ck, "Overflow") ⊭ none {
+        if clf[1] ≢ 1 or ¬ st.pending_ovf.has(ckey) {
+            return lower_diag("unsupported_assert", st.typed_id, st.source, "Overflow assert must inspect field 1 of a pending checked call tuple")
+        }
+
+        let PendingCheckedCall pc ← st.pending_ovf[ckey]
+        st.lines.append("§let §<§> § ← § § §"(indent, lower_checked_arith.POLICY_TRAPPING, pc.ty.name, pc.result_temp, pc.lhs_temp, pc.op_glyph, pc.rhs_temp))
+        st.pending_ovf[ckey] ← PendingCheckedCall { op_glyph ← pc.op_glyph, op_kind ← pc.op_kind, ty ← pc.ty, lhs_temp ← pc.lhs_temp, rhs_temp ← pc.rhs_temp, result_temp ← pc.result_temp, asserted ← true }
+        return null
+    }
+
+    return lower_diag("unsupported_assert", st.typed_id, st.source, "unsupported Assert check_kind in alignment function")
+}
+
+fn lower_call_statement(mut LowerState st, value call_stmt_val, string indent) → diagnostic.Diagnostic ∪ none {
+    let diagnostic.Diagnostic ∪ none unwind_err ← check_trivial_unwind(value.get(call_stmt_val, "on_unwind"), st.typed_id, "Call")
+
+    if unwind_err ≢ null then return unwind_err
+
+    let value call_obj ← value.get(call_stmt_val, "call")
+    let value dest_val ← value.get(call_stmt_val, "dest")
+
+    if call_obj ⊭ map<string, value> or dest_val ⊭ map<string, value> {
+        return lower_diag("invalid_call", st.typed_id, st.source, "Call statement missing call/dest")
+    }
+
+    let value func_reg ← value.get(value.get(call_obj, "func"), "Regular")
+    let value fun_id_v ← value.get(value.get(func_reg, "kind"), "Fun")
+
+    if fun_id_v ⊭ int then return lower_diag("unsupported_call", st.typed_id, st.source, "alignment Call must target a direct Fun ID")
+
+    let string callee_tid ← index.format_typed_id(index.KIND_FUN, fun_id_v ↦ int ⊥ -1)
+    let index.DeclEntry ∪ none callee_entry ← index.lookup_entry(st.decl_index, callee_tid)
+
+    if callee_entry ≡ null then return lower_diag("missing_callee", st.typed_id, st.source, "callee `§` missing from declaration index"(callee_tid))
+
+    mut string op_glyph ← ""
+    mut string op_kind ← ""
+
+    if callee_entry.path ≡ INTRINSIC_SUB_OVF {
+        op_glyph ← "-"
+        op_kind ← lower_checked_arith.OP_CHECKED_SUB
+    }
+    elif callee_entry.path ≡ INTRINSIC_ADD_OVF {
+        op_glyph ← "+"
+        op_kind ← lower_checked_arith.OP_CHECKED_ADD
+    }
+    else {
+        return lower_diag("unsupported_call", st.typed_id, st.source, "unsupported callee `§` in alignment function"(callee_entry.path))
+    }
+
+    let list<int> ∪ none dst_lf ← decode_place_local_and_field(dest_val)
+
+    if dst_lf ≡ null or dst_lf[1] ≢ -1 {
+        return lower_diag("unsupported_place", st.typed_id, st.source, "overflow call destination must be a tuple local")
+    }
+
+    let int dst_lid ← dst_lf[0]
+    let string dst_key ← "§"(dst_lid)
+
+    if ¬ st.local_types.has(dst_key) then return lower_diag("missing_local_type", st.typed_id, st.source, "overflow call tuple local `§` missing element type"(dst_lid))
+
+    let lower_scalar.ScalarType elem_ty ← st.local_types[dst_key]
+
+    if ¬ lower_checked_arith.is_supported_checked_arith_type(elem_ty.name) {
+        return lower_diag("unsupported_type", st.typed_id, st.source, "unsupported checked arithmetic type `§`"(elem_ty.name))
+    }
+
+    let value args_val ← value.get(call_obj, "args")
+
+    if args_val ⊭ list<value> then return lower_diag("invalid_call", st.typed_id, st.source, "Call args must be a list")
+
+    let list<value> args ↤ args_val ⊥ []
+
+    if args.length() ≢ 2 then return lower_diag("invalid_call", st.typed_id, st.source, "overflow intrinsic expects 2 args")
+
+    let string ∪ none lhs_expr ← resolve_operand_expr(st, args[0], st.source)
+    let string ∪ none rhs_expr ← resolve_operand_expr(st, args[1], st.source)
+
+    if lhs_expr ≡ null or rhs_expr ≡ null {
+        return lower_diag("unsupported_operand", st.typed_id, st.source, "failed to resolve overflow intrinsic operands")
+    }
+
+    let string lhs_tmp ← "op_lhs_§"(dst_lid)
+    let string rhs_tmp ← "op_rhs_§"(dst_lid)
+    let string res_tmp ← "chk_§"(dst_lid)
+    st.lines.append("§let § § ← §"(indent, elem_ty.name, lhs_tmp, lhs_expr))
+    st.lines.append("§let § § ← §"(indent, elem_ty.name, rhs_tmp, rhs_expr))
+    st.pending_ovf[dst_key] ← PendingCheckedCall { op_glyph ← op_glyph, op_kind ← op_kind, ty ← elem_ty, lhs_temp ← lhs_tmp, rhs_temp ← rhs_tmp, result_temp ← res_tmp, asserted ← false }
+    return null
+}
+
+fn lower_switch_statement(mut LowerState st, value sw_val, string indent) → diagnostic.Diagnostic ∪ none {
+    if sw_val ⊭ map<string, value> then return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch payload must be an object")
+
+    let value data_val ← value.get(sw_val, "data")
+    let value branches_val ← value.get(sw_val, "branches")
+
+    if data_val ⊭ map<string, value> or branches_val ⊭ list<value> {
+        return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch missing data/branches")
+    }
+
+    let list<value> branch_blocks ↤ branches_val ⊥ []
+    let value scrut_val ← value.get(value.get(data_val, "scrutinee"), "Value")
+
+    if scrut_val ⊭ map<string, value> then return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch scrutinee must be a Value operand")
+
+    let string ∪ none cond_expr ← resolve_operand_expr(st, scrut_val, st.source)
+
+    if cond_expr ≡ null then return lower_diag("unsupported_switch", st.typed_id, st.source, "failed to resolve Switch scrutinee operand")
+
+    let value sw_branches ← value.get(data_val, "branches")
+    let value fb_val ← value.get(data_val, "fallback")
+
+    if sw_branches ⊭ list<value> or fb_val ⊭ int then return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch requires single bool branch + fallback")
+
+    let list<value> sw_list ↤ sw_branches ⊥ []
+
+    if sw_list.length() ≢ 1 then return lower_diag("unsupported_switch", st.typed_id, st.source, "alignment Switch expects exactly 1 explicit boolean branch")
+
+    let value pair_v ← sw_list[0]
+
+    if pair_v ⊭ list<value> then return lower_diag("unsupported_switch", st.typed_id, st.source, "malformed Switch branch entry")
+
+    let list<value> pair ↤ pair_v ⊥ []
+
+    if pair.length() ≢ 2 or pair[1] ⊭ int then return lower_diag("unsupported_switch", st.typed_id, st.source, "malformed Switch branch target")
+
+    let int explicit_idx ← pair[1] ↦ int ⊥ -1
+    let int fallback_idx ← fb_val ↦ int ⊥ -1
+
+    if explicit_idx ≺ 0 or explicit_idx ≽ branch_blocks.length() or fallback_idx ≺ 0 or fallback_idx ≽ branch_blocks.length() {
+        return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch branch index out of range")
+    }
+
+    let bool match_false ← is_bool_const_value(pair[0], false)
+    let bool match_true ← is_bool_const_value(pair[0], true)
+
+    if ¬ match_false and ¬ match_true {
+        return lower_diag("unsupported_switch", st.typed_id, st.source, "alignment Switch must discriminate on a boolean constant")
+    }
+
+    let value explicit_blk ← branch_blocks[explicit_idx]
+    let value fallback_blk ← branch_blocks[fallback_idx]
+    let value exp_stmts_v ← value.get(explicit_blk, "statements")
+    let value fb_stmts_v ← value.get(fallback_blk, "statements")
+    let list<value> exp_stmts ↤ exp_stmts_v ⊥ []
+    let list<value> fb_stmts ↤ fb_stmts_v ⊥ []
+    let string header ← when match_false then "§if ¬ § {"(indent, cond_expr) else "§if § {"(indent, cond_expr)
+
+    if fb_stmts.length() ≡ 0 {
+        st.lines.append(header)
+        let diagnostic.Diagnostic ∪ none berr ← lower_statement_list(mut st, exp_stmts, "§    "(indent))
+
+        if berr ≢ null then return berr
+
+        st.lines.append("§}"(indent))
+        return null
+    }
+
+    if exp_stmts.length() ≡ 0 {
+        let string inv_header ← when match_false then "§if § {"(indent, cond_expr) else "§if ¬ § {"(indent, cond_expr)
+        st.lines.append(inv_header)
+        let diagnostic.Diagnostic ∪ none berr ← lower_statement_list(mut st, fb_stmts, "§    "(indent))
+
+        if berr ≢ null then return berr
+
+        st.lines.append("§}"(indent))
+        return null
+    }
+
+    st.lines.append(header)
+    let diagnostic.Diagnostic ∪ none eerr ← lower_statement_list(mut st, exp_stmts, "§    "(indent))
+
+    if eerr ≢ null then return eerr
+
+    st.lines.append("§}"(indent))
+    st.lines.append("§else {"(indent))
+    let diagnostic.Diagnostic ∪ none ferr ← lower_statement_list(mut st, fb_stmts, "§    "(indent))
+
+    if ferr ≢ null then return ferr
+
+    st.lines.append("§}"(indent))
+    return null
+}
+
+fn lower_statement_list(mut LowerState st, list<value> stmts, string indent) → diagnostic.Diagnostic ∪ none {
+    for from stmts let stmt_obj {
+        let value kind_v ← value.get(stmt_obj, "kind")
+
+        if kind_v ⊨ string {
+            let string ks ← kind_v ↦ string ⊥ ""
+
+            if ks ≡ "Return" {
+                let string ret_expr ← when st.expr_of.has("0") then st.expr_of["0"] else local_display_name(st, 0)
+                st.lines.append("§return §"(indent, ret_expr))
+                continue
+            }
+
+            if ks ≡ "Nop" then continue
+
+            return lower_diag("unsupported_statement", st.typed_id, st.source, "unsupported string statement `§`"(ks))
+        }
+
+        if kind_v ⊭ map<string, value> then return lower_diag("unsupported_statement", st.typed_id, st.source, "statement kind must be string or object")
+
+        if value.get(kind_v, "StorageLive") ⊭ none or value.get(kind_v, "StorageDead") ⊭ none then continue
+
+        let value assign_v ← value.get(kind_v, "Assign")
+
+        if assign_v ⊭ none {
+            let diagnostic.Diagnostic ∪ none err ← lower_assign_statement(mut st, assign_v, indent)
+
+            if err ≢ null then return err
+
+            continue
+        }
+
+        let value assert_v ← value.get(kind_v, "Assert")
+
+        if assert_v ⊭ none {
+            let diagnostic.Diagnostic ∪ none err ← lower_assert_statement(mut st, assert_v, indent)
+
+            if err ≢ null then return err
+
+            continue
+        }
+
+        let value call_v ← value.get(kind_v, "Call")
+
+        if call_v ⊭ none {
+            let diagnostic.Diagnostic ∪ none err ← lower_call_statement(mut st, call_v, indent)
+
+            if err ≢ null then return err
+
+            continue
+        }
+
+        let value sw_v ← value.get(kind_v, "Switch")
+
+        if sw_v ⊭ none {
+            let diagnostic.Diagnostic ∪ none err ← lower_switch_statement(mut st, sw_v, indent)
+
+            if err ≢ null then return err
+
+            continue
+        }
+
+        return lower_diag("unsupported_statement", st.typed_id, st.source, "unsupported structured statement in alignment function")
+    }
+
+    return null
+}
+
+fn decode_tuple_elem_type(value ty_val, string typed_id, diagnostic.SourceLocation ∪ none source) → lower_scalar.ScalarType ∪ none {
+    let value inner ← unwrap_untagged(ty_val)
+    let value adt ← value.get(inner, "Adt")
+
+    if adt ⊭ map<string, value> then return null
+
+    if value.get(adt, "builtin") ↦ string ⊥ "" ≢ "Tuple" then return null
+
+    let value types_v ← value.get(value.get(adt, "generics"), "types")
+
+    if types_v ⊭ list<value> then return null
+
+    let list<value> tlist ↤ types_v ⊥ []
+
+    if tlist.length() ≢ 2 then return null
+
+    let lower_scalar.ScalarTypeResult res ← lower_scalar.decode_scalar_type(tlist[0], typed_id, source)
+
+    if res.error ≢ null or res.ty ≡ null then return null
+
+    return res.ty
+}
+
+fn lower_alignment_function(value llbc_root, index.DeclIndex decl_index, naming.ItemNameTable item_names, string fun_typed_id, bool is_public, string locale) → AlignFnResult {
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_typed_id)
+
+    if entry ≡ null or entry.kind ≢ index.KIND_FUN or entry.status ≢ "ok" {
+        return AlignFnResult { ok ← false, code ← "", error ← lower_diag("unavailable_function", fun_typed_id, null, "function `§` is missing or unavailable"(fun_typed_id)) }
+    }
+
+    let string ∪ none faber_name ← naming.lookup_item_name(item_names, fun_typed_id)
+
+    if faber_name ≡ null {
+        return AlignFnResult { ok ← false, code ← "", error ← lower_diag("missing_item_name", fun_typed_id, null, "missing allocated name for `§`"(fun_typed_id)) }
+    }
+
+    let value ∪ none ok_val ← find_fun_decl_ok(llbc_root, entry)
+
+    if ok_val ≡ null {
+        return AlignFnResult { ok ← false, code ← "", error ← lower_diag("missing_fun_decl", fun_typed_id, null, "could not locate LLBC declaration for `§`"(fun_typed_id)) }
+    }
+
+    let value sig ← value.get(ok_val, "signature")
+    let value inputs_v ← value.get(sig, "inputs")
+    let value output_v ← value.get(sig, "output")
+
+    if inputs_v ⊭ list<value> {
+        return AlignFnResult { ok ← false, code ← "", error ← lower_diag("invalid_signature", fun_typed_id, null, "function signature missing inputs") }
+    }
+
+    let list<value> inputs ↤ inputs_v ⊥ []
+    let lower_scalar.ScalarTypeResult ret_res ← lower_scalar.decode_return_type(output_v, fun_typed_id, null)
+
+    if ret_res.error ≢ null or ret_res.ty ≡ null {
+        return AlignFnResult { ok ← false, code ← "", error ← ret_res.error ⁇ lower_diag("invalid_signature", fun_typed_id, null, "invalid return type") }
+    }
+
+    let lower_scalar.ScalarType ret_ty ← ret_res.ty
+
+    if ¬ lower_checked_arith.is_supported_unsigned_rem_type(ret_ty.name) {
+        return AlignFnResult { ok ← false, code ← "", error ← lower_diag("unsupported_type", fun_typed_id, null, "alignment function return type must be unsigned integer, got `§`"(ret_ty.name)) }
+    }
+
+    let value struct_body ← value.get(value.get(ok_val, "body"), "Structured")
+    let value locals_spec ← value.get(struct_body, "locals")
+    let value locals_arr_v ← value.get(locals_spec, "locals")
+
+    if locals_arr_v ⊭ list<value> {
+        return AlignFnResult { ok ← false, code ← "", error ← lower_diag("missing_body", fun_typed_id, null, "structured body missing locals") }
+    }
+
+    let naming.BodyNameTable body_names ← naming.allocate_body_names(fun_typed_id, locals_spec, item_names, locale)
+    let list<value> locals_arr ↤ locals_arr_v ⊥ []
+    mut map<string, lower_scalar.ScalarType> local_types ← empty
+    mut map<string, bool> is_tuple_local ← empty
+
+    for from locals_arr let loc {
+        let int lid ← value.get(loc, "index") ↦ int ⊥ -1
+        let string lkey ← "§"(lid)
+        let value lty ← value.get(loc, "ty")
+        let lower_scalar.ScalarTypeResult st_res ← lower_scalar.decode_scalar_type(lty, fun_typed_id, null)
+
+        if st_res.error ≡ null and st_res.ty ≢ null {
+            local_types[lkey] ← st_res.ty
+            is_tuple_local[lkey] ← false
+        }
+        else {
+            let lower_scalar.ScalarType ∪ none tup_ty ← decode_tuple_elem_type(lty, fun_typed_id, null)
+
+            if tup_ty ≢ null {
+                local_types[lkey] ← tup_ty
+                is_tuple_local[lkey] ← true
+            }
+        }
+    }
+
+    mut list<string> param_parts ← []
+    mut int pidx ← 1
+
+    for from inputs let in_ty_v {
+        let lower_scalar.ScalarTypeResult in_res ← lower_scalar.decode_scalar_type(in_ty_v, fun_typed_id, null)
+        let lower_scalar.ScalarType ∪ none in_ty_opt ← in_res.ty
+
+        if in_res.error ≢ null or in_ty_opt ≡ null {
+            return AlignFnResult { ok ← false, code ← "", error ← in_res.error ⁇ lower_diag("invalid_signature", fun_typed_id, null, "invalid parameter type") }
+        }
+
+        if ¬ lower_checked_arith.is_supported_checked_arith_type(in_ty_opt.name) {
+            return AlignFnResult { ok ← false, code ← "", error ← lower_diag("unsupported_type", fun_typed_id, null, "unsupported parameter type `§`"(in_ty_opt.name)) }
+        }
+
+        let string pname ← naming.lookup_local_name(body_names, pidx) ⁇ "p_§"(pidx)
+        param_parts.append("§ §"(in_ty_opt.name, pname))
+        pidx ↑
+    }
+
+    mut LowerState state ← LowerState { typed_id ← fun_typed_id, decl_index ← decl_index, body_names ← body_names, local_types ← local_types, is_tuple_local ← is_tuple_local, expr_of ← empty, zero_eq_of ← empty, zero_eq_target ← empty, zero_guarded ← empty, pending_ovf ← empty, source ← null, arg_count ← inputs.length(), return_ty ← ret_ty, lines ← [] }
+
+    if is_public {
+        state.lines.append("@ public")
+    }
+
+    state.lines.append("fn §(§) → § {"(faber_name, param_parts.join(", "), ret_ty.name))
+    let value body_stmts_v ← value.get(value.get(struct_body, "body"), "statements")
+
+    if body_stmts_v ⊭ list<value> {
+        return AlignFnResult { ok ← false, code ← "", error ← lower_diag("missing_body", fun_typed_id, null, "structured body missing statements") }
+    }
+
+    let list<value> body_stmts ↤ body_stmts_v ⊥ []
+    let diagnostic.Diagnostic ∪ none berr ← lower_statement_list(mut state, body_stmts, "    ")
+
+    if berr ≢ null then return AlignFnResult { ok ← false, code ← "", error ← berr }
+
+    state.lines.append("}")
+    return AlignFnResult { ok ← true, code ← state.lines.join("\n"), error ← null }
+}
+
+@ public
+fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResult {
+    let validate.ValidationResult checked ← validate.validate_inputs(req.input_path, req.record_path, req.roots, req.max_bytes, req.max_depth)
+
+    if checked.error ≢ null {
+        return fail_import(checked.error, checked.exit_code, 0, [], 0, false, [])
+    }
+
+    let validate.ValidatedInput ∪ none summary ← checked.summary
+    let value ∪ none llbc_tree ← checked.llbc_tree
+
+    if summary ≡ null or llbc_tree ≡ null {
+        return fail_import(diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR, 0, [], 0, false, [])
+    }
+
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, req.roots)
+
+    if resolution.error ≢ null {
+        return fail_import(resolution.error, diagnostic.EXIT_DATA_ERR, 0, [], 0, false, [])
+    }
+
+    let reach.ReachGraph raw_graph ← reach.trace_reachable(llbc_tree, decl_index, resolution.resolved_ids)
+    let int raw_blocker_count ← raw_graph.blockers.length()
+    mut list<string> discharged_ids ← []
+
+    for from raw_graph.blockers let blk {
+        if ¬ is_assert_panic_const_path(blk.path) {
+            return fail_import(lower_diag("unexpected_blocker", blk.typed_id, null, "blocker `§` (`§`) is not an assert-only panic_const helper"(blk.typed_id, blk.path)), diagnostic.EXIT_DATA_ERR, raw_blocker_count, discharged_ids, 0, false, resolution.resolved_ids)
+        }
+
+        discharged_ids.append(blk.typed_id)
+    }
+
+    let admit.AdmissionPolicy policy ← admit.AdmissionPolicy { name ← "alignment-checked-arith", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← discharged_ids }
+    let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, raw_graph, policy)
+    let int refusal_count ← admission.refusals.length()
+
+    if ¬ admission.admitted {
+        for from admission.refusals let ref_item {
+            let bool is_intrinsic_ub ← ref_item.reason ≡ admit.REASON_NONTRIVIAL_UNWIND and ref_item.operation ≡ "on_unwind:UndefinedBehavior" and ref_item.message ≡ "nontrivial unwind statement `UndefinedBehavior` in call is not admitted"
+
+            if ¬ is_intrinsic_ub {
+                let diagnostic.Diagnostic adiag ← diagnostic.make_diagnostic("admit", ref_item.reason, ref_item.item_id, ref_item.source, ref_item.message)
+                return fail_import(adiag, diagnostic.EXIT_DATA_ERR, raw_blocker_count, discharged_ids, refusal_count, false, resolution.resolved_ids)
+            }
+        }
+    }
+
+    let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, resolution.resolved_ids, req.locale)
+    mut list<string> fn_blocks ← []
+
+    for from resolution.resolved_ids let root_id {
+        let AlignFnResult fres ← lower_alignment_function(llbc_tree, decl_index, item_names, root_id, true, req.locale)
+
+        if ¬ fres.ok {
+            return fail_import(fres.error ⁇ lower_diag("lowering_failed", root_id, null, "failed to lower alignment root"), diagnostic.EXIT_DATA_ERR, raw_blocker_count, discharged_ids, refusal_count, true, resolution.resolved_ids)
+        }
+
+        fn_blocks.append(fres.code)
+    }
+
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵# Generated by charon-import alignment_import from pinned Charon 0.1.343 LLBC.↵»
+    let string gen_source ← "§\n§\n"(header, fn_blocks.join("\n\n"))
+    let reach.ReachGraph discharged_graph ← build_discharged_reach_graph(raw_graph, discharged_ids)
+    let value ∪ none record_tree ← package_emit.load_record_metadata(req.record_path)
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let package_emit.ToolSettings settings ← package_emit.default_tool_settings(req.locale, req.max_bytes, req.max_depth, policy.name)
+    mut list<package_emit.RootSelection> root_sels ← []
+    let int sel_count ← req.roots.length() ⊓ resolution.resolved_ids.length()
+
+    for exclusive sel_count let i {
+        root_sels.append(package_emit.RootSelection { requested ← req.roots[i], typed_id ← resolution.resolved_ids[i] })
+    }
+
+    let package_emit.EmitRequest emit_req ← package_emit.EmitRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← discharged_graph, admission_report ← admission, adapter_report ← null, generated_source ← gen_source, faber_bin ← req.faber_bin }
+    let package_emit.EmitResult emitted ← package_emit.emit_verified_package(emit_req)
+
+    if ¬ emitted.ok {
+        return fail_import(emitted.error ⁇ diagnostic.make_diagnostic("emit", "emit_failed", req.package_name, null, "failed to emit alignment package"), emitted.exit_code, raw_blocker_count, discharged_ids, refusal_count, true, resolution.resolved_ids)
+    }
+
+    return AlignmentImportResult { ok ← true, emitted ← emitted, raw_blocker_count ← raw_blocker_count, discharged_panic_helpers ← discharged_ids, admission_refusal_count ← refusal_count, admission_admitted ← true, generated_source ← gen_source, resolved_root_ids ← resolution.resolved_ids, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
++++ faber test
+describe "alignment import helpers" {
+    test "recognizes only assert-only panic_const helpers" {
+        assert is_assert_panic_const_path("core::panicking::panic_const::panic_const_rem_by_zero")
+        assert is_assert_panic_const_path("core::panicking::panic_const::panic_const_sub_overflow")
+        assert is_assert_panic_const_path("core::panicking::panic_const::panic_const_add_overflow")
+        assert ¬ is_assert_panic_const_path("core::panicking::panic_fmt")
+        assert ¬ is_assert_panic_const_path("std::process::abort")
+    }
+}

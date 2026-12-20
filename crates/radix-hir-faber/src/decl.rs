@@ -476,6 +476,10 @@ impl super::FaberCodegen<'_> {
             surface,
             writer,
         );
+        if func.is_arena {
+            writer.write(" ");
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Arena));
+        }
         if let Some((_, true)) = answer_head {
             writer.write(" ");
             writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Externa));

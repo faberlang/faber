@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+# Cross-target contract (#505 / #517): managed Wasm accepts `arena` functions
+# as a verified scoping no-op and emits ordinary Wasm functions without error.
+import from "norma:console"
+
+fn sum_range(int n) arena → int {
+    mut int acc ← 0
+
+    for exclusive n let i {
+        acc ← acc + i
+    }
+
+    return acc
+}
+
+fn format_pair(string label, int value) pure arena → string {
+    return «§=§»(label, value)
+}
+
+main {
+    let int s ← sum_range(10)
+    console.write_line(format_pair("sum", s))
+}

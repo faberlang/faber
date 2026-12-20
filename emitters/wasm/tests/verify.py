@@ -166,7 +166,7 @@ def test_capabilities():
     assert cap["package_omit_local_providers"] is True, cap
     assert cap["package_compact_hir"] is True, cap
     assert cap["input_tiers"] == ["hir"], cap
-    assert cap["schema_versions"]["hir"] == 168, cap
+    assert cap["schema_versions"]["hir"] == 169, cap
     print("[PASS] capabilities handshake")
 
 
@@ -176,6 +176,7 @@ def test_fixtures_parity():
         for name in [
             "console_sink",
             "arithmetic",
+            "arena_noop",
             "floor_div_mod",
             "range_sum",
             "step_and_desc_range",
@@ -968,7 +969,7 @@ def _capture_package_transport(
         "supports_build": True,
         "supports_run": False,
         "input_tiers": ["hir"],
-        "schema_versions": {"hir": 168},
+        "schema_versions": {"hir": 169},
     }
     if extra_caps:
         caps.update(extra_caps)
@@ -1754,7 +1755,7 @@ def test_cli_reduced_package_dispatch():
                     "supports_build": True,
                     "package_omit_local_providers": True,
                     "input_tiers": ["hir"],
-                    "schema_versions": {"hir": 168},
+                    "schema_versions": {"hir": 169},
                 }
             ),
             encoding="utf-8",

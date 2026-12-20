@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
     caps = json.loads(run(PLUGIN, "capabilities").stdout)
     assert caps["target"] == "sexp" and caps["output_extension"] == "rkt"
     assert caps["supports_build"] and caps["supports_package"]
-    assert caps["schema_versions"] == {"hir": 168, "mir": 4}
+    assert caps["schema_versions"] == {"hir": 169, "mir": 4}
     # A separate probe name keeps the test independent of target registration.
     # Older compilers can provide schema 4 only through a package.
     hir = run(FABER, "emit", "--target", "hir", "-", data="main {}\n").stdout
