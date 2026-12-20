@@ -299,6 +299,7 @@ jobs:
             "python3 scripta/check-fab-crates-lower-test.py"
             "python3 scripta/regen-fab-crates-test.py"
             "python3 scripta/audit-explain-coverage-test.py"
+            "python3 scripta/test-emission-parity-test.py"
             "./scripta/check-housekeeping --static"
           )
           PIDS=()

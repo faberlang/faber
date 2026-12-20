@@ -396,6 +396,8 @@ gate python3 scripta/regen-fab-crates-test.py
 # Reads in-tree inputs only; needs Python 3.11+ (tomllib).
 gate "$TOML_PY" scripta/audit-explain-coverage-test.py
 gate "$TOML_PY" scripta/audit-explain-coverage.py --strict
+# Native-runner test-emission parity harness fixture tests (Python 3.11+ tomllib; no Cargo or compilers).
+gate "$TOML_PY" scripta/test-emission-parity-test.py
 # Synthetic validation step 4b artifact-executor parity fixture; no Cargo build or
 # product corpus walk.
 # Static housekeeping members run last; live-tree audits and executable
