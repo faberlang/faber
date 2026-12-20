@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
++++ faber
+# Standalone example: decode and validate a canonical schema-1 AIR document
+# using `faber:air`, inspecting device posture, exact materialization, records,
+# origins, and companions.
+import from "faber:air" let air
+import from "faber:air/ir" let ir
+import from "faber:air/validate" let validator
+import from "norma:console"
+
+main {
+    let string doc ← «(air (schema 1)
+  (types
+    (t0 (exact))
+    (t1 (f32))
+    (t2 (tensor f32 (2 1 6)))
+    (t3 (tensor f32 (2 2 3)))
+    (t4 (record ("cos_sin" t3) ("x" t2))))
+  (origins
+    (o0 (def 4096) (span 0 20) (role primal))
+    (o1 (def 4096) (span 5 10) (role primal))
+    (o2 (def 4096) (span 10 15) (role primal))
+    (o3 (def 4096) (span 15 20) (role primal)))
+  (functions
+    (fn f0
+      (name "rotate_with_tau")
+      (source (def 4096))
+      (origin o0)
+      (span 0 20)
+      (device false)
+      (params
+        (param v0 (source (def 1000000)) (name "x") (ty t2) (mode owned) (span 0 1))
+        (param v1 (source (def 1000001)) (name "table") (ty t3) (mode owned) (span 0 1)))
+      (ret t2)
+      (body
+        (block (span 0 20)
+          (bind v2 (ty t0) (origin o1) (span 5 10) (literal (sym_const tau)))
+          (bind v3 (ty t1) (origin o2) (span 10 15) (materialize f32 v2))
+          (bind v4 (ty t2) (origin o3) (span 15 20) (tensor rope v0 v1 (pos +0) (dim +4)))
+          (result v4)))))
+  (companions))»
+
+    do {
+        let validator.ValidatedAir proof ← air.decode_validated(doc)
+        let ir.AirFunction f ← proof.document.functions[0]
+        assert f.name ≡ "rotate_with_tau"
+        assert f.device ≡ false
+        assert proof.document.types.length() ≡ 5
+        console.out ⇇ "validated § (device=§, types=§, bindings=§)\n"(f.name, f.device, proof.document.types.length(), f.bindings.length())
+    }
+    catch err {
+        panic "AIR reader example failed: §"(err)
+    }
+}

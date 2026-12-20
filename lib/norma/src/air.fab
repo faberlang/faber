@@ -1,0 +1,97 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical schema-1 AIR facade: S-expression decoder and structural, origin,
+# companion, type-handle, and numeric-materialization validator.
+#
+# Public import: import from "faber:air" let air (or "norma:air")
+# Depends on: norma:air/{types,ir,decode,validate}, norma:ir/wire, norma:sexp
+import from "norma:air/types" public let types
+import from "norma:air/ir" public let ir
+import from "norma:air/decode" let decoder
+import from "norma:air/validate" let validator
+
+@ public
+const int SCHEMA_VERSION = 1
+
+@ public
+fn default_limits() → types.AirLimits {
+    return types.default_limits()
+}
+
+@ public
+fn decode(string text) → ir.AirDocument ⇥ types.CodecError {
+    return decoder.decode(text)
+}
+
+@ public
+fn decode_bounded(list<b8> raw, types.AirLimits limits) → ir.AirDocument ⇥ types.CodecError {
+    return decoder.decode_bounded(raw, limits)
+}
+
+@ public
+fn validate(ir.AirDocument doc) → list<validator.ValidationError> {
+    return validator.validate(doc)
+}
+
+@ public
+fn validate_proof(ir.AirDocument doc) → validator.ValidatedAir ⇥ list<validator.ValidationError> {
+    return validator.validate_proof(doc)
+}
+
+@ public
+fn decode_validated(string text) → validator.ValidatedAir ⇥ string {
+    let ir.AirDocument doc
+
+    do {
+        doc ← decoder.decode(text)
+    }
+    catch err {
+        throw types.format_codec_error(err)
+    }
+
+    let list<validator.ValidationError> errs ← validator.validate(doc)
+
+    if errs.length() ≻ 0 then throw validator.format_error(errs[0])
+
+    return validator.ValidatedAir { document ← doc }
+}
+
+@ public
+fn decode_validated_bounded(list<b8> raw, types.AirLimits limits) → validator.ValidatedAir ⇥ string {
+    let ir.AirDocument doc
+
+    do {
+        doc ← decoder.decode_bounded(raw, limits)
+    }
+    catch err {
+        throw types.format_codec_error(err)
+    }
+
+    let list<validator.ValidationError> errs ← validator.validate(doc)
+
+    if errs.length() ≻ 0 then throw validator.format_error(errs[0])
+
+    return validator.ValidatedAir { document ← doc }
+}
+
+@ public
+fn error_name(validator.ValidationError err) → string {
+    return validator.error_name(err)
+}
+
+@ public
+fn format_error(validator.ValidationError err) → string {
+    return validator.format_error(err)
+}
+
+@ public
+fn codec_error_name(types.CodecError err) → string {
+    return types.codec_error_name(err)
+}
+
+@ public
+fn format_codec_error(types.CodecError err) → string {
+    return types.format_codec_error(err)
+}

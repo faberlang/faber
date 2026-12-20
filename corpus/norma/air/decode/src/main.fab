@@ -1,0 +1,185 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:air" let air
+import from "norma:air/types" let types
+import from "norma:air/ir" let ir
+import from "norma:air/validate" let validator
+import from "norma:console"
+
+main {
+    let string exact_doc ← «(air (schema 1)
+  (types
+    (t0 (exact))
+    (t1 (f32))
+    (t2 (f64))
+    (t3 (bool))
+    (t4 (ranged-int i64 trapping 0 16))
+    (t5 (policy-float f32 saturating))
+    (t6 (ranged-float f64 trapping (bits |#x0000000000000000|) pos_inf inclusive))
+    (t7 (tensor f32 (2 2)))
+    (t8 (record ("a" t1) ("b" t2)))
+    (t9 (tuple t1 t3)))
+  (origins
+    (o0 (def 10) (span 0 100) (role primal))
+    (o1 (def 10) (span 10 20) (role (unroll (loop 5) (iter 0))))
+    (o2 (def 10) (span 20 30) (role primal))
+    (o3 (def 10) (span 30 40) (role primal))
+    (o4 (def 10) (span 40 50) (role primal))
+    (o5 (def 10) (span 50 60) (role primal))
+    (o6 (def 10) (span 60 70) (role primal))
+    (o7 (def 11) (span 100 180) (role (lifted (closure 100))))
+    (o8 (def 11) (span 110 150) (role (vjp (primal_fn f0) (primal_bind v4)))))
+  (functions
+    (fn f0
+      (name "primal_fn")
+      (source (def 10))
+      (origin o0)
+      (span 0 100)
+      (device false)
+      (params
+        (param v0 (source (def 20)) (name "x") (ty t1) (mode owned) (span 1 5)))
+      (ret t1)
+      (body
+        (block (span 5 100)
+          (bind v1 (ty t0) (origin o1) (span 10 20) (literal (exact_dec "2")))
+          (bind v2 (ty t0) (origin o2) (span 20 30) (literal (sym_const pi)))
+          (bind v3 (ty t0) (origin o3) (span 30 40) (binary mul v1 v2))
+          (bind v4 (ty t1) (origin o4) (span 40 50) (materialize f32 v3))
+          (bind v5 (ty t2) (origin o5) (span 50 60) (literal (float (bits |#x3FF0000000000000|))))
+          (bind v6 (ty t8) (origin o6) (span 60 70) (record (("b" v5) ("a" v4))))
+          (result v4))))
+    (fn f1
+      (name "primal_fn_grad")
+      (source (def 11))
+      (origin o7)
+      (span 100 180)
+      (device true)
+      (params
+        (param v0 (source (def 20)) (name "x") (ty t1) (mode owned) (span 101 105))
+        (param v1 (source (def 21)) (ty t1) (mode owned) (span 106 110)))
+      (ret t1)
+      (body
+        (block (span 110 180)
+          (bind v2 (ty t1) (origin o8) (span 110 150) (copy v1))
+          (result v2)))))
+  (companions
+    (companion
+      (primal f0)
+      (backward f1)
+      (wrt v0)
+      (explicit_wrt false)
+      (device true))))»
+
+    let string rotary_doc ← «(air (schema 1)
+  (types (t0 (f32)) (t1 (tensor f32 (2 1 6))) (t2 (tensor f32 (2 2 3))))
+  (origins (o0 (def 4096) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "rotate") (source (def 4096)) (origin o0) (span 0 1) (device false)
+      (params
+        (param v0 (source (def 1000000)) (name "x") (ty t1) (mode owned) (span 0 1))
+        (param v1 (source (def 1000001)) (name "table") (ty t2) (mode owned) (span 0 1)))
+      (ret t1)
+      (body (block (span 0 1)
+        (bind v2 (ty t1) (origin o0) (span 0 1) (tensor rope v0 v1 (pos +0) (dim +4)))
+        (result v2)))))
+  (companions))»
+
+    let string reordered_doc ← «(air (schema 1)
+  (companions)
+  (functions
+    (fn f0 (body (block (span 0 1) (bind v1 (ty t0) (origin o0) (span 0 1) (copy v0)) (result v1)))
+      (ret t0)
+      (params (param v0 (span 0 1) (mode ref) (ty t0) (source (def 2))))
+      (device false)
+      (span 0 1)
+      (origin o0)
+      (source (def 1))
+      (name "reordered")))
+  (origins (o0 (role primal) (span 0 1) (def 1)))
+  (types (t0 (i64))))»
+
+    do {
+        let validator.ValidatedAir proof ← air.decode_validated(exact_doc)
+        let ir.AirDocument doc ← proof.document
+        let validator.ValidatedAir proof2 ← air.validate_proof(doc)
+        assert proof2.document.functions.length() ≡ 2
+        assert proof2.document.types.length() ≡ 10
+        assert proof2.document.origins.length() ≡ 9
+        assert proof2.document.companions.length() ≡ 1
+        assert proof2.document.functions[0].device ≡ false
+        assert proof2.document.functions[1].device ≡ true
+        assert proof2.document.companions[0].device ≡ true
+
+        let types.AirLimits limits ← air.default_limits()
+        let validator.ValidatedAir bounded_proof ← air.decode_validated_bounded(rotary_doc ↦ list<b8>, limits)
+        assert bounded_proof.document.functions[0].name ≡ "rotate"
+
+        let ir.AirDocument reord ← air.decode_bounded(reordered_doc ↦ list<b8>, limits)
+        assert air.validate(reord).length() ≡ 0
+        assert air.decode(rotary_doc).functions.length() ≡ 1
+
+        let string tensor_ops_doc ← «(air (schema 1)
+  (types (t0 (tensor f32 (2 2))) (t1 (tensor f32 (2 4))))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "ops") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params
+        (param v0 (source (def 2)) (name "a") (ty t0) (mode owned) (span 0 1))
+        (param v1 (source (def 3)) (name "b") (ty t0) (mode owned) (span 0 1)))
+      (ret t0)
+      (body (block (span 0 1)
+        (bind v2 (ty t1) (origin o0) (span 0 1) (tensor concat v0 v1 (axis 1)))
+        (bind v3 (ty t0) (origin o0) (span 0 1) (tensor slice-axis v2 v0 v1 (axis 1) (index 0)))
+        (bind v4 (ty t0) (origin o0) (span 0 1) (tensor expand v3 v0))
+        (bind v5 (ty t0) (origin o0) (span 0 1) (tensor permute v4 (axes 1 0)))
+        (result v5)))))
+  (companions))»
+        let validator.ValidatedAir ops_proof ← air.decode_validated(tensor_ops_doc)
+        assert ops_proof.document.functions[0].bindings.length() ≡ 4
+
+        # Exercise public vocabulary helpers directly.
+        assert types.param_mode_name(types.ParamMode.Owned) ≡ "owned"
+        let types.ParamMode ∪ none pm ← types.parse_param_mode("axis")
+        assert pm ≢ null and pm ≡ types.ParamMode.Axis
+        assert types.int_policy_name(types.IntPolicy.Wrapping) ≡ "wrapping"
+        let types.IntPolicy ∪ none ip ← types.parse_int_policy("saturating")
+        assert ip ≢ null and ip ≡ types.IntPolicy.Saturating
+        assert types.float_policy_name(types.FloatPolicy.Trapping) ≡ "trapping"
+        let types.FloatPolicy ∪ none fp ← types.parse_float_policy("saturating")
+        assert fp ≢ null and fp ≡ types.FloatPolicy.Saturating
+        assert types.origin_role_name(proof2.document.origins[0].role) ≡ "primal"
+        assert types.origin_role_name(proof2.document.origins[1].role) ≡ "unroll"
+        assert types.origin_role_name(proof2.document.origins[7].role) ≡ "lifted"
+        assert types.origin_role_name(proof2.document.origins[8].role) ≡ "vjp"
+        assert types.is_float_width("f32")
+        assert types.is_decimal_width("d64")
+        assert types.is_int_width("i64")
+        assert types.is_valid_width("bf16")
+        assert types.hex_to_f64("3FF0000000000000") ≡ 1.0
+        assert types.is_valid_exact_dec("1e-5")
+        assert ¬ types.is_valid_exact_dec("0x1")
+        assert ir.sym_const_name(ir.SymConst.Pi) ≡ "pi"
+        let ir.SymConst ∪ none sc ← ir.parse_sym_const("tau")
+        assert sc ≢ null and sc ≡ ir.SymConst.Tau
+        assert ir.sym_const_f64(ir.SymConst.Pi) ≻ 3.14
+        assert ir.literal_is_exact(variant ir.AirLiteral.ExactDec { text ← "0.1" })
+        assert ir.un_op_name(ir.UnOp.Neg) ≡ "neg"
+        assert ir.bin_op_name(ir.BinOp.Add) ≡ "add"
+        assert ir.tensor_op_name(variant ir.TensorOp.MatMul) ≡ "matmul"
+        let int ∪ none ar ← ir.tensor_op_fixed_arity(variant ir.TensorOp.MatMul)
+        assert ar ≢ null and ar ≡ 2
+        assert ir.attention_policy_name(ir.AttentionPolicy.Causal) ≡ "causal"
+        assert ir.scatter_policy_name(ir.ScatterPolicy.Sum) ≡ "sum"
+        assert ir.scaled_orientation_name(ir.ScaledOrientation.Left) ≡ "left"
+
+        console.out ⇇ "air decode ok: functions=§ types=§ origins=§ companions=§\n"(doc.functions.length(), doc.types.length(), doc.origins.length(), doc.companions.length())
+    }
+    catch err {
+        panic "air decode failed: §"(err)
+    }
+}
+
++++ text stdout
+air decode ok: functions=2 types=10 origins=9 companions=1
