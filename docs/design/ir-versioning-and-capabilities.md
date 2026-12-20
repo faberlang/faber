@@ -18,7 +18,7 @@ Today every IR tier uses a **single sequential integer schema** with **strict eq
 | MIR (standalone) | `2` | [`crates/radix-mir/src/sexp.rs`](../../crates/radix-mir/src/sexp.rs) | `(mir (schema 2) ...)` |
 | MIR (arena/package) | `4` | [`crates/radix-mir/src/sexp/serde_codec/arena_document.rs`](../../crates/radix-mir/src/sexp/serde_codec/arena_document.rs) | `(mir (schema 4) ...)` |
 | LIR | `1` | [`crates/radix-lir/src/sexp.rs`](../../crates/radix-lir/src/sexp.rs) | `(lir (schema 1) ...)` |
-| KIR | `1` | [`crates/radix-kir/src/program_codec.rs`](../../crates/radix-kir/src/program_codec.rs) | `(kir (object ("schema" (number "1")) ...))` |
+| KIR | `1` | [`crates/radix-kir/src/program_codec.rs`](../../crates/radix-kir/src/program_codec.rs) | `(kir (object ("schema" (number 1)) ...))` |
 
 This coupling causes three concrete failure modes:
 
@@ -214,13 +214,15 @@ This contract requires **zero changes** to the [BFAB v1 container specification]
 
 ### Streaming & direct-seek friendliness
 
-With `SECTION_FLAG_ITEM_INDEX` set, depth-1 children of the section root sit at the very front of `item_index` (matching the existing HIR test pattern in [`bfab_roundtrip_test.rs`](../../crates/radix-hir-fhir/src/sexp/envelope/bfab_roundtrip_test.rs)):
+With `SECTION_FLAG_ITEM_INDEX` set, [`handroll::bfab`](../../crates/handroll/src/bfab.rs) records every **depth-1 and depth-2** node in strict pre-order inside `item_index` (matching [`bfab-v1-spec.md` §5](bfab-v1-spec.md) and [`bfab_roundtrip_test.rs`](../../crates/radix-hir-fhir/src/sexp/envelope/bfab_roundtrip_test.rs)). Because the canonical header `(format <u32>)` always has exactly two depth-2 children (`format` and `<u32>`), the prefix indices are fixed:
 
-- `item_index[0]` → tier head symbol (e.g., `hir`)
-- `item_index[1]` → `(format <u32>)` (or legacy `(header ...)` / `(schema ...)`)
-- `item_index[2]` → `(requires (<tag> ...))`
+- `item_index[0]` → tier head symbol (e.g., `hir`, depth 1)
+- `item_index[1]` → `(format <u32>)` (depth 1; or legacy `(header ...)` / `(schema ...)`)
+- `item_index[2]` → `format` (depth 2 child of `(format <u32>)`)
+- `item_index[3]` → `<u32>` (depth 2 child of `(format <u32>)`)
+- `item_index[4]` → `(requires (<tag> ...))` (depth 1)
 
-A BFAB reader can validate container/section SHA-256 integrity, seek directly to `item_index[1]` and `item_index[2]`, and perform both `format` negotiation and `program.requires ⊆ emitter.features` admission **without decoding the rest of the section payload**.
+A BFAB reader can validate container/section SHA-256 integrity, seek directly to `item_index[1]` and `item_index[4]`, and perform both `format` negotiation and `program.requires ⊆ emitter.features` admission **without decoding the rest of the section payload**. (Readers that also handle legacy headers inspect `item_index[1]` first, since a legacy header may have a different number of depth-2 children — for example HIR's `(header 169 <hash>)` has three.)
 
 ### Signing boundary preserved
 
@@ -244,7 +246,7 @@ Per [`bfab-v1-spec.md` §8.2](bfab-v1-spec.md), text v1 `+++ signature` trailers
 
 AIR, LIR, and KIR already use sequential schema integer `1`, which numerically equals canonical `format` major `1`. Three rules prevent aliasing:
 
-1. **On the wire (text & BFAB):** Child `1`'s tag is authoritative. Legacy uses `(schema 1)` (or HIR `(header 169 <hash>)`, or KIR `(object ("schema" (number "1")) ...)`), whereas canonical uses `(format 1)` followed by `(requires (...))`. A BFAB reader **MUST** inspect `item_index[1]`'s head symbol and never infer legacy vs. canonical from `TOC[i].tier_schema_version` alone.
+1. **On the wire (text & BFAB):** Child `1`'s tag is authoritative. Legacy uses `(schema 1)` (or HIR `(header 169 <hash>)`, or KIR `(object ("schema" (number 1)) ...)`), whereas canonical uses `(format 1)` followed by `(requires (...))`. A BFAB reader **MUST** inspect `item_index[1]`'s head symbol and never infer legacy vs. canonical from `TOC[i].tier_schema_version` alone.
 2. **In `capabilities` JSON ([#771](https://github.com/faberlang/faber/issues/771)):** Legacy descriptors keep scalar `schema_version` / `schema_versions`. Canonical descriptors declare `format` / `formats` + per-tier `features` under distinct keys so legacy `1` and canonical `1` cannot collide.
 3. **In `ir_cache` records:** Cache entries tag the wire contract family (`legacy` vs. `canonical`) alongside the version number and `producer_build_identity`.
 
@@ -332,11 +334,14 @@ TOC[0] (offset 56..128):
   payload_sha256      = SHA-256(section)
 
 Section[0] token_stream (root = ListSmall / ListVarint):
-  item_index[0] -> Symbol("hir")
-  item_index[1] -> (format 1)             <-- format major check (disambiguates from legacy)
-  item_index[2] -> (requires (rational-v1 targeted-break-v1))  <-- O(|requires|) gate
-  item_index[3] -> (source-identity ...)
-  item_index[4] -> (function "scale" ...)
+  item_index[0] -> Symbol("hir")                              (depth 1)
+  item_index[1] -> (format 1)                                 (depth 1; disambiguates from legacy)
+  item_index[2] -> Symbol("format")                           (depth 2)
+  item_index[3] -> 1                                          (depth 2)
+  item_index[4] -> (requires (rational-v1 targeted-break-v1)) (depth 1; O(|requires|) gate)
+  item_index[5] -> Symbol("requires")                         (depth 2)
+  item_index[6] -> (rational-v1 targeted-break-v1)            (depth 2; elements are depth 3)
+  item_index[7] -> (source-identity ...)                      (depth 1; remaining forms follow)
 ```
 
 ### 8.3 `capabilities` JSON descriptors
