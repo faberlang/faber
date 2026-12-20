@@ -220,6 +220,7 @@ def test_fixtures_parity():
             "reject_unsupported_type",
             "json_and_instant",
             "patterns_optchain_assign",
+            "tuples_and_extra_types",
         ]:
             fab = FIX_DIR / f"{name}.fab"
             # 1. Ground-truth stdout from `faber run`
@@ -2280,6 +2281,52 @@ def test_json_genus_corpus():
             print(f"[PASS] json-genus/{case_name} -> {len(wasm_bytes)}B .wasm ({mode} parity on host.mjs & browser.mjs)")
 
 
+def test_extra_types_corpus():
+    """Verify #284 corpus parity for tuples, complex, queue/stack, and heap."""
+    corpus_root = WASM_DIR.parent.parent / "corpus"
+    cases = [
+        ("reference/keyword/iuncta/labeled-elements.fab", "native"),
+        ("behavior/tuple-display/a-tuple-prints-with-typed-elements/main.fab", "native"),
+        ("reference/type/complex/complex.fab", "native"),
+        ("reference/concept/queue-stack/conversio-from-list.fab", "native"),
+        ("behavior/queue-stack/queue-iteration-is-fifo-and-stack-iteration-is-top-first-lifo/main.fab", "native"),
+        ("behavior/queue-stack/queue-stack-elementwise-uses-live-window-kind-and-both-broadcast-directions/main.fab", "native"),
+        ("behavior/heap/priority/main.fab", "expected"),
+        ("behavior/heap/overflow/main.fab", "expected"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        for rel_path, mode in cases:
+            fab = corpus_root / rel_path
+            hir = subprocess.run([FABER, "emit", "--target", "hir", str(fab)], capture_output=True, check=True)
+            em = subprocess.run([PLUGIN, "emit", "-"], input=hir.stdout, capture_output=True)
+            if em.returncode != 0:
+                raise RuntimeError(f"emit failed for {rel_path}: rc={em.returncode}\n{em.stderr.decode()}")
+
+            wasm_bytes = em.stdout
+            assert wasm_bytes[:8] == b"\x00asm\x01\x00\x00\x00", f"bad wasm header for {rel_path}"
+            wasm_path = tmp_dir / f"{pathlib.Path(rel_path).parent.name}_{fab.stem}.wasm"
+            wasm_path.write_bytes(wasm_bytes)
+
+            if mode == "native":
+                ref = subprocess.run(
+                    [FABER, "run", str(fab)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=True,
+                )
+                expected = ref.stdout
+            else:
+                expected = _corpus_expected_stdout(fab)
+
+            out_host = run_node_wasm(RUNTIME_DIR / "host.mjs", wasm_path)
+            out_browser = run_node_wasm(RUNTIME_DIR / "browser.mjs", wasm_path)
+            assert out_host == expected, f"{rel_path} host.mjs mismatch:\nGOT:\n{out_host!r}\nEXP:\n{expected!r}"
+            assert out_browser == expected, f"{rel_path} browser.mjs mismatch:\nGOT:\n{out_browser!r}\nEXP:\n{expected!r}"
+            print(f"[PASS] extra-types/{rel_path} -> {len(wasm_bytes)}B .wasm ({mode} parity on host.mjs & browser.mjs)")
+
+
 def test_host_emit_import_contract():
     """Every __faber_rt_v1_* import registered in module_builder.fab must exist on core.mjs."""
     builder = (WASM_DIR / "src" / "module_builder.fab").read_text(encoding="utf-8")
@@ -2316,6 +2363,7 @@ if __name__ == "__main__":
     test_capabilities()
     test_fixtures_parity()
     test_json_genus_corpus()
+    test_extra_types_corpus()
     test_refusal()
     test_browser_seams_and_fail_closed()
     test_call_answer_routes()

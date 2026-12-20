@@ -662,6 +662,46 @@ function createTextStore(getMemory, decodedMemCache = new Map()) {
 
   function read(handle) {
     if (handle >= 0 && handle < strings.length) return strings[handle];
+    if (desc.startsWith("tup[") && desc.endsWith("]")) {
+      const tup = handles.get(Number(raw));
+      const parts = [];
+      const inner = desc.slice(4, -1);
+      let depth = 0;
+      let start = 0;
+      const elems = [];
+      for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i];
+        if (ch === "[") depth += 1;
+        else if (ch === "]") depth -= 1;
+        else if (ch === "," && depth === 0) {
+          elems.push(inner.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (inner.length > start) elems.push(inner.slice(start));
+      for (let i = 0; i < elems.length; i += 1) {
+        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
+      }
+      return `${displayTokens.tuple} [${parts.join(", ")}]`;
+    }
+    if (desc === "cplx") {
+      const c = handles.get(Number(raw));
+      const negIm = c.im < 0 || Object.is(c.im, -0);
+      const imAbs = negIm ? -c.im : c.im;
+      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
+    }
+    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
+      const inner = desc.slice(4);
+      const col = handles.get(Number(raw));
+      return "[" + col.items.map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "]";
+    }
+    if (desc === "rng") {
+      const r = handles.get(Number(raw));
+      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
+    }
     return "";
   }
 
@@ -1226,7 +1266,47 @@ function valToCompactString(v, displayTokens) {
       }).join(", ") + "}";
     }
     default:
-      return "";
+      if (desc.startsWith("tup[") && desc.endsWith("]")) {
+      const tup = handles.get(Number(raw));
+      const parts = [];
+      const inner = desc.slice(4, -1);
+      let depth = 0;
+      let start = 0;
+      const elems = [];
+      for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i];
+        if (ch === "[") depth += 1;
+        else if (ch === "]") depth -= 1;
+        else if (ch === "," && depth === 0) {
+          elems.push(inner.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (inner.length > start) elems.push(inner.slice(start));
+      for (let i = 0; i < elems.length; i += 1) {
+        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
+      }
+      return `${displayTokens.tuple} [${parts.join(", ")}]`;
+    }
+    if (desc === "cplx") {
+      const c = handles.get(Number(raw));
+      const negIm = c.im < 0 || Object.is(c.im, -0);
+      const imAbs = negIm ? -c.im : c.im;
+      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
+    }
+    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
+      const inner = desc.slice(4);
+      const col = handles.get(Number(raw));
+      return "[" + col.items.map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "]";
+    }
+    if (desc === "rng") {
+      const r = handles.get(Number(raw));
+      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
+    }
+    return "";
   }
 }
 
@@ -1720,6 +1800,46 @@ export function buildFaberHost({
       }
       return `${schema.name} { ${parts.join(", ")} }`;
     }
+    if (desc.startsWith("tup[") && desc.endsWith("]")) {
+      const tup = handles.get(Number(raw));
+      const parts = [];
+      const inner = desc.slice(4, -1);
+      let depth = 0;
+      let start = 0;
+      const elems = [];
+      for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i];
+        if (ch === "[") depth += 1;
+        else if (ch === "]") depth -= 1;
+        else if (ch === "," && depth === 0) {
+          elems.push(inner.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (inner.length > start) elems.push(inner.slice(start));
+      for (let i = 0; i < elems.length; i += 1) {
+        parts.push(formatDisplayDesc(tup.items[i], elems[i], true));
+      }
+      return `${displayTokens.tuple} [${parts.join(", ")}]`;
+    }
+    if (desc === "cplx") {
+      const c = handles.get(Number(raw));
+      const negIm = c.im < 0 || Object.is(c.im, -0);
+      const imAbs = negIm ? -c.im : c.im;
+      return `${formatFloat(c.re)} ${negIm ? "-" : "+"} ${formatFloat(imAbs)}i`;
+    }
+    if (desc.startsWith("que:") || desc.startsWith("stk:") || desc.startsWith("hep:")) {
+      const inner = desc.slice(4);
+      const col = handles.get(Number(raw));
+      return "[" + col.items.map((item) => {
+        const valBits = (inner === "f64" || inner === "f32") ? f64ToI64Bits(Number(item)) : item;
+        return formatDisplayDesc(valBits, inner, true);
+      }).join(", ") + "]";
+    }
+    if (desc === "rng") {
+      const r = handles.get(Number(raw));
+      return `${r.start}${r.inclusive ? "…" : "‥"}${r.end}`;
+    }
     return "";
   }
 
@@ -1786,6 +1906,28 @@ export function buildFaberHost({
     if (a?.kind === "instant" && b?.kind === "instant") return a.nanos === b.nanos && a.precision === b.precision ? 1 : 0;
     if (a?.kind === "value" && b?.kind === "value") return valEqual(a.v, b.v) ? 1 : 0;
     if (a?.kind === "json" && b?.kind === "json") return valEqual(a.v, b.v) ? 1 : 0;
+    if (a?.kind === "complex" && b?.kind === "complex") {
+      return a.re === b.re && a.im === b.im ? 1 : 0;
+    }
+    if (a?.kind === "tuple" && b?.kind === "tuple") {
+      if (a.items.length !== b.items.length) return 0;
+      for (let i = 0; i < a.items.length; i += 1) {
+        const ak = a.kinds[i];
+        if (ak === 2) {
+          if (i64BitsToF64(a.items[i]) !== i64BitsToF64(b.items[i])) return 0;
+        } else if (!elemEq(ak, a.items[i], b.items[i])) {
+          return 0;
+        }
+      }
+      return 1;
+    }
+    if ((a?.kind === "queue" && b?.kind === "queue") || (a?.kind === "stack" && b?.kind === "stack")) {
+      if (a.items.length !== b.items.length) return 0;
+      for (let i = 0; i < a.items.length; i += 1) {
+        if (!elemEq(a.elemKind, a.items[i], b.items[i])) return 0;
+      }
+      return 1;
+    }
     if (!a || !b || a.kind !== "struct" || b.kind !== "struct") return 0;
     if (a.genusId !== b.genusId || a.fields.length !== b.fields.length) return 0;
     for (let i = 0; i < a.fields.length; i += 1) {
@@ -2416,13 +2558,13 @@ export function buildFaberHost({
       const arr = handles.get(h);
       const i = Number(idx);
       if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
-      return arr.items[i];
+      return arr.kind === "stack" ? arr.items[arr.items.length - 1 - i] : arr.items[i];
     },
     __faber_rt_v1_array_get_f64(h, idx) {
       const arr = handles.get(h);
       const i = Number(idx);
       if (i < 0 || i >= arr.items.length) throw new Error(`array index out of bounds: ${i}`);
-      return arr.items[i];
+      return arr.kind === "stack" ? arr.items[arr.items.length - 1 - i] : arr.items[i];
     },
     __faber_rt_v1_array_set(h, idx, val) {
       const arr = handles.get(h);
@@ -2764,6 +2906,21 @@ export function buildFaberHost({
     },
     __faber_rt_v1_array_slice(h, start, end) {
       const arr = handles.get(h);
+      if (arr.kind === "queue" || arr.kind === "stack") {
+        return handles.alloc({ kind: arr.kind, elemKind: arr.elemKind, cap: arr.cap, items: arr.items.slice() });
+      }
+      if (arr.kind === "heap") {
+        return handles.alloc({ kind: "heap", elemKind: arr.elemKind, cmpKind: arr.cmpKind, cap: arr.cap, desc: arr.desc, items: arr.items.slice() });
+      }
+      if (arr.kind === "map") {
+        return handles.alloc({ kind: "map", keyKind: arr.keyKind, valKind: arr.valKind, entries: new Map(arr.entries) });
+      }
+      if (arr.kind === "set") {
+        return handles.alloc({ kind: "set", elemKind: arr.elemKind, items: new Set(arr.items) });
+      }
+      if (arr.kind === "struct") {
+        return handles.alloc({ kind: "struct", genusId: arr.genusId, fields: arr.fields.slice(), fieldKinds: arr.fieldKinds });
+      }
       const s = Number(start);
       const e = Number(end);
       if (s < 0 || e < s || e > arr.items.length) {
@@ -3572,6 +3729,265 @@ export function buildFaberHost({
     },
     __faber_rt_v1_display_desc(raw, descH) {
       return texts.intern(formatDisplayDesc(raw, texts.read(descH), false));
+    },
+
+    // --- Tuples (iuncta) ---
+    __faber_rt_v1_tuple_new(len) {
+      return handles.alloc({
+        kind: "tuple",
+        items: new Array(len).fill(0n),
+        kinds: new Array(len).fill(1),
+      });
+    },
+    __faber_rt_v1_tuple_set(h, idx, val, kind) {
+      const tup = handles.get(h);
+      tup.items[idx] = val;
+      tup.kinds[idx] = kind;
+    },
+    __faber_rt_v1_tuple_get(h, idx) {
+      const tup = handles.get(h);
+      if (idx < 0 || idx >= tup.items.length) throw new Error(`tuple index out of bounds: ${idx}`);
+      return tup.items[idx];
+    },
+
+    // --- Complex (cf32 / cf64) ---
+    __faber_rt_v1_complex_new(re, im, isF32) {
+      const f = isF32 !== 0 ? Math.fround : (x) => x;
+      return handles.alloc({ kind: "complex", re: f(re), im: f(im), isF32: isF32 !== 0 });
+    },
+    __faber_rt_v1_complex_part(h, which) {
+      const c = handles.get(h);
+      return which === 0 ? c.re : c.im;
+    },
+    __faber_rt_v1_complex_abs(h) {
+      const c = handles.get(h);
+      const r = Math.hypot(c.re, c.im);
+      return c.isF32 ? Math.fround(r) : r;
+    },
+    __faber_rt_v1_complex_op(op, aH, bH) {
+      const a = handles.get(aH);
+      const isF32 = a.isF32;
+      const f = isF32 ? Math.fround : (x) => x;
+      let re = 0;
+      let im = 0;
+      if (op <= 3) {
+        const b = handles.get(bH);
+        if (op === 0) {
+          re = a.re + b.re;
+          im = a.im + b.im;
+        } else if (op === 1) {
+          re = a.re - b.re;
+          im = a.im - b.im;
+        } else if (op === 2) {
+          re = a.re * b.re - a.im * b.im;
+          im = a.re * b.im + a.im * b.re;
+        } else {
+          const d = b.re * b.re + b.im * b.im;
+          re = (a.re * b.re + a.im * b.im) / d;
+          im = (a.im * b.re - a.re * b.im) / d;
+        }
+      } else if (op === 4) {
+        re = -a.re;
+        im = -a.im;
+      } else if (op === 5) {
+        re = a.re;
+        im = -a.im;
+      } else if (op === 6) {
+        const e = Math.exp(a.re);
+        re = e * Math.cos(a.im);
+        im = e * Math.sin(a.im);
+      } else if (op === 7) {
+        re = Math.log(Math.hypot(a.re, a.im));
+        im = Math.atan2(a.im, a.re);
+      } else if (op === 8) {
+        const r = Math.hypot(a.re, a.im);
+        re = Math.sqrt(Math.max(0, (r + a.re) / 2));
+        const mag = Math.sqrt(Math.max(0, (r - a.re) / 2));
+        im = a.im < 0 || Object.is(a.im, -0) ? -mag : mag;
+      } else if (op === 9) {
+        re = Math.sin(a.re) * Math.cosh(a.im);
+        im = Math.cos(a.re) * Math.sinh(a.im);
+      } else if (op === 10) {
+        re = Math.cos(a.re) * Math.cosh(a.im);
+        im = -Math.sin(a.re) * Math.sinh(a.im);
+      }
+      return handles.alloc({ kind: "complex", re: f(re), im: f(im), isF32 });
+    },
+
+    // --- Queue & Stack ---
+    __faber_rt_v1_qstack_new(isStack, elemKind, cap) {
+      return handles.alloc({
+        kind: isStack !== 0 ? "stack" : "queue",
+        elemKind,
+        cap,
+        items: [],
+      });
+    },
+    __faber_rt_v1_qstack_from_list(listH, isStack) {
+      const arr = handles.get(listH);
+      return handles.alloc({
+        kind: isStack !== 0 ? "stack" : "queue",
+        elemKind: arr.elemKind,
+        cap: -1,
+        items: arr.items.slice(),
+      });
+    },
+    __faber_rt_v1_qstack_to_list(h) {
+      const col = handles.get(h);
+      return handles.alloc({
+        kind: "array",
+        elemKind: col.elemKind,
+        items: col.items.slice(),
+      });
+    },
+    __faber_rt_v1_qstack_push(h, raw) {
+      const col = handles.get(h);
+      if (col.cap >= 0 && col.items.length >= col.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new Error("bounded collection push at capacity");
+      }
+      col.items.push(col.elemKind === 2 ? i64BitsToF64(raw) : raw);
+    },
+    __faber_rt_v1_qstack_pop(h) {
+      const col = handles.get(h);
+      if (col.items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: col.elemKind, present: false, value: 0n });
+      }
+      const item = col.kind === "stack" ? col.items.pop() : col.items.shift();
+      return handles.alloc({ kind: "option", elemKind: col.elemKind, present: true, value: item });
+    },
+    __faber_rt_v1_qstack_arith(op, aRaw, bRaw, aIsCol, bIsCol, elemIsFloat) {
+      const aCol = aIsCol !== 0 ? handles.get(Number(aRaw)) : null;
+      const bCol = bIsCol !== 0 ? handles.get(Number(bRaw)) : null;
+      if (aCol && bCol && aCol.items.length !== bCol.items.length) {
+        throw new Error("list add length mismatch");
+      }
+      const refCol = aCol ?? bCol;
+      const len = refCol.items.length;
+      const outKind = refCol.kind;
+      const outCap = aCol && bCol
+        ? (aCol.cap >= 0 && bCol.cap >= 0 ? Math.min(aCol.cap, bCol.cap) : (aCol.cap >= 0 ? aCol.cap : bCol.cap))
+        : refCol.cap;
+      const isF = elemIsFloat !== 0;
+      const outItems = new Array(len);
+      for (let i = 0; i < len; i += 1) {
+        const av = aCol ? aCol.items[i] : (isF ? i64BitsToF64(aRaw) : aRaw);
+        const bv = bCol ? bCol.items[i] : (isF ? i64BitsToF64(bRaw) : bRaw);
+        if (isF) {
+          const x = Number(av);
+          const y = Number(bv);
+          if (op === 0) outItems[i] = x + y;
+          else if (op === 1) outItems[i] = x - y;
+          else if (op === 2 || op === 5) outItems[i] = x * y;
+          else if (op === 3 || op === 6) outItems[i] = x / y;
+          else if (op === 4) outItems[i] = x % y;
+          else outItems[i] = x + y;
+        } else {
+          const x = BigInt(av);
+          const y = BigInt(bv);
+          if (op === 0) outItems[i] = BigInt.asIntN(64, x + y);
+          else if (op === 1) outItems[i] = BigInt.asIntN(64, x - y);
+          else if (op === 2 || op === 5) outItems[i] = BigInt.asIntN(64, x * y);
+          else if (op === 3 || op === 6) {
+            if (y === 0n) throw new Error("integer division by zero");
+            const q = x / y;
+            const r = x % y;
+            outItems[i] = op === 3 && r !== 0n && ((x < 0n) !== (y < 0n)) ? q - 1n : q;
+          } else if (op === 4) {
+            if (y === 0n) throw new Error("integer modulo by zero");
+            const r = x % y;
+            outItems[i] = r !== 0n && ((x < 0n) !== (y < 0n)) ? r + y : r;
+          } else outItems[i] = BigInt.asIntN(64, x + y);
+        }
+      }
+      return handles.alloc({
+        kind: outKind,
+        elemKind: isF ? 2 : 1,
+        cap: outCap,
+        items: outItems,
+      });
+    },
+
+    // --- Heap (priority queue) ---
+    __faber_rt_v1_heap_new(elemKind, cap, descAndCmp) {
+      const desc = (descAndCmp & 1) !== 0;
+      const cmpKind = descAndCmp >> 1;
+      return handles.alloc({
+        kind: "heap",
+        elemKind,
+        cmpKind,
+        cap,
+        desc,
+        items: [],
+      });
+    },
+    __faber_rt_v1_heap_push(h, raw) {
+      const hp = handles.get(h);
+      if (hp.cap >= 0 && hp.items.length >= hp.cap) {
+        if (raiseHostError("bounded collection push at capacity")) return;
+        throw new Error("bounded collection push at capacity");
+      }
+      const val = hp.elemKind === 2 ? i64BitsToF64(raw) : raw;
+      const items = hp.items;
+      const better = (a, b) => {
+        let c = 0;
+        if (hp.cmpKind === 1) c = cmpFloatTotal(Number(a), Number(b));
+        else if (hp.cmpKind === 2) c = utf8Cmp(texts.read(Number(a)), texts.read(Number(b)));
+        else c = a < b ? -1 : a > b ? 1 : 0;
+        return hp.desc ? c > 0 : c < 0;
+      };
+      items.push(val);
+      let idx = items.length - 1;
+      while (idx > 0) {
+        const parent = (idx - 1) >> 1;
+        if (better(items[idx], items[parent])) {
+          const tmp = items[idx];
+          items[idx] = items[parent];
+          items[parent] = tmp;
+          idx = parent;
+        } else break;
+      }
+    },
+    __faber_rt_v1_heap_peek(h) {
+      const hp = handles.get(h);
+      if (hp.items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: false, value: 0n });
+      }
+      return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: true, value: hp.items[0] });
+    },
+    __faber_rt_v1_heap_pop(h) {
+      const hp = handles.get(h);
+      const items = hp.items;
+      if (items.length === 0) {
+        return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: false, value: 0n });
+      }
+      const top = items[0];
+      const last = items.pop();
+      if (items.length > 0) {
+        items[0] = last;
+        const better = (a, b) => {
+          let c = 0;
+          if (hp.cmpKind === 1) c = cmpFloatTotal(Number(a), Number(b));
+          else if (hp.cmpKind === 2) c = utf8Cmp(texts.read(Number(a)), texts.read(Number(b)));
+          else c = a < b ? -1 : a > b ? 1 : 0;
+          return hp.desc ? c > 0 : c < 0;
+        };
+        let idx = 0;
+        const n = items.length;
+        while (true) {
+          const left = idx * 2 + 1;
+          const right = left + 1;
+          let best = idx;
+          if (left < n && better(items[left], items[best])) best = left;
+          if (right < n && better(items[right], items[best])) best = right;
+          if (best === idx) break;
+          const tmp = items[idx];
+          items[idx] = items[best];
+          items[best] = tmp;
+          idx = best;
+        }
+      }
+      return handles.alloc({ kind: "option", elemKind: hp.elemKind, present: true, value: top });
     },
   };
 
