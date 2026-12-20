@@ -307,6 +307,8 @@ fn every_error_has_a_unique_nonempty_issue() {
         FrontmatterError::Base64HashMissing { line: 1, actual: "00".to_owned() },
         FrontmatterError::Base64HashMismatch { line: 1, actual: "00".to_owned() },
         FrontmatterError::InvalidBase64 { line: 1, reason: "bad".to_owned() },
+        FrontmatterError::SectionAfterSignature { line: 5, section: "faber".to_owned() },
+        FrontmatterError::SignedDocumentImmutable { line: 4 },
     ];
     let mut issues: Vec<_> = errors.iter().map(FrontmatterError::issue).collect();
     issues.sort_unstable();
@@ -1223,7 +1225,7 @@ fn registry_multiplicity_and_empty_payloads() {
     assert!(split_frontmatter("+++ latex explain\n+++ text stdout\n+++ faber\nmain {}\n").is_ok());
     assert!(matches!(
         split_frontmatter("+++ signature\nx\n"),
-        Err(FrontmatterError::UnknownFormat { .. })
+        Err(FrontmatterError::MalformedMarker { .. })
     ));
 }
 

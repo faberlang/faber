@@ -107,11 +107,11 @@ pub use file_frontmatter::{FaberVersion, FaberVersionReq, FileFrontmatter, parse
 /// Frontmatter delimiter splitting and errors, implemented in `frontmatter`.
 pub use frontmatter::{
     BASE64_SECTION_CAP, DocumentSection, ExplainSection, FrontmatterError, IrSection, LeanSection, LeanSectionKind,
-    LicenseSection, SectionFormat, SectionStream, SectionWarning, SexpIrAnalysisRole, SexpIrKind, SplitFrontmatter,
-    StreamSection, TestSection, body_after_air_splice, body_after_hir_splice, body_after_lean_model_splice,
-    body_after_lir_splice, normalize_section_text, section_marker_lines, section_rank, splice_air_section,
-    splice_hir_cache_section, splice_hir_section, splice_lean_model_section, splice_lir_section, split_frontmatter,
-    stream_section_text,
+    LicenseSection, SectionFormat, SectionStream, SectionWarning, SexpIrAnalysisRole, SexpIrKind, SignatureSection,
+    SplitFrontmatter, StreamSection, TestSection, body_after_air_splice, body_after_hir_splice,
+    body_after_lean_model_splice, body_after_lir_splice, normalize_section_text, section_marker_lines, section_rank,
+    splice_air_section, splice_hir_cache_section, splice_hir_section, splice_lean_model_section, splice_lir_section,
+    split_frontmatter, stream_section_text,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
 #[cfg(feature = "mir-clif")]
