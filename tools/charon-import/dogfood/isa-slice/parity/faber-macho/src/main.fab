@@ -16,9 +16,11 @@ fn byte_hex(u8 b) → string {
 
 fn dump_hex(string tag, list<u8> bs) → void {
     mut list<string> parts ← []
+
     for from bs let b {
         parts.append(byte_hex(b))
     }
+
     console.out ⇇ "OBJ § len=§ hex=§\n"(tag, bs.length(), parts.join(""))
 }
 

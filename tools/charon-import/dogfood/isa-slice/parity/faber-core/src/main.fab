@@ -8,6 +8,7 @@ import from "./generated" let gen
 
 fn dump_steps(string tag, list<gen.CopyStep> steps) → void {
     mut list<string> parts ← []
+
     for from steps let st {
         match st {
             case Move let src, dst { parts.append("Move(§,§)"(src, dst)) }
@@ -15,6 +16,7 @@ fn dump_steps(string tag, list<gen.CopyStep> steps) → void {
             case RestoreFromScratch let dst { parts.append("Restore(§)"(dst)) }
         }
     }
+
     console.out ⇇ "RPC § §\n"(tag, parts.join(","))
 }
 
@@ -22,6 +24,7 @@ main {
     for from [[0, 0], [0, 1], [1, 1], [1, 8], [8, 8], [9, 8], [17, 16], [32, 16]] let p {
         console.out ⇇ "ALIGN §,§ §\n"(p[0], p[1], gen.align_up(p[0] ↦ wrapping<u32>, p[1] ↦ wrapping<u32>))
     }
+
     console.out ⇇ "TRAP ProgramLogic §\n"(gen.trap_kind_code(lir_types.TrapKind.ProgramLogic))
     console.out ⇇ "TRAP StoreOverflow §\n"(gen.trap_kind_code(lir_types.TrapKind.StoreOverflow))
     console.out ⇇ "TRAP DivisionByZero §\n"(gen.trap_kind_code(lir_types.TrapKind.DivisionByZero))
