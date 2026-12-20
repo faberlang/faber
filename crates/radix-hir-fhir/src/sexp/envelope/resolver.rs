@@ -419,7 +419,7 @@ pub(super) fn read_nominal_kind(v: &Sexp) -> Result<NominalKind, HirArtifactErro
     })
 }
 
-pub(super) fn resolver_snapshot(
+pub(in crate::sexp) fn resolver_snapshot(
     v: &crate::ResolverSnapshot,
     interner: &Interner,
 ) -> Result<Sexp, HirArtifactError> {
@@ -519,7 +519,7 @@ pub(super) fn resolver_snapshot(
     ))
 }
 
-pub(super) fn read_resolver_snapshot(
+pub(in crate::sexp) fn read_resolver_snapshot(
     v: &Sexp,
     interner: &mut Interner,
     types: &radix_types::TypeTable,

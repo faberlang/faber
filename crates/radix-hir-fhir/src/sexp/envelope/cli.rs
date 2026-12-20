@@ -217,7 +217,7 @@ pub(super) fn read_cli_command(
     })
 }
 
-pub(super) fn cli_program(v: &CliProgramWire, interner: &Interner) -> Sexp {
+pub(in crate::sexp) fn cli_program(v: &CliProgramWire, interner: &Interner) -> Sexp {
     let mode = match &v.mode {
         CliModeWire::NotCli => Sexp::Symbol("not-cli".into()),
         CliModeWire::SingleCommand => Sexp::Symbol("single-command".into()),
@@ -298,7 +298,7 @@ pub(super) fn read_cli_operands(
         .collect()
 }
 
-pub(super) fn read_cli_program(
+pub(in crate::sexp) fn read_cli_program(
     v: &Sexp,
     interner: &mut Interner,
 ) -> Result<CliProgramWire, HirArtifactError> {

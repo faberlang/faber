@@ -4,10 +4,10 @@ use radix_hir::{
     LibraryBinding, LibraryIdentity, LibraryItem, LibraryItemKind, LibraryProvider, LibraryRegistry,
 };
 
-fn text(value: &str) -> Sexp {
+pub(super) fn text(value: &str) -> Sexp {
     Sexp::Str(value.to_owned())
 }
-fn string(value: &Sexp) -> Result<String, HirArtifactError> {
+pub(super) fn string(value: &Sexp) -> Result<String, HirArtifactError> {
     match value {
         Sexp::Str(s) => Ok(s.clone()),
         _ => Err(invalid("expected library text")),
@@ -23,13 +23,13 @@ fn read_optional(value: &Sexp) -> Result<Option<String>, HirArtifactError> {
         string(value).map(Some)
     }
 }
-fn boolean(value: &Sexp) -> Result<bool, HirArtifactError> {
+pub(super) fn boolean(value: &Sexp) -> Result<bool, HirArtifactError> {
     match value {
         Sexp::Bool(b) => Ok(*b),
         _ => Err(invalid("expected library boolean")),
     }
 }
-fn identity(value: &LibraryIdentity) -> Sexp {
+pub(super) fn identity(value: &LibraryIdentity) -> Sexp {
     let provider = match &value.provider {
         LibraryProvider::Builtin(s) => node("builtin", [text(s)]),
         LibraryProvider::Package(s) => node("package", [text(s)]),
@@ -42,7 +42,7 @@ fn identity(value: &LibraryIdentity) -> Sexp {
         ],
     )
 }
-fn read_identity(value: &Sexp) -> Result<LibraryIdentity, HirArtifactError> {
+pub(super) fn read_identity(value: &Sexp) -> Result<LibraryIdentity, HirArtifactError> {
     let args = children(value, "identity", 2)?;
     let (tag, values) = index_tag(&args[0])?;
     let provider = match (tag, values) {
@@ -59,7 +59,7 @@ fn read_identity(value: &Sexp) -> Result<LibraryIdentity, HirArtifactError> {
         module_path: path.iter().map(string).collect::<Result<_, _>>()?,
     })
 }
-fn kind(value: &LibraryItemKind) -> &'static str {
+pub(super) fn kind(value: &LibraryItemKind) -> &'static str {
     match value {
         LibraryItemKind::Interface => "interface",
         LibraryItemKind::Function => "function",
@@ -69,7 +69,7 @@ fn kind(value: &LibraryItemKind) -> &'static str {
         LibraryItemKind::Const => "const",
     }
 }
-fn read_kind(value: &Sexp) -> Result<LibraryItemKind, HirArtifactError> {
+pub(super) fn read_kind(value: &Sexp) -> Result<LibraryItemKind, HirArtifactError> {
     match value {
         Sexp::Symbol(s) => match s.as_str() {
             "interface" => Ok(LibraryItemKind::Interface),
@@ -176,7 +176,7 @@ pub fn encode_libraries(value: &LibraryRegistry) -> Result<Sexp, HirArtifactErro
     ))
 }
 
-fn rows<'a>(value: &'a Sexp, expected: &str) -> Result<&'a [Sexp], HirArtifactError> {
+pub(super) fn rows<'a>(value: &'a Sexp, expected: &str) -> Result<&'a [Sexp], HirArtifactError> {
     let (tag, rows) = index_tag(value)?;
     if tag != expected {
         return Err(invalid("unexpected library section"));

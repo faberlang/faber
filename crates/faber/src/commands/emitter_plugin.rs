@@ -77,6 +77,63 @@ pub(super) fn reject_hir_artifact_rational(
     Ok(())
 }
 
+fn check_preflight_rational(
+    caps: &Capabilities,
+    hir_negotiated: Option<NegotiatedTier>,
+    hir_canonical: bool,
+    has_non_hir_tier: bool,
+    rational: Option<radix_codegen_shared::CodegenError>,
+) -> Result<(), Failure> {
+    let Some(error) = rational else {
+        return Ok(());
+    };
+    if let Some(negotiated) = hir_negotiated
+        && hir_canonical
+    {
+        let req = RequiredFeature::new(radix_hir_fhir::FEATURE_RATIONAL_V1);
+        caps.check_tier_features(negotiated, &[req])
+            .map_err(|diag| Failure::coded(&diag))?;
+        if has_non_hir_tier && !caps.supports_rational {
+            return Err(rational_failure(error));
+        }
+        return Ok(());
+    }
+    if !caps.supports_rational {
+        return Err(rational_failure(error));
+    }
+    Ok(())
+}
+
+fn check_canonical_hir_document_features(
+    caps: &Capabilities,
+    negotiated: NegotiatedTier,
+    text: &str,
+) -> Result<(), Failure> {
+    let split = radix::module::driver::split_frontmatter(text).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("invalid prepared document: {error:?}"),
+        )
+    })?;
+    let section = split
+        .hir_section()
+        .ok_or_else(|| Failure::new(faber_cli::exit_status::DATA_ERROR, "missing HIR section"))?;
+    let header =
+        radix_hir_fhir::decode_canonical_header_sexp(section.content).map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                format!("invalid canonical HIR document header: {error}"),
+            )
+        })?;
+    let reqs = header
+        .requires
+        .into_iter()
+        .map(RequiredFeature::new)
+        .collect::<Vec<_>>();
+    caps.check_tier_features(negotiated, &reqs)
+        .map_err(|diag| Failure::coded(&diag))
+}
+
 pub(super) fn reject_document_rational(
     tier: Tier,
     text: &str,
@@ -248,6 +305,8 @@ pub(crate) struct TierInput<'a> {
     pub emit_library: bool,
     /// Whether host float arithmetic should be widened for HIR.
     pub host_float_widen: bool,
+    /// Whether Canonical HIR `format 1` encoding was negotiated.
+    pub hir_canonical: bool,
     /// Whether MIR's i64 edge guard is explicitly disabled by the plugin.
     pub omit_mir_edge_guard: bool,
     pub mir_arena: bool,
@@ -281,7 +340,9 @@ fn spawn_prepare(
             command.arg("--library");
         }
     }
-    if tier == Tier::Hir && request.host_float_widen {
+    if tier == Tier::Hir && request.hir_canonical {
+        command.arg("--internal-hir-canonical");
+    } else if tier == Tier::Hir && request.host_float_widen {
         command.arg("--internal-hir-host-float-widen");
     }
     if tier == Tier::Mir && request.mir_arena {
@@ -1083,11 +1144,42 @@ fn emit_with_artifact(
     if runnable {
         caps.check_host_run(package, tier_available)?;
     }
-    if !caps.supports_rational {
-        if let Some(error) = rational {
-            return Err(rational_failure(error));
-        }
-    }
+    let hir_negotiated = negotiated_tiers
+        .iter()
+        .find(|entry| entry.tier == Tier::Hir)
+        .copied();
+    let hir_canonical = matches!(
+        hir_negotiated,
+        Some(NegotiatedTier {
+            family: WireFamily::Canonical,
+            ..
+        })
+    );
+    let has_non_hir_tier = caps.input_tiers.iter().any(|req| req.tier != Tier::Hir);
+    let hir_supports_rational = if hir_canonical {
+        caps.input_tiers
+            .iter()
+            .find(|req| req.tier == Tier::Hir)
+            .is_some_and(|req| req.supports_feature(radix_hir_fhir::FEATURE_RATIONAL_V1))
+    } else {
+        caps.supports_rational
+    };
+    // Only substitute the HIR tier's `rational-v1` feature flag for the package-wide
+    // `supports_rational` flag on HIR-only canonical packages; multi-tier transitional
+    // descriptors (e.g. canonical HIR + legacy MIR) must keep legacy rational gating
+    // for every non-HIR tier.
+    let package_supports_rational = if hir_canonical && !has_non_hir_tier {
+        hir_supports_rational
+    } else {
+        caps.supports_rational
+    };
+    check_preflight_rational(
+        &caps,
+        hir_negotiated,
+        hir_canonical,
+        has_non_hir_tier,
+        rational,
+    )?;
     let cache_target = if cache {
         Some(prepare_cache_target(
             target,
@@ -1263,7 +1355,7 @@ fn emit_with_artifact(
     let package_transport = if per_module_package {
         #[cfg(feature = "hir-fhir")]
         let (exact_hit, deferred_frontend_skip, deferred_preflight_package, deferred_pre_snapshot) =
-            if let Some(route) = deferred_preflight {
+            if let Some(route) = deferred_preflight.filter(|_| !hir_canonical) {
                 phase_counts::set_ir_cache_enabled(true);
                 let output_lookup =
                     output_cache_context
@@ -1388,11 +1480,13 @@ fn emit_with_artifact(
                                     true,
                                     policy_digest,
                                 )?;
-                                if !caps.supports_rational
-                                    && let Some(error) = deferred.rational
-                                {
-                                    return Err(rational_failure(error));
-                                }
+                                check_preflight_rational(
+                                    &caps,
+                                    hir_negotiated,
+                                    hir_canonical,
+                                    has_non_hir_tier,
+                                    deferred.rational,
+                                )?;
                                 (None, None, deferred.package, pre)
                             }
                         }
@@ -1431,6 +1525,7 @@ fn emit_with_artifact(
                         input,
                         stdin: None,
                         host_float_widen: false,
+                        hir_canonical: false,
                         standalone_air: false,
                         emit_library: false,
                         omit_mir_edge_guard: false,
@@ -1452,15 +1547,23 @@ fn emit_with_artifact(
             } else {
                 None
             };
-            let hir_layout = match bfab_version {
-                Some(PACKAGE_BFAB_V1) => super::emitter_package::PackageHirLayout::BfabV1,
-                _ if caps.package_compact_hir => super::emitter_package::PackageHirLayout::Compact,
-                _ => super::emitter_package::PackageHirLayout::Pretty,
+            let hir_layout = match (hir_canonical, bfab_version, caps.package_compact_hir) {
+                (true, Some(PACKAGE_BFAB_V1), _) => {
+                    super::emitter_package::PackageHirLayout::CanonicalBfabV1
+                }
+                (true, _, true) => super::emitter_package::PackageHirLayout::CanonicalCompact,
+                (true, _, false) => super::emitter_package::PackageHirLayout::CanonicalPretty,
+                (false, Some(PACKAGE_BFAB_V1), _) => {
+                    super::emitter_package::PackageHirLayout::BfabV1
+                }
+                (false, _, true) => super::emitter_package::PackageHirLayout::Compact,
+                (false, _, false) => super::emitter_package::PackageHirLayout::Pretty,
             };
             #[cfg(feature = "hir-fhir")]
             let mut pending_capture = deferred_preflight
                 .filter(|_| {
-                    bfab_version.is_none()
+                    !hir_canonical
+                        && bfab_version.is_none()
                         && caps.package_omit_local_providers
                         && super::ir_cache_driver::is_hir_only_capabilities(&caps)
                 })
@@ -1473,14 +1576,16 @@ fn emit_with_artifact(
                     (route, deferred_pre_snapshot, capture)
                 });
             #[cfg(feature = "hir-fhir")]
-            let mut transport_reuse_session = deferred_preflight.and_then(|route| {
-                super::ir_cache_driver::TransportReuseSession::open(
-                    input,
-                    route,
-                    &caps,
-                    library_home,
-                )
-            });
+            let mut transport_reuse_session = deferred_preflight
+                .filter(|_| !hir_canonical)
+                .and_then(|route| {
+                    super::ir_cache_driver::TransportReuseSession::open(
+                        input,
+                        route,
+                        &caps,
+                        library_home,
+                    )
+                });
             #[cfg(feature = "hir-fhir")]
             let temp = if let Some(pinned_skip) = deferred_frontend_skip {
                 let temp = super::emitter_package::prepare_from_incremental_package(
@@ -1488,7 +1593,7 @@ fn emit_with_artifact(
                     caps.host_float_widen,
                     caps.library_output_extension.is_some(),
                     target,
-                    caps.supports_rational,
+                    package_supports_rational,
                     hir_layout,
                     caps.package_module_digests,
                     pending_capture.as_mut().map(|(_, _, capture)| capture),
@@ -1508,7 +1613,7 @@ fn emit_with_artifact(
                     browser_output.as_deref(),
                     caps.library_output_extension.is_some(),
                     target,
-                    caps.supports_rational,
+                    package_supports_rational,
                     carriage,
                     hir_layout,
                     effective_preflight_package,
@@ -1528,7 +1633,7 @@ fn emit_with_artifact(
                 browser_output.as_deref(),
                 caps.library_output_extension.is_some(),
                 target,
-                caps.supports_rational,
+                package_supports_rational,
                 carriage,
                 hir_layout,
                 effective_preflight_package,
@@ -1551,11 +1656,13 @@ fn emit_with_artifact(
         if deferred_preflight.is_some() {
             let deferred =
                 preflight_external_input(target, input, stdin, library_home, false, false)?;
-            if !caps.supports_rational
-                && let Some(error) = deferred.rational
-            {
-                return Err(rational_failure(error));
-            }
+            check_preflight_rational(
+                &caps,
+                hir_negotiated,
+                hir_canonical,
+                has_non_hir_tier,
+                deferred.rational,
+            )?;
         }
         None
     };
@@ -1564,11 +1671,13 @@ fn emit_with_artifact(
         if deferred_preflight.is_some() {
             let deferred =
                 preflight_external_input(target, input, stdin, library_home, false, false)?;
-            if !caps.supports_rational
-                && let Some(error) = deferred.rational
-            {
-                return Err(rational_failure(error));
-            }
+            check_preflight_rational(
+                &caps,
+                hir_negotiated,
+                hir_canonical,
+                has_non_hir_tier,
+                deferred.rational,
+            )?;
         }
         if per_module_package {
             return Err(Failure::new(
@@ -1609,7 +1718,10 @@ fn emit_with_artifact(
                 stdin,
                 standalone_air: request.tier == Tier::Air && caps.standalone_air,
                 emit_library: emit_library && request.tier == Tier::Air && caps.standalone_air,
-                host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
+                host_float_widen: request.tier == Tier::Hir
+                    && !hir_canonical
+                    && caps.host_float_widen,
+                hir_canonical: request.tier == Tier::Hir && hir_canonical,
                 omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
                 mir_arena,
                 kir_profile: if request.tier == Tier::Kir {
@@ -1619,7 +1731,12 @@ fn emit_with_artifact(
                 },
             };
             let text = prepare(request.tier, &tier_input)?;
-            if !caps.supports_rational {
+            if request.tier == Tier::Hir
+                && hir_canonical
+                && let Some(negotiated) = hir_negotiated
+            {
+                check_canonical_hir_document_features(&caps, negotiated, &text)?;
+            } else if !caps.supports_rational {
                 reject_document_rational(request.tier, &text, target)?;
                 // Schema 2 omits type and layout arenas, so its type IDs cannot
                 // establish absence of rational. Inspect a companion arena document
@@ -2046,6 +2163,10 @@ pub(super) fn check_build_collision(output: &Path, source: &Path) -> Result<(), 
     Ok(())
 }
 
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "canonical_hir_test.rs"]
+mod canonical_hir_tests;
+
 #[cfg(test)]
 #[path = "emitter_plugin_library_test.rs"]
 mod library_tests;
@@ -2085,6 +2206,7 @@ pub(crate) fn dispatch_emit(
         || args.internal_mir_omit_i64_edge_guard
         || args.internal_mir_arena
         || args.internal_hir_host_float_widen
+        || args.internal_hir_canonical
     {
         refuse("HIR, MIR and AIR lowering options are negotiated by the plugin descriptor");
     }

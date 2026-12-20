@@ -30,6 +30,8 @@ pub const TEST_EMISSION_VERSION_V1: u32 = 1;
 
 /// Expected schema version for each prepared tier.
 pub const HIR_SCHEMA: u32 = radix_hir_fhir::SCHEMA_VERSION;
+/// Canonical format major version supported for HIR.
+pub const HIR_CANONICAL_FORMAT: u32 = radix_hir_fhir::CANONICAL_FORMAT_VERSION;
 /// AIR codec schema, or the discovery schema when AIR support is unavailable.
 pub const AIR_SCHEMA: u32 = radix::services::air_validation::SCHEMA;
 pub const MIR_SCHEMA: u32 = radix_mir::sexp::SCHEMA_VERSION as u32;
@@ -170,9 +172,13 @@ impl HostTierSupport {
         if tier == Tier::Mir && !package && !legacy_schemas.contains(&PACKAGE_MIR_SCHEMA) {
             legacy_schemas.push(PACKAGE_MIR_SCHEMA);
         }
+        let canonical_formats = match tier {
+            Tier::Hir => vec![HIR_CANONICAL_FORMAT],
+            Tier::Air | Tier::Mir | Tier::Lir | Tier::Kir => Vec::new(),
+        };
         Self {
             legacy_schemas,
-            canonical_formats: Vec::new(),
+            canonical_formats,
         }
     }
 

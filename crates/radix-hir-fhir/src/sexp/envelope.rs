@@ -40,26 +40,28 @@ use radix_syntax::{FieldModifier, MemberVisibility, TypeFormLevel};
 use radix_types::{IndexId, TypeId};
 
 mod callable_discipline;
-use callable_discipline::*;
+pub(in crate::sexp) use callable_discipline::*;
 mod common;
-use common::*;
+pub(in crate::sexp) use common::*;
 mod presentation_nodes;
 use presentation_nodes::*;
 mod presentation;
-use presentation::*;
+pub(in crate::sexp) use presentation::*;
 mod resolver_values;
 use resolver_values::*;
 mod resolver;
-use resolver::*;
+pub(in crate::sexp) use resolver::*;
 mod cli;
-use cli::*;
+pub(in crate::sexp) use cli::*;
 mod kernel;
-use kernel::*;
 pub use kernel::{KernelNeutralFactsWire, KernelWideIntermediateWire};
+pub(in crate::sexp) use kernel::{
+    kernel_eligibility, kernel_requirements, read_kernel_eligibility, read_kernel_requirements,
+};
 mod carriage;
-use carriage::*;
+pub(in crate::sexp) use carriage::*;
 mod conversion_policy;
-use conversion_policy::*;
+pub(in crate::sexp) use conversion_policy::*;
 
 fn encode_artifact(artifact: &HirArtifact, interner: &Interner) -> Result<Sexp, HirArtifactError> {
     Ok(node(
