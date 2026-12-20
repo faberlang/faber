@@ -865,3 +865,377 @@ fn with_do_device() arena → int {
         DiagnosticId::ArenaDoDeviceForbidden,
     );
 }
+
+fn check_synthetic_arena_param(
+    mode: radix_hir::HirParamMode,
+    build_ty: impl FnOnce(&mut TypeTable) -> crate::TypeId,
+) -> Vec<SemanticError> {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let param_ty = build_ty(&mut types);
+    let func = HirFunction {
+        name: interner.intern("f"),
+        type_params: Vec::new(),
+        params: vec![radix_hir::HirParam {
+            def_id: DefId(11),
+            name: interner.intern("x"),
+            ty: param_ty,
+            mode,
+            optional: false,
+            sponte: false,
+            default: None,
+            span: Span::default(),
+        }],
+        cli_args: None,
+        ret_ty: Some(types.primitive(Primitive::Void)),
+        err_ty: None,
+        body: Some(HirBlock::simple(Vec::new(), None, Span::default())),
+        posture: CallablePosture::default(),
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+        is_arena: true,
+        is_kernel: false,
+        test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
+    };
+    let hir = radix_hir::HirModule {
+        items: vec![HirItem {
+            id: radix_types::HirId(1),
+            def_id: DefId(10),
+            annotations: Vec::new(),
+            kind: HirItemKind::Function(Box::new(func)),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    arena::check(&hir, &resolver, &types, &interner)
+}
+
+#[test]
+fn arena_rejects_own_and_from_non_scalar_params() {
+    assert_diagnostic_en(
+        r#"
+fn take_own_list(own list<int> xs) arena → int {
+    xs.append(1)
+    return xs.length()
+}
+"#,
+        DiagnosticId::ArenaMutNonScalarParam,
+    );
+
+    assert_diagnostic_en(
+        r#"
+class Bucket {
+    mut list<int> items
+}
+
+fn take_own_class(own Bucket b) arena → int {
+    return b.items.length()
+}
+"#,
+        DiagnosticId::ArenaMutNonScalarParam,
+    );
+
+    assert_diagnostic_en(
+        r#"
+fn take_own_string(own string s) arena → string {
+    return s
+}
+"#,
+        DiagnosticId::ArenaMutNonScalarParam,
+    );
+
+    // Legacy `HirParamMode::From` rejects non-scalars and admits scalars.
+    let from_list_diags = check_synthetic_arena_param(radix_hir::HirParamMode::From, |types| {
+        let int_ty = types.primitive(Primitive::Int);
+        types.intern(Type::Array(int_ty))
+    });
+    assert!(
+        from_list_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutNonScalarParam)),
+        "expected ArenaMutNonScalarParam for From list<int>, got: {from_list_diags:?}"
+    );
+
+    let from_int_diags = check_synthetic_arena_param(radix_hir::HirParamMode::From, |types| {
+        types.primitive(Primitive::Int)
+    });
+    assert!(
+        from_int_diags.is_empty(),
+        "expected From int to pass, got: {from_int_diags:?}"
+    );
+
+    // Mutable ref type with `Owned` param mode must still be rejected.
+    let mut_ref_diags = check_synthetic_arena_param(radix_hir::HirParamMode::Owned, |types| {
+        let int_ty = types.primitive(Primitive::Int);
+        let list_ty = types.intern(Type::Array(int_ty));
+        types.intern(Type::Ref(SemanticMutability::Mutable, list_ty))
+    });
+    assert!(
+        mut_ref_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutNonScalarParam)),
+        "expected ArenaMutNonScalarParam for Owned ref mut list<int>, got: {mut_ref_diags:?}"
+    );
+}
+
+#[test]
+fn arena_receiver_fails_closed_on_imported_methods() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
+        InterfaceStructExport, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use std::collections::BTreeMap;
+
+    let source = r#"
+import from "./util" let util
+
+class Holder {
+    mut util.Widget w
+
+    fn touch() arena → void {
+        self.w.grow()
+    }
+}
+"#;
+
+    for (mutates_receiver, rejected) in [(Some(true), true), (None, true), (Some(false), false)] {
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "Widget".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                name: "Widget".into(),
+                is_json: false,
+                implements: vec![],
+                params: vec![],
+                fields: vec![],
+                methods: vec![InterfaceMethodExport {
+                    name: "grow".into(),
+                    visibility: radix_syntax::MemberVisibility::Public,
+                    unavailable: vec![],
+                    callable: InterfaceCallable {
+                        mutates_receiver,
+                        type_params: vec![],
+                        tensor_edge_policy_requirements: vec![],
+                        params: vec![],
+                        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
+                        err: None,
+                        is_async: false,
+                        is_generator: false,
+                        eligibility: None,
+                        device: None,
+                        is_capturing: false,
+                        is_pure: false,
+                        is_readonly: false,
+                        is_static: false,
+                    },
+                }],
+                annotation_contract: None,
+            }),
+        });
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
+        );
+        config.namespace_exports = BTreeMap::from([(
+            "util".into(),
+            BTreeMap::from([("Widget".into(), VisibilityTier::Public)]),
+        )]);
+        config.file_interfaces = BTreeMap::from([("util".into(), interface)]);
+
+        let fixture = analyze_source_with_config(source, config);
+        let has_mut_recv = fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutReceiverForbidden));
+        assert_eq!(
+            has_mut_recv, rejected,
+            "mutates_receiver={mutates_receiver:?}: {:?}",
+            fixture.result.diagnostics
+        );
+        if !rejected {
+            let errors: Vec<_> = fixture
+                .result
+                .diagnostics
+                .iter()
+                .filter(|d| d.is_error())
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "expected no errors for mutates_receiver=Some(false), got: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arena_receiver_fails_closed_on_aliased_self() {
+    // Aliasing `self` through a tuple.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn via_tuple() arena → void {
+        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        pair[0].n ← 1
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Aliasing `self` through a list.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn via_list() arena → void {
+        let list<Counter> xs ← [self]
+        xs[0].n ← 1
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Aliasing `self` through a branch.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn via_branch(bool flag, Counter other) arena → void {
+        mut Counter target ← other
+        if flag {
+            target ← self
+        }
+        target.n ← 1
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Calling a local helper method that aliases `self` through a tuple.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn sneaky() → void {
+        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        pair[0].n ← 1
+    }
+
+    fn run() arena → void {
+        self.sneaky()
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Mutating intrinsic on a field of `self` is rejected; non-mutating intrinsic passes.
+    assert_diagnostic_en(
+        r#"
+class Bag {
+    mut list<int> items
+
+    fn push_one() arena → void {
+        self.items.append(1)
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    assert_ok_en(
+        r#"
+class Bag {
+    let list<int> items
+    let int bias
+
+    fn read_bias() → int {
+        return self.bias + 1
+    }
+
+    fn size_plus_bias() arena → int {
+        return self.items.length() + self.read_bias()
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn arena_rejects_ranged_byte_views_and_mutable_refs_at_exit() {
+    let mut types = TypeTable::new();
+    let b8 = types.intern(Type::Bits(BitsWidth::B8));
+    let ranged_b8 = types.intern(Type::RangedArray {
+        element: b8,
+        min: 1,
+        max: Some(4),
+    });
+    let ranged_byte_view = types.intern(Type::Ref(SemanticMutability::Immutable, ranged_b8));
+    let int_ty = types.primitive(Primitive::Int);
+    let str_ty = types.primitive(Primitive::String);
+    let bytes_ty = types.primitive(Primitive::Bytes);
+
+    // Owned ranged byte list remains promotable; borrowed immutable view is forbidden.
+    assert!(is_arena_promotable(&types, ranged_b8, &mut HashSet::new()));
+    assert!(!is_arena_promotable(
+        &types,
+        ranged_byte_view,
+        &mut HashSet::new()
+    ));
+
+    // Mutable references cannot cross an arena exit boundary.
+    for payload in [int_ty, str_ty, bytes_ty, ranged_b8] {
+        let mut_ref = types.intern(Type::Ref(SemanticMutability::Mutable, payload));
+        assert!(
+            !is_arena_promotable(&types, mut_ref, &mut HashSet::new()),
+            "mutable ref to {:?} must not be promotable",
+            types.get(payload)
+        );
+    }
+
+    let ranged_diags = check_synthetic_arena_return(|types| {
+        let b8 = types.intern(Type::Bits(BitsWidth::B8));
+        let ranged = types.intern(Type::RangedArray {
+            element: b8,
+            min: 1,
+            max: Some(4),
+        });
+        types.intern(Type::Ref(SemanticMutability::Immutable, ranged))
+    });
+    assert!(
+        ranged_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected ArenaExitTypeNotPromotable for RangedArray<b8> ref, got: {ranged_diags:?}"
+    );
+
+    let mut_ref_bytes_diags = check_synthetic_arena_return(|types| {
+        let bytes = types.primitive(Primitive::Bytes);
+        types.intern(Type::Ref(SemanticMutability::Mutable, bytes))
+    });
+    assert!(
+        mut_ref_bytes_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected ArenaExitTypeNotPromotable for mut ref Bytes, got: {mut_ref_bytes_diags:?}"
+    );
+}
