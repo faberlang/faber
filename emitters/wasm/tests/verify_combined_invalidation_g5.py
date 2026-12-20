@@ -425,26 +425,42 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True, expect_exit=0,
         )
 
+        # Restore head.json to a matching (wasm, build) generation so steps 14-17
+        # exercise error/delete/repair handling rather than short-circuiting on route mismatch.
+        restore_build_step = run_step(
+            "13b_restore_build_head", "mode", build_wasm_args, {IR_CACHE_ENV: "1"},
+            expect_exit=0,
+        )
+        restore_build_step["matches_baseline_sha"] = restore_build_step["wasm_sha12"] == baseline_sha
+        if not restore_build_step["matches_baseline_sha"]:
+            restore_build_step["ok"] = False
+
         # 14. Invalid intermediate revision: syntax error
         _write_text(cand_pkg / leaf_rel, "@ public\nfn broken( → int { return\n")
-        run_step(
+        syntax_step = run_step(
             "14_invalid_syntax_intermediate", "invalid", build_wasm_args, {IR_CACHE_ENV: "1"},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
+        if "route mismatch" in str(syntax_step["metrics"].get("last_miss_reason") or ""):
+            syntax_step["ok"] = False
 
         # 15. Invalid intermediate revision: type error
         _write_text(cand_pkg / leaf_rel, "@ public\nfn broken() → int { return \"oops\" }\n")
-        run_step(
+        type_step = run_step(
             "15_invalid_type_intermediate", "invalid", build_wasm_args, {IR_CACHE_ENV: "1"},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
+        if "route mismatch" in str(type_step["metrics"].get("last_miss_reason") or ""):
+            type_step["ok"] = False
 
         # 16. Provider deletion
         (cand_pkg / leaf_rel).unlink()
-        run_step(
+        del_step = run_step(
             "16_provider_deleted", "delete", build_wasm_args, {IR_CACHE_ENV: "1"},
             expect_wasm=False, expect_exact_hit=False, expect_no_publish=True,
         )
+        if "route mismatch" in str(del_step["metrics"].get("last_miss_reason") or ""):
+            del_step["ok"] = False
 
         # 17. Repair after errors & deletion
         _write_text(cand_pkg / leaf_rel, leaf_orig)
@@ -453,7 +469,10 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             expect_exit=0,
         )
         rep_step["matches_baseline_sha"] = rep_step["wasm_sha12"] == baseline_sha
-        if not rep_step["matches_baseline_sha"]:
+        if (
+            not rep_step["matches_baseline_sha"]
+            or "route mismatch" in str(rep_step["metrics"].get("last_miss_reason") or "")
+        ):
             rep_step["ok"] = False
 
         # 18. Post-repair warm no-op

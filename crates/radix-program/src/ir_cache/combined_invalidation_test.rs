@@ -1054,3 +1054,15 @@ fn g4_diagnostic_replay_catches_coordinate_shift_and_incomplete_suppressed_facts
     });
     assert!(shift_dec.is_conservative_miss());
 }
+
+#[test]
+fn empty_combined_inputs_fail_closed_with_no_positive_evidence() {
+    let decision = evaluate_combined_eligibility(&CombinedInputs::default());
+    assert_eq!(
+        decision,
+        CombinedDecision::ConservativeMiss {
+            reasons: vec![CombinedMissReason::NoPositiveReuseEvidence],
+        }
+    );
+    assert!(decision.is_conservative_miss());
+}

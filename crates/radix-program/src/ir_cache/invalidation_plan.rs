@@ -1238,6 +1238,39 @@ pub fn capture_snapshot_from_analyzed_program(
     ),
     String,
 > {
+    capture_snapshot_from_analyzed_program_with_comptime_reads(
+        package,
+        program,
+        library_cache,
+        carriage_mode,
+        import_contracts,
+        extra_unknown_body_reads,
+        None,
+    )
+}
+
+/// Extract a [`PackagePlanSnapshot`] and fresh-build [`UnitGroundTruth`] map from a completed
+/// [`AnalyzedProgram`], attaching captured G1 [`ComptimeReadManifest`] records when available.
+///
+/// # Errors
+///
+/// Returns a descriptive error string if module identities fail validation or summaries fail
+/// invariant checks.
+pub fn capture_snapshot_from_analyzed_program_with_comptime_reads(
+    package: PackageInstanceId,
+    program: &AnalyzedProgram,
+    library_cache: &mut LibraryInterfaceCache,
+    carriage_mode: ProviderCarriageMode,
+    import_contracts: Option<&BTreeMap<LogicalModuleId, ResolvedImportContract>>,
+    extra_unknown_body_reads: Option<&BTreeMap<LogicalModuleId, Vec<String>>>,
+    comptime_reads: Option<&BTreeMap<LogicalModuleId, ComptimeReadManifest>>,
+) -> Result<
+    (
+        PackagePlanSnapshot,
+        BTreeMap<LogicalModuleId, UnitGroundTruth>,
+    ),
+    String,
+> {
     let package_root = &program.spec.package_root;
     let mut units: BTreeMap<LogicalModuleId, UnitSnapshot> = BTreeMap::new();
     let mut module_id_to_logical: BTreeMap<ModuleId, LogicalModuleId> = BTreeMap::new();
@@ -1370,7 +1403,8 @@ pub fn capture_snapshot_from_analyzed_program(
                         portable_hir_import_digests: None,
                         dependencies: Vec::new(),
                         unknown_body_reads: lib_unknown_reads,
-                        comptime_reads: None,
+                        comptime_reads: comptime_reads
+                            .and_then(|map| map.get(&lib_logical).cloned()),
                         export_names: lib_exports,
                         namespace_exports: BTreeMap::new(),
                     },
@@ -1468,6 +1502,7 @@ pub fn capture_snapshot_from_analyzed_program(
         frontend_truth.insert(logical.clone(), fe_gt);
         raw_transport_parts.insert(logical.clone(), tr_gt);
 
+        let unit_comptime_reads = comptime_reads.and_then(|map| map.get(&logical).cloned());
         units.insert(
             logical.clone(),
             UnitSnapshot {
@@ -1481,7 +1516,7 @@ pub fn capture_snapshot_from_analyzed_program(
                 portable_hir_import_digests: node.portable_hir_import_digests.clone(),
                 dependencies,
                 unknown_body_reads,
-                comptime_reads: None,
+                comptime_reads: unit_comptime_reads,
                 export_names,
                 namespace_exports,
             },

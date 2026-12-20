@@ -1021,3 +1021,52 @@ fn exact_hit_reuses_across_identical_homes_and_invalidates_on_change_or_collisio
         "expected miss when resolved dependency under home_c differs"
     );
 }
+
+#[cfg(feature = "hir-fhir")]
+#[test]
+fn driver_g5_gate_enforces_fail_closed_combined_eligibility() {
+    use radix::program::ir_cache::{
+        CombinedDecision, CombinedMissReason, ComptimeReevaluateReason, ComptimeReuseVerdict,
+    };
+
+    let clean = evaluate_driver_g5_gate(false, false, false, false, None, None, None, None);
+    assert_eq!(
+        clean,
+        CombinedDecision::ConservativeMiss {
+            reasons: vec![CombinedMissReason::NoPositiveReuseEvidence],
+        }
+    );
+    assert!(is_gate_clear_for_core_v1(&clean));
+
+    for blocked in [
+        evaluate_driver_g5_gate(true, false, false, false, None, None, None, None),
+        evaluate_driver_g5_gate(false, true, false, false, None, None, None, None),
+        evaluate_driver_g5_gate(false, false, true, false, None, None, None, None),
+        evaluate_driver_g5_gate(false, false, false, true, None, None, None, None),
+    ] {
+        assert!(!is_gate_clear_for_core_v1(&blocked));
+        assert!(blocked.is_conservative_miss());
+    }
+
+    let reeval = ComptimeReuseVerdict::MustReevaluate {
+        reasons: vec![ComptimeReevaluateReason::OwnSourceChanged],
+    };
+    let invalidated =
+        evaluate_driver_g5_gate(false, false, false, false, Some(&reeval), None, None, None);
+    assert!(invalidated.is_invalidate());
+    assert!(!is_gate_clear_for_core_v1(&invalidated));
+
+    let unchanged = ComptimeReuseVerdict::Unchanged;
+    let admitted = evaluate_driver_g5_gate(
+        false,
+        false,
+        false,
+        false,
+        Some(&unchanged),
+        None,
+        None,
+        None,
+    );
+    assert!(matches!(admitted, CombinedDecision::Reuse { .. }));
+    assert!(is_gate_clear_for_core_v1(&admitted));
+}

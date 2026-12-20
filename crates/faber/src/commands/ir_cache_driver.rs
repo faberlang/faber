@@ -31,8 +31,9 @@ use std::path::{Path, PathBuf};
 use radix::program::discovery::PackageSpec;
 #[cfg(feature = "hir-fhir")]
 use radix::program::ir_cache::{
-    ArtifactTier, BlobVerifyOutcome, CacheOpOutcome, CommandMode, DiagnosticCapPolicy,
-    DiagnosticPolicyScopeMode, DiagnosticReplayOutcome, DiagnosticReplayPolicy,
+    ArtifactTier, BlobVerifyOutcome, CacheOpOutcome, CombinedDecision, CombinedInputs,
+    CombinedMissReason, CommandMode, DiagnosticCapPolicy, DiagnosticPolicyScopeMode,
+    DiagnosticReplayEligibility, DiagnosticReplayOutcome, DiagnosticReplayPolicy,
     DiagnosticReplayRecord, DiagnosticReplayRequest, DiagnosticStage, EffectivePolicyFingerprint,
     ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipModuleEvidence,
     GenerationStore, HirInitMode, InputCaptureContext, LogicalModuleId, ManagedCache,
@@ -46,10 +47,10 @@ use radix::program::ir_cache::{
     TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
     ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
     collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
-    evaluate_exact_hit, evaluate_module_transport_reuse, load_diagnostic_replay_record,
-    load_validated_package_metadata, maybe_collect_garbage, measure_store_bytes_if_exists,
-    publish_validated_package_with_diagnostic_replay, read_reusable_module_blob,
-    replay_diagnostics_for_hit,
+    evaluate_combined_eligibility, evaluate_exact_hit, evaluate_module_transport_reuse,
+    load_diagnostic_replay_record, load_validated_package_metadata, maybe_collect_garbage,
+    measure_store_bytes_if_exists, publish_validated_package_with_diagnostic_replay,
+    read_reusable_module_blob, replay_diagnostics_for_hit,
 };
 use radix::program::ir_cache::{
     CacheControlMode, ImportBindingKind, NormaIdentity, ObservedImport, PackageInputFingerprint,
@@ -1498,6 +1499,32 @@ fn publish_after_cold_prepare_inner(
     .map_err(|diags| format!("library resolver failed ({} diag(s))", diags.len()))?;
     let norma_identity = resolve_norma_identity(&resolver)?;
     let current_policy = build_effective_policy(route, &capture.edition, caps, &capture.config)?;
+    let replay_eligibility =
+        capture
+            .diagnostic_replay
+            .as_ref()
+            .map(|record| DiagnosticReplayEligibility::Eligible {
+                record_digest: record.record_digest.clone(),
+                diagnostic_count: capture.warning_count,
+                warning_count: capture.warning_count,
+                error_count: capture.error_count,
+                suppressed_count: 0,
+            });
+    let publish_gate = evaluate_driver_g5_gate(
+        capture.error_count > 0,
+        capture.warning_count > 0,
+        current_policy.untracked_inputs_observed,
+        initial_policy != &current_policy,
+        None,
+        None,
+        None,
+        replay_eligibility.as_ref(),
+    );
+    if !is_gate_clear_for_core_v1(&publish_gate) {
+        return Err(format!(
+            "combined eligibility gate refused publish: {publish_gate:?}"
+        ));
+    }
     let reuse_request = build_reuse_request(true, WASM_TARGET_NAME, route, true, caps);
 
     let encoding = if caps.package_compact_hir {
@@ -2437,6 +2464,27 @@ pub(super) fn try_analyze_with_frontend_skip(
         }
     };
 
+    let has_errors = incremental
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == radix::module::diagnostics::Severity::Error);
+    let skip_gate = evaluate_driver_g5_gate(
+        has_errors,
+        false,
+        live_policy.untracked_inputs_observed,
+        false,
+        None,
+        None,
+        None,
+        None,
+    );
+    if !is_gate_clear_for_core_v1(&skip_gate) {
+        drop(baseline_meta);
+        return Ok(FrontendSkipLookup::Fallback {
+            reason: format!("combined eligibility gate refused reuse: {skip_gate:?}"),
+        });
+    }
+
     let plugin = format!("faber-emit-{}", ctx.target);
     let canonical = radix::module::codegen::Target::ALL
         .iter()
@@ -2505,6 +2553,37 @@ pub(super) fn try_analyze_with_frontend_skip(
     } else {
         DEFAULT_PACKAGE_VERSION.to_owned()
     };
+
+    let replay_has_warnings = incremental
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == radix::module::diagnostics::Severity::Warning);
+    let replay_eligibility =
+        updated_replay
+            .as_ref()
+            .map(|record| DiagnosticReplayEligibility::Eligible {
+                record_digest: record.record_digest.clone(),
+                diagnostic_count: replayed_diagnostics.len(),
+                warning_count: usize::from(replay_has_warnings),
+                error_count: 0,
+                suppressed_count: 0,
+            });
+    let final_gate = evaluate_driver_g5_gate(
+        has_errors,
+        replay_has_warnings,
+        live_policy.untracked_inputs_observed,
+        false,
+        None,
+        None,
+        None,
+        replay_eligibility.as_ref(),
+    );
+    if !is_gate_clear_for_core_v1(&final_gate) {
+        drop(baseline_meta);
+        return Ok(FrontendSkipLookup::Fallback {
+            reason: format!("combined eligibility gate refused reuse: {final_gate:?}"),
+        });
+    }
 
     Ok(FrontendSkipLookup::Hit(Box::new(PinnedFrontendSkip {
         pinned: baseline_meta.pinned,
@@ -2884,6 +2963,48 @@ fn replay_diagnostics_for_skipped_units(
     )
     .map_err(|err| SkippedReplayError::Fallback(err.to_string()))?;
     Ok((rendered_plain, Some(updated_record)))
+}
+
+/// Evaluate the G5 fail-closed combined eligibility gate over live driver state and any
+/// attached G1–G4 subsystem verdicts.
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn evaluate_driver_g5_gate(
+    has_errors: bool,
+    has_warnings: bool,
+    untracked_dependency: bool,
+    mode_changed: bool,
+    comptime: Option<&radix::program::ir_cache::ComptimeReuseVerdict>,
+    template: Option<&radix::program::ir_cache::TemplateReuseVerdict>,
+    device_demand: Option<&radix::program::ir_cache::DeviceDemandReuseVerdict>,
+    diagnostic_replay: Option<&radix::program::ir_cache::DiagnosticReplayEligibility>,
+) -> CombinedDecision {
+    evaluate_combined_eligibility(&CombinedInputs {
+        comptime,
+        downstream_fold: None,
+        template,
+        device_demand,
+        diagnostic_replay,
+        warning_bearing: has_warnings,
+        untracked_dependency,
+        provider_deleted: false,
+        intermediate_error_active: has_errors,
+        mode_changed,
+    })
+}
+
+/// Core v1 non-device routes (`D5`/`F1`/`F2`/`F6`) pass no G1–G4 subsystem verdicts when clean.
+/// Permit the decision only if it is [`CombinedDecision::Reuse`] or if its sole miss reason is
+/// [`CombinedMissReason::NoPositiveReuseEvidence`]; every other miss or invalidation fails closed.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn is_gate_clear_for_core_v1(decision: &CombinedDecision) -> bool {
+    match decision {
+        CombinedDecision::Reuse { .. } => true,
+        CombinedDecision::ConservativeMiss { reasons } => {
+            reasons.as_slice() == [CombinedMissReason::NoPositiveReuseEvidence]
+        }
+        CombinedDecision::Invalidate { .. } => false,
+    }
 }
 
 #[cfg(test)]
