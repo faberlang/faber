@@ -865,6 +865,24 @@ class NegativeParityGatesTest(unittest.TestCase):
         self.assertIn("unexpected_case", gates)
         self.assertIn("counts_mismatch", gates)
 
+    def test_emit_refusal_parser_rejects_bare_path_crash(self) -> None:
+        crash_stderr = "thread 'main' panicked reading fixtures/test-emission/refusal-flaky/src/flaky.fab"
+        self.assertIsNone(H._parse_emit_refusal_message(crash_stderr, ""))
+        crash_bench = "IO error opening fixtures/test-emission/refusal-bench/src/bench.fab"
+        self.assertIsNone(H._parse_emit_refusal_message(crash_bench, ""))
+        self.assertEqual(
+            H._parse_emit_refusal_message(
+                "faber: fragilis is rejected — flaky retries are not executed", ""
+            ),
+            "faber: fragilis is rejected — flaky retries are not executed",
+        )
+        self.assertEqual(
+            H._parse_emit_refusal_message(
+                "", '{"status": "refused", "reason": "faber: metior is rejected"}'
+            ),
+            "faber: metior is rejected",
+        )
+
 
 class CliIntegrationTest(unittest.TestCase):
     def test_cli_compare_and_run_with_mock_faber(self) -> None:

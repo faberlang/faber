@@ -8,8 +8,8 @@ Subcommands:
   oracle   Collect and validate `faber test --json` (+ `--nocapture -j 1` traces)
            against `fixtures/test-emission/manifest.toml`.
   parse    Parse raw native test runner output into normalized JSON.
-  compare  Compare a native test runner output (or normalized JSON) against an
-           oracle JSON record or live `faber test --json` run.
+  compare  Compare a native test runner output (or normalized JSON) against a
+           normalized oracle JSON record.
   run      Emit each fixture package in isolation with
            `faber build --target <t> --with-tests --out-dir <tmp>`, run its
            fixed v1 native test runner, and enforce strict parity.
@@ -1993,7 +1993,13 @@ def compare_suites(
 
 
 def _parse_emit_refusal_message(stderr: str, stdout: str) -> str | None:
-    """Extract a named refusal message from `faber build --with-tests` output."""
+    """Extract a named refusal message from `faber build --with-tests` output.
+
+    Requires either a structured JSON refusal payload (`refusal` field or
+    `status == "refused"`) or an explicit refusal marker on a line — bare
+    substrings like "flaky"/"bench" inside a fixture path must never turn a
+    crash into an accepted refusal.
+    """
     text = (stderr + "\n" + stdout).strip()
     if not text:
         return None
@@ -2009,9 +2015,22 @@ def _parse_emit_refusal_message(stderr: str, stdout: str) -> str | None:
             if isinstance(obj, dict):
                 if obj.get("refusal") or obj.get("status") == "refused":
                     return str(obj.get("reason") or obj.get("message") or obj.get("refusal"))
-    low = text.lower()
-    if any(token in low for token in ("refus", "reject", "unsupported", "fragilis", "flaky", "metior", "bench")):
-        return text.splitlines()[0].strip()
+    explicit_markers = (
+        "refused:",
+        "refusal:",
+        "rejected:",
+        "is rejected",
+        "is refused",
+        "unsupported:",
+        "not supported",
+        "faber: fragilis",
+        "faber: metior",
+    )
+    for line in text.splitlines():
+        stripped = line.strip()
+        low = stripped.lower()
+        if any(marker in low for marker in explicit_markers):
+            return stripped
     return None
 
 
@@ -2178,6 +2197,13 @@ def cmd_oracle(args: argparse.Namespace) -> int:
                 ci_oracle, pkg, host_os=host_os, only_in_ci=True
             )
             all_findings.extend(ci_findings)
+            records.append(
+                {
+                    "variation": "--only-in ci",
+                    "oracle": ci_oracle.to_dict(),
+                    "findings": [f.to_dict() for f in ci_findings],
+                }
+            )
             if not args.json:
                 status = "ok" if not ci_findings else "FAIL"
                 print(
@@ -2199,6 +2225,13 @@ def cmd_oracle(args: argparse.Namespace) -> int:
                 tag_oracle, pkg, host_os=host_os, tag_filter="smoke"
             )
             all_findings.extend(tag_findings)
+            records.append(
+                {
+                    "variation": "--tag smoke",
+                    "oracle": tag_oracle.to_dict(),
+                    "findings": [f.to_dict() for f in tag_findings],
+                }
+            )
             if not args.json:
                 status = "ok" if not tag_findings else "FAIL"
                 print(
@@ -2221,6 +2254,13 @@ def cmd_oracle(args: argparse.Namespace) -> int:
                 forbid_oracle, pkg, host_os=host_os, forbid_only=True
             )
             all_findings.extend(forbid_findings)
+            records.append(
+                {
+                    "variation": "--forbid-only -j 1",
+                    "oracle": forbid_oracle.to_dict(),
+                    "findings": [f.to_dict() for f in forbid_findings],
+                }
+            )
             if not args.json:
                 status = "ok" if not forbid_findings else "FAIL"
                 print(
