@@ -344,7 +344,7 @@ unsafe fn resolve_text_view<'a>(arena: *const Arena, handle: *const u8) -> Optio
     }
     let byte_len = usize::try_from(word0).unwrap_or(0);
     if byte_len > SMALL_INLINE_TEXT_MAX && !arena.is_null() {
-        let arena_ref = unsafe { &*arena };
+        let arena_ref = arena_ref(arena);
         if let Some(view) = arena_ref
             .text_meta
             .borrow()
@@ -648,8 +648,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_concat(
     right: *const u8,
 ) -> *const u8 {
     let (left, right) = unsafe { (text_bytes(left), text_bytes(right)) };
-    let arena = unsafe { &*arena };
-    arena.put_text_parts(&[left, right])
+    arena_ref(arena).put_text_parts(&[left, right])
 }
 
 /// Join counted text handles into one new text, writing every part once into
@@ -674,8 +673,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_join(
             .checked_add(bytes.len())
             .unwrap_or_else(|| out_of_memory());
     }
-    let arena = unsafe { &*arena };
-    arena.alloc_text_with(total, |mut cursor| {
+    arena_ref(arena).alloc_text_with(total, |mut cursor| {
         // SAFETY: `cursor` spans `total` writable bytes and handles point to distinct live texts.
         unsafe {
             for handle in handles {
@@ -718,8 +716,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_join_list(
             .checked_add(bytes.len())
             .unwrap_or_else(|| out_of_memory());
     }
-    let arena = unsafe { &*arena };
-    arena.alloc_text_with(total, |mut cursor| {
+    arena_ref(arena).alloc_text_with(total, |mut cursor| {
         // SAFETY: `cursor` spans `total` writable bytes; every handle and `separator`
         // address distinct live bytes.
         unsafe {
@@ -761,8 +758,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_from_i64(
         cursor -= 1;
         digits[cursor] = b'-';
     }
-    let arena = unsafe { &*arena };
-    arena.put_text(&digits[cursor..])
+    arena_ref(arena).put_text(&digits[cursor..])
 }
 
 /// The only Unicode scalar of a text, if it holds exactly one.
@@ -955,8 +951,8 @@ pub unsafe extern "C" fn __faber_clif_v1_text_chars(
     arena: *const Arena,
     text: *const u8,
 ) -> *mut List {
-    let arena_ref = unsafe { &*arena };
-    let cached = arena_ref
+    let active = arena_ref(arena);
+    let cached = active
         .text_char_lists
         .borrow()
         .get(&(text as usize))
@@ -969,9 +965,9 @@ pub unsafe extern "C" fn __faber_clif_v1_text_chars(
         .map(|ch| (TAG_TEXT, char_text(arena, ch) as i64))
         .collect();
     let list = list_new_from(arena, &items);
-    // PERF: Text handles are immutable for the program lifetime. Repeated
+    // PERF: Text handles are immutable for the active arena's lifetime. Repeated
     // iteration reuses the scalar handles; DrainCursor makes its own list copy.
-    arena_ref
+    active
         .text_char_lists
         .borrow_mut()
         .insert(text as usize, list);

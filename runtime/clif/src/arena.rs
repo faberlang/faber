@@ -26,6 +26,7 @@ use std::collections::HashMap;
 /// One arena chunk: a fixed header followed by `capacity` bump bytes.
 struct Chunk {
     previous: *mut Chunk,
+    next: *mut Chunk,
     capacity: usize,
     used: usize,
 }
@@ -45,6 +46,12 @@ pub(crate) const CHUNK_ALIGN: usize = 16;
 pub(crate) const CHUNK_DATA: usize = 1 << 16;
 /// Ceiling for geometric chunk growth on allocation-heavy workloads (4 MiB).
 pub(crate) const CHUNK_DATA_MAX: usize = 4 << 20;
+/// Maximum number of reusable child arenas cached on a root arena.
+#[allow(dead_code)] // consumed by child-scope entry/release (#520/#521)
+pub(crate) const CHILD_POOL_CAP: usize = 8;
+/// Maximum retained chunk data capacity (1 MiB) per pooled child arena after reset.
+#[allow(dead_code)] // consumed by child reset (#520/#521)
+pub(crate) const CHILD_WARM_CAP_BYTES: usize = 1024 * 1024;
 
 /// Smallest recyclable integer-list backing buffer capacity (matches `ArenaBuf::grow`).
 pub(crate) const LIST_BUF_MIN_CAP: usize = 4;
@@ -116,6 +123,18 @@ pub struct ArenaAllocStats {
     pub list_buf_live_count: usize,
     /// Total bytes of live pool-tracked final integer-list buffers currently retained.
     pub list_buf_live_bytes: usize,
+    /// Number of child-arena scope entries (`arena_enter_child`) on this root.
+    pub child_arena_enters: usize,
+    /// Number of child-arena scope entries served from `child_pool`.
+    pub child_arena_pool_hits: usize,
+    /// Number of overflow child chunks freed back to the OS on child reset.
+    pub child_overflow_chunks_freed: usize,
+    /// Cumulative `alloc_raw` calls served across released child activations.
+    pub child_allocations: usize,
+    /// Cumulative requested bytes passed to `alloc_raw` across released child activations.
+    pub child_requested_bytes: usize,
+    /// Peak committed bump bytes observed across released child activations.
+    pub child_peak_committed_bytes: usize,
 }
 
 #[cfg(any(test, feature = "test-counters"))]
@@ -161,6 +180,24 @@ impl ArenaAllocStats {
             list_buf_live_bytes: self
                 .list_buf_live_bytes
                 .saturating_sub(before.list_buf_live_bytes),
+            child_arena_enters: self
+                .child_arena_enters
+                .saturating_sub(before.child_arena_enters),
+            child_arena_pool_hits: self
+                .child_arena_pool_hits
+                .saturating_sub(before.child_arena_pool_hits),
+            child_overflow_chunks_freed: self
+                .child_overflow_chunks_freed
+                .saturating_sub(before.child_overflow_chunks_freed),
+            child_allocations: self
+                .child_allocations
+                .saturating_sub(before.child_allocations),
+            child_requested_bytes: self
+                .child_requested_bytes
+                .saturating_sub(before.child_requested_bytes),
+            child_peak_committed_bytes: self
+                .child_peak_committed_bytes
+                .saturating_sub(before.child_peak_committed_bytes),
         }
     }
 
@@ -232,6 +269,10 @@ pub struct Arena {
     /// Exact provenance map (`ptr -> elem_cap`) for live integer-list buffers
     /// issued by this arena's dedicated pool.
     list_buf_live: RefCell<HashMap<usize, usize>>,
+    /// Currently active child arena pointer on root, or null when root itself is active.
+    active: Cell<*const Arena>,
+    /// Capped pool of stable-address reusable child arenas owned by root.
+    child_pool: RefCell<Vec<Box<Arena>>>,
     /// Test-only counters for `alloc_raw` and `ArenaBuf` growth; gated behind
     /// `#[cfg(test)]` or the non-default `test-counters` feature.
     #[cfg(any(test, feature = "test-counters"))]
@@ -254,6 +295,18 @@ pub struct Arena {
     list_buf_reused_count: Cell<usize>,
     #[cfg(any(test, feature = "test-counters"))]
     list_buf_reused_bytes: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    child_arena_enters: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    child_arena_pool_hits: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    child_overflow_chunks_freed: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    child_allocations: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    child_requested_bytes: Cell<usize>,
+    #[cfg(any(test, feature = "test-counters"))]
+    child_peak_committed_bytes: Cell<usize>,
 }
 
 #[cfg(test)]
@@ -283,6 +336,8 @@ impl Arena {
             display_tokens: RefCell::new(None),
             list_buf_free: UnsafeCell::new([std::ptr::null_mut(); LIST_BUF_CLASSES]),
             list_buf_live: RefCell::new(HashMap::new()),
+            active: Cell::new(std::ptr::null()),
+            child_pool: RefCell::new(Vec::new()),
             #[cfg(any(test, feature = "test-counters"))]
             allocations: Cell::new(0),
             #[cfg(any(test, feature = "test-counters"))]
@@ -303,7 +358,177 @@ impl Arena {
             list_buf_reused_count: Cell::new(0),
             #[cfg(any(test, feature = "test-counters"))]
             list_buf_reused_bytes: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            child_arena_enters: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            child_arena_pool_hits: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            child_overflow_chunks_freed: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            child_allocations: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            child_requested_bytes: Cell::new(0),
+            #[cfg(any(test, feature = "test-counters"))]
+            child_peak_committed_bytes: Cell::new(0),
         }
+    }
+
+    /// Return the currently active allocation arena for this context: the
+    /// active child arena when one is installed on root, or `self` otherwise.
+    #[inline]
+    pub(crate) fn active_arena(&self) -> &Arena {
+        let active = self.active.get();
+        if active.is_null() {
+            self
+        } else {
+            // SAFETY: `active` is installed only by `arena_enter_child` from a live
+            // heap-allocated `Box<Arena>` owned until `arena_release_child` restores `prev`.
+            unsafe { &*active }
+        }
+    }
+
+    /// Return whether `ptr` lies within the live committed bump bytes of one of
+    /// `self`'s own chunks (never consults `active_arena()`).
+    #[allow(dead_code)] // consumed by TextView.index (#513) and promotion (#515)
+    pub(crate) fn owns_ptr(&self, ptr: *const u8) -> bool {
+        if ptr.is_null() {
+            return false;
+        }
+        let addr = ptr as usize;
+        // SAFETY: single-threaded runtime; chunks at or before `current` via
+        // `previous` hold all live committed bytes (`used > 0`).
+        let mut chunk = unsafe { *self.current.get() };
+        while let Some(found) = unsafe { chunk.as_ref() } {
+            let base = chunk as usize + HEADER;
+            let end = base.saturating_add(found.used);
+            if addr >= base && addr < end {
+                return true;
+            }
+            chunk = found.previous;
+        }
+        false
+    }
+
+    /// Reset a detached child arena for reuse in `root.child_pool`.
+    ///
+    /// Runs `DropNode`s LIFO, clears all address-keyed caches and free lists,
+    /// rolls up test counters into `root`, trims overflow chunks past
+    /// `CHILD_WARM_CAP_BYTES`, and rewinds retained warm chunks to `used = 0`.
+    #[allow(dead_code)] // consumed by arena_release_child (#520/#521)
+    fn reset_for_pool(
+        &mut self,
+        #[cfg_attr(not(any(test, feature = "test-counters")), allow(unused_variables))]
+        root: &Arena,
+    ) {
+        // SAFETY: `self` is detached and exclusively owned; run destructors
+        // newest-first while all child chunks remain live.
+        let mut node = unsafe { *self.drops.get() };
+        unsafe { *self.drops.get() = std::ptr::null_mut() };
+        while let Some(found) = unsafe { node.as_mut() } {
+            let previous = found.previous;
+            unsafe { (found.drop_value)(found.value) };
+            node = previous;
+        }
+
+        self.text_char_lists.borrow_mut().clear();
+        self.text_meta.borrow_mut().clear();
+        self.inf_free.borrow_mut().clear();
+        self.inf_refs.borrow_mut().clear();
+        self.rational_free.borrow_mut().clear();
+        self.rational_refs.borrow_mut().clear();
+        // SAFETY: exclusive ownership during reset.
+        unsafe { *self.list_buf_free.get() = [std::ptr::null_mut(); LIST_BUF_CLASSES] };
+        self.list_buf_live.borrow_mut().clear();
+
+        #[cfg(any(test, feature = "test-counters"))]
+        {
+            let (_, committed_bytes, _) = self.chunk_totals();
+            root.child_allocations.set(
+                root.child_allocations
+                    .get()
+                    .saturating_add(self.allocations.get()),
+            );
+            root.child_requested_bytes.set(
+                root.child_requested_bytes
+                    .get()
+                    .saturating_add(self.requested_bytes.get()),
+            );
+            root.child_peak_committed_bytes
+                .set(root.child_peak_committed_bytes.get().max(committed_bytes));
+            self.allocations.set(0);
+            self.requested_bytes.set(0);
+            self.buf_reallocations.set(0);
+            self.buf_initial_bytes.set(0);
+            self.buf_superseded_bytes.set(0);
+            self.buf_growth_bytes.set(0);
+            self.list_buf_recycled_count.set(0);
+            self.list_buf_recycled_bytes.set(0);
+            self.list_buf_reused_count.set(0);
+            self.list_buf_reused_bytes.set(0);
+        }
+
+        #[cfg_attr(not(any(test, feature = "test-counters")), allow(unused_variables))]
+        let freed = self.reset_and_trim_chunks(CHILD_WARM_CAP_BYTES);
+        #[cfg(any(test, feature = "test-counters"))]
+        {
+            root.child_overflow_chunks_freed
+                .set(root.child_overflow_chunks_freed.get().saturating_add(freed));
+        }
+    }
+
+    /// Rewind chunks from oldest to newest, keeping the oldest prefix whose
+    /// total data capacity fits within `warm_cap_bytes` and freeing the rest.
+    /// Returns the number of overflow chunks freed back to the OS.
+    #[allow(dead_code)] // consumed by reset_for_pool (#520/#521)
+    fn reset_and_trim_chunks(&mut self, warm_cap_bytes: usize) -> usize {
+        // SAFETY: exclusive ownership during child reset.
+        let mut cursor = unsafe { *self.current.get() };
+        if cursor.is_null() {
+            return 0;
+        }
+        while let Some(found) = unsafe { cursor.as_ref() } {
+            if found.previous.is_null() {
+                break;
+            }
+            cursor = found.previous;
+        }
+        let mut first_kept: *mut Chunk = std::ptr::null_mut();
+        let mut last_kept: *mut Chunk = std::ptr::null_mut();
+        let mut retained = 0_usize;
+        let mut freed = 0_usize;
+        let mut keeping = true;
+        while let Some(found) = unsafe { cursor.as_mut() } {
+            let next = found.next;
+            if keeping {
+                if let Some(new_total) = retained.checked_add(found.capacity)
+                    && new_total <= warm_cap_bytes
+                {
+                    found.used = 0;
+                    retained = new_total;
+                    if first_kept.is_null() {
+                        first_kept = cursor;
+                    }
+                    last_kept = cursor;
+                    cursor = next;
+                    continue;
+                }
+                keeping = false;
+            }
+            let capacity = found.capacity;
+            unsafe {
+                dealloc(
+                    cursor.cast(),
+                    Layout::from_size_align_unchecked(HEADER + capacity, CHUNK_ALIGN),
+                );
+            }
+            freed += 1;
+            cursor = next;
+        }
+        if let Some(last) = unsafe { last_kept.as_mut() } {
+            last.next = std::ptr::null_mut();
+        }
+        unsafe { *self.current.get() = first_kept };
+        freed
     }
 
     /// Test-only: snapshot all arena allocation and `ArenaBuf` growth counters.
@@ -335,6 +560,12 @@ impl Arena {
             list_buf_reused_bytes: self.list_buf_reused_bytes.get(),
             list_buf_live_count,
             list_buf_live_bytes,
+            child_arena_enters: self.child_arena_enters.get(),
+            child_arena_pool_hits: self.child_arena_pool_hits.get(),
+            child_overflow_chunks_freed: self.child_overflow_chunks_freed.get(),
+            child_allocations: self.child_allocations.get(),
+            child_requested_bytes: self.child_requested_bytes.get(),
+            child_peak_committed_bytes: self.child_peak_committed_bytes.get(),
         }
     }
 
@@ -343,48 +574,67 @@ impl Arena {
         let mut count = 0;
         let mut used = 0;
         let mut capacity = 0;
-        // SAFETY: single-threaded runtime; walk the live chunk chain.
-        let mut chunk = unsafe { *self.current.get() };
+        // SAFETY: single-threaded runtime; walk the live chunk chain in both directions.
+        let current = unsafe { *self.current.get() };
+        let mut chunk = current;
         while let Some(found) = unsafe { chunk.as_ref() } {
             count += 1;
             used += found.used;
             capacity += found.capacity;
             chunk = found.previous;
         }
+        let mut next = unsafe { current.as_ref() }.map_or(std::ptr::null_mut(), |c| c.next);
+        while let Some(found) = unsafe { next.as_ref() } {
+            count += 1;
+            used += found.used;
+            capacity += found.capacity;
+            next = found.next;
+        }
         (count, used, capacity)
     }
 
     #[cfg(any(test, feature = "test-counters"))]
     pub(crate) fn record_buf_initial(&self, bytes: usize) {
-        self.buf_initial_bytes
-            .set(self.buf_initial_bytes.get().saturating_add(bytes));
+        let target = self.active_arena();
+        target
+            .buf_initial_bytes
+            .set(target.buf_initial_bytes.get().saturating_add(bytes));
     }
 
     #[cfg(any(test, feature = "test-counters"))]
     fn record_buf_growth(&self, superseded_bytes: usize, growth_bytes: usize) {
-        self.buf_reallocations
-            .set(self.buf_reallocations.get().saturating_add(1));
-        self.buf_superseded_bytes.set(
-            self.buf_superseded_bytes
+        let target = self.active_arena();
+        target
+            .buf_reallocations
+            .set(target.buf_reallocations.get().saturating_add(1));
+        target.buf_superseded_bytes.set(
+            target
+                .buf_superseded_bytes
                 .get()
                 .saturating_add(superseded_bytes),
         );
-        self.buf_growth_bytes
-            .set(self.buf_growth_bytes.get().saturating_add(growth_bytes));
+        target
+            .buf_growth_bytes
+            .set(target.buf_growth_bytes.get().saturating_add(growth_bytes));
     }
 
     #[cfg(any(test, feature = "test-counters"))]
     pub(crate) fn record_buf_growth_recycled(&self, growth_bytes: usize) {
-        self.buf_reallocations
-            .set(self.buf_reallocations.get().saturating_add(1));
-        self.buf_growth_bytes
-            .set(self.buf_growth_bytes.get().saturating_add(growth_bytes));
+        let target = self.active_arena();
+        target
+            .buf_reallocations
+            .set(target.buf_reallocations.get().saturating_add(1));
+        target
+            .buf_growth_bytes
+            .set(target.buf_growth_bytes.get().saturating_add(growth_bytes));
     }
 
     #[cfg(any(test, feature = "test-counters"))]
     pub(crate) fn record_buf_reallocation_only(&self) {
-        self.buf_reallocations
-            .set(self.buf_reallocations.get().saturating_add(1));
+        let target = self.active_arena();
+        target
+            .buf_reallocations
+            .set(target.buf_reallocations.get().saturating_add(1));
     }
 
     #[cfg(any(test, feature = "test-counters"))]
@@ -404,9 +654,13 @@ impl Arena {
     }
 
     /// Pop a recycled `List::items` buffer for power-of-two `cap` or bump-allocate
-    /// a fresh slot from this arena. The caller registers provenance only after all
+    /// a fresh slot from the active arena. The caller registers provenance only after all
     /// eligibility checks pass. Returns `(ptr, reused_from_pool)`.
     pub(crate) fn alloc_list_buf_slot(&self, cap: usize) -> (*mut (i32, i64), bool) {
+        self.active_arena().alloc_list_buf_slot_local(cap)
+    }
+
+    fn alloc_list_buf_slot_local(&self, cap: usize) -> (*mut (i32, i64), bool) {
         let class = list_buf_class(cap).unwrap_or_else(|| out_of_memory());
         let bytes = cap
             .checked_mul(size_of::<(i32, i64)>())
@@ -431,43 +685,59 @@ impl Arena {
             #[allow(clippy::cast_ptr_alignment)] // LIST_BUF_ALIGN >= align_of::<(i32, i64)>()
             return (block.cast::<(i32, i64)>(), true);
         }
-        let fresh = self.alloc_raw(bytes, LIST_BUF_ALIGN);
+        let fresh = self.alloc_raw_local(bytes, LIST_BUF_ALIGN);
         #[allow(clippy::cast_ptr_alignment)] // LIST_BUF_ALIGN >= align_of::<(i32, i64)>()
         (fresh.cast::<(i32, i64)>(), false)
     }
 
-    /// Record `(ptr, cap)` as a live recyclable integer-list buffer owned by this arena.
+    /// Record `(ptr, cap)` as a live recyclable integer-list buffer owned by the active arena.
     pub(crate) fn register_list_buf(&self, ptr: *mut u8, cap: usize) {
         debug_assert!(list_buf_class(cap).is_some());
-        self.list_buf_live.borrow_mut().insert(ptr as usize, cap);
+        self.active_arena()
+            .list_buf_live
+            .borrow_mut()
+            .insert(ptr as usize, cap);
     }
 
     /// Consume and return the recorded exact capacity for `ptr` if it was issued
-    /// by this arena's pool and has not been invalidated or recycled.
+    /// by the active arena's pool and has not been invalidated or recycled.
     pub(crate) fn take_list_buf_provenance(&self, ptr: *mut u8) -> Option<usize> {
         if ptr.is_null() {
             return None;
         }
-        self.list_buf_live.borrow_mut().remove(&(ptr as usize))
+        self.active_arena()
+            .list_buf_live
+            .borrow_mut()
+            .remove(&(ptr as usize))
     }
 
-    /// Remove `ptr` from this arena's live recyclable list-buffer set without
+    /// Remove `ptr` from the active arena's live recyclable list-buffer set without
     /// returning it to a free list. Safe for untracked pointers.
     pub(crate) fn disqualify_list_buf(&self, ptr: *mut u8) {
         if !ptr.is_null() {
-            self.list_buf_live.borrow_mut().remove(&(ptr as usize));
+            self.active_arena()
+                .list_buf_live
+                .borrow_mut()
+                .remove(&(ptr as usize));
         }
     }
 
-    /// Return a proven-owned displaced buffer `(old_ptr, old_cap)` to this arena's
+    /// Return a proven-owned displaced buffer `(old_ptr, old_cap)` to the active arena's
     /// free list for its exact size class.
     ///
     /// # Safety
     ///
-    /// `old_ptr` must have been removed from `self.list_buf_live` with matching
+    /// `old_ptr` must have been removed from the active arena's `list_buf_live` with matching
     /// exact capacity `old_cap`, and no live reference or raw backing pointer may
     /// access it after this call.
     pub(crate) unsafe fn push_list_buf_free(&self, old_ptr: *mut u8, old_cap: usize) {
+        unsafe {
+            self.active_arena()
+                .push_list_buf_free_local(old_ptr, old_cap);
+        }
+    }
+
+    unsafe fn push_list_buf_free_local(&self, old_ptr: *mut u8, old_cap: usize) {
         let Some(class) = list_buf_class(old_cap) else {
             return;
         };
@@ -521,9 +791,19 @@ impl Arena {
         unsafe { &*handle.cast::<crate::text::TextView>() }
     }
 
-    /// Bump-allocate `size` bytes at `align`; a new chunk when the current one
-    /// cannot serve the request.
+    /// Bump-allocate `size` bytes at `align` from the active arena; a new chunk
+    /// when the current one cannot serve the request.
     pub(crate) fn alloc_raw(&self, size: usize, align: usize) -> *mut u8 {
+        self.active_arena().alloc_raw_local(size, align)
+    }
+
+    /// Bump-allocate `size` bytes at `align` directly from `self` (root-owned
+    /// storage such as `tensor_region`), bypassing `active_arena()`.
+    pub(crate) fn alloc_raw_root(&self, size: usize, align: usize) -> *mut u8 {
+        self.alloc_raw_local(size, align)
+    }
+
+    fn alloc_raw_local(&self, size: usize, align: usize) -> *mut u8 {
         #[cfg(any(test, feature = "test-counters"))]
         {
             self.allocations.set(self.allocations.get() + 1);
@@ -539,8 +819,19 @@ impl Arena {
         if let Some(found) = unsafe { bump(current, size, align) } {
             return found;
         }
+        // Walk any pre-warmed chunks sitting ahead of `current` (all have `used == 0`).
+        let mut tail = current;
+        let mut next = unsafe { current.as_ref() }.map_or(std::ptr::null_mut(), |c| c.next);
+        while let Some(candidate) = unsafe { next.as_mut() } {
+            if let Some(found) = unsafe { bump(next, size, align) } {
+                unsafe { *self.current.get() = next };
+                return found;
+            }
+            tail = next;
+            next = candidate.next;
+        }
         let wanted = size.checked_add(align).unwrap_or_else(|| out_of_memory());
-        let base_capacity = unsafe { current.as_ref() }.map_or(CHUNK_DATA, |chunk| {
+        let base_capacity = unsafe { tail.as_ref() }.map_or(CHUNK_DATA, |chunk| {
             chunk
                 .capacity
                 .saturating_mul(2)
@@ -557,9 +848,13 @@ impl Arena {
         }
         // SAFETY: `chunk` addresses one fresh `HEADER + capacity` layout.
         unsafe {
-            (*chunk).previous = current;
+            (*chunk).previous = tail;
+            (*chunk).next = std::ptr::null_mut();
             (*chunk).capacity = capacity;
             (*chunk).used = 0;
+            if let Some(prev) = tail.as_mut() {
+                prev.next = chunk;
+            }
             *self.current.get() = chunk;
         }
         // The fresh chunk always serves the request: its base is chunk
@@ -567,20 +862,26 @@ impl Arena {
         unsafe { bump(chunk, size, align) }.unwrap_or_else(|| out_of_memory())
     }
 
-    /// Store one value and return its stable address. Values with drop glue
-    /// are destroyed exactly once, newest first, while the arena chunks remain
-    /// live.
+    /// Store one value in the active arena and return its stable address. Values
+    /// with drop glue are destroyed exactly once, newest first, while the arena
+    /// chunks remain live.
     pub(crate) fn put<T>(&self, value: T) -> *mut T {
-        let slot = self.alloc_raw(size_of::<T>(), align_of::<T>()).cast::<T>();
+        self.active_arena().put_local(value)
+    }
+
+    fn put_local<T>(&self, value: T) -> *mut T {
+        let slot = self
+            .alloc_raw_local(size_of::<T>(), align_of::<T>())
+            .cast::<T>();
         // SAFETY: `slot` is freshly allocated for one `T`.
         unsafe { slot.write(value) };
         if std::mem::needs_drop::<T>() {
-            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors the requested alignment
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw_local honors the requested alignment
             let node = self
-                .alloc_raw(size_of::<DropNode>(), align_of::<DropNode>())
+                .alloc_raw_local(size_of::<DropNode>(), align_of::<DropNode>())
                 .cast::<DropNode>();
             // SAFETY: `node` is fresh and the recorded payload remains live
-            // until the arena is dropped. The linked list is arena-resident.
+            // until the arena is dropped or reset. The linked list is arena-resident.
             unsafe {
                 node.write(DropNode {
                     previous: *self.drops.get(),
@@ -593,17 +894,26 @@ impl Arena {
         slot
     }
 
-    /// Store a heap-owning value and run its destructor when the arena drops.
-    /// This explicit spelling is useful at call sites where ownership matters;
-    /// `put` also records the obligation automatically.
+    /// Store a heap-owning value in the active arena and run its destructor when
+    /// that arena drops or resets.
     pub(crate) fn put_drop<T>(&self, value: T) -> *mut T {
         self.put(value)
     }
 
+    /// Store a heap-owning value directly in `self` (root-owned objects such as
+    /// `TensorHost`), bypassing `active_arena()`.
+    pub(crate) fn put_drop_root<T>(&self, value: T) -> *mut T {
+        self.put_local(value)
+    }
+
     /// Store one pooled `inf`: a released slot when one is idle, else a fresh
-    /// root-arena slot with its drop obligation. Only the lowering releases
+    /// active-arena slot with its drop obligation. Only the lowering releases
     /// handles whose copies and last uses it has accounted for.
     pub(crate) fn put_inf(&self, value: crate::magnus::Magnus) -> *mut crate::magnus::Magnus {
+        self.active_arena().put_inf_local(value)
+    }
+
+    fn put_inf_local(&self, value: crate::magnus::Magnus) -> *mut crate::magnus::Magnus {
         match self.inf_free.borrow_mut().pop() {
             Some(slot) => {
                 // SAFETY: `slot` is a live arena slot holding a `Magnus` zero
@@ -611,7 +921,7 @@ impl Arena {
                 unsafe { slot.write(value) };
                 slot
             }
-            None => self.put(value),
+            None => self.put_local(value),
         }
     }
 
@@ -621,12 +931,16 @@ impl Arena {
     ///
     /// # Safety
     ///
-    /// `handle` came from `put_inf` and is not read again after this call.
+    /// `handle` came from `put_inf` on the active arena and is not read again after this call.
     pub(crate) unsafe fn release_inf(&self, handle: *mut crate::magnus::Magnus) {
+        unsafe { self.active_arena().release_inf_local(handle) };
+    }
+
+    unsafe fn release_inf_local(&self, handle: *mut crate::magnus::Magnus) {
         // SAFETY: `handle` addresses a live `Magnus` written by `put_inf`.
         unsafe { handle.drop_in_place() };
         // The linked drop node still points here, so the slot must hold a
-        // valid value until the arena drops.
+        // valid value until the arena drops or resets.
         // SAFETY: as above.
         unsafe { handle.write(crate::magnus::Magnus::zero()) };
         self.inf_free.borrow_mut().push(handle);
@@ -778,6 +1092,10 @@ impl Arena {
 
 impl Drop for Arena {
     fn drop(&mut self) {
+        // Clear any stray active pointer and drop pooled children before
+        // destroying root destructors and chunks.
+        self.active.set(std::ptr::null());
+        self.child_pool.borrow_mut().clear();
         // SAFETY: single-threaded runtime; destroy heap-owning payloads while
         // their arena storage is live, then release the chunk chain.
         let mut node = unsafe { *self.drops.get() };
@@ -786,7 +1104,22 @@ impl Drop for Arena {
             unsafe { (found.drop_value)(found.value) };
             node = previous;
         }
-        let mut chunk = unsafe { *self.current.get() };
+        let current = unsafe { *self.current.get() };
+        if let Some(found) = unsafe { current.as_mut() } {
+            let mut next = found.next;
+            while let Some(next_chunk) = unsafe { next.as_mut() } {
+                let after = next_chunk.next;
+                let capacity = next_chunk.capacity;
+                unsafe {
+                    dealloc(
+                        next.cast(),
+                        Layout::from_size_align_unchecked(HEADER + capacity, CHUNK_ALIGN),
+                    );
+                };
+                next = after;
+            }
+        }
+        let mut chunk = current;
         while let Some(found) = unsafe { chunk.as_mut() } {
             let previous = found.previous;
             let capacity = found.capacity;
@@ -1063,10 +1396,77 @@ impl<T: Copy> ArenaBuf<T> {
     }
 }
 
-pub(crate) fn arena_ref(arena: *const Arena) -> &'static Arena {
+fn root_ref(arena: *const Arena) -> &'static Arena {
     // SAFETY: all arena pointers are supplied by the owning program entry and
     // remain live until that entry returns.
     unsafe { arena.as_ref() }.expect("clif runtime: null arena pointer")
+}
+
+/// Return the currently active allocation arena for `arena` (active child when
+/// one is installed on root, or root itself otherwise).
+#[inline]
+pub(crate) fn arena_ref(arena: *const Arena) -> &'static Arena {
+    root_ref(arena).active_arena()
+}
+
+/// Enter a pooled child arena scope on `root`, making the child the active
+/// allocation arena. Returns the previous `root.active` pointer (null when
+/// root itself was active) to pass back to [`arena_detach_active`].
+#[allow(dead_code)] // consumed by child-scope ABI wrappers (#520/#521)
+pub(crate) fn arena_enter_child(root: *const Arena) -> *const Arena {
+    let root = root_ref(root);
+    let popped = root.child_pool.borrow_mut().pop();
+    #[cfg(any(test, feature = "test-counters"))]
+    {
+        root.child_arena_enters
+            .set(root.child_arena_enters.get().saturating_add(1));
+        if popped.is_some() {
+            root.child_arena_pool_hits
+                .set(root.child_arena_pool_hits.get().saturating_add(1));
+        }
+    }
+    let child_box = popped.unwrap_or_else(|| Box::new(Arena::new()));
+    let child: *const Arena = Box::into_raw(child_box).cast_const();
+    root.active.replace(child)
+}
+
+/// Restore `root.active` to `prev` and return the detached child arena pointer.
+///
+/// Split from [`arena_release_child`] so escape promotion can allocate into
+/// `prev` while the detached child's storage remains live.
+#[allow(dead_code)] // consumed by child-scope ABI wrappers (#520/#521)
+pub(crate) fn arena_detach_active(root: *const Arena, prev: *const Arena) -> *const Arena {
+    let root = root_ref(root);
+    let child = root.active.replace(prev);
+    debug_assert!(
+        !child.is_null(),
+        "arena_detach_active called with no active child arena"
+    );
+    child
+}
+
+/// Reset a detached child arena (LIFO drops, clear address-keyed caches and
+/// free lists, roll up test counters, trim overflow chunks past 1 MiB) and
+/// return it to `root.child_pool`, or drop it when the pool is full.
+#[allow(dead_code)] // consumed by child-scope ABI wrappers (#520/#521)
+pub(crate) fn arena_release_child(root: *const Arena, child: *const Arena) {
+    let root_ptr = root;
+    let root = root_ref(root);
+    debug_assert!(!child.is_null());
+    debug_assert_ne!(child, root_ptr, "cannot release root arena to child pool");
+    debug_assert_ne!(
+        root.active.get(),
+        child,
+        "child arena must be detached before release"
+    );
+    // SAFETY: `child` came from `Box::into_raw` in `arena_enter_child` and was
+    // detached by `arena_detach_active`, so ownership returns exclusively here.
+    let mut child_box = unsafe { Box::from_raw(child.cast_mut()) };
+    child_box.reset_for_pool(root);
+    let mut pool = root.child_pool.borrow_mut();
+    if pool.len() < CHILD_POOL_CAP {
+        pool.push(child_box);
+    }
 }
 
 /// Pointer-shaped counterpart of the arena's safe Rust methods for ABI
@@ -1190,6 +1590,9 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[path = "arena_child_test.rs"]
+mod arena_child_test;
 #[cfg(test)]
 #[path = "arena_stats_test.rs"]
 mod arena_stats_test;
