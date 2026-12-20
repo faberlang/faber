@@ -630,7 +630,6 @@ fn publish_validated_fragments(
         return report;
     };
 
-    let mut did_write = false;
     for frag in fragments {
         let file_name = format!("{}.{WASM_FRAGMENT_EXTENSION}", frag.module_digest);
         let dst = emitter_dir.join(&file_name);
@@ -662,7 +661,6 @@ fn publish_validated_fragments(
                     expected_hir_schema,
                 ) {
                     report.published = report.published.saturating_add(1);
-                    did_write = true;
                 } else {
                     report.rejected = report.rejected.saturating_add(1);
                 }
@@ -679,7 +677,6 @@ fn publish_validated_fragments(
                     expected_hir_schema,
                 ) {
                     report.published = report.published.saturating_add(1);
-                    did_write = true;
                 } else {
                     report.rejected = report.rejected.saturating_add(1);
                 }
@@ -687,9 +684,6 @@ fn publish_validated_fragments(
         }
     }
 
-    if did_write {
-        sync_dir_best_effort(&emitter_dir);
-    }
     drop(lease);
     drop(reservation.commit_rescan());
     report
@@ -749,10 +743,7 @@ fn publish_one_atomic(
         return false;
     };
     let mut guard = PublishTmpGuard::new(tmp_path.clone());
-    if tmp_file.write_all(bytes).is_err()
-        || tmp_file.flush().is_err()
-        || tmp_file.sync_all().is_err()
-    {
+    if tmp_file.write_all(bytes).is_err() || tmp_file.flush().is_err() {
         return false;
     }
     drop(tmp_file);
@@ -904,12 +895,6 @@ fn remove_stage_contents_best_effort(dir: &Path, canonical_stage: &Path) {
             remove_stage_contents_best_effort(&path, canonical_stage);
             drop(fs::remove_dir(&path));
         }
-    }
-}
-
-fn sync_dir_best_effort(dir: &Path) {
-    if let Ok(file) = File::open(dir) {
-        drop(file.sync_all());
     }
 }
 

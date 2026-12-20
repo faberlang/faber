@@ -807,6 +807,7 @@ fn strip_line_comments(source: &str) -> String {
 #[test]
 fn output_cache_source_has_no_sync_or_hardlink_calls() {
     let code = strip_line_comments(include_str!("ir_cache_output.rs"));
+    let wasm_frag_code = strip_line_comments(include_str!("ir_cache_wasm_fragments.rs"));
     assert!(
         !code.contains("sync_all("),
         "ir_cache_output.rs must not call sync_all() on disposable L1 cache paths"
@@ -822,6 +823,18 @@ fn output_cache_source_has_no_sync_or_hardlink_calls() {
     assert!(
         !code.contains("hard_link("),
         "ir_cache_output.rs must never hardlink cache blobs to mutable user outputs"
+    );
+    assert!(
+        !wasm_frag_code.contains("sync_all("),
+        "ir_cache_wasm_fragments.rs must not call sync_all() on disposable L3 fragment writes"
+    );
+    assert!(
+        !wasm_frag_code.contains("sync_data("),
+        "ir_cache_wasm_fragments.rs must not call sync_data() on disposable L3 fragment writes"
+    );
+    assert!(
+        !wasm_frag_code.contains("sync_dir_best_effort("),
+        "ir_cache_wasm_fragments.rs must not call sync_dir_best_effort() on disposable L3 fragment writes"
     );
 }
 
