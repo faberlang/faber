@@ -23,6 +23,7 @@ mod fhir_explicit_size_roundtrip;
 mod fhir_locale_roundtrip;
 mod fhir_malformed;
 mod for_until_guard_test;
+mod frontmatter_signature_test;
 mod hir_artifact_adversarial;
 mod hir_artifact_round_trip;
 mod hir_trivia;
