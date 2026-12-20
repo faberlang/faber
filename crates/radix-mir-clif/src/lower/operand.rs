@@ -683,8 +683,8 @@ impl FunctionLower<'_, '_> {
         }
         if (super::wide::is_u64_sized(self.state.input.types, self.return_ty)
             && self.u64_sized_operand(operand))
-            || self.u64_saturating_operand(operand)
-            || self.u64_ranged_operand(operand)
+            || (self.is_u64_saturating_type(self.return_ty) && self.u64_saturating_operand(operand))
+            || (self.is_u64_ranged_type(self.return_ty) && self.u64_ranged_operand(operand))
         {
             let (value, rep) = self.scalar_wide(operand)?;
             return Ok((Some(self.u64_pattern(value)?), rep));
@@ -700,8 +700,9 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Reject unit; narrowing traps on overflow. A `wrapping<u64>` keeps
-    /// its raw 64-bit pattern: it is a bit pattern in the `i64` carrier, not a signed value.
+    /// Reject unit; narrowing traps on overflow. Full-width unsigned `u64`, `wrapping<u64>`,
+    /// `saturating<u64>`, and ranged `u64` keep their raw 64-bit pattern: they hold bit patterns
+    /// in the `i64` carrier, not signed values.
     pub(super) fn scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         let (value, rep) = self.scalar_pattern(operand)?;
         if rep == Rep::Unit {
@@ -711,7 +712,9 @@ impl FunctionLower<'_, '_> {
             if self.u64_word_operand(operand) && self.is_wide(value) {
                 return Ok((self.builder.ins().ireduce(types::I64, value), rep));
             }
-            if (self.u64_sized_operand(operand) || self.u64_ranged_operand(operand))
+            if (self.u64_sized_operand(operand)
+                || self.u64_saturating_operand(operand)
+                || self.u64_ranged_operand(operand))
                 && self.is_wide(value)
             {
                 return Ok((self.u64_pattern(value)?, rep));
@@ -742,31 +745,39 @@ impl FunctionLower<'_, '_> {
         Ok((value, rep))
     }
 
+    /// Whether `ty` is statically a ranged `u64` (plain or witness).
+    fn is_u64_ranged_type(&self, ty: MirType) -> bool {
+        matches!(
+            resolve(self.state.input.types, ty.semantic_id()),
+            Type::RangedInt {
+                width: NumericWidth::U64,
+                ..
+            } | Type::WitnessRangedInt {
+                width: NumericWidth::U64,
+                ..
+            }
+        )
+    }
+
+    /// Whether `ty` is statically a `saturating<u64>` value.
+    fn is_u64_saturating_type(&self, ty: MirType) -> bool {
+        matches!(
+            resolve(self.state.input.types, ty.semantic_id()),
+            Type::SaturatingWord(NumericWidth::U64)
+        )
+    }
+
     /// Whether the operand is statically a ranged `u64`: its `i64` carrier holds the
     /// 64-bit unsigned pattern, so an exact read zero-extends it.
     pub(super) fn u64_ranged_operand(&self, operand: &MirOperand) -> bool {
-        self.operand_type(operand).is_ok_and(|ty| {
-            matches!(
-                resolve(self.state.input.types, ty.semantic_id()),
-                Type::RangedInt {
-                    width: NumericWidth::U64,
-                    ..
-                } | Type::WitnessRangedInt {
-                    width: NumericWidth::U64,
-                    ..
-                }
-            )
-        })
+        self.operand_type(operand)
+            .is_ok_and(|ty| self.is_u64_ranged_type(ty))
     }
 
     /// Whether the operand is statically a `saturating<u64>` value.
     pub(super) fn u64_saturating_operand(&self, operand: &MirOperand) -> bool {
-        self.operand_type(operand).is_ok_and(|ty| {
-            matches!(
-                resolve(self.state.input.types, ty.semantic_id()),
-                Type::SaturatingWord(NumericWidth::U64)
-            )
-        })
+        self.operand_type(operand)
+            .is_ok_and(|ty| self.is_u64_saturating_type(ty))
     }
 
     /// Whether the operand reads a parameter that takes an exact `u64` as its pattern.
@@ -940,3 +951,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "operand_test.rs"]
+mod operand_test;
