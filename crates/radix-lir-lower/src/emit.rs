@@ -12,8 +12,8 @@ use radix_lir::{
     SwitchCase, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::{
-    MirBinOp, MirBlockId, MirCallee, MirConstant, MirConversionFlavor, MirFunctionId, MirIntrinsic,
-    MirOperand, MirPlace, MirRuntimeCall, MirSwitchCase,
+    MirBinOp, MirBlockId, MirConstant, MirConversionFlavor, MirIntrinsic, MirOperand, MirPlace,
+    MirRuntimeCall, MirSwitchCase,
 };
 use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeId};
 
@@ -1110,42 +1110,6 @@ pub(super) fn constant_in_range(
         });
     }
     Ok(encode_constant(info.ty, value))
-}
-
-pub(super) fn resolve_callee(
-    callee: &MirCallee,
-    def_index: &std::collections::HashMap<radix_hir::DefId, MirFunctionId>,
-    try_call: bool,
-    name: &str,
-) -> Result<MirFunctionId, LowerError> {
-    match callee {
-        MirCallee::Function(id) => Ok(*id),
-        MirCallee::Definition { source, type_args } => {
-            if !type_args.is_empty() {
-                return Err(refuse("generic-definition-call", name));
-            }
-            def_index
-                .get(source)
-                .copied()
-                .ok_or_else(|| refuse("external-definition-call", name))
-        }
-        MirCallee::Closure(_) => Err(refuse(
-            if try_call {
-                "closure-try-call"
-            } else {
-                "closure-call"
-            },
-            name,
-        )),
-        MirCallee::Value(_) => Err(refuse(
-            if try_call {
-                "indirect-try-call"
-            } else {
-                "indirect-call"
-            },
-            name,
-        )),
-    }
 }
 
 pub(super) fn intrinsic_family(intrinsic: &MirIntrinsic) -> &'static str {

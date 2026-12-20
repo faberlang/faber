@@ -1997,6 +1997,9 @@ impl FnLowerer<'_> {
                         | HandleKind::Match
                         | HandleKind::BoxedStruct(_)
                         | HandleKind::BoxedEnum(_)
+                        | HandleKind::Closure
+                        | HandleKind::ClosureEnv
+                        | HandleKind::SharedCell
                 )
         ) || matches!(repr, ValueRepr::Scalar(s) if s.ty == Ty::I128)
     }

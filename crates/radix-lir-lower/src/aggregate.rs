@@ -469,6 +469,7 @@ impl FnLowerer<'_> {
         };
 
         let mut static_offset: u32 = 0;
+        let mut capture_content_ty: Option<radix_types::TypeId> = None;
 
         for (proj_idx, proj) in place.projections.iter().enumerate() {
             let is_last = proj_idx + 1 == place.projections.len();
@@ -742,11 +743,37 @@ impl FnLowerer<'_> {
                         .ok_or_else(|| refuse("place-projection-offset-overflow", &self.name))?;
                     current_repr = field_repr;
                 }
-                MirProjection::ClosureCapture { .. } => {
-                    return Err(refuse("place-projection-closure-capture", &self.name));
+                MirProjection::ClosureCapture {
+                    environment,
+                    source,
+                } => {
+                    let (env_ptr, field_off, field_repr, content_ty) = self
+                        .project_closure_capture(
+                            addr,
+                            static_offset,
+                            &current_repr,
+                            *environment,
+                            *source,
+                            cursor,
+                        )?;
+                    addr = env_ptr;
+                    static_offset = field_off;
+                    current_repr = field_repr;
+                    capture_content_ty = Some(content_ty);
                 }
                 MirProjection::SharedCell => {
-                    return Err(refuse("place-projection-shared-cell", &self.name));
+                    let (cell_ptr, cell_off, content_repr) = self.project_shared_cell(
+                        addr,
+                        static_offset,
+                        &current_repr,
+                        &place.base,
+                        capture_content_ty,
+                        cursor,
+                    )?;
+                    addr = cell_ptr;
+                    static_offset = cell_off;
+                    current_repr = content_repr;
+                    capture_content_ty = None;
                 }
                 MirProjection::VectorLane(_) => {
                     return Err(refuse("place-projection-vector-lane", &self.name));
@@ -1216,6 +1243,9 @@ impl FnLowerer<'_> {
             MirOperand::Constant(MirConstant::Regex { pattern, flags }) => {
                 self.lower_regex_constant(*pattern, *flags, &mut cursor.insts)
             }
+            MirOperand::Constant(MirConstant::Function(fn_id)) => {
+                self.lower_function_value(*fn_id, cursor)
+            }
             MirOperand::Constant(c) => {
                 let scalar_hint = match expected {
                     Some(ValueRepr::Scalar(info)) => Some(*info),
@@ -1286,6 +1316,21 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        match aggregate.kind {
+            MirAggregateKind::SharedCell => {
+                return self.lower_construct_shared_cell(destination, aggregate, cursor, completed);
+            }
+            MirAggregateKind::ClosureEnvironment(env_id) => {
+                return self.lower_construct_closure_env(
+                    destination,
+                    env_id,
+                    aggregate,
+                    cursor,
+                    completed,
+                );
+            }
+            _ => {}
+        }
         let repr = crate::layout::classify_repr_with_channels(
             self.mir_ctx,
             aggregate.ty,

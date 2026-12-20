@@ -98,6 +98,12 @@ pub(crate) enum HandleKind {
     BoxedStruct(DefId),
     /// Arena-boxed recursive `enum`/`union` handle (`Ty::Ptr`).
     BoxedEnum(DefId),
+    /// Arena-allocated closure object `[code_ptr: Ptr, env_ptr: Ptr]`.
+    Closure,
+    /// Internal arena-allocated closure capture environment record.
+    ClosureEnv,
+    /// Internal arena-allocated mutable shared capture cell.
+    SharedCell,
 }
 
 /// Lowering-private representation classification for a MIR type.
@@ -1364,6 +1370,9 @@ fn classify_type_id(
         Type::Set(_) => Ok(ValueRepr::Handle(HandleKind::Set)),
         Type::BoundedString { .. } => Ok(ValueRepr::Handle(HandleKind::Text)),
         Type::BoundedAscii { .. } => Ok(ValueRepr::Handle(HandleKind::Ascii)),
+        Type::Func(sig) if !sig.is_async && !sig.is_generator => {
+            Ok(ValueRepr::Handle(HandleKind::Closure))
+        }
         Type::Applied(_, _) => Err(refuse("applied-type", context)),
         _ => Err(refuse("non-scalar-type", context)),
     }
