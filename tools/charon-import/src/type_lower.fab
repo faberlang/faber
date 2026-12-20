@@ -1017,6 +1017,14 @@ fn qualify_type_name(FaberType ty, map<string, string> qualifier_by_def_id) → 
         return "§ ∪ none"(qualify_type_name(ty.elem_type, qualifier_by_def_id))
     }
 
+    if ty.kind ≡ "tuple" and qualifier_by_def_id.has("__tuple__") {
+        let string tq ← qualifier_by_def_id["__tuple__"]
+
+        if tq.length() ≻ 0 {
+            return "§.§"(tq, ty.faber_type)
+        }
+    }
+
     if ty.def_id ≽ 0 {
         let string dkey ← "§"(ty.def_id)
 

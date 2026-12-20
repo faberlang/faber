@@ -126,6 +126,7 @@ fn resolve_binary(string tmp_dir) → string ⇥ string {
     }
 
     let string out_dir ← fs.join([tmp_dir, "bin"])
+
     do {
         fs.create_dir(out_dir)
     }
@@ -150,6 +151,18 @@ fn verify_wave23_parity(string bin, string tmp_dir) → void ⇥ string {
 
     let string gl_dest ← fs.join([tmp_dir, "globals"])
     expect_translate_ok(bin, ["--input", "fixtures/charon/globals/globals.llbc.json", "--root", "charon_globals_fixture::calendar_century_year", "--root", "charon_globals_fixture::opcode_width", "--root", "charon_globals_fixture::op_code_at"], gl_dest, "globals")
+    mut string gl_lib_src ← ""
+
+    do {
+        gl_lib_src ← fs.read_file<string>(fs.join([gl_dest, "src/lib.fab"]))
+    }
+    catch err {
+        throw "failed to read globals src/lib.fab: §"(err)
+    }
+
+    require_true(gl_lib_src.contains("types.CEN_MUL"), "globals src/lib.fab qualifies types.CEN_MUL")
+    require_true(gl_lib_src.contains("types.OPS()"), "globals src/lib.fab qualifies types.OPS()")
+    require_true(¬ gl_lib_src.contains(«import from "./types" let {»), "globals src/lib.fab has no redundant named import")
     check_driver_output(fs.join([tmp_dir, "globals_driver.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./globals/src/lib" let g↵↵main {↵    console.out ⇇ "§,§,§,§\n"(g.calendar_century_year(2024), g.opcode_width(0), g.opcode_width(5), g.op_code_at(2))↵}↵», "2921900,1,32,3", "globals")
     console.out ⇇ "ok 2/6 globals (multi-module translate + format + CLIF parity)\n"
 
@@ -166,6 +179,7 @@ fn verify_wave23_parity(string bin, string tmp_dir) → void ⇥ string {
     let string en_dest ← fs.join([tmp_dir, "enums"])
     expect_translate_ok(bin, ["--input", "fixtures/charon/enums/enums.llbc.json", "--root", "charon_enums_fixture::op_precedence", "--root", "charon_enums_fixture::eval_expr"], en_dest, "enums")
     mut string en_src ← ""
+
     do {
         en_src ← fs.read_file<string>(fs.join([en_dest, "src/generated.fab"]))
     }

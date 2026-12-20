@@ -184,6 +184,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 
     if has_shared_types {
         mut list<string> tlines ← file_header()
+        type_quals["__tuple__"] ← "types"
 
         for from cenv.globals.globals let g {
             if g.emit_as_const {
@@ -228,17 +229,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         mut list<string> mlines ← file_header()
 
         if has_shared_types {
-            mut list<string> imported_globals ← []
-
-            for from cenv.globals.globals let g {
-                imported_globals.append(g.faber_name)
-            }
-
             append_block(mut mlines, [«import from "./types"»])
-
-            if imported_globals.length() ≻ 0 {
-                append_block(mut mlines, [«import from "./types" let { § }»(imported_globals.join(", "))])
-            }
         }
 
         for from mfuncs let f {
@@ -281,6 +272,36 @@ fn emit_lowered_unit(mut body_lower.CoreLowerEnv cenv, list<int> root_fun_ids, b
     let list<string> sorted_exports ← sort via asc from exported
 
     if prefer_multi_module and mod_keys.length() ≻ 1 {
+        # Re-lower functions with `types.` qualification populated for every ADT, tuple class,
+        # and global placed in `src/types.fab` so all body references resolve via `import from "./types"`.
+        mut map<string, string> t_quals ← empty
+        mut map<string, string> g_quals ← empty
+        t_quals["__tuple__"] ← "types"
+
+        for from adts let adt {
+            t_quals["§"(adt.def_id)] ← "types"
+        }
+
+        for from cenv.globals.globals let g {
+            g_quals["§"(g.def_id)] ← "types"
+        }
+
+        cenv.type_qualifiers ← t_quals
+        cenv.global_qualifiers ← g_quals
+        cenv.lowered_funs ← empty
+        cenv.sig_stubs ← empty
+        cenv.lowering_funs ← empty
+        cenv.fun_order ← []
+
+        for from root_fun_ids let fid {
+            let body_lower.FnLowerResult qres ← body_lower.ensure_fun_lowered(mut cenv, fid)
+
+            if qres.error ≢ null or qres.func ≡ null {
+                let diagnostic.Diagnostic diag ← qres.error ⁇ ir_decode.lower_diag("lowering_failed", "fun:§"(fid), null, "failed to re-lower qualified fun:§"(fid))
+                return EmitUnitResult { ok ← false, modules ← [], exported_names ← [], is_multi_module ← false, primary_source ← "", diagnostics ← [diag] }
+            }
+        }
+
         return emit_multi_module(cenv, adts, mod_keys, sorted_exports)
     }
 

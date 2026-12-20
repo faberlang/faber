@@ -683,6 +683,7 @@ fn render_const_val(GlobalConstVal val, type_lower.FaberType ∪ none expected_t
         if aid ≺ 0 and expected_ty ≢ null {
             aid ← expected_ty.def_id
         }
+
         let string akey ← "§"(aid)
 
         if types.by_def_id.has(akey) {

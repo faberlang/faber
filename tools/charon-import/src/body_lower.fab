@@ -168,12 +168,15 @@ class CoreLowerEnv {
     mut map<string, bool> lowering_funs
     mut list<LoweredFn> fun_order
     mut map<string, bool> used_fun_names
+    mut map<string, string> type_qualifiers
+    mut map<string, string> global_qualifiers
+    mut map<string, string> fn_qualifiers
     mut list<diagnostic.Diagnostic> diagnostics
 }
 
 @ public
 fn new_core_env(ir_decode.IrEnv ir, bool checked_mode, bool strict_mode) → CoreLowerEnv {
-    return CoreLowerEnv { checked_mode ← checked_mode, strict_mode ← strict_mode, ir ← ir, types ← type_lower.new_registry(ir.pointer_width), globals ← global_lower.new_registry(), fun_faber_names ← empty, fun_module_keys ← empty, fun_mut_param0 ← empty, lowered_funs ← empty, sig_stubs ← empty, lowering_funs ← empty, fun_order ← [], used_fun_names ← empty, diagnostics ← [] }
+    return CoreLowerEnv { checked_mode ← checked_mode, strict_mode ← strict_mode, ir ← ir, types ← type_lower.new_registry(ir.pointer_width), globals ← global_lower.new_registry(), fun_faber_names ← empty, fun_module_keys ← empty, fun_mut_param0 ← empty, lowered_funs ← empty, sig_stubs ← empty, lowering_funs ← empty, fun_order ← [], used_fun_names ← empty, type_qualifiers ← empty, global_qualifiers ← empty, fn_qualifiers ← empty, diagnostics ← [] }
 }
 
 fn indent_str(int level) → string {
@@ -476,6 +479,15 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
         let global_lower.LoweredGlobal g ← gr.entry
         add_unique_int(mut ctx.used_global_ids, g.def_id)
         expr ← when g.emit_as_const then g.faber_name else "§()"(g.faber_name)
+
+        if ctx.global_qualifiers.has("§"(g.def_id)) {
+            let string gq ← ctx.global_qualifiers["§"(g.def_id)]
+
+            if gq.length() ≻ 0 {
+                expr ← "§.§"(gq, expr)
+            }
+        }
+
         cur_ty ← g.ty
     }
     elif slot.is_ref_alias {
@@ -1547,19 +1559,12 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                 }
                 else {
                     for from matched_vars let v {
-                        mut list<string> holes ← []
-
-                        for from v.fields {
-                            holes.append("?")
+                        if v.fields.length() ≻ 0 {
+                            ctx.diagnostics.append(ir_decode.lower_diag("unsupported_enum_or_pattern", ctx.rust_path, null, "multi-variant enum branch with payload fields on `§::§` is not supported"(adt.rust_path, v.rust_name)))
+                            return []
                         }
 
-                        if holes.length() ≡ 0 {
-                            lines.append("§    case § {"(sp, v.faber_name))
-                        }
-                        else {
-                            lines.append("§    case § let § {"(sp, v.faber_name, holes.join(", ")))
-                        }
-
+                        lines.append("§    case § {"(sp, v.faber_name))
                         let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
 
                         for from blines let bl {
@@ -1849,7 +1854,10 @@ fn ensure_fun_lowered(mut CoreLowerEnv cenv, int def_id) → FnLowerResult {
     let string mod_key ← type_lower.module_key_from_segments(fd.meta.module_segments)
     let string fname ← alloc_fun_name(mut cenv, fd, mod_key)
     cenv.lowering_funs[fkey] ← true
-    mut FnCtx ctx ← FnCtx { def_id ← def_id, rust_path ← fd.meta.rust_path, faber_name ← fname, module_key ← mod_key, return_ty ← ret_ty, checked_mode ← cenv.checked_mode, strict_mode ← cenv.strict_mode, locals ← empty, local_order ← [], init_decls ← [], used_local_names ← empty, guards ← [], loop_depth ← 0, needs_cf_flags ← false, temp_seq ← 0, fun_name_ids ← empty, fun_names ← empty, fn_qualifiers ← empty, type_qualifiers ← empty, global_qualifiers ← empty, called_fun_ids ← [], used_global_ids ← [], used_type_ids ← [], diagnostics ← [], terminated ← false, saw_multilevel_jump ← false, wrote_mut_ref_param ← false, saw_panic_call ← false }
+    let map<string, string> fq_copy ← copy cenv.fn_qualifiers
+    let map<string, string> tq_copy ← copy cenv.type_qualifiers
+    let map<string, string> gq_copy ← copy cenv.global_qualifiers
+    mut FnCtx ctx ← FnCtx { def_id ← def_id, rust_path ← fd.meta.rust_path, faber_name ← fname, module_key ← mod_key, return_ty ← ret_ty, checked_mode ← cenv.checked_mode, strict_mode ← cenv.strict_mode, locals ← empty, local_order ← [], init_decls ← [], used_local_names ← empty, guards ← [], loop_depth ← 0, needs_cf_flags ← false, temp_seq ← 0, fun_name_ids ← empty, fun_names ← empty, fn_qualifiers ← fq_copy, type_qualifiers ← tq_copy, global_qualifiers ← gq_copy, called_fun_ids ← [], used_global_ids ← [], used_type_ids ← [], diagnostics ← [], terminated ← false, saw_multilevel_jump ← false, wrote_mut_ref_param ← false, saw_panic_call ← false }
 
     if ret_ty.def_id ≽ 0 {
         add_unique_int(mut ctx.used_type_ids, ret_ty.def_id)
@@ -1922,10 +1930,10 @@ fn ensure_fun_lowered(mut CoreLowerEnv cenv, int def_id) → FnLowerResult {
             let string dv ← type_lower.default_value_expr(slot.ty)
 
             if dv.length() ≻ 0 {
-                final_body.append("    mut § § ← §"(slot.ty.faber_type, slot.faber_name, dv))
+                final_body.append("    mut § § ← §"(qualify_type(ctx, slot.ty), slot.faber_name, dv))
             }
             else {
-                final_body.append("    mut § §"(slot.ty.faber_type, slot.faber_name))
+                final_body.append("    mut § §"(qualify_type(ctx, slot.ty), slot.faber_name))
             }
         }
     }
