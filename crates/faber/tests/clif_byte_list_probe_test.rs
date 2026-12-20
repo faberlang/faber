@@ -1,4 +1,4 @@
-//! CLIF byte-list storage and checksum probe for Issues #240 and #241 (Epic #225).
+//! CLIF byte-list storage and checksum probe for Issues #240, #241, and #645.
 //!
 //! Run with exact arena counters:
 //!   cargo test --locked -p faber --features clif-test-counters --test integration clif_byte_list_probe -- --nocapture --test-threads=1
@@ -6,13 +6,15 @@
 //! Run semantic correctness only (zero runtime counter instrumentation):
 //!   cargo test --locked -p faber --test integration clif_byte_list_probe
 //!
-//! Measures the admitted local `list<b8>` packed fast path (24-byte `PackedByteList`
-//! header plus geometrically grown 1-byte `ArenaBuf<u8>` slots) against:
+//! Measures the packed `list<b8>` carrier (24-byte `PackedByteList` header plus
+//! geometrically grown 1-byte `ArenaBuf<u8>` slots) across:
 //!   - a scalar control computing the same checksum with zero allocations,
 //!   - an existing borrowed byte view (`s.bytes()` -> `ref list<b8>` backed by
-//!     `ByteListCarrier::TEXT`, zero per-element tagged cells), and
-//!   - an escaping control returning the built `list<b8>` to its caller on the
-//!     ordinary 48-byte `List` header + 16-byte tagged cell carrier.
+//!     `ByteListCarrier::TEXT`, zero per-element tagged cells),
+//!   - local and escaping `list<b8>` builders (both 1 B/byte after #645), and
+//!   - 64 KiB escaping `list<b8>` across `fs.read_bytes()`, owned calls,
+//!     `ref list<b8>`, struct fields, `list<b8> ∪ none`, and child `arena`
+//!     promotion.
 //!
 //! No timing thresholds are asserted.
 
@@ -391,16 +393,17 @@ fn clif_byte_list_probe_checksum_by_length() {
                 24,
                 "packed byte-list header must be 24 bytes"
             );
-            // Escaping control stays on ordinary 16-byte tagged cell carrier.
+            // #645: escaping list<b8> now stays on the packed 1 B/byte carrier too
+            // (24-byte header per list: `last` + returned `buf` = 48 bytes).
             assert_eq!(
                 escape.stats.buf_live_bytes(),
-                cap * 16,
-                "escaping list<b8> len={len} must remain on 16 bytes/capacity slot"
+                cap,
+                "escaping list<b8> len={len} must hold 1 byte/capacity slot after #645"
             );
             assert_eq!(
                 escape.stats.non_buf_requested_bytes(),
-                96,
-                "escaping control allocates two 48-byte ordinary List headers"
+                48,
+                "escaping control allocates two 24-byte PackedByteList headers"
             );
             if len == 0 {
                 assert_eq!(list.stats.allocations, 1);
@@ -470,11 +473,200 @@ fn clif_byte_list_probe_repeated_and_borrowed_view() {
             assert_eq!(borrowed.stats.buf_live_bytes(), 0);
             assert_eq!(list.stats.buf_live_bytes(), (n as usize) * cap_1024);
             assert_eq!(list.stats.non_buf_requested_bytes(), (n as usize) * 24);
-            assert_eq!(escape.stats.buf_live_bytes(), (n as usize) * cap_1024 * 16);
+            assert_eq!(escape.stats.buf_live_bytes(), (n as usize) * cap_1024);
             assert_eq!(
                 escape.stats.non_buf_requested_bytes(),
-                (n as usize) * 48 + 48
+                (n as usize) * 24 + 24
             );
         }
+    }
+}
+
+#[test]
+fn clif_byte_list_probe_64kib_escaping_and_io_packed() {
+    const LEN: i64 = 65_536;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin_path = dir.path().join("payload_64k.bin");
+    let payload: Vec<u8> = (0..LEN).map(|i| (i % 256) as u8).collect();
+    std::fs::write(&bin_path, &payload).expect("write 64 KiB binary fixture");
+    let expected = expected_byte_checksum(LEN);
+    let path_str = bin_path.to_str().expect("utf-8 temp path");
+
+    // 1. Construct 64 KiB, return, store in struct, box in Option, pass owned + ref.
+    let escape_source = format!(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+class Boxed {{
+    let int id
+    let list<b8> bytes
+}}
+
+fn build_bytes(int n) → list<b8> {{
+    mut list<b8> buf ← []
+    for exclusive n let j {{
+        let u8 u ← (j % 256) ↦ u8 ⊥ 0
+        buf.append(u ↦ b8)
+    }}
+    return buf
+}}
+
+fn checksum_ref(ref list<b8> view) → int {{
+    mut int sum ← 0
+    for exclusive view.length() let i {{
+        sum ← sum + (view[i] ↦ u8)
+    }}
+    return sum
+}}
+
+fn wrap_opt(list<b8> data) → list<b8> ∪ none {{
+    return data
+}}
+
+fn probe() → int {{
+    let list<b8> built ← build_bytes({LEN})
+    let Boxed holder ← Boxed {{ id ← 1, bytes ← built }}
+    let list<b8> ∪ none opt ← wrap_opt(holder.bytes)
+    if opt ≡ null {{
+        return -1
+    }}
+    let list<b8> unpacked ← opt
+    if unpacked.length() ≢ {LEN} or (unpacked[0] ↦ u8) ≢ 0 or (unpacked[{LEN} - 1] ↦ u8) ≢ 255 {{
+        return -2
+    }}
+    return checksum_ref(unpacked)
+}}
+"#
+    );
+
+    // 2. Read 64 KiB arbitrary binary bytes via fs.read_bytes(), route through
+    //    struct, Option, owned parameter, and ref list<b8> without 16 B/byte expansion.
+    let io_source = format!(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "norma:fs"
+
+class Frame {{
+    let list<b8> data
+}}
+
+fn load_bytes(string p) → list<b8> ⇥ string {{
+    do {{
+        return fs.read_bytes(p)
+    }}
+    catch err {{
+        throw "read failed"
+    }}
+}}
+
+fn maybe_frame(list<b8> b) → Frame ∪ none {{
+    return Frame {{ data ← b }}
+}}
+
+fn sum_ref(ref list<b8> view) → int {{
+    mut int sum ← 0
+    for exclusive view.length() let i {{
+        sum ← sum + (view[i] ↦ u8)
+    }}
+    return sum
+}}
+
+fn probe() → int {{
+    let list<b8> raw ← load_bytes("{path_str}") ⊥ ||
+    let Frame ∪ none maybe ← maybe_frame(raw)
+    if maybe ≡ null {{
+        return -1
+    }}
+    let Frame frame ← maybe
+    if frame.data.length() ≢ {LEN} or (frame.data[128] ↦ u8) ≢ 128 or (frame.data[255] ↦ u8) ≢ 255 {{
+        return -2
+    }}
+    return sum_ref(frame.data)
+}}
+"#
+    );
+
+    // 3. Promote 64 KiB list<b8> out of a child arena function.
+    let arena_source = format!(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+fn build_in_arena(int n) arena → list<b8> {{
+    mut list<b8> buf ← []
+    for exclusive n let j {{
+        let u8 u ← (j % 256) ↦ u8 ⊥ 0
+        buf.append(u ↦ b8)
+    }}
+    return buf
+}}
+
+fn sum_owned(list<b8> data) → int {{
+    mut int sum ← 0
+    for exclusive data.length() let i {{
+        sum ← sum + (data[i] ↦ u8)
+    }}
+    return sum
+}}
+
+fn probe() → int {{
+    let list<b8> promoted ← build_in_arena({LEN})
+    if promoted.length() ≢ {LEN} or (promoted[0] ↦ u8) ≢ 0 or (promoted[{LEN} - 1] ↦ u8) ≢ 255 {{
+        return -1
+    }}
+    return sum_owned(promoted)
+}}
+"#
+    );
+
+    println!("\n=== CLIF Byte-List Packed (#645): 64 KiB Escaping, I/O, and Arena Promotion ===");
+    print_header();
+
+    let escape = run_probe("escape_64kib", LEN, 1, &escape_source);
+    let io = run_probe("fs_read_64kib", LEN, 1, &io_source);
+    let arena = run_probe("arena_promote_64kib", LEN, 1, &arena_source);
+
+    for result in [&escape, &io, &arena] {
+        assert_eq!(
+            result.value, expected,
+            "{}: expected checksum {expected}, got {}",
+            result.label, result.value
+        );
+        print_row(result, LEN as usize);
+    }
+
+    #[cfg(feature = "clif-test-counters")]
+    {
+        let len = LEN as usize;
+        for result in [&escape, &io, &arena] {
+            let total_req = result.stats.requested_bytes;
+            let live_buf = result.stats.buf_live_bytes();
+            let req_per_byte = total_req as f64 / len as f64;
+            let live_per_byte = live_buf as f64 / len as f64;
+            assert!(
+                req_per_byte < 3.0,
+                "{}: requested {total_req} B ({req_per_byte:.2} B/byte) must be strictly < 3 B/byte (never 16 B/byte)",
+                result.label
+            );
+            assert!(
+                live_per_byte < 3.0,
+                "{}: live buffer {live_buf} B ({live_per_byte:.2} B/byte) must be strictly < 3 B/byte",
+                result.label
+            );
+        }
+        // `fs.read_bytes()` allocates a single exact-fit 1 B/byte packed buffer
+        // with zero geometric growth overhead (small remainder is Norma's path/opener buffer).
+        assert_eq!(
+            io.stats.buf_superseded_bytes, 0,
+            "fs.read_bytes() of 64 KiB must not grow/supersede buffers"
+        );
+        assert!(
+            io.stats.buf_live_bytes() <= len + 256,
+            "fs.read_bytes() of 64 KiB allocated {} live buffer bytes (expected ~{len})",
+            io.stats.buf_live_bytes()
+        );
     }
 }

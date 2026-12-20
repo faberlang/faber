@@ -227,6 +227,7 @@ class IrRvalue {
     let IrConstExpr ∪ none repeat_len
     let IrType ∪ none result_ty
     let int vtable_trait_impl_id = -1
+    let list<IrType> agg_type_args = []
 }
 
 @ public
@@ -1900,6 +1901,7 @@ fn decode_rvalue(value rv_node) → IrRvalue {
             mut string akind ← "unknown"
             mut int adt_id ← -1
             mut int vid ← -1
+            mut list<IrType> agg_targs ← []
             mut list<IrOperand> ops ← []
 
             for from as_list(pair[1]) let aitem {
@@ -1931,6 +1933,13 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                             else {
                                 akind ← "adt"
                                 adt_id ← as_int(value.get(tref, "id"), -1)
+                                let value gens_v ← unwrap_node(value.get(tref, "generics"))
+
+                                if gens_v ⊨ map<string, value> {
+                                    for from as_list(value.get(gens_v, "types")) let tv {
+                                        agg_targs.append(decode_type(tv))
+                                    }
+                                }
                             }
                         }
                         else {
@@ -1959,6 +1968,14 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                         }
                     }
 
+                    let value gens_v ← unwrap_node(value.get(adt_k, "generics"))
+
+                    if gens_v ⊨ map<string, value> {
+                        for from as_list(value.get(gens_v, "types")) let tv {
+                            agg_targs.append(decode_type(tv))
+                        }
+                    }
+
                     let value vv ← value.get(adt_k, "variant_id")
 
                     if vv ⊭ none {
@@ -1970,7 +1987,7 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                 akind ← as_string(ak, "").lowercase()
             }
 
-            return IrRvalue { kind ← "aggregate", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← adt_id, variant_id ← vid, agg_kind ← akind, agg_ops ← ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null }
+            return IrRvalue { kind ← "aggregate", op1 ← null, op2 ← null, binop ← "", unop ← "", cast_ty ← null, cast_kind ← "", adt_def_id ← adt_id, variant_id ← vid, agg_kind ← akind, agg_ops ← ops, place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← null, agg_type_args ← agg_targs }
         }
     }
 

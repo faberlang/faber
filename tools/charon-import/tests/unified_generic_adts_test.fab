@@ -1,0 +1,251 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end CLI verification for generic ADT monomorphization (Issue #1016).
+# Uses the native CLIF `charon-import` binary (overridable via `CHARON_IMPORT_BIN`)
+# to verify through the live CLI entry point:
+#   - Generic struct `MemoTable<T>` with `BTreeMap`/`BTreeSet` fields instantiated at
+#     both `Option<u128>` and `(Option<i128>, Option<i128>)`, manual `impl<T> Default`,
+#     `&mut self` / `&self` methods, wrapped in `BaseCache`
+#   - Nested & multi-param generic structs (`Guard<E>`, `FlowEntry<T, V>`,
+#     `FlowFacts<V, E>`, `FlowSnapshot(FlowFacts<u32, i64>)`, `State<A, B, C>`)
+#   - Generic multi-variant enum (`Either<L, R>`) and recursive generic enum
+#     (`Node<T>` with `Box<Node<T>>`) with `match`
+#   - Fail-closed negative control for uninstantiated generic ADT (`bad_uninst`)
+#     with exit 65 and `stage: "lower"`, `reason: "generic_type_unsupported"`
+#   - Exact stdout parity vs `rustc` across all positive cases.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command: §"(argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn expect_translate_ok(string bin, list<string> args, string dest, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ 0 {
+        throw "§ translate failed (exit §):\nstdout: §\nstderr: §"(label, res.status, res.stdout, res.stderr)
+    }
+
+    let json doc ← json_codec.parse(res.stdout.trim())
+    let value obj ← doc ↦ value
+    require_true(value.get(obj, "ok") ↦ bool ⊥ false, label + " ok")
+    require_true(value.get(obj, "verified") ↦ bool ⊥ false, label + " verified")
+}
+
+fn expect_refused(string bin, list<string> args, string dest, string expected_stage, string expected_reason, int expected_exit, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ expected_exit {
+        throw "§ expected exit §, got §:\nstdout: §\nstderr: §"(label, expected_exit, res.status, res.stdout, res.stderr)
+    }
+
+    require_true(¬ fs.exists(dest), label + " left no partial dest")
+    let json doc ← json_codec.parse(res.stderr.trim())
+    let value obj ← doc ↦ value
+    let string got_stage ← value.get(obj, "stage") ↦ string ⊥ ""
+    let string got_reason ← value.get(obj, "reason") ↦ string ⊥ ""
+    require_true(got_stage ≡ expected_stage, "§ expected stage `§`, got `§`"(label, expected_stage, got_stage))
+    require_true(got_reason ≡ expected_reason, "§ expected reason `§`, got `§`"(label, expected_reason, got_reason))
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn resolve_bin(string work_dir) → string ⇥ string {
+    let string env_bin ← process.read_env("CHARON_IMPORT_BIN") ⁇ ""
+
+    if env_bin.length() ≻ 0 {
+        return env_bin
+    }
+
+    let string bin_dir ← fs.join([work_dir, "bin"])
+
+    do {
+        fs.create_dir(bin_dir)
+    }
+    catch err {
+        throw "failed to create bin dir: §"(err)
+    }
+
+    let RunResult built ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", bin_dir, "tools/charon-import/src/main.fab"])
+
+    if built.status ≢ 0 {
+        throw "failed to build native charon-import:\n§"(built.stderr)
+    }
+
+    return fs.join([bin_dir, "charon-import"])
+}
+
+fn run_rustc_oracle(string work_dir, string crate_dir) → string ⇥ string {
+    let string rlib_path ← fs.join([work_dir, "libgeneric_adts.rlib"])
+    let string rs_path ← fs.join([work_dir, "oracle.rs"])
+    let string exe_path ← fs.join([work_dir, "oracle"])
+    let string lib_rs ← fs.join([crate_dir, "src", "lib.rs"])
+    let string rs_src ← «use charon_generic_adts_fixture::*;↵fn main() {↵    println!("memo0={}", run_memo_cache(0));↵    println!("memo7={}", run_memo_cache(7));↵    println!("flow4={}", run_nested_flow(4));↵    println!("flow12={}", run_nested_flow(12));↵    println!("enum={}", run_generic_enums(5, 9));↵    println!("enum_neg={}", run_generic_enums(-3, 4));↵}↵»
+
+    do {
+        fs.write_file(rs_path, rs_src)
+    }
+    catch err {
+        throw "failed to write rustc oracle: §"(err)
+    }
+
+    let RunResult rlib_res ← run_cmd(["rustc", "--edition", "2021", "--crate-type", "rlib", lib_rs, "-o", rlib_path])
+
+    if rlib_res.status ≢ 0 {
+        throw "rustc rlib compile failed:\n§"(rlib_res.stderr)
+    }
+
+    let RunResult bin_res ← run_cmd(["rustc", "--edition", "2021", "--extern", "charon_generic_adts_fixture=" + rlib_path, rs_path, "-o", exe_path])
+
+    if bin_res.status ≢ 0 {
+        throw "rustc oracle compile failed:\n§"(bin_res.stderr)
+    }
+
+    let RunResult run_res ← run_cmd([exe_path])
+
+    if run_res.status ≢ 0 {
+        throw "rustc oracle run failed:\n§"(run_res.stderr)
+    }
+
+    return run_res.stdout.trim()
+}
+
+fn main_run() → void ⇥ string {
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-1016-test-§"(process.pid())])
+    cleanup_temp(work_dir)
+
+    do {
+        fs.create_dir(work_dir)
+    }
+    catch err {
+        throw "failed to create work dir: §"(err)
+    }
+
+    do {
+        let string bin ← resolve_bin(work_dir)
+        let string fix_dir ← "fixtures/charon/generic_adts"
+        let string memo_llbc ← fs.join([fix_dir, "run_memo_cache.llbc.json"])
+        let string flow_llbc ← fs.join([fix_dir, "run_nested_flow.llbc.json"])
+        let string enum_llbc ← fs.join([fix_dir, "run_generic_enums.llbc.json"])
+        let string bad_llbc ← fs.join([fix_dir, "bad_uninst.llbc.json"])
+
+        # 1. Positive generic ADT monomorphization cases through live CLI
+        expect_translate_ok(bin, ["--input", memo_llbc, "--root", "charon_generic_adts_fixture::run_memo_cache", "--profile", "unified"], fs.join([work_dir, "run_memo_cache"]), "run_memo_cache")
+        expect_translate_ok(bin, ["--input", flow_llbc, "--root", "charon_generic_adts_fixture::run_nested_flow", "--profile", "unified"], fs.join([work_dir, "run_nested_flow"]), "run_nested_flow")
+        expect_translate_ok(bin, ["--input", enum_llbc, "--root", "charon_generic_adts_fixture::run_generic_enums", "--profile", "unified"], fs.join([work_dir, "run_generic_enums"]), "run_generic_enums")
+
+        # 2. Assert deterministic monomorphized type names
+        let string memo_src ← fs.read_file(fs.join([work_dir, "run_memo_cache", "src", "types.fab"])) ⊥ ""
+        require_true(memo_src.contains("union Option_u128"), "emits Option_u128")
+        require_true(memo_src.contains("union Option_i128"), "emits Option_i128")
+        require_true(memo_src.contains("class MemoTable__Option_u128"), "emits MemoTable__Option_u128")
+        require_true(memo_src.contains("class MemoTable__Tuple2_Option_i128_Option_i128"), "emits MemoTable__Tuple2_Option_i128_Option_i128")
+        require_true(memo_src.contains("class BaseCache"), "emits BaseCache")
+
+        let string flow_types ← fs.read_file(fs.join([work_dir, "run_nested_flow", "src", "types.fab"])) ⊥ ""
+        require_true(flow_types.contains("class Guard__i64"), "emits Guard__i64")
+        require_true(flow_types.contains("class FlowEntry__Guard_i64_u32"), "emits FlowEntry__Guard_i64_u32")
+        require_true(flow_types.contains("class FlowFacts__u32_i64"), "emits FlowFacts__u32_i64")
+        require_true(flow_types.contains("class FlowSnapshot"), "emits FlowSnapshot")
+        require_true(flow_types.contains("class State__u32_i64_bool"), "emits State__u32_i64_bool")
+
+        let string enum_src ← fs.read_file(fs.join([work_dir, "run_generic_enums", "src", "generated.fab"])) ⊥ ""
+        require_true(enum_src.contains("union Either__i64_u32"), "emits Either__i64_u32")
+        require_true(enum_src.contains("union Node__i64"), "emits Node__i64")
+
+        # 3. Negative control: uninstantiated generic ADT function fails closed
+        expect_refused(bin, ["--input", bad_llbc, "--root", "charon_generic_adts_fixture::bad_uninst", "--profile", "unified"], fs.join([work_dir, "bad_uninst"]), "lower", "generic_type_unsupported", 65, "bad_uninst")
+
+        # 4. Differential stdout parity vs `rustc`
+        let string expected ← run_rustc_oracle(work_dir, fix_dir)
+        let string driver_path ← fs.join([work_dir, "driver.fab"])
+        let string driver_src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./run_memo_cache/src/lib" let mc↵import from "./run_nested_flow/src/lib" let nf↵import from "./run_generic_enums/src/generated" let ge↵main {↵    console.out ⇇ "memo0=§\n"(mc.run_memo_cache(0))↵    console.out ⇇ "memo7=§\n"(mc.run_memo_cache(7))↵    console.out ⇇ "flow4=§\n"(nf.run_nested_flow(4))↵    console.out ⇇ "flow12=§\n"(nf.run_nested_flow(12))↵    console.out ⇇ "enum=§\n"(ge.run_generic_enums(5, 9))↵    console.out ⇇ "enum_neg=§\n"(ge.run_generic_enums(-3, 4))↵}↵»
+
+        do {
+            fs.write_file(driver_path, driver_src)
+        }
+        catch err {
+            throw "failed to write parity driver: §"(err)
+        }
+
+        let RunResult fab_res ← run_cmd(["fsh", driver_path])
+
+        if fab_res.status ≢ 0 {
+            throw "CLIF parity driver failed (exit §):\n§"(fab_res.status, fab_res.stderr)
+        }
+
+        let string got ← fab_res.stdout.trim()
+        require_true(got ≡ expected, "parity mismatch:\nexpected:\n§\ngot:\n§"(expected, got))
+        cleanup_temp(work_dir)
+    }
+    catch err {
+        cleanup_temp(work_dir)
+        throw err
+    }
+}
+
+main {
+    do {
+        main_run()
+        console.out ⇇ "unified_generic_adts_test: PASS\n"
+    }
+    catch err {
+        console.warn_line("unified_generic_adts_test: FAIL: §"(err))
+        process.exit_process(1)
+    }
+}

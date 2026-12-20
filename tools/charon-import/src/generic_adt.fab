@@ -1,0 +1,242 @@
++++ toml
+locale = "en"
+
++++ faber
+# Generic ADT monomorphization helpers for `charon-import` (Issue #1016).
+# Provides collision-free recursive type instantiation keys, free type-variable
+# detection, deterministic Faber identifier mangling, recursive `TypeVar`
+# substitution, and unboxed cycle key extraction without coupling to trait lowering.
+
+import from "./ir_decode"
+
+@ public
+const int MAX_GENERIC_ADT_DEPTH = 32
+
+@ public
+fn ir_type_spec_key(ir_decode.IrType ty) → string {
+    mut list<string> parts ← [ty.kind, ty.scalar_name, "§"(ty.adt_def_id), ty.builtin, ty.raw_kind, when ty.is_mut then "M" else "I", when ty.is_dyn_trait then "D§"(ty.dyn_trait_id) else "", when ty.has_array_len then "N§"(ty.array_len) else "", when ty.type_var_db ≽ 0 or ty.type_var_index ≽ 0 then "V§_§"(ty.type_var_db, ty.type_var_index) else ""]
+
+    if ty.elem ≢ null {
+        parts.append("E(§)"(ir_type_spec_key(ty.elem)))
+    }
+
+    if ty.type_args.length() ≻ 0 {
+        mut list<string> tparts ← []
+
+        for from ty.type_args let arg {
+            tparts.append(ir_type_spec_key(arg))
+        }
+
+        parts.append("A[§]"(tparts.join(",")))
+    }
+
+    if ty.const_args.length() ≻ 0 {
+        parts.append("C[§]"(ty.const_args.join(",")))
+    }
+
+    return parts.join(":")
+}
+
+@ public
+fn build_adt_spec_key(int adt_def_id, list<ir_decode.IrType> type_args) → string {
+    if type_args.length() ≡ 0 {
+        return "§"(adt_def_id)
+    }
+
+    mut list<string> parts ← ["§"(adt_def_id)]
+
+    for from type_args let ta {
+        parts.append("T:§"(ir_type_spec_key(ta)))
+    }
+
+    return parts.join("|")
+}
+
+@ public
+fn has_free_type_var(ir_decode.IrType ty) → bool {
+    if ty.kind ≡ "type_var" then return true
+
+    if ty.elem ≢ null and has_free_type_var(ty.elem) then return true
+
+    for from ty.type_args let ta {
+        if has_free_type_var(ta) then return true
+    }
+
+    return false
+}
+
+@ public
+fn subst_ir_type(ir_decode.IrType ty, list<ir_decode.IrType> type_args) → ir_decode.IrType {
+    if ty.kind ≡ "type_var" {
+        if ty.type_var_db ≡ 0 and ty.type_var_index ≽ 0 and ty.type_var_index ≺ type_args.length() {
+            return type_args[ty.type_var_index]
+        }
+
+        if ty.type_var_db ≺ 0 and type_args.length() ≡ 1 {
+            return type_args[0]
+        }
+
+        return ty
+    }
+
+    if (ty.kind ≡ "ref" or ty.kind ≡ "raw_ptr" or ty.kind ≡ "array" or ty.kind ≡ "slice") and ty.elem ≢ null {
+        let ir_decode.IrType se ← subst_ir_type(ty.elem, type_args)
+        return ir_decode.IrType { kind ← ty.kind, scalar_name ← ty.scalar_name, adt_def_id ← ty.adt_def_id, builtin ← ty.builtin, type_args ← ty.type_args, const_args ← ty.const_args, elem ← se, array_len ← ty.array_len, has_array_len ← ty.has_array_len, is_mut ← ty.is_mut, raw_kind ← ty.raw_kind, is_generic ← has_free_type_var(se), type_var_db ← ty.type_var_db, type_var_index ← ty.type_var_index, is_dyn_trait ← ty.is_dyn_trait, dyn_trait_id ← ty.dyn_trait_id }
+    }
+
+    if ty.kind ≡ "tuple" or ty.kind ≡ "adt" {
+        if ty.type_args.length() ≡ 0 then return ty
+
+        mut list<ir_decode.IrType> next_args ← []
+        mut bool any_gen ← false
+
+        for from ty.type_args let ta {
+            let ir_decode.IrType sta ← subst_ir_type(ta, type_args)
+
+            if has_free_type_var(sta) {
+                any_gen ← true
+            }
+
+            next_args.append(sta)
+        }
+
+        return ir_decode.IrType { kind ← ty.kind, scalar_name ← ty.scalar_name, adt_def_id ← ty.adt_def_id, builtin ← ty.builtin, type_args ← next_args, const_args ← ty.const_args, elem ← ty.elem, array_len ← ty.array_len, has_array_len ← ty.has_array_len, is_mut ← ty.is_mut, raw_kind ← ty.raw_kind, is_generic ← any_gen, type_var_db ← ty.type_var_db, type_var_index ← ty.type_var_index, is_dyn_trait ← ty.is_dyn_trait, dyn_trait_id ← ty.dyn_trait_id }
+    }
+
+    return ty
+}
+
+fn sanitize_tag(string raw, string fallback) → string {
+    if raw.length() ≡ 0 then return fallback
+
+    ref list<b8> bytes ← raw.bytes()
+    mut list<b8> out ← []
+
+    for from bytes let rb {
+        let int b ← (rb ↦ u8) ↦ int
+        let bool ok_ch ← (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 95
+
+        if ok_ch {
+            out.append(rb)
+        }
+        else {
+            let u8 us ← 95
+            out.append(us ↦ b8)
+        }
+    }
+
+    let string cleaned ← out ↦ string ⊥ fallback
+
+    if cleaned.length() ≡ 0 then return fallback
+
+    return cleaned
+}
+
+@ public
+fn short_type_tag(ir_decode.IrEnv env, ir_decode.IrType ty) → string {
+    if ty.kind ≡ "unit" then return "unit"
+
+    if ty.kind ≡ "never" then return "never"
+
+    if ty.kind ≡ "scalar" then return sanitize_tag(ty.scalar_name, "scalar")
+
+    if ty.kind ≡ "ref" and ty.elem ≢ null {
+        let string pfx ← when ty.is_mut then "mutref_" else "ref_"
+        return pfx + short_type_tag(env, ty.elem)
+    }
+
+    if (ty.kind ≡ "slice" or ty.kind ≡ "array") and ty.elem ≢ null {
+        return "list_" + short_type_tag(env, ty.elem)
+    }
+
+    if ty.kind ≡ "tuple" {
+        mut list<string> tparts ← []
+
+        for from ty.type_args let ta {
+            tparts.append(short_type_tag(env, ta))
+        }
+
+        if tparts.length() ≡ 0 then return "Tuple0"
+
+        return "Tuple§_§"(tparts.length(), tparts.join("_"))
+    }
+
+    if ty.kind ≡ "adt" {
+        let string full_path ← ir_decode.strip_inst_suffix(env.type_paths.get("§"(ty.adt_def_id)) ⁇ "")
+        mut string base ← when ty.builtin.length() ≻ 0 then ty.builtin else "Adt§"(ty.adt_def_id)
+
+        if full_path.length() ≻ 0 {
+            let list<string> segs ← full_path.split("::")
+
+            if segs.length() ≻ 0 {
+                let string last ← segs[segs.length() - 1]
+
+                if last.length() ≻ 0 {
+                    base ← last
+                }
+            }
+        }
+
+        let string sbase ← sanitize_tag(base, "Adt")
+
+        if ty.type_args.length() ≡ 0 then return sbase
+
+        mut list<string> aparts ← []
+
+        for from ty.type_args let ta {
+            aparts.append(short_type_tag(env, ta))
+        }
+
+        return "§_§"(sbase, aparts.join("_"))
+    }
+
+    return "T"
+}
+
+@ public
+fn build_adt_spec_faber_name(string base_short_name, ir_decode.IrEnv env, list<ir_decode.IrType> type_args) → string {
+    let string base ← sanitize_tag(base_short_name, "GenericAdt")
+
+    if type_args.length() ≡ 0 then return base
+
+    mut list<string> tags ← []
+
+    for from type_args let ta {
+        tags.append(short_type_tag(env, ta))
+    }
+
+    return "§__§"(base, tags.join("_"))
+}
+
+fn is_box_ir_type(ir_decode.IrType ty, ir_decode.IrEnv env) → bool {
+    if ty.kind ≢ "adt" then return false
+
+    if ty.builtin ≡ "Box" then return true
+
+    let string p ← ir_decode.strip_inst_suffix(env.type_paths.get("§"(ty.adt_def_id)) ⁇ "")
+    return p ≡ "alloc::boxed::Box" or p ≡ "std::boxed::Box"
+}
+
+@ public
+fn collect_unboxed_adt_spec_keys(ir_decode.IrType ty, ir_decode.IrEnv env, mut list<string> out) → void {
+    if ty.kind ≡ "adt" {
+        if is_box_ir_type(ty, env) then return
+
+        if ty.adt_def_id ≽ 0 {
+            out.append(build_adt_spec_key(ty.adt_def_id, ty.type_args))
+        }
+
+        return
+    }
+
+    if ty.kind ≡ "array" and ty.elem ≢ null {
+        collect_unboxed_adt_spec_keys(ty.elem, env, mut out)
+        return
+    }
+
+    if ty.kind ≡ "tuple" {
+        for from ty.type_args let ta {
+            collect_unboxed_adt_spec_keys(ta, env, mut out)
+        }
+    }
+}

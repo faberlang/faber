@@ -123,15 +123,18 @@ fn direct_byte_sink_lowers_to_one_in_place_encoded_append_without_an_encoded_lis
                 big,
             );
             assert!(
-                references(&bytes, crate::abi::LIST_APPEND_ENCODED_BYTES.name),
+                references(
+                    &bytes,
+                    crate::abi::PACKED_BYTE_LIST_APPEND_ENCODED_BYTES.name
+                ),
                 "{primitive:?} {width:?} big={big}: the fused append is called"
             );
             assert!(
-                !references(&bytes, crate::abi::SCALAR_BYTES.name),
+                !references(&bytes, crate::abi::PACKED_BYTE_LIST_SCALAR_BYTES.name),
                 "{primitive:?} {width:?} big={big}: no encoded list is allocated"
             );
             assert!(
-                !references(&bytes, crate::abi::LIST_ENCODE_BYTES.name),
+                !references(&bytes, crate::abi::PACKED_BYTE_LIST_ENCODE_BYTES.name),
                 "{primitive:?} {width:?} big={big}: no bulk list encode is called"
             );
         }
@@ -148,6 +151,6 @@ fn an_ordinary_byte_append_never_takes_the_fused_encode() {
     let bytes = object_bytes(&types, list, vacuum, byte, MirCollectionOp::Append, false);
     assert!(!references(
         &bytes,
-        crate::abi::LIST_APPEND_ENCODED_BYTES.name
+        crate::abi::PACKED_BYTE_LIST_APPEND_ENCODED_BYTES.name
     ));
 }

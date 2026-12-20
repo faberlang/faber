@@ -2022,7 +2022,7 @@ fn remaining_classified_refusals() {
     let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let void = MirType::semantic(types.primitive(Primitive::Void));
     let string = types.primitive(Primitive::String);
-    let optional_string = MirType::semantic(types.intern(Type::Option(string)));
+    let _optional_string = MirType::semantic(types.intern(Type::Option(string)));
     let u32ty = int_ty(&mut types, NumericWidth::U32);
     let atomic = MirType::semantic(types.atomic(u32ty.semantic_id()));
     let i128ty = int_ty(&mut types, NumericWidth::SignedBits(128));
@@ -2049,7 +2049,7 @@ fn remaining_classified_refusals() {
     let tensor = MirType::semantic(types.tensor_with_shape(int.semantic_id(), shape));
     let byte = types.intern(Type::Bits(radix_types::BitsWidth::B8));
     let bytes = types.intern(Type::Array(byte));
-    let bytes_ref = MirType::semantic(
+    let _bytes_ref = MirType::semantic(
         types.intern(Type::Ref(radix_types::SemanticMutability::Immutable, bytes)),
     );
     let vector_byte = types.sized_numeric(Primitive::Int, NumericWidth::I8);
@@ -2433,31 +2433,10 @@ fn remaining_classified_refusals() {
     }
     let cases = vec![
         (
-            MirIntrinsic::FormatString { template: symbol },
-            vec![MirOperand::Place(place(2))],
-            MirType::semantic(string),
-            "runtime-call-format",
-        ),
-        (
             MirIntrinsic::Panic,
             vec![MirOperand::Place(place(2))],
             MirType::semantic(types.primitive(Primitive::Never)),
             "runtime-call-panic-format",
-        ),
-        (
-            MirIntrinsic::Convert(radix_mir::MirConversion {
-                store: None,
-                flavor: radix_mir::MirConversionFlavor::Runtime,
-                source_ty: int,
-                target_ty: int,
-                params: vec![],
-                recovery: Some(operand(0)),
-                recovery_block: None,
-                struct_defaults: vec![],
-            }),
-            vec![operand(1)],
-            int,
-            "runtime-call-convert",
         ),
         (
             MirIntrinsic::TypeCheck(radix_mir::MirTypeCheckOp {
@@ -2473,18 +2452,6 @@ fn remaining_classified_refusals() {
             vec![MirOperand::Place(place(2))],
             u32ty,
             "runtime-call-atomic",
-        ),
-        (
-            MirIntrinsic::CharClassification(radix_types::CharClassification::Digit),
-            vec![MirOperand::Place(place(2))],
-            boolean,
-            "runtime-call-char",
-        ),
-        (
-            MirIntrinsic::TextBytesView,
-            vec![MirOperand::Constant(MirConstant::String(symbol))],
-            bytes_ref,
-            "runtime-call-text",
         ),
         (
             MirIntrinsic::Suspend,
@@ -2571,37 +2538,10 @@ fn remaining_classified_refusals() {
             "runtime-call-assert",
         ),
         (
-            MirIntrinsic::FormatValue { spec: symbol },
-            vec![operand(1)],
-            MirType::semantic(string),
-            "runtime-call-format",
-        ),
-        (
-            MirIntrinsic::Collection(radix_types::MirCollectionOp::IsEmpty),
-            vec![MirOperand::Place(place(2))],
-            boolean,
-            "runtime-call-collection",
-        ),
-        (
             MirIntrinsic::ChannelSetOpener,
             vec![],
             void,
             "runtime-call-channel",
-        ),
-        (
-            MirIntrinsic::Pow,
-            vec![
-                MirOperand::Constant(MirConstant::Float(2.0)),
-                MirOperand::Constant(MirConstant::Float(3.0)),
-            ],
-            float,
-            "runtime-call-pow",
-        ),
-        (
-            MirIntrinsic::Duplicate,
-            vec![operand(1)],
-            int,
-            "runtime-call-duplicate",
         ),
         (
             MirIntrinsic::DeviceBlock(MirDeviceBlockOp::Deliver { sync: false }),
@@ -2622,22 +2562,10 @@ fn remaining_classified_refusals() {
             "runtime-call-tensor",
         ),
         (
-            MirIntrinsic::ReadAll,
-            vec![],
-            optional_string,
-            "runtime-call-read",
-        ),
-        (
             MirIntrinsic::GpuBuiltin(radix_types::MirKernelBuiltin::GlobalInvocationX),
             vec![],
             u32ty,
             "runtime-call-gpu",
-        ),
-        (
-            MirIntrinsic::WordBit(radix_types::WordBitOp::Clz),
-            vec![operand(1)],
-            int,
-            "runtime-call-word-bit",
         ),
         (
             MirIntrinsic::Provider(MirProvider {

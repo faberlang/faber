@@ -343,6 +343,7 @@ fn encode_op(op: &Op) -> Sexp {
         ]),
         Op::StackAddr(slot) => list(vec![sym("stack.addr"), slot_sym(*slot)]),
         Op::DataAddr(data) => list(vec![sym("data.addr"), data_sym(*data)]),
+        Op::FuncAddr(func) => list(vec![sym("func.addr"), fn_sym(*func)]),
         Op::PtrAdd { base, offset } => list(vec![sym("ptr.add"), val_sym(*base), val_sym(*offset)]),
         Op::Load {
             addr,
@@ -742,6 +743,9 @@ fn parse_op(sexp: &Sexp) -> Result<Op, CodecError> {
         }
         "data.addr" if items.len() == 2 => {
             Ok(Op::DataAddr(DataId(parse_prefixed_id(&items[1], "data")?)))
+        }
+        "func.addr" if items.len() == 2 => {
+            Ok(Op::FuncAddr(FuncId(parse_prefixed_id(&items[1], "fn")?)))
         }
         "ptr.add" if items.len() == 3 => Ok(Op::PtrAdd {
             base: ValId(parse_prefixed_id(&items[1], "v")?),

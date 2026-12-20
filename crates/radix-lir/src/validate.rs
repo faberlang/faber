@@ -790,6 +790,16 @@ fn validate_inst(
             }
             check_single(Ty::Ptr, errors);
         }
+        Op::FuncAddr(callee) => {
+            if !funcs.contains_key(callee) {
+                errors.push(ValidationError::UnknownCallee {
+                    func: func.name.clone(),
+                    block,
+                    callee: *callee,
+                });
+            }
+            check_single(Ty::Ptr, errors);
+        }
         Op::PtrAdd { base, offset } => {
             if let (Some(bt), Some(ot)) = (lookup(*base, errors), lookup(*offset, errors)) {
                 if bt != Ty::Ptr || ot != Ty::I64 {

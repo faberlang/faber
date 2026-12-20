@@ -713,6 +713,11 @@ fn validate_inst(program.Function func, int bid, ir.Inst inst, map<int, types.Ty
 
             check_single_res(fname, bid, inst, variant Ptr, mut errors)
         }
+        case FuncAddr let callee {
+            if ¬ funcs.has(callee) then errors.append(variant UnknownCallee { func ← fname, block ← bid, callee ← callee })
+
+            check_single_res(fname, bid, inst, variant Ptr, mut errors)
+        }
         case PtrAdd let base, offset {
             let types.Ty ∪ none bt ← lookup_val(fname, bid, base, available, mut errors)
             let types.Ty ∪ none ot ← lookup_val(fname, bid, offset, available, mut errors)

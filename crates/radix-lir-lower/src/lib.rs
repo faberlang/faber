@@ -2127,13 +2127,14 @@ fn lower_function(
                     if matches!(
                         call.intrinsic,
                         radix_mir::MirIntrinsic::Atomic(_)
-                            | radix_mir::MirIntrinsic::CharClassification(_)
-                            | radix_mir::MirIntrinsic::TextBytesView
                             | radix_mir::MirIntrinsic::Suspend
                             | radix_mir::MirIntrinsic::ThreadReduce(_)
                             | radix_mir::MirIntrinsic::Scan(_)
                             | radix_mir::MirIntrinsic::Complex(_)
-                            | radix_mir::MirIntrinsic::ShapedCompare(_)
+                    ) || matches!(
+                        &call.intrinsic,
+                        radix_mir::MirIntrinsic::ShapedCompare(cmp)
+                            if matches!(cmp.family, radix_types::shaped_compare::ShapedFamily::Tensor)
                     ) =>
                 {
                     return Err(refuse(emit::intrinsic_family(&call.intrinsic), &name));
@@ -3075,7 +3076,10 @@ fn alloc_storage(
         }
         ValueRepr::RuntimeArray(info) => {
             let slot = lowerer.alloc_slot(Ty::Ptr);
-            Ok(LocalStorage::RuntimeArray { slot, info: *info })
+            Ok(LocalStorage::RuntimeArray {
+                slot,
+                info: info.clone(),
+            })
         }
         ValueRepr::Handle(kind) => {
             let slot = lowerer.alloc_slot(Ty::Ptr);
@@ -3167,6 +3171,7 @@ fn lower_call_args(
 
 mod adt;
 mod aggregate;
+mod collections;
 mod emit;
 mod fusion;
 mod layout;

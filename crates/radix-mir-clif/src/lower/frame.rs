@@ -88,6 +88,7 @@ impl FunctionLower<'_, '_> {
             Rep::Pages => abi::TAG_PAGES,
             Rep::Complex => abi::TAG_COMPLEX,
             Rep::List | Rep::Func => abi::TAG_LIST,
+            Rep::PackedBytes => abi::TAG_PACKED_BYTES,
             Rep::Matrix => abi::TAG_MATRIX,
             Rep::Record => abi::TAG_STRUCT,
             Rep::Map
