@@ -41,9 +41,11 @@ def main():
         ("unsupported-const-f64", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets f64)) (block bb0 (inst (res (v0 f64)) (const (f64 1.0))) (ret v0)))))', "unsupported const type: f64"),
         ("unsupported-term-switch", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1))) (bb1))) (block bb1 (inst (res (v1 i32)) (const (i32 +0))) (ret v1)))))', "switch"),
         ("unsupported-data", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "data"),
+        ("unsupported-data-section", b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', ".isr_vector"),
         ("unsupported-imports", b'(lir (schema 1) (name "n") (imports (import imp0 "ext" (sig (cc c) (params) (rets)))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))', "imports"),
         ("unsupported-cmp-float", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp feq v0 v1)) (ret v2)))))', "float cmp"),
         ("unsupported-convert-sitofp", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets f64)) (block bb0 (params (v0 i32)) (inst (res (v1 f64)) (convert sitofp v0 f64)) (ret v1)))))', "sitofp"),
+        ("invalid-fn-section", b'(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "bad section") (block bb0 (ret)))))', "invalid linker section name"),
     ]
     for case_name, payload, needle in refusal_cases:
         refused = subprocess.run(
@@ -56,6 +58,69 @@ def main():
         refusal = json.loads(refused.stderr)
         assert refusal["issue"] == "isa_unsupported_lir", (case_name, refusal)
         assert needle in refusal["message"], (case_name, needle, refusal["message"])
+
+    # Authored (section ".ramfunc") on add-checked.lir must never silently drop placement
+    # (docs/design/lir-wire-v1.md §6.1 / #816 / #902).
+    baseline_bytes = FIXTURE.read_bytes()
+    sig_marker = b"(sig (cc fast) (params ptr i64 i64) (rets i64 i32))"
+    assert baseline_bytes.count(sig_marker) == 1, "fixture missing unique signature line"
+    sectioned_bytes = baseline_bytes.replace(
+        sig_marker,
+        sig_marker + b'\n      (section ".ramfunc")',
+        1,
+    )
+    data_section_payload = b'(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))'
+    for arch, magic, text_marker in [
+        ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe", b"__text"),
+        ("x86_64-unknown-linux-gnu", b"\x7fELF", b".text"),
+    ]:
+        for opt_mode in ["none", "basic"]:
+            base_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=baseline_bytes,
+                capture_output=True,
+                timeout=30,
+            )
+            assert base_res.returncode == 0, (arch, opt_mode, base_res.stderr.decode(errors="replace"))
+            assert base_res.stdout.startswith(magic), (arch, opt_mode, base_res.stdout[:16])
+            assert text_marker in base_res.stdout, (arch, opt_mode, text_marker)
+
+            sec_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=sectioned_bytes,
+                capture_output=True,
+                timeout=30,
+            )
+            assert sec_res.stdout != base_res.stdout, (arch, opt_mode, "authored section was silently dropped")
+            assert sec_res.returncode == 2 and not sec_res.stdout, (
+                arch,
+                opt_mode,
+                sec_res.returncode,
+                len(sec_res.stdout),
+                sec_res.stderr.decode(errors="replace"),
+            )
+            refusal = json.loads(sec_res.stderr)
+            assert refusal["kind"] == "refusal", (arch, opt_mode, refusal)
+            assert refusal["issue"] == "isa_unsupported_lir", (arch, opt_mode, refusal)
+            assert "fn0" in refusal["message"] and ".ramfunc" in refusal["message"], (arch, opt_mode, refusal)
+
+            dsec_res = subprocess.run(
+                [str(PLUGIN), "emit", "--arch", arch, "--opt", opt_mode],
+                input=data_section_payload,
+                capture_output=True,
+                timeout=30,
+            )
+            assert dsec_res.returncode == 2 and not dsec_res.stdout, (
+                arch,
+                opt_mode,
+                dsec_res.returncode,
+                len(dsec_res.stdout),
+                dsec_res.stderr.decode(errors="replace"),
+            )
+            drefusal = json.loads(dsec_res.stderr)
+            assert drefusal["kind"] == "refusal", (arch, opt_mode, drefusal)
+            assert drefusal["issue"] == "isa_unsupported_lir", (arch, opt_mode, drefusal)
+            assert "data0" in drefusal["message"] and ".isr_vector" in drefusal["message"], (arch, opt_mode, drefusal)
 
     with tempfile.TemporaryDirectory() as tmp:
         tmpdir = Path(tmp)

@@ -56,6 +56,7 @@ class LirBlock {
 class LirFunc {
     let string id
     let string name
+    let string ∪ none section
     mut list<string> param_tys
     mut list<string> ret_tys
     mut list<LirSlot> slots
@@ -601,6 +602,13 @@ fn convert_block(lir_ir.Block src) → LirBlock ⇥ string {
     return LirBlock { id ← block_name(src.id), is_cold ← is_cold, param_names ← pnames, param_tys ← ptys, insts ← insts, term_op ← term_op, term_cond ← term_cond, term_t1 ← term_t1, term_a1 ← term_a1, term_t2 ← term_t2, term_a2 ← term_a2, term_vals ← term_vals, term_trap_kind ← term_trap_kind, term_trap_site ← term_trap_site }
 }
 
+@ public
+fn reject_authored_section(LirFunc f) → void ⇥ string {
+    let string ∪ none sec ← f.section
+
+    if sec ≢ null then throw "unsupported authored section placement on §: §"(f.id, sec)
+}
+
 fn convert_func(lir_prog.Function src) → LirFunc ⇥ string {
     mut list<LirSlot> slots ← []
 
@@ -614,7 +622,7 @@ fn convert_func(lir_prog.Function src) → LirFunc ⇥ string {
         blocks.append(convert_block(b))
     }
 
-    return LirFunc { id ← fn_name(src.id), name ← src.name, param_tys ← map_tys(src.sig.params), ret_tys ← map_tys(src.sig.rets), slots ← slots, blocks ← blocks }
+    return LirFunc { id ← fn_name(src.id), name ← src.name, section ← src.section, param_tys ← map_tys(src.sig.params), ret_tys ← map_tys(src.sig.rets), slots ← slots, blocks ← blocks }
 }
 
 @ public
@@ -628,18 +636,28 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
         throw format_codec_error(err)
     }
 
-    if decoded.data.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: data"
-
-    if decoded.imports.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: imports"
-
     let list<lir_val.ValidationError> errs ← lir_codec.validate(decoded)
 
     if errs.length() ≻ 0 then throw lir_codec.format_error(errs[0])
 
+    # Check authored data-object section placement before the generic data refusal
+    # so callers always see an explicit section refusal rather than dropping placement.
+    for from decoded.data let d {
+        let string ∪ none dsec ← d.section
+
+        if dsec ≢ null then throw "unsupported authored section placement on data§: §"(d.id, dsec)
+    }
+
+    if decoded.data.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: data"
+
+    if decoded.imports.length() ≻ 0 then throw "unsupported LIR section in pure-Faber ISA emitter: imports"
+
     mut list<LirFunc> funcs ← []
 
     for from decoded.functions let f {
-        funcs.append(convert_func(f))
+        let LirFunc converted ← convert_func(f)
+        reject_authored_section(converted)
+        funcs.append(converted)
     }
 
     mut list<string> entry_names ← []

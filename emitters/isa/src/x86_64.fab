@@ -1880,6 +1880,7 @@ fn compile_lir_sexp_to_elf(string payload, bool opt_basic) → list<int> ⇥ str
     mut map<string, int> used_names ← {}
 
     for from prog.funcs let f {
+        lir.reject_authored_section(f)
         let string base ← when f.name.length() ≡ 0 then "faber_fn_" + f.id else lir.sanitize_symbol(f.name)
         let int cnt ← when base ∈ used_names then used_names[base] else 0
         let string sym ← when cnt ≡ 0 then base else base + "_" + f.id
