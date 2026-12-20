@@ -82,6 +82,7 @@ fn horner(mut types.Builder b, types.V x, list<f32> coeffs) → types.V {
     t18 ← t21
     mut int __it_idx_1 ← 0
     mut int __it_rev_2 ← ((coeffs.take((t18) ↦ int ⊥ 0) ⊥ [])).length()
+
     for ∞ {
         if __it_rev_2 ≻ 0 {
             __it_rev_2 ↓
@@ -89,9 +90,11 @@ fn horner(mut types.Builder b, types.V x, list<f32> coeffs) → types.V {
         } else {
             t23 ← null
         }
+
         if (t23) ≡ null {
             break
         }
+
         c ← t23
         t29 ← c
         c_2 ← ir.fn_f32(mut b, t29)
@@ -102,6 +105,7 @@ fn horner(mut types.Builder b, types.V x, list<f32> coeffs) → types.V {
         acc ← t30
         continue
     }
+
     t0 ← acc
     return t0
 }
@@ -238,10 +242,12 @@ fn exp2() → types.Prog {
     t0 ← ir.finish(t45, t46)
     t53 ← false
     return t0
+
     if ¬ (t53) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -614,10 +620,12 @@ fn log() → types.Prog {
     t0 ← ir.finish(t49, t50)
     t56 ← false
     return t0
+
     if ¬ (t56) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -766,10 +774,12 @@ fn log2() → types.Prog {
     t0 ← ir.finish(t72, t73)
     t79 ← false
     return t0
+
     if ¬ (t79) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -868,6 +878,7 @@ fn trig_reduce_large(mut types.Builder b, types.V abs_x) → types.Tuple2_V_V {
     t115 ← types.f32_trig_reduce_large_Builtin
     t18 ← t115
     mut int __it_idx_1 ← 0
+
     for ∞ {
         if __it_idx_1 ≺ (t18).length() {
             let _ __it_el_2 ← (t18)[__it_idx_1]
@@ -876,9 +887,11 @@ fn trig_reduce_large(mut types.Builder b, types.V abs_x) → types.Tuple2_V_V {
         } else {
             t21 ← null
         }
+
         if (t21) ≡ null {
             break
         }
+
         j ← t21.f0
         chunk ← t21.f1
         t30 ← j
@@ -935,6 +948,7 @@ fn trig_reduce_large(mut types.Builder b, types.V abs_x) → types.Tuple2_V_V {
         hi ← t87
         continue
     }
+
     t90 ← hi
     k ← ir.round_even(mut b, t90)
     t93 ← hi
@@ -982,6 +996,7 @@ fn trig_reduce_large_f32_call__cb_44(types.V cb1_c0, list<types.V> cb1_c1, mut t
     idx ← tupled_args.f1
     l_value ← cb1_c0
     mut int __it_idx_1 ← 0
+
     for ∞ {
         if __it_idx_1 ≺ (cb1_c1).length() {
             let _ __it_el_2 ← (cb1_c1)[__it_idx_1]
@@ -990,9 +1005,11 @@ fn trig_reduce_large_f32_call__cb_44(types.V cb1_c0, list<types.V> cb1_c1, mut t
         } else {
             t13 ← null
         }
+
         if (t13) ≡ null {
             break
         }
+
         n ← t13.f0
         limb ← t13.f1
         t21 ← n
@@ -1008,6 +1025,7 @@ fn trig_reduce_large_f32_call__cb_44(types.V cb1_c0, list<types.V> cb1_c1, mut t
         l_value ← t26
         continue
     }
+
     t0 ← l_value
     return t0
 }
@@ -1284,10 +1302,12 @@ fn trig_reduce_large_f32(mut types.Builder b, types.V abs_x) → types.Tuple2_V_
     one ← ir.fn_u32(mut b, 1)
     l_carry ← zero
     limbs ← []
+
     for ∞ {
         for ∞ {
             t50 ← [1011060801, 3680671129, 4113882560, 4230436817, 1313084713, 2734261102]
             mut int __it_idx_1 ← 0
+
             for ∞ {
                 if __it_idx_1 ≺ (t50).length() {
                     t52 ← (t50)[__it_idx_1]
@@ -1295,9 +1315,11 @@ fn trig_reduce_large_f32(mut types.Builder b, types.V abs_x) → types.Tuple2_V_
                 } else {
                     t52 ← null
                 }
+
                 if (t52) ≡ null {
                     break
                 }
+
                 l_word ← t52
                 t58 ← l_word
                 l_word_2 ← ir.fn_u32(mut b, t58)
@@ -1329,22 +1351,27 @@ fn trig_reduce_large_f32(mut types.Builder b, types.V abs_x) → types.Tuple2_V_
                 break
                 continue
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             t89 ← l_carry
             limbs.append(t89)
             t95 ← index
@@ -1529,24 +1556,30 @@ fn trig_reduce_large_f32(mut types.Builder b, types.V abs_x) → types.Tuple2_V_
             return t0
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
 
@@ -1578,6 +1611,7 @@ fn cl_45_p3_fn483(bool cb3_c0, types.V cb3_c1, types.V cb3_c2, mut types.Tuple1_
     mut types.V t32
     b ← tupled_args.f0
     t7 ← cb3_c0
+
     if ¬ (t7) {
         t11 ← cb3_c1
         t6 ← trig_reduce_large(mut b, t11)
@@ -1586,6 +1620,7 @@ fn cl_45_p3_fn483(bool cb3_c0, types.V cb3_c1, types.V cb3_c2, mut types.Tuple1_
         t9 ← cb3_c1
         t6 ← trig_reduce_large_f32(mut b, t9)
     }
+
     n_slow ← t6.f0
     r_slow ← t6.f1
     zero_i ← ir.fn_i32(mut b, 0)
@@ -1639,6 +1674,7 @@ fn guarded__tup_V_V_trig_cb_45(mut types.Builder l_self, types.V cond, bool cb3_
     mut u64 t49 ← 0
     mut types.Ty t50
     mut bool t51 ← false
+
     for ∞ {
         t51 ← false
         t51 ← true
@@ -1648,6 +1684,7 @@ fn guarded__tup_V_V_trig_cb_45(mut types.Builder l_self, types.V cond, bool cb3_
         left_val ← t6
         right_val ← t50
         t12 ← ((left_val) ≡ (right_val))
+
         if ¬ (t12) {
             kind ← types.mk_AssertKind_Eq()
             t16 ← kind
@@ -1656,6 +1693,7 @@ fn guarded__tup_V_V_trig_cb_45(mut types.Builder l_self, types.V cond, bool cb3_
         }
         else {
         }
+
         l_at ← l_self.ops.length() ↦ wrapping<u64>
         t27 ← cond
         t26 ← types.mk_Op_Guard(t27, 0)
@@ -1670,12 +1708,14 @@ fn guarded__tup_V_V_trig_cb_45(mut types.Builder l_self, types.V cond, bool cb3_
         t36 ← t40
         t41 ← ((t36) - (1))
         t35 ← t41
+
         if (t35) ≽ 0 and (t35) ≼ 4294967295 {
             let u32 __tfv ← (t35) ↦ u32 ⊥ 0
             t34 ← types.mk_Result_u32_string_Ok(__tfv)
         } else {
             t34 ← types.mk_Result_u32_string_Err("TryFromIntError")
         }
+
         match t34 {
             case Ok let __uv { len ← __uv }
             case Err let __erv {
@@ -1683,6 +1723,7 @@ fn guarded__tup_V_V_trig_cb_45(mut types.Builder l_self, types.V cond, bool cb3_
                 panic "a short block"
             }
         }
+
         t45 ← cond
         t46 ← len
         t44 ← types.mk_Op_Guard(t45, t46)
@@ -1692,10 +1733,12 @@ fn guarded__tup_V_V_trig_cb_45(mut types.Builder l_self, types.V cond, bool cb3_
         return t0
         break
     }
+
     if ¬ (t51) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -1864,6 +1907,7 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
     t4 ← t204
     t206 ← true
     b ← ir.new(t4)
+
     for ∞ {
         x ← ir.input(b, 0)
         t11 ← x
@@ -1878,6 +1922,7 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
         neg_k ← ir.neg(mut b, t23)
         r ← x
         mut int __it_idx_1 ← 0
+
         for ∞ {
             if __it_idx_1 ≺ (types.PIO2_PARTS).length() {
                 t27 ← (types.PIO2_PARTS)[__it_idx_1]
@@ -1885,9 +1930,11 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
             } else {
                 t27 ← null
             }
+
             if (t27) ≡ null {
                 break
             }
+
             part ← t27
             t33 ← part
             part_2 ← ir.f32_bits(mut b, t33)
@@ -1902,22 +1949,27 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
             break
             continue
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         t41 ← k
         t42 ← types.mk_Ty_I32()
         n_fast ← ir.convert(mut b, t41, t42)
@@ -1976,9 +2028,11 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
         cos_r ← ir.fma(mut b, t119, t120, t121)
         t123 ← outputs.length() ↦ wrapping<u64>
         results ← []
+
         for ∞ {
             t126 ← outputs
             mut int __it_idx_3 ← 0
+
             for ∞ {
                 if __it_idx_3 ≺ (t126).length() {
                     t128 ← (t126)[__it_idx_3]
@@ -1986,11 +2040,14 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
                 } else {
                     t128 ← null
                 }
+
                 if (t128) ≡ null {
                     break
                 }
+
                 cosine ← t128
                 t133 ← cosine
+
                 if ¬ (t133) {
                     n_2 ← n
                 }
@@ -2000,6 +2057,7 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
                     t138 ← one_2
                     n_2 ← ir.add(mut b, t137, t138)
                 }
+
                 one_i ← ir.fn_i32(mut b, 1)
                 two_i ← ir.fn_i32(mut b, 2)
                 zero_i ← ir.fn_i32(mut b, 0)
@@ -2026,6 +2084,7 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
                 t173 ← magnitude
                 result ← ir.select(mut b, t171, t172, t173)
                 t175 ← cosine
+
                 if ¬ (t175) {
                     t178 ← x
                     t179 ← result
@@ -2034,7 +2093,9 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
                 else {
                     result_2 ← result
                 }
+
                 t181 ← float_only
+
                 if ¬ (t181) {
                     result_3 ← result_2
                 }
@@ -2049,10 +2110,12 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
                     t193 ← result_2
                     result_3 ← ir.select(mut b, t191, t192, t193)
                 }
+
                 t196 ← result_3
                 results.append(t196)
                 continue
             }
+
             t206 ← false
             t205 ← true
             t197 ← b
@@ -2061,18 +2124,23 @@ fn trig(list<bool> outputs, bool float_only) → types.Prog {
             t205 ← false
             t206 ← false
             return t0
+
             if ¬ (t205) {
             }
             else {
             }
+
             break
         }
+
         break
     }
+
     if ¬ (t206) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -2163,6 +2231,7 @@ fn exp_clamped_df(mut types.Builder b, types.V x, types.V ∪ none x_lo) → typ
     t30 ← lo
     t31 ← r1
     r ← ir.fma(mut b, t29, t30, t31)
+
     if (x_lo) ≡ null {
         r_2 ← r
     }
@@ -2172,6 +2241,7 @@ fn exp_clamped_df(mut types.Builder b, types.V x, types.V ∪ none x_lo) → typ
         t36 ← x_lo_2
         r_2 ← ir.add(mut b, t35, t36)
     }
+
     t39 ← r_2
     t62 ← types.f32_exp_clamped_df_Builtin()
     t40 ← t62
@@ -2299,6 +2369,7 @@ fn guarded__V_tanh_cb_41(mut types.Builder l_self, types.V cond, types.V cb3_c0,
     mut u64 t49 ← 0
     mut types.Ty t50
     mut bool t51 ← false
+
     for ∞ {
         t51 ← false
         t51 ← true
@@ -2308,6 +2379,7 @@ fn guarded__V_tanh_cb_41(mut types.Builder l_self, types.V cond, types.V cb3_c0,
         left_val ← t6
         right_val ← t50
         t12 ← ((left_val) ≡ (right_val))
+
         if ¬ (t12) {
             kind ← types.mk_AssertKind_Eq()
             t16 ← kind
@@ -2316,6 +2388,7 @@ fn guarded__V_tanh_cb_41(mut types.Builder l_self, types.V cond, types.V cb3_c0,
         }
         else {
         }
+
         l_at ← l_self.ops.length() ↦ wrapping<u64>
         t27 ← cond
         t26 ← types.mk_Op_Guard(t27, 0)
@@ -2330,12 +2403,14 @@ fn guarded__V_tanh_cb_41(mut types.Builder l_self, types.V cond, types.V cb3_c0,
         t36 ← t40
         t41 ← ((t36) - (1))
         t35 ← t41
+
         if (t35) ≽ 0 and (t35) ≼ 4294967295 {
             let u32 __tfv ← (t35) ↦ u32 ⊥ 0
             t34 ← types.mk_Result_u32_string_Ok(__tfv)
         } else {
             t34 ← types.mk_Result_u32_string_Err("TryFromIntError")
         }
+
         match t34 {
             case Ok let __uv { len ← __uv }
             case Err let __erv {
@@ -2343,6 +2418,7 @@ fn guarded__V_tanh_cb_41(mut types.Builder l_self, types.V cond, types.V cb3_c0,
                 panic "a short block"
             }
         }
+
         t45 ← cond
         t46 ← len
         t44 ← types.mk_Op_Guard(t45, t46)
@@ -2352,10 +2428,12 @@ fn guarded__V_tanh_cb_41(mut types.Builder l_self, types.V cond, types.V cb3_c0,
         return t0
         break
     }
+
     if ¬ (t51) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -2447,10 +2525,12 @@ fn tanh() → types.Prog {
     t0 ← ir.finish(t55, t56)
     t63 ← false
     return t0
+
     if ¬ (t63) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -2639,6 +2719,7 @@ fn guarded__V_erf_cb_42(mut types.Builder l_self, types.V cond, types.V cb3_c0, 
     mut u64 t49 ← 0
     mut types.Ty t50
     mut bool t51 ← false
+
     for ∞ {
         t51 ← false
         t51 ← true
@@ -2648,6 +2729,7 @@ fn guarded__V_erf_cb_42(mut types.Builder l_self, types.V cond, types.V cb3_c0, 
         left_val ← t6
         right_val ← t50
         t12 ← ((left_val) ≡ (right_val))
+
         if ¬ (t12) {
             kind ← types.mk_AssertKind_Eq()
             t16 ← kind
@@ -2656,6 +2738,7 @@ fn guarded__V_erf_cb_42(mut types.Builder l_self, types.V cond, types.V cb3_c0, 
         }
         else {
         }
+
         l_at ← l_self.ops.length() ↦ wrapping<u64>
         t27 ← cond
         t26 ← types.mk_Op_Guard(t27, 0)
@@ -2670,12 +2753,14 @@ fn guarded__V_erf_cb_42(mut types.Builder l_self, types.V cond, types.V cb3_c0, 
         t36 ← t40
         t41 ← ((t36) - (1))
         t35 ← t41
+
         if (t35) ≽ 0 and (t35) ≼ 4294967295 {
             let u32 __tfv ← (t35) ↦ u32 ⊥ 0
             t34 ← types.mk_Result_u32_string_Ok(__tfv)
         } else {
             t34 ← types.mk_Result_u32_string_Err("TryFromIntError")
         }
+
         match t34 {
             case Ok let __uv { len ← __uv }
             case Err let __erv {
@@ -2683,6 +2768,7 @@ fn guarded__V_erf_cb_42(mut types.Builder l_self, types.V cond, types.V cb3_c0, 
                 panic "a short block"
             }
         }
+
         t45 ← cond
         t46 ← len
         t44 ← types.mk_Op_Guard(t45, t46)
@@ -2692,10 +2778,12 @@ fn guarded__V_erf_cb_42(mut types.Builder l_self, types.V cond, types.V cb3_c0, 
         return t0
         break
     }
+
     if ¬ (t51) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -2815,10 +2903,12 @@ fn erf() → types.Prog {
     t0 ← ir.finish(t74, t75)
     t82 ← false
     return t0
+
     if ¬ (t82) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -3741,10 +3831,12 @@ fn pow() → types.Prog {
     t0 ← ir.finish(t290, t291)
     t298 ← false
     return t0
+
     if ¬ (t298) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -3786,10 +3878,12 @@ fn rsqrt() → types.Prog {
     t0 ← ir.finish(t16, t17)
     t23 ← false
     return t0
+
     if ¬ (t23) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -4289,6 +4383,7 @@ fn atan2() → types.Prog {
     neg_nl ← ir.neg(mut b, t110)
     mut int __it_cur_1 ← (0) ↦ int
     let int __it_end_1 ← (3) ↦ int
+
     for ∞ {
         if __it_cur_1 ≺ __it_end_1 {
             t114 ← __it_cur_1
@@ -4296,9 +4391,11 @@ fn atan2() → types.Prog {
         } else {
             t114 ← null
         }
+
         if (t114) ≡ null {
             break
         }
+
         t119 ← neg_nl
         t120 ← inv
         t121 ← one
@@ -4310,6 +4407,7 @@ fn atan2() → types.Prog {
         inv ← t122
         continue
     }
+
     t129 ← remainder
     t130 ← inv
     t_err ← ir.mul(mut b, t129, t130)
@@ -4365,6 +4463,7 @@ fn atan2() → types.Prog {
     t196 ← t200
     mut int __it_idx_2 ← 0
     mut int __it_rev_3 ← ((t481.take((t196) ↦ int ⊥ 0) ⊥ [])).length()
+
     for ∞ {
         if __it_rev_3 ≻ 0 {
             __it_rev_3 ↓
@@ -4372,9 +4471,11 @@ fn atan2() → types.Prog {
         } else {
             t202 ← null
         }
+
         if (t202) ≡ null {
             break
         }
+
         ch ← t202.f0
         cl ← t202.f1
         t209 ← ph
@@ -4427,6 +4528,7 @@ fn atan2() → types.Prog {
         ph ← t267
         continue
     }
+
     t270 ← z
     t271 ← ph
     q ← ir.mul(mut b, t270, t271)
@@ -4481,6 +4583,7 @@ fn atan2() → types.Prog {
     neg_denom ← ir.neg(mut b, t336)
     mut int __it_cur_5 ← (0) ↦ int
     let int __it_end_5 ← (3) ↦ int
+
     for ∞ {
         if __it_cur_5 ≺ __it_end_5 {
             t340 ← __it_cur_5
@@ -4488,9 +4591,11 @@ fn atan2() → types.Prog {
         } else {
             t340 ← null
         }
+
         if (t340) ≡ null {
             break
         }
+
         t345 ← neg_denom
         t346 ← deriv
         t347 ← one
@@ -4502,6 +4607,7 @@ fn atan2() → types.Prog {
         deriv ← t348
         continue
     }
+
     t355 ← t_err_2
     t356 ← deriv
     t357 ← a_err_2
@@ -4601,10 +4707,12 @@ fn atan2() → types.Prog {
     t0 ← ir.finish(t474, t475)
     t484 ← false
     return t0
+
     if ¬ (t484) {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -4646,10 +4754,12 @@ fn exp() → types.Prog {
     t0 ← ir.finish(t19, t20)
     t26 ← false
     return t0
+
     if ¬ (t26) {
     }
     else {
     }
+
     panic "unreachable"
 }
 

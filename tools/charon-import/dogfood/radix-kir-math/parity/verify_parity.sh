@@ -14,8 +14,19 @@ cleanup() {
 trap cleanup EXIT
 
 # 1. Build and run Rust reference dump (crates/radix-kir-math) in temp copy so Cargo.lock stays out of git.
+REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 mkdir -p "$WORK_DIR/rust-dump/src"
-sed 's|../../../../../../crates/radix-kir-math|'"$(cd "$PKG_DIR/../../../.." && pwd)"'/crates/radix-kir-math|' "$SCRIPT_DIR/rust-dump/Cargo.toml" > "$WORK_DIR/rust-dump/Cargo.toml"
+cat > "$WORK_DIR/rust-dump/Cargo.toml" <<EOF
+[package]
+name = "rust-dump"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+radix-kir-math = { path = "${REPO_ROOT}/crates/radix-kir-math" }
+EOF
 cp "$SCRIPT_DIR/rust-dump/src/main.rs" "$WORK_DIR/rust-dump/src/main.rs"
 cargo build --quiet --manifest-path "$WORK_DIR/rust-dump/Cargo.toml" --target-dir "$WORK_DIR/rust-target"
 "$WORK_DIR/rust-target/debug/rust-dump" > "$WORK_DIR/rust.dump"

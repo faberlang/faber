@@ -1061,6 +1061,7 @@ fn decode_place_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json_
         if base.projs.length() ≻ 0 {
             projs ← copy base.projs
         }
+
         let int pe ← unwrap_node(t, json_tape.arr_get(t, proj_n, 1))
 
         if json_tape.is_str(t, pe) and json_tape.as_str(t, pe, "") ≡ "Deref" {
@@ -1731,6 +1732,7 @@ fn decode_fun_decl_from_table(mut TapeDecodeCache cache, mut json_tape.JsonTape 
     let int ok ← json_tape.obj_get(t, root, "Ok")
 
     if ok ≺ 0 or ¬ json_tape.is_obj(t, ok) then return null
+
     let int imeta ← unwrap_node(t, json_tape.obj_get(t, ok, "item_meta"))
     let int attr ← unwrap_node(t, json_tape.obj_get(t, imeta, "attr_info"))
     let bool is_pub ← json_tape.as_bool(t, json_tape.obj_get(t, attr, "public"), false)

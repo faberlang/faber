@@ -36,6 +36,7 @@ fn wide_horner(mut types.Builder b, types.V x, list<f64> coeffs) → types.V {
     t18 ← t21
     mut int __it_idx_1 ← 0
     mut int __it_rev_2 ← (coeffs.take(t18 ↦ int ⊥ 0) ⊥ []).length()
+
     for ∞ {
         if __it_rev_2 ≻ 0 {
             __it_rev_2 ↓
@@ -44,9 +45,11 @@ fn wide_horner(mut types.Builder b, types.V x, list<f64> coeffs) → types.V {
         else {
             t23 ← null
         }
+
         if t23 ≡ null {
             break
         }
+
         c ← t23
         t29 ← c
         c_2 ← ir.fn_f64(mut b, t29)
@@ -57,6 +60,7 @@ fn wide_horner(mut types.Builder b, types.V x, list<f64> coeffs) → types.V {
         acc ← t30
         continue
     }
+
     t0 ← acc
     return t0
 }

@@ -192,10 +192,12 @@ fn exp_reduced(mut types.Builder b, types.V r_hi, types.V r_lo) → types.V {
     mut types.V t57
     mut types.V t58
     coeffs ← []
+
     for ∞ {
         factorial ← ((4611686018427387904 ↦ u64) ↦ b64) ↦ f64
         mut int __it_cur_1 ← 0 ↦ int
         let int __it_end_1 ← 13 ↦ int
+
         for ∞ {
             if __it_cur_1 ≺ __it_end_1 {
                 t9 ← __it_cur_1
@@ -204,9 +206,11 @@ fn exp_reduced(mut types.Builder b, types.V r_hi, types.V r_lo) → types.V {
             else {
                 t9 ← null
             }
+
             if t9 ≡ null {
                 break
             }
+
             i ← t9
             t16 ← factorial
             t15 ← (((4607182418800017408 ↦ u64) ↦ b64) ↦ f64) ÷ t16
@@ -218,6 +222,7 @@ fn exp_reduced(mut types.Builder b, types.V r_hi, types.V r_lo) → types.V {
             factorial ← factorial * t17
             continue
         }
+
         t23 ← r_hi
         q ← f64_horner(mut b, t23, coeffs)
         t30 ← r_hi
@@ -247,6 +252,7 @@ fn exp_reduced(mut types.Builder b, types.V r_hi, types.V r_lo) → types.V {
         return t0
         break
     }
+
     panic "unreachable"
 }
 
@@ -434,10 +440,12 @@ fn f64_exp2() → types.Prog {
     t0 ← ir.finish(t71, t72)
     t78 ← false
     return t0
+
     if ¬ t78 {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -667,11 +675,14 @@ fn f64_log_parts(mut types.Builder b, types.V x) → types.f64_LogParts {
     mut list<f64> __col_1 ← []
     mut int __itv_1 ← 0 ↦ int ⊥ 0
     let int __itv_end_1 ← 13 ↦ int ⊥ 0
+
     for ∞ while __itv_1 ≺ __itv_end_1 {
         __col_1.append(cl_46_p0_fn493(types.Tuple1_i32 { f0 ← __itv_1 ↦ i32 ⊥ 0 }))
         __itv_1 ↑
     }
+
     l_series ← __col_1
+
     for ∞ {
         t124 ← z
         h ← f64_horner(mut b, t124, l_series)
@@ -712,6 +723,7 @@ fn f64_log_parts(mut types.Builder b, types.V x) → types.f64_LogParts {
         return t0
         break
     }
+
     panic "unreachable"
 }
 
@@ -911,10 +923,12 @@ fn f64_log() → types.Prog {
     t0 ← ir.finish(t59, t60)
     t66 ← false
     return t0
+
     if ¬ t66 {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -1039,10 +1053,12 @@ fn f64_log2() → types.Prog {
     t0 ← ir.finish(t67, t68)
     t74 ← false
     return t0
+
     if ¬ t74 {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -1238,10 +1254,12 @@ fn f64_rsqrt() → types.Prog {
     t0 ← ir.finish(t121, t122)
     t128 ← false
     return t0
+
     if ¬ t128 {
     }
     else {
     }
+
     panic "unreachable"
 }
 
@@ -1391,9 +1409,11 @@ fn f64_exp() → types.Prog {
     t0 ← ir.finish(t92, t93)
     t99 ← false
     return t0
+
     if ¬ t99 {
     }
     else {
     }
+
     panic "unreachable"
 }

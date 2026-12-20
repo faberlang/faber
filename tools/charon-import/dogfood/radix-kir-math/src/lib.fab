@@ -13,6 +13,7 @@ import from "./circular"
 @ public
 fn expand_f32(types.Function l_self) → types.Prog {
     mut types.Prog t0
+
     for ∞ {
         match l_self {
             case Exp {
@@ -58,9 +59,11 @@ fn expand_f32(types.Function l_self) → types.Prog {
                 break
             }
         }
+
         t0 ← f32.exp()
         break
     }
+
     return t0
 }
 
@@ -74,6 +77,7 @@ fn expand_f64(types.Function l_self) → types.Prog ∪ none {
     mut types.Prog t6
     mut types.Prog t7
     mut types.Prog t8
+
     for ∞ {
         match l_self {
             case Exp {
@@ -113,9 +117,11 @@ fn expand_f64(types.Function l_self) → types.Prog ∪ none {
                 break
             }
         }
+
         t2 ← f64.f64_exp()
         t0 ← t2
         break
     }
+
     return t0
 }

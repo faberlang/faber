@@ -1,9 +1,0 @@
-[package]
-name = "rust-dump"
-version = "0.1.0"
-edition = "2024"
-
-[workspace]
-
-[dependencies]
-radix-kir-math = { path = "../../../../../../crates/radix-kir-math" }
