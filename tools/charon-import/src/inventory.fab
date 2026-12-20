@@ -1,0 +1,1624 @@
++++ toml
+locale = "en"
+
++++ faber
+# Deterministic import inventory, multi-origin notice preservation, ownership tracking,
+# path-traversal/overwrite guards, and atomic package update writer (Issue #468).
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+import from "./adapter"
+
+import from "./diagnostic"
+
+import from "./naming"
+
+import from "./package_emit"
+
+import from "./reach"
+
+@ public
+const string INVENTORY_SCHEMA_VERSION = "1"
+
+@ public
+const string INVENTORY_FILE_NAME = "charon-inventory.json"
+
+@ public
+const string NOTICES_DIR_REL = "notices"
+
+@ public
+const string OWNERSHIP_GENERATED = "generated"
+
+@ public
+const string OWNERSHIP_NOTICE = "notice"
+
+@ public
+const string OWNERSHIP_ADAPTER = "adapter"
+
+@ public
+const string OWNERSHIP_USER = "user"
+
+@ public
+const string STAGE_INVENTORY = "inventory"
+
+@ public
+const string PROVENANCE_COMPLETE = "complete"
+
+@ public
+const string PROVENANCE_INCOMPLETE = "incomplete"
+
+@ public
+const string PROVENANCE_MISSING = "missing"
+
+@ public
+const string REASON_PATH_TRAVERSAL = "path_traversal"
+
+@ public
+const string REASON_ABSOLUTE_PATH = "absolute_path"
+
+@ public
+const string REASON_INVALID_PATH = "invalid_path"
+
+@ public
+const string REASON_SYMLINK_ESCAPE = "symlink_escape"
+
+@ public
+const string REASON_OWNERSHIP_CONFLICT = "ownership_conflict"
+
+@ public
+const string REASON_DUPLICATE_PATH = "duplicate_path"
+
+@ public
+const string REASON_MISSING_PROVENANCE = "missing_provenance"
+
+@ public
+const string REASON_MISSING_NOTICE = "missing_notice"
+
+@ public
+const string REASON_CONFLICTING_ORIGIN = "conflicting_origin"
+
+@ public
+const string REASON_INVALID_INPUT = "invalid_input"
+
+@ public
+const string REASON_INVALID_INVENTORY = "invalid_inventory"
+
+@ public
+const string REASON_IO_FAILED = "inventory_io_failed"
+
+@ public
+const string REASON_NOTICE_DIGEST_MISMATCH = "notice_digest_mismatch"
+
+@ public
+const string FLAG_MISSING_PROVENANCE = "missing_provenance"
+
+@ public
+const string FLAG_MISSING_ORIGIN_METADATA = "missing_origin_metadata"
+
+@ public
+const string FLAG_MISSING_LICENSE_TEXT = "missing_license_text"
+
+@ public
+const string FLAG_MISSING_ATTRIBUTION = "missing_attribution"
+
+@ public
+const string FLAG_MISSING_NOTICE_TEXT = "missing_notice_text"
+
+@ public
+const string FLAG_MISSING_REVISION = "missing_revision"
+
+@ public
+const string FLAG_NO_NOTICE_DIGEST = "missing_notice_digest"
+
+@ public
+const string FLAG_UNMAPPED_ITEM_ORIGIN = "unmapped_item_origin"
+
+@ public
+class OriginNoticeInput {
+    let string origin_id
+    let string ∪ none crate_name
+    let string ∪ none version
+    let string ∪ none revision
+    let string ∪ none source_url
+    let string ∪ none license_id
+    let string ∪ none attribution
+    let string ∪ none notice_text
+    let string ∪ none notice_rel_path
+    let string ∪ none expected_sha256
+    let string ∪ none source_prefix
+}
+
+@ public
+class GeneratedFileInput {
+    let string rel_path
+    let string content
+    let string ∪ none origin_id
+}
+
+@ public
+class HelperRef {
+    let string typed_id
+    let string rust_path
+    let string origin_id
+}
+
+@ public
+class NoticeRecord {
+    let string origin_id
+    let string notice_path
+    let string sha256
+    let int byte_length
+    let string ∪ none crate_name
+    let string ∪ none version
+    let string ∪ none revision
+    let string ∪ none source_url
+    let string ∪ none license_id
+    let string ∪ none attribution
+    let bool verbatim_preserved
+    let bool digest_verified
+    let string provenance_status
+}
+
+@ public
+class ItemOriginMapping {
+    let string typed_id
+    let string faber_name
+    let string rust_path
+    let string kind
+    let string category
+    let bool is_root
+    let bool is_public_export
+    let bool is_included_helper
+    let string origin_id
+    let string ∪ none crate_name
+    let string ∪ none version
+    let string ∪ none revision
+    let string ∪ none source_url
+    let string ∪ none notice_path
+    let list<HelperRef> included_helpers
+    let string provenance_status
+}
+
+@ public
+class ManagedFileEntry {
+    let string path
+    let string ownership
+    let int byte_length
+    let string sha256
+    let string ∪ none origin_id
+    let bool preserved_existing
+}
+
+@ public
+class ReviewFlag {
+    let string code
+    let string severity
+    let string subject
+    let string message
+}
+
+@ public
+class InventoryRequest {
+    let string package_name
+    let string dest
+    let string locale
+    let string tool_name
+    let string tool_version
+    let list<OriginNoticeInput> origins
+    let list<GeneratedFileInput> generated_files
+    let naming.ItemNameTable item_names
+    let reach.ReachGraph reach_graph
+    let adapter.AdapterResolutionReport ∪ none adapter_report
+    let map<string, string> explicit_item_origins
+    let bool strict_provenance
+    let bool allow_update
+    let string ∪ none source_llbc_sha256
+    let string ∪ none charon_version
+}
+
+@ public
+class InventoryResult {
+    let bool ok
+    let string package_name
+    let string dest
+    let string inventory_path
+    let string inventory_sha256
+    let string inventory_json
+    let list<NoticeRecord> notices
+    let list<ItemOriginMapping> item_mappings
+    let list<ManagedFileEntry> files
+    let list<ReviewFlag> review_flags
+    let bool requires_review
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class PlannedWrite {
+    let string rel_path
+    let string ownership
+    let string content
+    let int byte_length
+    let string sha256
+    let string ∪ none origin_id
+}
+
+class ExistingFileInfo {
+    let string rel_path
+    let string ownership
+    let int byte_length
+    let string sha256
+    let string ∪ none origin_id
+}
+
+class PriorOwnershipLoad {
+    let map<string, string> ownership_by_path
+    let map<string, string> origin_by_path
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ValidatedGeneratedWrites {
+    let list<PlannedWrite> writes
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class OriginSlotCheck {
+    let string notice_path
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class NoticeBuildOutcome {
+    let NoticeRecord record
+    let PlannedWrite ∪ none write
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ExistingState {
+    let list<ExistingFileInfo> preserved
+    let list<string> empty_dirs
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class ResolvedOrigins {
+    let list<NoticeRecord> notices
+    let map<string, NoticeRecord> by_origin_id
+    let map<string, string> prefix_by_origin_id
+    let list<PlannedWrite> notice_writes
+    let list<ReviewFlag> flags
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+fn sha256_hex_bytes(list<b8> data) → string {
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(data)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute SHA-256 digest: §"(err)
+    }
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+    return sha256_hex_bytes(raw)
+}
+
+fn utf8_byte_length(string text) → int {
+    let list<b8> raw ↤ text
+    return raw.length()
+}
+
+fn to_byte(int b) → b8 {
+    let u8 raw ↤ b ⊥ 0
+    return raw ↦ b8
+}
+
+fn ascii_lower_byte(int b) → int {
+    if b ≽ 65 and b ≼ 90 then return b + 32
+
+    return b
+}
+
+fn is_lower_alpha_byte(int b) → bool {
+    return b ≽ 97 and b ≼ 122
+}
+
+fn is_alpha_byte(int b) → bool {
+    return (b ≽ 65 and b ≼ 90) or is_lower_alpha_byte(b)
+}
+
+fn is_digit_byte(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null {
+        return s ↦ value
+    }
+
+    return null
+}
+
+fn non_empty_opt(string ∪ none s) → string ∪ none {
+    if s ≡ null then return null
+
+    if s.trim().length() ≡ 0 then return null
+
+    return s
+}
+
+fn trim_trailing_slashes(string path) → string {
+    mut string s ← path
+
+    for ∞ while s.length() ≻ 1 and s.ends_with("/") {
+        s ← s.slice(0, s.length() - 1) ⊥ s
+    }
+
+    return s
+}
+
+fn is_adapter_path(string rel_path) → bool {
+    return rel_path ≡ package_emit.ADAPTERS_DIR_REL or rel_path.starts_with(package_emit.ADAPTERS_DIR_REL + "/")
+}
+
+fn is_notice_path(string rel_path) → bool {
+    return rel_path ≡ NOTICES_DIR_REL or rel_path.starts_with(NOTICES_DIR_REL + "/")
+}
+
+fn check_path_bytes(string rel_path, list<b8> raw) → diagnostic.Diagnostic ∪ none {
+    for from raw let raw_b {
+        let int b ← (raw_b ↦ u8) ↦ int
+
+        if b ≡ 0 {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, rel_path, null, "path contains a NUL byte")
+        }
+
+        if b ≺ 32 {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, rel_path, null, "path contains a control character")
+        }
+
+        if b ≡ 92 {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, rel_path, null, "path contains a disallowed backslash separator: `§`"(rel_path))
+        }
+    }
+
+    return null
+}
+
+fn check_path_segments(string rel_path) → diagnostic.Diagnostic ∪ none {
+    let list<string> parts ← rel_path.split("/")
+
+    for from parts let part {
+        if part.length() ≡ 0 {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, rel_path, null, "path contains an empty segment: `§`"(rel_path))
+        }
+
+        if part ≡ ".." {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_PATH_TRAVERSAL, rel_path, null, "path traversal (`..`) is not allowed: `§`"(rel_path))
+        }
+
+        if part ≡ "." {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, rel_path, null, "dot segment (`.`) is not allowed in inventory path: `§`"(rel_path))
+        }
+    }
+
+    return null
+}
+
+fn is_drive_qualified_path(list<b8> raw) → bool {
+    if raw.length() ≺ 2 then return false
+
+    return is_alpha_byte((raw[0] ↦ u8) ↦ int) and (raw[1] ↦ u8) ↦ int ≡ 58
+}
+
+@ public
+fn validate_relative_path(string rel_path) → diagnostic.Diagnostic ∪ none {
+    if rel_path.length() ≡ 0 {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, null, null, "path must not be empty")
+    }
+
+    let list<b8> raw ↤ rel_path
+    let diagnostic.Diagnostic ∪ none byte_err ← check_path_bytes(rel_path, raw)
+
+    if byte_err ≢ null then return byte_err
+
+    if rel_path.starts_with("/") or is_drive_qualified_path(raw) {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_ABSOLUTE_PATH, rel_path, null, "absolute path is not allowed inside package inventory: `§`"(rel_path))
+    }
+
+    if rel_path.ends_with("/") {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, rel_path, null, "file path must not end with a trailing slash: `§`"(rel_path))
+    }
+
+    return check_path_segments(rel_path)
+}
+
+fn trim_trailing_dash_bytes(list<b8> bytes) → list<b8> {
+    mut int end ← bytes.length()
+
+    for ∞ while end ≻ 0 and (bytes[end - 1] ↦ u8) ↦ int ≡ 45 {
+        end ← end - 1
+    }
+
+    mut list<b8> out ← []
+
+    for exclusive end let i {
+        out.append(bytes[i])
+    }
+
+    return out
+}
+
+@ public
+fn sanitize_origin_slug(string origin_id) → string {
+    let list<b8> bytes ↤ origin_id
+    mut list<b8> cleaned ← []
+    mut bool prev_dash ← true
+
+    for from bytes let raw_b {
+        let int b ← ascii_lower_byte((raw_b ↦ u8) ↦ int)
+
+        if is_lower_alpha_byte(b) or is_digit_byte(b) {
+            cleaned.append(to_byte(b))
+            prev_dash ← false
+        }
+        elif ¬ prev_dash and cleaned.length() ≻ 0 {
+            cleaned.append(to_byte(45))
+            prev_dash ← true
+        }
+    }
+
+    let list<b8> trimmed ← trim_trailing_dash_bytes(cleaned)
+
+    if trimmed.length() ≡ 0 {
+        return "origin"
+    }
+
+    mut int cap ← trimmed.length()
+
+    if cap ≻ 64 {
+        cap ← 64
+    }
+
+    mut list<b8> capped ← []
+
+    for exclusive cap let i {
+        capped.append(trimmed[i])
+    }
+
+    let list<b8> final_bytes ← trim_trailing_dash_bytes(capped)
+
+    if final_bytes.length() ≡ 0 {
+        return "origin"
+    }
+
+    do {
+        let string result ↤ final_bytes
+        return result
+    }
+    catch err {
+        let _ ? ← err
+        return "origin"
+    }
+}
+
+fn short_hash_prefix(string text) → string {
+    let string full ← sha256_hex_text(text)
+
+    if full.length() ≼ 8 {
+        return full
+    }
+
+    return full.slice(0, 8) ⊥ full
+}
+
+fn fail_result(string package_name, string dest, diagnostic.Diagnostic diag, int exit_code, list<ReviewFlag> flags) → InventoryResult {
+    return InventoryResult { ok ← false, package_name ← package_name, dest ← dest, inventory_path ← "", inventory_sha256 ← "", inventory_json ← "", notices ← [], item_mappings ← [], files ← [], review_flags ← sort_review_flags(flags), requires_review ← flags.length() ≻ 0, error ← diag, exit_code ← exit_code }
+}
+
+fn fail_reason(string package_name, string dest, string reason, string ∪ none item, string message, int exit_code, list<ReviewFlag> flags) → InventoryResult {
+    let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(STAGE_INVENTORY, reason, item, null, message)
+    return fail_result(package_name, dest, diag, exit_code, flags)
+}
+
+fn sort_review_flags(list<ReviewFlag> items) → list<ReviewFlag> {
+    let list<ReviewFlag> sorted ← sort via asc from items let r {
+        return "§\t§\t§"(r.code, r.subject, r.message)
+    }
+
+    return sorted
+}
+
+fn sort_notice_records(list<NoticeRecord> items) → list<NoticeRecord> {
+    let list<NoticeRecord> sorted ← sort via asc from items let r {
+        return r.origin_id
+    }
+
+    return sorted
+}
+
+fn sort_helper_refs(list<HelperRef> items) → list<HelperRef> {
+    let list<HelperRef> sorted ← sort via asc from items let r {
+        return "§\t§"(r.rust_path, r.typed_id)
+    }
+
+    return sorted
+}
+
+fn sort_item_mappings(list<ItemOriginMapping> items) → list<ItemOriginMapping> {
+    let list<ItemOriginMapping> sorted ← sort via asc from items let r {
+        return "§\t§"(r.rust_path, r.typed_id)
+    }
+
+    return sorted
+}
+
+fn sort_managed_files(list<ManagedFileEntry> items) → list<ManagedFileEntry> {
+    let list<ManagedFileEntry> sorted ← sort via asc from items let r {
+        return r.path
+    }
+
+    return sorted
+}
+
+fn sort_strings(list<string> items) → list<string> {
+    let list<string> sorted ← sort via asc from items let r {
+        return r
+    }
+
+    return sorted
+}
+
+fn opt_string_from_map(value obj, string key) → string ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ string then return null
+
+    let string text ← v ↦ string ⊥ ""
+
+    if text.trim().length() ≡ 0 then return null
+
+    return text
+}
+
+@ public
+fn origins_from_provenance_record(value ∪ none record_tree, string ∪ none notice_text) → list<OriginNoticeInput> {
+    if record_tree ≡ null then return []
+
+    if record_tree ⊭ map<string, value> then return []
+
+    let value src_obj ← value.get(record_tree, "source")
+    let value notice_obj ← value.get(record_tree, "upstream_notice")
+    let string ∪ none source_id ← opt_string_from_map(src_obj, "source_id")
+    let string ∪ none crate_name ← opt_string_from_map(src_obj, "crate_name")
+    let string ∪ none version ← opt_string_from_map(src_obj, "version")
+    let string ∪ none revision ← opt_string_from_map(src_obj, "crate_source_sha256")
+    let string ∪ none source_url ← opt_string_from_map(src_obj, "source_url")
+    let string ∪ none license_id ← opt_string_from_map(src_obj, "license_id")
+    let string ∪ none attribution ← opt_string_from_map(src_obj, "attribution")
+    let string ∪ none expected_sha ← opt_string_from_map(notice_obj, "notice_sha256")
+    let string eff_origin ← source_id ⁇ (crate_name ⁇ "unknown-origin")
+    let OriginNoticeInput primary ← OriginNoticeInput { origin_id ← eff_origin, crate_name ← crate_name, version ← version, revision ← revision, source_url ← source_url, license_id ← license_id, attribution ← attribution, notice_text ← non_empty_opt(notice_text), notice_rel_path ← null, expected_sha256 ← expected_sha, source_prefix ← crate_name }
+    return [primary]
+}
+
+@ public
+fn origins_from_source_identity(package_emit.SourceIdentity src, string ∪ none notice_text) → list<OriginNoticeInput> {
+    let string ∪ none source_id ← non_empty_opt(src.source_id)
+    let string ∪ none crate_name ← non_empty_opt(src.crate_name)
+
+    if source_id ≡ null and crate_name ≡ null and src.notice_origin ≡ null {
+        return []
+    }
+
+    let string eff_origin ← source_id ⁇ (crate_name ⁇ "unknown-origin")
+    return [OriginNoticeInput { origin_id ← eff_origin, crate_name ← crate_name, version ← null, revision ← non_empty_opt(src.crate_source_sha256), source_url ← null, license_id ← null, attribution ← null, notice_text ← non_empty_opt(notice_text), notice_rel_path ← null, expected_sha256 ← non_empty_opt(src.notice_sha256), source_prefix ← crate_name }]
+}
+
+fn check_origin_completeness(OriginNoticeInput inp, mut list<ReviewFlag> flags, bool strict) → string {
+    let string sev ← when strict then "error" else "warning"
+    mut bool missing_any ← false
+
+    if non_empty_opt(inp.crate_name) ≡ null and non_empty_opt(inp.source_url) ≡ null {
+        flags.append(ReviewFlag { code ← FLAG_MISSING_ORIGIN_METADATA, severity ← sev, subject ← inp.origin_id, message ← "origin `§` is missing crate name and source reference metadata"(inp.origin_id) })
+        missing_any ← true
+    }
+
+    if non_empty_opt(inp.revision) ≡ null {
+        flags.append(ReviewFlag { code ← FLAG_MISSING_REVISION, severity ← sev, subject ← inp.origin_id, message ← "origin `§` is missing pinned revision or source digest"(inp.origin_id) })
+        missing_any ← true
+    }
+
+    if non_empty_opt(inp.license_id) ≡ null {
+        flags.append(ReviewFlag { code ← FLAG_MISSING_LICENSE_TEXT, severity ← sev, subject ← inp.origin_id, message ← "origin `§` has no supplied license identifier; review required (no license inferred)"(inp.origin_id) })
+        missing_any ← true
+    }
+
+    if non_empty_opt(inp.attribution) ≡ null {
+        flags.append(ReviewFlag { code ← FLAG_MISSING_ATTRIBUTION, severity ← sev, subject ← inp.origin_id, message ← "origin `§` has no supplied attribution or copyright text; review required"(inp.origin_id) })
+        missing_any ← true
+    }
+
+    if non_empty_opt(inp.notice_text) ≡ null {
+        flags.append(ReviewFlag { code ← FLAG_MISSING_NOTICE_TEXT, severity ← sev, subject ← inp.origin_id, message ← "origin `§` has no supplied verbatim notice text; review required (no notice fabricated)"(inp.origin_id) })
+        missing_any ← true
+    }
+
+    if non_empty_opt(inp.expected_sha256) ≡ null and non_empty_opt(inp.notice_text) ≢ null {
+        flags.append(ReviewFlag { code ← FLAG_NO_NOTICE_DIGEST, severity ← "warning", subject ← inp.origin_id, message ← "origin `§` supplied notice text without a pinned expected SHA-256 digest"(inp.origin_id) })
+    }
+
+    if missing_any {
+        return PROVENANCE_INCOMPLETE
+    }
+
+    return PROVENANCE_COMPLETE
+}
+
+fn choose_notice_path(OriginNoticeInput inp, map<string, bool> used_paths) → string {
+    let string ∪ none explicit ← non_empty_opt(inp.notice_rel_path)
+
+    if explicit ≢ null {
+        return explicit
+    }
+
+    let string slug ← sanitize_origin_slug(inp.origin_id)
+    let string primary ← "§/§.txt"(NOTICES_DIR_REL, slug)
+
+    if ¬ used_paths.has(primary) {
+        return primary
+    }
+
+    return "§/§-§.txt"(NOTICES_DIR_REL, slug, short_hash_prefix(inp.origin_id))
+}
+
+fn origin_fail(list<ReviewFlag> flags, diagnostic.Diagnostic diag) → ResolvedOrigins {
+    return ResolvedOrigins { notices ← [], by_origin_id ← empty, prefix_by_origin_id ← empty, notice_writes ← [], flags ← flags, error ← diag, exit_code ← diagnostic.EXIT_DATA_ERR }
+}
+
+fn validate_single_origin_slot(OriginNoticeInput inp, map<string, NoticeRecord> by_id, map<string, bool> used_notice_paths) → OriginSlotCheck {
+    if inp.origin_id.trim().length() ≡ 0 {
+        return OriginSlotCheck { notice_path ← "", error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_INPUT, null, null, "origin_id must not be empty") }
+    }
+
+    if by_id.has(inp.origin_id) {
+        return OriginSlotCheck { notice_path ← "", error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_CONFLICTING_ORIGIN, inp.origin_id, null, "duplicate origin_id `§` in inventory request"(inp.origin_id)) }
+    }
+
+    let string notice_path ← choose_notice_path(inp, used_notice_paths)
+    let diagnostic.Diagnostic ∪ none path_err ← validate_relative_path(notice_path)
+
+    if path_err ≢ null {
+        return OriginSlotCheck { notice_path ← "", error ← path_err }
+    }
+
+    if used_notice_paths.has(notice_path) {
+        return OriginSlotCheck { notice_path ← "", error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_DUPLICATE_PATH, notice_path, null, "multiple origins map to the same notice path `§`"(notice_path)) }
+    }
+
+    return OriginSlotCheck { notice_path ← notice_path, error ← null }
+}
+
+fn empty_notice_record(string origin_id, string notice_path, string status) → NoticeRecord {
+    return NoticeRecord { origin_id ← origin_id, notice_path ← notice_path, sha256 ← "", byte_length ← 0, crate_name ← null, version ← null, revision ← null, source_url ← null, license_id ← null, attribution ← null, verbatim_preserved ← false, digest_verified ← false, provenance_status ← status }
+}
+
+fn build_notice_record(OriginNoticeInput inp, string notice_path, string status) → NoticeBuildOutcome {
+    let string ∪ none ntext ← non_empty_opt(inp.notice_text)
+    let string ∪ none expected_sha ← non_empty_opt(inp.expected_sha256)
+    mut string actual_sha ← ""
+    mut int byte_len ← 0
+    mut bool verbatim ← false
+    mut bool verified ← false
+    mut PlannedWrite ∪ none write_entry ← null
+
+    if ntext ≢ null {
+        actual_sha ← sha256_hex_text(ntext)
+        byte_len ← utf8_byte_length(ntext)
+        verbatim ← true
+
+        if expected_sha ≢ null {
+            if actual_sha ≢ expected_sha {
+                let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_NOTICE_DIGEST_MISMATCH, inp.origin_id, null, "notice text SHA-256 mismatch for `§`: expected §, got §"(inp.origin_id, expected_sha, actual_sha))
+                return NoticeBuildOutcome { record ← empty_notice_record(inp.origin_id, notice_path, status), write ← null, error ← diag }
+            }
+
+            verified ← true
+        }
+
+        write_entry ← PlannedWrite { rel_path ← notice_path, ownership ← OWNERSHIP_NOTICE, content ← ntext, byte_length ← byte_len, sha256 ← actual_sha, origin_id ← inp.origin_id }
+    }
+
+    let NoticeRecord rec ← NoticeRecord { origin_id ← inp.origin_id, notice_path ← notice_path, sha256 ← actual_sha, byte_length ← byte_len, crate_name ← non_empty_opt(inp.crate_name), version ← non_empty_opt(inp.version), revision ← non_empty_opt(inp.revision), source_url ← non_empty_opt(inp.source_url), license_id ← non_empty_opt(inp.license_id), attribution ← non_empty_opt(inp.attribution), verbatim_preserved ← verbatim, digest_verified ← verified, provenance_status ← status }
+    return NoticeBuildOutcome { record ← rec, write ← write_entry, error ← null }
+}
+
+fn resolve_origins(list<OriginNoticeInput> inputs, bool strict) → ResolvedOrigins {
+    mut list<NoticeRecord> records ← []
+    mut map<string, NoticeRecord> by_id ← empty
+    mut map<string, string> prefix_by_id ← empty
+    mut list<PlannedWrite> writes ← []
+    mut list<ReviewFlag> flags ← []
+    mut map<string, bool> used_notice_paths ← empty
+
+    if inputs.length() ≡ 0 {
+        let string sev ← when strict then "error" else "warning"
+        flags.append(ReviewFlag { code ← FLAG_MISSING_PROVENANCE, severity ← sev, subject ← "package", message ← "no upstream provenance origins supplied; review required (no license inferred)" })
+        return ResolvedOrigins { notices ← [], by_origin_id ← empty, prefix_by_origin_id ← empty, notice_writes ← [], flags ← flags, error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+
+    for from inputs let inp {
+        let OriginSlotCheck slot ← validate_single_origin_slot(inp, by_id, used_notice_paths)
+
+        if slot.error ≢ null {
+            return origin_fail(flags, slot.error)
+        }
+
+        used_notice_paths[slot.notice_path] ← true
+        let string status ← check_origin_completeness(inp, mut flags, strict)
+        let NoticeBuildOutcome built ← build_notice_record(inp, slot.notice_path, status)
+
+        if built.error ≢ null {
+            return origin_fail(flags, built.error)
+        }
+
+        if built.write ≢ null {
+            writes.append(built.write)
+        }
+
+        records.append(built.record)
+        by_id[inp.origin_id] ← built.record
+        let string ∪ none eff_prefix ← non_empty_opt(inp.source_prefix) ⁇ non_empty_opt(inp.crate_name)
+
+        if eff_prefix ≢ null {
+            prefix_by_id[inp.origin_id] ← eff_prefix
+        }
+    }
+
+    return ResolvedOrigins { notices ← sort_notice_records(records), by_origin_id ← by_id, prefix_by_origin_id ← prefix_by_id, notice_writes ← writes, flags ← flags, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+fn rust_path_matches_prefix(string rust_path, string prefix) → bool {
+    if rust_path ≡ prefix then return true
+
+    return rust_path.starts_with(prefix + "::")
+}
+
+fn find_longest_prefix_origin(string rust_path, map<string, string> prefix_by_id) → string ∪ none {
+    mut string ∪ none best_origin ← null
+    mut int best_len ← -1
+    let list<string> origin_ids ← sort_strings(prefix_by_id.keys())
+
+    for from origin_ids let oid {
+        let string prefix ← prefix_by_id[oid]
+
+        if rust_path_matches_prefix(rust_path, prefix) and prefix.length() ≻ best_len {
+            best_origin ← oid
+            best_len ← prefix.length()
+        }
+    }
+
+    return best_origin
+}
+
+fn single_non_core_origin(map<string, string> prefix_by_id, map<string, NoticeRecord> notices_by_id) → string ∪ none {
+    let list<string> all_ids ← sort_strings(notices_by_id.keys())
+    mut list<string> non_core ← []
+
+    for from all_ids let oid {
+        let string pfx ← when prefix_by_id.has(oid) then prefix_by_id[oid] else ""
+
+        if pfx ≢ "core" and pfx ≢ "std" and pfx ≢ "alloc" {
+            non_core.append(oid)
+        }
+    }
+
+    if non_core.length() ≡ 1 then return non_core[0]
+
+    return null
+}
+
+fn resolve_item_origin_id(reach.ReachNode node, map<string, string> explicit_map, map<string, string> prefix_by_id, map<string, NoticeRecord> notices_by_id) → string ∪ none {
+    if explicit_map.has(node.typed_id) {
+        return explicit_map[node.typed_id]
+    }
+
+    let string ∪ none by_prefix ← find_longest_prefix_origin(node.path, prefix_by_id)
+
+    if by_prefix ≢ null then return by_prefix
+
+    if node.origin ≡ "local" {
+        return single_non_core_origin(prefix_by_id, notices_by_id)
+    }
+
+    return null
+}
+
+fn collect_reachable_helpers(string root_id, reach.ReachGraph graph, map<string, reach.ReachNode> nodes_by_id, map<string, string> resolved_origin_by_id) → list<HelperRef> {
+    mut map<string, list<string>> adj ← empty
+
+    for from graph.edges let edge {
+        if adj.has(edge.from_id) {
+            mut list<string> cur ← adj[edge.from_id]
+            cur.append(edge.to_id)
+            adj[edge.from_id] ← cur
+        }
+        else {
+            adj[edge.from_id] ← [edge.to_id]
+        }
+    }
+
+    mut map<string, bool> visited ← empty
+    visited[root_id] ← true
+    mut list<string> queue ← [root_id]
+    mut int head ← 0
+    mut list<HelperRef> helpers ← []
+
+    for ∞ while head ≺ queue.length() {
+        let string cur ← queue[head]
+        head ↑
+
+        if ¬ adj.has(cur) then continue
+
+        for from adj[cur] let nxt {
+            if visited.has(nxt) then continue
+
+            visited[nxt] ← true
+            queue.append(nxt)
+
+            if nodes_by_id.has(nxt) {
+                let reach.ReachNode target ← nodes_by_id[nxt]
+
+                if target.category ≡ reach.CATEGORY_BODY {
+                    let string oid ← when resolved_origin_by_id.has(nxt) then resolved_origin_by_id[nxt] else "unknown"
+                    helpers.append(HelperRef { typed_id ← target.typed_id, rust_path ← target.path, origin_id ← oid })
+                }
+            }
+        }
+    }
+
+    return sort_helper_refs(helpers)
+}
+
+fn build_single_item_mapping(reach.ReachNode node, InventoryRequest req, ResolvedOrigins resolved, map<string, string> origin_by_node, map<string, reach.ReachNode> nodes_by_id, mut list<ReviewFlag> flags) → ItemOriginMapping {
+    let naming.ItemNameEntry ∪ none name_entry ← naming.lookup_item_entry(req.item_names, node.typed_id)
+    let string faber_name ← when name_entry ≢ null then name_entry.faber_name else ""
+    let bool is_export ← when name_entry ≢ null then name_entry.is_public_export else false
+    let string ∪ none matched_oid ← when origin_by_node.has(node.typed_id) then origin_by_node[node.typed_id] else null
+    let list<HelperRef> helpers ← collect_reachable_helpers(node.typed_id, req.reach_graph, nodes_by_id, origin_by_node)
+
+    if matched_oid ≢ null and resolved.by_origin_id.has(matched_oid) {
+        let NoticeRecord rec ← resolved.by_origin_id[matched_oid]
+        let string ∪ none np ← when rec.verbatim_preserved then rec.notice_path else null
+        return ItemOriginMapping { typed_id ← node.typed_id, faber_name ← faber_name, rust_path ← node.path, kind ← node.kind, category ← node.category, is_root ← node.is_root, is_public_export ← is_export, is_included_helper ← ¬ node.is_root, origin_id ← rec.origin_id, crate_name ← rec.crate_name, version ← rec.version, revision ← rec.revision, source_url ← rec.source_url, notice_path ← np, included_helpers ← helpers, provenance_status ← rec.provenance_status }
+    }
+
+    let string sev ← when req.strict_provenance then "error" else "warning"
+    let string eff_oid ← matched_oid ⁇ "unknown"
+    flags.append(ReviewFlag { code ← FLAG_UNMAPPED_ITEM_ORIGIN, severity ← sev, subject ← node.typed_id, message ← "item `§` (`§`) could not be mapped to a known upstream origin with provenance"(node.typed_id, node.path) })
+    return ItemOriginMapping { typed_id ← node.typed_id, faber_name ← faber_name, rust_path ← node.path, kind ← node.kind, category ← node.category, is_root ← node.is_root, is_public_export ← is_export, is_included_helper ← ¬ node.is_root, origin_id ← eff_oid, crate_name ← null, version ← null, revision ← null, source_url ← null, notice_path ← null, included_helpers ← helpers, provenance_status ← PROVENANCE_MISSING }
+}
+
+fn build_item_mappings(InventoryRequest req, ResolvedOrigins resolved, mut list<ReviewFlag> flags) → list<ItemOriginMapping> {
+    mut map<string, reach.ReachNode> nodes_by_id ← empty
+    mut list<reach.ReachNode> body_nodes ← []
+
+    for from req.reach_graph.nodes let node {
+        nodes_by_id[node.typed_id] ← node
+
+        if node.category ≡ reach.CATEGORY_BODY {
+            body_nodes.append(node)
+        }
+    }
+
+    mut map<string, string> origin_by_node ← empty
+
+    for from body_nodes let node {
+        let string ∪ none matched ← resolve_item_origin_id(node, req.explicit_item_origins, resolved.prefix_by_origin_id, resolved.by_origin_id)
+
+        if matched ≢ null {
+            origin_by_node[node.typed_id] ← matched
+        }
+    }
+
+    mut list<ItemOriginMapping> mappings ← []
+
+    for from body_nodes let node {
+        mappings.append(build_single_item_mapping(node, req, resolved, origin_by_node, nodes_by_id, mut flags))
+    }
+
+    return sort_item_mappings(mappings)
+}
+
+fn validate_generated_writes(list<GeneratedFileInput> inputs, map<string, bool> reserved_paths) → ValidatedGeneratedWrites {
+    mut list<PlannedWrite> out ← []
+    mut map<string, bool> seen ← empty
+
+    for from inputs let item {
+        let diagnostic.Diagnostic ∪ none path_err ← validate_relative_path(item.rel_path)
+
+        if path_err ≢ null {
+            return ValidatedGeneratedWrites { writes ← [], error ← path_err }
+        }
+
+        if item.rel_path ≡ INVENTORY_FILE_NAME {
+            return ValidatedGeneratedWrites { writes ← [], error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_OWNERSHIP_CONFLICT, item.rel_path, null, "generated file cannot overwrite inventory file `§`"(INVENTORY_FILE_NAME)) }
+        }
+
+        if is_adapter_path(item.rel_path) {
+            return ValidatedGeneratedWrites { writes ← [], error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_OWNERSHIP_CONFLICT, item.rel_path, null, "generated file cannot target adapter-owned path `§`"(item.rel_path)) }
+        }
+
+        if is_notice_path(item.rel_path) {
+            return ValidatedGeneratedWrites { writes ← [], error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_OWNERSHIP_CONFLICT, item.rel_path, null, "generated file cannot target notice-owned path `§`"(item.rel_path)) }
+        }
+
+        if seen.has(item.rel_path) or reserved_paths.has(item.rel_path) {
+            return ValidatedGeneratedWrites { writes ← [], error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_DUPLICATE_PATH, item.rel_path, null, "duplicate target path in package emission: `§`"(item.rel_path)) }
+        }
+
+        seen[item.rel_path] ← true
+        out.append(PlannedWrite { rel_path ← item.rel_path, ownership ← OWNERSHIP_GENERATED, content ← item.content, byte_length ← utf8_byte_length(item.content), sha256 ← sha256_hex_text(item.content), origin_id ← non_empty_opt(item.origin_id) })
+    }
+
+    return ValidatedGeneratedWrites { writes ← out, error ← null }
+}
+
+fn prior_load_error(string reason, string message) → PriorOwnershipLoad {
+    return PriorOwnershipLoad { ownership_by_path ← empty, origin_by_path ← empty, error ← diagnostic.make_diagnostic(STAGE_INVENTORY, reason, INVENTORY_FILE_NAME, null, message) }
+}
+
+fn parse_prior_file_entries(value files_val) → PriorOwnershipLoad {
+    if files_val ⊭ list<value> {
+        return prior_load_error(REASON_INVALID_INVENTORY, "existing inventory missing `files` array")
+    }
+
+    mut map<string, string> own_map ← empty
+    mut map<string, string> orig_map ← empty
+    let list<value> files ↤ files_val ⊥ []
+
+    for from files let entry {
+        let string ∪ none p ← opt_string_from_map(entry, "path")
+        let string ∪ none o ← opt_string_from_map(entry, "ownership")
+        let string ∪ none oid ← opt_string_from_map(entry, "origin_id")
+
+        if p ≢ null and o ≢ null {
+            own_map[p] ← o
+
+            if oid ≢ null {
+                orig_map[p] ← oid
+            }
+        }
+    }
+
+    return PriorOwnershipLoad { ownership_by_path ← own_map, origin_by_path ← orig_map, error ← null }
+}
+
+fn load_prior_ownership(string dest_dir) → PriorOwnershipLoad {
+    let string inv_path ← fs.join([dest_dir, INVENTORY_FILE_NAME])
+
+    if ¬ fs.exists(inv_path) and ¬ fs.is_symlink(inv_path) {
+        return PriorOwnershipLoad { ownership_by_path ← empty, origin_by_path ← empty, error ← null }
+    }
+
+    if fs.is_symlink(inv_path) {
+        return prior_load_error(REASON_SYMLINK_ESCAPE, "existing inventory path is a symlink and is refused")
+    }
+
+    do {
+        let string raw ← fs.read_file<string>(inv_path)
+        let json doc ← json_codec.parse(raw)
+        let value tree ← doc ↦ value
+
+        if tree ⊭ map<string, value> {
+            return prior_load_error(REASON_INVALID_INVENTORY, "existing inventory JSON must be an object")
+        }
+
+        let value sv ← value.get(tree, "schema_version")
+
+        if sv ⊭ string or sv ↦ string ⊥ "" ≢ INVENTORY_SCHEMA_VERSION {
+            return prior_load_error(REASON_INVALID_INVENTORY, "existing inventory has unsupported schema_version")
+        }
+
+        return parse_prior_file_entries(value.get(tree, "files"))
+    }
+    catch err {
+        return prior_load_error(REASON_INVALID_INVENTORY, "failed to parse existing inventory JSON: §"(err))
+    }
+}
+
+fn read_existing_file_info(string full, string rel, map<string, string> prior_ownership, map<string, string> prior_origins, mut list<ExistingFileInfo> out) → diagnostic.Diagnostic ∪ none {
+    mut list<b8> data ← []
+
+    do {
+        data ← fs.read_bytes(full)
+    }
+    catch err {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, rel, null, "failed to read existing file `§`: §"(rel, err))
+    }
+
+    mut string ownership ← OWNERSHIP_USER
+
+    if prior_ownership.has(rel) {
+        ownership ← prior_ownership[rel]
+    }
+    elif is_adapter_path(rel) {
+        ownership ← OWNERSHIP_ADAPTER
+    }
+
+    let string ∪ none oid ← when prior_origins.has(rel) then prior_origins[rel] else null
+    out.append(ExistingFileInfo { rel_path ← rel, ownership ← ownership, byte_length ← data.length(), sha256 ← sha256_hex_bytes(data), origin_id ← oid })
+    return null
+}
+
+fn scan_existing_tree(string root_dir, string rel_prefix, map<string, string> prior_ownership, map<string, string> prior_origins, mut list<ExistingFileInfo> out, mut list<string> empty_dirs) → diagnostic.Diagnostic ∪ none {
+    let string dir_path ← when rel_prefix.length() ≡ 0 then root_dir else fs.join([root_dir, rel_prefix])
+    mut list<string> entries ← []
+
+    do {
+        entries ← sort_strings(fs.list_dir(dir_path))
+    }
+    catch err {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, rel_prefix, null, "failed to list existing package directory: §"(err))
+    }
+
+    if entries.length() ≡ 0 and rel_prefix.length() ≻ 0 {
+        empty_dirs.append(rel_prefix)
+    }
+
+    for from entries let name {
+        let string rel ← when rel_prefix.length() ≡ 0 then name else "§/§"(rel_prefix, name)
+        let string full ← fs.join([root_dir, rel])
+
+        if fs.is_symlink(full) {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_SYMLINK_ESCAPE, rel, null, "refusing symlink inside package directory: `§`"(rel))
+        }
+
+        if fs.is_directory(full) {
+            let diagnostic.Diagnostic ∪ none sub_err ← scan_existing_tree(root_dir, rel, prior_ownership, prior_origins, mut out, mut empty_dirs)
+
+            if sub_err ≢ null then return sub_err
+        }
+        elif rel ≢ INVENTORY_FILE_NAME {
+            let diagnostic.Diagnostic ∪ none file_err ← read_existing_file_info(full, rel, prior_ownership, prior_origins, mut out)
+
+            if file_err ≢ null then return file_err
+        }
+    }
+
+    return null
+}
+
+fn check_existing_conflicts(list<PlannedWrite> planned, list<ExistingFileInfo> existing) → diagnostic.Diagnostic ∪ none {
+    mut map<string, ExistingFileInfo> by_path ← empty
+
+    for from existing let ef {
+        by_path[ef.rel_path] ← ef
+    }
+
+    for from planned let pw {
+        if ¬ by_path.has(pw.rel_path) then continue
+
+        let ExistingFileInfo ef ← by_path[pw.rel_path]
+
+        if ef.ownership ≡ OWNERSHIP_ADAPTER or ef.ownership ≡ OWNERSHIP_USER {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_OWNERSHIP_CONFLICT, pw.rel_path, null, "refusing to overwrite §-owned file `§` with § content"(ef.ownership, pw.rel_path, pw.ownership))
+        }
+
+        if ef.ownership ≢ pw.ownership {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_OWNERSHIP_CONFLICT, pw.rel_path, null, "refusing to change ownership of `§` from `§` to `§`"(pw.rel_path, ef.ownership, pw.ownership))
+        }
+    }
+
+    return null
+}
+
+fn unique_sibling_path(string base_dir, string prefix) → string {
+    let int pid ← process.pid()
+    mut int attempt ← 1
+
+    for ∞ {
+        let string candidate ← fs.join([base_dir, "§§-§"(prefix, pid, attempt)])
+
+        if ¬ fs.exists(candidate) and ¬ fs.is_symlink(candidate) {
+            return candidate
+        }
+
+        attempt ← attempt + 1
+    }
+}
+
+fn cleanup_dir(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn ensure_parent_dir(string file_path) → void ⇥ string {
+    let string parent_dir ← fs.parent(file_path)
+
+    if parent_dir.length() ≻ 0 and ¬ fs.exists(parent_dir) {
+        do {
+            fs.create_dir(parent_dir)
+        }
+        catch err {
+            throw "failed to create directory `§`: §"(parent_dir, err)
+        }
+    }
+}
+
+fn populate_stage_dir(string stage_dir, string clean_dest, list<PlannedWrite> planned, list<ExistingFileInfo> preserved, list<string> empty_dirs, string inventory_json) → diagnostic.Diagnostic ∪ none {
+    do {
+        fs.create_dir(stage_dir)
+
+        for from empty_dirs let rel_dir {
+            if is_adapter_path(rel_dir) {
+                fs.create_dir(fs.join([stage_dir, rel_dir]))
+            }
+        }
+
+        for from preserved let ef {
+            let string src_file ← fs.join([clean_dest, ef.rel_path])
+            let string dst_file ← fs.join([stage_dir, ef.rel_path])
+            ensure_parent_dir(dst_file)
+            let list<b8> raw ← fs.read_bytes(src_file)
+
+            if sha256_hex_bytes(raw) ≢ ef.sha256 {
+                throw "preserved file changed during staging: `§`"(ef.rel_path)
+            }
+
+            fs.write_bytes(dst_file, raw)
+        }
+
+        for from planned let pw {
+            let string dst_file ← fs.join([stage_dir, pw.rel_path])
+            ensure_parent_dir(dst_file)
+            let list<b8> raw ↤ pw.content
+            fs.write_bytes(dst_file, raw)
+        }
+
+        let list<b8> inv_bytes ↤ inventory_json
+        fs.write_bytes(fs.join([stage_dir, INVENTORY_FILE_NAME]), inv_bytes)
+        return null
+    }
+    catch err {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, clean_dest, null, "failed while staging package inventory: §"(err))
+    }
+}
+
+fn swap_staged_into_dest(string parent_dir, string stage_dir, string clean_dest, bool updating) → diagnostic.Diagnostic ∪ none {
+    if ¬ updating {
+        do {
+            fs.rename(stage_dir, clean_dest)
+            return null
+        }
+        catch err {
+            cleanup_dir(stage_dir)
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, clean_dest, null, "failed to promote staged package directory: §"(err))
+        }
+    }
+
+    let string backup_dir ← unique_sibling_path(parent_dir, ".charon-inventory-backup-")
+
+    do {
+        fs.rename(clean_dest, backup_dir)
+    }
+    catch err {
+        cleanup_dir(stage_dir)
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, clean_dest, null, "failed to prepare backup for atomic update: §"(err))
+    }
+
+    do {
+        fs.rename(stage_dir, clean_dest)
+        cleanup_dir(backup_dir)
+        return null
+    }
+    catch err {
+        do {
+            fs.rename(backup_dir, clean_dest)
+        }
+        catch rollback_err {
+            cleanup_dir(stage_dir)
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, clean_dest, null, "atomic update failed (§) and rollback also failed (§)"(err, rollback_err))
+        }
+
+        cleanup_dir(stage_dir)
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, clean_dest, null, "atomic update failed; previous package restored: §"(err))
+    }
+}
+
+fn stage_and_commit(string clean_dest, bool updating, list<PlannedWrite> planned, list<ExistingFileInfo> preserved, list<string> empty_dirs, string inventory_json) → diagnostic.Diagnostic ∪ none {
+    let string parent_dir ← fs.parent(clean_dest)
+
+    if parent_dir.length() ≡ 0 {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, clean_dest, null, "cannot determine parent directory for destination")
+    }
+
+    if ¬ fs.exists(parent_dir) {
+        do {
+            fs.create_dir(parent_dir)
+        }
+        catch err {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_IO_FAILED, clean_dest, null, "failed to create parent directory: §"(err))
+        }
+    }
+
+    let string stage_dir ← unique_sibling_path(parent_dir, ".charon-inventory-stage-")
+    let diagnostic.Diagnostic ∪ none pop_err ← populate_stage_dir(stage_dir, clean_dest, planned, preserved, empty_dirs, inventory_json)
+
+    if pop_err ≢ null {
+        cleanup_dir(stage_dir)
+        return pop_err
+    }
+
+    return swap_staged_into_dest(parent_dir, stage_dir, clean_dest, updating)
+}
+
+fn notice_to_value(NoticeRecord n) → value {
+    mut map<string, value> obj ← empty
+    obj["origin_id"] ← n.origin_id ↦ value
+    obj["notice_path"] ← n.notice_path ↦ value
+    obj["sha256"] ← n.sha256 ↦ value
+    obj["byte_length"] ← n.byte_length ↦ value
+    obj["crate_name"] ← opt_str_value(n.crate_name)
+    obj["version"] ← opt_str_value(n.version)
+    obj["revision"] ← opt_str_value(n.revision)
+    obj["source_url"] ← opt_str_value(n.source_url)
+    obj["license_id"] ← opt_str_value(n.license_id)
+    obj["attribution"] ← opt_str_value(n.attribution)
+    obj["verbatim_preserved"] ← n.verbatim_preserved ↦ value
+    obj["digest_verified"] ← n.digest_verified ↦ value
+    obj["provenance_status"] ← n.provenance_status ↦ value
+    return obj ↦ value
+}
+
+fn helper_to_value(HelperRef h) → value {
+    mut map<string, value> obj ← empty
+    obj["typed_id"] ← h.typed_id ↦ value
+    obj["rust_path"] ← h.rust_path ↦ value
+    obj["origin_id"] ← h.origin_id ↦ value
+    return obj ↦ value
+}
+
+fn item_mapping_to_value(ItemOriginMapping m) → value {
+    mut list<value> helper_vals ← []
+
+    for from m.included_helpers let h {
+        helper_vals.append(helper_to_value(h))
+    }
+
+    mut map<string, value> obj ← empty
+    obj["typed_id"] ← m.typed_id ↦ value
+    obj["faber_name"] ← m.faber_name ↦ value
+    obj["rust_path"] ← m.rust_path ↦ value
+    obj["kind"] ← m.kind ↦ value
+    obj["category"] ← m.category ↦ value
+    obj["is_root"] ← m.is_root ↦ value
+    obj["is_public_export"] ← m.is_public_export ↦ value
+    obj["is_included_helper"] ← m.is_included_helper ↦ value
+    obj["origin_id"] ← m.origin_id ↦ value
+    obj["crate_name"] ← opt_str_value(m.crate_name)
+    obj["version"] ← opt_str_value(m.version)
+    obj["revision"] ← opt_str_value(m.revision)
+    obj["source_url"] ← opt_str_value(m.source_url)
+    obj["notice_path"] ← opt_str_value(m.notice_path)
+    obj["included_helpers"] ← helper_vals ↦ value
+    obj["provenance_status"] ← m.provenance_status ↦ value
+    return obj ↦ value
+}
+
+fn file_entry_to_value(ManagedFileEntry f) → value {
+    mut map<string, value> obj ← empty
+    obj["path"] ← f.path ↦ value
+    obj["ownership"] ← f.ownership ↦ value
+    obj["byte_length"] ← f.byte_length ↦ value
+    obj["sha256"] ← f.sha256 ↦ value
+    obj["origin_id"] ← opt_str_value(f.origin_id)
+    obj["preserved_existing"] ← f.preserved_existing ↦ value
+    return obj ↦ value
+}
+
+fn review_flag_to_value(ReviewFlag rf) → value {
+    mut map<string, value> obj ← empty
+    obj["code"] ← rf.code ↦ value
+    obj["severity"] ← rf.severity ↦ value
+    obj["subject"] ← rf.subject ↦ value
+    obj["message"] ← rf.message ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn build_inventory_json(InventoryRequest req, list<NoticeRecord> notices, list<ItemOriginMapping> mappings, list<ManagedFileEntry> files, list<ReviewFlag> flags) → string {
+    mut list<value> notice_vals ← []
+
+    for from notices let n {
+        notice_vals.append(notice_to_value(n))
+    }
+
+    mut list<value> mapping_vals ← []
+
+    for from mappings let m {
+        mapping_vals.append(item_mapping_to_value(m))
+    }
+
+    mut list<value> file_vals ← []
+
+    for from files let f {
+        file_vals.append(file_entry_to_value(f))
+    }
+
+    mut list<value> flag_vals ← []
+
+    for from flags let rf {
+        flag_vals.append(review_flag_to_value(rf))
+    }
+
+    mut map<string, value> counts ← empty
+    mut int gen_count ← 0
+    mut int notice_count ← 0
+    mut int adapter_count ← 0
+    mut int user_count ← 0
+
+    for from files let f {
+        if f.ownership ≡ OWNERSHIP_GENERATED {
+            gen_count ↑
+        }
+        elif f.ownership ≡ OWNERSHIP_NOTICE {
+            notice_count ↑
+        }
+        elif f.ownership ≡ OWNERSHIP_ADAPTER {
+            adapter_count ↑
+        }
+        elif f.ownership ≡ OWNERSHIP_USER {
+            user_count ↑
+        }
+    }
+
+    counts["generated"] ← gen_count ↦ value
+    counts["notice"] ← notice_count ↦ value
+    counts["adapter"] ← adapter_count ↦ value
+    counts["user"] ← user_count ↦ value
+    counts["origins"] ← notices.length() ↦ value
+    counts["items"] ← mappings.length() ↦ value
+    counts["review_flags"] ← flags.length() ↦ value
+    mut map<string, value> pkg ← empty
+    pkg["name"] ← req.package_name ↦ value
+    pkg["locale"] ← req.locale ↦ value
+    pkg["tool"] ← req.tool_name ↦ value
+    pkg["tool_version"] ← req.tool_version ↦ value
+    pkg["charon_version"] ← opt_str_value(req.charon_version)
+    pkg["source_llbc_sha256"] ← opt_str_value(req.source_llbc_sha256)
+    mut map<string, value> root ← empty
+    root["schema_version"] ← INVENTORY_SCHEMA_VERSION ↦ value
+    root["package"] ← pkg ↦ value
+    root["ownership_counts"] ← counts ↦ value
+    root["origins"] ← notice_vals ↦ value
+    root["items"] ← mapping_vals ↦ value
+    root["files"] ← file_vals ↦ value
+    root["review_flags"] ← flag_vals ↦ value
+    root["requires_review"] ← (flags.length() ≻ 0) ↦ value
+    let adapter.AdapterResolutionReport ∪ none adp ← req.adapter_report
+
+    if adp ≢ null {
+        root["adapters"] ← adapter.adapter_report_to_value(adp)
+    }
+    else {
+        root["adapters"] ← null
+    }
+
+    do {
+        let json doc ↤ root ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize inventory JSON: §"(err)
+    }
+}
+
+fn has_error_flag(list<ReviewFlag> flags) → bool {
+    for from flags let rf {
+        if rf.severity ≡ "error" then return true
+    }
+
+    return false
+}
+
+fn is_symlink_or_has_nul(string dest) → diagnostic.Diagnostic ∪ none {
+    if dest.trim().length() ≡ 0 {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, null, null, "destination path must not be empty")
+    }
+
+    let list<b8> raw ↤ dest
+
+    for from raw let raw_b {
+        if (raw_b ↦ u8) ↦ int ≡ 0 {
+            return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, dest, null, "destination path contains a NUL byte")
+        }
+    }
+
+    if fs.is_symlink(dest) {
+        return diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_SYMLINK_ESCAPE, dest, null, "destination path is a symlink and is refused")
+    }
+
+    return null
+}
+
+fn inspect_existing_dest(string clean_dest, bool allow_update, list<PlannedWrite> all_planned) → ExistingState {
+    if ¬ allow_update {
+        return ExistingState { preserved ← [], empty_dirs ← [], error ← diagnostic.make_diagnostic(STAGE_INVENTORY, package_emit.REASON_DEST_EXISTS, clean_dest, null, "destination already exists: §"(clean_dest)), exit_code ← diagnostic.EXIT_USAGE }
+    }
+
+    if ¬ fs.is_directory(clean_dest) {
+        return ExistingState { preserved ← [], empty_dirs ← [], error ← diagnostic.make_diagnostic(STAGE_INVENTORY, REASON_INVALID_PATH, clean_dest, null, "destination exists and is not a directory: §"(clean_dest)), exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let PriorOwnershipLoad prior ← load_prior_ownership(clean_dest)
+
+    if prior.error ≢ null {
+        return ExistingState { preserved ← [], empty_dirs ← [], error ← prior.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut list<ExistingFileInfo> existing ← []
+    mut list<string> empty_dirs ← []
+    let diagnostic.Diagnostic ∪ none scan_err ← scan_existing_tree(clean_dest, "", prior.ownership_by_path, prior.origin_by_path, mut existing, mut empty_dirs)
+
+    if scan_err ≢ null {
+        return ExistingState { preserved ← [], empty_dirs ← [], error ← scan_err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let diagnostic.Diagnostic ∪ none conflict_err ← check_existing_conflicts(all_planned, existing)
+
+    if conflict_err ≢ null {
+        return ExistingState { preserved ← [], empty_dirs ← [], error ← conflict_err, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut list<ExistingFileInfo> preserved ← []
+
+    for from existing let ef {
+        if ef.ownership ≡ OWNERSHIP_ADAPTER or ef.ownership ≡ OWNERSHIP_USER {
+            preserved.append(ef)
+        }
+    }
+
+    return ExistingState { preserved ← preserved, empty_dirs ← empty_dirs, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+fn collect_planned_writes(list<PlannedWrite> gen_writes, list<PlannedWrite> notice_writes) → list<PlannedWrite> {
+    mut list<PlannedWrite> all_planned ← []
+
+    for from gen_writes let gw {
+        all_planned.append(gw)
+    }
+
+    for from notice_writes let nw {
+        all_planned.append(nw)
+    }
+
+    return all_planned
+}
+
+fn build_managed_file_list(list<PlannedWrite> all_planned, list<ExistingFileInfo> preserved_files) → list<ManagedFileEntry> {
+    mut list<ManagedFileEntry> managed ← []
+
+    for from all_planned let pw {
+        managed.append(ManagedFileEntry { path ← pw.rel_path, ownership ← pw.ownership, byte_length ← pw.byte_length, sha256 ← pw.sha256, origin_id ← pw.origin_id, preserved_existing ← false })
+    }
+
+    for from preserved_files let ef {
+        managed.append(ManagedFileEntry { path ← ef.rel_path, ownership ← ef.ownership, byte_length ← ef.byte_length, sha256 ← ef.sha256, origin_id ← ef.origin_id, preserved_existing ← true })
+    }
+
+    return sort_managed_files(managed)
+}
+
+fn reserved_notice_paths(list<PlannedWrite> notice_writes) → map<string, bool> {
+    mut map<string, bool> out ← empty
+
+    for from notice_writes let nw {
+        out[nw.rel_path] ← true
+    }
+
+    return out
+}
+
+@ public
+fn emit_package_with_inventory(InventoryRequest req) → InventoryResult {
+    let string clean_dest ← trim_trailing_slashes(req.dest)
+
+    if ¬ package_emit.is_valid_package_name(req.package_name) {
+        return fail_reason(req.package_name, clean_dest, package_emit.REASON_INVALID_PACKAGE_NAME, req.package_name, "invalid package name `§`"(req.package_name), diagnostic.EXIT_USAGE, [])
+    }
+
+    let diagnostic.Diagnostic ∪ none dest_err ← is_symlink_or_has_nul(clean_dest)
+
+    if dest_err ≢ null {
+        return fail_result(req.package_name, clean_dest, dest_err, diagnostic.EXIT_DATA_ERR, [])
+    }
+
+    let ResolvedOrigins resolved ← resolve_origins(req.origins, req.strict_provenance)
+
+    if resolved.error ≢ null {
+        return fail_result(req.package_name, clean_dest, resolved.error, resolved.exit_code, resolved.flags)
+    }
+
+    let ValidatedGeneratedWrites validated_gen ← validate_generated_writes(req.generated_files, reserved_notice_paths(resolved.notice_writes))
+
+    if validated_gen.error ≢ null {
+        return fail_result(req.package_name, clean_dest, validated_gen.error, diagnostic.EXIT_DATA_ERR, resolved.flags)
+    }
+
+    mut list<ReviewFlag> all_flags ← copy resolved.flags
+    let list<ItemOriginMapping> mappings ← build_item_mappings(req, resolved, mut all_flags)
+    let list<ReviewFlag> sorted_flags ← sort_review_flags(all_flags)
+
+    if req.strict_provenance and has_error_flag(sorted_flags) {
+        return fail_reason(req.package_name, clean_dest, REASON_MISSING_PROVENANCE, req.package_name, "strict provenance check failed with § review flag(s); no license conclusions invented"(sorted_flags.length()), diagnostic.EXIT_DATA_ERR, sorted_flags)
+    }
+
+    let list<PlannedWrite> all_planned ← collect_planned_writes(validated_gen.writes, resolved.notice_writes)
+    let bool dest_exists ← fs.exists(clean_dest)
+    mut list<ExistingFileInfo> preserved_files ← []
+    mut list<string> empty_dirs ← []
+
+    if dest_exists {
+        let ExistingState existing_state ← inspect_existing_dest(clean_dest, req.allow_update, all_planned)
+
+        if existing_state.error ≢ null {
+            return fail_result(req.package_name, clean_dest, existing_state.error, existing_state.exit_code, sorted_flags)
+        }
+
+        preserved_files ← existing_state.preserved
+        empty_dirs ← existing_state.empty_dirs
+    }
+
+    let list<ManagedFileEntry> sorted_files ← build_managed_file_list(all_planned, preserved_files)
+    let string inventory_json ← build_inventory_json(req, resolved.notices, mappings, sorted_files, sorted_flags)
+    let diagnostic.Diagnostic ∪ none io_err ← stage_and_commit(clean_dest, dest_exists, all_planned, preserved_files, empty_dirs, inventory_json)
+
+    if io_err ≢ null {
+        return fail_result(req.package_name, clean_dest, io_err, diagnostic.EXIT_IO, sorted_flags)
+    }
+
+    return InventoryResult { ok ← true, package_name ← req.package_name, dest ← clean_dest, inventory_path ← fs.join([clean_dest, INVENTORY_FILE_NAME]), inventory_sha256 ← sha256_hex_text(inventory_json), inventory_json ← inventory_json, notices ← resolved.notices, item_mappings ← mappings, files ← sorted_files, review_flags ← sorted_flags, requires_review ← sorted_flags.length() ≻ 0, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
++++ faber test
+describe "inventory path safety and slugging" {
+    test "rejects traversal, absolute paths, backslashes, and dot segments" {
+        assert validate_relative_path("src/generated.fab") ≡ null
+        assert validate_relative_path("notices/time-core.txt") ≡ null
+        assert validate_relative_path("../escape.txt") ≢ null
+        assert validate_relative_path("src/../../escape.txt") ≢ null
+        assert validate_relative_path("/etc/passwd") ≢ null
+        assert validate_relative_path("C:/windows/win.ini") ≢ null
+        assert validate_relative_path("src\\bad.fab") ≢ null
+        assert validate_relative_path("./src/a.fab") ≢ null
+        assert validate_relative_path("src//a.fab") ≢ null
+        assert validate_relative_path("") ≢ null
+        assert validate_relative_path("dir/") ≢ null
+    }
+
+    test "sanitizes origin IDs into safe deterministic slugs" {
+        assert sanitize_origin_slug("time-core@0.1.9") ≡ "time-core-0-1-9"
+        assert sanitize_origin_slug("rust-core@nightly-2026-11-25") ≡ "rust-core-nightly-2026-11-25"
+        assert sanitize_origin_slug("///") ≡ "origin"
+    }
+}

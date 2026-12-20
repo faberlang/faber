@@ -1,0 +1,306 @@
++++ toml
+locale = "en"
+
++++ faber
+# Lexer predicate LLBC importer for `radix_lexer::scan::is_trojan_bidi_control` (Issue #452).
+# Composes the real `charon-import` passes (`validate`, `index`, `reach`, `admit`, `naming`,
+# `lower_char`, and `package_emit`) to emit a standalone entryless Faber library package
+# (`build.kind = "lib"`) and records explicit scalar-adapter and `const`-eval limitation metadata.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./admit"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_char"
+
+import from "./naming"
+
+import from "./package_emit"
+
+import from "./reach"
+
+import from "./validate"
+
+@ public
+const string DEFAULT_LEXER_ROOT = "radix_lexer::scan::is_trojan_bidi_control"
+
+@ public
+const string DEFAULT_LEXER_PACKAGE = "radix-lexer-bidi"
+
+@ public
+const string LIMITATIONS_FILE_NAME = "lexer-limitations.json"
+
+@ public
+const string LIMITATION_SCHEMA_VERSION = "1"
+
+@ public
+const string SCALAR_ADAPTER_ID = "rust-char-to-validated-u32"
+
+@ public
+const string CONST_EVAL_LIMITATION_ID = "rust-const-fn-lowered-runtime"
+
+@ public
+class LexerLimitationReport {
+    let string schema_version
+    let string source_item
+    let string ∪ none source_file
+    let string ∪ none source_lines
+    let string ∪ none git_revision
+    let string rust_signature
+    let string faber_signature
+    let string scalar_adapter_id
+    let string scalar_adapter_representation
+    let string scalar_adapter_validation
+    let string scalar_adapter_summary
+    let bool const_eval_preserved
+    let string const_eval_id
+    let string const_eval_summary
+    let lower_char.CharMappingMetadata char_mapping
+}
+
+@ public
+class LexerImportResult {
+    let bool ok
+    let string package_name
+    let string dest
+    let string generated_path
+    let string report_path
+    let string limitations_path
+    let string faber_source
+    let list<string> exported_names
+    let string report_sha256
+    let string limitations_json
+    let string limitations_sha256
+    let LexerLimitationReport ∪ none limitations
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+fn opt_str_val(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn opt_str_field(value obj, string key) → string ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ string then return null
+
+    let string text ← v ↦ string ⊥ ""
+
+    if text.length() ≡ 0 then return null
+
+    return text
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute SHA-256 digest: §"(err)
+    }
+}
+
+fn lexer_failure(string package_name, string dest, diagnostic.Diagnostic diag, int exit_code) → LexerImportResult {
+    return LexerImportResult { ok ← false, package_name ← package_name, dest ← dest, generated_path ← "", report_path ← "", limitations_path ← "", faber_source ← "", exported_names ← [], report_sha256 ← "", limitations_json ← "", limitations_sha256 ← "", limitations ← null, error ← diag, exit_code ← exit_code }
+}
+
+fn build_root_selections(string requested, string typed_id) → list<package_emit.RootSelection> {
+    return [package_emit.RootSelection { requested ← requested, typed_id ← typed_id }]
+}
+
+fn filter_char_mapping_to_value(lower_char.CharMappingMetadata meta) → value {
+    return lower_char.char_mapping_to_value(meta)
+}
+
+@ public
+fn build_lexer_limitations_report(string source_item, value ∪ none record_tree, lower_char.CharMappingMetadata mapping, string faber_fn_name) → LexerLimitationReport {
+    let value src_obj ← when record_tree ≢ null then value.get(record_tree, "source") else null
+    return LexerLimitationReport { schema_version ← LIMITATION_SCHEMA_VERSION, source_item ← source_item, source_file ← opt_str_field(src_obj, "source_file"), source_lines ← opt_str_field(src_obj, "source_lines"), git_revision ← opt_str_field(src_obj, "git_revision"), rust_signature ← "pub const fn is_trojan_bidi_control(c: char) -> bool", faber_signature ← "fn §(u32 c) → bool"(faber_fn_name), scalar_adapter_id ← SCALAR_ADAPTER_ID, scalar_adapter_representation ← "u32 in 0..=0xD7FF union 0xE000..=0x10FFFF", scalar_adapter_validation ← "validate_unicode_scalar / char_from_u32 / require_unicode_scalar (rejects U+D800..=U+DFFF and > U+10FFFF; no U+FFFD replacement)", scalar_adapter_summary ← "Rust `char` is bridged to a validated Unicode scalar stored as `u32` via the scalar adapter. Function-entry validation rejects surrogate code points (U+D800..=U+DFFF) and values above U+10FFFF instead of silently replacing them.", const_eval_preserved ← false, const_eval_id ← CONST_EVAL_LIMITATION_ID, const_eval_summary ← "Rust `const fn` compile-time evaluation is not preserved as a Faber compile-time constant expression; the predicate lowers to a runtime Faber function.", char_mapping ← mapping }
+}
+
+@ public
+fn build_lexer_limitations_value(LexerLimitationReport rep) → value {
+    mut map<string, value> root ← empty
+    root["schema_version"] ← rep.schema_version ↦ value
+    root["source_item"] ← rep.source_item ↦ value
+    root["source_file"] ← opt_str_val(rep.source_file)
+    root["source_lines"] ← opt_str_val(rep.source_lines)
+    root["git_revision"] ← opt_str_val(rep.git_revision)
+    root["rust_signature"] ← rep.rust_signature ↦ value
+    root["faber_signature"] ← rep.faber_signature ↦ value
+
+    mut map<string, value> scalar_adapter ← empty
+    scalar_adapter["id"] ← rep.scalar_adapter_id ↦ value
+    scalar_adapter["rust_type"] ← "char" ↦ value
+    scalar_adapter["faber_carrier"] ← "u32" ↦ value
+    scalar_adapter["representation"] ← rep.scalar_adapter_representation ↦ value
+    scalar_adapter["validation"] ← rep.scalar_adapter_validation ↦ value
+    scalar_adapter["summary"] ← rep.scalar_adapter_summary ↦ value
+    scalar_adapter["mapping"] ← filter_char_mapping_to_value(rep.char_mapping)
+    root["scalar_adapter"] ← scalar_adapter ↦ value
+
+    mut map<string, value> const_eval ← empty
+    const_eval["id"] ← rep.const_eval_id ↦ value
+    const_eval["preserved"] ← rep.const_eval_preserved ↦ value
+    const_eval["rust_qualifier"] ← "const fn" ↦ value
+    const_eval["faber_lowering"] ← "runtime fn" ↦ value
+    const_eval["summary"] ← rep.const_eval_summary ↦ value
+    root["const_evaluation"] ← const_eval ↦ value
+
+    mut list<value> notes ← []
+    notes.append(rep.scalar_adapter_summary ↦ value)
+    notes.append(rep.const_eval_summary ↦ value)
+    root["limitations"] ← notes ↦ value
+    return root ↦ value
+}
+
+@ public
+fn build_lexer_limitations_json(LexerLimitationReport rep) → string {
+    do {
+        let json doc ↤ build_lexer_limitations_value(rep)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize lexer limitations JSON: §"(err)
+    }
+}
+
+fn write_limitations_sidecar(string dest, string json_text) → string ∪ none {
+    let string sidecar ← fs.join([dest, LIMITATIONS_FILE_NAME])
+
+    do {
+        fs.write_file(sidecar, json_text)
+        return null
+    }
+    catch err {
+        return "failed to write lexer limitations metadata: §"(err)
+    }
+}
+
+fn render_scalar_adapter_helpers() → string {
+    return «@ public↵fn validate_unicode_scalar(u32 cp) → u32 ⇥ string {↵    if cp ≽ 55296 and cp ≼ 57343 {↵        throw "invalid Unicode scalar value: surrogate code point §"(cp)↵    }↵↵    if cp ≻ 1114111 {↵        throw "invalid Unicode scalar value: out of range §"(cp)↵    }↵↵    return cp↵}↵↵@ public↵fn char_from_u32(u32 cp) → u32 ⇥ string {↵    return validate_unicode_scalar(cp)↵}↵↵fn require_unicode_scalar(u32 cp) → u32 {↵    do {↵        return validate_unicode_scalar(cp)↵    }↵    catch err {↵        panic "§"(err)↵    }↵}»
+}
+
+fn render_lexer_module(lower_char.CharFn func) → string {
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
+    return "§§\n\n§\n"(header, render_scalar_adapter_helpers(), lower_char.render_char_function(func))
+}
+
+fn finalize_lexer_package(string record_path, string dest, string package_name, string root_selector, string ∪ none faber_bin, validate.ValidatedInput summary, value llbc_tree, index.DeclIndex decl_index, list<string> resolved_ids) → LexerImportResult {
+    let string typed_id ← resolved_ids[0]
+    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolved_ids)
+    let admit.AdmissionPolicy policy ← admit.default_scalar_policy()
+    let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
+
+    if ¬ admission.admitted {
+        let diagnostic.Diagnostic diag ← when admission.diagnostics.length() ≻ 0 then admission.diagnostics[0] else diagnostic.make_diagnostic("admit", "admission_refused", root_selector, null, "lexer predicate refused by admission policy `§`"(policy.name))
+        return lexer_failure(package_name, dest, diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, resolved_ids, "en")
+    let lower_char.CharLowerResult lowered ← lower_char.lower_char_function(llbc_tree, decl_index, item_names, typed_id, true)
+
+    if ¬ lowered.ok or lowered.func ≡ null or lowered.mapping ≡ null {
+        let diagnostic.Diagnostic diag ← when lowered.error ≢ null then lowered.error else diagnostic.make_diagnostic("lower", "char_lowering_failed", root_selector, null, "char lowering failed for `§`"(root_selector))
+        return lexer_failure(package_name, dest, diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    return emit_lexer_package(record_path, dest, package_name, root_selector, typed_id, faber_bin, summary, decl_index, graph, policy, admission, item_names, lowered.func, lowered.mapping)
+}
+
+fn emit_lexer_package(string record_path, string dest, string package_name, string root_selector, string typed_id, string ∪ none faber_bin, validate.ValidatedInput summary, index.DeclIndex decl_index, reach.ReachGraph graph, admit.AdmissionPolicy policy, admit.AdmissionReport admission, naming.ItemNameTable item_names, lower_char.CharFn func, lower_char.CharMappingMetadata mapping) → LexerImportResult {
+    let string module_source ← render_lexer_module(func)
+    let value ∪ none record_tree ← package_emit.load_record_metadata(record_path)
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", validate.DEFAULT_MAX_BYTES, validate.DEFAULT_MAX_DEPTH, policy.name)
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← package_name, dest ← dest, locale ← "en", selected_roots ← build_root_selections(root_selector, typed_id), source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← graph, admission_report ← admission, adapter_report ← null, generated_source ← module_source, faber_bin ← faber_bin }
+    let package_emit.EmitResult emitted ← package_emit.emit_verified_package(req)
+
+    if ¬ emitted.ok {
+        let diagnostic.Diagnostic diag ← when emitted.error ≢ null then emitted.error else diagnostic.make_diagnostic("emit", "emit_failed", package_name, null, "failed to emit verified lexer library package")
+        return lexer_failure(package_name, dest, diag, emitted.exit_code)
+    }
+
+    let LexerLimitationReport lim ← build_lexer_limitations_report(root_selector, record_tree, mapping, func.faber_name)
+    let string lim_json ← build_lexer_limitations_json(lim)
+    let string ∪ none sidecar_err ← write_limitations_sidecar(emitted.dest, lim_json)
+
+    if sidecar_err ≢ null {
+        return lexer_failure(package_name, dest, diagnostic.make_diagnostic("emit", "limitations_write_failed", package_name, null, sidecar_err), diagnostic.EXIT_IO)
+    }
+
+    let string lim_sha256 ← sha256_hex_text(lim_json)
+    return LexerImportResult { ok ← true, package_name ← emitted.package_name, dest ← emitted.dest, generated_path ← fs.join([emitted.dest, package_emit.GENERATED_REL]), report_path ← emitted.report_path, limitations_path ← fs.join([emitted.dest, LIMITATIONS_FILE_NAME]), faber_source ← module_source, exported_names ← emitted.exported_names, report_sha256 ← emitted.report_sha256, limitations_json ← lim_json, limitations_sha256 ← lim_sha256, limitations ← lim, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+@ public
+fn import_lexer_predicate(string llbc_path, string record_path, string dest, string package_name, string root_selector, string ∪ none faber_bin) → LexerImportResult {
+    let list<string> roots ← [root_selector]
+    let validate.ValidationResult checked ← validate.validate_inputs(llbc_path, record_path, roots, validate.DEFAULT_MAX_BYTES, validate.DEFAULT_MAX_DEPTH)
+    let diagnostic.Diagnostic ∪ none input_err ← checked.error
+
+    if input_err ≢ null {
+        return lexer_failure(package_name, dest, input_err, checked.exit_code)
+    }
+
+    let validate.ValidatedInput ∪ none summary ← checked.summary
+    let value ∪ none llbc_tree ← checked.llbc_tree
+
+    if summary ≡ null or llbc_tree ≡ null {
+        return lexer_failure(package_name, dest, diagnostic.make_diagnostic("validate", "invalid_llbc_structure", root_selector, null, "validation returned no LLBC summary"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, roots)
+    let diagnostic.Diagnostic ∪ none idx_err ← resolution.error
+
+    if idx_err ≢ null {
+        return lexer_failure(package_name, dest, idx_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    if resolution.resolved_ids.length() ≢ 1 {
+        return lexer_failure(package_name, dest, diagnostic.make_diagnostic("index", "unexpected_root_count", root_selector, null, "expected exactly 1 resolved root, got §"(resolution.resolved_ids.length())), diagnostic.EXIT_DATA_ERR)
+    }
+
+    return finalize_lexer_package(record_path, dest, package_name, root_selector, faber_bin, summary, llbc_tree, decl_index, resolution.resolved_ids)
+}
+
++++ faber test
+import from "./lower_char"
+
+describe "lexer limitation metadata" {
+    test "records scalar adapter and const-eval limitations explicitly" {
+        let lower_char.CharMappingMetadata meta ← lower_char.char_mapping_metadata([lower_char.CharBoundaryRecord { site ← "c", kind ← "param", validity_established_at ← lower_char.VALIDITY_RUNTIME_PARAM, code_point ← null }])
+        let LexerLimitationReport rep ← build_lexer_limitations_report(DEFAULT_LEXER_ROOT, null, meta, "is_trojan_bidi_control")
+        assert ¬ rep.const_eval_preserved
+        assert rep.scalar_adapter_id ≡ SCALAR_ADAPTER_ID
+        assert rep.const_eval_id ≡ CONST_EVAL_LIMITATION_ID
+        let string wire ← build_lexer_limitations_json(rep)
+        assert wire.contains("rust-char-to-validated-u32")
+        assert wire.contains("rust-const-fn-lowered-runtime")
+        assert wire.contains("const fn")
+        assert wire.contains("runtime fn")
+        assert wire.contains("U+D800..=U+DFFF")
+        assert wire.contains("validate_unicode_scalar")
+    }
+}

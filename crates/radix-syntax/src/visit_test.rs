@@ -300,6 +300,7 @@ fn walk_func_decl_err() {
         annotations: vec![],
         leading_trivia: vec![],
         kernel_head: false,
+        is_arena: false,
     };
     let stmt = Stmt {
         id: 0,
@@ -558,6 +559,7 @@ fn plain_func(name: u32) -> FuncDecl {
         annotations: vec![],
         leading_trivia: vec![],
         kernel_head: false,
+        is_arena: false,
     }
 }
 

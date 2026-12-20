@@ -1,0 +1,1345 @@
++++ toml
+locale = "en"
+
++++ faber
+# Reviewed `core::str::iter::Chars` forward Unicode scalar cursor adapter for `charon-import` (Issue #462).
+# Resolves the concrete string-iteration adapter calls needed by the specialized `Chars` path in
+# `fixtures/charon/hamming/specialized.llbc.json`:
+#   1. `core::str::<impl str>::chars(&str) -> Chars<'_>` -> `str_chars`
+#   2. `<Chars as IntoIterator>::into_iter(Chars) -> Chars` -> `chars_into_iter`
+#   3. `<Chars as Iterator>::next(&mut Chars) -> Option<char>` -> `chars_next`
+#   4. `<char as PartialEq<char>>::ne(&char, &char) -> bool` -> `char_ne` (and `::eq` -> `char_eq`)
+#
+# Reuses `adapter.fab` for registry-backed exact path/signature/digest resolution,
+# `admit_iter_borrow.fab` for scoped borrow admissibility verification, `lower_char.fab`
+# for Unicode scalar validation bounds/metadata, and `lower_adt.fab` for concrete
+# `Option<char>` (`OptionChar`) representation verification.
+#
+# Storage and traversal contract for the emitted forward Unicode scalar cursor:
+#   - Storage: O(N) UTF-8 byte snapshot (`list<b8>`) per cursor + O(1) cursor offset state (`byte_len`, `mut int byte_pos`).
+#   - Per-step traversal: O(1) UTF-8 byte decoding (1..=4 bytes per scalar).
+#   - Total traversal: O(N) over an N-byte UTF-8 input string (strictly monotonic forward offset).
+#   - Exhaustion: repeated `chars_next` after end keeps returning `OptionChar.None` without restart or panic.
+#   - Fidelity: zero normalization, zero lossy U+FFFD replacement; preserves NUL, combining marks,
+#     precomposed letters, and non-BMP scalars through U+10FFFF.
+#   - Isolation: every cursor owns independent mutable `byte_pos`; never implements Hamming distance.
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./adapter"
+
+import from "./admit_iter_borrow"
+
+import from "./diagnostic"
+
+import from "./generics"
+
+import from "./index"
+
+import from "./lower_adt"
+
+import from "./lower_char"
+
+import from "./reach"
+
+@ public
+const string STAGE_CHARS_ADAPTER = "adapter_chars"
+
+@ public
+const string CHARS_ADAPTER_FILE = "chars_cursor_adapter.fab"
+
+@ public
+const string CHARS_ADAPTER_MODULE = "./chars_cursor_adapter"
+
+@ public
+const string CHARS_ADAPTER_VERSION = "1.0.0"
+
+@ public
+const string ROLE_STR_CHARS = "str_chars"
+
+@ public
+const string ROLE_INTO_ITER = "chars_into_iter"
+
+@ public
+const string ROLE_ITER_NEXT = "chars_next"
+
+@ public
+const string ROLE_CHAR_NE = "char_ne"
+
+@ public
+const string ROLE_CHAR_EQ = "char_eq"
+
+@ public
+const string REASON_NORMALIZATION_FORBIDDEN = "normalization_forbidden"
+
+@ public
+const string REASON_LOSSY_REPLACEMENT_FORBIDDEN = "lossy_replacement_forbidden"
+
+@ public
+const string REASON_MISMATCHED_ITERATOR_TYPE = "mismatched_iterator_type"
+
+@ public
+const string REASON_SPOOFED_PATH = "spoofed_adapter_path"
+
+@ public
+const string REASON_CHARS_SIGNATURE_MISMATCH = "chars_signature_mismatch"
+
+@ public
+const string REASON_OPTION_CHAR_MISMATCH = "option_char_layout_mismatch"
+
+@ public
+const string REASON_BORROW_REJECTED = "chars_borrow_rejected"
+
+@ public
+const string REASON_MISSING_CHARS_DECL = "missing_chars_declaration"
+
+@ public
+const string PATH_IDX_STR_CHARS = "core::str::Impl::chars"
+
+@ public
+const string PATH_IDX_INTO_ITER = "core::iter::traits::collect::<impl IntoIterator for Instantiated>::into_iter::Instantiated"
+
+@ public
+const string PATH_IDX_ITER_NEXT = "core::str::iter::<impl Iterator for Instantiated>::next::Instantiated"
+
+@ public
+const string PATH_IDX_CHAR_NE = "core::cmp::impls::<impl PartialEq for char>::ne"
+
+@ public
+const string PATH_IDX_CHAR_EQ = "core::cmp::impls::<impl PartialEq for char>::eq"
+
+@ public
+const string SIG_IDX_CHARS_TYPE = "core::str::iter::Chars::Instantiated"
+
+@ public
+const string SIG_IDX_OPTION_TYPE = "core::option::Option::Instantiated"
+
+@ public
+const string STORAGE_COST_SUMMARY = "O(N) target-neutral UTF-8 byte snapshot (list<b8>) per cursor plus O(1) cursor state (cached byte_len, mutable UTF-8 byte_pos)"
+
+@ public
+const string TRAVERSAL_COST_SUMMARY = "O(1) per-step UTF-8 byte decode (1..=4 bytes); O(N) total traversal with strictly monotonic forward byte_pos"
+
+@ public
+const string NORMALIZATION_MODE_NONE = "none"
+
+@ public
+class CharsAdapterOptions {
+    let bool normalize
+    let bool lossy_replacement
+    let string normalization_mode
+    let bool validate_borrows
+    let list<string> root_selectors
+}
+
+@ public
+class CharsCursorMetadata {
+    let string cursor_type
+    let string option_type
+    let string scalar_storage_type
+    let string storage_cost
+    let string traversal_cost
+    let bool repeated_exhaustion
+    let bool independent_state
+    let bool performs_normalization
+    let bool lossy_fffd_replacement
+    let string adapter_file
+    let string adapter_version
+    let string charon_version
+    let int pointer_width_bits
+}
+
+@ public
+class CharsResolvedAdapter {
+    let string role
+    let string target_id
+    let string rust_path
+    let string adapter_id
+    let string version
+    let string faber_module
+    let string faber_symbol
+    let string adapter_file
+    let list<string> preconditions
+}
+
+@ public
+class CharsAdapterReport {
+    let bool ok
+    let list<CharsResolvedAdapter> resolved
+    let list<diagnostic.Diagnostic> blockers
+    let CharsCursorMetadata metadata
+    let adapter.AdapterResolutionReport ∪ none registry_report
+    let admit_iter_borrow.IterBorrowReport ∪ none borrow_report
+    let string option_char_faber_name
+    let string emitted_source
+}
+
+class CharsDeclTables {
+    let map<string, value> raw_funs
+    let map<string, value> raw_types
+    let map<string, string> type_paths
+    let map<string, string> trait_paths
+    let string charon_version
+}
+
+class CharsFunInspect {
+    let string role
+    let string adapter_id
+    let string faber_symbol
+    let string expected_idx_path
+    let list<string> expected_idx_inputs
+    let string expected_idx_output
+    let list<string> preconditions
+}
+
+class CharsMatchOutcome {
+    let CharsFunInspect ∪ none spec
+    let diagnostic.Diagnostic ∪ none blocker
+}
+
+class CharsResolveAcc {
+    mut list<CharsResolvedAdapter> resolved = []
+    mut list<diagnostic.Diagnostic> blockers = []
+    mut map<string, bool> seen_roles = empty
+    mut list<adapter.AdapterEntry> registry_entries = []
+    mut list<string> matched_fun_ids = []
+}
+
+@ public
+fn default_chars_adapter_options() → CharsAdapterOptions {
+    return CharsAdapterOptions { normalize ← false, lossy_replacement ← false, normalization_mode ← NORMALIZATION_MODE_NONE, validate_borrows ← true, root_selectors ← ["strsim::hamming"] }
+}
+
+@ public
+fn chars_cursor_metadata(string charon_version, int pointer_width_bits) → CharsCursorMetadata {
+    return CharsCursorMetadata { cursor_type ← "CharsCursor", option_type ← "OptionChar", scalar_storage_type ← lower_char.TY_U32, storage_cost ← STORAGE_COST_SUMMARY, traversal_cost ← TRAVERSAL_COST_SUMMARY, repeated_exhaustion ← true, independent_state ← true, performs_normalization ← false, lossy_fffd_replacement ← false, adapter_file ← CHARS_ADAPTER_FILE, adapter_version ← CHARS_ADAPTER_VERSION, charon_version ← charon_version, pointer_width_bits ← pointer_width_bits }
+}
+
+fn chars_unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn chars_diag(string reason, string ∪ none item, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_CHARS_ADAPTER, reason, item, null, message)
+}
+
+fn chars_extract_name_nodes(value name_val) → list<value> {
+    mut list<value> reversed ← []
+    mut value current ← chars_unwrap_untagged(name_val)
+    mut int guard_count ← 0
+
+    for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
+        let value elem ← value.get(current, "elem")
+
+        if elem ⊭ none {
+            reversed.append(elem)
+            current ← chars_unwrap_untagged(value.get(current, "parent"))
+        }
+        else {
+            break
+        }
+
+        guard_count ↑
+    }
+
+    mut list<value> ordered ← []
+    mut int i ← reversed.length() - 1
+
+    for ∞ while i ≽ 0 {
+        ordered.append(reversed[i])
+        i ↓
+    }
+
+    return ordered
+}
+
+fn chars_elem_segment(value elem) → string ∪ none {
+    if elem ⊭ map<string, value> or value.get(elem, "Instantiated") ⊭ none then return null
+
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊨ list<value> {
+        let list<value> parts ↤ ident_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ string then return parts[0] ↦ string ⊥ ""
+    }
+
+    let value crate_val ← value.get(elem, "Crate")
+
+    if crate_val ⊨ string then return crate_val ↦ string ⊥ ""
+
+    return null
+}
+
+fn chars_plain_name_path(value name_val) → string {
+    let list<value> nodes ← chars_extract_name_nodes(name_val)
+    mut list<string> segs ← []
+
+    for from nodes let elem {
+        let string ∪ none seg ← chars_elem_segment(elem)
+
+        if seg ≢ null {
+            segs.append(seg)
+        }
+    }
+
+    return segs.join("::")
+}
+
+fn chars_collect_ok_section(value translated, string field_name, mut map<string, value> out) → void {
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int slot ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            out["§"(did)] ← ok_val
+        }
+
+        slot ↑
+    }
+}
+
+fn chars_build_plain_names(value translated, string field_name) → map<string, string> {
+    mut map<string, string> out ← empty
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return out
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int slot ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+            let string plain ← chars_plain_name_path(name_val)
+
+            if plain.length() ≻ 0 {
+                out["§"(did)] ← plain
+            }
+        }
+
+        slot ↑
+    }
+
+    return out
+}
+
+fn chars_build_tables(value llbc_tree) → CharsDeclTables {
+    mut map<string, value> raw_funs ← empty
+    mut map<string, value> raw_types ← empty
+    mut map<string, string> type_paths ← empty
+    mut map<string, string> trait_paths ← empty
+    let string charon_ver ← value.get(llbc_tree, "charon_version") ↦ string ⊥ ""
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊨ map<string, value> {
+        chars_collect_ok_section(translated, "fun_decls", mut raw_funs)
+        chars_collect_ok_section(translated, "type_decls", mut raw_types)
+        type_paths ← chars_build_plain_names(translated, "type_decls")
+        trait_paths ← chars_build_plain_names(translated, "trait_decls")
+    }
+
+    return CharsDeclTables { raw_funs ← raw_funs, raw_types ← raw_types, type_paths ← type_paths, trait_paths ← trait_paths, charon_version ← charon_ver }
+}
+
+fn chars_type_is_str(value ty_val) → bool {
+    let value raw ← chars_unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊭ map<string, value> then return false
+
+    let value builtin_val ← value.get(adt_val, "builtin")
+    return builtin_val ⊨ string and builtin_val ↦ string ⊥ "" ≡ "Str"
+}
+
+fn chars_type_is_scalar(value ty_val, string expected) → bool {
+    let value raw ← chars_unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return false
+
+    let value scalar_val ← value.get(raw, "Scalar")
+    return scalar_val ⊨ string and scalar_val ↦ string ⊥ "" ≡ expected
+}
+
+fn chars_type_adt_path(value ty_val, CharsDeclTables tables) → string ∪ none {
+    let value raw ← chars_unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊭ map<string, value> then return null
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊭ int then return null
+
+    return tables.type_paths.get("§"(id_val ↦ int ⊥ -1))
+}
+
+fn chars_type_adt_id(value ty_val) → int ∪ none {
+    let value raw ← chars_unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊭ map<string, value> then return null
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊭ int then return null
+
+    return id_val ↦ int ⊥ -1
+}
+
+fn chars_type_is_chars_iter(value ty_val, CharsDeclTables tables) → bool {
+    let string ∪ none path ← chars_type_adt_path(ty_val, tables)
+    return path ≢ null and path ≡ "core::str::iter::Chars"
+}
+
+fn chars_ref_kind(value ty_val) → string ∪ none {
+    let value raw ← chars_unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊭ list<value> then return null
+
+    let list<value> parts ↤ ref_val ⊥ []
+
+    if parts.length() ≺ 3 or parts[2] ⊭ string then return null
+
+    return parts[2] ↦ string ⊥ ""
+}
+
+fn chars_ref_pointee(value ty_val) → value {
+    let value raw ← chars_unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> then return null
+
+    let value ref_val ← value.get(raw, "Ref")
+
+    if ref_val ⊭ list<value> then return null
+
+    let list<value> parts ↤ ref_val ⊥ []
+
+    if parts.length() ≺ 2 then return null
+
+    return parts[1]
+}
+
+fn chars_type_is_shared_str_ref(value ty_val) → bool {
+    let string ∪ none rk ← chars_ref_kind(ty_val)
+    return rk ≢ null and rk ≡ "Shared" and chars_type_is_str(chars_ref_pointee(ty_val))
+}
+
+fn chars_type_is_mut_chars_ref(value ty_val, CharsDeclTables tables) → bool {
+    let string ∪ none rk ← chars_ref_kind(ty_val)
+
+    if rk ≡ null then return false
+
+    let bool is_mut ← rk ≡ "Mut" or rk ≡ "TwoPhaseMut"
+    return is_mut and chars_type_is_chars_iter(chars_ref_pointee(ty_val), tables)
+}
+
+fn chars_type_is_shared_char_ref(value ty_val) → bool {
+    let string ∪ none rk ← chars_ref_kind(ty_val)
+    return rk ≢ null and rk ≡ "Shared" and chars_type_is_scalar(chars_ref_pointee(ty_val), "Char")
+}
+
+fn chars_decl_inst_is_single_char(value td) → bool {
+    let value name_val ← value.get(value.get(td, "item_meta"), "name")
+    let list<value> nodes ← chars_extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value inst ← value.get(elem, "Instantiated")
+        let value ts_val ← value.get(value.get(inst, "skip_binder"), "types")
+
+        if ts_val ⊨ list<value> {
+            let list<value> ts ↤ ts_val ⊥ []
+
+            if ts.length() ≡ 1 then return chars_type_is_scalar(ts[0], "Char")
+        }
+    }
+
+    return false
+}
+
+fn chars_type_is_option_char(value ty_val, CharsDeclTables tables) → bool {
+    let string ∪ none path ← chars_type_adt_path(ty_val, tables)
+
+    if path ≡ null or path ≢ "core::option::Option" then return false
+
+    let value raw ← chars_unwrap_untagged(ty_val)
+    let value adt_val ← value.get(raw, "Adt")
+    let value gen_types ← value.get(value.get(adt_val, "generics"), "types")
+
+    if gen_types ⊨ list<value> {
+        let list<value> ts ↤ gen_types ⊥ []
+
+        if ts.length() ≡ 1 then return chars_type_is_scalar(ts[0], "Char")
+    }
+
+    let int ∪ none did ← chars_type_adt_id(ty_val)
+
+    if did ≡ null then return false
+
+    let value td ← tables.raw_types.get("§"(did)) ⁇ null
+    return td ⊨ map<string, value> and chars_decl_inst_is_single_char(td)
+}
+
+fn chars_sig_safe_rust(value sig_val) → bool {
+    if sig_val ⊭ map<string, value> then return false
+
+    let value unsafe_val ← value.get(sig_val, "is_unsafe")
+
+    if unsafe_val ⊨ bool and unsafe_val ↦ bool ⊥ false then return false
+
+    let value var_val ← value.get(sig_val, "is_variadic")
+
+    if var_val ⊨ bool and var_val ↦ bool ⊥ false then return false
+
+    let value abi_val ← value.get(sig_val, "abi")
+
+    if abi_val ⊨ string {
+        let string abi ← abi_val ↦ string ⊥ ""
+
+        if abi.length() ≻ 0 and abi ≢ "Rust" then return false
+    }
+
+    return true
+}
+
+fn chars_has_unresolved_generics(value ok_val) → bool {
+    let value gens ← value.get(ok_val, "generics")
+
+    if gens ⊭ map<string, value> then return false
+
+    let list<string> keys ← ["types", "const_generics", "trait_clauses", "trait_type_constraints"]
+
+    for from keys let key {
+        let value arr ← value.get(gens, key)
+
+        if arr ⊨ list<value> {
+            let list<value> items ↤ arr ⊥ []
+
+            if items.length() ≻ 0 then return true
+        }
+    }
+
+    return false
+}
+
+fn chars_sig_inputs(value sig_val) → list<value> {
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊭ list<value> then return []
+
+    return inputs_val ↦ list<value> ⊥ []
+}
+
+fn chars_name_has_inherent_str_impl(value name_val) → bool {
+    let list<value> nodes ← chars_extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value impl_val ← value.get(elem, "Impl")
+
+        if impl_val ⊨ map<string, value> {
+            let value ty_impl ← value.get(impl_val, "Ty")
+
+            if ty_impl ⊨ map<string, value> {
+                if chars_type_is_str(value.get(ty_impl, "skip_binder")) then return true
+            }
+
+            let value inh_impl ← value.get(impl_val, "Inherent")
+
+            if inh_impl ⊨ map<string, value> {
+                let value inner ← value.get(inh_impl, "ty")
+
+                if chars_type_is_str(when inner ⊭ none then inner else inh_impl) then return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn chars_name_trait_impl_types(value name_val, CharsDeclTables tables, string expected_trait) → list<value> {
+    let list<value> nodes ← chars_extract_name_nodes(name_val)
+
+    for from nodes let elem {
+        let value trait_val ← value.get(value.get(elem, "Impl"), "Trait")
+
+        if trait_val ⊨ map<string, value> {
+            let value impl_trait ← chars_unwrap_untagged(value.get(trait_val, "impl_trait"))
+            let value skip ← value.get(impl_trait, "skip_binder")
+            let value target ← when skip ⊭ none then skip else impl_trait
+            let value tid_val ← value.get(target, "id")
+
+            if tid_val ⊨ int {
+                let string ∪ none tpath ← tables.trait_paths.get("§"(tid_val ↦ int ⊥ -1))
+
+                if tpath ≢ null and tpath ≡ expected_trait {
+                    let value types_val ← value.get(value.get(target, "generics"), "types")
+
+                    if types_val ⊨ list<value> then return types_val ↦ list<value> ⊥ []
+                }
+            }
+        }
+    }
+
+    return []
+}
+
+fn chars_preconditions_for_role(string role) → list<string> {
+    if role ≡ ROLE_STR_CHARS {
+        return ["immutable &str view", "exact UTF-8 scalar decoding", "no normalization", "no U+FFFD replacement", STORAGE_COST_SUMMARY, TRAVERSAL_COST_SUMMARY]
+    }
+
+    if role ≡ ROLE_INTO_ITER {
+        return ["concrete core::str::iter::Chars value", "identity cursor conversion preserving byte_pos", "independent cursor state"]
+    }
+
+    if role ≡ ROLE_ITER_NEXT {
+        return ["exclusive &mut Chars cursor borrow", "returns OptionChar (Option<char>) with validated u32 scalar", "monotonic forward advance", "repeated None exhaustion"]
+    }
+
+    return ["two shared &char references", "validated Unicode scalar u32 comparison", "scalar code-point equality semantics"]
+}
+
+fn chars_is_non_chars_iter_type(value ty_val, CharsDeclTables tables) → string ∪ none {
+    let value target ← when chars_ref_kind(ty_val) ≢ null then chars_ref_pointee(ty_val) else ty_val
+    let string ∪ none path ← chars_type_adt_path(target, tables)
+
+    if path ≢ null and path ≢ "core::str::iter::Chars" then return path
+
+    return null
+}
+
+fn chars_check_common_sig(string target_id, string plain, value ok_val) → diagnostic.Diagnostic ∪ none {
+    let value sig_val ← value.get(ok_val, "signature")
+
+    if ¬ chars_sig_safe_rust(sig_val) {
+        return chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "adapter `§` must have safe non-variadic Rust ABI"(plain))
+    }
+
+    if chars_has_unresolved_generics(ok_val) {
+        return chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "adapter `§` carries unresolved generic parameters"(plain))
+    }
+
+    return null
+}
+
+fn chars_match_str_chars(string target_id, string plain, value name_val, value ok_val, CharsDeclTables tables) → CharsMatchOutcome {
+    if plain ≢ "core::str::chars" or ¬ chars_name_has_inherent_str_impl(name_val) {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_SPOOFED_PATH, target_id, "refused short-name or non-core `chars` candidate `§` (expected `core::str::<impl str>::chars`)"(plain)) }
+    }
+
+    let diagnostic.Diagnostic ∪ none common_err ← chars_check_common_sig(target_id, plain, ok_val)
+
+    if common_err ≢ null then return CharsMatchOutcome { spec ← null, blocker ← common_err }
+
+    let value sig_val ← value.get(ok_val, "signature")
+    let list<value> inputs ← chars_sig_inputs(sig_val)
+
+    if inputs.length() ≢ 1 or ¬ chars_type_is_shared_str_ref(inputs[0]) {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`core::str::chars` must accept exactly one immutable `&str` argument") }
+    }
+
+    let value out_val ← value.get(sig_val, "output")
+
+    if ¬ chars_type_is_chars_iter(out_val, tables) {
+        let string ∪ none wrong_iter ← chars_is_non_chars_iter_type(out_val, tables)
+
+        if wrong_iter ≢ null {
+            return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_MISMATCHED_ITERATOR_TYPE, target_id, "`str::chars` returned `§` instead of `core::str::iter::Chars`"(wrong_iter)) }
+        }
+
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`core::str::chars` must return `core::str::iter::Chars`") }
+    }
+
+    return CharsMatchOutcome { spec ← CharsFunInspect { role ← ROLE_STR_CHARS, adapter_id ← "core.str.chars", faber_symbol ← "str_chars", expected_idx_path ← PATH_IDX_STR_CHARS, expected_idx_inputs ← ["&Str"], expected_idx_output ← SIG_IDX_CHARS_TYPE, preconditions ← chars_preconditions_for_role(ROLE_STR_CHARS) }, blocker ← null }
+}
+
+fn chars_ascii_lower(string s) → string {
+    let list<b8> src ↤ s
+    mut list<b8> out ← []
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw_byte)
+        }
+    }
+
+    return out ↦ string ⊥ s
+}
+
+fn chars_check_into_iter_input(string target_id, value sig_val, CharsDeclTables tables) → diagnostic.Diagnostic ∪ none {
+    let list<value> inputs ← chars_sig_inputs(sig_val)
+
+    if inputs.length() ≢ 1 or ¬ chars_type_is_chars_iter(inputs[0], tables) {
+        let string ∪ none bad_in ← when inputs.length() ≡ 1 then chars_is_non_chars_iter_type(inputs[0], tables) else null
+
+        if bad_in ≢ null and chars_ref_kind(inputs[0]) ≡ null {
+            return chars_diag(REASON_MISMATCHED_ITERATOR_TYPE, target_id, "`into_iter` input is `§`, expected `core::str::iter::Chars`"(bad_in))
+        }
+
+        return chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`<Chars as IntoIterator>::into_iter` must take one by-value `Chars` argument")
+    }
+
+    return null
+}
+
+fn chars_match_into_iter(string target_id, string plain, value name_val, value ok_val, CharsDeclTables tables) → CharsMatchOutcome {
+    if plain ≢ "core::iter::traits::collect::into_iter" {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_SPOOFED_PATH, target_id, "refused short-name or non-core `into_iter` candidate `§`"(plain)) }
+    }
+
+    let list<value> trait_types ← chars_name_trait_impl_types(name_val, tables, "core::iter::traits::collect::IntoIterator")
+
+    if trait_types.length() ≺ 1 or ¬ chars_type_is_chars_iter(trait_types[0], tables) {
+        let string ∪ none bad_ty ← when trait_types.length() ≽ 1 then chars_is_non_chars_iter_type(trait_types[0], tables) else null
+
+        if bad_ty ≢ null {
+            return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_MISMATCHED_ITERATOR_TYPE, target_id, "`IntoIterator::into_iter` targets `§` instead of `core::str::iter::Chars`"(bad_ty)) }
+        }
+
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_SPOOFED_PATH, target_id, "`into_iter` is missing `IntoIterator` impl for `core::str::iter::Chars`") }
+    }
+
+    let diagnostic.Diagnostic ∪ none common_err ← chars_check_common_sig(target_id, plain, ok_val)
+
+    if common_err ≢ null then return CharsMatchOutcome { spec ← null, blocker ← common_err }
+
+    let value sig_val ← value.get(ok_val, "signature")
+    let diagnostic.Diagnostic ∪ none in_err ← chars_check_into_iter_input(target_id, sig_val, tables)
+
+    if in_err ≢ null then return CharsMatchOutcome { spec ← null, blocker ← in_err }
+
+    if ¬ chars_type_is_chars_iter(value.get(sig_val, "output"), tables) {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`<Chars as IntoIterator>::into_iter` must return `core::str::iter::Chars`") }
+    }
+
+    return CharsMatchOutcome { spec ← CharsFunInspect { role ← ROLE_INTO_ITER, adapter_id ← "core.str.chars.into_iter", faber_symbol ← "chars_into_iter", expected_idx_path ← PATH_IDX_INTO_ITER, expected_idx_inputs ← [SIG_IDX_CHARS_TYPE], expected_idx_output ← SIG_IDX_CHARS_TYPE, preconditions ← chars_preconditions_for_role(ROLE_INTO_ITER) }, blocker ← null }
+}
+
+fn chars_match_next(string target_id, string plain, value name_val, value ok_val, CharsDeclTables tables) → CharsMatchOutcome {
+    if plain ≢ "core::str::iter::next" {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_SPOOFED_PATH, target_id, "refused short-name or non-core `next` candidate `§` (expected `core::str::iter::<impl Iterator for Chars>::next`)"(plain)) }
+    }
+
+    let list<value> trait_types ← chars_name_trait_impl_types(name_val, tables, "core::iter::traits::iterator::Iterator")
+
+    if trait_types.length() ≺ 1 or ¬ chars_type_is_chars_iter(trait_types[0], tables) {
+        let string ∪ none bad_ty ← when trait_types.length() ≽ 1 then chars_is_non_chars_iter_type(trait_types[0], tables) else null
+
+        if bad_ty ≢ null {
+            return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_MISMATCHED_ITERATOR_TYPE, target_id, "`Iterator::next` targets `§` instead of `core::str::iter::Chars`"(bad_ty)) }
+        }
+
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_SPOOFED_PATH, target_id, "`next` is missing `Iterator` impl for `core::str::iter::Chars`") }
+    }
+
+    let diagnostic.Diagnostic ∪ none common_err ← chars_check_common_sig(target_id, plain, ok_val)
+
+    if common_err ≢ null then return CharsMatchOutcome { spec ← null, blocker ← common_err }
+
+    let value sig_val ← value.get(ok_val, "signature")
+    let list<value> inputs ← chars_sig_inputs(sig_val)
+
+    if inputs.length() ≢ 1 {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`<Chars as Iterator>::next` must take exactly one `&mut Chars` argument") }
+    }
+
+    let string ∪ none wrong_iter ← chars_is_non_chars_iter_type(inputs[0], tables)
+
+    if wrong_iter ≢ null {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_MISMATCHED_ITERATOR_TYPE, target_id, "`Iterator::next` receiver is `§` instead of `core::str::iter::Chars`"(wrong_iter)) }
+    }
+
+    if ¬ chars_type_is_mut_chars_ref(inputs[0], tables) {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`<Chars as Iterator>::next` requires an exclusive `&mut Chars` receiver") }
+    }
+
+    if ¬ chars_type_is_option_char(value.get(sig_val, "output"), tables) {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_OPTION_CHAR_MISMATCH, target_id, "`<Chars as Iterator>::next` must return concrete `core::option::Option<char>`") }
+    }
+
+    return CharsMatchOutcome { spec ← CharsFunInspect { role ← ROLE_ITER_NEXT, adapter_id ← "core.str.chars.next", faber_symbol ← "chars_next", expected_idx_path ← PATH_IDX_ITER_NEXT, expected_idx_inputs ← ["&mut " + SIG_IDX_CHARS_TYPE], expected_idx_output ← SIG_IDX_OPTION_TYPE, preconditions ← chars_preconditions_for_role(ROLE_ITER_NEXT) }, blocker ← null }
+}
+
+fn chars_check_partial_eq_sig(string target_id, string method_label, value sig_val) → diagnostic.Diagnostic ∪ none {
+    let list<value> inputs ← chars_sig_inputs(sig_val)
+
+    if inputs.length() ≢ 2 or ¬ chars_type_is_shared_char_ref(inputs[0]) or ¬ chars_type_is_shared_char_ref(inputs[1]) {
+        return chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`<char as PartialEq<char>>::§` must take two shared `&char` arguments"(method_label))
+    }
+
+    if ¬ chars_type_is_scalar(value.get(sig_val, "output"), "Bool") {
+        return chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`<char as PartialEq<char>>::§` must return `bool`"(method_label))
+    }
+
+    return null
+}
+
+fn chars_build_partial_eq_spec(bool is_ne) → CharsFunInspect {
+    if is_ne {
+        return CharsFunInspect { role ← ROLE_CHAR_NE, adapter_id ← "core.char.partial_eq.ne", faber_symbol ← "char_ne", expected_idx_path ← PATH_IDX_CHAR_NE, expected_idx_inputs ← ["&char", "&char"], expected_idx_output ← "bool", preconditions ← chars_preconditions_for_role(ROLE_CHAR_NE) }
+    }
+
+    return CharsFunInspect { role ← ROLE_CHAR_EQ, adapter_id ← "core.char.partial_eq.eq", faber_symbol ← "char_eq", expected_idx_path ← PATH_IDX_CHAR_EQ, expected_idx_inputs ← ["&char", "&char"], expected_idx_output ← "bool", preconditions ← chars_preconditions_for_role(ROLE_CHAR_EQ) }
+}
+
+fn chars_match_partial_eq(string target_id, string plain, value name_val, value ok_val, CharsDeclTables tables, bool is_ne) → CharsMatchOutcome {
+    let string expected_plain ← when is_ne then "core::cmp::impls::ne" else "core::cmp::impls::eq"
+    let string method_label ← when is_ne then "ne" else "eq"
+
+    if plain ≢ expected_plain {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_SPOOFED_PATH, target_id, "refused short-name or non-core `§` candidate `§` (expected `§`)"(method_label, plain, expected_plain)) }
+    }
+
+    let list<value> trait_types ← chars_name_trait_impl_types(name_val, tables, "core::cmp::PartialEq")
+
+    if trait_types.length() ≺ 2 or ¬ chars_type_is_scalar(trait_types[0], "Char") or ¬ chars_type_is_scalar(trait_types[1], "Char") {
+        return CharsMatchOutcome { spec ← null, blocker ← chars_diag(REASON_CHARS_SIGNATURE_MISMATCH, target_id, "`PartialEq::§` must be implemented for `(char, char)`"(method_label)) }
+    }
+
+    let diagnostic.Diagnostic ∪ none common_err ← chars_check_common_sig(target_id, plain, ok_val)
+
+    if common_err ≢ null then return CharsMatchOutcome { spec ← null, blocker ← common_err }
+
+    let diagnostic.Diagnostic ∪ none sig_err ← chars_check_partial_eq_sig(target_id, method_label, value.get(ok_val, "signature"))
+
+    if sig_err ≢ null then return CharsMatchOutcome { spec ← null, blocker ← sig_err }
+
+    return CharsMatchOutcome { spec ← chars_build_partial_eq_spec(is_ne), blocker ← null }
+}
+
+fn chars_inspect_fun_decl(string target_id, value ok_val, CharsDeclTables tables) → CharsMatchOutcome ∪ none {
+    let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+    let string plain ← chars_plain_name_path(name_val)
+
+    if plain.ends_with("::chars") or plain ≡ "chars" {
+        return chars_match_str_chars(target_id, plain, name_val, ok_val, tables)
+    }
+
+    if plain.ends_with("::into_iter") or plain ≡ "into_iter" {
+        return chars_match_into_iter(target_id, plain, name_val, ok_val, tables)
+    }
+
+    if plain.ends_with("::next") or plain ≡ "next" {
+        return chars_match_next(target_id, plain, name_val, ok_val, tables)
+    }
+
+    if plain.ends_with("::ne") or plain ≡ "ne" {
+        return chars_match_partial_eq(target_id, plain, name_val, ok_val, tables, true)
+    }
+
+    if plain.ends_with("::eq") or plain ≡ "eq" {
+        return chars_match_partial_eq(target_id, plain, name_val, ok_val, tables, false)
+    }
+
+    return null
+}
+
+fn chars_check_options(CharsAdapterOptions opts) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> errs ← []
+    let string mode ← chars_ascii_lower(opts.normalization_mode.trim())
+
+    if opts.normalize or (mode.length() ≻ 0 and mode ≢ NORMALIZATION_MODE_NONE) {
+        errs.append(chars_diag(REASON_NORMALIZATION_FORBIDDEN, null, "Unicode normalization (`§`) is forbidden for `core::str::iter::Chars` cursor adapter; exact scalar values must be preserved"(opts.normalization_mode)))
+    }
+
+    if opts.lossy_replacement {
+        errs.append(chars_diag(REASON_LOSSY_REPLACEMENT_FORBIDDEN, null, "lossy U+FFFD replacement is forbidden for `core::str::iter::Chars` cursor adapter"))
+    }
+
+    return errs
+}
+
+fn chars_find_option_char_type_id(CharsDeclTables tables) → int ∪ none {
+    let list<string> keys ← sort via asc from tables.raw_types.keys()
+
+    for from keys let key {
+        let string ∪ none path ← tables.type_paths.get(key)
+
+        if path ≢ null and path ≡ "core::option::Option" {
+            let value td ← tables.raw_types[key]
+
+            if chars_decl_inst_is_single_char(td) {
+                return key ↦ int ⊥ -1
+            }
+        }
+    }
+
+    return null
+}
+
+fn chars_option_adt_has_expected_variants(lower_adt.LoweredAdt opt_adt) → bool {
+    mut bool has_none ← false
+    mut bool has_some_scalar ← false
+
+    for from opt_adt.variants let v {
+        if v.rust_name ≡ "None" and v.fields.length() ≡ 0 {
+            has_none ← true
+        }
+
+        if v.rust_name ≡ "Some" and v.fields.length() ≡ 1 {
+            let lower_adt.AdtField f ← v.fields[0]
+
+            if f.faber_type ≡ lower_char.TY_U32 and f.is_unicode_scalar {
+                has_some_scalar ← true
+            }
+        }
+    }
+
+    return has_none and has_some_scalar
+}
+
+fn chars_verify_option_char_adt(value llbc_tree, CharsDeclTables tables, int width_bits, mut CharsResolveAcc acc) → string {
+    let int ∪ none opt_id ← chars_find_option_char_type_id(tables)
+
+    if opt_id ≡ null {
+        acc.blockers.append(chars_diag(REASON_OPTION_CHAR_MISMATCH, null, "missing concrete `core::option::Option<char>` declaration in LLBC"))
+        return ""
+    }
+
+    let lower_adt.AdtLoweringResult adt_res ← lower_adt.lower_adts(llbc_tree, [opt_id], width_bits)
+
+    if ¬ adt_res.ok or adt_res.adts.length() ≢ 1 {
+        acc.blockers.append(chars_diag(REASON_OPTION_CHAR_MISMATCH, "type:§"(opt_id), "failed to lower concrete `Option<char>` ADT via `lower_adt`"))
+        return ""
+    }
+
+    let lower_adt.LoweredAdt opt_adt ← adt_res.adts[0]
+
+    if opt_adt.variants.length() ≢ 2 or opt_adt.faber_kind ≢ lower_adt.ADT_KIND_TAGGED_UNION {
+        acc.blockers.append(chars_diag(REASON_OPTION_CHAR_MISMATCH, opt_adt.typed_id, "`Option<char>` must lower to a 2-variant tagged union"))
+        return ""
+    }
+
+    if ¬ chars_option_adt_has_expected_variants(opt_adt) {
+        acc.blockers.append(chars_diag(REASON_OPTION_CHAR_MISMATCH, opt_adt.typed_id, "`Option<char>` must carry unit `None` and Unicode-scalar `u32` `Some` payload"))
+        return ""
+    }
+
+    return opt_adt.faber_name
+}
+
+fn chars_build_registry_entry(CharsFunInspect spec, string charon_version, int width_bits) → adapter.AdapterEntry {
+    let adapter.AdapterSignature sig ← adapter.AdapterSignature { inputs ← spec.expected_idx_inputs, output ← spec.expected_idx_output, pointer_width_bits ← width_bits }
+    let string digest ← adapter.compute_signature_digest(spec.expected_idx_path, sig, width_bits)
+    return adapter.AdapterEntry { adapter_id ← spec.adapter_id, version ← CHARS_ADAPTER_VERSION, rust_path ← spec.expected_idx_path, signature ← sig, preconditions ← spec.preconditions, faber_module ← CHARS_ADAPTER_MODULE, faber_symbol ← spec.faber_symbol, adapter_file ← CHARS_ADAPTER_FILE, expected_charon_version ← charon_version, expected_signature_digest ← digest }
+}
+
+fn chars_record_match(string target_id, CharsFunInspect spec, string charon_version, int width_bits, mut CharsResolveAcc acc) → void {
+    if acc.seen_roles.has(spec.role) {
+        acc.blockers.append(chars_diag(adapter.REASON_AMBIGUOUS, target_id, "duplicate `§` adapter candidate for role `§`"(spec.adapter_id, spec.role)))
+        return
+    }
+
+    acc.seen_roles[spec.role] ← true
+    acc.matched_fun_ids.append(target_id)
+    acc.registry_entries.append(chars_build_registry_entry(spec, charon_version, width_bits))
+    acc.resolved.append(CharsResolvedAdapter { role ← spec.role, target_id ← target_id, rust_path ← spec.expected_idx_path, adapter_id ← spec.adapter_id, version ← CHARS_ADAPTER_VERSION, faber_module ← CHARS_ADAPTER_MODULE, faber_symbol ← spec.faber_symbol, adapter_file ← CHARS_ADAPTER_FILE, preconditions ← spec.preconditions })
+}
+
+fn chars_require_roles(mut CharsResolveAcc acc) → void {
+    let list<string> required ← [ROLE_STR_CHARS, ROLE_INTO_ITER, ROLE_ITER_NEXT, ROLE_CHAR_NE]
+
+    for from required let role {
+        if ¬ acc.seen_roles.has(role) {
+            acc.blockers.append(chars_diag(REASON_MISSING_CHARS_DECL, null, "missing required reviewed adapter declaration for role `§`"(role)))
+        }
+    }
+}
+
+fn chars_resolved_sort_key(CharsResolvedAdapter item) → string {
+    return "§\t§\t§"(item.role, item.target_id, item.adapter_id)
+}
+
+fn chars_blocker_sort_key(diagnostic.Diagnostic d) → string {
+    return "§\t§\t§\t§"(d.stage, d.reason, d.item ⁇ "", d.message)
+}
+
+fn chars_run_registry_check(value llbc_tree, index.DeclIndex decl_index, CharsDeclTables tables, int width_bits, mut CharsResolveAcc acc) → adapter.AdapterResolutionReport ∪ none {
+    if acc.matched_fun_ids.length() ≡ 0 then return null
+
+    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, acc.matched_fun_ids)
+    let adapter.AdapterRegistry registry ← adapter.AdapterRegistry { entries ← acc.registry_entries }
+    let adapter.AdapterPlan plan ← adapter.AdapterPlan { prefer_included_bodies ← false, included_body_ids ← [], charon_version ← tables.charon_version, pointer_width_bits ← width_bits }
+    let adapter.AdapterResolutionReport reg_report ← adapter.resolve_adapters(graph, decl_index, registry, plan)
+
+    for from reg_report.blockers let diag {
+        acc.blockers.append(diag)
+    }
+
+    return reg_report
+}
+
+fn chars_run_borrow_check(value llbc_tree, index.DeclIndex decl_index, generics.TargetWidthInfo width_info, CharsAdapterOptions opts, mut CharsResolveAcc acc) → admit_iter_borrow.IterBorrowReport ∪ none {
+    if ¬ opts.validate_borrows then return null
+
+    let index.RootResolution rr ← index.resolve_roots(decl_index, opts.root_selectors)
+
+    if rr.error ≢ null {
+        acc.blockers.append(chars_diag(REASON_BORROW_REJECTED, null, "failed to resolve roots for iterator borrow check: §"(rr.error.message)))
+        return null
+    }
+
+    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, rr.resolved_ids)
+    let admit_iter_borrow.IterBorrowReport brep ← admit_iter_borrow.classify_iter_borrows(llbc_tree, decl_index, graph, width_info)
+
+    if ¬ brep.admitted {
+        for from brep.refusals let r {
+            acc.blockers.append(chars_diag(REASON_BORROW_REJECTED, r.item_id, "iterator borrow refused at §: § (§)"(r.originating_place, r.reason, r.message)))
+        }
+    }
+
+    return brep
+}
+
+fn chars_make_empty_report(list<diagnostic.Diagnostic> blockers, CharsCursorMetadata meta) → CharsAdapterReport {
+    let list<diagnostic.Diagnostic> ordered ← sort via asc from blockers let d {
+        return chars_blocker_sort_key(d)
+    }
+    return CharsAdapterReport { ok ← false, resolved ← [], blockers ← ordered, metadata ← meta, registry_report ← null, borrow_report ← null, option_char_faber_name ← "", emitted_source ← "" }
+}
+
+@ public
+fn emit_chars_adapter_module() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append("# Generated forward Unicode scalar cursor adapter for `core::str::iter::Chars` (Issue #462).")
+    lines.append("# Storage cost: §."(STORAGE_COST_SUMMARY))
+    lines.append("# Traversal cost: §."(TRAVERSAL_COST_SUMMARY))
+    lines.append("# Zero normalization, zero lossy U+FFFD replacement, repeated None exhaustion, independent cursors.")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("union OptionChar {")
+    lines.append("    None,")
+    lines.append("    Some {")
+    lines.append("        u32 v0")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn option_char_none() → OptionChar {")
+    lines.append("    return variant None")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn validate_unicode_scalar(u32 cp) → u32 {")
+    lines.append("    if cp ≻ § or (cp ≽ § and cp ≼ §) {"(lower_char.UNICODE_SCALAR_MAX, lower_char.SURROGATE_START, lower_char.SURROGATE_END))
+    lines.append("        panic " + «"invalid Unicode scalar value: §"(cp)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return cp")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn option_char_some(u32 v0) → OptionChar {")
+    lines.append("    let u32 checked ← validate_unicode_scalar(v0)")
+    lines.append("    return variant Some { v0 ← checked }")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("class CharsCursor {")
+    lines.append("    let list<b8> utf8_bytes")
+    lines.append("    let int byte_len")
+    lines.append("    mut int byte_pos")
+    lines.append("}")
+    lines.append("")
+    lines.append("class CharsUtf8Step {")
+    lines.append("    let u32 scalar")
+    lines.append("    let int width")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn chars_read_byte(list<b8> bs, int idx) → int {")
+    lines.append("    return (bs[idx] ↦ u8) ↦ int")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn chars_read_cont(list<b8> bs, int idx) → int {")
+    lines.append("    let int b ← chars_read_byte(bs, idx)")
+    lines.append("")
+    lines.append("    if b ≺ 128 or b ≻ 191 {")
+    lines.append("        panic " + «"invalid UTF-8 continuation byte: §"(b)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return b - 128")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn chars_u32_from_int(int cp) → u32 {")
+    lines.append("    return validate_unicode_scalar(cp ↦ u32 ⊥ 0)")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn chars_decode_2(list<b8> bs, int pos, int len, int b0) → CharsUtf8Step {")
+    lines.append("    if pos + 1 ≽ len {")
+    lines.append("        panic " + «"truncated 2-byte UTF-8 sequence"»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let int c1 ← chars_read_cont(bs, pos + 1)")
+    lines.append("    let int cp ← (b0 - 192) * 64 + c1")
+    lines.append("    return CharsUtf8Step { scalar ← chars_u32_from_int(cp), width ← 2 }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn chars_decode_3(list<b8> bs, int pos, int len, int b0) → CharsUtf8Step {")
+    lines.append("    if pos + 2 ≽ len {")
+    lines.append("        panic " + «"truncated 3-byte UTF-8 sequence"»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let int c1 ← chars_read_cont(bs, pos + 1)")
+    lines.append("    let int c2 ← chars_read_cont(bs, pos + 2)")
+    lines.append("    let int cp ← (b0 - 224) * 4096 + c1 * 64 + c2")
+    lines.append("")
+    lines.append("    if cp ≺ 2048 {")
+    lines.append("        panic " + «"overlong 3-byte UTF-8 sequence"»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return CharsUtf8Step { scalar ← chars_u32_from_int(cp), width ← 3 }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn chars_decode_4(list<b8> bs, int pos, int len, int b0) → CharsUtf8Step {")
+    lines.append("    if pos + 3 ≽ len {")
+    lines.append("        panic " + «"truncated 4-byte UTF-8 sequence"»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let int c1 ← chars_read_cont(bs, pos + 1)")
+    lines.append("    let int c2 ← chars_read_cont(bs, pos + 2)")
+    lines.append("    let int c3 ← chars_read_cont(bs, pos + 3)")
+    lines.append("    let int cp ← (b0 - 240) * 262144 + c1 * 4096 + c2 * 64 + c3")
+    lines.append("")
+    lines.append("    if cp ≺ 65536 {")
+    lines.append("        panic " + «"overlong 4-byte UTF-8 sequence"»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return CharsUtf8Step { scalar ← chars_u32_from_int(cp), width ← 4 }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn chars_decode_step(list<b8> bs, int pos, int len) → CharsUtf8Step {")
+    lines.append("    let int b0 ← chars_read_byte(bs, pos)")
+    lines.append("")
+    lines.append("    if b0 ≺ 128 {")
+    lines.append("        return CharsUtf8Step { scalar ← chars_u32_from_int(b0), width ← 1 }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    if b0 ≽ 194 and b0 ≼ 223 then return chars_decode_2(bs, pos, len, b0)")
+    lines.append("")
+    lines.append("    if b0 ≽ 224 and b0 ≼ 239 then return chars_decode_3(bs, pos, len, b0)")
+    lines.append("")
+    lines.append("    if b0 ≽ 240 and b0 ≼ 244 then return chars_decode_4(bs, pos, len, b0)")
+    lines.append("")
+    lines.append("    panic " + «"invalid UTF-8 lead byte: §"(b0)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn str_chars(string text) → CharsCursor {")
+    lines.append("    let list<b8> raw ↤ text")
+    lines.append("    return CharsCursor { utf8_bytes ← raw, byte_len ← raw.length(), byte_pos ← 0 }")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn chars_into_iter(CharsCursor cursor) → CharsCursor {")
+    lines.append("    return CharsCursor { utf8_bytes ← cursor.utf8_bytes, byte_len ← cursor.byte_len, byte_pos ← cursor.byte_pos }")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn chars_next(mut CharsCursor cursor) → OptionChar {")
+    lines.append("    if cursor.byte_pos ≽ cursor.byte_len {")
+    lines.append("        return option_char_none()")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let CharsUtf8Step step ← chars_decode_step(cursor.utf8_bytes, cursor.byte_pos, cursor.byte_len)")
+    lines.append("    cursor.byte_pos ← cursor.byte_pos + step.width")
+    lines.append("    return option_char_some(step.scalar)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn char_eq(u32 lhs, u32 rhs) → bool {")
+    lines.append("    return validate_unicode_scalar(lhs) ≡ validate_unicode_scalar(rhs)")
+    lines.append("}")
+    lines.append("")
+    lines.append("@ public")
+    lines.append("fn char_ne(u32 lhs, u32 rhs) → bool {")
+    lines.append("    return validate_unicode_scalar(lhs) ≢ validate_unicode_scalar(rhs)")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+@ public
+fn resolve_chars_adapters(value llbc_tree, CharsAdapterOptions opts) → CharsAdapterReport {
+    let CharsDeclTables tables ← chars_build_tables(llbc_tree)
+    let list<diagnostic.Diagnostic> opt_errs ← chars_check_options(opts)
+    let generics.TargetWidthResult twr ← generics.resolve_target_width(llbc_tree, null)
+    let generics.TargetWidthInfo ∪ none tw_info ← twr.info
+    let int width_bits ← when tw_info ≢ null then tw_info.pointer_width_bits else 64
+    let CharsCursorMetadata meta ← chars_cursor_metadata(tables.charon_version, width_bits)
+
+    if opt_errs.length() ≻ 0 {
+        return chars_make_empty_report(opt_errs, meta)
+    }
+
+    if tw_info ≡ null {
+        let list<diagnostic.Diagnostic> tw_errs ← when twr.error ≢ null then [twr.error] else [chars_diag(adapter.REASON_UNSUPPORTED_WIDTH, null, "failed to determine target pointer width for `Chars` adapter")]
+        return chars_make_empty_report(tw_errs, meta)
+    }
+
+    mut CharsResolveAcc acc ← CharsResolveAcc {}
+    let string option_char_name ← chars_verify_option_char_adt(llbc_tree, tables, width_bits, mut acc)
+    let list<string> fun_keys ← sort via asc from tables.raw_funs.keys()
+
+    for from fun_keys let fk {
+        let string tid ← "fun:§"(fk)
+        let CharsMatchOutcome ∪ none outcome ← chars_inspect_fun_decl(tid, tables.raw_funs[fk], tables)
+
+        if outcome ≢ null {
+            if outcome.blocker ≢ null {
+                acc.blockers.append(outcome.blocker)
+            }
+            elif outcome.spec ≢ null {
+                chars_record_match(tid, outcome.spec, tables.charon_version, width_bits, mut acc)
+            }
+        }
+    }
+
+    chars_require_roles(mut acc)
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let adapter.AdapterResolutionReport ∪ none reg_report ← chars_run_registry_check(llbc_tree, decl_index, tables, width_bits, mut acc)
+    let admit_iter_borrow.IterBorrowReport ∪ none borrow_report ← chars_run_borrow_check(llbc_tree, decl_index, tw_info, opts, mut acc)
+    let list<CharsResolvedAdapter> ordered_resolved ← sort via asc from acc.resolved let item {
+        return chars_resolved_sort_key(item)
+    }
+    let list<diagnostic.Diagnostic> ordered_blockers ← sort via asc from acc.blockers let d {
+        return chars_blocker_sort_key(d)
+    }
+    let bool ok ← ordered_blockers.length() ≡ 0
+    let string emitted ← when ok then emit_chars_adapter_module() else ""
+    return CharsAdapterReport { ok ← ok, resolved ← ordered_resolved, blockers ← ordered_blockers, metadata ← meta, registry_report ← reg_report, borrow_report ← borrow_report, option_char_faber_name ← option_char_name, emitted_source ← emitted }
+}
+
+fn chars_str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn chars_resolved_to_value(CharsResolvedAdapter item) → value {
+    mut map<string, value> obj ← empty
+    obj["role"] ← item.role ↦ value
+    obj["target_id"] ← item.target_id ↦ value
+    obj["rust_path"] ← item.rust_path ↦ value
+    obj["adapter_id"] ← item.adapter_id ↦ value
+    obj["version"] ← item.version ↦ value
+    obj["faber_module"] ← item.faber_module ↦ value
+    obj["faber_symbol"] ← item.faber_symbol ↦ value
+    obj["adapter_file"] ← item.adapter_file ↦ value
+    obj["preconditions"] ← chars_str_list_to_value(item.preconditions)
+    return obj ↦ value
+}
+
+fn chars_metadata_to_value(CharsCursorMetadata meta) → value {
+    mut map<string, value> obj ← empty
+    obj["cursor_type"] ← meta.cursor_type ↦ value
+    obj["option_type"] ← meta.option_type ↦ value
+    obj["scalar_storage_type"] ← meta.scalar_storage_type ↦ value
+    obj["storage_cost"] ← meta.storage_cost ↦ value
+    obj["traversal_cost"] ← meta.traversal_cost ↦ value
+    obj["repeated_exhaustion"] ← meta.repeated_exhaustion ↦ value
+    obj["independent_state"] ← meta.independent_state ↦ value
+    obj["performs_normalization"] ← meta.performs_normalization ↦ value
+    obj["lossy_fffd_replacement"] ← meta.lossy_fffd_replacement ↦ value
+    obj["adapter_file"] ← meta.adapter_file ↦ value
+    obj["adapter_version"] ← meta.adapter_version ↦ value
+    obj["charon_version"] ← meta.charon_version ↦ value
+    obj["pointer_width_bits"] ← meta.pointer_width_bits ↦ value
+    return obj ↦ value
+}
+
+fn chars_blocker_to_value(diagnostic.Diagnostic d) → value {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← d.stage ↦ value
+    obj["reason"] ← d.reason ↦ value
+
+    if d.item ≢ null {
+        let string item_s ← d.item
+        obj["item"] ← item_s ↦ value
+    }
+    else {
+        obj["item"] ← null
+    }
+
+    obj["message"] ← d.message ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn chars_adapter_report_to_value(CharsAdapterReport report) → value {
+    mut list<value> rvals ← []
+
+    for from report.resolved let r {
+        rvals.append(chars_resolved_to_value(r))
+    }
+
+    mut list<value> bvals ← []
+
+    for from report.blockers let b {
+        bvals.append(chars_blocker_to_value(b))
+    }
+
+    mut map<string, value> obj ← empty
+    obj["ok"] ← report.ok ↦ value
+    obj["stage"] ← STAGE_CHARS_ADAPTER ↦ value
+    obj["option_char_faber_name"] ← report.option_char_faber_name ↦ value
+    obj["metadata"] ← chars_metadata_to_value(report.metadata)
+    obj["resolved"] ← rvals ↦ value
+    obj["blockers"] ← bvals ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn chars_adapter_report_to_json(CharsAdapterReport report) → string {
+    do {
+        let json doc ↤ chars_adapter_report_to_value(report)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize chars adapter report JSON: §"(err)
+    }
+}

@@ -63,6 +63,7 @@ immutata = "immutata"
 interna = "interna"
 captura = "captura"
 purus = "purus"
+arena = "arena"
 magnitudo = "magnitudo"
 signatus = "signatus"
 insignatus = "insignatus"
@@ -8631,3 +8632,23 @@ help = "limitem tensoris extra clausuram resolve aut consilio concreto intra cla
 [diagnostics.E1963]
 message = "`{ad}` in via generatrice `{route}` adhiberi non potest"
 help = "aperi sermonem fluentem per `{aperi} '{route}'`"
+
+[diagnostics.E1964]
+message = "`{arena}` in methodis `{implendum}` non licet"
+help = "`{arena}` a declaratione methodi interfaciei remove"
+
+[diagnostics.E1965]
+message = "`{arena}` in declarationibus `{nucleum}` non licet"
+help = "`{arena}` a declaratione nuclei remove"
+
+[diagnostics.E1966]
+message = "`{arena}` in declarationibus `{responsum}` non licet"
+help = "`{arena}` a declaratione responsi remove"
+
+[diagnostics.E1967]
+message = "`{arena}` in clausuris non licet"
+help = "`{arena}` a signatura clausurae remove"
+
+[diagnostics.E1968]
+message = "`{arena}` in typis functionum non licet"
+help = "`{arena}` a signatura typi functionis remove"

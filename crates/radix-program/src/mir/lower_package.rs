@@ -193,6 +193,35 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
     infer_kernel_helpers: bool,
     portable: Option<radix_mir_lower::lower::RangeGuardI64Edges>,
 ) -> Result<PackageUnitOutput<'a>, Vec<Diagnostic>> {
+    lower_package_units_with_host_mir_cache(
+        package,
+        entry_id,
+        links,
+        library_resolver,
+        library_cache,
+        cli_plan,
+        no_fuse,
+        kernel_lowering,
+        infer_kernel_helpers,
+        portable,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
+    package: &'a mut AnalyzedProgram,
+    entry_id: &ModuleId,
+    links: &PackageMirLinks,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    cli_plan: &CliPackagePlan,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    portable: Option<radix_mir_lower::lower::RangeGuardI64Edges>,
+    host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
+) -> Result<PackageUnitOutput<'a>, Vec<Diagnostic>> {
     /// Sibling MIR staged until the entry has finished allocating its merged arenas.
     struct PendingUnit<'a> {
         /// Rehomed semantic identities with still-unit-local MIR function IDs.
@@ -593,20 +622,37 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
         );
         let assoc_resolver = unit.analysis.resolver.clone();
         let binding_names = size_binding_names(&unit.analysis.hir, &unit.analysis.interner);
-        let mut lowered = lower_unit_with_air_imports(
-            unit,
-            &cli_plan.entry_records,
-            no_fuse,
-            kernel_lowering,
-            infer_kernel_helpers,
-            &imported_function_params,
-            &sibling_imported_air,
-            &super::air_backward::forward_roots(&unit_path, &air_import_plan),
-            Default::default(),
-            None,
-            &HashMap::new(),
-            false,
-        )?;
+        let forward_roots = super::air_backward::forward_roots(&unit_path, &air_import_plan);
+        let mut lowered = if let Some(cache_ctx) = host_mir_cache {
+            lower_local_unit_with_host_mir_cache(
+                unit,
+                &unit_path,
+                &cli_plan.entry_records,
+                no_fuse,
+                kernel_lowering,
+                infer_kernel_helpers,
+                &imported_function_params,
+                &sibling_imported_air,
+                &forward_roots,
+                &source_rewrites,
+                cache_ctx,
+            )?
+        } else {
+            lower_unit_with_air_imports(
+                unit,
+                &cli_plan.entry_records,
+                no_fuse,
+                kernel_lowering,
+                infer_kernel_helpers,
+                &imported_function_params,
+                &sibling_imported_air,
+                &forward_roots,
+                Default::default(),
+                None,
+                &HashMap::new(),
+                false,
+            )?
+        };
         // Use the post-lowering interner: synthesized runtime/diagnostic text, such as format
         // templates and length-mismatch messages, need not exist in the analyzed interner.
         let source_interner = lowered.interner.clone();
@@ -1543,10 +1589,237 @@ pub(crate) fn plain_host_library_lowering(
 static MIR_SECTION_CACHE_HITS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// Read and reset the `+++ sexp mir` library cache-hit counter.
+/// Read and reset the `+++ sexp mir` library / plain-host local cache-hit counter.
 #[doc(hidden)]
 pub fn take_mir_section_cache_hits() -> usize {
     MIR_SECTION_CACHE_HITS.swap(0, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Local sibling units lowered from HIR while a `HostMirCacheContext` was active.
+static LOCAL_HOST_MIR_LOWERING_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Read and reset the local plain-host MIR lowering invocation counter.
+#[doc(hidden)]
+pub fn take_local_host_mir_lowering_calls() -> usize {
+    LOCAL_HOST_MIR_LOWERING_CALLS.swap(0, std::sync::atomic::Ordering::SeqCst)
+}
+
+fn build_local_unit_host_mir_key_inputs(
+    analysis: &AnalyzedModule,
+    unit_path: &Path,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    source_rewrites: &SourceRewrites,
+    cache_ctx: &crate::ir_cache::HostMirCacheContext<'_>,
+) -> Option<crate::ir_cache::HostMirCacheKeyInputs> {
+    let rel_path = unit_path
+        .strip_prefix(&cache_ctx.package_root)
+        .ok()
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))?;
+    let module = crate::ir_cache::LogicalModuleId::new(cache_ctx.package.clone(), rel_path).ok()?;
+    let source_bytes = std::fs::read(unit_path).ok()?;
+    let source_digest = crate::ir_cache::Sha256Hex::of_bytes(&source_bytes);
+    let validated_hir_digest = crate::ir_cache::compute_validated_hir_digest(analysis).ok()?;
+    let imported_nominal_layouts_digest =
+        crate::ir_cache::compute_imported_nominal_layouts_digest(analysis).ok()?;
+
+    let mut unit_rewrites: Vec<(u32, u32)> = source_rewrites
+        .iter()
+        .filter(|((path, _), _)| path == unit_path)
+        .map(|((_, src), dst)| (src.0, dst.0))
+        .collect();
+    unit_rewrites.sort_unstable();
+    let synthetic_remap_digest = if unit_rewrites.is_empty() {
+        None
+    } else {
+        let mut hasher = handroll::Sha256::new();
+        hasher.update(&(unit_rewrites.len() as u64).to_be_bytes());
+        for (src, dst) in &unit_rewrites {
+            hasher.update(&src.to_be_bytes());
+            hasher.update(&dst.to_be_bytes());
+        }
+        Some(crate::ir_cache::Sha256Hex::of_bytes(
+            hasher.finalize_hex().as_bytes(),
+        ))
+    };
+
+    let mut imported_interface_digests = BTreeMap::new();
+    let mut resolved_imports = BTreeMap::new();
+    for item in &analysis.hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        let specifier = analysis.interner.resolve(import.path).to_owned();
+        let binding = import
+            .items
+            .first()
+            .map(|entry| {
+                let sym = entry.alias.unwrap_or(entry.name);
+                analysis.interner.resolve(sym).to_owned()
+            })
+            .unwrap_or_else(|| specifier.clone());
+
+        let mut ns_hasher = handroll::Sha256::new();
+        ns_hasher.update(specifier.as_bytes());
+        ns_hasher.update(&[0]);
+        ns_hasher.update(binding.as_bytes());
+        ns_hasher.update(&[0]);
+        ns_hasher.update(imported_nominal_layouts_digest.as_str().as_bytes());
+        if let Some(binding_sym) = analysis.interner.lookup(&binding) {
+            let mut structs = analysis
+                .resolver
+                .imported_file_structs_for_namespace(binding_sym);
+            structs.sort_by_key(|entry| entry.0.0);
+            for (def_id, fields, methods, _) in &structs {
+                ns_hasher.update(&def_id.0.to_be_bytes());
+                ns_hasher.update(&(fields.len() as u64).to_be_bytes());
+                for field in fields {
+                    ns_hasher.update(analysis.interner.resolve(field.name).as_bytes());
+                    ns_hasher.update(&[0]);
+                }
+                ns_hasher.update(&(methods.len() as u64).to_be_bytes());
+            }
+        }
+        let iface_digest =
+            crate::ir_cache::Sha256Hex::of_bytes(ns_hasher.finalize_hex().as_bytes());
+        let key = format!("{binding}->{specifier}");
+        imported_interface_digests.insert(key.clone(), iface_digest.clone());
+        resolved_imports.insert(
+            key,
+            crate::ir_cache::HostMirResolvedImport {
+                binding,
+                target_identity: specifier,
+                interface_digest: iface_digest,
+                synthetic_remap_digest: synthetic_remap_digest.clone(),
+            },
+        );
+    }
+
+    if let Some(remap) = synthetic_remap_digest {
+        imported_interface_digests.insert("__unit_source_rewrites__".to_owned(), remap);
+    }
+
+    let policy = crate::ir_cache::HostMirLoweringPolicy {
+        mir_schema_version: radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION,
+        device_kernels: kernel_lowering == KernelLowering::Device,
+        infer_kernel_helpers,
+        omit_mir_edge_guard: cache_ctx.omit_mir_edge_guard,
+        air_lanes_as_host: cache_ctx.air_lanes_as_host,
+        no_fuse,
+        profile_id: cache_ctx.profile_id.clone(),
+        extra_switches: BTreeMap::new(),
+    };
+
+    Some(crate::ir_cache::HostMirCacheKeyInputs {
+        cache_schema_version: crate::ir_cache::HOST_MIR_CACHE_SCHEMA_VERSION,
+        module,
+        source_digest,
+        validated_hir_digest,
+        imported_nominal_layouts_digest,
+        imported_interface_digests,
+        resolved_imports,
+        producer_version: cache_ctx.producer_version.clone(),
+        producer_build_identity: Some(cache_ctx.producer_build_identity.clone()),
+        edition: cache_ctx.edition.clone(),
+        policy,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_local_unit_with_host_mir_cache<'a>(
+    unit: &'a mut AnalyzedProgramNode,
+    unit_path: &Path,
+    cli_entry_records: &CliEntryRecords,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    imported_function_params: &ImportedParams,
+    imported_air: &[super::air_backward::ImportedAirFunction],
+    air_forward_roots: &handroll::FxHashSet<DefId>,
+    source_rewrites: &SourceRewrites,
+    cache_ctx: &crate::ir_cache::HostMirCacheContext<'_>,
+) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
+    let bundle = super::air_backward::prepare_with_roots(
+        &mut unit.analysis,
+        imported_air,
+        air_forward_roots,
+    )
+    .map_err(|message| vec![mir_lowering_diag(unit_path, message)])?;
+
+    let has_air_backward =
+        bundle.is_some() || !imported_air.is_empty() || !air_forward_roots.is_empty();
+    let eligibility = crate::ir_cache::check_local_unit_host_mir_eligibility(
+        &unit.analysis,
+        kernel_lowering,
+        !imported_function_params.is_empty(),
+        has_air_backward,
+        false,
+    );
+
+    let key_inputs = if eligibility.is_eligible() {
+        build_local_unit_host_mir_key_inputs(
+            &unit.analysis,
+            unit_path,
+            no_fuse,
+            kernel_lowering,
+            infer_kernel_helpers,
+            source_rewrites,
+            cache_ctx,
+        )
+    } else {
+        None
+    };
+
+    if let Some(inputs) = &key_inputs
+        && let Ok(crate::ir_cache::HostMirLookupOutcome::Hit(artifact)) = cache_ctx
+            .cache
+            .lookup(inputs, crate::ir_cache::validate_self_contained_mir_bytes)
+        && let Ok(text) = std::str::from_utf8(&artifact.bytes)
+        && let Some(reconstructed) = crate::ir_cache::reconstruct_plain_host_mir_unit(text)
+    {
+        MIR_SECTION_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        return Ok(reconstructed);
+    }
+
+    LOCAL_HOST_MIR_LOWERING_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let range_guard_i64_edges = if cache_ctx.omit_mir_edge_guard {
+        radix_mir_lower::lower::RangeGuardI64Edges::Omit
+    } else {
+        radix_mir_lower::lower::RangeGuardI64Edges::Guard
+    };
+    let lowered = lower_unit_with_prepared_bundle(
+        unit,
+        cli_entry_records,
+        no_fuse,
+        kernel_lowering,
+        infer_kernel_helpers,
+        imported_function_params,
+        bundle,
+        range_guard_i64_edges,
+        None,
+        &HashMap::new(),
+        false,
+    )?;
+
+    if let Some(inputs) = &key_inputs
+        && crate::ir_cache::unserializable_mir_sidecar(&lowered).is_none()
+        && let Ok(encoded) = radix_mir::sexp::serde_codec::encode_arena_document(
+            lowered.validated.program(),
+            lowered.validated.validation(),
+        )
+    {
+        // Fail-open publication: cache write failures must not break lowering.
+        drop(cache_ctx.cache.publish(
+            inputs,
+            encoded.as_bytes(),
+            crate::ir_cache::PayloadEncoding::Text,
+            crate::ir_cache::validate_self_contained_mir_bytes,
+        ));
+    }
+
+    Ok(lowered)
 }
 
 /// Decode a fresh schema-4 `+++ sexp mir` section into a lowered unit.
@@ -1576,43 +1849,7 @@ fn cached_mir_library_unit(
     ) {
         return None;
     }
-    let validated = radix_mir::sexp::serde_codec::decode_self_contained(section.content).ok()?;
-    let interner = validated.validation().interner.as_interner()?.clone();
-    let closure_environments = validated
-        .validation()
-        .closure_environments
-        .values()
-        .cloned()
-        .collect();
-    let display_tokens = validated
-        .validation()
-        .display_tokens
-        .tokens
-        .first()
-        .map_or_else(
-            radix_module::runtime_contract::display_tokens::DisplayTokens::latin,
-            |t| radix_module::runtime_contract::display_tokens::DisplayTokens {
-                true_: t.true_.clone(),
-                false_: t.false_.clone(),
-                none: t.none.clone(),
-                tuple: t.tuple.clone(),
-            },
-        );
-    Some(LoweredMirUnit {
-        interner,
-        monomorphizations: Vec::new(),
-        closure_environments,
-        device_function_metadata: Default::default(),
-        kernel_eligibility_rejections: Vec::new(),
-        generic_templates: Vec::new(),
-        generic_params: Vec::new(),
-        tensor_edge_policy_metadata: Default::default(),
-        validated,
-        companions: Default::default(),
-        imported_device_routes: Default::default(),
-        imported_device_registrations: Vec::new(),
-        display_tokens,
-    })
+    crate::ir_cache::reconstruct_plain_host_mir_unit(section.content)
 }
 
 fn lower_library_unit<'a>(
