@@ -1,0 +1,45 @@
++++ sexp lir
+(lir (schema 1) (name "call_indirect_matrix")
+  (entries
+    (entry export "fast_pair_target" fn0)
+    (entry export "call_ind_fast_pair" fn1)
+    (entry export "call_ind_fast_v128_ret" fn2)
+    (entry export "call_ind_table_loop" fn3))
+  (functions
+    (fn fn0 "fast_pair_target"
+      (sig (cc fast) (params i64 i32) (rets i64 i32))
+      (block bb0 (params (v0 i64) (v1 i32))
+        (inst (res (v2 i64)) (convert sext v1 i64))
+        (inst (res (v3 i64)) (int add v0 v2))
+        (inst (res (v4 i32)) (const (i32 +7)))
+        (inst (res (v5 i32)) (int sub v1 v4))
+        (ret v3 v5)))
+    (fn fn1 "call_ind_fast_pair"
+      (sig (cc fast) (params ptr i64 i32) (rets i64 i32))
+      (block bb0 (params (v0 ptr) (v1 i64) (v2 i32))
+        (inst (res (v3 i64) (v4 i32)) (call.indirect (sig (cc fast) (params i64 i32) (rets i64 i32)) v0 v1 v2))
+        (ret v3 v4)))
+    (fn fn2 "call_ind_fast_v128_ret"
+      (sig (cc fast) (params ptr v128.f32 i32) (rets v128.f32 i32))
+      (block bb0 (params (v0 ptr) (v1 v128.f32) (v2 i32))
+        (inst (res (v3 v128.f32) (v4 i32)) (call.indirect (sig (cc fast) (params v128.f32 i32) (rets v128.f32 i32)) v0 v1 v2))
+        (ret v3 v4)))
+    (fn fn3 "call_ind_table_loop"
+      (sig (cc fast) (params ptr i64 i64) (rets i64))
+      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))
+        (inst (res (v3 i64)) (const (i64 +0)))
+        (inst (res (v4 i64)) (const (i64 +1)))
+        (inst (res (v5 i64)) (const (i64 +8)))
+        (jmp (bb1 v3 v2)))
+      (block bb1 (params (v6 i64) (v7 i64))
+        (inst (res (v8 i8)) (cmp slt v6 v1))
+        (br v8 (bb2) (bb3)))
+      (block bb2
+        (inst (res (v9 i64)) (int mul v6 v5))
+        (inst (res (v10 ptr)) (ptr.add v0 v9))
+        (inst (res (v11 ptr)) (load ptr v10 0 natural))
+        (inst (res (v12 i64)) (call.indirect (sig (cc c) (params i64) (rets i64)) v11 v7))
+        (inst (res (v13 i64)) (int add v6 v4))
+        (jmp (bb1 v13 v12)))
+      (block bb3
+        (ret v7)))))

@@ -1,0 +1,16 @@
++++ sexp lir
+(lir (schema 1) (name "fma_matrix")
+  (entries
+    (entry export "fma_f32" fn0)
+    (entry export "fma_f64" fn1))
+  (functions
+    (fn fn0 "fma_f32"
+      (sig (cc fast) (params f32 f32 f32) (rets f32))
+      (block bb0 (params (v0 f32) (v1 f32) (v2 f32))
+        (inst (res (v3 f32)) (fma v0 v1 v2))
+        (ret v3)))
+    (fn fn1 "fma_f64"
+      (sig (cc fast) (params f64 f64 f64) (rets f64))
+      (block bb0 (params (v0 f64) (v1 f64) (v2 f64))
+        (inst (res (v3 f64)) (fma v0 v1 v2))
+        (ret v3)))))
