@@ -476,8 +476,10 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             append_block(mut mlines, [bi])
         }
 
+        let string imp_prefix ← when cenv.self_provider.length() ≻ 0 then "§:"(cenv.self_provider) else "./"
+
         if has_shared_types and fn_text.contains("types.") {
-            append_block(mut mlines, [«import from "./types"»])
+            append_block(mut mlines, [«import from "§types"»(imp_prefix)])
         }
 
         mut map<string, bool> imported_mods ← empty
@@ -491,7 +493,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
 
                     if fq.length() ≻ 0 and fq ≢ safe_mk and ¬ imported_mods.has(fq) {
                         imported_mods[fq] ← true
-                        append_block(mut mlines, [«import from "./§"»(fq)])
+                        append_block(mut mlines, [«import from "§§"»(imp_prefix, fq)])
                     }
                 }
             }

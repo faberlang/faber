@@ -1,0 +1,107 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn defined(u32 partials) → types.FoldOrder {
+    mut types.FoldOrder t0 ← types.mk_FoldOrder_Target()
+    mut u32 t2 ← 0
+    mut types.HalvingTree t3
+    mut types.GridStage ∪ none t4 ← null
+    t2 ← partials
+    t3 ← types.HalvingTree {}
+    t4 ← null
+    t0 ← types.mk_FoldOrder_Defined(t2, t3, t4)
+    return t0
+}
+
+@ public
+fn is_ordered(types.FoldOp l_self) → bool {
+    mut bool t0 ← false
+
+    for ∞ {
+        match l_self {
+            case types.FoldOp.Max {
+            }
+            case types.FoldOp.Min {
+            }
+            case types.FoldOp.ArgMax {
+            }
+            case types.FoldOp.ArgMin {
+            }
+            default {
+                t0 ← false
+                break
+            }
+        }
+
+        t0 ← true
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn fold_fn_name(types.FoldScope l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.FoldScope.Serial {
+            t0 ← "serial"
+        }
+        case types.FoldScope.Subgroup {
+            t0 ← "subgroup"
+        }
+        case types.FoldScope.Workgroup {
+            t0 ← "workgroup"
+        }
+        case types.FoldScope.Grid {
+            t0 ← "grid"
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn fn_name_2(types.FoldOp l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.FoldOp.Sum {
+            t0 ← "sum"
+        }
+        case types.FoldOp.Product {
+            t0 ← "product"
+        }
+        case types.FoldOp.Max {
+            t0 ← "max"
+        }
+        case types.FoldOp.Min {
+            t0 ← "min"
+        }
+        case types.FoldOp.ArgMax {
+            t0 ← "argmax"
+        }
+        case types.FoldOp.ArgMin {
+            t0 ← "argmin"
+        }
+        case types.FoldOp.All {
+            t0 ← "all"
+        }
+        case types.FoldOp.Any {
+            t0 ← "any"
+        }
+        case types.FoldOp.Count {
+            t0 ← "count"
+        }
+        case types.FoldOp.Mean {
+            t0 ← "mean"
+        }
+    }
+
+    return t0
+}

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn validate_fn_name(types.KernelWalk l_self) → string {
+    mut string t0 ← ""
+    t0 ← l_self.f_kernel.f_name
+    return t0
+}

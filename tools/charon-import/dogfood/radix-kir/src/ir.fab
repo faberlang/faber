@@ -1,0 +1,1022 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+import from "radix-kir:types_ops"
+
+import from "radix-kir:param"
+
+@ public
+fn constant_clone(types.Constant l_self) → types.Constant {
+    mut types.Constant t0
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn varid_clone(types.VarId l_self) → types.VarId {
+    mut types.VarId t0
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn unaryop_clone(types.UnaryOp l_self) → types.UnaryOp {
+    mut types.UnaryOp t0 ← types.mk_UnaryOp_Neg()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn arithop_clone(types.ArithOp l_self) → types.ArithOp {
+    mut types.ArithOp t0 ← types.mk_ArithOp_Add()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn compareop_clone(types.CompareOp l_self) → types.CompareOp {
+    mut types.CompareOp t0 ← types.mk_CompareOp_Eq()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn storepolicy_clone(types.StorePolicy l_self) → types.StorePolicy {
+    mut types.StorePolicy t0 ← types.mk_StorePolicy_Plain()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn rounding_clone(types.Rounding l_self) → types.Rounding {
+    mut types.Rounding t0 ← types.mk_Rounding_NearestEven()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn mathfn_clone(types.MathFn l_self) → types.MathFn {
+    mut types.MathFn t0 ← types.mk_MathFn_PointwiseExtremum()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn place_clone(types.Place l_self) → types.Place {
+    mut types.Place t0
+    mut string t4 ← ""
+    mut types.Expr t6 ← types.mk_Expr_SubgroupLane()
+    mut string t10 ← ""
+    mut types.Expr t12 ← types.mk_Expr_SubgroupLane()
+    mut string t16 ← ""
+    mut types.Expr t18 ← types.mk_Expr_SubgroupLane()
+    mut string t22 ← ""
+    mut types.Expr t24 ← types.mk_Expr_SubgroupLane()
+
+    for ∞ {
+        match l_self {
+            case types.Place.Buffer let v2_0_0, v2_0_1 {
+                t4 ← v2_0_0
+                t6 ← v2_0_1
+                t0 ← types.mk_Place_Buffer(t4, t6)
+            }
+            case types.Place.Shared let v2_1_0, v2_1_1 {
+                t10 ← v2_1_0
+                t12 ← v2_1_1
+                t0 ← types.mk_Place_Shared(t10, t12)
+            }
+            case types.Place.Private let v2_2_0, v2_2_1 {
+                t16 ← v2_2_0
+                t18 ← v2_2_1
+                t0 ← types.mk_Place_Private(t16, t18)
+            }
+            case types.Place.Scratch let v2_3_0, v2_3_1 {
+                t22 ← v2_3_0
+                t24 ← v2_3_1
+                t0 ← types.mk_Place_Scratch(t22, t24)
+            }
+        }
+
+        return t0
+        break
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn floatbits_clone(types.FloatBits l_self) → types.FloatBits {
+    mut types.FloatBits t0 ← types.mk_FloatBits_Half()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn dotorder_clone(types.DotOrder l_self) → types.DotOrder {
+    mut types.DotOrder t0 ← types.mk_DotOrder_Target()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn wordop_clone(types.WordOp l_self) → types.WordOp {
+    mut types.WordOp t0 ← types.mk_WordOp_Add()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn decimalop_clone(types.DecimalOp l_self) → types.DecimalOp {
+    mut types.DecimalOp t0 ← types.mk_DecimalOp_Widen()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn axis_clone(types.Axis l_self) → types.Axis {
+    mut types.Axis t0 ← types.mk_Axis_X()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn expr_clone(types.Expr l_self) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.Constant t3
+    mut types.VarId t6
+    mut string t9 ← ""
+    mut string t13 ← ""
+    mut string t15 ← ""
+    mut types.UnaryOp t19 ← types.mk_UnaryOp_Neg()
+    mut types.Expr t21 ← types.mk_Expr_SubgroupLane()
+    mut types.ArithOp t26 ← types.mk_ArithOp_Add()
+    mut types.Expr t28 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t30 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t35 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t37 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t39 ← types.mk_Expr_SubgroupLane()
+    mut types.CompareOp t44 ← types.mk_CompareOp_Eq()
+    mut types.Expr t46 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t48 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t53 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t55 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t57 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t63 ← types.mk_Expr_SubgroupLane()
+    mut types.ScalarType t65 ← types.mk_ScalarType_F32()
+    mut types.StorePolicy t67 ← types.mk_StorePolicy_Plain()
+    mut types.Rounding t69 ← types.mk_Rounding_NearestEven()
+    mut types.MathFn t73 ← types.mk_MathFn_PointwiseExtremum()
+    mut list<types.Expr> t75 ← []
+    mut types.Place t80
+    mut types.AccessWidth t82 ← types.mk_AccessWidth_W1()
+    mut types.AlignFact t84 ← types.mk_AlignFact_Element()
+    mut types.Place t89
+    mut types.AccessWidth t91 ← types.mk_AccessWidth_W1()
+    mut types.AlignFact t93 ← types.mk_AlignFact_Element()
+    mut types.Expr t100 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t102 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t104 ← types.mk_Expr_SubgroupLane()
+    mut bool t106 ← false
+    mut bool t108 ← false
+    mut types.Expr t112 ← types.mk_Expr_SubgroupLane()
+    mut types.ScalarType t114 ← types.mk_ScalarType_F32()
+    mut types.Expr t118 ← types.mk_Expr_SubgroupLane()
+    mut types.FloatBits t120 ← types.mk_FloatBits_Half()
+    mut types.Expr t124 ← types.mk_Expr_SubgroupLane()
+    mut types.FloatBits t126 ← types.mk_FloatBits_Half()
+    mut types.Expr t130 ← types.mk_Expr_SubgroupLane()
+    mut u8 t132 ← 0
+    mut list<types.Expr> t135 ← []
+    mut types.Expr t141 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t143 ← types.mk_Expr_SubgroupLane()
+    mut types.AccessWidth t145 ← types.mk_AccessWidth_W1()
+    mut types.DotOrder t147 ← types.mk_DotOrder_Target()
+    mut types.Expr t151 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t153 ← types.mk_Expr_SubgroupLane()
+    mut types.WordOp t159 ← types.mk_WordOp_Add()
+    mut types.ScalarType t161 ← types.mk_ScalarType_F32()
+    mut types.Expr t163 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t165 ← types.mk_Expr_SubgroupLane()
+    mut types.WordOp t171 ← types.mk_WordOp_Add()
+    mut types.ScalarType t173 ← types.mk_ScalarType_F32()
+    mut types.Expr t175 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t177 ← types.mk_Expr_SubgroupLane()
+    mut types.DecimalOp t181 ← types.mk_DecimalOp_Widen()
+    mut list<types.Expr> t183 ← []
+    mut types.Expr t187 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t189 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t192 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t196 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t198 ← types.mk_Expr_SubgroupLane()
+    mut types.Axis t201 ← types.mk_Axis_X()
+    mut types.Axis t204 ← types.mk_Axis_X()
+    mut types.Axis t207 ← types.mk_Axis_X()
+    mut string t211 ← ""
+    mut u8 t213 ← 0
+    mut string t216 ← ""
+    mut string t219 ← ""
+
+    for ∞ {
+        for ∞ {
+            match l_self {
+                case types.Expr.Const let v3_0_0 {
+                    t3 ← constant_clone(v3_0_0)
+                    t0 ← types.mk_Expr_Const(t3)
+                    return t0
+                    break
+                }
+                case types.Expr.Var let v3_1_0 {
+                    t6 ← varid_clone(v3_1_0)
+                    t0 ← types.mk_Expr_Var(t6)
+                    return t0
+                }
+                case types.Expr.ScalarOf let v3_2_0 {
+                    t9 ← v3_2_0
+                    t0 ← types.mk_Expr_ScalarOf(t9)
+                    return t0
+                }
+                case types.Expr.FieldOf let v3_3_0, v3_3_1 {
+                    t13 ← v3_3_0
+                    t15 ← v3_3_1
+                    t0 ← types.mk_Expr_FieldOf(t13, t15)
+                    return t0
+                }
+                case types.Expr.Unary let v3_4_0, v3_4_1 {
+                    t19 ← unaryop_clone(v3_4_0)
+                    t21 ← v3_4_1
+                    t0 ← types.mk_Expr_Unary(t19, t21)
+                    return t0
+                }
+                case types.Expr.Arith let v3_5_0, v3_5_1, v3_5_2 {
+                    t26 ← arithop_clone(v3_5_0)
+                    t28 ← v3_5_1
+                    t30 ← v3_5_2
+                    t0 ← types.mk_Expr_Arith(t26, t28, t30)
+                    return t0
+                }
+                case types.Expr.Fma let v3_6_0, v3_6_1, v3_6_2 {
+                    t35 ← v3_6_0
+                    t37 ← v3_6_1
+                    t39 ← v3_6_2
+                    t0 ← types.mk_Expr_Fma(t35, t37, t39)
+                    return t0
+                    break
+                }
+                case types.Expr.Compare let v3_7_0, v3_7_1, v3_7_2 {
+                    t44 ← compareop_clone(v3_7_0)
+                    t46 ← v3_7_1
+                    t48 ← v3_7_2
+                    t0 ← types.mk_Expr_Compare(t44, t46, t48)
+                    return t0
+                }
+                case types.Expr.Select let v3_8_0, v3_8_1, v3_8_2 {
+                    t53 ← v3_8_0
+                    t55 ← v3_8_1
+                    t57 ← v3_8_2
+                    t0 ← types.mk_Expr_Select(t53, t55, t57)
+                    return t0
+                    break
+                }
+                case types.Expr.Convert let v3_9_0, v3_9_1, v3_9_2, v3_9_3 {
+                    t63 ← v3_9_0
+                    t65 ← types_ops.scalartype_clone(v3_9_1)
+                    t67 ← storepolicy_clone(v3_9_2)
+                    t69 ← rounding_clone(v3_9_3)
+                    t0 ← types.mk_Expr_Convert(t63, t65, t67, t69)
+                    return t0
+                    break
+                }
+                case types.Expr.Math let v3_10_0, v3_10_1 {
+                    t73 ← mathfn_clone(v3_10_0)
+                    t75 ← copy v3_10_1
+                    t0 ← types.mk_Expr_Math(t73, t75)
+                    return t0
+                }
+                case types.Expr.Load let v3_11_0, v3_11_1, v3_11_2 {
+                    t80 ← place_clone(v3_11_0)
+                    t82 ← types_ops.accesswidth_clone(v3_11_1)
+                    t84 ← param.alignfact_clone(v3_11_2)
+                    t0 ← types.mk_Expr_Load(t80, t82, t84)
+                    return t0
+                    break
+                }
+                case types.Expr.PackedLoad let v3_12_0, v3_12_1, v3_12_2 {
+                    t89 ← place_clone(v3_12_0)
+                    t91 ← types_ops.accesswidth_clone(v3_12_1)
+                    t93 ← param.alignfact_clone(v3_12_2)
+                    t0 ← types.mk_Expr_PackedLoad(t89, t91, t93)
+                    return t0
+                    break
+                }
+                case types.Expr.IntDot let v3_13_0, v3_13_1, v3_13_2, v3_13_3, v3_13_4 {
+                    t100 ← v3_13_0
+
+                    for ∞ {
+                        t102 ← v3_13_1
+
+                        for ∞ {
+                            t104 ← v3_13_2
+                            t106 ← v3_13_3
+                            t108 ← v3_13_4
+                            t0 ← types.mk_Expr_IntDot(t100, t102, t104, t106, t108)
+                            return t0
+                            break
+                        }
+
+                        break
+                    }
+
+                    break
+                }
+                case types.Expr.Bitcast let v3_14_0, v3_14_1 {
+                    t112 ← v3_14_0
+                    t114 ← types_ops.scalartype_clone(v3_14_1)
+                    t0 ← types.mk_Expr_Bitcast(t112, t114)
+                    return t0
+                }
+                case types.Expr.FloatFromBits let v3_15_0, v3_15_1 {
+                    t118 ← v3_15_0
+                    t120 ← floatbits_clone(v3_15_1)
+                    t0 ← types.mk_Expr_FloatFromBits(t118, t120)
+                    return t0
+                }
+                case types.Expr.FloatToBits let v3_16_0, v3_16_1 {
+                    t124 ← v3_16_0
+                    t126 ← floatbits_clone(v3_16_1)
+                    t0 ← types.mk_Expr_FloatToBits(t124, t126)
+                    return t0
+                }
+                case types.Expr.Extract let v3_17_0, v3_17_1 {
+                    t130 ← v3_17_0
+                    t132 ← v3_17_1
+                    t0 ← types.mk_Expr_Extract(t130, t132)
+                    return t0
+                }
+                case types.Expr.Pack let v3_18_0 {
+                    t135 ← copy v3_18_0
+                    t0 ← types.mk_Expr_Pack(t135)
+                    return t0
+                }
+                case types.Expr.Dot let v3_19_0, v3_19_1, v3_19_2, v3_19_3 {
+                    t141 ← v3_19_0
+
+                    for ∞ {
+                        t143 ← v3_19_1
+                        t145 ← types_ops.accesswidth_clone(v3_19_2)
+                        t147 ← dotorder_clone(v3_19_3)
+                        t0 ← types.mk_Expr_Dot(t141, t143, t145, t147)
+                        return t0
+                        break
+                    }
+
+                    break
+                }
+                case types.Expr.MulHi let v3_20_0, v3_20_1 {
+                    t151 ← v3_20_0
+                    t153 ← v3_20_1
+                    t0 ← types.mk_Expr_MulHi(t151, t153)
+                    return t0
+                }
+                case types.Expr.Word let v3_21_0, v3_21_1, v3_21_2, v3_21_3 {
+                    t159 ← wordop_clone(v3_21_0)
+                    t161 ← types_ops.scalartype_clone(v3_21_1)
+                    t163 ← v3_21_2
+                    t165 ← v3_21_3
+                    t0 ← types.mk_Expr_Word(t159, t161, t163, t165)
+                    return t0
+                }
+                case types.Expr.Overflows let v3_22_0, v3_22_1, v3_22_2, v3_22_3 {
+                    t171 ← wordop_clone(v3_22_0)
+                    t173 ← types_ops.scalartype_clone(v3_22_1)
+                    t175 ← v3_22_2
+                    t177 ← v3_22_3
+                    t0 ← types.mk_Expr_Overflows(t171, t173, t175, t177)
+                    return t0
+                }
+                case types.Expr.Decimal let v3_23_0, v3_23_1 {
+                    t181 ← decimalop_clone(v3_23_0)
+                    t183 ← copy v3_23_1
+                    t0 ← types.mk_Expr_Decimal(t181, t183)
+                    return t0
+                }
+                case types.Expr.SubgroupBroadcast let v3_24_0, v3_24_1 {
+                    t187 ← v3_24_0
+                    t189 ← v3_24_1
+                    t0 ← types.mk_Expr_SubgroupBroadcast(t187, t189)
+                    return t0
+                }
+                case types.Expr.WorkgroupBroadcast let v3_25_0 {
+                    t192 ← v3_25_0
+                    t0 ← types.mk_Expr_WorkgroupBroadcast(t192)
+                    return t0
+                }
+                case types.Expr.SubgroupShuffle let v3_26_0, v3_26_1 {
+                    t196 ← v3_26_0
+                    t198 ← v3_26_1
+                    t0 ← types.mk_Expr_SubgroupShuffle(t196, t198)
+                    return t0
+                }
+                case types.Expr.ThreadId let v3_27_0 {
+                    t201 ← axis_clone(v3_27_0)
+                    t0 ← types.mk_Expr_ThreadId(t201)
+                    return t0
+                }
+                case types.Expr.GroupId let v3_28_0 {
+                    t204 ← axis_clone(v3_28_0)
+                    t0 ← types.mk_Expr_GroupId(t204)
+                    return t0
+                }
+                case types.Expr.GroupSize let v3_29_0 {
+                    t207 ← axis_clone(v3_29_0)
+                    t0 ← types.mk_Expr_GroupSize(t207)
+                    return t0
+                }
+                case types.Expr.SubgroupLane {
+                    t0 ← types.mk_Expr_SubgroupLane()
+                    return t0
+                }
+                case types.Expr.SubgroupWidth {
+                    t0 ← types.mk_Expr_SubgroupWidth()
+                    return t0
+                }
+                case types.Expr.ExtentOf let v3_32_0, v3_32_1 {
+                    t211 ← v3_32_0
+                    t213 ← v3_32_1
+                    t0 ← types.mk_Expr_ExtentOf(t211, t213)
+                    return t0
+                }
+                case types.Expr.RangeOf let v3_33_0 {
+                    t216 ← v3_33_0
+                    t0 ← types.mk_Expr_RangeOf(t216)
+                    return t0
+                }
+                case types.Expr.SlabOriginOf let v3_34_0 {
+                    t219 ← v3_34_0
+                    t0 ← types.mk_Expr_SlabOriginOf(t219)
+                    return t0
+                }
+            }
+        }
+
+        panic "unreachable"
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn arith(types.ArithOp op, types.Expr a, types.Expr b) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.ArithOp t4 ← types.mk_ArithOp_Add()
+    mut types.Expr t5 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t6 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t7 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t8 ← types.mk_Expr_SubgroupLane()
+    mut bool t9 ← false
+    t9 ← false
+    t9 ← true
+    t4 ← op
+    t6 ← a
+    t5 ← t6
+    t9 ← false
+    t8 ← b
+    t7 ← t8
+    t0 ← types.mk_Expr_Arith(t4, t5, t7)
+    return t0
+
+    if ¬ (t9) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn compare(types.CompareOp op, types.Expr a, types.Expr b) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.CompareOp t4 ← types.mk_CompareOp_Eq()
+    mut types.Expr t5 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t6 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t7 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t8 ← types.mk_Expr_SubgroupLane()
+    mut bool t9 ← false
+    t9 ← false
+    t9 ← true
+    t4 ← op
+    t6 ← a
+    t5 ← t6
+    t9 ← false
+    t8 ← b
+    t7 ← t8
+    t0 ← types.mk_Expr_Compare(t4, t5, t7)
+    return t0
+
+    if ¬ (t9) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}
+
+@ public
+fn adjacent_sincos(types.Stmt l_first, types.Stmt second) → types.Tuple4_VarId_VarId_VarId_bool ∪ none {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut types.Tuple4_VarId_VarId_VarId_bool ∪ none t0 ← null
+    mut types.Tuple2_Stmt_Stmt t9
+    mut types.Stmt t10 ← types.mk_Stmt_Break()
+    mut types.Stmt t11 ← types.mk_Stmt_Break()
+    mut bool sine_first ← false
+    mut types.Tuple2_MathFn_MathFn t13
+    mut types.MathFn t14 ← types.mk_MathFn_PointwiseExtremum()
+    mut types.MathFn t15 ← types.mk_MathFn_PointwiseExtremum()
+    mut bool t16 ← false
+    mut bool t19 ← false
+    mut u64 t20 ← 0
+    mut bool t22 ← false
+    mut types.VarId input
+    mut types.Expr t26 ← types.mk_Expr_SubgroupLane()
+    mut bool t28 ← false
+    mut bool t31 ← false
+    mut types.Tuple4_VarId_VarId_VarId_bool t34
+    mut types.VarId t35
+    mut types.VarId t36
+    mut types.VarId t37
+    mut bool t38 ← false
+
+    for ∞ {
+        t10 ← l_first
+        t11 ← second
+        t9 ← types.Tuple2_Stmt_Stmt { f0 ← t10, f1 ← t11 }
+
+        match t9.f0 {
+            case types.Stmt.Let let v2_0_0, v2_0_1 {
+                match t9.f1 {
+                    case types.Stmt.Let let v4_0_0, v4_0_1 {
+                        match v2_0_1 {
+                            case types.Expr.Math let v6_10_0, v6_10_1 {
+                                match v4_0_1 {
+                                    case types.Expr.Math let v8_10_0, v8_10_1 {
+                                        for ∞ {
+                                            for ∞ {
+                                                t14 ← v6_10_0
+                                                t15 ← v8_10_0
+                                                t13 ← types.Tuple2_MathFn_MathFn { f0 ← t14, f1 ← t15 }
+
+                                                match t13.f0 {
+                                                    case types.MathFn.Sin {
+                                                        match t13.f1 {
+                                                            case types.MathFn.Cos {
+                                                                sine_first ← true
+                                                            }
+                                                            default {
+                                                                break
+                                                            }
+                                                        }
+                                                    }
+                                                    case types.MathFn.Cos {
+                                                        match t13.f1 {
+                                                            case types.MathFn.Sin {
+                                                                sine_first ← false
+                                                            }
+                                                            default {
+                                                                break
+                                                            }
+                                                        }
+                                                    }
+                                                    default {
+                                                        break
+                                                    }
+                                                }
+
+                                                t16 ← ((v2_0_0) ≡ (v4_0_0))
+
+                                                if ¬ (t16) {
+                                                    t20 ← v6_10_1.length() ↦ wrapping<u64>
+                                                    t19 ← ((t20) ≢ (1))
+
+                                                    if ¬ (t19) {
+                                                        t22 ← ((v6_10_1) ≢ (v8_10_1))
+
+                                                        if ¬ (t22) {
+                                                            t26 ← v6_10_1[(0) ↦ int ⊥ 0]
+
+                                                            match t26 {
+                                                                case types.Expr.Var let v15_1_0 {
+                                                                    input ← v15_1_0
+                                                                    t28 ← ((input) ≡ (v2_0_0))
+
+                                                                    if ¬ (t28) {
+                                                                        t31 ← ((input) ≡ (v4_0_0))
+
+                                                                        if ¬ (t31) {
+                                                                            t35 ← v2_0_0
+                                                                            t36 ← v4_0_0
+                                                                            t37 ← input
+                                                                            t38 ← sine_first
+                                                                            t34 ← types.Tuple4_VarId_VarId_VarId_bool { f0 ← t35, f1 ← t36, f2 ← t37, f3 ← t38 }
+                                                                            t0 ← t34
+                                                                            __cf_brk ← true
+                                                                            __cf_lvl ← 1
+                                                                            break
+                                                                        }
+                                                                        else {
+                                                                        }
+                                                                    }
+                                                                    else {
+                                                                    }
+
+                                                                    t0 ← null
+                                                                    __cf_brk ← true
+                                                                    __cf_lvl ← 0
+                                                                    break
+                                                                }
+                                                                default {
+                                                                    t0 ← null
+                                                                    __cf_brk ← true
+                                                                    __cf_lvl ← 0
+                                                                    break
+                                                                }
+                                                            }
+                                                        }
+                                                        else {
+                                                        }
+                                                    }
+                                                    else {
+                                                    }
+                                                }
+                                                else {
+                                                }
+
+                                                t0 ← null
+                                                __cf_brk ← true
+                                                __cf_lvl ← 0
+                                                break
+                                                break
+                                            }
+
+                                            if __cf_brk {
+                                                if __cf_lvl ≡ 0 {
+                                                    __cf_brk ← false
+                                                    break
+                                                }
+
+                                                __cf_lvl ← __cf_lvl - 1
+                                                break
+                                            }
+
+                                            if __cf_cont {
+                                                if __cf_lvl ≡ 0 {
+                                                    __cf_cont ← false
+                                                    continue
+                                                }
+
+                                                __cf_lvl ← __cf_lvl - 1
+                                                break
+                                            }
+
+                                            t0 ← null
+                                            break
+                                        }
+
+                                        if __cf_brk {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_brk ← false
+                                                break
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        if __cf_cont {
+                                            if __cf_lvl ≡ 0 {
+                                                __cf_cont ← false
+                                                continue
+                                            }
+
+                                            __cf_lvl ← __cf_lvl - 1
+                                            break
+                                        }
+
+                                        break
+                                    }
+                                    default {
+                                    }
+                                }
+                            }
+                            default {
+                            }
+                        }
+                    }
+                    default {
+                    }
+                }
+            }
+            default {
+            }
+        }
+
+        t0 ← null
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn arity(types.MathFn l_self) → u64 {
+    mut u64 t0 ← 0
+
+    for ∞ {
+        match l_self {
+            case types.MathFn.Pow {
+            }
+            case types.MathFn.Fmod {
+            }
+            case types.MathFn.Atan2 {
+            }
+            case types.MathFn.Hypot {
+            }
+            case types.MathFn.Ldexp {
+            }
+            default {
+                t0 ← 1
+                break
+            }
+        }
+
+        t0 ← 2
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn fn_name(types.MathFn l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.MathFn.PointwiseExtremum {
+            t0 ← "pointwise_extremum"
+        }
+        case types.MathFn.Abs {
+            t0 ← "abs"
+        }
+        case types.MathFn.Floor {
+            t0 ← "floor"
+        }
+        case types.MathFn.Ceil {
+            t0 ← "ceil"
+        }
+        case types.MathFn.Trunc {
+            t0 ← "trunc"
+        }
+        case types.MathFn.Sqrt {
+            t0 ← "sqrt"
+        }
+        case types.MathFn.Rsqrt {
+            t0 ← "rsqrt"
+        }
+        case types.MathFn.Exp {
+            t0 ← "exp"
+        }
+        case types.MathFn.Exp2 {
+            t0 ← "exp2"
+        }
+        case types.MathFn.Log {
+            t0 ← "log"
+        }
+        case types.MathFn.Log2 {
+            t0 ← "log2"
+        }
+        case types.MathFn.Sin {
+            t0 ← "sin"
+        }
+        case types.MathFn.Cos {
+            t0 ← "cos"
+        }
+        case types.MathFn.Tanh {
+            t0 ← "tanh"
+        }
+        case types.MathFn.Erf {
+            t0 ← "erf"
+        }
+        case types.MathFn.Pow {
+            t0 ← "pow"
+        }
+        case types.MathFn.Fmod {
+            t0 ← "fmod"
+        }
+        case types.MathFn.Atan2 {
+            t0 ← "atan2"
+        }
+        case types.MathFn.Hypot {
+            t0 ← "hypot"
+        }
+        case types.MathFn.Ldexp {
+            t0 ← "ldexp"
+        }
+        case types.MathFn.SinCos {
+            t0 ← "sincos"
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn ir_fn_name(types.StorePolicy l_self) → string {
+    mut string t0 ← ""
+
+    for ∞ {
+        match l_self {
+            case types.StorePolicy.Plain {
+                t0 ← "plain"
+                break
+            }
+            case types.StorePolicy.Wrapping {
+                t0 ← "wrapping"
+                break
+            }
+            case types.StorePolicy.Saturating {
+                t0 ← "saturating"
+                break
+            }
+            case types.StorePolicy.Trapping {
+                t0 ← "trapping"
+                break
+            }
+            case types.StorePolicy.Ranged let v2_4_0, v2_4_1, v2_4_2 {
+                match v2_4_0 {
+                    case types.RangeStorePolicy.Wrapping {
+                        t0 ← "ranged-wrapping"
+                        break
+                    }
+                    case types.RangeStorePolicy.Saturating {
+                        t0 ← "ranged-saturating"
+                        break
+                    }
+                    case types.RangeStorePolicy.Trapping {
+                        t0 ← "ranged-trapping"
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn fn_name_3(types.SerialLaw l_self) → string {
+    return "streaming-softmax"
+}
+
+@ public
+fn fn_name_4(types.UnaryOp l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.UnaryOp.Neg {
+            t0 ← "neg"
+        }
+        case types.UnaryOp.Not {
+            t0 ← "not"
+        }
+        case types.UnaryOp.BitNot {
+            t0 ← "bitnot"
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn fn_name_5(types.ArithOp l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.ArithOp.Add {
+            t0 ← "add"
+        }
+        case types.ArithOp.Sub {
+            t0 ← "sub"
+        }
+        case types.ArithOp.Mul {
+            t0 ← "mul"
+        }
+        case types.ArithOp.Div {
+            t0 ← "div"
+        }
+        case types.ArithOp.Rem {
+            t0 ← "rem"
+        }
+        case types.ArithOp.BitAnd {
+            t0 ← "bitand"
+        }
+        case types.ArithOp.BitOr {
+            t0 ← "bitor"
+        }
+        case types.ArithOp.BitXor {
+            t0 ← "bitxor"
+        }
+        case types.ArithOp.Shl {
+            t0 ← "shl"
+        }
+        case types.ArithOp.Shr {
+            t0 ← "shr"
+        }
+        case types.ArithOp.And {
+            t0 ← "and"
+        }
+        case types.ArithOp.Or {
+            t0 ← "or"
+        }
+        case types.ArithOp.WrapAdd {
+            t0 ← "wrap_add"
+        }
+        case types.ArithOp.WrapSub {
+            t0 ← "wrap_sub"
+        }
+        case types.ArithOp.WrapMul {
+            t0 ← "wrap_mul"
+        }
+        case types.ArithOp.WrapShl {
+            t0 ← "wrap_shl"
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn ir_arity(types.DecimalOp l_self) → u64 {
+    mut u64 t0 ← 0
+
+    for ∞ {
+        match l_self {
+            case types.DecimalOp.Add {
+            }
+            case types.DecimalOp.Sub {
+            }
+            case types.DecimalOp.Mul {
+            }
+            case types.DecimalOp.Div {
+            }
+            case types.DecimalOp.Compare let ? {
+            }
+            default {
+                t0 ← 1
+                break
+            }
+        }
+
+        t0 ← 2
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn fn_name_6(types.AtomicOp l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.AtomicOp.Add {
+            t0 ← "add"
+        }
+        case types.AtomicOp.Min {
+            t0 ← "min"
+        }
+        case types.AtomicOp.Max {
+            t0 ← "max"
+        }
+        case types.AtomicOp.And {
+            t0 ← "and"
+        }
+        case types.AtomicOp.Or {
+            t0 ← "or"
+        }
+        case types.AtomicOp.Xor {
+            t0 ← "xor"
+        }
+        case types.AtomicOp.Exchange {
+            t0 ← "exchange"
+        }
+        case types.AtomicOp.CompareExchange {
+            t0 ← "compare_exchange"
+        }
+    }
+
+    return t0
+}

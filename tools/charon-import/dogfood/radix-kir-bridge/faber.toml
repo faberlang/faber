@@ -1,0 +1,18 @@
+[package]
+name = "radix-kir-bridge"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "radix-kir-bridge"
+
+[paths]
+source = "src"
+library_home = ".."
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"

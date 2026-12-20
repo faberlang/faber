@@ -1,0 +1,461 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn step_toward_zero(f32 x) → f32 {
+    mut f32 t0 ← 0.0
+    mut bool t2 ← false
+    mut f32 t3 ← 0.0
+    mut bool t4 ← false
+    mut f32 t5 ← 0.0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut f32 t8 ← 0.0
+    mut u32 t9 ← 0
+
+    for ∞ {
+        t3 ← x
+        t2 ← ((t3) ≡ (((0 ↦ u32) ↦ b32) ↦ f32))
+
+        if ¬ (t2) {
+            t5 ← x
+            t4 ← (t5).nan()
+
+            if ¬ (t4) {
+                t8 ← x
+                t7 ← ((t8) ↦ b32) ↦ u32
+                t9 ← ((t7) - (1))
+                t6 ← t9
+                t0 ← (((t6) ↦ u32) ↦ b32) ↦ f32
+                break
+            }
+            else {
+            }
+        }
+        else {
+        }
+
+        t0 ← x
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn f64_to_f32(f64 x, types.Rounding rounding) → f32 {
+    mut f32 t0 ← 0.0
+    mut f32 nearest ← 0.0
+    mut f64 t4 ← 0.0
+    mut bool t5 ← false
+    mut bool t8 ← false
+    mut f64 t9 ← 0.0
+    mut bool t10 ← false
+    mut f64 t11 ← 0.0
+    mut bool t12 ← false
+    mut f64 t13 ← 0.0
+    mut f64 t14 ← 0.0
+    mut f32 t15 ← 0.0
+    mut f64 t16 ← 0.0
+    mut f64 t17 ← 0.0
+    mut f32 t18 ← 0.0
+    mut types.Rounding t19 ← types.mk_Rounding_NearestEven()
+    t4 ← x
+    nearest ← (t4) ↦ f32
+    t19 ← types.semantics_f64_to_f32_Builtin()
+    t5 ← ((rounding) ≡ (t19))
+
+    for ∞ {
+        if ¬ (t5) {
+            t9 ← x
+            t8 ← (t9).nan()
+
+            if ¬ (t8) {
+                t11 ← x
+                t10 ← (t11).infinite()
+
+                if ¬ (t10) {
+                    t15 ← nearest
+                    t14 ← (t15) ↦ f64
+                    t13 ← abs (t14)
+                    t17 ← x
+                    t16 ← abs (t17)
+                    t12 ← ((t13) ≻ (t16))
+
+                    if ¬ (t12) {
+                        t0 ← nearest
+                    }
+                    else {
+                        t18 ← nearest
+                        t0 ← step_toward_zero(t18)
+                    }
+
+                    break
+                }
+                else {
+                }
+            }
+            else {
+            }
+        }
+        else {
+        }
+
+        t0 ← nearest
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn f32_to_f16(f32 x, types.Rounding rounding) → u16 {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut u16 t0 ← 0
+    mut u32 l_bits ← 0
+    mut f32 t4 ← 0.0
+    mut u16 sign ← 0
+    mut u32 t6 ← 0
+    mut u32 t7 ← 0
+    mut u32 t8 ← 0
+    mut bool t9 ← false
+    mut f32 t10 ← 0.0
+    mut u16 t11 ← 0
+    mut u16 t12 ← 0
+    mut u16 t13 ← 0
+    mut u32 t14 ← 0
+    mut u32 t15 ← 0
+    mut u32 t16 ← 0
+    mut u32 t17 ← 0
+    mut i32 exponent ← 0
+    mut u32 t19 ← 0
+    mut u32 t20 ← 0
+    mut u32 t21 ← 0
+    mut u32 mantissa ← 0
+    mut u32 t23 ← 0
+    mut bool t24 ← false
+    mut i32 t25 ← 0
+    mut u16 t26 ← 0
+    mut i32 biased ← 0
+    mut i32 t28 ← 0
+    mut i32 t29 ← 0
+    mut i32 t30 ← 0
+    mut i32 t31 ← 0
+    mut bool t32 ← false
+    mut i32 t33 ← 0
+    mut u16 t34 ← 0
+    mut u16 t35 ← 0
+    mut bool t36 ← false
+    mut i32 t37 ← 0
+    mut bool t38 ← false
+    mut i32 t39 ← 0
+    mut i32 shift ← 0
+    mut i32 t41 ← 0
+    mut i32 t42 ← 0
+    mut u32 l_half ← 0
+    mut u32 t44 ← 0
+    mut u32 shifted ← 0
+    mut u32 t46 ← 0
+    mut i32 t47 ← 0
+    mut u32 rounded ← 0
+    mut u32 t49 ← 0
+    mut u32 t50 ← 0
+    mut u32 t51 ← 0
+    mut u32 t52 ← 0
+    mut i32 t53 ← 0
+    mut i32 t54 ← 0
+    mut i32 t55 ← 0
+    mut u32 t56 ← 0
+    mut u32 t57 ← 0
+    mut u32 t58 ← 0
+    mut u32 t59 ← 0
+    mut u32 t60 ← 0
+    mut i32 t61 ← 0
+    mut u32 t62 ← 0
+    mut u32 t63 ← 0
+    mut i32 t64 ← 0
+    mut u16 t65 ← 0
+    mut u16 t66 ← 0
+    mut u32 t67 ← 0
+    mut u16 half_mantissa ← 0
+    mut u32 t69 ← 0
+    mut u32 t70 ← 0
+    mut u16 t71 ← 0
+    mut u16 t72 ← 0
+    mut u16 t73 ← 0
+    mut u16 t74 ← 0
+    mut i32 t75 ← 0
+    mut u16 t76 ← 0
+    mut u32 round_bits ← 0
+    mut u32 t78 ← 0
+    mut u16 m ← 0
+    mut bool t80 ← false
+    mut u32 t81 ← 0
+    mut bool t82 ← false
+    mut u32 t83 ← 0
+    mut bool t84 ← false
+    mut u16 t85 ← 0
+    mut u16 t86 ← 0
+    mut u16 t87 ← 0
+    mut bool t88 ← false
+    mut u16 t89 ← 0
+    mut u16 t90 ← 0
+    mut u16 t91 ← 0
+    mut u16 t92 ← 0
+    mut u16 t93 ← 0
+    mut i32 t94 ← 0
+    mut u16 t95 ← 0
+    mut u16 t96 ← 0
+    mut u16 t97 ← 0
+    mut u16 t98 ← 0
+    mut u16 t99 ← 0
+    mut i32 t100 ← 0
+    mut u16 t101 ← 0
+    t4 ← x
+    l_bits ← ((t4) ↦ b32) ↦ u32
+    t8 ← l_bits
+    t7 ← ((t8) ⇒ ((16) % 32))
+    t6 ← ((((t7) ↦ u32) ↦ b32) ∧ (((32768) ↦ u32) ↦ b32)) ↦ u32
+    sign ← (t6) ↦ wrapping<u16>
+    t10 ← x
+    t9 ← (t10).nan()
+
+    for ∞ {
+        if ¬ (t9) {
+            t21 ← l_bits
+            t20 ← ((t21) ⇒ ((23) % 32))
+            t19 ← ((((t20) ↦ u32) ↦ b32) ∧ (((255) ↦ u32) ↦ b32)) ↦ u32
+            exponent ← (t19) ↦ wrapping<i32>
+            t23 ← l_bits
+            mantissa ← ((((t23) ↦ u32) ↦ b32) ∧ (((8388607) ↦ u32) ↦ b32)) ↦ u32
+            t25 ← exponent
+            t24 ← ((t25) ≡ (255))
+
+            if ¬ (t24) {
+                for ∞ {
+                    t29 ← exponent
+                    t30 ← ((t29) - (127))
+                    t28 ← t30
+                    t31 ← ((t28) + (15))
+                    biased ← t31
+                    t33 ← biased
+                    t32 ← ((t33) ≽ (31))
+
+                    if ¬ (t32) {
+                        t37 ← biased
+                        t36 ← ((t37) ≼ (0))
+
+                        if ¬ (t36) {
+                            t70 ← mantissa
+                            t69 ← ((t70) ⇒ ((13) % 32))
+                            half_mantissa ← (t69) ↦ wrapping<u16>
+
+                            match rounding {
+                                case types.Rounding.NearestEven {
+                                    for ∞ {
+                                        t78 ← mantissa
+                                        round_bits ← ((((t78) ↦ u32) ↦ b32) ∧ (((8191) ↦ u32) ↦ b32)) ↦ u32
+                                        m ← half_mantissa
+                                        t81 ← round_bits
+                                        t80 ← ((t81) ≻ (4096))
+
+                                        if ¬ (t80) {
+                                            t83 ← round_bits
+                                            t82 ← ((t83) ≡ (4096))
+
+                                            if ¬ (t82) {
+                                                break
+                                            }
+                                            else {
+                                                t86 ← m
+                                                t85 ← ((((t86) ↦ u16) ↦ b16) ∧ (((1) ↦ u16) ↦ b16)) ↦ u16
+                                                t84 ← ((t85) ≡ (1))
+
+                                                if ¬ (t84) {
+                                                    break
+                                                }
+                                                else {
+                                                }
+                                            }
+                                        }
+                                        else {
+                                        }
+
+                                        t87 ← ((m) + (1))
+                                        m ← t87
+                                        t89 ← m
+                                        t88 ← ((t89) ≡ (1024))
+
+                                        if ¬ (t88) {
+                                            break
+                                        }
+                                        else {
+                                        }
+
+                                        t90 ← sign
+                                        t94 ← biased
+                                        t93 ← (t94) ↦ wrapping<u16>
+                                        t95 ← ((t93) + (1))
+                                        t92 ← t95
+                                        t91 ← (((t92) ⇐ ((10) % 16)) ↦ wrapping<u16>)
+                                        t0 ← ((((t90) ↦ u16) ↦ b16) ∨ (((t91) ↦ u16) ↦ b16)) ↦ u16
+                                        __cf_brk ← true
+                                        __cf_lvl ← 0
+                                        break
+                                        break
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    t97 ← sign
+                                    t100 ← biased
+                                    t99 ← (t100) ↦ wrapping<u16>
+                                    t98 ← (((t99) ⇐ ((10) % 16)) ↦ wrapping<u16>)
+                                    t96 ← ((((t97) ↦ u16) ↦ b16) ∨ (((t98) ↦ u16) ↦ b16)) ↦ u16
+                                    t101 ← m
+                                    t0 ← ((((t96) ↦ u16) ↦ b16) ∨ (((t101) ↦ u16) ↦ b16)) ↦ u16
+                                }
+                                case types.Rounding.TowardZero {
+                                    t72 ← sign
+                                    t75 ← biased
+                                    t74 ← (t75) ↦ wrapping<u16>
+                                    t73 ← (((t74) ⇐ ((10) % 16)) ↦ wrapping<u16>)
+                                    t71 ← ((((t72) ↦ u16) ↦ b16) ∨ (((t73) ↦ u16) ↦ b16)) ↦ u16
+                                    t76 ← half_mantissa
+                                    t0 ← ((((t71) ↦ u16) ↦ b16) ∨ (((t76) ↦ u16) ↦ b16)) ↦ u16
+                                }
+                            }
+
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                        else {
+                            t39 ← biased
+                            t38 ← ((t39) ≺ ((-10)))
+
+                            if ¬ (t38) {
+                                t41 ← biased
+                                t42 ← ((14) - (t41))
+                                shift ← t42
+                                t44 ← mantissa
+                                l_half ← ((((t44) ↦ u32) ↦ b32) ∨ (((8388608) ↦ u32) ↦ b32)) ↦ u32
+
+                                match rounding {
+                                    case types.Rounding.NearestEven {
+                                        t51 ← l_half
+                                        t54 ← shift
+                                        t55 ← ((t54) - (1))
+                                        t53 ← t55
+                                        t52 ← (((1) ⇐ ((t53) % 32)) ↦ wrapping<u32>)
+                                        t56 ← ((t51) + (t52))
+                                        t50 ← t56
+                                        t57 ← ((t50) - (1))
+                                        t49 ← t57
+                                        t60 ← l_half
+                                        t61 ← shift
+                                        t59 ← ((t60) ⇒ ((t61) % 32))
+                                        t58 ← ((((t59) ↦ u32) ↦ b32) ∧ (((1) ↦ u32) ↦ b32)) ↦ u32
+                                        t62 ← ((t49) + (t58))
+                                        rounded ← t62
+                                        t63 ← rounded
+                                        t64 ← shift
+                                        shifted ← ((t63) ⇒ ((t64) % 32))
+                                    }
+                                    case types.Rounding.TowardZero {
+                                        t46 ← l_half
+                                        t47 ← shift
+                                        shifted ← ((t46) ⇒ ((t47) % 32))
+                                    }
+                                }
+
+                                t65 ← sign
+                                t67 ← shifted
+                                t66 ← (t67) ↦ wrapping<u16>
+                                t0 ← ((((t65) ↦ u16) ↦ b16) ∨ (((t66) ↦ u16) ↦ b16)) ↦ u16
+                            }
+                            else {
+                                t0 ← sign
+                            }
+                        }
+                    }
+                    else {
+                        match rounding {
+                            case types.Rounding.NearestEven {
+                                t34 ← sign
+                                t0 ← ((((t34) ↦ u16) ↦ b16) ∨ (((31744) ↦ u16) ↦ b16)) ↦ u16
+                            }
+                            case types.Rounding.TowardZero {
+                                t35 ← sign
+                                t0 ← ((((t35) ↦ u16) ↦ b16) ∨ (((31743) ↦ u16) ↦ b16)) ↦ u16
+                            }
+                        }
+                    }
+
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+            }
+            else {
+                t26 ← sign
+                t0 ← ((((t26) ↦ u16) ↦ b16) ∨ (((31744) ↦ u16) ↦ b16)) ↦ u16
+            }
+        }
+        else {
+            t12 ← sign
+            t11 ← ((((t12) ↦ u16) ↦ b16) ∨ (((31744) ↦ u16) ↦ b16)) ↦ u16
+            t17 ← l_bits
+            t16 ← ((t17) ⇒ ((13) % 32))
+            t15 ← ((((t16) ↦ u32) ↦ b32) ∧ (((1023) ↦ u32) ↦ b32)) ↦ u32
+            t14 ← when (t15) ≽ (512) then (t15) else (512)
+            t13 ← (t14) ↦ wrapping<u16>
+            t0 ← ((((t11) ↦ u16) ↦ b16) ∨ (((t13) ↦ u16) ↦ b16)) ↦ u16
+        }
+
+        break
+    }
+
+    return t0
+}

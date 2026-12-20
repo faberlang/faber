@@ -172,6 +172,7 @@ class VariantGuard {
     let int variant_id
     let string binder_prefix
     let map<string, string> field_binders
+    let string scrut_expr = ""
 }
 
 @ public
@@ -234,6 +235,7 @@ class CoreLowerEnv {
     mut list<diagnostic.Diagnostic> diagnostics
     mut boundary.BoundarySet ∪ none boundaries = null
     mut map<string, string> boundary_imports = empty
+    mut string self_provider = ""
     mut ir_tape_decode.TapeDecodeCache tape_cache
     mut json_tape.JsonTape main_tape
     mut map<string, int> closure_impl_mut
@@ -536,14 +538,31 @@ fn has_variant_field_proj(list<ir_decode.IrProj> projs) → bool {
     return false
 }
 
-fn find_guard_binder(FnCtx ctx, int enum_local_id, int enum_def_id, int variant_id, int field_idx) → string ∪ none {
+fn find_guard_binder(FnCtx ctx, string scrut_expr, int enum_local_id, int enum_def_id, int variant_id, int field_idx) → string ∪ none {
     let string fkey ← "§"(field_idx)
+
+    if scrut_expr.length() ≻ 0 {
+        mut int j ← ctx.guards.length() - 1
+
+        for ∞ while j ≽ 0 {
+            let VariantGuard g ← ctx.guards[j]
+
+            if g.scrut_expr.length() ≻ 0 and g.scrut_expr ≡ scrut_expr and g.enum_def_id ≡ enum_def_id and g.variant_id ≡ variant_id {
+                if g.field_binders.has(fkey) {
+                    return g.field_binders[fkey]
+                }
+            }
+
+            j ← j - 1
+        }
+    }
+
     mut int i ← ctx.guards.length() - 1
 
     for ∞ while i ≽ 0 {
         let VariantGuard g ← ctx.guards[i]
 
-        if g.enum_local_id ≡ enum_local_id and g.enum_def_id ≡ enum_def_id and g.variant_id ≡ variant_id {
+        if g.scrut_expr.length() ≡ 0 and g.enum_local_id ≡ enum_local_id and g.enum_def_id ≡ enum_def_id and g.variant_id ≡ variant_id {
             if g.field_binders.has(fkey) {
                 return g.field_binders[fkey]
             }
@@ -990,7 +1009,7 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
                 }
 
                 let int eff_adt_id ← when pr.adt_def_id ≽ 0 then pr.adt_def_id else cur_ty.def_id
-                let string ∪ none binder ← find_guard_binder(ctx, place.local_id, eff_adt_id, pr.variant_id, pr.field_index) ⁇ find_guard_binder(ctx, cur_local_id, eff_adt_id, pr.variant_id, pr.field_index)
+                let string ∪ none binder ← find_guard_binder(ctx, expr, place.local_id, eff_adt_id, pr.variant_id, pr.field_index) ⁇ find_guard_binder(ctx, expr, cur_local_id, eff_adt_id, pr.variant_id, pr.field_index)
 
                 if binder ≢ null {
                     expr ← binder
@@ -1568,6 +1587,20 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
                 dslot.is_declared ← true
                 ctx.locals[lkey] ← dslot
                 return ["§§ ← §"(sp, dslot.faber_name, target_slot.faber_name)]
+            }
+
+            if ctx.in_branch_depth ≻ 0 and lhs.local_id ≡ 0 and ctx.locals[lkey].ty.is_str {
+                let string ∪ none sexpr ← resolve_place_expr(mut cenv, mut ctx, rp, false)
+
+                if sexpr ≢ null {
+                    mut LocalSlot dslot ← ctx.locals[lkey]
+                    dslot.is_ref_alias ← false
+                    dslot.is_global_ref ← false
+                    dslot.has_alias ← false
+                    dslot.is_declared ← true
+                    ctx.locals[lkey] ← dslot
+                    return ["§§ ← §"(sp, dslot.faber_name, sexpr)]
+                }
             }
 
             if has_variant_field_proj(rp.projs) and (has_active_guard_for_local(ctx, rp.local_id) or (target_slot.is_ref_alias and has_active_guard_for_local(ctx, target_slot.ref_local_id))) {
@@ -3803,8 +3836,9 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
         return lines
     }
 
-    if enum_local_id ≽ 0 and ctx.locals.has("§"(enum_local_id)) and ctx.locals["§"(enum_local_id)].ty.kind ≡ "result" {
+    if enum_local_id ≽ 0 and ctx.locals.has("§"(enum_local_id)) and ctx.locals["§"(enum_local_id)].ty.kind ≡ "result" and ctx.locals["§"(enum_local_id)].ty.faber_type.starts_with("Result_") {
         let string subject ← ctx.locals["§"(enum_local_id)].faber_name
+        let string res_q ← qualify_type(ctx, ctx.locals["§"(enum_local_id)].ty)
         mut list<string> lines ← ["§match § {"(sp, subject)]
         mut bool saw_ok ← false
         mut bool saw_err ← false
@@ -3814,10 +3848,10 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                 if lv.text ≡ "0" {
                     saw_ok ← true
                     let string bn ← "v§_0_0"(depth)
-                    lines.append("§    case Ok let § {"(sp, bn))
+                    lines.append("§    case §.Ok let § {"(sp, res_q, bn))
                     mut map<string, string> fbinders ← empty
                     fbinders["0"] ← bn
-                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← 0, binder_prefix ← "", field_binders ← fbinders })
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← 0, binder_prefix ← "", field_binders ← fbinders, scrut_expr ← subject })
                     let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
                     mut list<VariantGuard> popped ← []
 
@@ -3836,10 +3870,10 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                 elif lv.text ≡ "1" {
                     saw_err ← true
                     let string bn ← "v§_1_0"(depth)
-                    lines.append("§    case Err let § {"(sp, bn))
+                    lines.append("§    case §.Err let § {"(sp, res_q, bn))
                     mut map<string, string> fbinders ← empty
                     fbinders["0"] ← bn
-                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← 1, binder_prefix ← "", field_binders ← fbinders })
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← 1, binder_prefix ← "", field_binders ← fbinders, scrut_expr ← subject })
                     let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
                     mut list<VariantGuard> popped ← []
 
@@ -3932,8 +3966,10 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                         lines.append("§    case §§ let § {"(sp, case_prefix, v.faber_name, binders.join(", ")))
                     }
 
-                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← fbinders })
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← fbinders, scrut_expr ← subject })
+                    ctx.in_branch_depth ↑
                     let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+                    ctx.in_branch_depth ↓
                     mut list<VariantGuard> popped ← []
 
                     for exclusive ctx.guards.length() - 1 let gi {
@@ -3964,7 +4000,9 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
                             lines.append("§    case §§ let § {"(sp, case_prefix, v.faber_name, wilds.join(", ")))
                         }
 
+                        ctx.in_branch_depth ↑
                         let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
+                        ctx.in_branch_depth ↓
 
                         for from blines let bl {
                             lines.append(bl)
@@ -3977,7 +4015,9 @@ fn lower_switch_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, 
 
             if st.fallback ≢ null and covered.length() ≺ adt.variants.length() {
                 lines.append("§    default {"(sp))
+                ctx.in_branch_depth ↑
                 let list<string> fblines ← lower_block(mut cenv, mut ctx, st.fallback, depth + 2)
+                ctx.in_branch_depth ↓
 
                 for from fblines let bl {
                     lines.append(bl)
@@ -4392,7 +4432,18 @@ fn lower_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrStmt st, int dep
         }
 
         if ctx.locals.has("0") {
-            return ["§return §"(sp, ctx.locals["0"].faber_name)]
+            let LocalSlot ret_slot ← ctx.locals["0"]
+
+            if ret_slot.is_global_ref or ret_slot.is_ref_alias or ret_slot.has_alias {
+                let ir_decode.IrPlace rp0 ← ir_decode.IrPlace { kind ← "local", local_id ← 0, global_def_id ← -1, projs ← [], ty ← ir_decode.IrType { kind ← "unknown", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← [], const_args ← [], elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "", is_generic ← false }, valid ← true }
+                let string ∪ none rexpr ← resolve_place_expr(mut cenv, mut ctx, rp0, false)
+
+                if rexpr ≢ null {
+                    return ["§return §"(sp, rexpr)]
+                }
+            }
+
+            return ["§return §"(sp, ret_slot.faber_name)]
         }
 
         return ["§return"(sp)]
@@ -5044,8 +5095,16 @@ fn ensure_fun_lowered_spec(mut CoreLowerEnv cenv, int def_id, list<ir_decode.IrT
                         if ev.fields.length() ≡ 0 {
                             let string falias ← foreign_alias_for(cenv, slot.ty.def_id)
                             let string tqual ← ctx.type_qualifiers.get("§"(slot.ty.def_id)) ⁇ (ctx.type_qualifiers.get("*") ⁇ "")
-                            let string pfx ← when falias.length() ≻ 0 then falias else tqual
-                            dv ← when pfx.length() ≻ 0 then "§.mk_§_§()"(pfx, eadt_opt.faber_name, ev.faber_name) else "mk_§_§()"(eadt_opt.faber_name, ev.faber_name)
+
+                            if falias.length() ≻ 0 {
+                                dv ← "variant §.§.§"(falias, eadt_opt.faber_name, ev.faber_name)
+                            }
+                            elif tqual.length() ≻ 0 {
+                                dv ← "§.mk_§_§()"(tqual, eadt_opt.faber_name, ev.faber_name)
+                            }
+                            else {
+                                dv ← "variant §"(ev.faber_name)
+                            }
                             break
                         }
                     }

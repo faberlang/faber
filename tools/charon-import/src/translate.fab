@@ -912,8 +912,13 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
     let ir_decode.IrEnv ir_env ← ir_tape_decode.build_env_from_table(mut tbl)
     let bool strict_flag ← opts.mode ≢ null and opts.mode ≡ "strict"
     mut body_lower.CoreLowerEnv cenv ← body_lower.new_core_env(ir_env, ¬ strict_flag, strict_flag)
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
     cenv.boundaries ← boundaries
     cenv.types.boundaries ← boundaries
+    if opts.package_name ≢ null {
+        cenv.self_provider ← pkg_name
+    }
     let emit_faber.EmitUnitResult emitted_ir ← emit_faber.emit_lowered_unit(mut cenv, root_fids, true)
 
     if ¬ emitted_ir.ok {
@@ -944,8 +949,6 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
         }
     }
 
-    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
-    let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, "unified-core")
     let list<package_emit.RootSelection> root_sels ← build_root_selections(opts.roots, resolved_ids)
     let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← item_names, reach_graph ← ok_graph, admission_report ← ok_adm, adapter_report ← null, generated_source ← emitted_ir.primary_source, faber_bin ← null, boundaries ← boundaries, library_home ← opts.library_home, extra_files ← extra }

@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "issue": 746,
+  "crate": "radix-kir",
+  "charon_version": "0.1.343",
+  "extraction_profile": "charon-clean",
+  "extraction_mode": "start-from-pure-analysis-slice",
+  "extraction_has_errors": false,
+  "llbc_byte_length": 49281918,
+  "llbc_sha256": "ce894336f14abd57d1ec96238a471abc9717696a2cba482b618d58905cdc3161",
+  "mechanically_lowered": 61,
+  "hand_edited": 0,
+  "domain_types_emitted": 103,
+  "roots": [
+    "radix_kir::semantics::f64_to_f32",
+    "radix_kir::semantics::f32_to_f16",
+    "radix_kir::lane_expr::pointwise_extremum",
+    "radix_kir::ir::adjacent_sincos",
+    "radix_kir::range::block_exits_arm",
+    "radix_kir::param::<impl>::of",
+    "radix_kir::fold::<impl>::defined",
+    "radix_kir::fold::<impl>::is_ordered",
+    "radix_kir::decimal::<impl>::code",
+    "radix_kir::printer::kernel_stages_only",
+    "fun:22",
+    "fun:23",
+    "fun:24",
+    "fun:25",
+    "fun:26",
+    "fun:28",
+    "fun:29",
+    "fun:900",
+    "fun:923",
+    "fun:1268",
+    "fun:1501",
+    "fun:1509",
+    "fun:1521",
+    "fun:1700",
+    "fun:1845",
+    "fun:2065"
+  ],
+  "exported_names": [
+    "adjacent_sincos",
+    "arity",
+    "block_exits_arm",
+    "decimal_fn_name",
+    "defined",
+    "f32_to_f16",
+    "f64_to_f32",
+    "fn_code",
+    "fn_name",
+    "fn_name_2",
+    "fn_name_3",
+    "fn_name_4",
+    "fn_name_5",
+    "fn_name_6",
+    "fold_fn_name",
+    "ir_arity",
+    "ir_fn_name",
+    "is_ordered",
+    "kernel_stages_only",
+    "lanes",
+    "of",
+    "pointwise_extremum",
+    "program_fn_name",
+    "types_fn_name",
+    "types_lanes",
+    "validate_fn_name"
+  ],
+  "report_sha256": "e96846e0bd750db6411571bcffec588a12b03057a093fc60adf93611097ddbc3",
+  "peak_rss_bytes": 840073216,
+  "peak_rss_mib": 801.2,
+  "peak_memory_footprint_bytes": 833750552,
+  "wall_time_seconds": 7.91,
+  "generated_fab_bytes": 235123,
+  "generated_module_count": 13,
+  "largest_generated_file": {
+    "path": "src/lane_expr.fab",
+    "byte_length": 90427
+  },
+  "bridge_package": "tools/charon-import/dogfood/radix-kir-bridge",
+  "bridge_exports": [
+    "map_program",
+    "default_body_limits",
+    "BridgeProgram"
+  ],
+  "parity": {
+    "harness": "parity/verify_parity.sh",
+    "lines_compared": 140,
+    "diffs": 0,
+    "positive_fixtures_decoded": 11,
+    "refusal_fixtures_decoded": 5,
+    "refusal_fixtures_rejected": 2,
+    "negative_control": "passed (deliberate 1-bit IEEE-754 mutation detected with non-zero diff)"
+  },
+  "deferred_roots": [
+    {
+      "item": "radix_kir::constants_block::<impl>::layout",
+      "blocker": "core::iter::traits::iterator::Iterator::try_fold"
+    },
+    {
+      "item": "radix_kir::program::<impl>::check_literal_fault_lanes",
+      "blocker": "core::iter::traits::iterator::Iterator::chain + try_fold"
+    },
+    {
+      "item": "radix_kir::word_uses::reduced_bindings",
+      "blocker": "core::option::<impl>::iter + alloc::boxed::<impl>::new_uninit (vec!)"
+    },
+    {
+      "item": "radix_kir::program::<impl>::record_fields_read",
+      "blocker": "alloc::boxed::<impl>::new_uninit (vec!)"
+    },
+    {
+      "item": "radix_kir::program::<impl>::scratch_names",
+      "blocker": "dyn core::ops::function::FnMut in walk::for_each_stmt"
+    },
+    {
+      "item": "radix_kir::program::<impl>::faults_with_scratch",
+      "blocker": "dyn core::ops::function::FnMut in walk::for_each_stmt"
+    },
+    {
+      "item": "radix_kir::narrow::narrow_proven",
+      "blocker": "unspecialized generic ADT radix_kir::range::MemoTable<T>"
+    },
+    {
+      "item": "radix_kir::range::Facts::{analyze_without_checks_with_assumptions,proven_in,range}",
+      "blocker": "unspecialized generic ADT radix_kir::range::MemoTable<T>"
+    },
+    {
+      "item": "radix_kir::program::<impl>::signed_word_sites",
+      "blocker": "unspecialized generic ADT typing::TypingState<V,T,F,S,Site>"
+    },
+    {
+      "item": "radix_kir::printer::admit",
+      "blocker": "transitive validate/typing/range/capability closure exceeds CLIF bump-arena RSS budget (~26 GiB)"
+    },
+    {
+      "item": "radix_kir::decimal::<impl>::name (DecimalOp::name)",
+      "blocker": "unsupported_custom_formatter (Display for ScalarType)"
+    },
+    {
+      "item": "radix_kir::ir::Place::name (fun:1271)",
+      "blocker": "MIR shared field binding across 4 enum variants"
+    }
+  ],
+  "notes": [
+    "bridge.fab uses direct norma:kir/{program,body,body_decode,target} submodule imports (avoiding the norma:kir facade) to prevent a faber 1.40.0-edge cli_plan.rs E0470 collision on ExtentBinding/Limits when linking alongside radix-kir:types.",
+    "bridge.fab parses u64 decimal strings with a pure parse_u64 helper to avoid the CLIF b64_to_u64_conversion gap reported on string->u64 conversions.",
+    "emit_faber.fab now emits self-provider imports (`provider:module`) when CoreLowerEnv.self_provider is set by translate.fab, allowing generated multi-module library packages to be consumed via library_home without E0470.",
+    "body_lower.fab VariantGuard now keys by scrut_expr to distinguish nested matches over sibling fields sharing a parent local (caught by differential parity on ir::adjacent_sincos)."
+  ]
+}

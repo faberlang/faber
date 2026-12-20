@@ -1,0 +1,126 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+import from "radix-kir:ir"
+
+@ public
+fn neg(types.Expr a) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.UnaryOp t2 ← types.mk_UnaryOp_Neg()
+    mut types.Expr t3 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t4 ← types.mk_Expr_SubgroupLane()
+    t2 ← types.mk_UnaryOp_Neg()
+    t4 ← a
+    t3 ← t4
+    t0 ← types.mk_Expr_Unary(t2, t3)
+    return t0
+}
+
+@ public
+fn add(types.Expr a, types.Expr b) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.ArithOp t3 ← types.mk_ArithOp_Add()
+    mut types.Expr t4 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t5 ← types.mk_Expr_SubgroupLane()
+    t3 ← types.mk_ArithOp_Add()
+    t4 ← a
+    t5 ← b
+    t0 ← ir.arith(t3, t4, t5)
+    return t0
+}
+
+@ public
+fn lit_float(types.ScalarType ty, f64 l_value) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.Constant t3
+    mut types.ScalarType t4 ← types.mk_ScalarType_F32()
+    mut f64 t5 ← 0.0
+    t4 ← ty
+    t5 ← l_value
+    t3 ← types.mk_Constant_Float(t4, t5)
+    t0 ← types.mk_Expr_Const(t3)
+    return t0
+}
+
+@ public
+fn lit_f32(f32 l_value) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.ScalarType t2 ← types.mk_ScalarType_F32()
+    mut f64 t3 ← 0.0
+    mut f32 t4 ← 0.0
+    t2 ← types.mk_ScalarType_F32()
+    t4 ← l_value
+    t3 ← (t4) ↦ f64
+    t0 ← lit_float(t2, t3)
+    return t0
+}
+
+@ public
+fn lit_f64(f64 l_value) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.ScalarType t2 ← types.mk_ScalarType_F32()
+    mut f64 t3 ← 0.0
+    t2 ← types.mk_ScalarType_F64()
+    t3 ← l_value
+    t0 ← lit_float(t2, t3)
+    return t0
+}
+
+@ public
+fn eq(types.Expr a, types.Expr b) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.CompareOp t3 ← types.mk_CompareOp_Eq()
+    mut types.Expr t4 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t5 ← types.mk_Expr_SubgroupLane()
+    t3 ← types.mk_CompareOp_Eq()
+    t4 ← a
+    t5 ← b
+    t0 ← ir.compare(t3, t4, t5)
+    return t0
+}
+
+@ public
+fn select(types.Expr cond, types.Expr l_then, types.Expr otherwise) → types.Expr {
+    mut types.Expr t0 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t4 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t5 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t6 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t7 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t8 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t9 ← types.mk_Expr_SubgroupLane()
+    mut bool t10 ← false
+    mut bool t11 ← false
+
+    for ∞ {
+        t11 ← false
+        t10 ← false
+        t11 ← true
+        t10 ← true
+        t5 ← cond
+        t4 ← t5
+        t11 ← false
+        t7 ← l_then
+        t6 ← t7
+        t10 ← false
+        t9 ← otherwise
+        t8 ← t9
+        t0 ← types.mk_Expr_Select(t4, t6, t8)
+        return t0
+        break
+    }
+
+    if ¬ (t10) {
+    }
+    else {
+    }
+
+    if ¬ (t11) {
+    }
+    else {
+    }
+
+    panic "unreachable"
+}

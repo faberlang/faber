@@ -1,0 +1,829 @@
++++ toml
+locale = "en"
+
++++ faber
+# Thin bridge from official `norma:kir/*` wire decoding to the mechanically
+# imported `radix-kir` typed AST (`tools/charon-import/dogfood/radix-kir/`).
+#
+# Keeps wire decoding strictly on `norma:kir/*` and keeps the generated
+# `radix-kir/src/*.fab` package 100% untouched (`hand_edited = 0`).
+import from "norma:kir/body_decode"
+import from "norma:kir/body"
+import from "norma:kir/program"
+import from "norma:kir/target"
+import from "norma:sexp"
+import from "radix-kir:types"
+
+@ public
+class BridgeProgram {
+    let types.Program program
+    let string target_id
+}
+
+@ public
+fn default_body_limits() → body.Limits {
+    return body.Limits { nodes ← 65536, depth ← 128 }
+}
+
+fn parse_u64(string s) → u64 {
+    mut u64 acc ← 0 ↦ u64
+    let u64 ten ← 10 ↦ u64
+    let list<b8> bs ← s ↦ list<b8>
+
+    for from bs let b {
+        let int d ← (b ↦ u8 ↦ int) - 48
+
+        if d ≽ 0 and d ≼ 9 {
+            acc ← acc * ten + (d ↦ wrapping<u64>)
+        }
+    }
+
+    return acc
+}
+
+fn target_error_message(target.TargetError err) → string {
+    match err {
+        case Malformed let reason then return "Malformed: §"(reason)
+        case UnsupportedSchema let reason then return "UnsupportedSchema: §"(reason)
+        case UnsupportedConstruct let reason then return "UnsupportedConstruct: §"(reason)
+        case InvalidReference let reason then return "InvalidReference: §"(reason)
+        case LimitExceeded let reason then return "LimitExceeded: §"(reason)
+    }
+}
+
+fn map_scalar(string s) → types.ScalarType ⇥ string {
+    switch s {
+        case "F32" then return types.mk_ScalarType_F32()
+        case "F64" then return types.mk_ScalarType_F64()
+        case "F16" then return types.mk_ScalarType_F16()
+        case "Bf16" then return types.mk_ScalarType_Bf16()
+        case "I8" then return types.mk_ScalarType_I8()
+        case "I16" then return types.mk_ScalarType_I16()
+        case "I32" then return types.mk_ScalarType_I32()
+        case "I64" then return types.mk_ScalarType_I64()
+        case "U8" then return types.mk_ScalarType_U8()
+        case "U16" then return types.mk_ScalarType_U16()
+        case "U32" then return types.mk_ScalarType_U32()
+        case "U64" then return types.mk_ScalarType_U64()
+        case "Bool" then return types.mk_ScalarType_Bool()
+        case "B8" then return types.mk_ScalarType_B8()
+        case "B16" then return types.mk_ScalarType_B16()
+        case "B32" then return types.mk_ScalarType_B32()
+        case "B64" then return types.mk_ScalarType_B64()
+        default then throw "unknown scalar type: §"(s)
+    }
+}
+
+fn map_vector_width(string s) → types.VectorWidth ⇥ string {
+    switch s {
+        case "W2" then return types.mk_VectorWidth_W2()
+        case "W4" then return types.mk_VectorWidth_W4()
+        default then throw "unknown vector width: §"(s)
+    }
+}
+
+fn map_access_width(string s) → types.AccessWidth ⇥ string {
+    switch s {
+        case "W1" then return types.mk_AccessWidth_W1()
+        case "W2" then return types.mk_AccessWidth_W2()
+        case "W4" then return types.mk_AccessWidth_W4()
+        default then throw "unknown access width: §"(s)
+    }
+}
+
+fn map_access(string s) → types.Access ⇥ string {
+    switch s {
+        case "Read" then return types.mk_Access_Read()
+        case "Write" then return types.mk_Access_Write()
+        case "ReadWrite" then return types.mk_Access_ReadWrite()
+        default then throw "unknown access: §"(s)
+    }
+}
+
+fn map_align(string kind, int align_bytes) → types.AlignFact {
+    if kind ≡ "Bytes" and align_bytes ≽ 0 {
+        return types.mk_AlignFact_Bytes(align_bytes ↦ wrapping<u32>)
+    }
+
+    return types.mk_AlignFact_Element()
+}
+
+fn map_axis(string s) → types.Axis ⇥ string {
+    switch s {
+        case "X" then return types.mk_Axis_X()
+        case "Y" then return types.mk_Axis_Y()
+        case "Z" then return types.mk_Axis_Z()
+        default then throw "unknown axis: §"(s)
+    }
+}
+
+fn map_arith_op(string s) → types.ArithOp ⇥ string {
+    switch s {
+        case "Add" then return types.mk_ArithOp_Add()
+        case "Sub" then return types.mk_ArithOp_Sub()
+        case "Mul" then return types.mk_ArithOp_Mul()
+        case "Div" then return types.mk_ArithOp_Div()
+        case "Rem" then return types.mk_ArithOp_Rem()
+        case "BitAnd" then return types.mk_ArithOp_BitAnd()
+        case "BitOr" then return types.mk_ArithOp_BitOr()
+        case "BitXor" then return types.mk_ArithOp_BitXor()
+        case "Shl" then return types.mk_ArithOp_Shl()
+        case "Shr" then return types.mk_ArithOp_Shr()
+        case "And" then return types.mk_ArithOp_And()
+        case "Or" then return types.mk_ArithOp_Or()
+        case "WrapAdd" then return types.mk_ArithOp_WrapAdd()
+        case "WrapSub" then return types.mk_ArithOp_WrapSub()
+        case "WrapMul" then return types.mk_ArithOp_WrapMul()
+        case "WrapShl" then return types.mk_ArithOp_WrapShl()
+        default then throw "unknown arith op: §"(s)
+    }
+}
+
+fn map_unary_op(string s) → types.UnaryOp ⇥ string {
+    switch s {
+        case "Neg" then return types.mk_UnaryOp_Neg()
+        case "Not" then return types.mk_UnaryOp_Not()
+        case "BitNot" then return types.mk_UnaryOp_BitNot()
+        default then throw "unknown unary op: §"(s)
+    }
+}
+
+fn map_compare_op(string s) → types.CompareOp ⇥ string {
+    switch s {
+        case "Eq" then return types.mk_CompareOp_Eq()
+        case "Ne" then return types.mk_CompareOp_Ne()
+        case "Lt" then return types.mk_CompareOp_Lt()
+        case "Le" then return types.mk_CompareOp_Le()
+        case "Gt" then return types.mk_CompareOp_Gt()
+        case "Ge" then return types.mk_CompareOp_Ge()
+        default then throw "unknown compare op: §"(s)
+    }
+}
+
+fn map_rounding(string s) → types.Rounding ⇥ string {
+    switch s {
+        case "NearestEven" then return types.mk_Rounding_NearestEven()
+        case "TowardZero" then return types.mk_Rounding_TowardZero()
+        default then throw "unknown rounding: §"(s)
+    }
+}
+
+fn map_decimal_rounding(string s) → types.DecimalRounding ⇥ string {
+    switch s {
+        case "Trunc" then return types.mk_DecimalRounding_Trunc()
+        case "Floor" then return types.mk_DecimalRounding_Floor()
+        case "Ceil" then return types.mk_DecimalRounding_Ceil()
+        case "HalfEven" then return types.mk_DecimalRounding_HalfEven()
+        default then throw "unknown decimal rounding: §"(s)
+    }
+}
+
+fn map_range_store_policy(string s) → types.RangeStorePolicy ⇥ string {
+    switch s {
+        case "Wrapping" then return types.mk_RangeStorePolicy_Wrapping()
+        case "Saturating" then return types.mk_RangeStorePolicy_Saturating()
+        case "Trapping" then return types.mk_RangeStorePolicy_Trapping()
+        default then throw "unknown range store policy: §"(s)
+    }
+}
+
+fn map_store_policy(string policy, bool ranged, string lo_text, string hi_text) → types.StorePolicy ⇥ string {
+    if ranged {
+        let i128 lo ← lo_text ↦ i128 ⊥ (0 ↦ i128)
+        let i128 hi ← hi_text ↦ i128 ⊥ (0 ↦ i128)
+        return types.mk_StorePolicy_Ranged(map_range_store_policy(policy), lo, hi)
+    }
+
+    switch policy {
+        case "Plain" then return types.mk_StorePolicy_Plain()
+        case "Wrapping" then return types.mk_StorePolicy_Wrapping()
+        case "Saturating" then return types.mk_StorePolicy_Saturating()
+        case "Trapping" then return types.mk_StorePolicy_Trapping()
+        default then throw "unknown store policy: §"(policy)
+    }
+}
+
+fn map_math_fn(string s) → types.MathFn ⇥ string {
+    switch s {
+        case "PointwiseExtremum" then return types.mk_MathFn_PointwiseExtremum()
+        case "Abs" then return types.mk_MathFn_Abs()
+        case "Floor" then return types.mk_MathFn_Floor()
+        case "Ceil" then return types.mk_MathFn_Ceil()
+        case "Trunc" then return types.mk_MathFn_Trunc()
+        case "Sqrt" then return types.mk_MathFn_Sqrt()
+        case "Rsqrt" then return types.mk_MathFn_Rsqrt()
+        case "Exp" then return types.mk_MathFn_Exp()
+        case "Exp2" then return types.mk_MathFn_Exp2()
+        case "Log" then return types.mk_MathFn_Log()
+        case "Log2" then return types.mk_MathFn_Log2()
+        case "Sin" then return types.mk_MathFn_Sin()
+        case "Cos" then return types.mk_MathFn_Cos()
+        case "Tanh" then return types.mk_MathFn_Tanh()
+        case "Erf" then return types.mk_MathFn_Erf()
+        case "Pow" then return types.mk_MathFn_Pow()
+        case "Fmod" then return types.mk_MathFn_Fmod()
+        case "Atan2" then return types.mk_MathFn_Atan2()
+        case "Hypot" then return types.mk_MathFn_Hypot()
+        case "Ldexp" then return types.mk_MathFn_Ldexp()
+        case "SinCos" then return types.mk_MathFn_SinCos()
+        default then throw "unknown math fn: §"(s)
+    }
+}
+
+fn map_float_bits(string s) → types.FloatBits ⇥ string {
+    switch s {
+        case "Half" then return types.mk_FloatBits_Half()
+        case "Brain" then return types.mk_FloatBits_Brain()
+        default then throw "unknown float bits format: §"(s)
+    }
+}
+
+fn map_word_op(string s) → types.WordOp ⇥ string {
+    switch s {
+        case "Add" then return types.mk_WordOp_Add()
+        case "Sub" then return types.mk_WordOp_Sub()
+        case "Mul" then return types.mk_WordOp_Mul()
+        case "Shl" then return types.mk_WordOp_Shl()
+        default then throw "unknown word op: §"(s)
+    }
+}
+
+fn map_decimal_op(string op, string mode, string ty_name) → types.DecimalOp ⇥ string {
+    switch op {
+        case "Widen" then return types.mk_DecimalOp_Widen()
+        case "FromInt" then return types.mk_DecimalOp_FromInt()
+        case "Add" then return types.mk_DecimalOp_Add()
+        case "Sub" then return types.mk_DecimalOp_Sub()
+        case "Mul" then return types.mk_DecimalOp_Mul()
+        case "Div" then return types.mk_DecimalOp_Div()
+        case "Neg" then return types.mk_DecimalOp_Neg()
+        case "Sqrt" then return types.mk_DecimalOp_Sqrt()
+        case "Compare" then return types.mk_DecimalOp_Compare(map_compare_op(mode))
+        case "IsBad" then return types.mk_DecimalOp_IsBad()
+        case "Store" then return types.mk_DecimalOp_Store()
+        case "ToInt" then return types.mk_DecimalOp_ToInt(map_decimal_rounding(mode), map_scalar(ty_name))
+        case "Mantissa" then return types.mk_DecimalOp_Mantissa(map_scalar(ty_name))
+        default then throw "unknown decimal op: §"(op)
+    }
+}
+
+fn map_atomic_op(string s) → types.AtomicOp ⇥ string {
+    switch s {
+        case "Add" then return types.mk_AtomicOp_Add()
+        case "Min" then return types.mk_AtomicOp_Min()
+        case "Max" then return types.mk_AtomicOp_Max()
+        case "And" then return types.mk_AtomicOp_And()
+        case "Or" then return types.mk_AtomicOp_Or()
+        case "Xor" then return types.mk_AtomicOp_Xor()
+        case "Exchange" then return types.mk_AtomicOp_Exchange()
+        case "CompareExchange" then return types.mk_AtomicOp_CompareExchange()
+        default then throw "unknown atomic op: §"(s)
+    }
+}
+
+fn map_scope(string s) → types.Scope ⇥ string {
+    switch s {
+        case "Workgroup" then return types.mk_Scope_Workgroup()
+        case "Device" then return types.mk_Scope_Device()
+        default then throw "unknown scope: §"(s)
+    }
+}
+
+fn map_memory_order(string s) → types.MemoryOrder ⇥ string {
+    switch s {
+        case "Relaxed" then return types.mk_MemoryOrder_Relaxed()
+        case "Acquire" then return types.mk_MemoryOrder_Acquire()
+        case "Release" then return types.mk_MemoryOrder_Release()
+        case "AcquireRelease" then return types.mk_MemoryOrder_AcquireRelease()
+        default then throw "unknown memory order: §"(s)
+    }
+}
+
+fn map_fold_op(string s) → types.FoldOp ⇥ string {
+    switch s {
+        case "Sum" then return types.mk_FoldOp_Sum()
+        case "Product" then return types.mk_FoldOp_Product()
+        case "Max" then return types.mk_FoldOp_Max()
+        case "Min" then return types.mk_FoldOp_Min()
+        case "ArgMax" then return types.mk_FoldOp_ArgMax()
+        case "ArgMin" then return types.mk_FoldOp_ArgMin()
+        case "All" then return types.mk_FoldOp_All()
+        case "Any" then return types.mk_FoldOp_Any()
+        case "Count" then return types.mk_FoldOp_Count()
+        case "Mean" then return types.mk_FoldOp_Mean()
+        default then throw "unknown fold op: §"(s)
+    }
+}
+
+fn map_fold_scope(string s) → types.FoldScope ⇥ string {
+    switch s {
+        case "Serial" then return types.mk_FoldScope_Serial()
+        case "Subgroup" then return types.mk_FoldScope_Subgroup()
+        case "Workgroup" then return types.mk_FoldScope_Workgroup()
+        case "Grid" then return types.mk_FoldScope_Grid()
+        default then throw "unknown fold scope: §"(s)
+    }
+}
+
+fn map_scan_op(string s) → types.ScanOp ⇥ string {
+    switch s {
+        case "Sum" then return types.mk_ScanOp_Sum()
+        case "Product" then return types.mk_ScanOp_Product()
+        case "Max" then return types.mk_ScanOp_Max()
+        case "Min" then return types.mk_ScanOp_Min()
+        default then throw "unknown scan op: §"(s)
+    }
+}
+
+fn map_scan_total(string s) → types.ScanTotal ⇥ string {
+    switch s {
+        case "Inclusive" then return types.mk_ScanTotal_Inclusive()
+        case "Exclusive" then return types.mk_ScanTotal_Exclusive()
+        default then throw "unknown scan total: §"(s)
+    }
+}
+
+fn map_slot_order(string s) → types.SlotOrder ⇥ string {
+    switch s {
+        case "Ascending" then return types.mk_SlotOrder_Ascending()
+        case "Halving" then return types.mk_SlotOrder_Halving()
+        default then throw "unknown slot order: §"(s)
+    }
+}
+
+fn map_determinism(string s) → types.Determinism ⇥ string {
+    switch s {
+        case "Bounded" then return types.mk_Determinism_Bounded()
+        case "Deterministic" then return types.mk_Determinism_Deterministic()
+        default then throw "unknown determinism: §"(s)
+    }
+}
+
+fn map_tier(string s) → types.KernelTier ⇥ string {
+    switch s {
+        case "Default" then return types.mk_KernelTier_Default()
+        case "Relaxed" then return types.mk_KernelTier_Relaxed()
+        case "Unsafe" then return types.mk_KernelTier_Unsafe()
+        default then throw "unknown kernel tier: §"(s)
+    }
+}
+
+fn map_domain(string s) → types.KernelDomain ⇥ string {
+    switch s {
+        case "Cooperative" then return types.mk_KernelDomain_Cooperative()
+        case "CooperativeOuter" then return types.mk_KernelDomain_CooperativeOuter()
+        case "Lane" then return types.mk_KernelDomain_Lane()
+        default then throw "unknown kernel domain: §"(s)
+    }
+}
+
+fn map_scratch_init(string s) → types.ScratchInit ⇥ string {
+    switch s {
+        case "Zero" then return types.mk_ScratchInit_Zero()
+        case "Undefined" then return types.mk_ScratchInit_Undefined()
+        default then throw "unknown scratch init: §"(s)
+    }
+}
+
+fn map_span_reason(string s) → types.SpanReason ⇥ string {
+    switch s {
+        case "WritesNotLaneLocal" then return types.mk_SpanReason_WritesNotLaneLocal()
+        case "Recipe" then return types.mk_SpanReason_Recipe()
+        case "Staged" then return types.mk_SpanReason_Staged()
+        case "NoLaneRange" then return types.mk_SpanReason_NoLaneRange()
+        case "NotLinear" then return types.mk_SpanReason_NotLinear()
+        case "Unstated" then return types.mk_SpanReason_Unstated()
+        default then throw "unknown span reason: §"(s)
+    }
+}
+
+fn decode_type_node(sexp.Tree tree, int node_id) → types.Type ⇥ string {
+    mut program.TypeInfo info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+    do {
+        info ← program.decode_type(tree, node_id)
+    }
+    catch err {
+        throw target_error_message(err)
+    }
+
+    switch info.kind {
+        case "Scalar" then return types.mk_Type_Scalar(map_scalar(info.scalar))
+        case "Vector" then return types.mk_Type_Vector(map_scalar(info.scalar), map_vector_width(info.width))
+        case "Decimal128" then return types.mk_Type_Decimal128()
+        case "Record" {
+            mut list<types.Field> fields ← empty
+
+            for from info.fields let f {
+                let types.Type fty ← decode_type_node(tree, f.type_node)
+                fields.append(types.Field { f_name ← f.name, offset ← f.offset ↦ wrapping<u32>, ty ← fty })
+            }
+
+            let types.Record rec ← types.Record { f_name ← info.name, f_size ← info.size ↦ wrapping<u32>, align ← info.align ↦ wrapping<u32>, fields ← fields }
+            return types.mk_Type_Record(rec)
+        }
+        default then throw "unknown type kind: §"(info.kind)
+    }
+}
+
+fn decode_elem_node(sexp.Tree tree, int node_id) → types.ElemType ⇥ string {
+    mut program.ElementType elem ← program.ElementType { kind ← "", type_node ← -1, bits ← 0, block ← 0 }
+
+    do {
+        elem ← program.decode_element(tree, node_id)
+    }
+    catch err {
+        throw target_error_message(err)
+    }
+
+    switch elem.kind {
+        case "Value" then return types.mk_ElemType_Value(decode_type_node(tree, elem.type_node))
+        case "Packed" then return types.mk_ElemType_Packed(types.Packed { f_bits ← elem.bits ↦ wrapping<u8>, block ← elem.block ↦ wrapping<u32> })
+        default then throw "unknown elem kind: §"(elem.kind)
+    }
+}
+
+fn decode_size_expr(program.SizeExpr sx, sexp.Tree tree) → types.Size ⇥ string {
+    switch sx.kind {
+        case "Literal" then return types.mk_Size_Literal(sx.literal ↦ wrapping<u64>)
+        case "Extent" then return types.mk_Size_Extent(sx.buffer, sx.axis ↦ wrapping<u8>)
+        case "Add" then return types.mk_Size_Add(decode_size_node(tree, sx.left), decode_size_node(tree, sx.right))
+        case "Sub" then return types.mk_Size_Sub(decode_size_node(tree, sx.left), decode_size_node(tree, sx.right))
+        case "Mul" then return types.mk_Size_Mul(decode_size_node(tree, sx.left), decode_size_node(tree, sx.right))
+        case "DivCeil" then return types.mk_Size_DivCeil(decode_size_node(tree, sx.left), decode_size_node(tree, sx.right))
+        case "RoundDown" then return types.mk_Size_RoundDown(decode_size_node(tree, sx.left), decode_size_node(tree, sx.right))
+        case "Min" then return types.mk_Size_Min(decode_size_node(tree, sx.left), decode_size_node(tree, sx.right))
+        case "Max" then return types.mk_Size_Max(decode_size_node(tree, sx.left), decode_size_node(tree, sx.right))
+        default then throw "unknown size kind: §"(sx.kind)
+    }
+}
+
+fn decode_size_node(sexp.Tree tree, int node_id) → types.Size ⇥ string {
+    mut program.SizeExpr sx ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
+
+    do {
+        sx ← program.decode_size(tree, node_id)
+    }
+    catch err {
+        throw target_error_message(err)
+    }
+
+    return decode_size_expr(sx, tree)
+}
+
+fn decode_meta_size_node(sexp.Tree tree, int node_id) → types.Size ⇥ string {
+    mut program.MetadataSize ms ← program.MetadataSize { kind ← "", literal ← "", buffer ← "", axis ← 0, left ← -1, right ← -1 }
+
+    do {
+        ms ← program.decode_metadata_size(tree, node_id)
+    }
+    catch err {
+        throw target_error_message(err)
+    }
+
+    switch ms.kind {
+        case "Literal" then return types.mk_Size_Literal(parse_u64(ms.literal))
+        case "Extent" then return types.mk_Size_Extent(ms.buffer, ms.axis ↦ wrapping<u8>)
+        case "Add" then return types.mk_Size_Add(decode_meta_size_node(tree, ms.left), decode_meta_size_node(tree, ms.right))
+        case "Sub" then return types.mk_Size_Sub(decode_meta_size_node(tree, ms.left), decode_meta_size_node(tree, ms.right))
+        case "Mul" then return types.mk_Size_Mul(decode_meta_size_node(tree, ms.left), decode_meta_size_node(tree, ms.right))
+        case "DivCeil" then return types.mk_Size_DivCeil(decode_meta_size_node(tree, ms.left), decode_meta_size_node(tree, ms.right))
+        case "RoundDown" then return types.mk_Size_RoundDown(decode_meta_size_node(tree, ms.left), decode_meta_size_node(tree, ms.right))
+        case "Min" then return types.mk_Size_Min(decode_meta_size_node(tree, ms.left), decode_meta_size_node(tree, ms.right))
+        case "Max" then return types.mk_Size_Max(decode_meta_size_node(tree, ms.left), decode_meta_size_node(tree, ms.right))
+        default then throw "unknown metadata size kind: §"(ms.kind)
+    }
+}
+
+fn map_param(sexp.Tree tree, program.Param p) → types.Param ⇥ string {
+    switch p.kind {
+        case "Buffer" then return types.mk_Param_Buffer(p.name, decode_elem_node(tree, p.type_node), map_access(p.access), map_align(p.align, p.align_bytes))
+        case "Extent" then return types.mk_Param_Extent(p.buffer, p.axis ↦ wrapping<u8>)
+        case "Scalar" then return types.mk_Param_Scalar(p.name, decode_type_node(tree, p.type_node))
+        case "Range" then return types.mk_Param_Range(p.name)
+        case "SlabOrigin" then return types.mk_Param_SlabOrigin(p.buffer)
+        case "Constants" {
+            mut list<types.ConstantSlot> slots ← empty
+
+            for from p.slots let s {
+                if s.kind ≡ "Window" {
+                    slots.append(types.mk_ConstantSlot_Window(s.name))
+                }
+                else {
+                    slots.append(types.mk_ConstantSlot_SlabOrigin(s.name))
+                }
+            }
+
+            return types.mk_Param_Constants(p.name, slots)
+        }
+        default then throw "unknown param kind: §"(p.kind)
+    }
+}
+
+fn map_params(sexp.Tree tree, list<program.Param> ps) → list<types.Param> ⇥ string {
+    mut list<types.Param> out ← empty
+
+    for from ps let p {
+        out.append(map_param(tree, p))
+    }
+
+    return out
+}
+
+fn map_place(body.Body b, int node_id) → types.Place ⇥ string {
+    let body.Node n ← b.nodes[node_id]
+    let types.Expr idx ← map_expr(b, n.children[0])
+
+    switch n.kind {
+        case "Buffer" then return types.mk_Place_Buffer(n.text, idx)
+        case "Shared" then return types.mk_Place_Shared(n.text, idx)
+        case "Private" then return types.mk_Place_Private(n.text, idx)
+        case "Scratch" then return types.mk_Place_Scratch(n.text, idx)
+        default then throw "unknown place kind: §"(n.kind)
+    }
+}
+
+fn map_const_node(body.Node n) → types.Constant ⇥ string {
+    switch n.op {
+        case "Bool" then return types.mk_Constant_Bool(n.text ≡ "true")
+        case "Int" then return types.mk_Constant_Int(map_scalar(n.ty), n.text ↦ i128 ⊥ (0 ↦ i128))
+        case "Float" {
+            let u64 bits ← parse_u64(n.text)
+            let f64 fval ← (bits ↦ b64) ↦ f64
+            return types.mk_Constant_Float(map_scalar(n.ty), fval)
+        }
+        default then throw "unknown const kind: §"(n.op)
+    }
+}
+
+fn map_expr(body.Body b, int node_id) → types.Expr ⇥ string {
+    let body.Node n ← b.nodes[node_id]
+
+    switch n.kind {
+        case "Const" then return types.mk_Expr_Const(map_const_node(n))
+        case "Var" then return types.mk_Expr_Var(types.VarId { f0 ← n.var ↦ wrapping<u32> })
+        case "ScalarOf" then return types.mk_Expr_ScalarOf(n.text)
+        case "FieldOf" then return types.mk_Expr_FieldOf(n.text, n.op)
+        case "Unary" then return types.mk_Expr_Unary(map_unary_op(n.op), map_expr(b, n.children[0]))
+        case "Arith" then return types.mk_Expr_Arith(map_arith_op(n.op), map_expr(b, n.children[0]), map_expr(b, n.children[1]))
+        case "Fma" then return types.mk_Expr_Fma(map_expr(b, n.children[0]), map_expr(b, n.children[1]), map_expr(b, n.children[2]))
+        case "Compare" then return types.mk_Expr_Compare(map_compare_op(n.op), map_expr(b, n.children[0]), map_expr(b, n.children[1]))
+        case "Select" then return types.mk_Expr_Select(map_expr(b, n.children[0]), map_expr(b, n.children[1]), map_expr(b, n.children[2]))
+        case "Convert" then return types.mk_Expr_Convert(map_expr(b, n.children[0]), map_scalar(n.ty), map_store_policy(n.policy, n.policy_ranged, n.policy_lo, n.policy_hi), map_rounding(n.rounding))
+        case "Math" {
+            mut list<types.Expr> args ← empty
+
+            for from n.children let c {
+                args.append(map_expr(b, c))
+            }
+
+            return types.mk_Expr_Math(map_math_fn(n.op), args)
+        }
+        case "Load" then return types.mk_Expr_Load(map_place(b, n.children[0]), map_access_width(n.width), map_align(n.align, n.align_bytes))
+        case "PackedLoad" then return types.mk_Expr_PackedLoad(map_place(b, n.children[0]), map_access_width(n.width), map_align(n.align, n.align_bytes))
+        case "IntDot" then return types.mk_Expr_IntDot(map_expr(b, n.children[0]), map_expr(b, n.children[1]), map_expr(b, n.children[2]), n.flag_a, n.flag_b)
+        case "Bitcast" then return types.mk_Expr_Bitcast(map_expr(b, n.children[0]), map_scalar(n.ty))
+        case "FloatFromBits" then return types.mk_Expr_FloatFromBits(map_expr(b, n.children[0]), map_float_bits(n.op))
+        case "FloatToBits" then return types.mk_Expr_FloatToBits(map_expr(b, n.children[0]), map_float_bits(n.op))
+        case "Extract" then return types.mk_Expr_Extract(map_expr(b, n.children[0]), n.axis ↦ wrapping<u8>)
+        case "Pack" {
+            mut list<types.Expr> lanes ← empty
+
+            for from n.children let c {
+                lanes.append(map_expr(b, c))
+            }
+
+            return types.mk_Expr_Pack(lanes)
+        }
+        case "Dot" then return types.mk_Expr_Dot(map_expr(b, n.children[0]), map_expr(b, n.children[1]), map_access_width(n.width), types.mk_DotOrder_Target())
+        case "MulHi" then return types.mk_Expr_MulHi(map_expr(b, n.children[0]), map_expr(b, n.children[1]))
+        case "Word" then return types.mk_Expr_Word(map_word_op(n.op), map_scalar(n.ty), map_expr(b, n.children[0]), map_expr(b, n.children[1]))
+        case "Overflows" then return types.mk_Expr_Overflows(map_word_op(n.op), map_scalar(n.ty), map_expr(b, n.children[0]), map_expr(b, n.children[1]))
+        case "Decimal" {
+            mut list<types.Expr> args ← empty
+
+            for from n.children let c {
+                args.append(map_expr(b, c))
+            }
+
+            let string dec_mode ← when n.op ≡ "Compare" then n.text else n.rounding
+            return types.mk_Expr_Decimal(map_decimal_op(n.op, dec_mode, n.ty), args)
+        }
+        case "SubgroupBroadcast" then return types.mk_Expr_SubgroupBroadcast(map_expr(b, n.children[0]), map_expr(b, n.children[1]))
+        case "WorkgroupBroadcast" then return types.mk_Expr_WorkgroupBroadcast(map_expr(b, n.children[0]))
+        case "SubgroupShuffle" then return types.mk_Expr_SubgroupShuffle(map_expr(b, n.children[0]), map_expr(b, n.children[1]))
+        case "ThreadId" then return types.mk_Expr_ThreadId(map_axis(n.op))
+        case "GroupId" then return types.mk_Expr_GroupId(map_axis(n.op))
+        case "GroupSize" then return types.mk_Expr_GroupSize(map_axis(n.op))
+        case "SubgroupLane" then return types.mk_Expr_SubgroupLane()
+        case "SubgroupWidth" then return types.mk_Expr_SubgroupWidth()
+        case "ExtentOf" then return types.mk_Expr_ExtentOf(n.text, n.axis ↦ wrapping<u8>)
+        case "RangeOf" then return types.mk_Expr_RangeOf(n.text)
+        case "SlabOriginOf" then return types.mk_Expr_SlabOriginOf(n.text)
+        default then throw "unknown expr kind: §"(n.kind)
+    }
+}
+
+fn map_block(sexp.Tree tree, body.Body b, int block_id) → list<types.Stmt> ⇥ string {
+    let body.Node blk ← b.nodes[block_id]
+    mut list<types.Stmt> out ← empty
+
+    for from blk.children let cid {
+        out.append(map_stmt(tree, b, cid))
+    }
+
+    return out
+}
+
+fn map_stmt(sexp.Tree tree, body.Body b, int node_id) → types.Stmt ⇥ string {
+    let body.Node n ← b.nodes[node_id]
+
+    switch n.kind {
+        case "Let" then return types.mk_Stmt_Let(types.VarId { f0 ← n.var ↦ wrapping<u32> }, map_expr(b, n.children[0]))
+        case "Var" then return types.mk_Stmt_Var(types.VarId { f0 ← n.var ↦ wrapping<u32> }, decode_type_node(tree, n.type_node))
+        case "Assign" then return types.mk_Stmt_Assign(types.VarId { f0 ← n.var ↦ wrapping<u32> }, map_expr(b, n.children[0]))
+        case "Store" then return types.mk_Stmt_Store(map_place(b, n.children[0]), map_expr(b, n.children[1]), map_access_width(n.width), map_store_policy(n.policy, n.policy_ranged, n.policy_lo, n.policy_hi), map_align(n.align, n.align_bytes))
+        case "If" then return types.mk_Stmt_If(map_expr(b, n.children[0]), map_block(tree, b, n.children[1]), map_block(tree, b, n.children[2]))
+        case "For" {
+            let types.Size step ← decode_meta_size_node(tree, n.size_node)
+            let types.SerialLaw ∪ none law ← when n.op ≡ "StreamingSoftmax" then types.mk_SerialLaw_StreamingSoftmax() else null
+            return types.mk_Stmt_For(types.VarId { f0 ← n.var ↦ wrapping<u32> }, map_expr(b, n.children[0]), map_expr(b, n.children[1]), step, law, map_block(tree, b, n.children[2]))
+        }
+        case "Loop" then return types.mk_Stmt_Loop(map_block(tree, b, n.children[0]))
+        case "Break" then return types.mk_Stmt_Break()
+        case "Return" then return types.mk_Stmt_Return()
+        case "Barrier" then return types.mk_Stmt_Barrier()
+        case "Fence" then return types.mk_Stmt_Fence(map_scope(n.text), map_memory_order(n.op))
+        case "Atomic" {
+            let body.AtomicMeta am ← b.atomics[n.meta]
+            let types.Expr ∪ none expected ← when am.has_expected and n.children.length() ≽ 3 then map_expr(b, n.children[2]) else null
+            let types.VarId ∪ none res ← when am.has_result then types.VarId { f0 ← am.result ↦ wrapping<u32> } else null
+            return types.mk_Stmt_Atomic(map_atomic_op(am.op), map_place(b, n.children[0]), map_expr(b, n.children[1]), expected, map_scope(am.scope), map_memory_order(am.order), res)
+        }
+        case "Fold" {
+            let body.FoldMeta fm ← b.folds[n.meta]
+            let types.Size fcount ← decode_meta_size_node(tree, fm.domain_count)
+            let types.Domain dom ← types.Domain { f_count ← fcount, index ← types.VarId { f0 ← fm.domain_index ↦ wrapping<u32> }, elem ← map_expr(b, n.children[0]) }
+            mut types.FoldOrder order ← types.mk_FoldOrder_Target()
+
+            if fm.order_kind ≡ "Defined" {
+                let types.GridStage ∪ none gs ← when fm.has_grid then types.GridStage { partials ← decode_meta_size_node(tree, fm.grid_partials), combine ← map_slot_order(fm.grid_combine) } else null
+                order ← types.mk_FoldOrder_Defined(fm.partials ↦ wrapping<u32>, types.HalvingTree { }, gs)
+            }
+
+            let types.Fold fold ← types.Fold { op ← map_fold_op(fm.op), ty ← map_scalar(fm.ty), domain ← dom, scope ← map_fold_scope(fm.scope), f_order ← order, result ← types.VarId { f0 ← fm.result ↦ wrapping<u32> } }
+            return types.mk_Stmt_Fold(fold)
+        }
+        case "Scan" {
+            let body.ScanMeta sm ← b.scans[n.meta]
+            let types.Size scount ← decode_meta_size_node(tree, sm.domain_count)
+            let types.Domain dom ← types.Domain { f_count ← scount, index ← types.VarId { f0 ← sm.domain_index ↦ wrapping<u32> }, elem ← map_expr(b, n.children[0]) }
+            mut types.ScanOrder order ← types.mk_ScanOrder_Blocked(decode_meta_size_node(tree, sm.block_size), map_slot_order(sm.carry_order))
+
+            if sm.order_kind ≡ "TwoLevel" {
+                order ← types.mk_ScanOrder_TwoLevel(decode_meta_size_node(tree, sm.block_size), decode_meta_size_node(tree, sm.group_size), map_slot_order(sm.carry_order))
+            }
+
+            let types.Scan scan ← types.Scan { op ← map_scan_op(sm.op), f_total ← map_scan_total(sm.total), domain ← dom, f_order ← order, output ← map_place(b, n.children[1]) }
+            return types.mk_Stmt_Scan(scan)
+        }
+        case "FragFill" {
+            let body.FragMeta fm ← b.frags[n.meta]
+            let types.FragmentSpec spec ← types.FragmentSpec { elem ← map_scalar(fm.elem), shape ← types.FragShape { m ← fm.m ↦ wrapping<u8>, n ← fm.n ↦ wrapping<u8>, k ← fm.k ↦ wrapping<u8> } }
+            return types.mk_Stmt_FragFill(types.FragId { f0 ← fm.frag ↦ wrapping<u32> }, spec, map_expr(b, n.children[0]))
+        }
+        case "FragLoad" {
+            let body.FragMeta fm ← b.frags[n.meta]
+            let types.FragmentSpec spec ← types.FragmentSpec { elem ← map_scalar(fm.elem), shape ← types.FragShape { m ← fm.m ↦ wrapping<u8>, n ← fm.n ↦ wrapping<u8>, k ← fm.k ↦ wrapping<u8> } }
+            return types.mk_Stmt_FragLoad(types.FragId { f0 ← fm.frag ↦ wrapping<u32> }, spec, map_place(b, n.children[0]), map_expr(b, n.children[1]), fm.transpose)
+        }
+        case "FragStore" {
+            let body.FragMeta fm ← b.frags[n.meta]
+            mut types.FragEpilogue ∪ none ep ← null
+
+            if fm.epilogue ≽ 0 {
+                let body.EpilogueMeta em ← b.epilogues[fm.epilogue]
+
+                switch em.kind {
+                    case "Bias" then ep ← types.mk_FragEpilogue_Bias(map_place(b, n.children[2]))
+                    case "BiasSilu" then ep ← types.mk_FragEpilogue_BiasSilu(map_place(b, n.children[2]))
+                    case "Silu" then ep ← types.mk_FragEpilogue_Silu()
+                    case "ScaledResidual" then ep ← types.mk_FragEpilogue_ScaledResidual(map_place(b, n.children[2]), map_expr(b, n.children[3]))
+                    default then ep ← null
+                }
+            }
+
+            return types.mk_Stmt_FragStore(types.FragId { f0 ← fm.frag ↦ wrapping<u32> }, map_place(b, n.children[0]), map_expr(b, n.children[1]), ep)
+        }
+        case "TileMma" {
+            let body.FragMeta fm ← b.frags[n.meta]
+            let types.FragmentSpec spec ← types.FragmentSpec { elem ← map_scalar(fm.elem), shape ← types.FragShape { m ← fm.m ↦ wrapping<u8>, n ← fm.n ↦ wrapping<u8>, k ← fm.k ↦ wrapping<u8> } }
+            return types.mk_Stmt_TileMma(spec, types.FragId { f0 ← fm.a ↦ wrapping<u32> }, types.FragId { f0 ← fm.b ↦ wrapping<u32> }, types.FragId { f0 ← fm.acc ↦ wrapping<u32> })
+        }
+        case "Matmul2d" {
+            let body.Matmul2dMeta mm ← b.matmuls[n.meta]
+            return types.mk_Stmt_Matmul2d(mm.tile_m ↦ wrapping<u16>, mm.tile_n ↦ wrapping<u16>, mm.simdgroups ↦ wrapping<u8>, mm.transpose_right, map_scalar(mm.elem), map_scalar(mm.acc), map_scalar(mm.out_elem), map_place(b, n.children[0]), map_place(b, n.children[1]), map_place(b, n.children[2]), map_expr(b, n.children[3]), map_expr(b, n.children[4]), map_expr(b, n.children[5]), map_expr(b, n.children[6]), map_expr(b, n.children[7]))
+        }
+        case "Fault" {
+            let types.Expr ∪ none detail ← when n.children.length() ≽ 1 then map_expr(b, n.children[0]) else null
+            return types.mk_Stmt_Fault(types.FaultRecord { f_code ← n.var ↦ wrapping<u32>, detail ← detail })
+        }
+        default then throw "unknown stmt kind: §"(n.kind)
+    }
+}
+
+fn map_launch(sexp.Tree tree, program.Launch l) → types.Launch ⇥ string {
+    mut list<types.Size> wg ← empty
+    mut list<types.Size> grid ← empty
+
+    for from l.workgroup let sx {
+        wg.append(decode_size_expr(sx, tree))
+    }
+
+    for from l.grid let sx {
+        grid.append(decode_size_expr(sx, tree))
+    }
+
+    return types.Launch { workgroup ← wg, grid ← grid }
+}
+
+fn map_stage_span(program.Span sp) → types.StageSpan ⇥ string {
+    switch sp.kind {
+        case "First" then return types.mk_StageSpan_First(map_span_reason(sp.reason))
+        case "Replicate" then return types.mk_StageSpan_Replicate()
+        default then return types.mk_StageSpan_First(types.mk_SpanReason_Unstated())
+    }
+}
+
+@ public
+fn map_program(program.Program p, body.Limits body_limits) → types.Program ⇥ string {
+    mut list<types.Scratch> scratch ← empty
+
+    for from p.scratch let sc {
+        scratch.append(types.Scratch { f_name ← sc.name, elem ← decode_type_node(p.tree, sc.type_node), len ← decode_meta_size_node(p.tree, sc.length_node), init ← map_scratch_init(sc.init) })
+    }
+
+    mut list<types.ExtentBinding> ebs ← empty
+
+    for from p.extents let eb {
+        ebs.append(types.ExtentBinding { logical ← types.Tuple2_string_u8 { f0 ← eb.logical_buffer, f1 ← eb.logical_axis ↦ wrapping<u8> }, physical ← types.Tuple2_string_u8 { f0 ← eb.physical_buffer, f1 ← eb.physical_axis ↦ wrapping<u8> } })
+    }
+
+    mut list<types.Stage> stages ← empty
+
+    for from p.stages let stage_in {
+        let types.Launch launch ← map_launch(p.tree, stage_in.launch)
+        let types.StageSpan span ← map_stage_span(stage_in.span)
+        let program.Work w ← stage_in.work
+
+        if w.kind ≡ "Kernel" {
+            mut body.Body decoded ← body.Body { nodes ← empty, roots ← empty, folds ← empty, scans ← empty, frags ← empty, epilogues ← empty, matmuls ← empty, atomics ← empty }
+
+            do {
+                decoded ← body_decode.decode(p.tree, w.body, body_limits)
+            }
+            catch err {
+                throw target_error_message(err)
+            }
+
+            mut list<types.Stmt> stmts ← empty
+
+            for from decoded.roots let rid {
+                stmts.append(map_stmt(p.tree, decoded, rid))
+            }
+
+            mut list<types.SharedArray> shared ← empty
+
+            for from w.shared_arrays let sa {
+                let types.Type saty ← decode_type_node(p.tree, sa.type_node)
+                let types.Size salen ← decode_meta_size_node(p.tree, sa.length_node)
+                let u32 ∪ none stride ← when sa.stride.length() ≻ 0 then sa.stride ↦ u32 ⊥ (0 ↦ u32) else null
+                let u64 ∪ none max_len ← when sa.max_len.length() ≻ 0 then parse_u64(sa.max_len) else null
+                shared.append(types.SharedArray { f_name ← sa.name, elem ← saty, len ← salen, stride ← stride, max_len ← max_len })
+            }
+
+            mut list<types.PrivateArray> priv ← empty
+
+            for from w.private_arrays let pa {
+                let types.Type paty ← decode_type_node(p.tree, pa.type_node)
+                let types.Size palen ← decode_meta_size_node(p.tree, pa.length_node)
+                let u64 ∪ none max_len ← when pa.max_len.length() ≻ 0 then parse_u64(pa.max_len) else null
+                priv.append(types.PrivateArray { f_name ← pa.name, elem ← paty, len ← palen, max_len ← max_len, init ← null })
+            }
+
+            let types.Kernel k ← types.Kernel { signature ← map_params(p.tree, w.signature), domain ← map_domain(w.domain), f_name ← w.name, params ← map_params(p.tree, w.params), f_shared ← shared, f_private ← priv, body ← stmts, assumptions ← empty }
+            let list<string> wb ← copy stage_in.wide_buffers
+            stages.append(types.Stage { work ← types.mk_StageWork_Kernel(k), launch ← launch, span ← span, wide_buffers ← wb })
+        }
+        else {
+            let program.RoutineOp rop ← w.routine_op
+            let types.RoutineOp op ← types.mk_RoutineOp_Gemm(rop.left, rop.right, rop.out, decode_meta_size_node(p.tree, rop.m), decode_meta_size_node(p.tree, rop.k), decode_meta_size_node(p.tree, rop.n))
+            let types.RoutineCall rc ← types.RoutineCall { f_name ← w.name, params ← map_params(p.tree, w.params), op ← op }
+            let list<string> wb ← copy stage_in.wide_buffers
+            stages.append(types.Stage { work ← types.mk_StageWork_Routine(rc), launch ← launch, span ← span, wide_buffers ← wb })
+        }
+    }
+
+    return types.Program { f_name ← p.name, f_target ← types.TargetId { f0 ← p.target }, f_tier ← map_tier(p.tier), determinism ← map_determinism(p.determinism), stages ← stages, scratch ← scratch, selection ← null, extent_map ← types.ExtentMap { entries ← ebs } }
+}
+

@@ -1,0 +1,194 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn scalartype_clone(types.ScalarType l_self) → types.ScalarType {
+    mut types.ScalarType t0 ← types.mk_ScalarType_F32()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn accesswidth_clone(types.AccessWidth l_self) → types.AccessWidth {
+    mut types.AccessWidth t0 ← types.mk_AccessWidth_W1()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn vectorwidth_clone(types.VectorWidth l_self) → types.VectorWidth {
+    mut types.VectorWidth t0 ← types.mk_VectorWidth_W2()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn record_clone(types.Record l_self) → types.Record {
+    mut types.Record t0
+    mut string t2 ← ""
+    mut u32 t5 ← 0
+    mut u32 t8 ← 0
+    mut list<types.Field> t11 ← []
+    t2 ← l_self.f_name
+    t5 ← l_self.f_size
+    t8 ← l_self.align
+    t11 ← copy l_self.fields
+    t0 ← types.Record { f_name ← t2, f_size ← t5, align ← t8, fields ← t11 }
+    return t0
+}
+
+@ public
+fn type_clone(types.Type l_self) → types.Type {
+    mut types.Type t0 ← types.mk_Type_Decimal128()
+    mut types.ScalarType t3 ← types.mk_ScalarType_F32()
+    mut types.ScalarType t7 ← types.mk_ScalarType_F32()
+    mut types.VectorWidth t9 ← types.mk_VectorWidth_W2()
+    mut types.Record t12
+
+    match l_self {
+        case types.Type.Scalar let v1_0_0 {
+            t3 ← scalartype_clone(v1_0_0)
+            t0 ← types.mk_Type_Scalar(t3)
+        }
+        case types.Type.Vector let v1_1_0, v1_1_1 {
+            t7 ← scalartype_clone(v1_1_0)
+            t9 ← vectorwidth_clone(v1_1_1)
+            t0 ← types.mk_Type_Vector(t7, t9)
+        }
+        case types.Type.Record let v1_2_0 {
+            t12 ← record_clone(v1_2_0)
+            t0 ← types.mk_Type_Record(t12)
+        }
+        case types.Type.Decimal128 {
+            t0 ← types.mk_Type_Decimal128()
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn packed_clone(types.Packed l_self) → types.Packed {
+    mut types.Packed t0
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn elemtype_clone(types.ElemType l_self) → types.ElemType {
+    mut types.ElemType t0
+    mut types.Type t3 ← types.mk_Type_Decimal128()
+    mut types.Packed t6
+
+    match l_self {
+        case types.ElemType.Value let v1_0_0 {
+            t3 ← type_clone(v1_0_0)
+            t0 ← types.mk_ElemType_Value(t3)
+        }
+        case types.ElemType.Packed let v1_1_0 {
+            t6 ← packed_clone(v1_1_0)
+            t0 ← types.mk_ElemType_Packed(t6)
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn lanes(types.AccessWidth l_self) → u32 {
+    mut u32 t0 ← 0
+
+    match l_self {
+        case types.AccessWidth.W1 {
+            t0 ← 1
+        }
+        case types.AccessWidth.W2 {
+            t0 ← 2
+        }
+        case types.AccessWidth.W4 {
+            t0 ← 4
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn types_lanes(types.VectorWidth l_self) → u32 {
+    mut u32 t0 ← 0
+
+    match l_self {
+        case types.VectorWidth.W2 {
+            t0 ← 2
+        }
+        case types.VectorWidth.W4 {
+            t0 ← 4
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn types_fn_name(types.ScalarType l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.ScalarType.F32 {
+            t0 ← "f32"
+        }
+        case types.ScalarType.F64 {
+            t0 ← "f64"
+        }
+        case types.ScalarType.F16 {
+            t0 ← "f16"
+        }
+        case types.ScalarType.Bf16 {
+            t0 ← "bf16"
+        }
+        case types.ScalarType.I8 {
+            t0 ← "i8"
+        }
+        case types.ScalarType.I16 {
+            t0 ← "i16"
+        }
+        case types.ScalarType.I32 {
+            t0 ← "i32"
+        }
+        case types.ScalarType.I64 {
+            t0 ← "i64"
+        }
+        case types.ScalarType.U8 {
+            t0 ← "u8"
+        }
+        case types.ScalarType.U16 {
+            t0 ← "u16"
+        }
+        case types.ScalarType.U32 {
+            t0 ← "u32"
+        }
+        case types.ScalarType.U64 {
+            t0 ← "u64"
+        }
+        case types.ScalarType.Bool {
+            t0 ← "bool"
+        }
+        case types.ScalarType.B8 {
+            t0 ← "b8"
+        }
+        case types.ScalarType.B16 {
+            t0 ← "b16"
+        }
+        case types.ScalarType.B32 {
+            t0 ← "b32"
+        }
+        case types.ScalarType.B64 {
+            t0 ← "b64"
+        }
+    }
+
+    return t0
+}

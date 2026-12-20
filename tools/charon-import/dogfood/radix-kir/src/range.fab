@@ -1,0 +1,97 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn block_exits_arm(list<types.Stmt> block) → bool {
+    mut bool t0 ← false
+    mut types.Stmt last ← types.mk_Stmt_Break()
+    mut types.Stmt ∪ none t3 ← null
+    mut bool t9 ← false
+    t3 ← when block.length() ≻ 0 then block[block.length() - 1] else null
+
+    for ∞ {
+        if (t3) ≡ null {
+            t0 ← false
+            break
+        }
+
+        last ← t3
+
+        match last {
+            case types.Stmt.Let let ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.Var let ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.Assign let ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.Store let ?, ?, ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.For let ?, ?, ?, ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.Loop let ? {
+                t0 ← false
+            }
+            case types.Stmt.Barrier {
+                t0 ← false
+            }
+            case types.Stmt.Atomic let ?, ?, ?, ?, ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.Fence let ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.Fold let ? {
+                t0 ← false
+            }
+            case types.Stmt.Scan let ? {
+                t0 ← false
+            }
+            case types.Stmt.FragFill let ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.FragLoad let ?, ?, ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.FragStore let ?, ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.TileMma let ?, ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.Matmul2d let ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? {
+                t0 ← false
+            }
+            case types.Stmt.If let v2_4_0, v2_4_1, v2_4_2 {
+                t9 ← block_exits_arm(v2_4_1)
+
+                if ¬ (t9) {
+                    t0 ← false
+                }
+                else {
+                    t0 ← block_exits_arm(v2_4_2)
+                }
+            }
+            case types.Stmt.Break {
+                t0 ← true
+            }
+            case types.Stmt.Return {
+                t0 ← true
+            }
+            case types.Stmt.Fault let ? {
+                t0 ← true
+            }
+        }
+
+        break
+    }
+
+    return t0
+}

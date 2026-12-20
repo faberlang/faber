@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn fn_code(types.DecimalRounding l_self) → u32 {
+    mut u32 t0 ← 0
+
+    match l_self {
+        case types.DecimalRounding.Trunc {
+            t0 ← 0
+        }
+        case types.DecimalRounding.Floor {
+            t0 ← 1
+        }
+        case types.DecimalRounding.Ceil {
+            t0 ← 2
+        }
+        case types.DecimalRounding.HalfEven {
+            t0 ← 3
+        }
+    }
+
+    return t0
+}
+
+@ public
+fn decimal_fn_name(types.DecimalRounding l_self) → string {
+    mut string t0 ← ""
+
+    match l_self {
+        case types.DecimalRounding.Trunc {
+            t0 ← "trunc"
+        }
+        case types.DecimalRounding.Floor {
+            t0 ← "floor"
+        }
+        case types.DecimalRounding.Ceil {
+            t0 ← "ceil"
+        }
+        case types.DecimalRounding.HalfEven {
+            t0 ← "half_even"
+        }
+    }
+
+    return t0
+}

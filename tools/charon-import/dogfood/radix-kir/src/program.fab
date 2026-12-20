@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn program_fn_name(types.Stage l_self) → string {
+    mut string t2 ← ""
+    mut string t5 ← ""
+    mut string t8 ← ""
+
+    match l_self.work {
+        case types.StageWork.Kernel let v1_0_0 {
+            t5 ← v1_0_0.f_name
+            t2 ← t5
+        }
+        case types.StageWork.Routine let v1_1_0 {
+            t8 ← v1_1_0.f_name
+            t2 ← t8
+        }
+    }
+
+    return t2
+}

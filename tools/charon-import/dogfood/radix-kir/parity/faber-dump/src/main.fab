@@ -1,0 +1,413 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:kir" let kir
+import from "norma:kir/target"
+import from "norma:process"
+import from "norma:sexp"
+import from "./bridge"
+import from "radix-kir:types"
+import from "radix-kir:types_ops"
+import from "radix-kir:ir"
+import from "radix-kir:fold"
+import from "radix-kir:decimal"
+import from "radix-kir:param"
+import from "radix-kir:printer"
+import from "radix-kir:program"
+import from "radix-kir:range"
+import from "radix-kir:lane_expr"
+import from "radix-kir:semantics"
+
+fn hex_nibble(int n) → string {
+    return "0123456789abcdef"[n ‥ n + 1]
+}
+
+fn hex_u16(u16 v) → string {
+    let int n ← v ↦ int
+    return "0x§§§§"(hex_nibble((n / 4096) % 16), hex_nibble((n / 256) % 16), hex_nibble((n / 16) % 16), hex_nibble(n % 16))
+}
+
+fn hex_u32(u32 v) → string {
+    let b32 bits ← v ↦ b32
+    mut string out ← "0x"
+    mut int shift ← 28
+
+    for ∞ while shift ≽ 0 {
+        let u32 nib ← ((bits ⇒ shift) ∧ ((15 ↦ u32) ↦ b32)) ↦ u32
+        out ← out + hex_nibble(nib ↦ int)
+        shift ← shift - 4
+    }
+
+    return out
+}
+
+fn hex_u64(u64 v) → string {
+    mut u64 cur ← v
+    let u64 base ← 16 ↦ u64
+    mut list<string> rev ← []
+
+    for range 0 ‥ 16 let ? {
+        let u64 rem ← cur % base
+        let int d ← rem ↦ int ⊥ 0
+        rev.append(hex_nibble(d))
+        cur ← cur / base
+    }
+
+    mut string out ← "0x"
+    mut int idx ← 15
+
+    for ∞ while idx ≽ 0 {
+        out ← out + rev[idx]
+        idx ← idx - 1
+    }
+
+    return out
+}
+
+fn check_extremum(string tag, int si, types.Expr e, mut list<int> counters) {
+    let types.Tuple4_Expr_Expr_bool_bool ∪ none hit ← lane_expr.pointwise_extremum(e)
+
+    if hit ≢ null {
+        counters[0] ← counters[0] + 1
+        console.write_line("EXTREMUM § s§ § §"(tag, si, hit.f2, hit.f3)) ⊥ pass
+    }
+
+    match e {
+        case types.Expr.Unary let ?, a then check_extremum(tag, si, a, mut counters)
+        case types.Expr.Arith let ?, a, b {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+        }
+        case types.Expr.Fma let a, b, c {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+            check_extremum(tag, si, c, mut counters)
+        }
+        case types.Expr.Compare let ?, a, b {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+        }
+        case types.Expr.Select let c, t, o {
+            check_extremum(tag, si, c, mut counters)
+            check_extremum(tag, si, t, mut counters)
+            check_extremum(tag, si, o, mut counters)
+        }
+        case types.Expr.Convert let v, ?, ?, ? then check_extremum(tag, si, v, mut counters)
+        case types.Expr.Math let ?, args {
+            for from args let a {
+                check_extremum(tag, si, a, mut counters)
+            }
+        }
+        case types.Expr.Load let p, ?, ? then check_place_extremum(tag, si, p, mut counters)
+        case types.Expr.PackedLoad let p, ?, ? then check_place_extremum(tag, si, p, mut counters)
+        case types.Expr.IntDot let a, b, c, ?, ? {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+            check_extremum(tag, si, c, mut counters)
+        }
+        case types.Expr.Bitcast let v, ? then check_extremum(tag, si, v, mut counters)
+        case types.Expr.FloatFromBits let v, ? then check_extremum(tag, si, v, mut counters)
+        case types.Expr.FloatToBits let v, ? then check_extremum(tag, si, v, mut counters)
+        case types.Expr.Extract let v, ? then check_extremum(tag, si, v, mut counters)
+        case types.Expr.Pack let lanes {
+            for from lanes let l {
+                check_extremum(tag, si, l, mut counters)
+            }
+        }
+        case types.Expr.Dot let a, b, ?, ? {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+        }
+        case types.Expr.MulHi let a, b {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+        }
+        case types.Expr.Word let ?, ?, a, b {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+        }
+        case types.Expr.Overflows let ?, ?, a, b {
+            check_extremum(tag, si, a, mut counters)
+            check_extremum(tag, si, b, mut counters)
+        }
+        case types.Expr.Decimal let ?, args {
+            for from args let a {
+                check_extremum(tag, si, a, mut counters)
+            }
+        }
+        case types.Expr.SubgroupBroadcast let v, l {
+            check_extremum(tag, si, v, mut counters)
+            check_extremum(tag, si, l, mut counters)
+        }
+        case types.Expr.WorkgroupBroadcast let v then check_extremum(tag, si, v, mut counters)
+        case types.Expr.SubgroupShuffle let v, l {
+            check_extremum(tag, si, v, mut counters)
+            check_extremum(tag, si, l, mut counters)
+        }
+        default then pass
+    }
+}
+
+fn check_place_extremum(string tag, int si, types.Place p, mut list<int> counters) {
+    match p {
+        case types.Place.Buffer let ?, idx then check_extremum(tag, si, idx, mut counters)
+        case types.Place.Shared let ?, idx then check_extremum(tag, si, idx, mut counters)
+        case types.Place.Private let ?, idx then check_extremum(tag, si, idx, mut counters)
+        case types.Place.Scratch let ?, idx then check_extremum(tag, si, idx, mut counters)
+    }
+}
+
+fn walk_block(string tag, int si, list<types.Stmt> stmts, mut list<int> counters) {
+    if range.block_exits_arm(stmts) {
+        counters[2] ← counters[2] + 1
+    }
+
+    mut int i ← 0
+
+    for ∞ while i + 1 ≺ stmts.length() {
+        let types.Tuple4_VarId_VarId_VarId_bool ∪ none hit ← ir.adjacent_sincos(stmts[i], stmts[i + 1])
+
+        if hit ≢ null {
+            counters[1] ← counters[1] + 1
+            console.write_line("SINCOS § s§ § § § §"(tag, si, hit.f0.f0, hit.f1.f0, hit.f2.f0, hit.f3)) ⊥ pass
+        }
+
+        i ↑
+    }
+
+    for from stmts let st_item {
+        match st_item {
+            case types.Stmt.Let let ?, val then check_extremum(tag, si, val, mut counters)
+            case types.Stmt.Assign let ?, val then check_extremum(tag, si, val, mut counters)
+            case types.Stmt.FragFill let ?, ?, val then check_extremum(tag, si, val, mut counters)
+            case types.Stmt.Store let target, val, ?, ?, ? {
+                check_place_extremum(tag, si, target, mut counters)
+                check_extremum(tag, si, val, mut counters)
+            }
+            case types.Stmt.If let cond, tb, eb {
+                check_extremum(tag, si, cond, mut counters)
+                walk_block(tag, si, tb, mut counters)
+                walk_block(tag, si, eb, mut counters)
+            }
+            case types.Stmt.For let ?, frm, to, ?, ?, body {
+                check_extremum(tag, si, frm, mut counters)
+                check_extremum(tag, si, to, mut counters)
+                walk_block(tag, si, body, mut counters)
+            }
+            case types.Stmt.Loop let body then walk_block(tag, si, body, mut counters)
+            default then pass
+        }
+    }
+}
+
+fn dump_fixture(string label, string path) → void {
+    let list<b8> bytes ← fs.read_file<list<b8>>(path) ⊥ []
+    let sexp.Limits wlim ← sexp.Limits { bytes ← 16777216, nodes ← 262144, children ← 262144, atom_bytes ← 1048576, depth ← 128 }
+    let kir.KirLimits klim ← kir.KirLimits { wire ← wlim, sections ← 64, target_bytes ← 1048576, target_depth ← 64 }
+    mut list<kir.CheckedProgram> checked ← []
+    mut list<bridge.BridgeProgram> programs ← []
+    mut bool refused ← false
+
+    do {
+        let list<kir.DecodedProgram> decoded ← kir.decode_structural(bytes, klim)
+        checked ← kir.check(decoded, bridge.default_body_limits())
+    }
+    catch err {
+        let target.TargetError ? ← err
+        refused ← true
+    }
+
+    if ¬ refused {
+        for from checked let cp {
+            do {
+                let types.Program prog ← bridge.map_program(cp.value, bridge.default_body_limits())
+                programs.append(bridge.BridgeProgram { program ← prog, target_id ← cp.value.target })
+            }
+            catch err {
+                let string ? ← err
+                refused ← true
+            }
+        }
+    }
+
+    if refused {
+        console.write_line("REFUSED §"(label)) ⊥ pass
+        return
+    }
+
+    console.write_line("DECODED § count=§"(label, programs.length())) ⊥ pass
+    mut int pi ← 0
+
+    for from programs let bp {
+        let types.Program prog ← bp.program
+        let types.Result_void_PrintError kres ← printer.kernel_stages_only(prog, "nvptx")
+        mut bool konly ← false
+
+        match kres {
+            case types.Result_void_PrintError.Ok then konly ← true
+            case types.Result_void_PrintError.Err let ? then konly ← false
+        }
+
+        console.write_line("PROGRAM §[§] name=§ target=§ stages=§ scratch=§ extents=§ kernel_only=§"(label, pi, prog.f_name, prog.f_target.f0, prog.stages.length(), prog.scratch.length(), prog.extent_map.entries.length(), konly)) ⊥ pass
+        mut int si ← 0
+
+        for from prog.stages let stage_item {
+            let string sname ← program.program_fn_name(stage_item)
+
+            match stage_item.work {
+                case types.StageWork.Kernel let k {
+                    mut int bound_count ← 0
+
+                    for from k.params let p {
+                        if param.of(p) ≢ null {
+                            bound_count ↑
+                        }
+                    }
+
+                    mut list<int> counters ← [0, 0, 0]
+                    walk_block("§[§]"(label, pi), si, k.body, mut counters)
+                    console.write_line("STAGE §[§].§ kernel name=§ params=§ sig=§ bound=§ body=§ shared=§ priv=§ pe=§ sc=§ exits=§"(label, pi, si, sname, k.params.length(), k.signature.length(), bound_count, k.body.length(), k.f_shared.length(), k.f_private.length(), counters[0], counters[1], counters[2])) ⊥ pass
+                }
+                case types.StageWork.Routine let r {
+                    console.write_line("STAGE §[§].§ routine name=§ params=§"(label, pi, si, sname, r.params.length())) ⊥ pass
+                }
+            }
+
+            si ↑
+        }
+
+        pi ↑
+    }
+}
+
+fn sorted_kir_names(string dir) → list<string> {
+    let list<string> entries ← fs.list_dir(dir) ⊥ []
+    mut list<string> out ← []
+
+    for from entries let name {
+        if name.ends_with(".kir") {
+            out.append(name)
+        }
+    }
+
+    out.sort()
+    return out
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        panic "usage: faber-dump <fixtures-dir>"
+    }
+
+    let string root ← args[0]
+
+    for from sorted_kir_names(root) let name {
+        dump_fixture(name, fs.join([root, name]))
+    }
+
+    let string rdir ← fs.join([root, "refusals"])
+
+    for from sorted_kir_names(rdir) let name {
+        dump_fixture("refusals/§"(name), fs.join([rdir, name]))
+    }
+
+    let list<u64> f64_cases ← [0 ↦ u64, 9223372036854775808 ↦ u64, 4607182418800017408 ↦ u64, 4609434218613702656 ↦ u64, 4614256656552045848 ↦ u64, 4611686018158952448 ↦ u64, 3936146074321813504 ↦ u64, 3936146074321813503 ↦ u64, 5183643170835005440 ↦ u64, 9218868437227405312 ↦ u64, 18442240474082181120 ↦ u64, 9221120237041090560 ↦ u64]
+
+    for from f64_cases let bits {
+        let f64 x ← (bits ↦ b64) ↦ f64
+        let u32 rn ← ((semantics.f64_to_f32(x, types.mk_Rounding_NearestEven()) ↦ b32) ↦ u32)
+        let u32 rz ← ((semantics.f64_to_f32(x, types.mk_Rounding_TowardZero()) ↦ b32) ↦ u32)
+        console.write_line("F64_F32 § rn=§ rz=§"(hex_u64(bits), hex_u32(rn), hex_u32(rz))) ⊥ pass
+    }
+
+    let list<u32> f32_cases ← [0 ↦ u32, 2147483648 ↦ u32, 1065353216 ↦ u32, 1065357312 ↦ u32, 1065365504 ↦ u32, 1078530011 ↦ u32, 864026624 ↦ u32, 947912704 ↦ u32, 1199562752 ↦ u32, 1199570944 ↦ u32, 2139095040 ↦ u32, 2143289344 ↦ u32]
+
+    for from f32_cases let bits {
+        let f32 x ← (bits ↦ b32) ↦ f32
+        let u16 rn ← semantics.f32_to_f16(x, types.mk_Rounding_NearestEven())
+        let u16 rz ← semantics.f32_to_f16(x, types.mk_Rounding_TowardZero())
+        console.write_line("F32_F16 § rn=§ rz=§"(hex_u32(bits), hex_u16(rn), hex_u16(rz))) ⊥ pass
+    }
+
+    for from [types.mk_AccessWidth_W1(), types.mk_AccessWidth_W2(), types.mk_AccessWidth_W4()] let w {
+        console.write_line("ACCESS_WIDTH §"(types_ops.lanes(w))) ⊥ pass
+    }
+
+    for from [types.mk_VectorWidth_W2(), types.mk_VectorWidth_W4()] let w {
+        console.write_line("VECTOR_WIDTH §"(types_ops.types_lanes(w))) ⊥ pass
+    }
+
+    for from [types.mk_MathFn_Abs(), types.mk_MathFn_Sqrt(), types.mk_MathFn_Sin(), types.mk_MathFn_Cos(), types.mk_MathFn_Tanh(), types.mk_MathFn_Pow(), types.mk_MathFn_Atan2(), types.mk_MathFn_Ldexp(), types.mk_MathFn_SinCos()] let m {
+        console.write_line("MATH_FN § §"(ir.fn_name(m), ir.arity(m))) ⊥ pass
+    }
+
+    for from [types.mk_DecimalRounding_Trunc(), types.mk_DecimalRounding_Floor(), types.mk_DecimalRounding_Ceil(), types.mk_DecimalRounding_HalfEven()] let r {
+        console.write_line("DEC_ROUND § §"(decimal.decimal_fn_name(r), decimal.fn_code(r))) ⊥ pass
+    }
+
+    for from [types.mk_DecimalOp_Widen(), types.mk_DecimalOp_Add(), types.mk_DecimalOp_Mul(), types.mk_DecimalOp_Neg(), types.mk_DecimalOp_Compare(types.mk_CompareOp_Lt()), types.mk_DecimalOp_ToInt(types.mk_DecimalRounding_HalfEven(), types.mk_ScalarType_I64())] let d {
+        console.write_line("DEC_OP_ARITY §"(ir.ir_arity(d))) ⊥ pass
+    }
+
+    for from [types.mk_FoldOp_Sum(), types.mk_FoldOp_Product(), types.mk_FoldOp_Max(), types.mk_FoldOp_Min(), types.mk_FoldOp_ArgMax(), types.mk_FoldOp_ArgMin(), types.mk_FoldOp_All(), types.mk_FoldOp_Any(), types.mk_FoldOp_Count(), types.mk_FoldOp_Mean()] let op {
+        console.write_line("FOLD_OP § §"(fold.fn_name_2(op), fold.is_ordered(op))) ⊥ pass
+    }
+
+    for from [types.mk_FoldScope_Serial(), types.mk_FoldScope_Subgroup(), types.mk_FoldScope_Workgroup(), types.mk_FoldScope_Grid()] let sc {
+        console.write_line("FOLD_SCOPE §"(fold.fold_fn_name(sc))) ⊥ pass
+    }
+
+    let types.FoldOrder fo ← fold.defined(4 ↦ u32)
+    mut bool fo_ok ← false
+
+    match fo {
+        case types.FoldOrder.Defined let p, ?, ? {
+            fo_ok ← (p ↦ int) ≡ 4
+        }
+        default then pass
+    }
+
+    console.write_line("FOLD_ORDER_DEFINED §"(fo_ok)) ⊥ pass
+
+    for from [types.mk_StorePolicy_Plain(), types.mk_StorePolicy_Wrapping(), types.mk_StorePolicy_Saturating(), types.mk_StorePolicy_Trapping()] let p {
+        console.write_line("POLICY §"(ir.ir_fn_name(p))) ⊥ pass
+    }
+
+    for from [types.mk_UnaryOp_Neg(), types.mk_UnaryOp_Not(), types.mk_UnaryOp_BitNot()] let u {
+        console.write_line("UNARY §"(ir.fn_name_4(u))) ⊥ pass
+    }
+
+    for from [types.mk_ArithOp_Add(), types.mk_ArithOp_Mul(), types.mk_ArithOp_WrapAdd(), types.mk_ArithOp_WrapShl()] let a {
+        console.write_line("ARITH §"(ir.fn_name_5(a))) ⊥ pass
+    }
+
+    for from [types.mk_AtomicOp_Add(), types.mk_AtomicOp_Min(), types.mk_AtomicOp_Exchange(), types.mk_AtomicOp_CompareExchange()] let a {
+        console.write_line("ATOMIC §"(ir.fn_name_6(a))) ⊥ pass
+    }
+
+    for from [types.mk_ScalarType_F16(), types.mk_ScalarType_Bf16(), types.mk_ScalarType_F32(), types.mk_ScalarType_F64(), types.mk_ScalarType_I32(), types.mk_ScalarType_U64(), types.mk_ScalarType_Bool(), types.mk_ScalarType_B32()] let s {
+        console.write_line("SCALAR §"(types_ops.types_fn_name(s))) ⊥ pass
+    }
+
+    console.write_line("SERIAL_LAW §"(ir.fn_name_3(types.mk_SerialLaw_StreamingSoftmax()))) ⊥ pass
+
+    let types.Stmt s1 ← types.mk_Stmt_Let(types.VarId { f0 ← 10 ↦ u32 }, types.mk_Expr_Math(types.mk_MathFn_Sin(), [types.mk_Expr_Var(types.VarId { f0 ← 1 ↦ u32 })]))
+    let types.Stmt s2 ← types.mk_Stmt_Let(types.VarId { f0 ← 11 ↦ u32 }, types.mk_Expr_Math(types.mk_MathFn_Cos(), [types.mk_Expr_Var(types.VarId { f0 ← 1 ↦ u32 })]))
+    let types.Tuple4_VarId_VarId_VarId_bool ∪ none sc ← ir.adjacent_sincos(s1, s2)
+
+    if sc ≢ null {
+        console.write_line("SYNTH_SINCOS § § § §"(sc.f0.f0, sc.f1.f0, sc.f2.f0, sc.f3)) ⊥ pass
+    }
+
+    let types.Expr pe ← types.mk_Expr_Select(types.mk_Expr_Compare(types.mk_CompareOp_Ge(), types.mk_Expr_Var(types.VarId { f0 ← 2 ↦ u32 }), types.mk_Expr_Var(types.VarId { f0 ← 3 ↦ u32 })), types.mk_Expr_Var(types.VarId { f0 ← 2 ↦ u32 }), types.mk_Expr_Var(types.VarId { f0 ← 3 ↦ u32 }))
+    let types.Tuple4_Expr_Expr_bool_bool ∪ none pe_hit ← lane_expr.pointwise_extremum(pe)
+
+    if pe_hit ≢ null {
+        console.write_line("SYNTH_EXTREMUM § §"(pe_hit.f2, pe_hit.f3)) ⊥ pass
+    }
+}

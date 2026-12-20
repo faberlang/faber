@@ -1,0 +1,1054 @@
+{
+  "bindings": [
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "VectorWidth",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::VectorWidth",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ScalarType",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ScalarType",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Record",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Record",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Type",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Type",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Packed",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Packed",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ElemType",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ElemType",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Access",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Access",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "AlignFact",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::AlignFact",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "BoundParam",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::BoundParam",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "KernelDomain",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::KernelDomain",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Kernel",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Kernel",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Launch",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Launch",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "HalvingTree",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::HalvingTree",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FoldOrder",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FoldOrder",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "TargetId",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::TargetId",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "CapabilityReport",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::CapabilityReport",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "RefusalClass",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::RefusalClass",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "PrintError",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::PrintError",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "MathFn",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::MathFn",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "RangeStorePolicy",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::RangeStorePolicy",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "StorePolicy",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::StorePolicy",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FoldScope",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FoldScope",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FoldOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FoldOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "AccessWidth",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::AccessWidth",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "DecimalRounding",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::DecimalRounding",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Param",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Param",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "VarId",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::VarId",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ArithOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ArithOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Rounding",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Rounding",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "CompareOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::CompareOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Constant",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Constant",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "UnaryOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::UnaryOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FloatBits",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FloatBits",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "DotOrder",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::DotOrder",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "WordOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::WordOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "DecimalOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::DecimalOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Axis",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Axis",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Expr",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Expr",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Place",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Place",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Size",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Size",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "AtomicOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::AtomicOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Scope",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Scope",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "MemoryOrder",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::MemoryOrder",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Domain",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Domain",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Fold",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Fold",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ScanOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ScanOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ScanTotal",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ScanTotal",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "SlotOrder",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::SlotOrder",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ScanOrder",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ScanOrder",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Scan",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Scan",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FragId",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FragId",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FragShape",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FragShape",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FragmentSpec",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FragmentSpec",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FaultRecord",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FaultRecord",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Stmt",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Stmt",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Result_void_PrintError",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Result_void_PrintError",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ConstantSlot",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ConstantSlot",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "SharedArray",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::SharedArray",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "PrivateArray",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::PrivateArray",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ScratchInit",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ScratchInit",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Scratch",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Scratch",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "GridStage",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::GridStage",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ExtentMap",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ExtentMap",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Determinism",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Determinism",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "KernelTier",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::KernelTier",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Program",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Program",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "AmdgcnArch",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::AmdgcnArch",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "TargetKind",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::TargetKind",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "VectorAlign",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::VectorAlign",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "MathLibrary",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::MathLibrary",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FillRules",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FillRules",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Target",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Target",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "SizeError",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::SizeError",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Uniformity",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Uniformity",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ControlHazard",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ControlHazard",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "RoutineOpKind",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::RoutineOpKind",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ValidationError",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ValidationError",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "RoutineOp",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::RoutineOp",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "RoutineCall",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::RoutineCall",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "StageWork",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::StageWork",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "SpanReason",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::SpanReason",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "WriteTile",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::WriteTile",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "StageSpan",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::StageSpan",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Stage",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Stage",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "SerialLaw",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::SerialLaw",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FragEpilogue",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FragEpilogue",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Field",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Field",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ClassPredicate",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ClassPredicate",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "SharedBanks",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::SharedBanks",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FragPrecision",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FragPrecision",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "FragmentEntry",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::FragmentEntry",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Provider",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Provider",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "RoutineEntry",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::RoutineEntry",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Feature",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Feature",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Requirement",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Requirement",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ExtentBinding",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ExtentBinding",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "KernelWalk",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::KernelWalk",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "WriteTarget",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::WriteTarget",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "UnitOrder",
+      "kind": "union",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::UnitOrder",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "OwnedWrite",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::OwnedWrite",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "ReadWindow",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ReadWindow",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "Frame",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::Frame",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types",
+      "faber_symbol": "RelativeRead",
+      "kind": "struct",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::RelativeRead",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/semantics",
+      "faber_symbol": "f64_to_f32",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::semantics::f64_to_f32",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/semantics",
+      "faber_symbol": "f32_to_f16",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::semantics::f32_to_f16",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/lane_expr",
+      "faber_symbol": "pointwise_extremum",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::lane_expr::pointwise_extremum",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "adjacent_sincos",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::adjacent_sincos",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/range",
+      "faber_symbol": "block_exits_arm",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::range::block_exits_arm",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/param",
+      "faber_symbol": "of",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::param::BoundParam::of",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/fold",
+      "faber_symbol": "defined",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::fold::FoldOrder::defined",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/fold",
+      "faber_symbol": "is_ordered",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::fold::FoldOp::is_ordered",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/fold",
+      "faber_symbol": "fold_fn_name",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::fold::FoldScope::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/fold",
+      "faber_symbol": "fn_name_2",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::fold::FoldOp::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/decimal",
+      "faber_symbol": "fn_code",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::decimal::DecimalRounding::code",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/decimal",
+      "faber_symbol": "decimal_fn_name",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::decimal::DecimalRounding::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/printer",
+      "faber_symbol": "kernel_stages_only",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::printer::kernel_stages_only",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/program",
+      "faber_symbol": "program_fn_name",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::program::Stage::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/validate",
+      "faber_symbol": "validate_fn_name",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::validate::KernelWalk::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types_ops",
+      "faber_symbol": "lanes",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::types::AccessWidth::lanes",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types_ops",
+      "faber_symbol": "types_lanes",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::types::VectorWidth::lanes",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/types_ops",
+      "faber_symbol": "types_fn_name",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::types::ScalarType::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "arity",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::MathFn::arity",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "fn_name",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::MathFn::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "ir_fn_name",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::StorePolicy::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "fn_name_3",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::SerialLaw::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "fn_name_4",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::UnaryOp::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "fn_name_5",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::ArithOp::name",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "ir_arity",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::DecimalOp::arity",
+      "status": "bound"
+    },
+    {
+      "faber_module": "radix_kir/ir",
+      "faber_symbol": "fn_name_6",
+      "kind": "fn",
+      "rust_crate": "radix-kir",
+      "rust_symbol": "radix_kir::ir::AtomicOp::name",
+      "status": "bound"
+    }
+  ],
+  "consumers": [
+    "#747"
+  ],
+  "format": "charon-import-boundary-v1",
+  "package": "radix-kir",
+  "package_path": "tools/charon-import/dogfood/radix-kir",
+  "provider": "radix_kir",
+  "schema_version": 1,
+  "source_crates": [
+    "radix-kir"
+  ],
+  "bridge_package": "tools/charon-import/dogfood/radix-kir-bridge",
+  "bridge_provider": "radix-kir-bridge",
+  "bridge_exports": [
+    "map_program",
+    "default_body_limits",
+    "BridgeProgram"
+  ]
+}

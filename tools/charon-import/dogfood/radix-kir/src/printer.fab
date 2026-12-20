@@ -1,0 +1,89 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+@ public
+fn kernel_stages_only(types.Program program, string printer) → types.Result_void_PrintError {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut types.Result_void_PrintError t0 ← types.mk_Result_void_PrintError_Ok()
+    mut types.Tuple2_u64_Stage ∪ none t10 ← null
+    mut u64 index ← 0
+    mut types.Stage stage
+    mut types.PrintError t17
+    mut u64 t18 ← 0
+    mut u64 t19 ← 0
+    mut u64 t20 ← 0
+    mut string t21 ← ""
+    mut string t23 ← ""
+    mut int __it_idx_1 ← 0
+
+    for ∞ {
+        if __it_idx_1 ≺ (program.stages).length() {
+            let _ __it_el_2 ← (program.stages)[__it_idx_1]
+            t10 ← types.Tuple2_u64_Stage { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
+            __it_idx_1 ↑
+        } else {
+            t10 ← null
+        }
+
+        for ∞ {
+            if (t10) ≡ null {
+                __cf_brk ← true
+                __cf_lvl ← 0
+                break
+            }
+
+            index ← t10!f0
+            stage ← t10!f1
+
+            match stage.work {
+                case types.StageWork.Routine let v3_1_0 {
+                    t19 ← index
+                    t20 ← ((t19) + (1))
+                    t18 ← t20
+                    t21 ← v3_1_0.f_name
+                    t23 ← printer
+                    t17 ← types.mk_PrintError_RoutineStage(t18, t21, t23)
+                    t0 ← types.mk_Result_void_PrintError_Err(t17)
+                    break
+                }
+                case types.StageWork.Kernel let v3_0_0 {
+                    __cf_cont ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        return t0
+        continue
+    }
+
+    t0 ← types.mk_Result_void_PrintError_Ok()
+    return t0
+}

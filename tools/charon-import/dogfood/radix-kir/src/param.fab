@@ -1,0 +1,116 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+import from "radix-kir:types_ops"
+
+@ public
+fn alignfact_clone(types.AlignFact l_self) → types.AlignFact {
+    mut types.AlignFact t0 ← types.mk_AlignFact_Element()
+    t0 ← l_self
+    return t0
+}
+
+@ public
+fn of(types.Param l_param) → types.BoundParam ∪ none {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut types.BoundParam ∪ none t0 ← null
+    mut types.BoundParam t6
+    mut string t7 ← ""
+    mut types.ElemType t9
+    mut types.Access t11 ← types.mk_Access_Read()
+    mut types.AlignFact t12 ← types.mk_AlignFact_Element()
+    mut types.BoundParam t15
+    mut string t16 ← ""
+    mut types.Record t18
+
+    for ∞ {
+        for ∞ {
+            match l_param {
+                case types.Param.Buffer let v3_0_0, v3_0_1, v3_0_2, v3_0_3 {
+                    t7 ← v3_0_0
+                    t9 ← types_ops.elemtype_clone(v3_0_1)
+                    t11 ← v3_0_2
+                    t12 ← v3_0_3
+                    t6 ← types.mk_BoundParam_Buffer(t7, t9, t11, t12)
+                    t0 ← t6
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                    break
+                }
+                case types.Param.Extent let ?, ? {
+                    t0 ← null
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case types.Param.Range let ? {
+                    t0 ← null
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case types.Param.SlabOrigin let ? {
+                    t0 ← null
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case types.Param.Constants let ?, ? {
+                    t0 ← null
+                    __cf_brk ← true
+                    __cf_lvl ← 0
+                    break
+                }
+                case types.Param.Scalar let v3_2_0, v3_2_1 {
+                    match v3_2_1 {
+                        case types.Type.Record let v5_2_0 {
+                            t16 ← v3_2_0
+                            t18 ← types_ops.record_clone(v5_2_0)
+                            t15 ← types.mk_BoundParam_Scalar(t16, t18)
+                            t0 ← t15
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                        default {
+                            t0 ← null
+                            __cf_brk ← true
+                            __cf_lvl ← 0
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        break
+    }
+
+    return t0
+}

@@ -1,0 +1,3681 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+const list<u8> Builtin = [0]
+
+@ public
+const list<u8> Builtin_2 = [4]
+
+@ public
+const list<u8> Builtin_3 = [112, 111, 105, 110, 116, 119, 105, 115, 101, 95, 101, 120, 116, 114, 101, 109, 117, 109]
+
+@ public
+const list<u8> Builtin_4 = [97, 98, 115]
+
+@ public
+const list<u8> Builtin_5 = [102, 108, 111, 111, 114]
+
+@ public
+const list<u8> Builtin_6 = [99, 101, 105, 108]
+
+@ public
+const list<u8> Builtin_7 = [116, 114, 117, 110, 99]
+
+@ public
+const list<u8> Builtin_8 = [115, 113, 114, 116]
+
+@ public
+const list<u8> Builtin_9 = [114, 115, 113, 114, 116]
+
+@ public
+const list<u8> Builtin_10 = [101, 120, 112]
+
+@ public
+const list<u8> Builtin_11 = [101, 120, 112, 50]
+
+@ public
+const list<u8> Builtin_12 = [108, 111, 103]
+
+@ public
+const list<u8> Builtin_13 = [108, 111, 103, 50]
+
+@ public
+const list<u8> Builtin_14 = [115, 105, 110]
+
+@ public
+const list<u8> Builtin_15 = [99, 111, 115]
+
+@ public
+const list<u8> Builtin_16 = [116, 97, 110, 104]
+
+@ public
+const list<u8> Builtin_17 = [101, 114, 102]
+
+@ public
+const list<u8> Builtin_18 = [112, 111, 119]
+
+@ public
+const list<u8> Builtin_19 = [102, 109, 111, 100]
+
+@ public
+const list<u8> Builtin_20 = [97, 116, 97, 110, 50]
+
+@ public
+const list<u8> Builtin_21 = [104, 121, 112, 111, 116]
+
+@ public
+const list<u8> Builtin_22 = [108, 100, 101, 120, 112]
+
+@ public
+const list<u8> Builtin_23 = [115, 105, 110, 99, 111, 115]
+
+@ public
+const list<u8> Builtin_24 = [112, 108, 97, 105, 110]
+
+@ public
+const list<u8> Builtin_25 = [119, 114, 97, 112, 112, 105, 110, 103]
+
+@ public
+const list<u8> Builtin_26 = [115, 97, 116, 117, 114, 97, 116, 105, 110, 103]
+
+@ public
+const list<u8> Builtin_27 = [116, 114, 97, 112, 112, 105, 110, 103]
+
+@ public
+const list<u8> Builtin_28 = [114, 97, 110, 103, 101, 100, 45, 119, 114, 97, 112, 112, 105, 110, 103]
+
+@ public
+const list<u8> Builtin_29 = [114, 97, 110, 103, 101, 100, 45, 115, 97, 116, 117, 114, 97, 116, 105, 110, 103]
+
+@ public
+const list<u8> Builtin_30 = [114, 97, 110, 103, 101, 100, 45, 116, 114, 97, 112, 112, 105, 110, 103]
+
+@ public
+const list<u8> Builtin_31 = [115, 101, 114, 105, 97, 108]
+
+@ public
+const list<u8> Builtin_32 = [115, 117, 98, 103, 114, 111, 117, 112]
+
+@ public
+const list<u8> Builtin_33 = [119, 111, 114, 107, 103, 114, 111, 117, 112]
+
+@ public
+const list<u8> Builtin_34 = [103, 114, 105, 100]
+
+@ public
+const list<u8> Builtin_35 = [115, 117, 109]
+
+@ public
+const list<u8> Builtin_36 = [112, 114, 111, 100, 117, 99, 116]
+
+@ public
+const list<u8> Builtin_37 = [109, 97, 120]
+
+@ public
+const list<u8> Builtin_38 = [109, 105, 110]
+
+@ public
+const list<u8> Builtin_39 = [97, 114, 103, 109, 97, 120]
+
+@ public
+const list<u8> Builtin_40 = [97, 114, 103, 109, 105, 110]
+
+@ public
+const list<u8> Builtin_41 = [97, 108, 108]
+
+@ public
+const list<u8> Builtin_42 = [97, 110, 121]
+
+@ public
+const list<u8> Builtin_43 = [99, 111, 117, 110, 116]
+
+@ public
+const list<u8> Builtin_44 = [109, 101, 97, 110]
+
+@ public
+const list<u8> Builtin_45 = [115, 116, 114, 101, 97, 109, 105, 110, 103, 45, 115, 111, 102, 116, 109, 97, 120]
+
+@ public
+const list<u8> Builtin_46 = [110, 101, 103]
+
+@ public
+const list<u8> Builtin_47 = [110, 111, 116]
+
+@ public
+const list<u8> Builtin_48 = [98, 105, 116, 110, 111, 116]
+
+@ public
+const list<u8> Builtin_49 = [97, 100, 100]
+
+@ public
+const list<u8> Builtin_50 = [115, 117, 98]
+
+@ public
+const list<u8> Builtin_51 = [109, 117, 108]
+
+@ public
+const list<u8> Builtin_52 = [100, 105, 118]
+
+@ public
+const list<u8> Builtin_53 = [114, 101, 109]
+
+@ public
+const list<u8> Builtin_54 = [98, 105, 116, 97, 110, 100]
+
+@ public
+const list<u8> Builtin_55 = [98, 105, 116, 111, 114]
+
+@ public
+const list<u8> Builtin_56 = [98, 105, 116, 120, 111, 114]
+
+@ public
+const list<u8> Builtin_57 = [115, 104, 108]
+
+@ public
+const list<u8> Builtin_58 = [115, 104, 114]
+
+@ public
+const list<u8> Builtin_59 = [97, 110, 100]
+
+@ public
+const list<u8> Builtin_60 = [111, 114]
+
+@ public
+const list<u8> Builtin_61 = [119, 114, 97, 112, 95, 97, 100, 100]
+
+@ public
+const list<u8> Builtin_62 = [119, 114, 97, 112, 95, 115, 117, 98]
+
+@ public
+const list<u8> Builtin_63 = [119, 114, 97, 112, 95, 109, 117, 108]
+
+@ public
+const list<u8> Builtin_64 = [119, 114, 97, 112, 95, 115, 104, 108]
+
+@ public
+const list<u8> Builtin_65 = [120, 111, 114]
+
+@ public
+const list<u8> Builtin_66 = [101, 120, 99, 104, 97, 110, 103, 101]
+
+@ public
+const list<u8> Builtin_67 = [99, 111, 109, 112, 97, 114, 101, 95, 101, 120, 99, 104, 97, 110, 103, 101]
+
+@ public
+const list<u8> Builtin_68 = [104, 97, 108, 102, 95, 101, 118, 101, 110]
+
+@ public
+const list<u8> Builtin_69 = [102, 51, 50]
+
+@ public
+const list<u8> Builtin_70 = [102, 54, 52]
+
+@ public
+const list<u8> Builtin_71 = [102, 49, 54]
+
+@ public
+const list<u8> Builtin_72 = [98, 102, 49, 54]
+
+@ public
+const list<u8> Builtin_73 = [105, 56]
+
+@ public
+const list<u8> Builtin_74 = [105, 49, 54]
+
+@ public
+const list<u8> Builtin_75 = [105, 51, 50]
+
+@ public
+const list<u8> Builtin_76 = [105, 54, 52]
+
+@ public
+const list<u8> Builtin_77 = [117, 56]
+
+@ public
+const list<u8> Builtin_78 = [117, 49, 54]
+
+@ public
+const list<u8> Builtin_79 = [117, 51, 50]
+
+@ public
+const list<u8> Builtin_80 = [117, 54, 52]
+
+@ public
+const list<u8> Builtin_81 = [98, 111, 111, 108]
+
+@ public
+const list<u8> Builtin_82 = [98, 56]
+
+@ public
+const list<u8> Builtin_83 = [98, 49, 54]
+
+@ public
+const list<u8> Builtin_84 = [98, 51, 50]
+
+@ public
+const list<u8> Builtin_85 = [98, 54, 52]
+
+@ public
+class Tuple4_Expr_Expr_bool_bool {
+    mut Expr f0
+    mut Expr f1
+    mut bool f2 = false
+    mut bool f3 = false
+}
+
+@ public
+class Tuple2_Expr_Expr {
+    mut Expr f0
+    mut Expr f1
+}
+
+@ public
+class Tuple2_Expr_Tuple2_Expr_Expr_____none {
+    mut Expr f0
+    mut Tuple2_Expr_Expr ∪ none f1 = null
+}
+
+@ public
+class Tuple1_Expr {
+    mut Expr f0
+}
+
+@ public
+class Tuple1_Tuple2_Expr_Expr {
+    let Tuple2_Expr_Expr f0
+}
+
+@ public
+class Tuple4_VarId_VarId_VarId_bool {
+    mut VarId f0
+    mut VarId f1
+    mut VarId f2
+    mut bool f3 = false
+}
+
+@ public
+class Tuple2_Stmt_Stmt {
+    mut Stmt f0
+    mut Stmt f1
+}
+
+@ public
+class Tuple2_MathFn_MathFn {
+    mut MathFn f0
+    mut MathFn f1
+}
+
+@ public
+class Tuple2_ScalarType_FragShape {
+    mut ScalarType f0
+    mut FragShape f1
+}
+
+@ public
+class Tuple2_Size_Size {
+    mut Size f0
+    mut Size f1
+}
+
+@ public
+class Tuple2_string_u8 {
+    mut string f0 = ""
+    mut u8 f1 = 0
+}
+
+@ public
+class Tuple2_u64_Stage {
+    mut u64 f0 = 0
+    mut Stage f1
+}
+
+@ public
+union VectorWidth {
+    W2,
+    W4
+}
+
+@ public
+fn mk_VectorWidth_W2() → VectorWidth {
+    return variant VectorWidth.W2
+}
+
+@ public
+fn mk_VectorWidth_W4() → VectorWidth {
+    return variant VectorWidth.W4
+}
+
+@ public
+union ScalarType {
+    F32,
+    F64,
+    F16,
+    Bf16,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    Bool,
+    B8,
+    B16,
+    B32,
+    B64
+}
+
+@ public
+fn mk_ScalarType_F32() → ScalarType {
+    return variant ScalarType.F32
+}
+
+@ public
+fn mk_ScalarType_F64() → ScalarType {
+    return variant ScalarType.F64
+}
+
+@ public
+fn mk_ScalarType_F16() → ScalarType {
+    return variant ScalarType.F16
+}
+
+@ public
+fn mk_ScalarType_Bf16() → ScalarType {
+    return variant ScalarType.Bf16
+}
+
+@ public
+fn mk_ScalarType_I8() → ScalarType {
+    return variant ScalarType.I8
+}
+
+@ public
+fn mk_ScalarType_I16() → ScalarType {
+    return variant ScalarType.I16
+}
+
+@ public
+fn mk_ScalarType_I32() → ScalarType {
+    return variant ScalarType.I32
+}
+
+@ public
+fn mk_ScalarType_I64() → ScalarType {
+    return variant ScalarType.I64
+}
+
+@ public
+fn mk_ScalarType_U8() → ScalarType {
+    return variant ScalarType.U8
+}
+
+@ public
+fn mk_ScalarType_U16() → ScalarType {
+    return variant ScalarType.U16
+}
+
+@ public
+fn mk_ScalarType_U32() → ScalarType {
+    return variant ScalarType.U32
+}
+
+@ public
+fn mk_ScalarType_U64() → ScalarType {
+    return variant ScalarType.U64
+}
+
+@ public
+fn mk_ScalarType_Bool() → ScalarType {
+    return variant ScalarType.Bool
+}
+
+@ public
+fn mk_ScalarType_B8() → ScalarType {
+    return variant ScalarType.B8
+}
+
+@ public
+fn mk_ScalarType_B16() → ScalarType {
+    return variant ScalarType.B16
+}
+
+@ public
+fn mk_ScalarType_B32() → ScalarType {
+    return variant ScalarType.B32
+}
+
+@ public
+fn mk_ScalarType_B64() → ScalarType {
+    return variant ScalarType.B64
+}
+
+@ public
+class Record {
+    mut string f_name = ""
+    mut u32 f_size = 0
+    mut u32 align = 0
+    mut list<Field> fields = []
+}
+
+@ public
+union Type {
+    Scalar {
+        ScalarType f0
+    },
+    Vector {
+        ScalarType elem
+        VectorWidth width
+    },
+    Record {
+        Record f0
+    },
+    Decimal128
+}
+
+@ public
+fn mk_Type_Scalar(ScalarType f0) → Type {
+    return variant Type.Scalar { f0 ← f0 }
+}
+
+@ public
+fn mk_Type_Vector(ScalarType elem, VectorWidth width) → Type {
+    return variant Type.Vector { elem ← elem, width ← width }
+}
+
+@ public
+fn mk_Type_Record(Record f0) → Type {
+    return variant Type.Record { f0 ← f0 }
+}
+
+@ public
+fn mk_Type_Decimal128() → Type {
+    return variant Type.Decimal128
+}
+
+@ public
+class Packed {
+    mut u8 f_bits = 0
+    mut u32 block = 0
+}
+
+@ public
+union ElemType {
+    Value {
+        Type f0
+    },
+    Packed {
+        Packed f0
+    }
+}
+
+@ public
+fn mk_ElemType_Value(Type f0) → ElemType {
+    return variant ElemType.Value { f0 ← f0 }
+}
+
+@ public
+fn mk_ElemType_Packed(Packed f0) → ElemType {
+    return variant ElemType.Packed { f0 ← f0 }
+}
+
+@ public
+union Access {
+    Read,
+    Write,
+    ReadWrite
+}
+
+@ public
+fn mk_Access_Read() → Access {
+    return variant Access.Read
+}
+
+@ public
+fn mk_Access_Write() → Access {
+    return variant Access.Write
+}
+
+@ public
+fn mk_Access_ReadWrite() → Access {
+    return variant Access.ReadWrite
+}
+
+@ public
+union AlignFact {
+    Element,
+    Bytes {
+        u32 f0
+    }
+}
+
+@ public
+fn mk_AlignFact_Element() → AlignFact {
+    return variant AlignFact.Element
+}
+
+@ public
+fn mk_AlignFact_Bytes(u32 f0) → AlignFact {
+    return variant AlignFact.Bytes { f0 ← f0 }
+}
+
+@ public
+union BoundParam {
+    Buffer {
+        string f_name
+        ElemType elem
+        Access access
+        AlignFact align
+    },
+    Scalar {
+        string f_name
+        Record f_record
+    }
+}
+
+@ public
+fn mk_BoundParam_Buffer(string f_name, ElemType elem, Access access, AlignFact align) → BoundParam {
+    return variant BoundParam.Buffer { f_name ← f_name, elem ← elem, access ← access, align ← align }
+}
+
+@ public
+fn mk_BoundParam_Scalar(string f_name, Record f_record) → BoundParam {
+    return variant BoundParam.Scalar { f_name ← f_name, f_record ← f_record }
+}
+
+@ public
+union KernelDomain {
+    Cooperative,
+    CooperativeOuter,
+    Lane
+}
+
+@ public
+fn mk_KernelDomain_Cooperative() → KernelDomain {
+    return variant KernelDomain.Cooperative
+}
+
+@ public
+fn mk_KernelDomain_CooperativeOuter() → KernelDomain {
+    return variant KernelDomain.CooperativeOuter
+}
+
+@ public
+fn mk_KernelDomain_Lane() → KernelDomain {
+    return variant KernelDomain.Lane
+}
+
+@ public
+class Kernel {
+    mut list<Param> signature = []
+    mut KernelDomain domain
+    mut string f_name = ""
+    mut list<Param> params = []
+    mut list<SharedArray> f_shared = []
+    mut list<PrivateArray> f_private = []
+    mut list<Stmt> body = []
+    mut list<Expr> assumptions = []
+}
+
+@ public
+class Launch {
+    mut list<Size> workgroup = []
+    mut list<Size> grid = []
+}
+
+@ public
+class HalvingTree {
+}
+
+@ public
+union FoldOrder {
+    Defined {
+        u32 partials
+        HalvingTree tree
+        GridStage ∪ none grid
+    },
+    Target
+}
+
+@ public
+fn mk_FoldOrder_Defined(u32 partials, HalvingTree tree, GridStage ∪ none grid) → FoldOrder {
+    return variant FoldOrder.Defined { partials ← partials, tree ← tree, grid ← grid }
+}
+
+@ public
+fn mk_FoldOrder_Target() → FoldOrder {
+    return variant FoldOrder.Target
+}
+
+@ public
+class TargetId {
+    mut string f0 = ""
+}
+
+@ public
+class CapabilityReport {
+    mut TargetId f_target
+    mut list<Requirement> needs = []
+    mut list<Requirement> missing = []
+}
+
+@ public
+union RefusalClass {
+    Impossible,
+    NotYet,
+    Internal
+}
+
+@ public
+fn mk_RefusalClass_Impossible() → RefusalClass {
+    return variant RefusalClass.Impossible
+}
+
+@ public
+fn mk_RefusalClass_NotYet() → RefusalClass {
+    return variant RefusalClass.NotYet
+}
+
+@ public
+fn mk_RefusalClass_Internal() → RefusalClass {
+    return variant RefusalClass.Internal
+}
+
+@ public
+union PrintError {
+    Invalid {
+        list<ValidationError> f0
+    },
+    Refused {
+        CapabilityReport missing
+    },
+    NotImplemented {
+        string feature
+        string printer
+        string issue
+        RefusalClass f_class
+    },
+    RoutineStage {
+        u64 stage
+        string routine
+        string printer
+    }
+}
+
+@ public
+fn mk_PrintError_Invalid(list<ValidationError> f0) → PrintError {
+    return variant PrintError.Invalid { f0 ← f0 }
+}
+
+@ public
+fn mk_PrintError_Refused(CapabilityReport missing) → PrintError {
+    return variant PrintError.Refused { missing ← missing }
+}
+
+@ public
+fn mk_PrintError_NotImplemented(string feature, string printer, string issue, RefusalClass f_class) → PrintError {
+    return variant PrintError.NotImplemented { feature ← feature, printer ← printer, issue ← issue, f_class ← f_class }
+}
+
+@ public
+fn mk_PrintError_RoutineStage(u64 stage, string routine, string printer) → PrintError {
+    return variant PrintError.RoutineStage { stage ← stage, routine ← routine, printer ← printer }
+}
+
+@ public
+union MathFn {
+    PointwiseExtremum,
+    Abs,
+    Floor,
+    Ceil,
+    Trunc,
+    Sqrt,
+    Rsqrt,
+    Exp,
+    Exp2,
+    Log,
+    Log2,
+    Sin,
+    Cos,
+    Tanh,
+    Erf,
+    Pow,
+    Fmod,
+    Atan2,
+    Hypot,
+    Ldexp,
+    SinCos
+}
+
+@ public
+fn mk_MathFn_PointwiseExtremum() → MathFn {
+    return variant MathFn.PointwiseExtremum
+}
+
+@ public
+fn mk_MathFn_Abs() → MathFn {
+    return variant MathFn.Abs
+}
+
+@ public
+fn mk_MathFn_Floor() → MathFn {
+    return variant MathFn.Floor
+}
+
+@ public
+fn mk_MathFn_Ceil() → MathFn {
+    return variant MathFn.Ceil
+}
+
+@ public
+fn mk_MathFn_Trunc() → MathFn {
+    return variant MathFn.Trunc
+}
+
+@ public
+fn mk_MathFn_Sqrt() → MathFn {
+    return variant MathFn.Sqrt
+}
+
+@ public
+fn mk_MathFn_Rsqrt() → MathFn {
+    return variant MathFn.Rsqrt
+}
+
+@ public
+fn mk_MathFn_Exp() → MathFn {
+    return variant MathFn.Exp
+}
+
+@ public
+fn mk_MathFn_Exp2() → MathFn {
+    return variant MathFn.Exp2
+}
+
+@ public
+fn mk_MathFn_Log() → MathFn {
+    return variant MathFn.Log
+}
+
+@ public
+fn mk_MathFn_Log2() → MathFn {
+    return variant MathFn.Log2
+}
+
+@ public
+fn mk_MathFn_Sin() → MathFn {
+    return variant MathFn.Sin
+}
+
+@ public
+fn mk_MathFn_Cos() → MathFn {
+    return variant MathFn.Cos
+}
+
+@ public
+fn mk_MathFn_Tanh() → MathFn {
+    return variant MathFn.Tanh
+}
+
+@ public
+fn mk_MathFn_Erf() → MathFn {
+    return variant MathFn.Erf
+}
+
+@ public
+fn mk_MathFn_Pow() → MathFn {
+    return variant MathFn.Pow
+}
+
+@ public
+fn mk_MathFn_Fmod() → MathFn {
+    return variant MathFn.Fmod
+}
+
+@ public
+fn mk_MathFn_Atan2() → MathFn {
+    return variant MathFn.Atan2
+}
+
+@ public
+fn mk_MathFn_Hypot() → MathFn {
+    return variant MathFn.Hypot
+}
+
+@ public
+fn mk_MathFn_Ldexp() → MathFn {
+    return variant MathFn.Ldexp
+}
+
+@ public
+fn mk_MathFn_SinCos() → MathFn {
+    return variant MathFn.SinCos
+}
+
+@ public
+union RangeStorePolicy {
+    Wrapping,
+    Saturating,
+    Trapping
+}
+
+@ public
+fn mk_RangeStorePolicy_Wrapping() → RangeStorePolicy {
+    return variant RangeStorePolicy.Wrapping
+}
+
+@ public
+fn mk_RangeStorePolicy_Saturating() → RangeStorePolicy {
+    return variant RangeStorePolicy.Saturating
+}
+
+@ public
+fn mk_RangeStorePolicy_Trapping() → RangeStorePolicy {
+    return variant RangeStorePolicy.Trapping
+}
+
+@ public
+union StorePolicy {
+    Plain,
+    Wrapping,
+    Saturating,
+    Trapping,
+    Ranged {
+        RangeStorePolicy policy
+        i128 lo
+        i128 hi
+    }
+}
+
+@ public
+fn mk_StorePolicy_Plain() → StorePolicy {
+    return variant StorePolicy.Plain
+}
+
+@ public
+fn mk_StorePolicy_Wrapping() → StorePolicy {
+    return variant StorePolicy.Wrapping
+}
+
+@ public
+fn mk_StorePolicy_Saturating() → StorePolicy {
+    return variant StorePolicy.Saturating
+}
+
+@ public
+fn mk_StorePolicy_Trapping() → StorePolicy {
+    return variant StorePolicy.Trapping
+}
+
+@ public
+fn mk_StorePolicy_Ranged(RangeStorePolicy policy, i128 lo, i128 hi) → StorePolicy {
+    return variant StorePolicy.Ranged { policy ← policy, lo ← lo, hi ← hi }
+}
+
+@ public
+union FoldScope {
+    Serial,
+    Subgroup,
+    Workgroup,
+    Grid
+}
+
+@ public
+fn mk_FoldScope_Serial() → FoldScope {
+    return variant FoldScope.Serial
+}
+
+@ public
+fn mk_FoldScope_Subgroup() → FoldScope {
+    return variant FoldScope.Subgroup
+}
+
+@ public
+fn mk_FoldScope_Workgroup() → FoldScope {
+    return variant FoldScope.Workgroup
+}
+
+@ public
+fn mk_FoldScope_Grid() → FoldScope {
+    return variant FoldScope.Grid
+}
+
+@ public
+union FoldOp {
+    Sum,
+    Product,
+    Max,
+    Min,
+    ArgMax,
+    ArgMin,
+    All,
+    Any,
+    Count,
+    Mean
+}
+
+@ public
+fn mk_FoldOp_Sum() → FoldOp {
+    return variant FoldOp.Sum
+}
+
+@ public
+fn mk_FoldOp_Product() → FoldOp {
+    return variant FoldOp.Product
+}
+
+@ public
+fn mk_FoldOp_Max() → FoldOp {
+    return variant FoldOp.Max
+}
+
+@ public
+fn mk_FoldOp_Min() → FoldOp {
+    return variant FoldOp.Min
+}
+
+@ public
+fn mk_FoldOp_ArgMax() → FoldOp {
+    return variant FoldOp.ArgMax
+}
+
+@ public
+fn mk_FoldOp_ArgMin() → FoldOp {
+    return variant FoldOp.ArgMin
+}
+
+@ public
+fn mk_FoldOp_All() → FoldOp {
+    return variant FoldOp.All
+}
+
+@ public
+fn mk_FoldOp_Any() → FoldOp {
+    return variant FoldOp.Any
+}
+
+@ public
+fn mk_FoldOp_Count() → FoldOp {
+    return variant FoldOp.Count
+}
+
+@ public
+fn mk_FoldOp_Mean() → FoldOp {
+    return variant FoldOp.Mean
+}
+
+@ public
+union AccessWidth {
+    W1,
+    W2,
+    W4
+}
+
+@ public
+fn mk_AccessWidth_W1() → AccessWidth {
+    return variant AccessWidth.W1
+}
+
+@ public
+fn mk_AccessWidth_W2() → AccessWidth {
+    return variant AccessWidth.W2
+}
+
+@ public
+fn mk_AccessWidth_W4() → AccessWidth {
+    return variant AccessWidth.W4
+}
+
+@ public
+union DecimalRounding {
+    Trunc,
+    Floor,
+    Ceil,
+    HalfEven
+}
+
+@ public
+fn mk_DecimalRounding_Trunc() → DecimalRounding {
+    return variant DecimalRounding.Trunc
+}
+
+@ public
+fn mk_DecimalRounding_Floor() → DecimalRounding {
+    return variant DecimalRounding.Floor
+}
+
+@ public
+fn mk_DecimalRounding_Ceil() → DecimalRounding {
+    return variant DecimalRounding.Ceil
+}
+
+@ public
+fn mk_DecimalRounding_HalfEven() → DecimalRounding {
+    return variant DecimalRounding.HalfEven
+}
+
+@ public
+union Param {
+    Buffer {
+        string f_name
+        ElemType elem
+        Access access
+        AlignFact align
+    },
+    Extent {
+        string buffer
+        u8 f_axis
+    },
+    Scalar {
+        string f_name
+        Type ty
+    },
+    Range {
+        string f_name
+    },
+    SlabOrigin {
+        string buffer
+    },
+    Constants {
+        string f_name
+        list<ConstantSlot> slots
+    }
+}
+
+@ public
+fn mk_Param_Buffer(string f_name, ElemType elem, Access access, AlignFact align) → Param {
+    return variant Param.Buffer { f_name ← f_name, elem ← elem, access ← access, align ← align }
+}
+
+@ public
+fn mk_Param_Extent(string buffer, u8 f_axis) → Param {
+    return variant Param.Extent { buffer ← buffer, f_axis ← f_axis }
+}
+
+@ public
+fn mk_Param_Scalar(string f_name, Type ty) → Param {
+    return variant Param.Scalar { f_name ← f_name, ty ← ty }
+}
+
+@ public
+fn mk_Param_Range(string f_name) → Param {
+    return variant Param.Range { f_name ← f_name }
+}
+
+@ public
+fn mk_Param_SlabOrigin(string buffer) → Param {
+    return variant Param.SlabOrigin { buffer ← buffer }
+}
+
+@ public
+fn mk_Param_Constants(string f_name, list<ConstantSlot> slots) → Param {
+    return variant Param.Constants { f_name ← f_name, slots ← slots }
+}
+
+@ public
+class VarId {
+    mut u32 f0 = 0
+}
+
+@ public
+union ArithOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    And,
+    Or,
+    WrapAdd,
+    WrapSub,
+    WrapMul,
+    WrapShl
+}
+
+@ public
+fn mk_ArithOp_Add() → ArithOp {
+    return variant ArithOp.Add
+}
+
+@ public
+fn mk_ArithOp_Sub() → ArithOp {
+    return variant ArithOp.Sub
+}
+
+@ public
+fn mk_ArithOp_Mul() → ArithOp {
+    return variant ArithOp.Mul
+}
+
+@ public
+fn mk_ArithOp_Div() → ArithOp {
+    return variant ArithOp.Div
+}
+
+@ public
+fn mk_ArithOp_Rem() → ArithOp {
+    return variant ArithOp.Rem
+}
+
+@ public
+fn mk_ArithOp_BitAnd() → ArithOp {
+    return variant ArithOp.BitAnd
+}
+
+@ public
+fn mk_ArithOp_BitOr() → ArithOp {
+    return variant ArithOp.BitOr
+}
+
+@ public
+fn mk_ArithOp_BitXor() → ArithOp {
+    return variant ArithOp.BitXor
+}
+
+@ public
+fn mk_ArithOp_Shl() → ArithOp {
+    return variant ArithOp.Shl
+}
+
+@ public
+fn mk_ArithOp_Shr() → ArithOp {
+    return variant ArithOp.Shr
+}
+
+@ public
+fn mk_ArithOp_And() → ArithOp {
+    return variant ArithOp.And
+}
+
+@ public
+fn mk_ArithOp_Or() → ArithOp {
+    return variant ArithOp.Or
+}
+
+@ public
+fn mk_ArithOp_WrapAdd() → ArithOp {
+    return variant ArithOp.WrapAdd
+}
+
+@ public
+fn mk_ArithOp_WrapSub() → ArithOp {
+    return variant ArithOp.WrapSub
+}
+
+@ public
+fn mk_ArithOp_WrapMul() → ArithOp {
+    return variant ArithOp.WrapMul
+}
+
+@ public
+fn mk_ArithOp_WrapShl() → ArithOp {
+    return variant ArithOp.WrapShl
+}
+
+@ public
+union Rounding {
+    NearestEven,
+    TowardZero
+}
+
+@ public
+fn mk_Rounding_NearestEven() → Rounding {
+    return variant Rounding.NearestEven
+}
+
+@ public
+fn mk_Rounding_TowardZero() → Rounding {
+    return variant Rounding.TowardZero
+}
+
+@ public
+union CompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge
+}
+
+@ public
+fn mk_CompareOp_Eq() → CompareOp {
+    return variant CompareOp.Eq
+}
+
+@ public
+fn mk_CompareOp_Ne() → CompareOp {
+    return variant CompareOp.Ne
+}
+
+@ public
+fn mk_CompareOp_Lt() → CompareOp {
+    return variant CompareOp.Lt
+}
+
+@ public
+fn mk_CompareOp_Le() → CompareOp {
+    return variant CompareOp.Le
+}
+
+@ public
+fn mk_CompareOp_Gt() → CompareOp {
+    return variant CompareOp.Gt
+}
+
+@ public
+fn mk_CompareOp_Ge() → CompareOp {
+    return variant CompareOp.Ge
+}
+
+@ public
+union Constant {
+    Bool {
+        bool f0
+    },
+    Int {
+        ScalarType ty
+        i128 f_value
+    },
+    Float {
+        ScalarType ty
+        f64 f_value
+    }
+}
+
+@ public
+fn mk_Constant_Bool(bool f0) → Constant {
+    return variant Constant.Bool { f0 ← f0 }
+}
+
+@ public
+fn mk_Constant_Int(ScalarType ty, i128 f_value) → Constant {
+    return variant Constant.Int { ty ← ty, f_value ← f_value }
+}
+
+@ public
+fn mk_Constant_Float(ScalarType ty, f64 f_value) → Constant {
+    return variant Constant.Float { ty ← ty, f_value ← f_value }
+}
+
+@ public
+union UnaryOp {
+    Neg,
+    Not,
+    BitNot
+}
+
+@ public
+fn mk_UnaryOp_Neg() → UnaryOp {
+    return variant UnaryOp.Neg
+}
+
+@ public
+fn mk_UnaryOp_Not() → UnaryOp {
+    return variant UnaryOp.Not
+}
+
+@ public
+fn mk_UnaryOp_BitNot() → UnaryOp {
+    return variant UnaryOp.BitNot
+}
+
+@ public
+union FloatBits {
+    Half,
+    Brain
+}
+
+@ public
+fn mk_FloatBits_Half() → FloatBits {
+    return variant FloatBits.Half
+}
+
+@ public
+fn mk_FloatBits_Brain() → FloatBits {
+    return variant FloatBits.Brain
+}
+
+@ public
+union DotOrder {
+    Target
+}
+
+@ public
+fn mk_DotOrder_Target() → DotOrder {
+    return variant DotOrder.Target
+}
+
+@ public
+union WordOp {
+    Add,
+    Sub,
+    Mul,
+    Shl
+}
+
+@ public
+fn mk_WordOp_Add() → WordOp {
+    return variant WordOp.Add
+}
+
+@ public
+fn mk_WordOp_Sub() → WordOp {
+    return variant WordOp.Sub
+}
+
+@ public
+fn mk_WordOp_Mul() → WordOp {
+    return variant WordOp.Mul
+}
+
+@ public
+fn mk_WordOp_Shl() → WordOp {
+    return variant WordOp.Shl
+}
+
+@ public
+union DecimalOp {
+    Widen,
+    FromInt,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Neg,
+    Sqrt,
+    Compare {
+        CompareOp f0
+    },
+    IsBad,
+    Store,
+    ToInt {
+        DecimalRounding mode
+        ScalarType to
+    },
+    Mantissa {
+        ScalarType f0
+    }
+}
+
+@ public
+fn mk_DecimalOp_Widen() → DecimalOp {
+    return variant DecimalOp.Widen
+}
+
+@ public
+fn mk_DecimalOp_FromInt() → DecimalOp {
+    return variant DecimalOp.FromInt
+}
+
+@ public
+fn mk_DecimalOp_Add() → DecimalOp {
+    return variant DecimalOp.Add
+}
+
+@ public
+fn mk_DecimalOp_Sub() → DecimalOp {
+    return variant DecimalOp.Sub
+}
+
+@ public
+fn mk_DecimalOp_Mul() → DecimalOp {
+    return variant DecimalOp.Mul
+}
+
+@ public
+fn mk_DecimalOp_Div() → DecimalOp {
+    return variant DecimalOp.Div
+}
+
+@ public
+fn mk_DecimalOp_Neg() → DecimalOp {
+    return variant DecimalOp.Neg
+}
+
+@ public
+fn mk_DecimalOp_Sqrt() → DecimalOp {
+    return variant DecimalOp.Sqrt
+}
+
+@ public
+fn mk_DecimalOp_Compare(CompareOp f0) → DecimalOp {
+    return variant DecimalOp.Compare { f0 ← f0 }
+}
+
+@ public
+fn mk_DecimalOp_IsBad() → DecimalOp {
+    return variant DecimalOp.IsBad
+}
+
+@ public
+fn mk_DecimalOp_Store() → DecimalOp {
+    return variant DecimalOp.Store
+}
+
+@ public
+fn mk_DecimalOp_ToInt(DecimalRounding mode, ScalarType to) → DecimalOp {
+    return variant DecimalOp.ToInt { mode ← mode, to ← to }
+}
+
+@ public
+fn mk_DecimalOp_Mantissa(ScalarType f0) → DecimalOp {
+    return variant DecimalOp.Mantissa { f0 ← f0 }
+}
+
+@ public
+union Axis {
+    X,
+    Y,
+    Z
+}
+
+@ public
+fn mk_Axis_X() → Axis {
+    return variant Axis.X
+}
+
+@ public
+fn mk_Axis_Y() → Axis {
+    return variant Axis.Y
+}
+
+@ public
+fn mk_Axis_Z() → Axis {
+    return variant Axis.Z
+}
+
+@ public
+union Expr {
+    Const {
+        Constant f0
+    },
+    Var {
+        VarId f0
+    },
+    ScalarOf {
+        string f0
+    },
+    FieldOf {
+        string f_param
+        string f_field
+    },
+    Unary {
+        UnaryOp f0
+        Expr f1
+    },
+    Arith {
+        ArithOp f0
+        Expr f1
+        Expr f2
+    },
+    Fma {
+        Expr f0
+        Expr f1
+        Expr f2
+    },
+    Compare {
+        CompareOp f0
+        Expr f1
+        Expr f2
+    },
+    Select {
+        Expr cond
+        Expr f_then
+        Expr otherwise
+    },
+    Convert {
+        Expr f_value
+        ScalarType to
+        StorePolicy policy
+        Rounding rounding
+    },
+    Math {
+        MathFn func
+        list<Expr> f_args
+    },
+    Load {
+        Place f_from
+        AccessWidth width
+        AlignFact align
+    },
+    PackedLoad {
+        Place f_from
+        AccessWidth width
+        AlignFact align
+    },
+    IntDot {
+        Expr a
+        Expr b
+        Expr acc
+        bool a_signed
+        bool b_signed
+    },
+    Bitcast {
+        Expr f_value
+        ScalarType to
+    },
+    FloatFromBits {
+        Expr f_bits
+        FloatBits f_format
+    },
+    FloatToBits {
+        Expr f_value
+        FloatBits f_format
+    },
+    Extract {
+        Expr f_vector
+        u8 f_lane
+    },
+    Pack {
+        list<Expr> lanes
+    },
+    Dot {
+        Expr a
+        Expr b
+        AccessWidth width
+        DotOrder f_order
+    },
+    MulHi {
+        Expr f0
+        Expr f1
+    },
+    Word {
+        WordOp op
+        ScalarType carrier
+        Expr a
+        Expr b
+    },
+    Overflows {
+        WordOp op
+        ScalarType carrier
+        Expr a
+        Expr b
+    },
+    Decimal {
+        DecimalOp op
+        list<Expr> f_args
+    },
+    SubgroupBroadcast {
+        Expr f_value
+        Expr f_lane
+    },
+    WorkgroupBroadcast {
+        Expr f_value
+    },
+    SubgroupShuffle {
+        Expr f_value
+        Expr src_lane
+    },
+    ThreadId {
+        Axis f0
+    },
+    GroupId {
+        Axis f0
+    },
+    GroupSize {
+        Axis f0
+    },
+    SubgroupLane,
+    SubgroupWidth,
+    ExtentOf {
+        string buffer
+        u8 f_axis
+    },
+    RangeOf {
+        string f0
+    },
+    SlabOriginOf {
+        string f0
+    }
+}
+
+@ public
+fn mk_Expr_Const(Constant f0) → Expr {
+    return variant Expr.Const { f0 ← f0 }
+}
+
+@ public
+fn mk_Expr_Var(VarId f0) → Expr {
+    return variant Expr.Var { f0 ← f0 }
+}
+
+@ public
+fn mk_Expr_ScalarOf(string f0) → Expr {
+    return variant Expr.ScalarOf { f0 ← f0 }
+}
+
+@ public
+fn mk_Expr_FieldOf(string f_param, string f_field) → Expr {
+    return variant Expr.FieldOf { f_param ← f_param, f_field ← f_field }
+}
+
+@ public
+fn mk_Expr_Unary(UnaryOp f0, Expr f1) → Expr {
+    return variant Expr.Unary { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Expr_Arith(ArithOp f0, Expr f1, Expr f2) → Expr {
+    return variant Expr.Arith { f0 ← f0, f1 ← f1, f2 ← f2 }
+}
+
+@ public
+fn mk_Expr_Fma(Expr f0, Expr f1, Expr f2) → Expr {
+    return variant Expr.Fma { f0 ← f0, f1 ← f1, f2 ← f2 }
+}
+
+@ public
+fn mk_Expr_Compare(CompareOp f0, Expr f1, Expr f2) → Expr {
+    return variant Expr.Compare { f0 ← f0, f1 ← f1, f2 ← f2 }
+}
+
+@ public
+fn mk_Expr_Select(Expr cond, Expr f_then, Expr otherwise) → Expr {
+    return variant Expr.Select { cond ← cond, f_then ← f_then, otherwise ← otherwise }
+}
+
+@ public
+fn mk_Expr_Convert(Expr f_value, ScalarType to, StorePolicy policy, Rounding rounding) → Expr {
+    return variant Expr.Convert { f_value ← f_value, to ← to, policy ← policy, rounding ← rounding }
+}
+
+@ public
+fn mk_Expr_Math(MathFn func, list<Expr> f_args) → Expr {
+    return variant Expr.Math { func ← func, f_args ← f_args }
+}
+
+@ public
+fn mk_Expr_Load(Place f_from, AccessWidth width, AlignFact align) → Expr {
+    return variant Expr.Load { f_from ← f_from, width ← width, align ← align }
+}
+
+@ public
+fn mk_Expr_PackedLoad(Place f_from, AccessWidth width, AlignFact align) → Expr {
+    return variant Expr.PackedLoad { f_from ← f_from, width ← width, align ← align }
+}
+
+@ public
+fn mk_Expr_IntDot(Expr a, Expr b, Expr acc, bool a_signed, bool b_signed) → Expr {
+    return variant Expr.IntDot { a ← a, b ← b, acc ← acc, a_signed ← a_signed, b_signed ← b_signed }
+}
+
+@ public
+fn mk_Expr_Bitcast(Expr f_value, ScalarType to) → Expr {
+    return variant Expr.Bitcast { f_value ← f_value, to ← to }
+}
+
+@ public
+fn mk_Expr_FloatFromBits(Expr f_bits, FloatBits f_format) → Expr {
+    return variant Expr.FloatFromBits { f_bits ← f_bits, f_format ← f_format }
+}
+
+@ public
+fn mk_Expr_FloatToBits(Expr f_value, FloatBits f_format) → Expr {
+    return variant Expr.FloatToBits { f_value ← f_value, f_format ← f_format }
+}
+
+@ public
+fn mk_Expr_Extract(Expr f_vector, u8 f_lane) → Expr {
+    return variant Expr.Extract { f_vector ← f_vector, f_lane ← f_lane }
+}
+
+@ public
+fn mk_Expr_Pack(list<Expr> lanes) → Expr {
+    return variant Expr.Pack { lanes ← lanes }
+}
+
+@ public
+fn mk_Expr_Dot(Expr a, Expr b, AccessWidth width, DotOrder f_order) → Expr {
+    return variant Expr.Dot { a ← a, b ← b, width ← width, f_order ← f_order }
+}
+
+@ public
+fn mk_Expr_MulHi(Expr f0, Expr f1) → Expr {
+    return variant Expr.MulHi { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Expr_Word(WordOp op, ScalarType carrier, Expr a, Expr b) → Expr {
+    return variant Expr.Word { op ← op, carrier ← carrier, a ← a, b ← b }
+}
+
+@ public
+fn mk_Expr_Overflows(WordOp op, ScalarType carrier, Expr a, Expr b) → Expr {
+    return variant Expr.Overflows { op ← op, carrier ← carrier, a ← a, b ← b }
+}
+
+@ public
+fn mk_Expr_Decimal(DecimalOp op, list<Expr> f_args) → Expr {
+    return variant Expr.Decimal { op ← op, f_args ← f_args }
+}
+
+@ public
+fn mk_Expr_SubgroupBroadcast(Expr f_value, Expr f_lane) → Expr {
+    return variant Expr.SubgroupBroadcast { f_value ← f_value, f_lane ← f_lane }
+}
+
+@ public
+fn mk_Expr_WorkgroupBroadcast(Expr f_value) → Expr {
+    return variant Expr.WorkgroupBroadcast { f_value ← f_value }
+}
+
+@ public
+fn mk_Expr_SubgroupShuffle(Expr f_value, Expr src_lane) → Expr {
+    return variant Expr.SubgroupShuffle { f_value ← f_value, src_lane ← src_lane }
+}
+
+@ public
+fn mk_Expr_ThreadId(Axis f0) → Expr {
+    return variant Expr.ThreadId { f0 ← f0 }
+}
+
+@ public
+fn mk_Expr_GroupId(Axis f0) → Expr {
+    return variant Expr.GroupId { f0 ← f0 }
+}
+
+@ public
+fn mk_Expr_GroupSize(Axis f0) → Expr {
+    return variant Expr.GroupSize { f0 ← f0 }
+}
+
+@ public
+fn mk_Expr_SubgroupLane() → Expr {
+    return variant Expr.SubgroupLane
+}
+
+@ public
+fn mk_Expr_SubgroupWidth() → Expr {
+    return variant Expr.SubgroupWidth
+}
+
+@ public
+fn mk_Expr_ExtentOf(string buffer, u8 f_axis) → Expr {
+    return variant Expr.ExtentOf { buffer ← buffer, f_axis ← f_axis }
+}
+
+@ public
+fn mk_Expr_RangeOf(string f0) → Expr {
+    return variant Expr.RangeOf { f0 ← f0 }
+}
+
+@ public
+fn mk_Expr_SlabOriginOf(string f0) → Expr {
+    return variant Expr.SlabOriginOf { f0 ← f0 }
+}
+
+@ public
+union Place {
+    Buffer {
+        string f_param
+        Expr index
+    },
+    Shared {
+        string array
+        Expr index
+    },
+    Private {
+        string array
+        Expr index
+    },
+    Scratch {
+        string f_name
+        Expr index
+    }
+}
+
+@ public
+fn mk_Place_Buffer(string f_param, Expr index) → Place {
+    return variant Place.Buffer { f_param ← f_param, index ← index }
+}
+
+@ public
+fn mk_Place_Shared(string array, Expr index) → Place {
+    return variant Place.Shared { array ← array, index ← index }
+}
+
+@ public
+fn mk_Place_Private(string array, Expr index) → Place {
+    return variant Place.Private { array ← array, index ← index }
+}
+
+@ public
+fn mk_Place_Scratch(string f_name, Expr index) → Place {
+    return variant Place.Scratch { f_name ← f_name, index ← index }
+}
+
+@ public
+union Size {
+    Literal {
+        u64 f0
+    },
+    Extent {
+        string buffer
+        u8 f_axis
+    },
+    Add {
+        Size f0
+        Size f1
+    },
+    Sub {
+        Size f0
+        Size f1
+    },
+    Mul {
+        Size f0
+        Size f1
+    },
+    DivCeil {
+        Size f0
+        Size f1
+    },
+    RoundDown {
+        Size f_value
+        Size multiple
+    },
+    Min {
+        Size f0
+        Size f1
+    },
+    Max {
+        Size f0
+        Size f1
+    }
+}
+
+@ public
+fn mk_Size_Literal(u64 f0) → Size {
+    return variant Size.Literal { f0 ← f0 }
+}
+
+@ public
+fn mk_Size_Extent(string buffer, u8 f_axis) → Size {
+    return variant Size.Extent { buffer ← buffer, f_axis ← f_axis }
+}
+
+@ public
+fn mk_Size_Add(Size f0, Size f1) → Size {
+    return variant Size.Add { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Size_Sub(Size f0, Size f1) → Size {
+    return variant Size.Sub { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Size_Mul(Size f0, Size f1) → Size {
+    return variant Size.Mul { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Size_DivCeil(Size f0, Size f1) → Size {
+    return variant Size.DivCeil { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Size_RoundDown(Size f_value, Size multiple) → Size {
+    return variant Size.RoundDown { f_value ← f_value, multiple ← multiple }
+}
+
+@ public
+fn mk_Size_Min(Size f0, Size f1) → Size {
+    return variant Size.Min { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+fn mk_Size_Max(Size f0, Size f1) → Size {
+    return variant Size.Max { f0 ← f0, f1 ← f1 }
+}
+
+@ public
+union AtomicOp {
+    Add,
+    Min,
+    Max,
+    And,
+    Or,
+    Xor,
+    Exchange,
+    CompareExchange
+}
+
+@ public
+fn mk_AtomicOp_Add() → AtomicOp {
+    return variant AtomicOp.Add
+}
+
+@ public
+fn mk_AtomicOp_Min() → AtomicOp {
+    return variant AtomicOp.Min
+}
+
+@ public
+fn mk_AtomicOp_Max() → AtomicOp {
+    return variant AtomicOp.Max
+}
+
+@ public
+fn mk_AtomicOp_And() → AtomicOp {
+    return variant AtomicOp.And
+}
+
+@ public
+fn mk_AtomicOp_Or() → AtomicOp {
+    return variant AtomicOp.Or
+}
+
+@ public
+fn mk_AtomicOp_Xor() → AtomicOp {
+    return variant AtomicOp.Xor
+}
+
+@ public
+fn mk_AtomicOp_Exchange() → AtomicOp {
+    return variant AtomicOp.Exchange
+}
+
+@ public
+fn mk_AtomicOp_CompareExchange() → AtomicOp {
+    return variant AtomicOp.CompareExchange
+}
+
+@ public
+union Scope {
+    Workgroup,
+    Device
+}
+
+@ public
+fn mk_Scope_Workgroup() → Scope {
+    return variant Scope.Workgroup
+}
+
+@ public
+fn mk_Scope_Device() → Scope {
+    return variant Scope.Device
+}
+
+@ public
+union MemoryOrder {
+    Relaxed,
+    Acquire,
+    Release,
+    AcquireRelease
+}
+
+@ public
+fn mk_MemoryOrder_Relaxed() → MemoryOrder {
+    return variant MemoryOrder.Relaxed
+}
+
+@ public
+fn mk_MemoryOrder_Acquire() → MemoryOrder {
+    return variant MemoryOrder.Acquire
+}
+
+@ public
+fn mk_MemoryOrder_Release() → MemoryOrder {
+    return variant MemoryOrder.Release
+}
+
+@ public
+fn mk_MemoryOrder_AcquireRelease() → MemoryOrder {
+    return variant MemoryOrder.AcquireRelease
+}
+
+@ public
+class Domain {
+    mut Size f_count
+    mut VarId index
+    mut Expr elem
+}
+
+@ public
+class Fold {
+    mut FoldOp op
+    mut ScalarType ty
+    mut Domain domain
+    mut FoldScope scope
+    mut FoldOrder f_order
+    mut VarId result
+}
+
+@ public
+union ScanOp {
+    Sum,
+    Product,
+    Max,
+    Min
+}
+
+@ public
+fn mk_ScanOp_Sum() → ScanOp {
+    return variant ScanOp.Sum
+}
+
+@ public
+fn mk_ScanOp_Product() → ScanOp {
+    return variant ScanOp.Product
+}
+
+@ public
+fn mk_ScanOp_Max() → ScanOp {
+    return variant ScanOp.Max
+}
+
+@ public
+fn mk_ScanOp_Min() → ScanOp {
+    return variant ScanOp.Min
+}
+
+@ public
+union ScanTotal {
+    Inclusive,
+    Exclusive
+}
+
+@ public
+fn mk_ScanTotal_Inclusive() → ScanTotal {
+    return variant ScanTotal.Inclusive
+}
+
+@ public
+fn mk_ScanTotal_Exclusive() → ScanTotal {
+    return variant ScanTotal.Exclusive
+}
+
+@ public
+union SlotOrder {
+    Ascending,
+    Halving
+}
+
+@ public
+fn mk_SlotOrder_Ascending() → SlotOrder {
+    return variant SlotOrder.Ascending
+}
+
+@ public
+fn mk_SlotOrder_Halving() → SlotOrder {
+    return variant SlotOrder.Halving
+}
+
+@ public
+union ScanOrder {
+    Blocked {
+        Size block
+        SlotOrder carry_order
+    },
+    TwoLevel {
+        Size block
+        Size group
+        SlotOrder carry_order
+    }
+}
+
+@ public
+fn mk_ScanOrder_Blocked(Size block, SlotOrder carry_order) → ScanOrder {
+    return variant ScanOrder.Blocked { block ← block, carry_order ← carry_order }
+}
+
+@ public
+fn mk_ScanOrder_TwoLevel(Size block, Size group, SlotOrder carry_order) → ScanOrder {
+    return variant ScanOrder.TwoLevel { block ← block, group ← group, carry_order ← carry_order }
+}
+
+@ public
+class Scan {
+    mut ScanOp op
+    mut ScanTotal f_total
+    mut Domain domain
+    mut ScanOrder f_order
+    mut Place output
+}
+
+@ public
+class FragId {
+    mut u32 f0 = 0
+}
+
+@ public
+class FragShape {
+    mut u8 m = 0
+    mut u8 n = 0
+    mut u8 k = 0
+}
+
+@ public
+class FragmentSpec {
+    mut ScalarType elem
+    mut FragShape shape
+}
+
+@ public
+class FaultRecord {
+    mut u32 f_code = 0
+    mut Expr ∪ none detail
+}
+
+@ public
+union Stmt {
+    Let {
+        VarId var
+        Expr f_value
+    },
+    Var {
+        VarId var
+        Type ty
+    },
+    Assign {
+        VarId var
+        Expr f_value
+    },
+    Store {
+        Place f_target
+        Expr f_value
+        AccessWidth width
+        StorePolicy policy
+        AlignFact align
+    },
+    If {
+        Expr cond
+        list<Stmt> then_block
+        list<Stmt> else_block
+    },
+    For {
+        VarId var
+        Expr f_from
+        Expr to
+        Size f_step
+        SerialLaw ∪ none law
+        list<Stmt> body
+    },
+    Loop {
+        list<Stmt> body
+    },
+    Break,
+    Return,
+    Barrier,
+    Atomic {
+        AtomicOp op
+        Place f_target
+        Expr f_value
+        Expr ∪ none expected
+        Scope scope
+        MemoryOrder f_order
+        VarId ∪ none result
+    },
+    Fence {
+        Scope scope
+        MemoryOrder f_order
+    },
+    Fold {
+        Fold f0
+    },
+    Scan {
+        Scan f0
+    },
+    FragFill {
+        FragId frag
+        FragmentSpec spec
+        Expr f_value
+    },
+    FragLoad {
+        FragId frag
+        FragmentSpec spec
+        Place f_from
+        Expr pitch
+        bool transpose
+    },
+    FragStore {
+        FragId frag
+        Place to
+        Expr pitch
+        FragEpilogue ∪ none epilogue
+    },
+    TileMma {
+        FragmentSpec spec
+        FragId a
+        FragId b
+        FragId acc
+    },
+    Matmul2d {
+        u16 tile_m
+        u16 tile_n
+        u8 simdgroups
+        bool transpose_right
+        ScalarType elem
+        ScalarType acc
+        ScalarType out_elem
+        Place a
+        Place b
+        Place c
+        Expr m
+        Expr n
+        Expr k
+        Expr tile_row
+        Expr tile_col
+    },
+    Fault {
+        FaultRecord f0
+    }
+}
+
+@ public
+fn mk_Stmt_Let(VarId var, Expr f_value) → Stmt {
+    return variant Stmt.Let { var ← var, f_value ← f_value }
+}
+
+@ public
+fn mk_Stmt_Var(VarId var, Type ty) → Stmt {
+    return variant Stmt.Var { var ← var, ty ← ty }
+}
+
+@ public
+fn mk_Stmt_Assign(VarId var, Expr f_value) → Stmt {
+    return variant Stmt.Assign { var ← var, f_value ← f_value }
+}
+
+@ public
+fn mk_Stmt_Store(Place f_target, Expr f_value, AccessWidth width, StorePolicy policy, AlignFact align) → Stmt {
+    return variant Stmt.Store { f_target ← f_target, f_value ← f_value, width ← width, policy ← policy, align ← align }
+}
+
+@ public
+fn mk_Stmt_If(Expr cond, list<Stmt> then_block, list<Stmt> else_block) → Stmt {
+    return variant Stmt.If { cond ← cond, then_block ← then_block, else_block ← else_block }
+}
+
+@ public
+fn mk_Stmt_For(VarId var, Expr f_from, Expr to, Size f_step, SerialLaw ∪ none law, list<Stmt> body) → Stmt {
+    return variant Stmt.For { var ← var, f_from ← f_from, to ← to, f_step ← f_step, law ← law, body ← body }
+}
+
+@ public
+fn mk_Stmt_Loop(list<Stmt> body) → Stmt {
+    return variant Stmt.Loop { body ← body }
+}
+
+@ public
+fn mk_Stmt_Break() → Stmt {
+    return variant Stmt.Break
+}
+
+@ public
+fn mk_Stmt_Return() → Stmt {
+    return variant Stmt.Return
+}
+
+@ public
+fn mk_Stmt_Barrier() → Stmt {
+    return variant Stmt.Barrier
+}
+
+@ public
+fn mk_Stmt_Atomic(AtomicOp op, Place f_target, Expr f_value, Expr ∪ none expected, Scope scope, MemoryOrder f_order, VarId ∪ none result) → Stmt {
+    return variant Stmt.Atomic { op ← op, f_target ← f_target, f_value ← f_value, expected ← expected, scope ← scope, f_order ← f_order, result ← result }
+}
+
+@ public
+fn mk_Stmt_Fence(Scope scope, MemoryOrder f_order) → Stmt {
+    return variant Stmt.Fence { scope ← scope, f_order ← f_order }
+}
+
+@ public
+fn mk_Stmt_Fold(Fold f0) → Stmt {
+    return variant Stmt.Fold { f0 ← f0 }
+}
+
+@ public
+fn mk_Stmt_Scan(Scan f0) → Stmt {
+    return variant Stmt.Scan { f0 ← f0 }
+}
+
+@ public
+fn mk_Stmt_FragFill(FragId frag, FragmentSpec spec, Expr f_value) → Stmt {
+    return variant Stmt.FragFill { frag ← frag, spec ← spec, f_value ← f_value }
+}
+
+@ public
+fn mk_Stmt_FragLoad(FragId frag, FragmentSpec spec, Place f_from, Expr pitch, bool transpose) → Stmt {
+    return variant Stmt.FragLoad { frag ← frag, spec ← spec, f_from ← f_from, pitch ← pitch, transpose ← transpose }
+}
+
+@ public
+fn mk_Stmt_FragStore(FragId frag, Place to, Expr pitch, FragEpilogue ∪ none epilogue) → Stmt {
+    return variant Stmt.FragStore { frag ← frag, to ← to, pitch ← pitch, epilogue ← epilogue }
+}
+
+@ public
+fn mk_Stmt_TileMma(FragmentSpec spec, FragId a, FragId b, FragId acc) → Stmt {
+    return variant Stmt.TileMma { spec ← spec, a ← a, b ← b, acc ← acc }
+}
+
+@ public
+fn mk_Stmt_Matmul2d(u16 tile_m, u16 tile_n, u8 simdgroups, bool transpose_right, ScalarType elem, ScalarType acc, ScalarType out_elem, Place a, Place b, Place c, Expr m, Expr n, Expr k, Expr tile_row, Expr tile_col) → Stmt {
+    return variant Stmt.Matmul2d { tile_m ← tile_m, tile_n ← tile_n, simdgroups ← simdgroups, transpose_right ← transpose_right, elem ← elem, acc ← acc, out_elem ← out_elem, a ← a, b ← b, c ← c, m ← m, n ← n, k ← k, tile_row ← tile_row, tile_col ← tile_col }
+}
+
+@ public
+fn mk_Stmt_Fault(FaultRecord f0) → Stmt {
+    return variant Stmt.Fault { f0 ← f0 }
+}
+
+@ public
+union Result_void_PrintError {
+    Ok,
+    Err {
+        PrintError f0
+    }
+}
+
+@ public
+fn mk_Result_void_PrintError_Ok() → Result_void_PrintError {
+    return variant Result_void_PrintError.Ok
+}
+
+@ public
+fn mk_Result_void_PrintError_Err(PrintError f0) → Result_void_PrintError {
+    return variant Result_void_PrintError.Err { f0 ← f0 }
+}
+
+@ public
+union ConstantSlot {
+    Window {
+        string f0
+    },
+    SlabOrigin {
+        string buffer
+    }
+}
+
+@ public
+fn mk_ConstantSlot_Window(string f0) → ConstantSlot {
+    return variant ConstantSlot.Window { f0 ← f0 }
+}
+
+@ public
+fn mk_ConstantSlot_SlabOrigin(string buffer) → ConstantSlot {
+    return variant ConstantSlot.SlabOrigin { buffer ← buffer }
+}
+
+@ public
+class SharedArray {
+    mut string f_name = ""
+    mut Type elem
+    mut Size len
+    mut u32 ∪ none stride
+    mut u64 ∪ none max_len
+}
+
+@ public
+class PrivateArray {
+    mut string f_name = ""
+    mut Type elem
+    mut Size len
+    mut u64 ∪ none max_len
+    mut list<Constant> ∪ none init
+}
+
+@ public
+union ScratchInit {
+    Zero,
+    Undefined
+}
+
+@ public
+fn mk_ScratchInit_Zero() → ScratchInit {
+    return variant ScratchInit.Zero
+}
+
+@ public
+fn mk_ScratchInit_Undefined() → ScratchInit {
+    return variant ScratchInit.Undefined
+}
+
+@ public
+class Scratch {
+    mut string f_name = ""
+    mut Type elem
+    mut Size len
+    mut ScratchInit init
+}
+
+@ public
+class GridStage {
+    mut Size partials
+    mut SlotOrder combine
+}
+
+@ public
+class ExtentMap {
+    mut list<ExtentBinding> entries = []
+}
+
+@ public
+union Determinism {
+    Bounded,
+    Deterministic
+}
+
+@ public
+fn mk_Determinism_Bounded() → Determinism {
+    return variant Determinism.Bounded
+}
+
+@ public
+fn mk_Determinism_Deterministic() → Determinism {
+    return variant Determinism.Deterministic
+}
+
+@ public
+union KernelTier {
+    Default,
+    Relaxed,
+    Unsafe
+}
+
+@ public
+fn mk_KernelTier_Default() → KernelTier {
+    return variant KernelTier.Default
+}
+
+@ public
+fn mk_KernelTier_Relaxed() → KernelTier {
+    return variant KernelTier.Relaxed
+}
+
+@ public
+fn mk_KernelTier_Unsafe() → KernelTier {
+    return variant KernelTier.Unsafe
+}
+
+@ public
+class Program {
+    mut string f_name = ""
+    mut TargetId f_target
+    mut KernelTier f_tier
+    mut Determinism determinism
+    mut list<Stage> stages = []
+    mut list<Scratch> scratch = []
+    mut ClassPredicate ∪ none selection
+    mut ExtentMap extent_map
+}
+
+@ public
+union AmdgcnArch {
+    Gfx942
+}
+
+@ public
+fn mk_AmdgcnArch_Gfx942() → AmdgcnArch {
+    return variant AmdgcnArch.Gfx942
+}
+
+@ public
+union TargetKind {
+    Metal,
+    Nvptx,
+    Amdgcn {
+        AmdgcnArch f0
+    },
+    Wgsl,
+    Cranelift
+}
+
+@ public
+fn mk_TargetKind_Metal() → TargetKind {
+    return variant TargetKind.Metal
+}
+
+@ public
+fn mk_TargetKind_Nvptx() → TargetKind {
+    return variant TargetKind.Nvptx
+}
+
+@ public
+fn mk_TargetKind_Amdgcn(AmdgcnArch f0) → TargetKind {
+    return variant TargetKind.Amdgcn { f0 ← f0 }
+}
+
+@ public
+fn mk_TargetKind_Wgsl() → TargetKind {
+    return variant TargetKind.Wgsl
+}
+
+@ public
+fn mk_TargetKind_Cranelift() → TargetKind {
+    return variant TargetKind.Cranelift
+}
+
+@ public
+union VectorAlign {
+    Element,
+    Natural
+}
+
+@ public
+fn mk_VectorAlign_Element() → VectorAlign {
+    return variant VectorAlign.Element
+}
+
+@ public
+fn mk_VectorAlign_Natural() → VectorAlign {
+    return variant VectorAlign.Natural
+}
+
+@ public
+union MathLibrary {
+    MetalPreciseFast,
+    Libdevice,
+    Ocml,
+    WgslBuiltins,
+    HostExact
+}
+
+@ public
+fn mk_MathLibrary_MetalPreciseFast() → MathLibrary {
+    return variant MathLibrary.MetalPreciseFast
+}
+
+@ public
+fn mk_MathLibrary_Libdevice() → MathLibrary {
+    return variant MathLibrary.Libdevice
+}
+
+@ public
+fn mk_MathLibrary_Ocml() → MathLibrary {
+    return variant MathLibrary.Ocml
+}
+
+@ public
+fn mk_MathLibrary_WgslBuiltins() → MathLibrary {
+    return variant MathLibrary.WgslBuiltins
+}
+
+@ public
+fn mk_MathLibrary_HostExact() → MathLibrary {
+    return variant MathLibrary.HostExact
+}
+
+@ public
+class FillRules {
+    mut u32 grid_partial_cap = 0
+    mut u32 gemv_rows_per_workgroup = 0
+}
+
+@ public
+class Target {
+    mut TargetId id
+    mut TargetKind kind
+    mut u32 subgroup_width = 0
+    mut u32 max_workgroup = 0
+    mut list<u64> max_grid = []
+    mut u64 shared_bytes = 0
+    mut SharedBanks ∪ none shared_banks
+    mut u32 shared_pad = 0
+    mut u32 vector_width_bytes = 0
+    mut VectorAlign vector_align
+    mut bool uniform_control_required = false
+    mut list<FragmentEntry> fragments = []
+    mut list<RoutineEntry> routines = []
+    mut MathLibrary math_library
+    mut FillRules fill
+    mut u64 ∪ none max_private_bytes
+    mut list<Feature> features = []
+}
+
+@ public
+union SizeError {
+    Overflow {
+        string f0
+    },
+    Underflow {
+        string f0
+    },
+    DivideByZero {
+        string f0
+    },
+    RoundDownByZero {
+        string f0
+    },
+    UnboundExtent {
+        string buffer
+        u8 f_axis
+    }
+}
+
+@ public
+fn mk_SizeError_Overflow(string f0) → SizeError {
+    return variant SizeError.Overflow { f0 ← f0 }
+}
+
+@ public
+fn mk_SizeError_Underflow(string f0) → SizeError {
+    return variant SizeError.Underflow { f0 ← f0 }
+}
+
+@ public
+fn mk_SizeError_DivideByZero(string f0) → SizeError {
+    return variant SizeError.DivideByZero { f0 ← f0 }
+}
+
+@ public
+fn mk_SizeError_RoundDownByZero(string f0) → SizeError {
+    return variant SizeError.RoundDownByZero { f0 ← f0 }
+}
+
+@ public
+fn mk_SizeError_UnboundExtent(string buffer, u8 f_axis) → SizeError {
+    return variant SizeError.UnboundExtent { buffer ← buffer, f_axis ← f_axis }
+}
+
+@ public
+union Uniformity {
+    Uniform,
+    SubgroupUniform,
+    Varying
+}
+
+@ public
+fn mk_Uniformity_Uniform() → Uniformity {
+    return variant Uniformity.Uniform
+}
+
+@ public
+fn mk_Uniformity_SubgroupUniform() → Uniformity {
+    return variant Uniformity.SubgroupUniform
+}
+
+@ public
+fn mk_Uniformity_Varying() → Uniformity {
+    return variant Uniformity.Varying
+}
+
+@ public
+union ControlHazard {
+    NonUniformControl {
+        Uniformity f0
+    },
+    AfterDivergentExit
+}
+
+@ public
+fn mk_ControlHazard_NonUniformControl(Uniformity f0) → ControlHazard {
+    return variant ControlHazard.NonUniformControl { f0 ← f0 }
+}
+
+@ public
+fn mk_ControlHazard_AfterDivergentExit() → ControlHazard {
+    return variant ControlHazard.AfterDivergentExit
+}
+
+@ public
+union RoutineOpKind {
+    Gemm
+}
+
+@ public
+fn mk_RoutineOpKind_Gemm() → RoutineOpKind {
+    return variant RoutineOpKind.Gemm
+}
+
+@ public
+union ValidationError {
+    TargetMismatch {
+        TargetId program
+        TargetId f_target
+    },
+    Size {
+        string context
+        SizeError f_error
+    },
+    UnknownName {
+        string f_kernel
+        string kind
+        string f_name
+    },
+    UndefinedVariable {
+        string f_kernel
+        VarId var
+    },
+    RedefinedVariable {
+        string f_kernel
+        VarId var
+    },
+    AssignToImmutable {
+        string f_kernel
+        VarId var
+    },
+    UninitializedVariable {
+        string f_kernel
+        VarId var
+    },
+    ZeroStep {
+        string f_kernel
+        string what
+    },
+    DuplicateName {
+        string f_kernel
+        string kind
+        string f_name
+    },
+    UndefinedFragment {
+        string f_kernel
+        FragId frag
+    },
+    BreakOutsideLoop {
+        string f_kernel
+    },
+    BreakInCountedLoop {
+        string f_kernel
+    },
+    SerialLawStep {
+        string f_kernel
+        string law
+    },
+    MissingExtentMapping {
+        string f_kernel
+        string buffer
+        u8 f_axis
+    },
+    BadAtomic {
+        string f_kernel
+        string reason
+    },
+    BarrierNotUniform {
+        string f_kernel
+        string operation
+        ControlHazard hazard
+    },
+    SubgroupNotUniform {
+        string f_kernel
+        string operation
+        ControlHazard hazard
+    },
+    LaunchZero {
+        string f_kernel
+        string what
+    },
+    LaunchExceedsWorkgroup {
+        string f_kernel
+        u128 requested
+        u32 f_max
+    },
+    LaunchExceedsGrid {
+        string f_kernel
+        u64 f_axis
+        u64 requested
+        u64 f_max
+    },
+    SubgroupLaunch {
+        string f_kernel
+        u64 ∪ none workgroup
+        u32 subgroup
+    },
+    ArrayUnbounded {
+        string f_kernel
+        string array
+    },
+    ArraysTooLarge {
+        string f_kernel
+        string space
+        u64 bytes
+        u64 f_max
+    },
+    FragmentUnavailable {
+        string f_kernel
+        TargetId f_target
+        ScalarType elem
+        FragShape shape
+        KernelTier f_tier
+    },
+    InvalidFoldOrder {
+        string f_kernel
+        string reason
+    },
+    InvalidMatmul2d {
+        string f_kernel
+        string reason
+    },
+    StageSpan {
+        string f_kernel
+        string reason
+    },
+    NondeterministicFold {
+        string f_kernel
+        string op
+        ScalarType ty
+    },
+    NondeterministicAtomic {
+        string f_kernel
+        string place
+    },
+    NondeterministicOperation {
+        string f_kernel
+        string op
+        ScalarType ty
+    },
+    TypeChecking {
+        string f_kernel
+        string context
+        string reason
+    },
+    LegalOnlyNode {
+        string f_kernel
+        string node
+    },
+    IllegalStorePolicy {
+        string f_kernel
+        StorePolicy policy
+    },
+    LegalIntegerCarrier {
+        string f_kernel
+        string operation
+    },
+    StoreOwnership {
+        string f_kernel
+        string place
+        string reason
+    },
+    ReadWindowUnproven {
+        string f_kernel
+        string f_target
+    },
+    FloatAtomicTier {
+        string f_kernel
+        string place
+    },
+    ParameterOrder {
+        string f_kernel
+        u64 index
+    },
+    RoutineUnavailable {
+        string stage
+        RoutineOpKind op
+        ScalarType ∪ none elem
+        TargetId f_target
+    },
+    RoutineNotDeterministic {
+        string stage
+    },
+    RoutineLaunch {
+        string stage
+    },
+    Unsupported {
+        TargetId f_target
+        list<Requirement> missing
+    }
+}
+
+@ public
+fn mk_ValidationError_TargetMismatch(TargetId program, TargetId f_target) → ValidationError {
+    return variant ValidationError.TargetMismatch { program ← program, f_target ← f_target }
+}
+
+@ public
+fn mk_ValidationError_Size(string context, SizeError f_error) → ValidationError {
+    return variant ValidationError.Size { context ← context, f_error ← f_error }
+}
+
+@ public
+fn mk_ValidationError_UnknownName(string f_kernel, string kind, string f_name) → ValidationError {
+    return variant ValidationError.UnknownName { f_kernel ← f_kernel, kind ← kind, f_name ← f_name }
+}
+
+@ public
+fn mk_ValidationError_UndefinedVariable(string f_kernel, VarId var) → ValidationError {
+    return variant ValidationError.UndefinedVariable { f_kernel ← f_kernel, var ← var }
+}
+
+@ public
+fn mk_ValidationError_RedefinedVariable(string f_kernel, VarId var) → ValidationError {
+    return variant ValidationError.RedefinedVariable { f_kernel ← f_kernel, var ← var }
+}
+
+@ public
+fn mk_ValidationError_AssignToImmutable(string f_kernel, VarId var) → ValidationError {
+    return variant ValidationError.AssignToImmutable { f_kernel ← f_kernel, var ← var }
+}
+
+@ public
+fn mk_ValidationError_UninitializedVariable(string f_kernel, VarId var) → ValidationError {
+    return variant ValidationError.UninitializedVariable { f_kernel ← f_kernel, var ← var }
+}
+
+@ public
+fn mk_ValidationError_ZeroStep(string f_kernel, string what) → ValidationError {
+    return variant ValidationError.ZeroStep { f_kernel ← f_kernel, what ← what }
+}
+
+@ public
+fn mk_ValidationError_DuplicateName(string f_kernel, string kind, string f_name) → ValidationError {
+    return variant ValidationError.DuplicateName { f_kernel ← f_kernel, kind ← kind, f_name ← f_name }
+}
+
+@ public
+fn mk_ValidationError_UndefinedFragment(string f_kernel, FragId frag) → ValidationError {
+    return variant ValidationError.UndefinedFragment { f_kernel ← f_kernel, frag ← frag }
+}
+
+@ public
+fn mk_ValidationError_BreakOutsideLoop(string f_kernel) → ValidationError {
+    return variant ValidationError.BreakOutsideLoop { f_kernel ← f_kernel }
+}
+
+@ public
+fn mk_ValidationError_BreakInCountedLoop(string f_kernel) → ValidationError {
+    return variant ValidationError.BreakInCountedLoop { f_kernel ← f_kernel }
+}
+
+@ public
+fn mk_ValidationError_SerialLawStep(string f_kernel, string law) → ValidationError {
+    return variant ValidationError.SerialLawStep { f_kernel ← f_kernel, law ← law }
+}
+
+@ public
+fn mk_ValidationError_MissingExtentMapping(string f_kernel, string buffer, u8 f_axis) → ValidationError {
+    return variant ValidationError.MissingExtentMapping { f_kernel ← f_kernel, buffer ← buffer, f_axis ← f_axis }
+}
+
+@ public
+fn mk_ValidationError_BadAtomic(string f_kernel, string reason) → ValidationError {
+    return variant ValidationError.BadAtomic { f_kernel ← f_kernel, reason ← reason }
+}
+
+@ public
+fn mk_ValidationError_BarrierNotUniform(string f_kernel, string operation, ControlHazard hazard) → ValidationError {
+    return variant ValidationError.BarrierNotUniform { f_kernel ← f_kernel, operation ← operation, hazard ← hazard }
+}
+
+@ public
+fn mk_ValidationError_SubgroupNotUniform(string f_kernel, string operation, ControlHazard hazard) → ValidationError {
+    return variant ValidationError.SubgroupNotUniform { f_kernel ← f_kernel, operation ← operation, hazard ← hazard }
+}
+
+@ public
+fn mk_ValidationError_LaunchZero(string f_kernel, string what) → ValidationError {
+    return variant ValidationError.LaunchZero { f_kernel ← f_kernel, what ← what }
+}
+
+@ public
+fn mk_ValidationError_LaunchExceedsWorkgroup(string f_kernel, u128 requested, u32 f_max) → ValidationError {
+    return variant ValidationError.LaunchExceedsWorkgroup { f_kernel ← f_kernel, requested ← requested, f_max ← f_max }
+}
+
+@ public
+fn mk_ValidationError_LaunchExceedsGrid(string f_kernel, u64 f_axis, u64 requested, u64 f_max) → ValidationError {
+    return variant ValidationError.LaunchExceedsGrid { f_kernel ← f_kernel, f_axis ← f_axis, requested ← requested, f_max ← f_max }
+}
+
+@ public
+fn mk_ValidationError_SubgroupLaunch(string f_kernel, u64 ∪ none workgroup, u32 subgroup) → ValidationError {
+    return variant ValidationError.SubgroupLaunch { f_kernel ← f_kernel, workgroup ← workgroup, subgroup ← subgroup }
+}
+
+@ public
+fn mk_ValidationError_ArrayUnbounded(string f_kernel, string array) → ValidationError {
+    return variant ValidationError.ArrayUnbounded { f_kernel ← f_kernel, array ← array }
+}
+
+@ public
+fn mk_ValidationError_ArraysTooLarge(string f_kernel, string space, u64 bytes, u64 f_max) → ValidationError {
+    return variant ValidationError.ArraysTooLarge { f_kernel ← f_kernel, space ← space, bytes ← bytes, f_max ← f_max }
+}
+
+@ public
+fn mk_ValidationError_FragmentUnavailable(string f_kernel, TargetId f_target, ScalarType elem, FragShape shape, KernelTier f_tier) → ValidationError {
+    return variant ValidationError.FragmentUnavailable { f_kernel ← f_kernel, f_target ← f_target, elem ← elem, shape ← shape, f_tier ← f_tier }
+}
+
+@ public
+fn mk_ValidationError_InvalidFoldOrder(string f_kernel, string reason) → ValidationError {
+    return variant ValidationError.InvalidFoldOrder { f_kernel ← f_kernel, reason ← reason }
+}
+
+@ public
+fn mk_ValidationError_InvalidMatmul2d(string f_kernel, string reason) → ValidationError {
+    return variant ValidationError.InvalidMatmul2d { f_kernel ← f_kernel, reason ← reason }
+}
+
+@ public
+fn mk_ValidationError_StageSpan(string f_kernel, string reason) → ValidationError {
+    return variant ValidationError.StageSpan { f_kernel ← f_kernel, reason ← reason }
+}
+
+@ public
+fn mk_ValidationError_NondeterministicFold(string f_kernel, string op, ScalarType ty) → ValidationError {
+    return variant ValidationError.NondeterministicFold { f_kernel ← f_kernel, op ← op, ty ← ty }
+}
+
+@ public
+fn mk_ValidationError_NondeterministicAtomic(string f_kernel, string place) → ValidationError {
+    return variant ValidationError.NondeterministicAtomic { f_kernel ← f_kernel, place ← place }
+}
+
+@ public
+fn mk_ValidationError_NondeterministicOperation(string f_kernel, string op, ScalarType ty) → ValidationError {
+    return variant ValidationError.NondeterministicOperation { f_kernel ← f_kernel, op ← op, ty ← ty }
+}
+
+@ public
+fn mk_ValidationError_TypeChecking(string f_kernel, string context, string reason) → ValidationError {
+    return variant ValidationError.TypeChecking { f_kernel ← f_kernel, context ← context, reason ← reason }
+}
+
+@ public
+fn mk_ValidationError_LegalOnlyNode(string f_kernel, string node) → ValidationError {
+    return variant ValidationError.LegalOnlyNode { f_kernel ← f_kernel, node ← node }
+}
+
+@ public
+fn mk_ValidationError_IllegalStorePolicy(string f_kernel, StorePolicy policy) → ValidationError {
+    return variant ValidationError.IllegalStorePolicy { f_kernel ← f_kernel, policy ← policy }
+}
+
+@ public
+fn mk_ValidationError_LegalIntegerCarrier(string f_kernel, string operation) → ValidationError {
+    return variant ValidationError.LegalIntegerCarrier { f_kernel ← f_kernel, operation ← operation }
+}
+
+@ public
+fn mk_ValidationError_StoreOwnership(string f_kernel, string place, string reason) → ValidationError {
+    return variant ValidationError.StoreOwnership { f_kernel ← f_kernel, place ← place, reason ← reason }
+}
+
+@ public
+fn mk_ValidationError_ReadWindowUnproven(string f_kernel, string f_target) → ValidationError {
+    return variant ValidationError.ReadWindowUnproven { f_kernel ← f_kernel, f_target ← f_target }
+}
+
+@ public
+fn mk_ValidationError_FloatAtomicTier(string f_kernel, string place) → ValidationError {
+    return variant ValidationError.FloatAtomicTier { f_kernel ← f_kernel, place ← place }
+}
+
+@ public
+fn mk_ValidationError_ParameterOrder(string f_kernel, u64 index) → ValidationError {
+    return variant ValidationError.ParameterOrder { f_kernel ← f_kernel, index ← index }
+}
+
+@ public
+fn mk_ValidationError_RoutineUnavailable(string stage, RoutineOpKind op, ScalarType ∪ none elem, TargetId f_target) → ValidationError {
+    return variant ValidationError.RoutineUnavailable { stage ← stage, op ← op, elem ← elem, f_target ← f_target }
+}
+
+@ public
+fn mk_ValidationError_RoutineNotDeterministic(string stage) → ValidationError {
+    return variant ValidationError.RoutineNotDeterministic { stage ← stage }
+}
+
+@ public
+fn mk_ValidationError_RoutineLaunch(string stage) → ValidationError {
+    return variant ValidationError.RoutineLaunch { stage ← stage }
+}
+
+@ public
+fn mk_ValidationError_Unsupported(TargetId f_target, list<Requirement> missing) → ValidationError {
+    return variant ValidationError.Unsupported { f_target ← f_target, missing ← missing }
+}
+
+@ public
+union RoutineOp {
+    Gemm {
+        string left
+        string right
+        string out
+        Size m
+        Size k
+        Size n
+    }
+}
+
+@ public
+fn mk_RoutineOp_Gemm(string left, string right, string out, Size m, Size k, Size n) → RoutineOp {
+    return variant RoutineOp.Gemm { left ← left, right ← right, out ← out, m ← m, k ← k, n ← n }
+}
+
+@ public
+class RoutineCall {
+    mut string f_name = ""
+    mut list<Param> params = []
+    mut RoutineOp op
+}
+
+@ public
+union StageWork {
+    Kernel {
+        Kernel f0
+    },
+    Routine {
+        RoutineCall f0
+    }
+}
+
+@ public
+fn mk_StageWork_Kernel(Kernel f0) → StageWork {
+    return variant StageWork.Kernel { f0 ← f0 }
+}
+
+@ public
+fn mk_StageWork_Routine(RoutineCall f0) → StageWork {
+    return variant StageWork.Routine { f0 ← f0 }
+}
+
+@ public
+union SpanReason {
+    WritesNotLaneLocal,
+    Recipe,
+    Staged,
+    NoLaneRange,
+    NotLinear,
+    Unstated
+}
+
+@ public
+fn mk_SpanReason_WritesNotLaneLocal() → SpanReason {
+    return variant SpanReason.WritesNotLaneLocal
+}
+
+@ public
+fn mk_SpanReason_Recipe() → SpanReason {
+    return variant SpanReason.Recipe
+}
+
+@ public
+fn mk_SpanReason_Staged() → SpanReason {
+    return variant SpanReason.Staged
+}
+
+@ public
+fn mk_SpanReason_NoLaneRange() → SpanReason {
+    return variant SpanReason.NoLaneRange
+}
+
+@ public
+fn mk_SpanReason_NotLinear() → SpanReason {
+    return variant SpanReason.NotLinear
+}
+
+@ public
+fn mk_SpanReason_Unstated() → SpanReason {
+    return variant SpanReason.Unstated
+}
+
+@ public
+class WriteTile {
+    mut u32 rows = 0
+    mut u32 columns = 0
+    mut Size stride_bytes
+}
+
+@ public
+union StageSpan {
+    SplitLanes {
+        string f_range
+        Size lanes
+        list<OwnedWrite> owned
+        list<ReadWindow> reads
+    },
+    SplitWorkgroups {
+        string f_range
+        u32 workgroups_per_unit
+        list<OwnedWrite> owned
+        list<ReadWindow> reads
+    },
+    Replicate,
+    First {
+        SpanReason reason
+    },
+    SplitWorkgroupsTiled {
+        string f_range
+        u32 workgroups_per_unit
+        WriteTile tile
+        list<OwnedWrite> owned
+        list<ReadWindow> reads
+    }
+}
+
+@ public
+fn mk_StageSpan_SplitLanes(string f_range, Size lanes, list<OwnedWrite> owned, list<ReadWindow> reads) → StageSpan {
+    return variant StageSpan.SplitLanes { f_range ← f_range, lanes ← lanes, owned ← owned, reads ← reads }
+}
+
+@ public
+fn mk_StageSpan_SplitWorkgroups(string f_range, u32 workgroups_per_unit, list<OwnedWrite> owned, list<ReadWindow> reads) → StageSpan {
+    return variant StageSpan.SplitWorkgroups { f_range ← f_range, workgroups_per_unit ← workgroups_per_unit, owned ← owned, reads ← reads }
+}
+
+@ public
+fn mk_StageSpan_Replicate() → StageSpan {
+    return variant StageSpan.Replicate
+}
+
+@ public
+fn mk_StageSpan_First(SpanReason reason) → StageSpan {
+    return variant StageSpan.First { reason ← reason }
+}
+
+@ public
+fn mk_StageSpan_SplitWorkgroupsTiled(string f_range, u32 workgroups_per_unit, WriteTile tile, list<OwnedWrite> owned, list<ReadWindow> reads) → StageSpan {
+    return variant StageSpan.SplitWorkgroupsTiled { f_range ← f_range, workgroups_per_unit ← workgroups_per_unit, tile ← tile, owned ← owned, reads ← reads }
+}
+
+@ public
+class Stage {
+    mut StageWork work
+    mut Launch launch
+    mut StageSpan span
+    mut list<string> wide_buffers = []
+}
+
+@ public
+union SerialLaw {
+    StreamingSoftmax
+}
+
+@ public
+fn mk_SerialLaw_StreamingSoftmax() → SerialLaw {
+    return variant SerialLaw.StreamingSoftmax
+}
+
+@ public
+union FragEpilogue {
+    Bias {
+        Place place
+    },
+    BiasSilu {
+        Place place
+    },
+    Silu,
+    ScaledResidual {
+        Place residual
+        Expr scale
+    },
+    PairedSwiGLU {
+        FragId gate
+        Place ∪ none bias_a
+        Place ∪ none bias_b
+    },
+    PairedGlu {
+        FragId gate
+        Place ∪ none bias_a
+        Place ∪ none bias_b
+    }
+}
+
+@ public
+fn mk_FragEpilogue_Bias(Place place) → FragEpilogue {
+    return variant FragEpilogue.Bias { place ← place }
+}
+
+@ public
+fn mk_FragEpilogue_BiasSilu(Place place) → FragEpilogue {
+    return variant FragEpilogue.BiasSilu { place ← place }
+}
+
+@ public
+fn mk_FragEpilogue_Silu() → FragEpilogue {
+    return variant FragEpilogue.Silu
+}
+
+@ public
+fn mk_FragEpilogue_ScaledResidual(Place residual, Expr scale) → FragEpilogue {
+    return variant FragEpilogue.ScaledResidual { residual ← residual, scale ← scale }
+}
+
+@ public
+fn mk_FragEpilogue_PairedSwiGLU(FragId gate, Place ∪ none bias_a, Place ∪ none bias_b) → FragEpilogue {
+    return variant FragEpilogue.PairedSwiGLU { gate ← gate, bias_a ← bias_a, bias_b ← bias_b }
+}
+
+@ public
+fn mk_FragEpilogue_PairedGlu(FragId gate, Place ∪ none bias_a, Place ∪ none bias_b) → FragEpilogue {
+    return variant FragEpilogue.PairedGlu { gate ← gate, bias_a ← bias_a, bias_b ← bias_b }
+}
+
+@ public
+class Field {
+    mut string f_name = ""
+    mut u32 offset = 0
+    mut Type ty
+}
+
+@ public
+union ClassPredicate {
+    Always,
+    Compare {
+        Size lhs
+        CompareOp op
+        Size rhs
+    },
+    All {
+        list<ClassPredicate> f0
+    },
+    Any {
+        list<ClassPredicate> f0
+    },
+    Not {
+        ClassPredicate f0
+    }
+}
+
+@ public
+fn mk_ClassPredicate_Always() → ClassPredicate {
+    return variant ClassPredicate.Always
+}
+
+@ public
+fn mk_ClassPredicate_Compare(Size lhs, CompareOp op, Size rhs) → ClassPredicate {
+    return variant ClassPredicate.Compare { lhs ← lhs, op ← op, rhs ← rhs }
+}
+
+@ public
+fn mk_ClassPredicate_All(list<ClassPredicate> f0) → ClassPredicate {
+    return variant ClassPredicate.All { f0 ← f0 }
+}
+
+@ public
+fn mk_ClassPredicate_Any(list<ClassPredicate> f0) → ClassPredicate {
+    return variant ClassPredicate.Any { f0 ← f0 }
+}
+
+@ public
+fn mk_ClassPredicate_Not(ClassPredicate f0) → ClassPredicate {
+    return variant ClassPredicate.Not { f0 ← f0 }
+}
+
+@ public
+class SharedBanks {
+    mut u32 f_count = 0
+    mut u32 width_bytes = 0
+}
+
+@ public
+union FragPrecision {
+    Exact,
+    Xf32,
+    Tf32
+}
+
+@ public
+fn mk_FragPrecision_Exact() → FragPrecision {
+    return variant FragPrecision.Exact
+}
+
+@ public
+fn mk_FragPrecision_Xf32() → FragPrecision {
+    return variant FragPrecision.Xf32
+}
+
+@ public
+fn mk_FragPrecision_Tf32() → FragPrecision {
+    return variant FragPrecision.Tf32
+}
+
+@ public
+class FragmentEntry {
+    mut ScalarType elem
+    mut u8 f_bits = 0
+    mut ScalarType acc
+    mut KernelTier f_tier
+    mut FragShape shape
+    mut FragPrecision precision
+}
+
+@ public
+union Provider {
+    Accelerate
+}
+
+@ public
+fn mk_Provider_Accelerate() → Provider {
+    return variant Provider.Accelerate
+}
+
+@ public
+class RoutineEntry {
+    mut RoutineOpKind op
+    mut ScalarType elem
+    mut Provider provider
+    mut u64 min_work = 0
+}
+
+@ public
+union Feature {
+    SharedMemory,
+    WorkgroupBarrier,
+    SubgroupFold,
+    SubgroupBroadcast,
+    SubgroupShuffle,
+    AtomicWorkgroup,
+    AtomicDevice,
+    TileMma,
+    Matmul2d,
+    Dot,
+    IntDot,
+    FloatFromBits,
+    FloatToBits,
+    MulHi,
+    Decimal128,
+    Packed,
+    Float64,
+    Int64,
+    WideIntegerCarrier,
+    WideUnsignedCarrier,
+    Scan
+}
+
+@ public
+fn mk_Feature_SharedMemory() → Feature {
+    return variant Feature.SharedMemory
+}
+
+@ public
+fn mk_Feature_WorkgroupBarrier() → Feature {
+    return variant Feature.WorkgroupBarrier
+}
+
+@ public
+fn mk_Feature_SubgroupFold() → Feature {
+    return variant Feature.SubgroupFold
+}
+
+@ public
+fn mk_Feature_SubgroupBroadcast() → Feature {
+    return variant Feature.SubgroupBroadcast
+}
+
+@ public
+fn mk_Feature_SubgroupShuffle() → Feature {
+    return variant Feature.SubgroupShuffle
+}
+
+@ public
+fn mk_Feature_AtomicWorkgroup() → Feature {
+    return variant Feature.AtomicWorkgroup
+}
+
+@ public
+fn mk_Feature_AtomicDevice() → Feature {
+    return variant Feature.AtomicDevice
+}
+
+@ public
+fn mk_Feature_TileMma() → Feature {
+    return variant Feature.TileMma
+}
+
+@ public
+fn mk_Feature_Matmul2d() → Feature {
+    return variant Feature.Matmul2d
+}
+
+@ public
+fn mk_Feature_Dot() → Feature {
+    return variant Feature.Dot
+}
+
+@ public
+fn mk_Feature_IntDot() → Feature {
+    return variant Feature.IntDot
+}
+
+@ public
+fn mk_Feature_FloatFromBits() → Feature {
+    return variant Feature.FloatFromBits
+}
+
+@ public
+fn mk_Feature_FloatToBits() → Feature {
+    return variant Feature.FloatToBits
+}
+
+@ public
+fn mk_Feature_MulHi() → Feature {
+    return variant Feature.MulHi
+}
+
+@ public
+fn mk_Feature_Decimal128() → Feature {
+    return variant Feature.Decimal128
+}
+
+@ public
+fn mk_Feature_Packed() → Feature {
+    return variant Feature.Packed
+}
+
+@ public
+fn mk_Feature_Float64() → Feature {
+    return variant Feature.Float64
+}
+
+@ public
+fn mk_Feature_Int64() → Feature {
+    return variant Feature.Int64
+}
+
+@ public
+fn mk_Feature_WideIntegerCarrier() → Feature {
+    return variant Feature.WideIntegerCarrier
+}
+
+@ public
+fn mk_Feature_WideUnsignedCarrier() → Feature {
+    return variant Feature.WideUnsignedCarrier
+}
+
+@ public
+fn mk_Feature_Scan() → Feature {
+    return variant Feature.Scan
+}
+
+@ public
+class Requirement {
+    mut Feature feature
+    mut string ∪ none detail
+    mut Tuple2_ScalarType_FragShape ∪ none tile
+}
+
+@ public
+class ExtentBinding {
+    mut Tuple2_string_u8 logical
+    mut Tuple2_string_u8 physical
+}
+
+@ public
+class KernelWalk {
+    mut Program program
+    mut Target f_target
+    mut Kernel f_kernel
+    mut set<string> buffers = empty
+    mut list<ValidationError> f_errors = []
+    mut list<Frame> frames = []
+    mut list<bool> loops = []
+}
+
+@ public
+union WriteTarget {
+    Buffer {
+        string f0
+    },
+    Scratch {
+        string f0
+    }
+}
+
+@ public
+fn mk_WriteTarget_Buffer(string f0) → WriteTarget {
+    return variant WriteTarget.Buffer { f0 ← f0 }
+}
+
+@ public
+fn mk_WriteTarget_Scratch(string f0) → WriteTarget {
+    return variant WriteTarget.Scratch { f0 ← f0 }
+}
+
+@ public
+union UnitOrder {
+    Ascending,
+    Mirrored
+}
+
+@ public
+fn mk_UnitOrder_Ascending() → UnitOrder {
+    return variant UnitOrder.Ascending
+}
+
+@ public
+fn mk_UnitOrder_Mirrored() → UnitOrder {
+    return variant UnitOrder.Mirrored
+}
+
+@ public
+class OwnedWrite {
+    mut WriteTarget f_target
+    mut Size bytes_per_unit
+    mut UnitOrder f_order
+    mut Size total_bytes
+}
+
+@ public
+class ReadWindow {
+    mut WriteTarget f_target
+    mut RelativeRead ∪ none relative
+    mut Tuple2_Size_Size ∪ none absolute
+}
+
+@ public
+class Frame {
+    mut map<VarId, bool> vars = empty
+    mut set<FragId> frags = empty
+}
+
+@ public
+class RelativeRead {
+    mut Size bytes_per_unit
+    mut Size before_bytes
+    mut Size after_bytes
+    mut u64 align_rows = 0
+}
+
+@ public
+fn semantics_f64_to_f32_Builtin() → Rounding {
+    return variant Rounding.NearestEven
+}
+
+@ public
+fn lane_expr_pointwise_extremum_Builtin() → CompareOp {
+    return variant CompareOp.Gt
+}

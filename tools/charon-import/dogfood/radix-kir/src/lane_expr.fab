@@ -1,0 +1,1369 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "radix-kir:types"
+
+import from "radix-kir:ir"
+
+import from "radix-kir:build_expr"
+
+@ public
+fn pointwise_extremum_call__cb_64(types.Tuple1_Expr tupled_args) → bool {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut bool t0 ← false
+    mut types.Expr e ← types.mk_Expr_SubgroupLane()
+
+    for ∞ {
+        for ∞ {
+            e ← tupled_args.f0
+
+            match e {
+                case types.Expr.Const let v3_0_0 {
+                    match v3_0_0 {
+                        case types.Constant.Float let v5_2_0, v5_2_1 {
+                        }
+                        default {
+                            break
+                        }
+                    }
+                }
+                case types.Expr.Var let v3_1_0 {
+                }
+                default {
+                    break
+                }
+            }
+
+            t0 ← true
+            __cf_brk ← true
+            __cf_lvl ← 0
+            break
+            break
+        }
+
+        if __cf_brk {
+            if __cf_lvl ≡ 0 {
+                __cf_brk ← false
+                break
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        if __cf_cont {
+            if __cf_lvl ≡ 0 {
+                __cf_cont ← false
+                continue
+            }
+
+            __cf_lvl ← __cf_lvl - 1
+            break
+        }
+
+        t0 ← false
+        break
+    }
+
+    return t0
+}
+
+@ public
+fn cl_65_p0_fn359(types.Expr cb0_c0, types.Expr cb0_c1, types.Tuple1_Tuple2_Expr_Expr tupled_args) → bool {
+    mut bool t0 ← false
+    mut types.Tuple2_Expr_Expr pair
+    pair ← tupled_args.f0
+    t0 ← ((pair) ≢ (types.Tuple2_Expr_Expr { f0 ← cb0_c0, f1 ← cb0_c1 }))
+    return t0
+}
+
+@ public
+fn pointwise_extremum(types.Expr expr) → types.Tuple4_Expr_Expr_bool_bool ∪ none {
+    mut bool __cf_brk ← false
+    mut bool __cf_cont ← false
+    mut int __cf_lvl ← 0
+    mut types.Tuple4_Expr_Expr_bool_bool ∪ none t0 ← null
+    mut types.Tuple2_Expr_Tuple2_Expr_Expr_____none ordered
+    mut types.Expr t6 ← types.mk_Expr_SubgroupLane()
+    mut bool t10 ← false
+    mut bool t13 ← false
+    mut types.Expr t16 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t21 ← types.mk_Expr_SubgroupLane()
+    mut bool t25 ← false
+    mut bool t28 ← false
+    mut types.Expr t31 ← types.mk_Expr_SubgroupLane()
+    mut types.Tuple2_Expr_Expr ∪ none t33 ← null
+    mut types.Tuple2_Expr_Expr t34
+    mut types.Expr t35 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t37 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t39 ← types.mk_Expr_SubgroupLane()
+    mut types.Tuple2_Expr_Expr ∪ none t40 ← null
+    mut types.Expr t46 ← types.mk_Expr_SubgroupLane()
+    mut bool t49 ← false
+    mut bool t52 ← false
+    mut bool t56 ← false
+    mut types.Expr a_3 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr b_3 ← types.mk_Expr_SubgroupLane()
+    mut types.Tuple2_Expr_Expr t62
+    mut types.Expr t63 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t65 ← types.mk_Expr_SubgroupLane()
+    mut bool t67 ← false
+    mut types.Tuple2_Expr_Expr ∪ none t68 ← null
+    mut bool greater ← false
+    mut types.Expr zeros ← types.mk_Expr_SubgroupLane()
+    mut bool t76 ← false
+    mut types.Expr t77 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t79 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t81 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t82 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t83 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t85 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t86 ← types.mk_Expr_SubgroupLane()
+    mut list<types.Expr> t89 ← []
+    mut types.Expr t90 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t91 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr ∪ none t93 ← null
+    mut types.Expr zero ← types.mk_Expr_SubgroupLane()
+    mut types.Expr tie ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t98 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t99 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t101 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t102 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t104 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr expected ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t107 ← types.mk_Expr_SubgroupLane()
+    mut types.CompareOp t108 ← types.mk_CompareOp_Eq()
+    mut types.Expr t109 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t111 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t113 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t115 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t116 ← types.mk_Expr_SubgroupLane()
+    mut types.CompareOp t117 ← types.mk_CompareOp_Eq()
+    mut types.Expr t118 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t120 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t122 ← types.mk_Expr_SubgroupLane()
+    mut types.Expr t124 ← types.mk_Expr_SubgroupLane()
+    mut bool t125 ← false
+    mut types.Tuple4_Expr_Expr_bool_bool t128
+    mut bool t131 ← false
+    mut bool t132 ← false
+    mut types.CompareOp t134 ← types.mk_CompareOp_Eq()
+    mut bool t135 ← false
+    mut bool t136 ← false
+    mut bool t137 ← false
+    mut bool t138 ← false
+    mut bool t139 ← false
+    mut bool t140 ← false
+    mut bool t141 ← false
+    mut bool t142 ← false
+    mut bool t143 ← false
+    mut bool t144 ← false
+    mut bool t145 ← false
+
+    for ∞ {
+        t145 ← false
+        t144 ← false
+        t143 ← false
+        t140 ← false
+        t142 ← false
+        t141 ← false
+        t138 ← false
+        t139 ← false
+        t137 ← false
+        t135 ← false
+        t136 ← false
+
+        match expr {
+            case types.Expr.Select let v2_8_0, v2_8_1, v2_8_2 {
+                t6 ← v2_8_0
+
+                match t6 {
+                    case types.Expr.Compare let v4_7_0, v4_7_1, v4_7_2 {
+                        match v4_7_0 {
+                            case types.CompareOp.Ne {
+                                t10 ← ((v4_7_1) ≡ (v4_7_2))
+
+                                if ¬ (t10) {
+                                }
+                                else {
+                                    t13 ← ((v4_7_1) ≡ (v2_8_1))
+
+                                    if ¬ (t13) {
+                                    }
+                                    else {
+                                        t16 ← v2_8_2
+
+                                        match t16 {
+                                            case types.Expr.Select let v10_8_0, v10_8_1, v10_8_2 {
+                                                t21 ← v10_8_0
+
+                                                match t21 {
+                                                    case types.Expr.Compare let v12_7_0, v12_7_1, v12_7_2 {
+                                                        match v12_7_0 {
+                                                            case types.CompareOp.Ne {
+                                                                t25 ← ((v12_7_1) ≡ (v12_7_2))
+
+                                                                if ¬ (t25) {
+                                                                }
+                                                                else {
+                                                                    t28 ← ((v12_7_1) ≡ (v10_8_1))
+
+                                                                    if ¬ (t28) {
+                                                                    }
+                                                                    else {
+                                                                        t31 ← v10_8_2
+                                                                        t35 ← v2_8_1
+                                                                        t37 ← v10_8_1
+                                                                        t34 ← types.Tuple2_Expr_Expr { f0 ← t35, f1 ← t37 }
+                                                                        t33 ← t34
+                                                                        ordered ← types.Tuple2_Expr_Tuple2_Expr_Expr_____none { f0 ← t31, f1 ← t33 }
+                                                                        break
+                                                                    }
+                                                                }
+                                                            }
+                                                            default {
+                                                            }
+                                                        }
+                                                    }
+                                                    default {
+                                                    }
+                                                }
+                                            }
+                                            default {
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            default {
+                            }
+                        }
+                    }
+                    default {
+                    }
+                }
+            }
+            default {
+            }
+        }
+
+        t39 ← expr
+        t40 ← null
+        ordered ← types.Tuple2_Expr_Tuple2_Expr_Expr_____none { f0 ← t39, f1 ← t40 }
+        break
+    }
+
+    for ∞ {
+        match ordered.f0 {
+            case types.Expr.Select let v2_8_0, v2_8_1, v2_8_2 {
+                t46 ← v2_8_0
+
+                for ∞ {
+                    match t46 {
+                        case types.Expr.Compare let v5_7_0, v5_7_1, v5_7_2 {
+                            match v5_7_0 {
+                                case types.CompareOp.Lt {
+                                    t49 ← ((v5_7_1) ≢ (v2_8_1))
+
+                                    for ∞ {
+                                        if ¬ (t49) {
+                                            t52 ← pointwise_extremum_call__cb_64(types.Tuple1_Expr { f0 ← v5_7_2 })
+
+                                            if ¬ (t52) {
+                                            }
+                                            else {
+                                                t56 ← pointwise_extremum_call__cb_64(types.Tuple1_Expr { f0 ← v2_8_1 })
+
+                                                if ¬ (t56) {
+                                                }
+                                                else {
+                                                    t63 ← v5_7_2
+                                                    t65 ← v2_8_1
+                                                    t62 ← types.Tuple2_Expr_Expr { f0 ← t63, f1 ← t65 }
+                                                    a_3 ← t62.f0
+                                                    b_3 ← t62.f1
+                                                    t68 ← ordered.f1
+
+                                                    if (t68) ≡ null {
+                                                        t67 ← false
+                                                    } else {
+                                                        t67 ← cl_65_p0_fn359(a_3, b_3, types.Tuple1_Tuple2_Expr_Expr { f0 ← t68 })
+                                                    }
+
+                                                    for ∞ {
+                                                        if ¬ (t67) {
+                                                            t134 ← types.lane_expr_pointwise_extremum_Builtin()
+                                                            greater ← ((v5_7_0) ≡ (t134))
+
+                                                            for ∞ {
+                                                                for ∞ {
+                                                                    t76 ← greater
+
+                                                                    if ¬ (t76) {
+                                                                        t83 ← ir.expr_clone(a_3)
+                                                                        t82 ← build_expr.neg(t83)
+                                                                        t144 ← true
+                                                                        t86 ← ir.expr_clone(b_3)
+                                                                        t85 ← build_expr.neg(t86)
+                                                                        t144 ← false
+                                                                        t81 ← build_expr.add(t82, t85)
+                                                                        t144 ← false
+                                                                        zeros ← build_expr.neg(t81)
+                                                                        break
+
+                                                                        if ¬ (t144) {
+                                                                            __cf_brk ← true
+                                                                            __cf_lvl ← 0
+                                                                            break
+                                                                        }
+                                                                        else {
+                                                                            __cf_brk ← true
+                                                                            __cf_lvl ← 0
+                                                                            break
+                                                                        }
+                                                                    }
+                                                                    else {
+                                                                        t145 ← true
+                                                                        t77 ← ir.expr_clone(a_3)
+                                                                        t79 ← ir.expr_clone(b_3)
+                                                                        t145 ← false
+                                                                        zeros ← build_expr.add(t77, t79)
+                                                                        t145 ← false
+                                                                        break
+
+                                                                        if ¬ (t145) {
+                                                                        }
+                                                                        else {
+                                                                        }
+
+                                                                        __cf_brk ← true
+                                                                        __cf_lvl ← 0
+                                                                        break
+                                                                    }
+
+                                                                    break
+                                                                }
+
+                                                                if __cf_brk {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_brk ← false
+                                                                        break
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                if __cf_cont {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_cont ← false
+                                                                        continue
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                for ∞ {
+                                                                    t90 ← build_expr.lit_f32(((0 ↦ u32) ↦ b32) ↦ f32)
+                                                                    t91 ← build_expr.lit_f64(((0 ↦ u64) ↦ b64) ↦ f64)
+                                                                    t89 ← [t90, t91]
+                                                                    mut int __it_idx_1 ← 0
+
+                                                                    for ∞ {
+                                                                        for ∞ {
+                                                                            if __it_idx_1 ≺ (t89).length() {
+                                                                                t93 ← (t89)[__it_idx_1]
+                                                                                __it_idx_1 ↑
+                                                                            } else {
+                                                                                t93 ← null
+                                                                            }
+
+                                                                            if (t93) ≡ null {
+                                                                                __cf_brk ← true
+                                                                                __cf_lvl ← 0
+                                                                                break
+                                                                            }
+                                                                            else {
+                                                                                for ∞ {
+                                                                                    t143 ← true
+                                                                                    zero ← t93
+                                                                                    t99 ← ir.expr_clone(a_3)
+                                                                                    t143 ← false
+                                                                                    t101 ← zero
+                                                                                    t98 ← build_expr.eq(t99, t101)
+
+                                                                                    for ∞ {
+                                                                                        t142 ← true
+                                                                                        t102 ← ir.expr_clone(zeros)
+                                                                                        t141 ← true
+                                                                                        t104 ← ir.expr_clone(a_3)
+                                                                                        t142 ← false
+                                                                                        t141 ← false
+                                                                                        tie ← build_expr.select(t98, t102, t104)
+
+                                                                                        for ∞ {
+                                                                                            t140 ← true
+                                                                                            t141 ← false
+                                                                                            t142 ← false
+                                                                                            t108 ← v5_7_0
+                                                                                            t109 ← ir.expr_clone(b_3)
+                                                                                            t139 ← true
+                                                                                            t111 ← ir.expr_clone(a_3)
+                                                                                            t139 ← false
+                                                                                            t107 ← ir.compare(t108, t109, t111)
+
+                                                                                            for ∞ {
+                                                                                                t138 ← true
+                                                                                                t139 ← false
+                                                                                                t113 ← ir.expr_clone(b_3)
+
+                                                                                                for ∞ {
+                                                                                                    t137 ← true
+                                                                                                    t117 ← v5_7_0
+                                                                                                    t118 ← ir.expr_clone(a_3)
+                                                                                                    t136 ← true
+                                                                                                    t120 ← ir.expr_clone(b_3)
+                                                                                                    t136 ← false
+                                                                                                    t116 ← ir.compare(t117, t118, t120)
+                                                                                                    t135 ← true
+                                                                                                    t136 ← false
+                                                                                                    t122 ← ir.expr_clone(a_3)
+                                                                                                    t140 ← false
+                                                                                                    t124 ← tie
+                                                                                                    t135 ← false
+                                                                                                    t115 ← build_expr.select(t116, t122, t124)
+                                                                                                    t135 ← false
+                                                                                                    t138 ← false
+                                                                                                    t137 ← false
+                                                                                                    expected ← build_expr.select(t107, t113, t115)
+                                                                                                    t137 ← false
+                                                                                                    t138 ← false
+                                                                                                    t125 ← ((ordered.f0) ≡ (expected))
+
+                                                                                                    if ¬ (t125) {
+                                                                                                        t140 ← false
+                                                                                                        t143 ← false
+                                                                                                        __cf_cont ← true
+                                                                                                        __cf_lvl ← 5
+                                                                                                        break
+                                                                                                    }
+                                                                                                    else {
+                                                                                                        t131 ← greater
+                                                                                                        t132 ← ((ordered.f1) ≢ null)
+                                                                                                        t128 ← types.Tuple4_Expr_Expr_bool_bool { f0 ← a_3, f1 ← b_3, f2 ← t131, f3 ← t132 }
+                                                                                                        t0 ← t128
+                                                                                                        t140 ← false
+                                                                                                        t143 ← false
+                                                                                                        __cf_brk ← true
+                                                                                                        __cf_lvl ← 8
+                                                                                                        break
+                                                                                                    }
+
+                                                                                                    __cf_brk ← true
+                                                                                                    __cf_lvl ← 1
+                                                                                                    break
+
+                                                                                                    if ¬ (t135) {
+                                                                                                    }
+                                                                                                    else {
+                                                                                                    }
+
+                                                                                                    break
+
+                                                                                                    if ¬ (t136) {
+                                                                                                    }
+                                                                                                    else {
+                                                                                                    }
+
+                                                                                                    break
+                                                                                                }
+
+                                                                                                if __cf_brk {
+                                                                                                    if __cf_lvl ≡ 0 {
+                                                                                                        __cf_brk ← false
+                                                                                                        break
+                                                                                                    }
+
+                                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                                    break
+                                                                                                }
+
+                                                                                                if __cf_cont {
+                                                                                                    if __cf_lvl ≡ 0 {
+                                                                                                        __cf_cont ← false
+                                                                                                        continue
+                                                                                                    }
+
+                                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                                    break
+                                                                                                }
+
+                                                                                                if ¬ (t137) {
+                                                                                                }
+                                                                                                else {
+                                                                                                }
+
+                                                                                                break
+                                                                                            }
+
+                                                                                            if __cf_brk {
+                                                                                                if __cf_lvl ≡ 0 {
+                                                                                                    __cf_brk ← false
+                                                                                                    break
+                                                                                                }
+
+                                                                                                __cf_lvl ← __cf_lvl - 1
+                                                                                                break
+                                                                                            }
+
+                                                                                            if __cf_cont {
+                                                                                                if __cf_lvl ≡ 0 {
+                                                                                                    __cf_cont ← false
+                                                                                                    continue
+                                                                                                }
+
+                                                                                                __cf_lvl ← __cf_lvl - 1
+                                                                                                break
+                                                                                            }
+
+                                                                                            if ¬ (t138) {
+                                                                                            }
+                                                                                            else {
+                                                                                            }
+
+                                                                                            break
+
+                                                                                            if ¬ (t139) {
+                                                                                            }
+                                                                                            else {
+                                                                                            }
+
+                                                                                            break
+                                                                                        }
+
+                                                                                        if __cf_brk {
+                                                                                            if __cf_lvl ≡ 0 {
+                                                                                                __cf_brk ← false
+                                                                                                break
+                                                                                            }
+
+                                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                                            break
+                                                                                        }
+
+                                                                                        if __cf_cont {
+                                                                                            if __cf_lvl ≡ 0 {
+                                                                                                __cf_cont ← false
+                                                                                                continue
+                                                                                            }
+
+                                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                                            break
+                                                                                        }
+
+                                                                                        if ¬ (t140) {
+                                                                                        }
+                                                                                        else {
+                                                                                        }
+
+                                                                                        __cf_brk ← true
+                                                                                        __cf_lvl ← 0
+                                                                                        break
+
+                                                                                        if ¬ (t141) {
+                                                                                        }
+                                                                                        else {
+                                                                                        }
+
+                                                                                        break
+                                                                                    }
+
+                                                                                    if __cf_brk {
+                                                                                        if __cf_lvl ≡ 0 {
+                                                                                            __cf_brk ← false
+                                                                                            break
+                                                                                        }
+
+                                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                                        break
+                                                                                    }
+
+                                                                                    if __cf_cont {
+                                                                                        if __cf_lvl ≡ 0 {
+                                                                                            __cf_cont ← false
+                                                                                            continue
+                                                                                        }
+
+                                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                                        break
+                                                                                    }
+
+                                                                                    if ¬ (t142) {
+                                                                                    }
+                                                                                    else {
+                                                                                    }
+
+                                                                                    break
+                                                                                }
+
+                                                                                if __cf_brk {
+                                                                                    if __cf_lvl ≡ 0 {
+                                                                                        __cf_brk ← false
+                                                                                        break
+                                                                                    }
+
+                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                    break
+                                                                                }
+
+                                                                                if __cf_cont {
+                                                                                    if __cf_lvl ≡ 0 {
+                                                                                        __cf_cont ← false
+                                                                                        continue
+                                                                                    }
+
+                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                    break
+                                                                                }
+
+                                                                                if ¬ (t143) {
+                                                                                }
+                                                                                else {
+                                                                                }
+                                                                            }
+
+                                                                            break
+                                                                        }
+
+                                                                        if __cf_brk {
+                                                                            if __cf_lvl ≡ 0 {
+                                                                                __cf_brk ← false
+                                                                                break
+                                                                            }
+
+                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                            break
+                                                                        }
+
+                                                                        if __cf_cont {
+                                                                            if __cf_lvl ≡ 0 {
+                                                                                __cf_cont ← false
+                                                                                continue
+                                                                            }
+
+                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                            break
+                                                                        }
+
+                                                                        __cf_brk ← true
+                                                                        __cf_lvl ← 0
+                                                                        break
+                                                                        continue
+                                                                    }
+
+                                                                    if __cf_brk {
+                                                                        if __cf_lvl ≡ 0 {
+                                                                            __cf_brk ← false
+                                                                            break
+                                                                        }
+
+                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                        break
+                                                                    }
+
+                                                                    if __cf_cont {
+                                                                        if __cf_lvl ≡ 0 {
+                                                                            __cf_cont ← false
+                                                                            continue
+                                                                        }
+
+                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                        break
+                                                                    }
+
+                                                                    t0 ← null
+                                                                    __cf_brk ← true
+                                                                    __cf_lvl ← 4
+                                                                    break
+                                                                    break
+                                                                }
+
+                                                                if __cf_brk {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_brk ← false
+                                                                        break
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                if __cf_cont {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_cont ← false
+                                                                        continue
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                break
+                                                            }
+
+                                                            if __cf_brk {
+                                                                if __cf_lvl ≡ 0 {
+                                                                    __cf_brk ← false
+                                                                    break
+                                                                }
+
+                                                                __cf_lvl ← __cf_lvl - 1
+                                                                break
+                                                            }
+
+                                                            if __cf_cont {
+                                                                if __cf_lvl ≡ 0 {
+                                                                    __cf_cont ← false
+                                                                    continue
+                                                                }
+
+                                                                __cf_lvl ← __cf_lvl - 1
+                                                                break
+                                                            }
+                                                        }
+                                                        else {
+                                                            t0 ← null
+                                                        }
+
+                                                        break
+                                                    }
+
+                                                    if __cf_brk {
+                                                        if __cf_lvl ≡ 0 {
+                                                            __cf_brk ← false
+                                                            break
+                                                        }
+
+                                                        __cf_lvl ← __cf_lvl - 1
+                                                        break
+                                                    }
+
+                                                    if __cf_cont {
+                                                        if __cf_lvl ≡ 0 {
+                                                            __cf_cont ← false
+                                                            continue
+                                                        }
+
+                                                        __cf_lvl ← __cf_lvl - 1
+                                                        break
+                                                    }
+
+                                                    break
+                                                }
+                                            }
+                                        }
+                                        else {
+                                        }
+
+                                        t0 ← null
+                                        break
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    break
+                                }
+                                case types.CompareOp.Gt {
+                                    t49 ← ((v5_7_1) ≢ (v2_8_1))
+
+                                    for ∞ {
+                                        if ¬ (t49) {
+                                            t52 ← pointwise_extremum_call__cb_64(types.Tuple1_Expr { f0 ← v5_7_2 })
+
+                                            if ¬ (t52) {
+                                            }
+                                            else {
+                                                t56 ← pointwise_extremum_call__cb_64(types.Tuple1_Expr { f0 ← v2_8_1 })
+
+                                                if ¬ (t56) {
+                                                }
+                                                else {
+                                                    t63 ← v5_7_2
+                                                    t65 ← v2_8_1
+                                                    t62 ← types.Tuple2_Expr_Expr { f0 ← t63, f1 ← t65 }
+                                                    a_3 ← t62.f0
+                                                    b_3 ← t62.f1
+                                                    t68 ← ordered.f1
+
+                                                    if (t68) ≡ null {
+                                                        t67 ← false
+                                                    } else {
+                                                        t67 ← cl_65_p0_fn359(a_3, b_3, types.Tuple1_Tuple2_Expr_Expr { f0 ← t68 })
+                                                    }
+
+                                                    for ∞ {
+                                                        if ¬ (t67) {
+                                                            t134 ← types.lane_expr_pointwise_extremum_Builtin()
+                                                            greater ← ((v5_7_0) ≡ (t134))
+
+                                                            for ∞ {
+                                                                for ∞ {
+                                                                    t76 ← greater
+
+                                                                    if ¬ (t76) {
+                                                                        t83 ← ir.expr_clone(a_3)
+                                                                        t82 ← build_expr.neg(t83)
+                                                                        t144 ← true
+                                                                        t86 ← ir.expr_clone(b_3)
+                                                                        t85 ← build_expr.neg(t86)
+                                                                        t144 ← false
+                                                                        t81 ← build_expr.add(t82, t85)
+                                                                        t144 ← false
+                                                                        zeros ← build_expr.neg(t81)
+                                                                        break
+
+                                                                        if ¬ (t144) {
+                                                                            __cf_brk ← true
+                                                                            __cf_lvl ← 0
+                                                                            break
+                                                                        }
+                                                                        else {
+                                                                            __cf_brk ← true
+                                                                            __cf_lvl ← 0
+                                                                            break
+                                                                        }
+                                                                    }
+                                                                    else {
+                                                                        t145 ← true
+                                                                        t77 ← ir.expr_clone(a_3)
+                                                                        t79 ← ir.expr_clone(b_3)
+                                                                        t145 ← false
+                                                                        zeros ← build_expr.add(t77, t79)
+                                                                        t145 ← false
+                                                                        break
+
+                                                                        if ¬ (t145) {
+                                                                        }
+                                                                        else {
+                                                                        }
+
+                                                                        __cf_brk ← true
+                                                                        __cf_lvl ← 0
+                                                                        break
+                                                                    }
+
+                                                                    break
+                                                                }
+
+                                                                if __cf_brk {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_brk ← false
+                                                                        break
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                if __cf_cont {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_cont ← false
+                                                                        continue
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                for ∞ {
+                                                                    t90 ← build_expr.lit_f32(((0 ↦ u32) ↦ b32) ↦ f32)
+                                                                    t91 ← build_expr.lit_f64(((0 ↦ u64) ↦ b64) ↦ f64)
+                                                                    t89 ← [t90, t91]
+                                                                    mut int __it_idx_3 ← 0
+
+                                                                    for ∞ {
+                                                                        for ∞ {
+                                                                            if __it_idx_3 ≺ (t89).length() {
+                                                                                t93 ← (t89)[__it_idx_3]
+                                                                                __it_idx_3 ↑
+                                                                            } else {
+                                                                                t93 ← null
+                                                                            }
+
+                                                                            if (t93) ≡ null {
+                                                                                __cf_brk ← true
+                                                                                __cf_lvl ← 0
+                                                                                break
+                                                                            }
+                                                                            else {
+                                                                                for ∞ {
+                                                                                    t143 ← true
+                                                                                    zero ← t93
+                                                                                    t99 ← ir.expr_clone(a_3)
+                                                                                    t143 ← false
+                                                                                    t101 ← zero
+                                                                                    t98 ← build_expr.eq(t99, t101)
+
+                                                                                    for ∞ {
+                                                                                        t142 ← true
+                                                                                        t102 ← ir.expr_clone(zeros)
+                                                                                        t141 ← true
+                                                                                        t104 ← ir.expr_clone(a_3)
+                                                                                        t142 ← false
+                                                                                        t141 ← false
+                                                                                        tie ← build_expr.select(t98, t102, t104)
+
+                                                                                        for ∞ {
+                                                                                            t140 ← true
+                                                                                            t141 ← false
+                                                                                            t142 ← false
+                                                                                            t108 ← v5_7_0
+                                                                                            t109 ← ir.expr_clone(b_3)
+                                                                                            t139 ← true
+                                                                                            t111 ← ir.expr_clone(a_3)
+                                                                                            t139 ← false
+                                                                                            t107 ← ir.compare(t108, t109, t111)
+
+                                                                                            for ∞ {
+                                                                                                t138 ← true
+                                                                                                t139 ← false
+                                                                                                t113 ← ir.expr_clone(b_3)
+
+                                                                                                for ∞ {
+                                                                                                    t137 ← true
+                                                                                                    t117 ← v5_7_0
+                                                                                                    t118 ← ir.expr_clone(a_3)
+                                                                                                    t136 ← true
+                                                                                                    t120 ← ir.expr_clone(b_3)
+                                                                                                    t136 ← false
+                                                                                                    t116 ← ir.compare(t117, t118, t120)
+                                                                                                    t135 ← true
+                                                                                                    t136 ← false
+                                                                                                    t122 ← ir.expr_clone(a_3)
+                                                                                                    t140 ← false
+                                                                                                    t124 ← tie
+                                                                                                    t135 ← false
+                                                                                                    t115 ← build_expr.select(t116, t122, t124)
+                                                                                                    t135 ← false
+                                                                                                    t138 ← false
+                                                                                                    t137 ← false
+                                                                                                    expected ← build_expr.select(t107, t113, t115)
+                                                                                                    t137 ← false
+                                                                                                    t138 ← false
+                                                                                                    t125 ← ((ordered.f0) ≡ (expected))
+
+                                                                                                    if ¬ (t125) {
+                                                                                                        t140 ← false
+                                                                                                        t143 ← false
+                                                                                                        __cf_cont ← true
+                                                                                                        __cf_lvl ← 5
+                                                                                                        break
+                                                                                                    }
+                                                                                                    else {
+                                                                                                        t131 ← greater
+                                                                                                        t132 ← ((ordered.f1) ≢ null)
+                                                                                                        t128 ← types.Tuple4_Expr_Expr_bool_bool { f0 ← a_3, f1 ← b_3, f2 ← t131, f3 ← t132 }
+                                                                                                        t0 ← t128
+                                                                                                        t140 ← false
+                                                                                                        t143 ← false
+                                                                                                        __cf_brk ← true
+                                                                                                        __cf_lvl ← 8
+                                                                                                        break
+                                                                                                    }
+
+                                                                                                    __cf_brk ← true
+                                                                                                    __cf_lvl ← 1
+                                                                                                    break
+
+                                                                                                    if ¬ (t135) {
+                                                                                                    }
+                                                                                                    else {
+                                                                                                    }
+
+                                                                                                    break
+
+                                                                                                    if ¬ (t136) {
+                                                                                                    }
+                                                                                                    else {
+                                                                                                    }
+
+                                                                                                    break
+                                                                                                }
+
+                                                                                                if __cf_brk {
+                                                                                                    if __cf_lvl ≡ 0 {
+                                                                                                        __cf_brk ← false
+                                                                                                        break
+                                                                                                    }
+
+                                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                                    break
+                                                                                                }
+
+                                                                                                if __cf_cont {
+                                                                                                    if __cf_lvl ≡ 0 {
+                                                                                                        __cf_cont ← false
+                                                                                                        continue
+                                                                                                    }
+
+                                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                                    break
+                                                                                                }
+
+                                                                                                if ¬ (t137) {
+                                                                                                }
+                                                                                                else {
+                                                                                                }
+
+                                                                                                break
+                                                                                            }
+
+                                                                                            if __cf_brk {
+                                                                                                if __cf_lvl ≡ 0 {
+                                                                                                    __cf_brk ← false
+                                                                                                    break
+                                                                                                }
+
+                                                                                                __cf_lvl ← __cf_lvl - 1
+                                                                                                break
+                                                                                            }
+
+                                                                                            if __cf_cont {
+                                                                                                if __cf_lvl ≡ 0 {
+                                                                                                    __cf_cont ← false
+                                                                                                    continue
+                                                                                                }
+
+                                                                                                __cf_lvl ← __cf_lvl - 1
+                                                                                                break
+                                                                                            }
+
+                                                                                            if ¬ (t138) {
+                                                                                            }
+                                                                                            else {
+                                                                                            }
+
+                                                                                            break
+
+                                                                                            if ¬ (t139) {
+                                                                                            }
+                                                                                            else {
+                                                                                            }
+
+                                                                                            break
+                                                                                        }
+
+                                                                                        if __cf_brk {
+                                                                                            if __cf_lvl ≡ 0 {
+                                                                                                __cf_brk ← false
+                                                                                                break
+                                                                                            }
+
+                                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                                            break
+                                                                                        }
+
+                                                                                        if __cf_cont {
+                                                                                            if __cf_lvl ≡ 0 {
+                                                                                                __cf_cont ← false
+                                                                                                continue
+                                                                                            }
+
+                                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                                            break
+                                                                                        }
+
+                                                                                        if ¬ (t140) {
+                                                                                        }
+                                                                                        else {
+                                                                                        }
+
+                                                                                        __cf_brk ← true
+                                                                                        __cf_lvl ← 0
+                                                                                        break
+
+                                                                                        if ¬ (t141) {
+                                                                                        }
+                                                                                        else {
+                                                                                        }
+
+                                                                                        break
+                                                                                    }
+
+                                                                                    if __cf_brk {
+                                                                                        if __cf_lvl ≡ 0 {
+                                                                                            __cf_brk ← false
+                                                                                            break
+                                                                                        }
+
+                                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                                        break
+                                                                                    }
+
+                                                                                    if __cf_cont {
+                                                                                        if __cf_lvl ≡ 0 {
+                                                                                            __cf_cont ← false
+                                                                                            continue
+                                                                                        }
+
+                                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                                        break
+                                                                                    }
+
+                                                                                    if ¬ (t142) {
+                                                                                    }
+                                                                                    else {
+                                                                                    }
+
+                                                                                    break
+                                                                                }
+
+                                                                                if __cf_brk {
+                                                                                    if __cf_lvl ≡ 0 {
+                                                                                        __cf_brk ← false
+                                                                                        break
+                                                                                    }
+
+                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                    break
+                                                                                }
+
+                                                                                if __cf_cont {
+                                                                                    if __cf_lvl ≡ 0 {
+                                                                                        __cf_cont ← false
+                                                                                        continue
+                                                                                    }
+
+                                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                                    break
+                                                                                }
+
+                                                                                if ¬ (t143) {
+                                                                                }
+                                                                                else {
+                                                                                }
+                                                                            }
+
+                                                                            break
+                                                                        }
+
+                                                                        if __cf_brk {
+                                                                            if __cf_lvl ≡ 0 {
+                                                                                __cf_brk ← false
+                                                                                break
+                                                                            }
+
+                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                            break
+                                                                        }
+
+                                                                        if __cf_cont {
+                                                                            if __cf_lvl ≡ 0 {
+                                                                                __cf_cont ← false
+                                                                                continue
+                                                                            }
+
+                                                                            __cf_lvl ← __cf_lvl - 1
+                                                                            break
+                                                                        }
+
+                                                                        __cf_brk ← true
+                                                                        __cf_lvl ← 0
+                                                                        break
+                                                                        continue
+                                                                    }
+
+                                                                    if __cf_brk {
+                                                                        if __cf_lvl ≡ 0 {
+                                                                            __cf_brk ← false
+                                                                            break
+                                                                        }
+
+                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                        break
+                                                                    }
+
+                                                                    if __cf_cont {
+                                                                        if __cf_lvl ≡ 0 {
+                                                                            __cf_cont ← false
+                                                                            continue
+                                                                        }
+
+                                                                        __cf_lvl ← __cf_lvl - 1
+                                                                        break
+                                                                    }
+
+                                                                    t0 ← null
+                                                                    __cf_brk ← true
+                                                                    __cf_lvl ← 4
+                                                                    break
+                                                                    break
+                                                                }
+
+                                                                if __cf_brk {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_brk ← false
+                                                                        break
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                if __cf_cont {
+                                                                    if __cf_lvl ≡ 0 {
+                                                                        __cf_cont ← false
+                                                                        continue
+                                                                    }
+
+                                                                    __cf_lvl ← __cf_lvl - 1
+                                                                    break
+                                                                }
+
+                                                                break
+                                                            }
+
+                                                            if __cf_brk {
+                                                                if __cf_lvl ≡ 0 {
+                                                                    __cf_brk ← false
+                                                                    break
+                                                                }
+
+                                                                __cf_lvl ← __cf_lvl - 1
+                                                                break
+                                                            }
+
+                                                            if __cf_cont {
+                                                                if __cf_lvl ≡ 0 {
+                                                                    __cf_cont ← false
+                                                                    continue
+                                                                }
+
+                                                                __cf_lvl ← __cf_lvl - 1
+                                                                break
+                                                            }
+                                                        }
+                                                        else {
+                                                            t0 ← null
+                                                        }
+
+                                                        break
+                                                    }
+
+                                                    if __cf_brk {
+                                                        if __cf_lvl ≡ 0 {
+                                                            __cf_brk ← false
+                                                            break
+                                                        }
+
+                                                        __cf_lvl ← __cf_lvl - 1
+                                                        break
+                                                    }
+
+                                                    if __cf_cont {
+                                                        if __cf_lvl ≡ 0 {
+                                                            __cf_cont ← false
+                                                            continue
+                                                        }
+
+                                                        __cf_lvl ← __cf_lvl - 1
+                                                        break
+                                                    }
+
+                                                    break
+                                                }
+                                            }
+                                        }
+                                        else {
+                                        }
+
+                                        t0 ← null
+                                        break
+                                    }
+
+                                    if __cf_brk {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_brk ← false
+                                            break
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    if __cf_cont {
+                                        if __cf_lvl ≡ 0 {
+                                            __cf_cont ← false
+                                            continue
+                                        }
+
+                                        __cf_lvl ← __cf_lvl - 1
+                                        break
+                                    }
+
+                                    break
+                                }
+                                default {
+                                }
+                            }
+                        }
+                        default {
+                        }
+                    }
+
+                    t0 ← null
+                    break
+                }
+
+                if __cf_brk {
+                    if __cf_lvl ≡ 0 {
+                        __cf_brk ← false
+                        break
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+
+                if __cf_cont {
+                    if __cf_lvl ≡ 0 {
+                        __cf_cont ← false
+                        continue
+                    }
+
+                    __cf_lvl ← __cf_lvl - 1
+                    break
+                }
+            }
+            default {
+                t0 ← null
+            }
+        }
+
+        break
+    }
+
+    return t0
+}
