@@ -195,12 +195,12 @@ class FoundSlice {
     let int ∪ none panic_fun_id
 }
 
-class PlaceInfo {
+class CounterPlaceInfo {
     let int local_id
     let int ∪ none field_index
 }
 
-class DecodedOperand {
+class CounterDecodedOperand {
     let string kind
     let string text
     let int ∪ none local_id
@@ -803,7 +803,7 @@ fn unwrap_copy_place(value copy_val) → value ∪ none {
     return null
 }
 
-fn decode_place_info(value place_val) → PlaceInfo ∪ none {
+fn decode_place_info(value place_val) → CounterPlaceInfo ∪ none {
     let value raw ← unwrap_untagged(place_val)
 
     if raw ⊭ map<string, value> then return null
@@ -815,7 +815,7 @@ fn decode_place_info(value place_val) → PlaceInfo ∪ none {
     let value local_val ← value.get(kind_val, "Local")
 
     if local_val ⊨ int {
-        return PlaceInfo { local_id ← local_val ↦ int ⊥ -1, field_index ← null }
+        return CounterPlaceInfo { local_id ← local_val ↦ int ⊥ -1, field_index ← null }
     }
 
     let value proj_val ← value.get(kind_val, "Projection")
@@ -832,7 +832,7 @@ fn decode_place_info(value place_val) → PlaceInfo ∪ none {
                 let list<value> fparts ↤ field_val ⊥ []
 
                 if fparts.length() ≡ 2 and fparts[1] ⊨ int {
-                    return PlaceInfo { local_id ← base_local ↦ int ⊥ -1, field_index ← fparts[1] ↦ int ⊥ -1 }
+                    return CounterPlaceInfo { local_id ← base_local ↦ int ⊥ -1, field_index ← fparts[1] ↦ int ⊥ -1 }
                 }
             }
         }
@@ -867,22 +867,22 @@ fn lookup_local_name(value locals_obj, int lid) → string {
     return "l_§"(lid)
 }
 
-fn operand_ok(string kind, string text, int ∪ none local_id) → DecodedOperand {
-    return DecodedOperand { kind ← kind, text ← text, local_id ← local_id, error ← null }
+fn operand_ok(string kind, string text, int ∪ none local_id) → CounterDecodedOperand {
+    return CounterDecodedOperand { kind ← kind, text ← text, local_id ← local_id, error ← null }
 }
 
-fn operand_err(diagnostic.Diagnostic err) → DecodedOperand {
-    return DecodedOperand { kind ← "", text ← "", local_id ← null, error ← err }
+fn operand_err(diagnostic.Diagnostic err) → CounterDecodedOperand {
+    return CounterDecodedOperand { kind ← "", text ← "", local_id ← null, error ← err }
 }
 
-fn decode_operand_place(value place_val, value locals_obj, string typed_id, diagnostic.SourceLocation ∪ none source) → DecodedOperand {
+fn decode_operand_place(value place_val, value locals_obj, string typed_id, diagnostic.SourceLocation ∪ none source) → CounterDecodedOperand {
     let value raw ← unwrap_untagged(place_val)
 
     if ¬ is_usize_type_node(value.get(raw, "ty")) {
         return operand_err(counter_diag(REASON_INVALID_SIGNATURE, typed_id, source, "add_with_overflow operand must have type `usize`"))
     }
 
-    let PlaceInfo ∪ none pl ← decode_place_info(raw)
+    let CounterPlaceInfo ∪ none pl ← decode_place_info(raw)
 
     if pl ≡ null or pl.field_index ≢ null {
         return operand_err(counter_diag(REASON_UNSUPPORTED_OPERAND, typed_id, source, "add_with_overflow operand must be a direct local slot"))
@@ -891,7 +891,7 @@ fn decode_operand_place(value place_val, value locals_obj, string typed_id, diag
     return operand_ok("local", lookup_local_name(locals_obj, pl.local_id), pl.local_id)
 }
 
-fn decode_usize_operand(value op_val, value locals_obj, CounterTargetSpec width_spec, string typed_id, diagnostic.SourceLocation ∪ none source) → DecodedOperand {
+fn decode_usize_operand(value op_val, value locals_obj, CounterTargetSpec width_spec, string typed_id, diagnostic.SourceLocation ∪ none source) → CounterDecodedOperand {
     let value raw ← unwrap_untagged(op_val)
 
     if raw ⊭ map<string, value> {
@@ -951,7 +951,7 @@ fn decode_usize_operand(value op_val, value locals_obj, CounterTargetSpec width_
 }
 
 fn record_tuple_use_in_place(value node, int tuple_lid, bool is_assert_cond, mut UseCounters acc) → void {
-    let PlaceInfo ∪ none pl ← decode_place_info(node)
+    let CounterPlaceInfo ∪ none pl ← decode_place_info(node)
 
     if pl ≡ null or pl.local_id ≢ tuple_lid then return
 
@@ -1014,7 +1014,7 @@ fn scan_value_for_tuple_uses(value node, int tuple_lid, int call_stmt_id, int as
         }
     }
 
-    let PlaceInfo ∪ none pl ← decode_place_info(node)
+    let CounterPlaceInfo ∪ none pl ← decode_place_info(node)
 
     if pl ≢ null and pl.local_id ≡ tuple_lid {
         record_tuple_use_in_place(node, tuple_lid, inside_assert_cond, mut acc)
@@ -1054,7 +1054,7 @@ fn find_matching_assert_in_node(value node, int tuple_lid) → value ∪ none {
         let value ∪ none place_val ← when move_pl ⊭ none then move_pl else unwrap_copy_place(value.get(cond_raw, "Copy"))
 
         if place_val ≢ null {
-            let PlaceInfo ∪ none pl ← decode_place_info(place_val)
+            let CounterPlaceInfo ∪ none pl ← decode_place_info(place_val)
 
             if pl ≢ null and pl.local_id ≡ tuple_lid and pl.field_index ⁇ (-1) ≡ 1 {
                 return node
@@ -1117,11 +1117,11 @@ fn extract_assign_f0_match(value st, int tuple_lid) → int ∪ none {
 
     if src_pl_val ≡ null then return null
 
-    let PlaceInfo ∪ none src_pl ← decode_place_info(src_pl_val)
+    let CounterPlaceInfo ∪ none src_pl ← decode_place_info(src_pl_val)
 
     if src_pl ≡ null or src_pl.local_id ≢ tuple_lid or src_pl.field_index ⁇ (-1) ≢ 0 then return null
 
-    let PlaceInfo ∪ none dst_pl ← decode_place_info(pair[0])
+    let CounterPlaceInfo ∪ none dst_pl ← decode_place_info(pair[0])
 
     if dst_pl ≡ null or dst_pl.field_index ≢ null then return null
 
@@ -1328,7 +1328,7 @@ fn lower_counter_call_internal(value llbc_root, string caller_typed_id, value ca
 
     if dest_ty_err ≢ null then return counter_fail(dest_ty_err)
 
-    let PlaceInfo ∪ none dest_pl ← decode_place_info(dest_val)
+    let CounterPlaceInfo ∪ none dest_pl ← decode_place_info(dest_val)
 
     if dest_pl ≡ null or dest_pl.field_index ≢ null {
         return counter_fail(counter_diag(REASON_INVALID_SIGNATURE, caller_typed_id, source, "add_with_overflow destination must be a direct local `(usize, bool)` slot"))
@@ -1346,11 +1346,11 @@ fn lower_counter_call_internal(value llbc_root, string caller_typed_id, value ca
         return counter_fail(counter_diag(REASON_INVALID_SIGNATURE, caller_typed_id, source, "add_with_overflow Call must have exactly 2 arguments"))
     }
 
-    let DecodedOperand lres ← decode_usize_operand(args[0], locals_obj, width_spec, caller_typed_id, source)
+    let CounterDecodedOperand lres ← decode_usize_operand(args[0], locals_obj, width_spec, caller_typed_id, source)
 
     if lres.error ≢ null then return counter_fail(lres.error)
 
-    let DecodedOperand rres ← decode_usize_operand(args[1], locals_obj, width_spec, caller_typed_id, source)
+    let CounterDecodedOperand rres ← decode_usize_operand(args[1], locals_obj, width_spec, caller_typed_id, source)
 
     if rres.error ≢ null then return counter_fail(rres.error)
 
@@ -1442,7 +1442,7 @@ fn find_slice_in_stmts(value llbc_root, list<value> stmts) → FoundSlice ∪ no
                     let string path ← extract_plain_name_path(value.get(value.get(decl_ok, "item_meta"), "name"))
 
                     if path ≡ TARGET_INTRINSIC_PATH {
-                        let PlaceInfo ∪ none dpl ← decode_place_info(value.get(call_val, "dest"))
+                        let CounterPlaceInfo ∪ none dpl ← decode_place_info(value.get(call_val, "dest"))
 
                         if dpl ≢ null and dpl.field_index ≡ null {
                             let value ∪ none asrt ← find_matching_assert(stmts, dpl.local_id)

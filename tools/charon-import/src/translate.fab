@@ -1,0 +1,885 @@
++++ toml
+locale = "en"
+
++++ faber
+# Unified composable translation orchestrator for `charon-import` (Issue #656).
+# Composes the full pure-Faber pipeline:
+#   validate -> index -> reach -> admit -> naming -> lower -> elide_temps -> package_emit + inventory
+#
+# Supports:
+#   - All five specialized profiles (`calendar`, `lexer`, `alignment`, `hamming`, `closure`)
+#   - Standard scalar admission (`--mode strict`, strict `admit.default_scalar_policy()`)
+#   - Checked-overflow scalar lowering (default when every reach blocker is an admitted
+#     checked panic helper from `admit.is_checked_panic_helper_path` and
+#     `lower_checked_arith` succeeds cleanly; unsafe/unsupported controls always fail closed)
+#   - Optional conservative temporary elision (`--elide-temps`) with digest reconciliation
+#   - Optional JSON adapter registry loading (`--adapter-map <file.json>`)
+#   - Optional inventory-managed emission (`--inventory`, `--notice`, `--allow-update`)
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+import from "./adapter"
+
+import from "./admit"
+
+import from "./admit_iter_borrow"
+
+import from "./alignment_import"
+
+import from "./calendar_import"
+
+import from "./cli"
+
+import from "./diagnostic"
+
+import from "./elide_temps"
+
+import from "./generics"
+
+import from "./hamming_import"
+
+import from "./index"
+
+import from "./inventory"
+
+import from "./lexer_import"
+
+import from "./lower_calls"
+
+import from "./lower_checked_arith"
+
+import from "./lower_closure"
+
+import from "./lower_loop"
+
+import from "./naming"
+
+import from "./package_emit"
+
+import from "./reach"
+
+import from "./validate"
+
+@ public
+class TranslateOutcome {
+    let bool ok
+    let string command
+    let string package_name
+    let string dest
+    let string report_path
+    let list<string> requested_roots
+    let list<string> resolved_ids
+    let list<string> exported_names
+    let list<string> emitted_paths
+    let string report_sha256
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+@ public
+class AdapterMapLoadResult {
+    let adapter.AdapterRegistry ∪ none registry
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class AdapterEntryLoadResult {
+    let adapter.AdapterEntry ∪ none entry
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class TextOrError {
+    let string text
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class CheckedPrepResult {
+    let bool matched
+    let list<string> discharged_ids
+    let string ∪ none generated_source
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class OptionalTextResult {
+    let string ∪ none text
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class LowerDispatchResult {
+    let bool ok
+    let string generated_source
+    let naming.ItemNameTable item_names
+    let reach.ReachGraph reach_graph
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn translate_fail(string command, diagnostic.Diagnostic diag, int code) → TranslateOutcome {
+    return TranslateOutcome { ok ← false, command ← command, package_name ← "", dest ← "", report_path ← "", requested_roots ← [], resolved_ids ← [], exported_names ← [], emitted_paths ← [], report_sha256 ← "", error ← diag, exit_code ← code }
+}
+
+fn translate_ok(string command, string package_name, string dest, string report_path, list<string> requested_roots, list<string> resolved_ids, list<string> exported_names, list<string> emitted_paths, string report_sha256) → TranslateOutcome {
+    return TranslateOutcome { ok ← true, command ← command, package_name ← package_name, dest ← dest, report_path ← report_path, requested_roots ← requested_roots, resolved_ids ← resolved_ids, exported_names ← exported_names, emitted_paths ← emitted_paths, report_sha256 ← report_sha256, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+fn utf8_byte_len(string text) → int {
+    let list<b8> raw ↤ text
+    return raw.length()
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute SHA-256 digest: §"(err)
+    }
+}
+
+fn file_paths_of(list<package_emit.GeneratedFileDigest> digests) → list<string> {
+    mut list<string> paths ← []
+
+    for from digests let d {
+        paths.append(d.path)
+    }
+
+    return paths
+}
+
+fn build_root_selections(list<string> requested_roots, list<string> resolved_ids) → list<package_emit.RootSelection> {
+    mut list<package_emit.RootSelection> out ← []
+    let int count ← requested_roots.length() ⊓ resolved_ids.length()
+
+    for exclusive count let i {
+        out.append(package_emit.RootSelection { requested ← requested_roots[i], typed_id ← resolved_ids[i] })
+    }
+
+    return out
+}
+
+fn exported_names_of(naming.ItemNameTable item_names) → list<string> {
+    mut list<string> names ← []
+
+    for from item_names.entries let entry {
+        if entry.is_public_export {
+            names.append(entry.faber_name)
+        }
+    }
+
+    return sort via asc from names
+}
+
+fn validate_destination_fresh(string dest) → diagnostic.Diagnostic ∪ none {
+    if fs.exists(dest) or fs.is_symlink(dest) {
+        return diagnostic.make_diagnostic("cli", "destination_exists", null, null, "destination already exists: §"(dest))
+    }
+
+    return null
+}
+
+fn read_bounded_text(string path, int max_bytes, string stage, string missing_reason, string unreadable_reason, string label) → OptionalTextResult {
+    if ¬ fs.exists(path) or fs.is_directory(path) {
+        return OptionalTextResult { text ← null, error ← diagnostic.make_diagnostic(stage, missing_reason, path, null, "§ file does not exist or is a directory: §"(label, path)), exit_code ← diagnostic.EXIT_NO_INPUT }
+    }
+
+    do {
+        let int sz ← fs.byte_length(path)
+
+        if sz ≻ max_bytes {
+            return OptionalTextResult { text ← null, error ← diagnostic.make_diagnostic(stage, "file_too_large", path, null, "§ file exceeds --max-bytes limit (§ > §)"(label, sz, max_bytes)), exit_code ← diagnostic.EXIT_DATA_ERR }
+        }
+
+        return OptionalTextResult { text ← fs.read_file<string>(path), error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+    catch err {
+        return OptionalTextResult { text ← null, error ← diagnostic.make_diagnostic(stage, unreadable_reason, path, null, "failed to read § file: §"(label, err)), exit_code ← diagnostic.EXIT_NO_INPUT }
+    }
+}
+
+fn read_string_list_field(value obj, string key) → list<string> ∪ none {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊨ none then return []
+
+    if raw ⊭ list<value> then return null
+
+    let list<value> items ↤ raw ⊥ []
+    mut list<string> out ← []
+
+    for from items let item {
+        if item ⊭ string then return null
+
+        out.append(item ↦ string ⊥ "")
+    }
+
+    return out
+}
+
+fn optional_string_field(value obj, string key) → string ∪ none {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊨ string then return raw ↦ string ⊥ ""
+
+    return null
+}
+
+fn optional_int_field(value obj, string key) → int ∪ none {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊨ int then return raw ↦ int ⊥ 0
+
+    return null
+}
+
+fn parse_adapter_entry(value item, int idx) → AdapterEntryLoadResult {
+    if item ⊭ map<string, value> {
+        return AdapterEntryLoadResult { entry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", "entry:§"(idx), null, "adapter registry entry must be a JSON object") }
+    }
+
+    let string ∪ none adapter_id ← optional_string_field(item, "adapter_id")
+    let string ∪ none rust_path ← optional_string_field(item, "rust_path")
+    let value sig_val ← value.get(item, "signature")
+
+    if adapter_id ≡ null or rust_path ≡ null or sig_val ⊭ map<string, value> {
+        return AdapterEntryLoadResult { entry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", "entry:§"(idx), null, "adapter registry entry requires `adapter_id`, `rust_path`, and object `signature`") }
+    }
+
+    let list<string> ∪ none inputs ← read_string_list_field(sig_val, "inputs")
+    let string ∪ none output ← optional_string_field(sig_val, "output")
+
+    if inputs ≡ null or output ≡ null {
+        return AdapterEntryLoadResult { entry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", adapter_id, null, "adapter signature requires string list `inputs` and string `output`") }
+    }
+
+    let list<string> ∪ none preconditions ← read_string_list_field(item, "preconditions")
+
+    if preconditions ≡ null {
+        return AdapterEntryLoadResult { entry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", adapter_id, null, "adapter `preconditions` must be a string list") }
+    }
+
+    let adapter.AdapterSignature sig ← adapter.AdapterSignature { inputs ← inputs, output ← output, pointer_width_bits ← optional_int_field(sig_val, "pointer_width_bits") }
+    return AdapterEntryLoadResult { entry ← adapter.AdapterEntry { adapter_id ← adapter_id, version ← optional_string_field(item, "version") ⁇ "1.0.0", rust_path ← rust_path, signature ← sig, preconditions ← preconditions, faber_module ← optional_string_field(item, "faber_module") ⁇ "", faber_symbol ← optional_string_field(item, "faber_symbol") ⁇ "", adapter_file ← optional_string_field(item, "adapter_file") ⁇ "", expected_charon_version ← optional_string_field(item, "expected_charon_version"), expected_signature_digest ← optional_string_field(item, "expected_signature_digest") }, error ← null }
+}
+
+@ public
+fn load_adapter_registry(string ∪ none adapter_map_path, int max_bytes) → AdapterMapLoadResult {
+    if adapter_map_path ≡ null {
+        return AdapterMapLoadResult { registry ← adapter.AdapterRegistry { entries ← [] }, error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+
+    let OptionalTextResult loaded ← read_bounded_text(adapter_map_path, max_bytes, adapter.STAGE_ADAPTER, "missing_adapter_map", "unreadable_adapter_map", "adapter map")
+
+    if loaded.error ≢ null or loaded.text ≡ null {
+        return AdapterMapLoadResult { registry ← null, error ← loaded.error, exit_code ← loaded.exit_code }
+    }
+
+    mut value tree ← null
+
+    do {
+        let json doc ← json_codec.parse(loaded.text)
+        tree ← doc ↦ value
+    }
+    catch err {
+        return AdapterMapLoadResult { registry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", adapter_map_path, null, "failed to parse adapter map JSON: §"(err)), exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    if tree ⊭ map<string, value> {
+        return AdapterMapLoadResult { registry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", adapter_map_path, null, "adapter map root must be a JSON object"), exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let value entries_val ← value.get(tree, "entries")
+
+    if entries_val ⊭ list<value> {
+        return AdapterMapLoadResult { registry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", adapter_map_path, null, "adapter map must contain an `entries` array"), exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    let list<value> raw_entries ↤ entries_val ⊥ []
+    mut list<adapter.AdapterEntry> entries ← []
+    mut int idx ← 0
+
+    for from raw_entries let item {
+        let AdapterEntryLoadResult parsed ← parse_adapter_entry(item, idx)
+
+        if parsed.error ≢ null or parsed.entry ≡ null {
+            return AdapterMapLoadResult { registry ← null, error ← parsed.error ⁇ diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", "entry:§"(idx), null, "invalid adapter entry"), exit_code ← diagnostic.EXIT_DATA_ERR }
+        }
+
+        entries.append(parsed.entry)
+        idx ↑
+    }
+
+    return AdapterMapLoadResult { registry ← adapter.AdapterRegistry { entries ← entries }, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
+fn check_iter_borrows(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, int expected_width) → diagnostic.Diagnostic ∪ none {
+    let int ∪ none maybe_width ← when expected_width ≻ 0 then expected_width else null
+    let generics.TargetWidthResult tw ← generics.resolve_target_width(llbc_tree, maybe_width)
+
+    if tw.error ≢ null or tw.info ≡ null {
+        return when tw.error ≢ null then tw.error else diagnostic.make_diagnostic(generics.STAGE_GENERICS, "missing_target_info", null, null, "failed to resolve target pointer width for iterator borrow check")
+    }
+
+    let admit_iter_borrow.IterBorrowReport iter_report ← admit_iter_borrow.classify_iter_borrows(llbc_tree, decl_index, graph, tw.info)
+
+    if ¬ iter_report.admitted {
+        return when iter_report.diagnostics.length() ≻ 0 then iter_report.diagnostics[0] else diagnostic.make_diagnostic(admit_iter_borrow.STAGE_ITER_BORROW, "iter_borrow_refused", null, null, "iterator borrow check refused reachable item")
+    }
+
+    return null
+}
+
+fn list_contains_id(list<string> items, string needle) → bool {
+    for from items let item {
+        if item ≡ needle then return true
+    }
+
+    return false
+}
+
+fn discharge_checked_panic_blockers(reach.ReachGraph graph, list<string> discharged_ids) → reach.ReachGraph {
+    mut list<reach.ReachNode> next_nodes ← []
+    mut list<reach.ReachNode> remaining ← []
+
+    for from graph.nodes let n {
+        if n.is_blocker and list_contains_id(discharged_ids, n.typed_id) {
+            next_nodes.append(reach.ReachNode { typed_id ← n.typed_id, kind ← n.kind, path ← n.path, category ← n.category, origin ← n.origin, body_status ← n.body_status, is_root ← n.is_root, is_blocker ← false, blocker_reason ← null, root_path ← n.root_path })
+        }
+        else {
+            next_nodes.append(n)
+        }
+    }
+
+    for from graph.blockers let blk {
+        if ¬ list_contains_id(discharged_ids, blk.typed_id) {
+            remaining.append(blk)
+        }
+    }
+
+    let reach.ReachCounts c ← graph.counts
+    let reach.ReachCounts next_counts ← reach.ReachCounts { body_count ← c.body_count, external_obligation_count ← c.external_obligation_count, intrinsic_count ← c.intrinsic_count, missing_definition_count ← c.missing_definition_count, unsupported_reference_count ← c.unsupported_reference_count, blocker_count ← remaining.length(), node_count ← c.node_count, edge_count ← c.edge_count }
+    return reach.ReachGraph { roots ← graph.roots, nodes ← next_nodes, edges ← graph.edges, bodies ← graph.bodies, blockers ← remaining, counts ← next_counts, complete ← remaining.length() ≡ 0 }
+}
+
+fn prepare_checked_scalar(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, list<string> resolved_ids, string ∪ none mode) → CheckedPrepResult {
+    if mode ≢ null and mode ≡ "strict" {
+        return CheckedPrepResult { matched ← false, discharged_ids ← [], generated_source ← null, error ← null }
+    }
+
+    if graph.blockers.length() ≡ 0 {
+        return CheckedPrepResult { matched ← false, discharged_ids ← [], generated_source ← null, error ← null }
+    }
+
+    mut list<string> discharged_ids ← []
+
+    for from graph.blockers let blk {
+        if ¬ admit.is_checked_panic_helper_path(blk.path) {
+            return CheckedPrepResult { matched ← false, discharged_ids ← [], generated_source ← null, error ← null }
+        }
+
+        discharged_ids.append(blk.typed_id)
+    }
+
+    let naming.ItemNameTable names ← naming.allocate_item_names(decl_index, resolved_ids, "en")
+    mut list<lower_checked_arith.CheckedFn> funcs ← []
+
+    for from resolved_ids let fid {
+        let lower_checked_arith.CheckedLowerResult lr ← lower_checked_arith.lower_checked_arith_function(llbc_tree, decl_index, names, fid, true)
+
+        if ¬ lr.ok or lr.func ≡ null {
+            return CheckedPrepResult { matched ← false, discharged_ids ← [], generated_source ← null, error ← lr.error }
+        }
+
+        funcs.append(lr.func)
+    }
+
+    return CheckedPrepResult { matched ← true, discharged_ids ← discharged_ids, generated_source ← lower_checked_arith.render_checked_arith_module(funcs), error ← null }
+}
+
+fn try_lower_loops(value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, list<string> resolved_ids) → string ∪ none {
+    if resolved_ids.length() ≡ 0 then return null
+
+    mut list<lower_loop.LoopFn> funcs ← []
+
+    for from resolved_ids let fid {
+        let lower_loop.LoopLowerResult lr ← lower_loop.lower_loop_function(llbc_tree, decl_index, item_names, fid, true)
+
+        if ¬ lr.ok or lr.func ≡ null then return null
+
+        funcs.append(lr.func)
+    }
+
+    return lower_loop.render_loop_module(funcs)
+}
+
+fn lower_scalar_or_checked(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, list<string> resolved_ids, CheckedPrepResult checked_prep) → LowerDispatchResult {
+    if checked_prep.matched and checked_prep.generated_source ≢ null {
+        let naming.ItemNameTable item_names ← naming.allocate_item_names(decl_index, resolved_ids, "en")
+        let reach.ReachGraph emit_graph ← discharge_checked_panic_blockers(graph, checked_prep.discharged_ids)
+        return LowerDispatchResult { ok ← true, generated_source ← checked_prep.generated_source, item_names ← item_names, reach_graph ← emit_graph, error ← null }
+    }
+
+    let lower_calls.LoweredCallUnit lowered ← lower_calls.lower_call_unit(llbc_tree, decl_index, resolved_ids, "en")
+
+    if lowered.ok {
+        return LowerDispatchResult { ok ← true, generated_source ← lowered.faber_source, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, error ← null }
+    }
+
+    let string ∪ none loop_src ← try_lower_loops(llbc_tree, decl_index, lowered.item_names, resolved_ids)
+
+    if loop_src ≢ null {
+        return LowerDispatchResult { ok ← true, generated_source ← loop_src, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, error ← null }
+    }
+
+    let string fallback_item ← when resolved_ids.length() ≻ 0 then resolved_ids[0] else ""
+    let diagnostic.Diagnostic diag ← when lowered.diagnostics.length() ≻ 0 then lowered.diagnostics[0] else diagnostic.make_diagnostic("lower", "lowering_failed", fallback_item, null, "failed to lower selected roots")
+    return LowerDispatchResult { ok ← false, generated_source ← "", item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, error ← diag }
+}
+
+fn elide_source_if_enabled(string source, bool enabled) → TextOrError {
+    if ¬ enabled then return TextOrError { text ← source, error ← null }
+
+    let elide_temps.ElisionResult elided ← elide_temps.elide_generated_source(source, package_emit.GENERATED_REL, empty)
+
+    if ¬ elided.ok {
+        return TextOrError { text ← "", error ← diagnostic.make_diagnostic("elide", "elision_failed", package_emit.GENERATED_REL, null, elided.error ⁇ "failed to elide compiler temporaries") }
+    }
+
+    return TextOrError { text ← elided.after_source, error ← null }
+}
+
+fn update_digest_in_list(value files_val, string rel_path, int byte_len, string sha256) → value {
+    if files_val ⊭ list<value> then return files_val
+
+    let list<value> items ↤ files_val ⊥ []
+    mut list<value> next ← []
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let map<string, value> orig ↤ item ⊥ empty
+            mut map<string, value> copy_map ← copy orig
+            let string p ← optional_string_field(item, "path") ⁇ ""
+
+            if p ≡ rel_path {
+                copy_map["byte_length"] ← byte_len ↦ value
+                copy_map["sha256"] ← sha256 ↦ value
+            }
+
+            next.append(copy_map ↦ value)
+        }
+        else {
+            next.append(item)
+        }
+    }
+
+    return next ↦ value
+}
+
+fn refresh_file_digest_json(string json_path, string rel_path, int byte_len, string sha256) → TextOrError {
+    if ¬ fs.exists(json_path) then return TextOrError { text ← "", error ← null }
+
+    do {
+        let string raw ← fs.read_file<string>(json_path)
+        let json doc ← json_codec.parse(raw)
+        let value tree ← doc ↦ value
+
+        if tree ⊭ map<string, value> then return TextOrError { text ← "", error ← null }
+
+        let map<string, value> root_orig ↤ tree ⊥ empty
+        mut map<string, value> root_map ← copy root_orig
+
+        if root_map.has("generated_files") {
+            root_map["generated_files"] ← update_digest_in_list(root_map["generated_files"], rel_path, byte_len, sha256)
+        }
+
+        if root_map.has("files") {
+            root_map["files"] ← update_digest_in_list(root_map["files"], rel_path, byte_len, sha256)
+        }
+
+        let json out_doc ← (root_map ↦ value) ↦ json
+        let string out_text ← json_codec.stringify_pretty(out_doc, 2) + "\n"
+        fs.write_file(json_path, out_text)
+        return TextOrError { text ← sha256_hex_text(out_text), error ← null }
+    }
+    catch err {
+        return TextOrError { text ← "", error ← diagnostic.make_diagnostic("elide", "digest_update_failed", json_path, null, "failed to refresh digest in §: §"(json_path, err)) }
+    }
+}
+
+fn verify_elided_file(string gen_path) → diagnostic.Diagnostic ∪ none {
+    do {
+        let value raw ← process.capture_with(["faber", "check", "--lower", gen_path], process.CaptureOptions { timeout_ms ← 60000 })
+        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr ← value.get(raw, "stderr") ↦ string ⊥ ""
+            return diagnostic.make_diagnostic("verify", "elided_check_failed", gen_path, null, "elided output failed `faber check --lower`: §"(stderr.trim()))
+        }
+
+        return null
+    }
+    catch err {
+        return diagnostic.make_diagnostic("verify", "elided_check_failed", gen_path, null, "failed to run `faber check --lower`: §"(err))
+    }
+}
+
+fn maybe_elide_emitted_package(string dest, bool enabled, string orig_report_sha) → TextOrError {
+    if ¬ enabled then return TextOrError { text ← orig_report_sha, error ← null }
+
+    let string gen_path ← fs.join([dest, package_emit.GENERATED_REL])
+
+    if ¬ fs.exists(gen_path) then return TextOrError { text ← orig_report_sha, error ← null }
+
+    mut string before_src ← ""
+
+    do {
+        before_src ← fs.read_file<string>(gen_path)
+    }
+    catch err {
+        return TextOrError { text ← "", error ← diagnostic.make_diagnostic("elide", "read_failed", gen_path, null, "failed to read emitted source for elision: §"(err)) }
+    }
+
+    let elide_temps.ElisionResult elided ← elide_temps.elide_generated_source(before_src, package_emit.GENERATED_REL, empty)
+
+    if ¬ elided.ok {
+        return TextOrError { text ← "", error ← diagnostic.make_diagnostic("elide", "elision_failed", package_emit.GENERATED_REL, null, elided.error ⁇ "failed to elide compiler temporaries") }
+    }
+
+    if ¬ elided.changed then return TextOrError { text ← orig_report_sha, error ← null }
+
+    do {
+        fs.write_file(gen_path, elided.after_source)
+    }
+    catch err {
+        return TextOrError { text ← "", error ← diagnostic.make_diagnostic("elide", "write_failed", gen_path, null, "failed to write elided source: §"(err)) }
+    }
+
+    let diagnostic.Diagnostic ∪ none verr ← verify_elided_file(gen_path)
+
+    if verr ≢ null then return TextOrError { text ← "", error ← verr }
+
+    let int byte_len ← utf8_byte_len(elided.after_source)
+    let string gen_sha ← sha256_hex_text(elided.after_source)
+    let TextOrError inv_res ← refresh_file_digest_json(fs.join([dest, package_emit.INVENTORY_FILE_NAME]), package_emit.GENERATED_REL, byte_len, gen_sha)
+
+    if inv_res.error ≢ null then return inv_res
+
+    let TextOrError rep_res ← refresh_file_digest_json(fs.join([dest, package_emit.REPORT_FILE_NAME]), package_emit.GENERATED_REL, byte_len, gen_sha)
+
+    if rep_res.error ≢ null then return rep_res
+
+    return TextOrError { text ← when rep_res.text.length() ≻ 0 then rep_res.text else orig_report_sha, error ← null }
+}
+
+fn emit_via_inventory(cli.CliOptions opts, package_emit.EmitRequest req, value ∪ none record_tree, list<string> resolved_ids) → TranslateOutcome {
+    let OptionalTextResult notice_loaded ← when opts.notice ≢ null then read_bounded_text(opts.notice, opts.max_bytes, "intake", "missing_notice", "unreadable_notice", "notice") else OptionalTextResult { text ← null, error ← null, exit_code ← diagnostic.EXIT_OK }
+
+    if notice_loaded.error ≢ null {
+        return translate_fail(opts.command, notice_loaded.error, notice_loaded.exit_code)
+    }
+
+    let string ∪ none notice_text ← notice_loaded.text
+    mut list<inventory.OriginNoticeInput> origins ← when record_tree ≢ null then inventory.origins_from_provenance_record(record_tree, notice_text) else inventory.origins_from_source_identity(req.source_identity, notice_text)
+
+    if notice_text ≢ null and origins.length() ≡ 0 {
+        origins.append(inventory.OriginNoticeInput { origin_id ← req.package_name, crate_name ← req.source_identity.crate_name, version ← null, revision ← req.source_identity.crate_source_sha256, source_url ← null, license_id ← null, attribution ← null, notice_text ← notice_text, notice_rel_path ← null, expected_sha256 ← req.source_identity.notice_sha256, source_prefix ← req.source_identity.crate_name })
+    }
+
+    let string manifest ← package_emit.render_library_manifest(req.package_name, req.locale, req.tool_settings.faber_targets)
+    let list<package_emit.GeneratedFileDigest> file_digests ← [package_emit.GeneratedFileDigest { path ← package_emit.MANIFEST_FILE_NAME, byte_length ← utf8_byte_len(manifest), sha256 ← sha256_hex_text(manifest) }, package_emit.GeneratedFileDigest { path ← package_emit.GENERATED_REL, byte_length ← utf8_byte_len(req.generated_source), sha256 ← sha256_hex_text(req.generated_source) }]
+    let string report_json ← package_emit.build_import_report_json(req, file_digests)
+    let string report_sha256 ← sha256_hex_text(report_json)
+    let list<inventory.GeneratedFileInput> gen_files ← [inventory.GeneratedFileInput { rel_path ← package_emit.MANIFEST_FILE_NAME, content ← manifest, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.GENERATED_REL, content ← req.generated_source, origin_id ← null }, inventory.GeneratedFileInput { rel_path ← package_emit.REPORT_FILE_NAME, content ← report_json, origin_id ← null }]
+    let inventory.InventoryRequest inv_req ← inventory.InventoryRequest { package_name ← req.package_name, dest ← req.dest, locale ← req.locale, tool_name ← req.tool_settings.tool_name, tool_version ← req.tool_settings.tool_version, origins ← origins, generated_files ← gen_files, item_names ← req.item_names, reach_graph ← req.reach_graph, adapter_report ← req.adapter_report, explicit_item_origins ← empty, strict_provenance ← false, allow_update ← opts.allow_update, source_llbc_sha256 ← req.source_identity.llbc_sha256, charon_version ← req.source_identity.charon_version }
+    let inventory.InventoryResult inv_res ← inventory.emit_package_with_inventory(inv_req)
+
+    if ¬ inv_res.ok {
+        let diagnostic.Diagnostic diag ← when inv_res.error ≢ null then inv_res.error else diagnostic.make_diagnostic(inventory.STAGE_INVENTORY, "inventory_emit_failed", req.package_name, null, "failed to emit inventory-managed package")
+        return translate_fail(opts.command, diag, inv_res.exit_code)
+    }
+
+    mut list<string> emitted_paths ← []
+
+    for from inv_res.files let f {
+        if f.ownership ≡ inventory.OWNERSHIP_GENERATED or f.ownership ≡ inventory.OWNERSHIP_NOTICE {
+            emitted_paths.append(f.path)
+        }
+    }
+
+    return translate_ok(opts.command, inv_res.package_name, inv_res.dest, fs.join([inv_res.dest, package_emit.REPORT_FILE_NAME]), opts.roots, resolved_ids, exported_names_of(req.item_names), emitted_paths, report_sha256)
+}
+
+fn run_calendar_profile(cli.CliOptions opts) → TranslateOutcome {
+    let calendar_import.CalendarImportOptions cal_opts ← calendar_import.CalendarImportOptions { input ← opts.input, roots ← opts.roots, extra_exports ← opts.exports, dest ← opts.dest, record ← opts.record, package_name ← opts.package_name, faber_bin ← null, max_bytes ← opts.max_bytes, max_depth ← opts.max_depth }
+    let calendar_import.CalendarImportResult res ← calendar_import.run_calendar_import(cal_opts)
+
+    if ¬ res.ok {
+        let diagnostic.Diagnostic diag ← when res.diagnostics.length() ≻ 0 then res.diagnostics[0] else diagnostic.make_diagnostic("calendar", "import_failed", opts.roots[0], null, "calendar import failed")
+        return translate_fail(opts.command, diag, res.exit_code)
+    }
+
+    let TextOrError final_sha ← maybe_elide_emitted_package(res.dest, opts.elide_temps, res.report_sha256)
+
+    if final_sha.error ≢ null {
+        return translate_fail(opts.command, final_sha.error, diagnostic.EXIT_DATA_ERR)
+    }
+
+    return translate_ok(opts.command, res.package_name, res.dest, res.report_path, opts.roots, res.ordered_typed_ids, res.exported_names, file_paths_of(res.generated_files), final_sha.text)
+}
+
+fn run_lexer_profile(cli.CliOptions opts) → TranslateOutcome {
+    let string ∪ none rec_path ← opts.record
+
+    if rec_path ≡ null {
+        return translate_fail(opts.command, diagnostic.make_diagnostic("cli", "invalid_arguments", null, null, "`--profile lexer` requires `--record <provenance-json>`"), diagnostic.EXIT_USAGE)
+    }
+
+    let string pkg_name ← opts.package_name ⁇ lexer_import.DEFAULT_LEXER_PACKAGE
+    let lexer_import.LexerImportResult res ← lexer_import.import_lexer_predicate(opts.input, rec_path, opts.dest, pkg_name, opts.roots[0], null)
+
+    if ¬ res.ok {
+        let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("lexer", "import_failed", opts.roots[0], null, "lexer import failed")
+        return translate_fail(opts.command, diag, res.exit_code)
+    }
+
+    return translate_ok(opts.command, res.package_name, res.dest, res.report_path, opts.roots, opts.roots, res.exported_names, [package_emit.MANIFEST_FILE_NAME, package_emit.GENERATED_REL, lexer_import.LIMITATIONS_FILE_NAME], res.report_sha256)
+}
+
+fn run_alignment_profile(cli.CliOptions opts) → TranslateOutcome {
+    let string pkg_name ← opts.package_name ⁇ "alignment-lib"
+    let alignment_import.AlignmentImportRequest req ← alignment_import.AlignmentImportRequest { input_path ← opts.input, record_path ← opts.record, roots ← opts.roots, dest ← opts.dest, package_name ← pkg_name, locale ← "en", max_bytes ← opts.max_bytes, max_depth ← opts.max_depth, faber_bin ← null }
+    let alignment_import.AlignmentImportResult res ← alignment_import.import_alignment_package(req)
+
+    if ¬ res.ok or res.emitted ≡ null {
+        let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("alignment", "import_failed", opts.roots[0], null, "alignment import failed")
+        return translate_fail(opts.command, diag, res.exit_code)
+    }
+
+    let package_emit.EmitResult emitted ← res.emitted
+    return translate_ok(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, res.resolved_root_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
+}
+
+fn run_hamming_profile(cli.CliOptions opts) → TranslateOutcome {
+    let hamming_import.HammingImportOptions base_opts ← hamming_import.default_hamming_import_options(opts.input, opts.record, opts.notice, opts.dest)
+    let string pkg_name ← opts.package_name ⁇ base_opts.package_name
+    let hamming_import.HammingImportOptions h_opts ← hamming_import.HammingImportOptions { llbc_path ← opts.input, provenance_path ← opts.record, notice_path ← opts.notice, dest_dir ← opts.dest, package_name ← pkg_name, locale ← "en", max_bytes ← opts.max_bytes, max_depth ← opts.max_depth, expected_pointer_width ← base_opts.expected_pointer_width, faber_bin ← null }
+    let hamming_import.HammingImportResult res ← hamming_import.import_hamming_package(h_opts)
+
+    if ¬ res.ok {
+        let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("hamming", "import_failed", null, null, "hamming import failed")
+        return translate_fail(opts.command, diag, res.exit_code)
+    }
+
+    mut list<string> exported ← []
+
+    if res.specialization ≢ null {
+        exported.append(res.specialization.entry_faber_name)
+    }
+
+    return translate_ok(opts.command, res.package_name, res.dest, res.report_path, opts.roots, opts.roots, exported, res.generated_files, res.import_report_sha256)
+}
+
+fn run_closure_profile(cli.CliOptions opts) → TranslateOutcome {
+    let string pkg_name ← opts.package_name ⁇ "closure-lib"
+    let lower_closure.ClosureImportResult res ← lower_closure.import_noncapturing_closure(opts.input, opts.record, opts.dest, pkg_name, opts.roots[0], null)
+
+    if ¬ res.ok {
+        let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("closure", "import_failed", opts.roots[0], null, "closure import failed")
+        return translate_fail(opts.command, diag, res.exit_code)
+    }
+
+    return translate_ok(opts.command, res.package_name, res.dest, res.report_path, opts.roots, opts.roots, res.exported_names, [package_emit.MANIFEST_FILE_NAME, package_emit.GENERATED_REL], res.report_sha256)
+}
+
+@ public
+fn run_profile_translate(cli.CliOptions opts, string profile) → TranslateOutcome {
+    if profile ≡ "calendar" then return run_calendar_profile(opts)
+
+    if profile ≡ "lexer" then return run_lexer_profile(opts)
+
+    if profile ≡ "alignment" then return run_alignment_profile(opts)
+
+    if profile ≡ "hamming" then return run_hamming_profile(opts)
+
+    return run_closure_profile(opts)
+}
+
+@ public
+fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, value llbc_tree, value ∪ none record_tree, index.DeclIndex decl_index, list<string> resolved_ids) → TranslateOutcome {
+    let AdapterMapLoadResult map_load ← load_adapter_registry(opts.adapter_map, opts.max_bytes)
+
+    if map_load.error ≢ null or map_load.registry ≡ null {
+        return translate_fail(opts.command, map_load.error ⁇ diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", null, null, "failed to load adapter registry"), map_load.exit_code)
+    }
+
+    let adapter.AdapterRegistry adapter_registry ← map_load.registry
+
+    let reach.ReachGraph graph ← reach.trace_reachable(llbc_tree, decl_index, resolved_ids)
+    let int ∪ none expected_width ← when summary.pointer_width ≻ 0 then summary.pointer_width else null
+    let generics.GenericResolutionReport gen_report ← generics.resolve_concrete_instances(llbc_tree, decl_index, resolved_ids, expected_width)
+    let CheckedPrepResult checked_prep ← prepare_checked_scalar(llbc_tree, decl_index, graph, resolved_ids, opts.mode)
+    let admit.AdmissionPolicy policy ← when checked_prep.matched then admit.checked_scalar_policy(checked_prep.discharged_ids) else admit.default_scalar_policy()
+    let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, graph, policy)
+
+    if ¬ admission.admitted {
+        let diagnostic.Diagnostic diag ← when admission.diagnostics.length() ≻ 0 then admission.diagnostics[0] else diagnostic.make_diagnostic("admit", "admission_refused", opts.roots[0], null, "input program refused by admission policy `§`"(policy.name))
+        return translate_fail(opts.command, diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    if opts.iter_borrow {
+        let diagnostic.Diagnostic ∪ none iter_err ← check_iter_borrows(llbc_tree, decl_index, graph, summary.pointer_width)
+
+        if iter_err ≢ null then return translate_fail(opts.command, iter_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let LowerDispatchResult lowered ← lower_scalar_or_checked(llbc_tree, decl_index, graph, resolved_ids, checked_prep)
+
+    if ¬ lowered.ok {
+        return translate_fail(opts.command, lowered.error ⁇ diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "failed to lower selected roots"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let int eff_width ← when gen_report.target_width ≢ null then gen_report.target_width.pointer_width_bits else summary.pointer_width
+    mut list<string> included_ids ← copy lowered.reach_graph.bodies
+
+    for from checked_prep.discharged_ids let did {
+        included_ids.append(did)
+    }
+
+    let adapter.AdapterPlan adp_plan ← adapter.AdapterPlan { prefer_included_bodies ← true, included_body_ids ← included_ids, charon_version ← summary.charon_version, pointer_width_bits ← eff_width }
+    let adapter.AdapterResolutionReport adp_report ← adapter.resolve_adapters(lowered.reach_graph, decl_index, adapter_registry, adp_plan)
+
+    if ¬ adp_report.ok {
+        let diagnostic.Diagnostic diag ← when adp_report.blockers.length() ≻ 0 then adp_report.blockers[0] else diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, adapter.REASON_UNMAPPED, opts.roots[0], null, "adapter resolution failed")
+        return translate_fail(opts.command, diag, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let TextOrError final_source ← elide_source_if_enabled(lowered.generated_source, opts.elide_temps)
+
+    if final_source.error ≢ null {
+        return translate_fail(opts.command, final_source.error, diagnostic.EXIT_DATA_ERR)
+    }
+
+    let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, record_tree)
+    let string pkg_name ← package_emit.derive_package_name(opts.package_name, src_id.crate_name, opts.roots)
+    let package_emit.ToolSettings settings ← package_emit.default_tool_settings("en", opts.max_bytes, opts.max_depth, policy.name)
+    let list<package_emit.RootSelection> root_sels ← build_root_selections(opts.roots, resolved_ids)
+    let package_emit.EmitRequest req ← package_emit.EmitRequest { package_name ← pkg_name, dest ← opts.dest, locale ← "en", selected_roots ← root_sels, source_identity ← src_id, tool_settings ← settings, item_names ← lowered.item_names, reach_graph ← lowered.reach_graph, admission_report ← admission, adapter_report ← adp_report, generated_source ← final_source.text, faber_bin ← null }
+
+    if opts.allow_update or opts.notice ≢ null or opts.write_inventory {
+        return emit_via_inventory(opts, req, record_tree, resolved_ids)
+    }
+
+    let package_emit.EmitResult emitted ← package_emit.emit_verified_package(req)
+
+    if ¬ emitted.ok {
+        let diagnostic.Diagnostic diag ← when emitted.error ≢ null then emitted.error else diagnostic.make_diagnostic("emit", "emit_failed", pkg_name, null, "failed to emit verified library package")
+        return translate_fail(opts.command, diag, emitted.exit_code)
+    }
+
+    return translate_ok(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, resolved_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
+}
+
+@ public
+fn run_translate_cli(cli.CliOptions opts) → TranslateOutcome {
+    let string ∪ none profile ← opts.profile
+
+    if profile ≢ null and profile ≢ "scalar" {
+        return run_profile_translate(opts, profile)
+    }
+
+    let validate.ValidationResult checked ← validate.validate_inputs(opts.input, opts.record, opts.roots, opts.max_bytes, opts.max_depth)
+    let diagnostic.Diagnostic ∪ none input_err ← checked.error
+
+    if input_err ≢ null {
+        return translate_fail(opts.command, input_err, checked.exit_code)
+    }
+
+    let validate.ValidatedInput ∪ none summary ← checked.summary
+    let value ∪ none llbc_tree ← checked.llbc_tree
+
+    if summary ≡ null or llbc_tree ≡ null {
+        return translate_fail(opts.command, diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "validation returned no summary"), diagnostic.EXIT_DATA_ERR)
+    }
+
+    if ¬ opts.allow_update {
+        let diagnostic.Diagnostic ∪ none dest_err ← validate_destination_fresh(opts.dest)
+
+        if dest_err ≢ null {
+            return translate_fail(opts.command, dest_err, diagnostic.EXIT_USAGE)
+        }
+    }
+
+    let index.DeclIndex decl_index ← index.build_index(llbc_tree)
+    let index.RootResolution resolution ← index.resolve_roots(decl_index, opts.roots)
+    let diagnostic.Diagnostic ∪ none index_err ← resolution.error
+
+    if index_err ≢ null {
+        return translate_fail(opts.command, index_err, diagnostic.EXIT_DATA_ERR)
+    }
+
+    return run_scalar_translate(opts, summary, llbc_tree, checked.record_tree, decl_index, resolution.resolved_ids)
+}
+
++++ faber test
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "./diagnostic"
+
+describe "unified translate helpers" {
+    test "load_adapter_registry handles omitted, valid, missing, and malformed maps" {
+        let AdapterMapLoadResult empty_res ← load_adapter_registry(null, 65536)
+        assert empty_res.error ≡ null
+        assert empty_res.registry ≢ null
+
+        if empty_res.registry ≢ null {
+            assert empty_res.registry.entries.length() ≡ 0
+        }
+
+        let string tmp_dir ← fs.join([fs.temp_dir(), "charon-translate-test-§"(process.pid())])
+        let string good_path ← fs.join([tmp_dir, "good.json"])
+        let string bad_path ← fs.join([tmp_dir, "bad.json"])
+        let string miss_path ← fs.join([tmp_dir, "missing.json"])
+
+        do {
+            fs.create_dir(tmp_dir)
+            fs.write_file(good_path, «{"entries":[{"adapter_id":"demo.wrap","version":"1.0.0","rust_path":"demo::wrap","signature":{"inputs":["u32","u32"],"output":"u32","pointer_width_bits":64},"preconditions":[],"faber_module":"./a","faber_symbol":"wrap","adapter_file":"a.fab"}]}»)
+            fs.write_file(bad_path, «{"entries":[{"adapter_id":"broken"}]}»)
+            let AdapterMapLoadResult ok_res ← load_adapter_registry(good_path, 65536)
+            assert ok_res.error ≡ null
+            assert ok_res.registry ≢ null
+
+            if ok_res.registry ≢ null {
+                assert ok_res.registry.entries.length() ≡ 1
+                assert ok_res.registry.entries[0].adapter_id ≡ "demo.wrap"
+            }
+
+            let AdapterMapLoadResult bad_res ← load_adapter_registry(bad_path, 65536)
+            assert bad_res.error ≢ null
+            assert bad_res.exit_code ≡ diagnostic.EXIT_DATA_ERR
+
+            let AdapterMapLoadResult miss_res ← load_adapter_registry(miss_path, 65536)
+            assert miss_res.error ≢ null
+            assert miss_res.exit_code ≡ diagnostic.EXIT_NO_INPUT
+
+            fs.remove_tree(tmp_dir)
+        }
+        catch err {
+            let void ? ← fs.remove_tree(tmp_dir) ⊥ pass
+            panic "unexpected test IO failure: §"(err)
+        }
+    }
+}

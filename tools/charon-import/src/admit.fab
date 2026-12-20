@@ -155,6 +155,11 @@ fn default_scalar_policy() → AdmissionPolicy {
     return AdmissionPolicy { name ← "scalar-only", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← [], allow_intrinsic_ub_unwind ← false }
 }
 
+@ public
+fn checked_scalar_policy(list<string> admitted_adapter_ids) → AdmissionPolicy {
+    return AdmissionPolicy { name ← "scalar-checked", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← admitted_adapter_ids, allow_intrinsic_ub_unwind ← true }
+}
+
 fn unwrap_untagged(value node) → value {
     if node ⊨ map<string, value> {
         let value inner ← value.get(node, "Untagged")
@@ -1355,6 +1360,16 @@ fn check_drop_stmt(value drop_val, mut ItemContext ctx, diagnostic.SourceLocatio
 
 fn is_overflow_intrinsic_path(string path) → bool {
     return path ≡ "core::intrinsics::add_with_overflow" or path ≡ "core::intrinsics::sub_with_overflow" or path ≡ "core::intrinsics::mul_with_overflow" or path.starts_with("core::intrinsics::add_with_overflow::") or path.starts_with("core::intrinsics::sub_with_overflow::") or path.starts_with("core::intrinsics::mul_with_overflow::")
+}
+
+@ public
+fn is_checked_overflow_intrinsic_path(string path) → bool {
+    return is_overflow_intrinsic_path(path)
+}
+
+@ public
+fn is_checked_panic_helper_path(string path) → bool {
+    return path ≡ "core::panicking::panic_const::panic_const_add_overflow" or path ≡ "core::panicking::panic_const::panic_const_sub_overflow" or path ≡ "core::panicking::panic_const::panic_const_mul_overflow" or path ≡ "core::panicking::panic_const::panic_const_rem_by_zero" or path ≡ "core::panicking::panic_const::panic_const_div_by_zero"
 }
 
 fn is_overflow_intrinsic_call(value call_obj, ItemContext ctx) → bool {
@@ -2699,5 +2714,96 @@ describe "admission pass" {
         let AdmissionReport bad_rep ← run_admit(raw, ["fun:1"])
         assert ¬ bad_rep.admitted
         assert has_reason(bad_rep, REASON_RAW_POINTER)
+    }
+
+    test "checked_scalar_policy allows UB unwind only on checked overflow intrinsics" {
+        assert ¬ default_scalar_policy().allow_intrinsic_ub_unwind
+        assert is_checked_overflow_intrinsic_path("core::intrinsics::add_with_overflow")
+        assert is_checked_overflow_intrinsic_path("core::intrinsics::sub_with_overflow")
+        assert is_checked_overflow_intrinsic_path("core::intrinsics::mul_with_overflow")
+        assert ¬ is_checked_overflow_intrinsic_path("evil::add_with_overflow")
+        assert is_checked_panic_helper_path("core::panicking::panic_const::panic_const_add_overflow")
+        assert is_checked_panic_helper_path("core::panicking::panic_const::panic_const_rem_by_zero")
+        assert ¬ is_checked_panic_helper_path("core::panicking::panic_const::panic_const_shl_overflow")
+        assert ¬ is_checked_panic_helper_path("core::panicking::panic_bounds_check")
+
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["checked_add", 0]}, "parent": null}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [], "output": null},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {},
+              "body": {
+                "statements": [
+                  {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 1}, "generics": {}}}, "args": [], "safety": "Inherit"}, "dest": {"kind": {"Local": 1}}, "on_unwind": {"statements": [{"kind": "UndefinedBehavior"}]}}}},
+                  {"kind": "Return"}
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "Ok": {
+          "def_id": 1,
+          "item_meta": {"is_local": false, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["add_with_overflow", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["intrinsics", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["core", 0]}, "parent": null}}}}}}},
+          "signature": {"abi": "RustIntrinsic", "is_unsafe": false, "is_variadic": false, "inputs": [], "output": null},
+          "generics": {},
+          "body": "Intrinsic"
+        }
+      },
+      {
+        "Ok": {
+          "def_id": 2,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["bad_ub_call", 0]}, "parent": null}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [], "output": null},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {},
+              "body": {
+                "statements": [
+                  {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 3}, "generics": {}}}, "args": [], "safety": "Inherit"}, "dest": {"kind": {"Local": 1}}, "on_unwind": {"statements": [{"kind": "UndefinedBehavior"}]}}}},
+                  {"kind": "Return"}
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "Ok": {
+          "def_id": 3,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["ordinary", 0]}, "parent": null}}},
+          "signature": {"abi": "Rust", "is_unsafe": false, "is_variadic": false, "inputs": [], "output": null},
+          "generics": {},
+          "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": "Return"}]}}}
+        }
+      }
+    ]
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let reach.ReachGraph g_ok ← reach.trace_reachable(doc, idx, ["fun:0"])
+        let AdmissionReport strict_rep ← admit_reachable(doc, idx, g_ok, default_scalar_policy())
+        assert ¬ strict_rep.admitted
+        assert has_reason(strict_rep, REASON_NONTRIVIAL_UNWIND)
+        let AdmissionReport checked_rep ← admit_reachable(doc, idx, g_ok, checked_scalar_policy([]))
+        assert checked_rep.admitted
+        let reach.ReachGraph g_bad ← reach.trace_reachable(doc, idx, ["fun:2"])
+        let AdmissionReport bad_ub_rep ← admit_reachable(doc, idx, g_bad, checked_scalar_policy([]))
+        assert ¬ bad_ub_rep.admitted
+        assert has_reason(bad_ub_rep, REASON_NONTRIVIAL_UNWIND)
     }
 }

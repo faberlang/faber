@@ -136,19 +136,19 @@ class ResolvedFieldType {
     let int ∪ none adt_def_id
 }
 
-class FieldTypeResult {
+class AdtFieldTypeResult {
     let ResolvedFieldType ∪ none ty
     let diagnostic.Diagnostic ∪ none error
 }
 
-class DecodedOperand {
+class AdtDecodedOperand {
     let string rust_type
     let string faber_type
     let string expr
 }
 
-class OperandDecodeResult {
-    let DecodedOperand ∪ none op
+class AdtOperandDecodeResult {
+    let AdtDecodedOperand ∪ none op
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -648,15 +648,15 @@ fn extract_plain_path(value decl_obj, int def_id) → string {
     return segs.join("::")
 }
 
-fn field_ty_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → FieldTypeResult {
-    return FieldTypeResult { ty ← null, error ← lower_diag(reason, item, source, message) }
+fn field_ty_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → AdtFieldTypeResult {
+    return AdtFieldTypeResult { ty ← null, error ← lower_diag(reason, item, source, message) }
 }
 
-fn field_ty_ok(string rust_type, string faber_type, bool is_unicode_scalar, int ∪ none adt_def_id) → FieldTypeResult {
-    return FieldTypeResult { ty ← ResolvedFieldType { rust_type ← rust_type, faber_type ← faber_type, is_unicode_scalar ← is_unicode_scalar, adt_def_id ← adt_def_id }, error ← null }
+fn field_ty_ok(string rust_type, string faber_type, bool is_unicode_scalar, int ∪ none adt_def_id) → AdtFieldTypeResult {
+    return AdtFieldTypeResult { ty ← ResolvedFieldType { rust_type ← rust_type, faber_type ← faber_type, is_unicode_scalar ← is_unicode_scalar, adt_def_id ← adt_def_id }, error ← null }
 }
 
-fn resolve_int_field_type(value int_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+fn resolve_int_field_type(value int_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AdtFieldTypeResult {
     let value signed_val ← value.get(int_val, "Signed")
 
     if signed_val ⊨ string {
@@ -696,7 +696,7 @@ fn resolve_int_field_type(value int_val, generics.TargetWidthInfo width_info, st
     return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "malformed integer field type in ADT")
 }
 
-fn resolve_scalar_field_type(value scalar_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+fn resolve_scalar_field_type(value scalar_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AdtFieldTypeResult {
     if scalar_val ⊨ string {
         let string s ← scalar_val ↦ string ⊥ ""
 
@@ -721,7 +721,7 @@ fn resolve_scalar_field_type(value scalar_val, generics.TargetWidthInfo width_in
     return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "malformed scalar field type in ADT")
 }
 
-fn resolve_field_type(mut AdtLowerCtx ctx, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+fn resolve_field_type(mut AdtLowerCtx ctx, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AdtFieldTypeResult {
     let value raw ← unwrap_untagged(ty_val)
 
     if raw ⊨ string {
@@ -890,7 +890,7 @@ fn draft_variant_fields(mut AdtLowerCtx ctx, value variant_obj, string item, dia
         }
 
         let value fty ← value.get(fobj, "ty")
-        let FieldTypeResult resolved ← resolve_field_type(mut ctx, fty, item, source)
+        let AdtFieldTypeResult resolved ← resolve_field_type(mut ctx, fty, item, source)
 
         if resolved.error ≢ null {
             ctx.diagnostics.append(resolved.error)
@@ -1455,11 +1455,11 @@ fn agg_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ no
     return AggregateLowerResult { ok ← false, agg ← null, error ← lower_diag(reason, item, source, message) }
 }
 
-fn op_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → OperandDecodeResult {
-    return OperandDecodeResult { op ← null, error ← lower_diag(reason, item, source, message) }
+fn op_err(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → AdtOperandDecodeResult {
+    return AdtOperandDecodeResult { op ← null, error ← lower_diag(reason, item, source, message) }
 }
 
-fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → OperandDecodeResult {
+fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AdtOperandDecodeResult {
     let value raw ← unwrap_untagged(const_val)
 
     if raw ⊭ map<string, value> {
@@ -1502,7 +1502,7 @@ fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, st
             return op_err(REASON_PAYLOAD_MISMATCH, item, source, "invalid Unicode scalar value in char constant operand")
         }
 
-        return OperandDecodeResult { op ← DecodedOperand { rust_type ← "char", faber_type ← "u32", expr ← "§"(cp) }, error ← null }
+        return AdtOperandDecodeResult { op ← AdtDecodedOperand { rust_type ← "char", faber_type ← "u32", expr ← "§"(cp) }, error ← null }
     }
 
     let value int_val ← value.get(kind_val, "Integer")
@@ -1529,10 +1529,10 @@ fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, st
 
                     if sc.error ≢ null or sc.const_val ≡ null {
                         let diagnostic.Diagnostic err ← when sc.error ≢ null then sc.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "invalid usize constant operand")
-                        return OperandDecodeResult { op ← null, error ← err }
+                        return AdtOperandDecodeResult { op ← null, error ← err }
                     }
 
-                    return OperandDecodeResult { op ← DecodedOperand { rust_type ← "usize", faber_type ← width_info.usize_type, expr ← sc.const_val.literal }, error ← null }
+                    return AdtOperandDecodeResult { op ← AdtDecodedOperand { rust_type ← "usize", faber_type ← width_info.usize_type, expr ← sc.const_val.literal }, error ← null }
                 }
             }
         }
@@ -1558,10 +1558,10 @@ fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, st
 
                     if sc.error ≢ null or sc.const_val ≡ null {
                         let diagnostic.Diagnostic err ← when sc.error ≢ null then sc.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "invalid isize constant operand")
-                        return OperandDecodeResult { op ← null, error ← err }
+                        return AdtOperandDecodeResult { op ← null, error ← err }
                     }
 
-                    return OperandDecodeResult { op ← DecodedOperand { rust_type ← "isize", faber_type ← width_info.isize_type, expr ← sc.const_val.literal }, error ← null }
+                    return AdtOperandDecodeResult { op ← AdtDecodedOperand { rust_type ← "isize", faber_type ← width_info.isize_type, expr ← sc.const_val.literal }, error ← null }
                 }
             }
         }
@@ -1571,13 +1571,13 @@ fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, st
 
     if sc.error ≢ null or sc.const_val ≡ null {
         let diagnostic.Diagnostic err ← when sc.error ≢ null then sc.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "invalid scalar constant operand")
-        return OperandDecodeResult { op ← null, error ← err }
+        return AdtOperandDecodeResult { op ← null, error ← err }
     }
 
-    return OperandDecodeResult { op ← DecodedOperand { rust_type ← sc.const_val.ty.name, faber_type ← sc.const_val.ty.name, expr ← sc.const_val.literal }, error ← null }
+    return AdtOperandDecodeResult { op ← AdtDecodedOperand { rust_type ← sc.const_val.ty.name, faber_type ← sc.const_val.ty.name, expr ← sc.const_val.literal }, error ← null }
 }
 
-fn decode_place_type(AdtLoweringResult lowered, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
+fn decode_place_type(AdtLoweringResult lowered, value ty_val, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AdtFieldTypeResult {
     let value raw ← unwrap_untagged(ty_val)
 
     if raw ⊭ map<string, value> {
@@ -1619,7 +1619,7 @@ fn decode_place_type(AdtLoweringResult lowered, value ty_val, string ∪ none it
     return field_ty_err(REASON_PAYLOAD_MISMATCH, item, source, "unsupported aggregate operand type `§`"(tkey ⁇ "unknown"))
 }
 
-fn decode_place_operand(AdtLoweringResult lowered, value place_val, map<string, string> local_exprs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → OperandDecodeResult {
+fn decode_place_operand(AdtLoweringResult lowered, value place_val, map<string, string> local_exprs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AdtOperandDecodeResult {
     let value raw ← unwrap_untagged(place_val)
 
     if raw ⊭ map<string, value> {
@@ -1636,17 +1636,17 @@ fn decode_place_operand(AdtLoweringResult lowered, value place_val, map<string, 
     let int lid ← local_val ↦ int ⊥ -1
     let string lkey ← "§"(lid)
     let string expr ← when local_exprs.has(lkey) then local_exprs[lkey] else "l_§"(lid)
-    let FieldTypeResult fty ← decode_place_type(lowered, value.get(raw, "ty"), item, source)
+    let AdtFieldTypeResult fty ← decode_place_type(lowered, value.get(raw, "ty"), item, source)
 
     if fty.error ≢ null or fty.ty ≡ null {
         let diagnostic.Diagnostic err ← when fty.error ≢ null then fty.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "failed to decode aggregate operand place type")
-        return OperandDecodeResult { op ← null, error ← err }
+        return AdtOperandDecodeResult { op ← null, error ← err }
     }
 
-    return OperandDecodeResult { op ← DecodedOperand { rust_type ← fty.ty.rust_type, faber_type ← fty.ty.faber_type, expr ← expr }, error ← null }
+    return AdtOperandDecodeResult { op ← AdtDecodedOperand { rust_type ← fty.ty.rust_type, faber_type ← fty.ty.faber_type, expr ← expr }, error ← null }
 }
 
-fn decode_operand(AdtLoweringResult lowered, value op_val, map<string, string> local_exprs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → OperandDecodeResult {
+fn decode_operand(AdtLoweringResult lowered, value op_val, map<string, string> local_exprs, string ∪ none item, diagnostic.SourceLocation ∪ none source) → AdtOperandDecodeResult {
     if op_val ⊭ map<string, value> {
         return op_err(REASON_PAYLOAD_MISMATCH, item, source, "aggregate field operand must be an object")
     }
@@ -1769,14 +1769,14 @@ fn lower_aggregate(AdtLoweringResult lowered, value agg_val, map<string, string>
 
     for from operands let op_val {
         let AdtField expected ← found_var.fields[i]
-        let OperandDecodeResult decoded ← decode_operand(lowered, op_val, local_exprs, item, source)
+        let AdtOperandDecodeResult decoded ← decode_operand(lowered, op_val, local_exprs, item, source)
 
         if decoded.error ≢ null or decoded.op ≡ null {
             let diagnostic.Diagnostic err ← when decoded.error ≢ null then decoded.error else lower_diag(REASON_PAYLOAD_MISMATCH, item, source, "failed to decode aggregate operand")
             return AggregateLowerResult { ok ← false, agg ← null, error ← err }
         }
 
-        let DecodedOperand op ← decoded.op
+        let AdtDecodedOperand op ← decoded.op
 
         if op.rust_type ≢ expected.rust_type or op.faber_type ≢ expected.faber_type {
             return agg_err(REASON_PAYLOAD_MISMATCH, item, source, "variant `§::§` field `§` expects `§` (`§`), got `§` (`§`)"(adt.faber_name, found_var.rust_name, expected.rust_name, expected.rust_type, expected.faber_type, op.rust_type, op.faber_type))

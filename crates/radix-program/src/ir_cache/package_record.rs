@@ -27,6 +27,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::comptime_reads::ComptimeReadManifest;
+use super::device_demand::{DEVICE_DEMAND_SCHEMA_VERSION, DeviceDemandSnapshot};
 use super::diagnostic_replay::DiagnosticReplayRecord;
 use super::frontend_skip::{FrontendSkipLibraryFacts, FrontendSkipModuleEvidence};
 use super::template_deps::PackageTemplateDeps;
@@ -68,9 +69,16 @@ pub const TEMPLATE_DEPS_SOURCE_PATH: &str = "template-deps-record.json";
 /// Display name tag identifying the dedicated template dependency artifact in a [`GenerationManifest`].
 pub const TEMPLATE_DEPS_DISPLAY_NAME: &str = "__faber_template_deps_record_v1__";
 
+/// Reserved source path inside the synthetic metadata package instance for device demand snapshots.
+pub const DEVICE_DEMAND_SOURCE_PATH: &str = "device-demand-record.json";
+
+/// Display name tag identifying the dedicated device demand snapshot artifact in a [`GenerationManifest`].
+pub const DEVICE_DEMAND_DISPLAY_NAME: &str = "__faber_device_demand_record_v1__";
+
 const ADMISSION_RECORD_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:admission-record:";
 const DIAGNOSTIC_REPLAY_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:diagnostic-replay:";
 const TEMPLATE_DEPS_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:template-deps:";
+const DEVICE_DEMAND_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:device-demand:";
 const PACKAGE_RECORD_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.package-admission-record.v1\0";
 const PACKAGE_DOCUMENT_EXTENSION: &str = ".fab";
 const WASM_BINARY_MAGIC: &[u8] = b"\0asm";
@@ -693,6 +701,10 @@ pub struct PersistedPackageAdmissionRecord {
     /// binding imported template bodies, transitive helpers, field walks, and default expressions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_deps_digest: Option<PayloadDigest>,
+    /// Optional content-addressed digest of a persisted [`DeviceDemandSnapshot`] (`#347`, `#603`)
+    /// binding caller-driven device demand edges, reverse dependencies, and policy profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_demand_digest: Option<PayloadDigest>,
     /// Domain-separated SHA-256 digest binding all fields above.
     pub record_digest: Sha256Hex,
 }
@@ -792,6 +804,38 @@ impl PersistedPackageAdmissionRecord {
         diagnostic_replay_digest: Option<PayloadDigest>,
         template_deps_digest: Option<PayloadDigest>,
     ) -> Result<Self, StoreContractError> {
+        Self::build_with_all_optional_metadata(
+            exact_key,
+            input_fingerprint,
+            policy,
+            manifest_metadata,
+            admission,
+            frontend_skip_library_facts,
+            diagnostic_replay_digest,
+            template_deps_digest,
+            None,
+        )
+    }
+
+    /// Construct a validated [`PersistedPackageAdmissionRecord`] binding optional frontend-skip
+    /// library facts, diagnostic replay blob digest, template dependency blob digest, and device
+    /// demand snapshot blob digest (`#339`, `#346`, `#347`, `#348`, `#600`, `#602`, `#603`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError`] if any field fails validation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_all_optional_metadata(
+        exact_key: ExactPackageKey,
+        input_fingerprint: PackageInputFingerprint,
+        policy: PersistedPolicySummary,
+        manifest_metadata: PackageManifestMetadata,
+        admission: PreflightAdmissionFacts,
+        frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
+        diagnostic_replay_digest: Option<PayloadDigest>,
+        template_deps_digest: Option<PayloadDigest>,
+        device_demand_digest: Option<PayloadDigest>,
+    ) -> Result<Self, StoreContractError> {
         let record_digest = compute_record_digest(
             PACKAGE_RECORD_SCHEMA_VERSION,
             &exact_key,
@@ -802,6 +846,7 @@ impl PersistedPackageAdmissionRecord {
             frontend_skip_library_facts.as_ref(),
             diagnostic_replay_digest.as_ref(),
             template_deps_digest.as_ref(),
+            device_demand_digest.as_ref(),
         );
         let record = Self {
             schema_version: PACKAGE_RECORD_SCHEMA_VERSION,
@@ -813,6 +858,7 @@ impl PersistedPackageAdmissionRecord {
             frontend_skip_library_facts,
             diagnostic_replay_digest,
             template_deps_digest,
+            device_demand_digest,
             record_digest,
         };
         record.validate()?;
@@ -832,6 +878,7 @@ impl PersistedPackageAdmissionRecord {
             self.frontend_skip_library_facts.as_ref(),
             self.diagnostic_replay_digest.as_ref(),
             self.template_deps_digest.as_ref(),
+            self.device_demand_digest.as_ref(),
         )
     }
 
@@ -894,6 +941,9 @@ impl PersistedPackageAdmissionRecord {
         }
         if let Some(template_deps_digest) = &self.template_deps_digest {
             template_deps_digest.validate("package_record.template_deps_digest.sha256")?;
+        }
+        if let Some(device_demand_digest) = &self.device_demand_digest {
+            device_demand_digest.validate("package_record.device_demand_digest.sha256")?;
         }
         Ok(())
     }
@@ -1392,6 +1442,44 @@ pub fn publish_validated_package_with_metadata(
     diagnostic_replay: Option<&DiagnosticReplayRecord>,
     template_deps: Option<&PackageTemplateDeps>,
 ) -> Result<PublishPackageResult, PublishPackageError> {
+    publish_validated_package_with_all_metadata(
+        store,
+        request,
+        initial_input,
+        ctx,
+        initial_policy,
+        current_policy,
+        outcome,
+        package_input,
+        diagnostic_replay,
+        template_deps,
+        None,
+    )
+}
+
+/// Atomically validate, deduplicate, persist, and commit a prepared whole-package generation,
+/// optionally persisting verified [`DiagnosticReplayRecord`] (`#348`, `#600`),
+/// [`PackageTemplateDeps`] (`#346`, `#602`), and/or [`DeviceDemandSnapshot`] (`#347`, `#603`)
+/// sidecar blobs alongside it.
+///
+/// # Errors
+///
+/// Returns [`PublishPackageError`] if publication is refused, metadata/device-demand validation
+/// fails, admission facts are incomplete, metadata/payload checks fail, or persistence fails.
+#[allow(clippy::too_many_arguments)]
+pub fn publish_validated_package_with_all_metadata(
+    store: &GenerationStore,
+    request: &WholePackageReuseRequest,
+    initial_input: &PackageInputFingerprint,
+    ctx: &InputCaptureContext<'_>,
+    initial_policy: &EffectivePolicyFingerprint,
+    current_policy: &EffectivePolicyFingerprint,
+    outcome: &WholePackageBuildOutcome,
+    package_input: &ValidatedPackagePublishInput,
+    diagnostic_replay: Option<&DiagnosticReplayRecord>,
+    template_deps: Option<&PackageTemplateDeps>,
+    device_demand: Option<&DeviceDemandSnapshot>,
+) -> Result<PublishPackageResult, PublishPackageError> {
     let has_verified_replay = diagnostic_replay.is_some();
     if let Some(replay) = diagnostic_replay {
         validate_diagnostic_replay_for_publish(replay, &package_input.admission, outcome)?;
@@ -1621,7 +1709,53 @@ pub fn publish_validated_package_with_metadata(
         }
         None => None,
     };
-    let record = PersistedPackageAdmissionRecord::build_with_all_metadata(
+    let device_demand_blob = match device_demand {
+        Some(snapshot) => {
+            if snapshot.schema_version != DEVICE_DEMAND_SCHEMA_VERSION {
+                return Err(PublishPackageError::InvalidPackageMetadata {
+                    detail: format!(
+                        "unsupported device demand schema version {} (expected {DEVICE_DEMAND_SCHEMA_VERSION})",
+                        snapshot.schema_version
+                    ),
+                });
+            }
+            if !snapshot.verify_digest() {
+                return Err(PublishPackageError::InvalidPackageMetadata {
+                    detail: "device demand snapshot digest verification failed".to_owned(),
+                });
+            }
+            if snapshot.package != exact_key.package {
+                return Err(PublishPackageError::InvalidPackageMetadata {
+                    detail: "device demand snapshot package does not match exact_key.package"
+                        .to_owned(),
+                });
+            }
+            if !snapshot.evidence_state.is_complete() {
+                return Err(PublishPackageError::InvalidPackageMetadata {
+                    detail: "device demand snapshot evidence is incomplete".to_owned(),
+                });
+            }
+            if snapshot.policy.safe != current_policy.tier_lowering.deny_kernel_tiers
+                || snapshot.policy.deterministic
+                    != current_policy.tier_lowering.deterministic_kernels
+            {
+                return Err(PublishPackageError::InvalidPackageMetadata {
+                    detail: "device demand snapshot policy does not match current_policy"
+                        .to_owned(),
+                });
+            }
+            let json = snapshot.to_canonical_json().map_err(|err| {
+                PublishPackageError::InvalidPackageMetadata {
+                    detail: format!("failed to encode device demand snapshot: {err}"),
+                }
+            })?;
+            let bytes = json.into_bytes();
+            let digest = PayloadDigest::compute(&bytes, PayloadEncoding::CompactText);
+            Some((digest, bytes))
+        }
+        None => None,
+    };
+    let record = PersistedPackageAdmissionRecord::build_with_all_optional_metadata(
         exact_key.clone(),
         initial_input.clone(),
         policy_summary,
@@ -1630,6 +1764,9 @@ pub fn publish_validated_package_with_metadata(
         package_input.frontend_skip_library_facts.clone(),
         replay_blob.as_ref().map(|(digest, _)| digest.clone()),
         template_deps_blob
+            .as_ref()
+            .map(|(digest, _)| digest.clone()),
+        device_demand_blob
             .as_ref()
             .map(|(digest, _)| digest.clone()),
     )?;
@@ -1664,6 +1801,9 @@ pub fn publish_validated_package_with_metadata(
     if let Some((deps_digest, deps_bytes)) = &template_deps_blob {
         store.publish_blob(deps_digest, deps_bytes)?;
     }
+    if let Some((demand_digest, demand_bytes)) = &device_demand_blob {
+        store.publish_blob(demand_digest, demand_bytes)?;
+    }
     let admission_blob_outcome = store.publish_blob(&admission_blob_digest, record_bytes)?;
 
     let mut manifest_artifacts: Vec<ModuleArtifactRecord> = record
@@ -1689,6 +1829,14 @@ pub fn publish_validated_package_with_metadata(
             &exact_key.package,
             &derivation_key,
             deps_digest,
+            &record.record_digest,
+        )?);
+    }
+    if let Some((demand_digest, _)) = &device_demand_blob {
+        manifest_artifacts.push(build_device_demand_artifact_record(
+            &exact_key.package,
+            &derivation_key,
+            demand_digest,
             &record.record_digest,
         )?);
     }
@@ -1792,6 +1940,7 @@ pub fn load_validated_package_metadata(
     let mut manifest_modules: BTreeMap<&str, &ModuleArtifactRecord> = BTreeMap::new();
     let mut replay_artifact: Option<&ModuleArtifactRecord> = None;
     let mut template_deps_artifact: Option<&ModuleArtifactRecord> = None;
+    let mut device_demand_artifact: Option<&ModuleArtifactRecord> = None;
     for artifact in &manifest.artifacts {
         if is_admission_artifact(artifact, &manifest.package) {
             continue;
@@ -1814,6 +1963,16 @@ pub fn load_validated_package_metadata(
                 });
             }
             template_deps_artifact = Some(artifact);
+            continue;
+        }
+        if is_device_demand_artifact(artifact, &manifest.package) {
+            if device_demand_artifact.is_some() {
+                return Err(PackageRecordMissReason::ManifestMismatch {
+                    detail: "pinned generation contains multiple device demand artifacts"
+                        .to_owned(),
+                });
+            }
+            device_demand_artifact = Some(artifact);
             continue;
         }
         manifest_modules.insert(artifact.module.source_path.as_str(), artifact);
@@ -1855,6 +2014,20 @@ pub fn load_validated_package_metadata(
             detail: "template deps policy_digest does not match exact_key.policy_digest".to_owned(),
         });
     }
+    match (&record.device_demand_digest, device_demand_artifact) {
+        (Some(_), Some(_)) | (None, None) => {}
+        (Some(_), None) => {
+            return Err(PackageRecordMissReason::ManifestMismatch {
+                detail: "pinned generation is missing its device demand artifact".to_owned(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(PackageRecordMissReason::ManifestMismatch {
+                detail: "manifest contains unexpected device demand artifact".to_owned(),
+            });
+        }
+    }
+    load_device_demand_record(pinned, &record)?;
     for entry in &record.manifest_metadata.modules {
         let Some(manifest_artifact) = manifest_modules.remove(entry.source.as_str()) else {
             return Err(PackageRecordMissReason::ManifestMismatch {
@@ -1913,6 +2086,7 @@ pub fn load_validated_package(
         if is_admission_artifact(artifact, &manifest.package)
             || is_diagnostic_replay_artifact(artifact, &manifest.package)
             || is_template_deps_artifact(artifact, &manifest.package)
+            || is_device_demand_artifact(artifact, &manifest.package)
         {
             continue;
         }
@@ -2073,6 +2247,78 @@ pub fn load_template_deps_record(
         }
     })?;
     Ok(Some(deps))
+}
+
+/// Load and cryptographically verify the persisted [`DeviceDemandSnapshot`] associated with
+/// `record` from `pinned`, returning `Ok(None)` when `record.device_demand_digest` is `None`.
+///
+/// # Errors
+///
+/// Returns [`PackageRecordMissReason`] if the device demand artifact is missing, duplicated,
+/// unbound, unreadable, corrupted, wrong schema version, tampered, or belongs to another package.
+pub fn load_device_demand_record(
+    pinned: &PinnedGeneration,
+    record: &PersistedPackageAdmissionRecord,
+) -> Result<Option<DeviceDemandSnapshot>, PackageRecordMissReason> {
+    let Some(expected_digest) = &record.device_demand_digest else {
+        return Ok(None);
+    };
+    let artifact = find_device_demand_artifact(pinned.manifest())?;
+    if artifact.derivation_key.as_str() != record.exact_key.derivation_digest.as_str() {
+        return Err(PackageRecordMissReason::InvalidAdmissionArtifact {
+            detail: "device demand artifact derivation_key does not match exact_key".to_owned(),
+        });
+    }
+    if artifact.metadata_digest.as_ref() != Some(&record.record_digest) {
+        return Err(PackageRecordMissReason::InvalidAdmissionArtifact {
+            detail: "device demand artifact metadata_digest does not match record_digest"
+                .to_owned(),
+        });
+    }
+    if &artifact.payload_digest != expected_digest {
+        return Err(PackageRecordMissReason::ManifestMismatch {
+            detail: "device demand artifact payload_digest disagrees with admission record"
+                .to_owned(),
+        });
+    }
+    let raw_bytes = match pinned.read_artifact(artifact) {
+        Ok(BlobReadOutcome::Hit(bytes)) => bytes,
+        Ok(BlobReadOutcome::Miss(reason)) => {
+            return Err(PackageRecordMissReason::AdmissionBlobMiss(reason));
+        }
+        Err(error) => {
+            return Err(PackageRecordMissReason::AdmissionBlobReadFailed {
+                detail: error.to_string(),
+            });
+        }
+    };
+    let raw_text = std::str::from_utf8(&raw_bytes).map_err(|error| {
+        PackageRecordMissReason::InvalidEncoding {
+            detail: format!("device demand blob is not valid UTF-8: {error}"),
+        }
+    })?;
+    let snapshot = DeviceDemandSnapshot::from_canonical_json(raw_text).map_err(|error| {
+        PackageRecordMissReason::ContractInvalid {
+            detail: format!("invalid device demand snapshot: {error}"),
+        }
+    })?;
+    if snapshot.schema_version != DEVICE_DEMAND_SCHEMA_VERSION {
+        return Err(PackageRecordMissReason::UnsupportedSchemaVersion {
+            expected: DEVICE_DEMAND_SCHEMA_VERSION,
+            found: snapshot.schema_version,
+        });
+    }
+    if !snapshot.verify_digest() {
+        return Err(PackageRecordMissReason::ContractInvalid {
+            detail: "device demand snapshot digest verification failed".to_owned(),
+        });
+    }
+    if snapshot.package != record.exact_key.package {
+        return Err(PackageRecordMissReason::ContractInvalid {
+            detail: "device demand snapshot package does not match exact_key.package".to_owned(),
+        });
+    }
+    Ok(Some(snapshot))
 }
 
 fn validate_diagnostic_replay_for_publish(
@@ -2584,6 +2830,70 @@ fn build_template_deps_artifact_record(
     })
 }
 
+fn device_demand_package_id(
+    owner: &PackageInstanceId,
+) -> Result<PackageInstanceId, StoreContractError> {
+    PackageInstanceId::new(
+        owner.name.clone(),
+        owner.version.clone(),
+        format!("{DEVICE_DEMAND_SOURCE_ID_PREFIX}{}", owner.source_id),
+    )
+}
+
+fn is_device_demand_artifact(artifact: &ModuleArtifactRecord, owner: &PackageInstanceId) -> bool {
+    let expected_source_id = format!("{DEVICE_DEMAND_SOURCE_ID_PREFIX}{}", owner.source_id);
+    artifact.module.package.name == owner.name
+        && artifact.module.package.version == owner.version
+        && artifact.module.package.source_id == expected_source_id
+        && artifact.module.source_path == DEVICE_DEMAND_SOURCE_PATH
+        && artifact.display_name.as_deref() == Some(DEVICE_DEMAND_DISPLAY_NAME)
+}
+
+fn find_device_demand_artifact(
+    manifest: &GenerationManifest,
+) -> Result<&ModuleArtifactRecord, PackageRecordMissReason> {
+    let mut found: Option<&ModuleArtifactRecord> = None;
+    for artifact in &manifest.artifacts {
+        if is_device_demand_artifact(artifact, &manifest.package) {
+            if found.is_some() {
+                return Err(PackageRecordMissReason::ManifestMismatch {
+                    detail: "pinned generation contains multiple device demand artifacts"
+                        .to_owned(),
+                });
+            }
+            found = Some(artifact);
+        }
+    }
+    found.ok_or_else(|| PackageRecordMissReason::ManifestMismatch {
+        detail: "pinned generation is missing its device demand artifact".to_owned(),
+    })
+}
+
+fn build_device_demand_artifact_record(
+    owner: &PackageInstanceId,
+    derivation_key: &DerivationKey,
+    payload_digest: &PayloadDigest,
+    record_digest: &Sha256Hex,
+) -> Result<ModuleArtifactRecord, StoreContractError> {
+    let module = LogicalModuleId::new(device_demand_package_id(owner)?, DEVICE_DEMAND_SOURCE_PATH)?;
+    Ok(ModuleArtifactRecord {
+        module,
+        display_name: Some(DEVICE_DEMAND_DISPLAY_NAME.to_owned()),
+        tier: ArtifactTier::Iface,
+        profile: TierProfile {
+            schema_version: PACKAGE_RECORD_SCHEMA_VERSION,
+            provider_carriage: ProviderCarriageMode::NotApplicable,
+            policy: TierPolicy::Iface {
+                include_locale_metadata: false,
+            },
+        },
+        derivation_key: derivation_key.clone(),
+        payload_digest: payload_digest.clone(),
+        metadata_digest: Some(record_digest.clone()),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compute_record_digest(
     schema_version: u32,
     exact_key: &ExactPackageKey,
@@ -2594,6 +2904,7 @@ fn compute_record_digest(
     frontend_skip_library_facts: Option<&FrontendSkipLibraryFacts>,
     diagnostic_replay_digest: Option<&PayloadDigest>,
     template_deps_digest: Option<&PayloadDigest>,
+    device_demand_digest: Option<&PayloadDigest>,
 ) -> Sha256Hex {
     let mut hasher = handroll::Sha256::new();
     hasher.update(PACKAGE_RECORD_DIGEST_DOMAIN_V1);
@@ -2626,6 +2937,10 @@ fn compute_record_digest(
     if let Some(deps_digest) = template_deps_digest {
         hasher.update(&[3]);
         hash_payload_digest(&mut hasher, deps_digest);
+    }
+    if let Some(demand_digest) = device_demand_digest {
+        hasher.update(&[4]);
+        hash_payload_digest(&mut hasher, demand_digest);
     }
     Sha256Hex::from_hasher(hasher)
 }
