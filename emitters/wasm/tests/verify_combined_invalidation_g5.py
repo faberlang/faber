@@ -29,6 +29,7 @@ import os
 import pathlib
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,39 @@ def _sha256_file(path: pathlib.Path) -> str | None:
     if not path.is_file():
         return None
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _read_v2_blob_bytes(path: pathlib.Path) -> bytes:
+    """Decode a v2 `FBRB` v1 blob envelope (raw or single-frame Zstd) into canonical bytes."""
+    raw = path.read_bytes()
+    if len(raw) < 24 or raw[:4] != b"FBRB":
+        raise RuntimeError(f"invalid v2 blob envelope header in {path}")
+    version, codec, flags, uncomp_len, stored_len = struct.unpack_from("<HBBQQ", raw, 4)
+    if version != 1 or flags != 0:
+        raise RuntimeError(f"unsupported v2 blob envelope version={version} flags={flags} in {path}")
+    if len(raw) != 24 + stored_len:
+        raise RuntimeError(f"v2 blob envelope length mismatch in {path}: {len(raw)} != {24 + stored_len}")
+    payload = raw[24:]
+    if codec == 0:
+        if len(payload) != uncomp_len:
+            raise RuntimeError(f"raw v2 blob length mismatch in {path}: {len(payload)} != {uncomp_len}")
+        return payload
+    if codec == 1:
+        zstd_bin = shutil.which("zstd")
+        if zstd_bin is not None:
+            proc = subprocess.run([zstd_bin, "-d", "-c"], input=payload, capture_output=True, check=True)
+            decoded = proc.stdout
+        else:
+            try:
+                from compression import zstd as std_zstd  # type: ignore[import-not-found]
+                decoded = std_zstd.decompress(payload)
+            except ImportError:
+                import zstandard  # type: ignore[import-not-found]
+                decoded = zstandard.ZstdDecompressor().decompress(payload, max_output_size=uncomp_len)
+        if len(decoded) != uncomp_len:
+            raise RuntimeError(f"zstd v2 blob length mismatch in {path}: {len(decoded)} != {uncomp_len}")
+        return decoded
+    raise RuntimeError(f"unknown v2 blob codec={codec} in {path}")
 
 
 def _write_text(path: pathlib.Path, content: str) -> None:
@@ -632,7 +666,7 @@ def run_sequence(faber_bin: pathlib.Path, plugin_bin: pathlib.Path) -> dict[str,
             if art.get("display_name") == "__faber_package_admission_record_v1__"
         )
         adm_blob = g3_store / "blobs" / adm_sha[:2] / f"{adm_sha}.blob"
-        adm_doc = json.loads(adm_blob.read_text(encoding="utf-8"))
+        adm_doc = json.loads(_read_v2_blob_bytes(adm_blob).decode("utf-8"))
         dd_sha = adm_doc["device_demand_digest"]["sha256"]
         dd_blob = g3_store / "blobs" / dd_sha[:2] / f"{dd_sha}.blob"
         dd_blob.write_bytes(b"corrupt-device-demand")
