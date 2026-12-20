@@ -92,6 +92,7 @@ fn serialized() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
     guard
 }
 
@@ -1609,4 +1610,626 @@ locale = "en"
         stamped, fresh,
         "fallback must match fresh lowering for tensor edge policy libraries"
     );
+}
+
+fn open_host_mir_cache(store_root: &Path) -> crate::ir_cache::HostMirCache {
+    let store = crate::ir_cache::GenerationStore::new(store_root);
+    let managed = crate::ir_cache::ManagedCache::new(
+        store,
+        crate::ir_cache::CacheControlMode::Enabled,
+        crate::ir_cache::StorageBudget::default(),
+        crate::ir_cache::StoreFaultPolicy::FailOpen,
+    );
+    crate::ir_cache::HostMirCache::new(managed)
+}
+
+fn host_mir_cache_ctx<'a>(
+    cache: &'a crate::ir_cache::HostMirCache,
+    package_root: &Path,
+    omit_mir_edge_guard: bool,
+) -> crate::ir_cache::HostMirCacheContext<'a> {
+    crate::ir_cache::HostMirCacheContext {
+        cache,
+        package: crate::ir_cache::PackageInstanceId::new("local-mir-fixture", "1.0.0", "root")
+            .expect("package id"),
+        package_root: package_root.to_path_buf(),
+        producer_version: "1.40.0".to_owned(),
+        producer_build_identity: "commit-test-357".to_owned(),
+        edition: "balbus".to_owned(),
+        profile_id: crate::ir_cache::HOST_MIR_PROFILE_PLAIN_HOST.to_owned(),
+        omit_mir_edge_guard,
+        air_lanes_as_host: false,
+    }
+}
+
+fn write_local_pkg_manifest(pkg_root: &Path) {
+    fs::create_dir_all(pkg_root.join("src")).expect("create pkg src");
+    fs::write(
+        pkg_root.join("faber.toml"),
+        r#"
+[package]
+name = "local-mir-fixture"
+version = "1.0.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write faber.toml");
+}
+
+fn merged_local_mir_document(
+    config: &Config,
+    entry: &Path,
+    host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
+) -> String {
+    crate::mir::driver::with_interpreted_lowered_package_mir_and_host_mir_cache(
+        config,
+        entry,
+        &crate::test_support::test_mir_seams(),
+        host_mir_cache,
+        |lowered| {
+            encode_arena_document(lowered.validated.program(), lowered.validated.validation())
+                .expect("encode merged local package MIR")
+        },
+    )
+    .unwrap_or_else(|diagnostics| panic!("local package must lower: {diagnostics:?}"))
+}
+
+#[test]
+fn local_plain_host_mir_cache_hits_on_repeat_and_bypasses_lowering() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-hit");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+    let helper_source = r#"+++
+locale = "en"
++++
+
+@ public
+class Pair {
+    let int a
+    let int b
+}
+
+@ public
+fn sum_pair(Pair p) → int {
+    return p.a + p.b
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    let helper.Pair p ← helper.Pair { a = 20, b = 22 }
+    print helper.sum_pair(p)
+}
+"#;
+    fs::write(pkg_root.join("src").join("helper.fab"), helper_source).expect("write helper.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let fresh = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+    // Cold run lowers once and populates the v1 IR cache store.
+    let first = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+    assert_eq!(first, fresh, "cold cached run must match uncached lowering");
+
+    // Repeated run hits and completely bypasses MIR lowering.
+    let second = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        1,
+        "eligible repeated local unit must hit host MIR cache"
+    );
+    assert_eq!(
+        crate::mir::lower::take_local_host_mir_lowering_calls(),
+        0,
+        "cache hit must bypass MIR lowering completely"
+    );
+    assert_eq!(
+        second, fresh,
+        "reused local MIR must match fresh HIR → MIR lowering byte-for-byte"
+    );
+}
+
+#[test]
+fn local_plain_host_mir_cache_misses_on_omit_mir_edge_guard_mutation() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-guard");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+    let helper_source = r#"+++
+locale = "en"
++++
+
+@ public
+fn sum_range(int limit) → int {
+    mut int acc ← 0
+    for range 0…limit let i {
+        acc ← acc + i
+    }
+    return acc
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.sum_range(5)
+}
+"#;
+    fs::write(pkg_root.join("src").join("helper.fab"), helper_source).expect("write helper.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let cache = open_host_mir_cache(&cache_root);
+    let guarded = host_mir_cache_ctx(&cache, &pkg_root, false);
+    let unguarded = host_mir_cache_ctx(&cache, &pkg_root, true);
+
+    let guarded_first = merged_local_mir_document(&config, &entry, Some(&guarded));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+
+    let guarded_repeat = merged_local_mir_document(&config, &entry, Some(&guarded));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
+    assert_eq!(guarded_repeat, guarded_first);
+
+    // Flipping omit_mir_edge_guard MUST miss and recompute a distinct profile slot.
+    let unguarded_first = merged_local_mir_document(&config, &entry, Some(&unguarded));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "mutating omit_mir_edge_guard must invalidate the cache lookup"
+    );
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+    assert_ne!(
+        unguarded_first, guarded_first,
+        "omit_mir_edge_guard must change lowered MIR for an i64 range loop"
+    );
+
+    // Repeating unguarded hits its own slot.
+    let unguarded_repeat = merged_local_mir_document(&config, &entry, Some(&unguarded));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
+    assert_eq!(unguarded_repeat, unguarded_first);
+
+    // Original guarded profile slot remains intact and hits cleanly.
+    let guarded_again = merged_local_mir_document(&config, &entry, Some(&guarded));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
+    assert_eq!(guarded_again, guarded_first);
+}
+
+#[test]
+fn local_plain_host_mir_cache_misses_on_imported_nominal_layout_mutations() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-layout");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+
+    let dep_path = pkg_root.join("src").join("dep.fab");
+    let helper_path = pkg_root.join("src").join("helper.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+
+    let dep_v1 = r#"+++
+locale = "en"
++++
+
+@ public
+class Pair {
+    let int left
+    let int right
+}
+"#;
+    let helper_source = r#"+++
+locale = "en"
++++
+
+import from "./dep" dep
+
+@ public
+fn take_left(dep.Pair p) → int {
+    return p.left
+}
+"#;
+    let main_v1 = r#"+++
+locale = "en"
++++
+
+import from "./dep" dep
+import from "./helper" helper
+
+main {
+    let dep.Pair p ← dep.Pair { left = 3, right = 4 }
+    print helper.take_left(p)
+}
+"#;
+    fs::write(&dep_path, dep_v1).expect("write dep.fab");
+    fs::write(&helper_path, helper_source).expect("write helper.fab");
+    fs::write(&entry, main_v1).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+    // Cold run lowers both dep.fab and helper.fab; repeat hits both.
+    let _ = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 2);
+
+    let _ = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 2);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
+
+    // Mutation 1: add a field to imported struct dep.Pair (helper.fab source is unchanged).
+    let dep_added = r#"+++
+locale = "en"
++++
+
+@ public
+class Pair {
+    let int left
+    let int right
+    let int extra
+}
+"#;
+    let main_added = r#"+++
+locale = "en"
++++
+
+import from "./dep" dep
+import from "./helper" helper
+
+main {
+    let dep.Pair p ← dep.Pair { left = 3, right = 4, extra = 5 }
+    print helper.take_left(p)
+}
+"#;
+    fs::write(&dep_path, dep_added).expect("add field to dep.fab");
+    fs::write(&entry, main_added).expect("update main.fab");
+    let added_fresh = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+    let added_cached = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "adding a field to an imported struct must invalidate helper.fab"
+    );
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 2);
+    assert_eq!(added_cached, added_fresh);
+
+    // Mutation 2: reorder fields of dep.Pair.
+    let dep_reordered = r#"+++
+locale = "en"
++++
+
+@ public
+class Pair {
+    let int right
+    let int left
+    let int extra
+}
+"#;
+    fs::write(&dep_path, dep_reordered).expect("reorder fields in dep.fab");
+    let reordered_fresh = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+    let reordered_cached = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "reordering fields of an imported struct must invalidate helper.fab"
+    );
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 2);
+    assert_eq!(reordered_cached, reordered_fresh);
+
+    // Mutation 3: change a field type on dep.Pair.
+    let dep_retyped = r#"+++
+locale = "en"
++++
+
+@ public
+class Pair {
+    let int right
+    let int left
+    let float extra
+}
+"#;
+    let main_retyped = r#"+++
+locale = "en"
++++
+
+import from "./dep" dep
+import from "./helper" helper
+
+main {
+    let dep.Pair p ← dep.Pair { left = 3, right = 4, extra = 5.0 }
+    print helper.take_left(p)
+}
+"#;
+    fs::write(&dep_path, dep_retyped).expect("change field type in dep.fab");
+    fs::write(&entry, main_retyped).expect("update main.fab for float field");
+    let retyped_fresh = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+    let retyped_cached = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "changing a field type on an imported struct must invalidate helper.fab"
+    );
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 2);
+    assert_eq!(retyped_cached, retyped_fresh);
+}
+
+#[test]
+fn local_plain_host_mir_cache_misses_on_source_body_mutation_and_corrupt_blob() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-source-corrupt");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+
+    let helper_path = pkg_root.join("src").join("helper.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    let helper_v1 = r#"+++
+locale = "en"
++++
+
+@ public
+fn bump(int x) → int {
+    return x + 1
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.bump(41)
+}
+"#;
+    fs::write(&helper_path, helper_v1).expect("write helper.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+    let fresh_v1 = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+
+    // Corrupt every stored blob on disk with a truncated malformed schema-4 payload.
+    let pinned = cache
+        .managed_cache()
+        .store()
+        .open_pinned_generation()
+        .expect("open pinned generation")
+        .expect("expected pinned generation");
+    assert_eq!(pinned.manifest().artifacts.len(), 1);
+    let blob_path = cache
+        .managed_cache()
+        .store()
+        .blobs()
+        .blob_path(&pinned.manifest().artifacts[0].payload_digest.sha256)
+        .expect("blob path");
+    drop(pinned);
+    fs::write(&blob_path, b"(mir (schema 4) (program (truncated").expect("corrupt cached blob");
+
+    // Corrupt blob must be rejected before use and fall back cleanly to fresh lowering.
+    let recovered = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "corrupt cached MIR blob must fail closed"
+    );
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+    assert_eq!(recovered, fresh_v1);
+
+    // Subsequent run hits the healthy replacement blob.
+    let hit_after_recover = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
+    assert_eq!(hit_after_recover, fresh_v1);
+
+    // Mutate source body of helper.fab -> must miss and recompute.
+    fs::write(&helper_path, helper_v1.replace("x + 1", "x + 2")).expect("edit helper.fab");
+    let fresh_v2 = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+    let cached_v2 = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(
+        crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "source body mutation must invalidate local host MIR cache"
+    );
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
+    assert_eq!(cached_v2, fresh_v2);
+}
+
+#[test]
+fn local_plain_host_mir_cache_stays_cold_for_generics_and_device_units() {
+    let _serial = serialized();
+
+    let cases: [(&str, &str, &str, Config); 4] = [
+        (
+            "local-host-mir-cold-generic-fn",
+            r#"+++
+locale = "en"
++++
+
+@ public
+fn identity<T>(T value) → T {
+    return value
+}
+"#,
+            r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.identity(7)
+}
+"#,
+            Config::default().with_host_kernels(),
+        ),
+        (
+            "local-host-mir-cold-generic-method",
+            r#"+++
+locale = "en"
++++
+
+@ public
+class Holder {
+    mut int total
+
+    fn pick<U>(U u) → U {
+        return u
+    }
+}
+
+@ public
+fn seed() → Holder {
+    return Holder { total = 0 }
+}
+"#,
+            r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    let helper.Holder held ← helper.seed()
+    print held.pick(7)
+}
+"#,
+            Config::default().with_host_kernels(),
+        ),
+        (
+            "local-host-mir-cold-device-lowering",
+            r#"+++
+locale = "en"
++++
+
+@ public
+fn add_one(int x) → int {
+    return x + 1
+}
+"#,
+            r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.add_one(4)
+}
+"#,
+            Config::default(),
+        ),
+        (
+            "local-host-mir-cold-nucleum-kernel",
+            r#"+++
+locale = "en"
++++
+
+@ public
+@ kernel
+fn kernel_add(f32 a, f32 b) → f32 {
+    return a + b
+}
+"#,
+            r#"+++
+locale = "en"
++++
+
+import from "./helper" helper
+
+main {
+    print helper.kernel_add(2.0, 3.0)
+}
+"#,
+            Config::default().with_host_kernels(),
+        ),
+    ];
+
+    for (label, helper_source, main_source, config) in cases {
+        let fixture = crate::test_support::test_temp_dir(label);
+        let pkg_root = fixture.join("pkg");
+        let cache_root = fixture.join("cache");
+        write_local_pkg_manifest(&pkg_root);
+        fs::write(pkg_root.join("src").join("helper.fab"), helper_source)
+            .expect("write helper.fab");
+        let entry = pkg_root.join("src").join("main.fab");
+        fs::write(&entry, main_source).expect("write main.fab");
+
+        let fresh = merged_local_mir_document(&config, &entry, None);
+        let _ = crate::mir::lower::take_mir_section_cache_hits();
+        let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+
+        let cache = open_host_mir_cache(&cache_root);
+        let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+        let first = merged_local_mir_document(&config, &entry, Some(&ctx));
+        assert_eq!(
+            crate::mir::lower::take_mir_section_cache_hits(),
+            0,
+            "{label}: first run must stay cold"
+        );
+        assert_eq!(
+            crate::mir::lower::take_local_host_mir_lowering_calls(),
+            1,
+            "{label}: first run must lower from HIR"
+        );
+        assert_eq!(first, fresh, "{label}: first run must match fresh MIR");
+
+        let second = merged_local_mir_document(&config, &entry, Some(&ctx));
+        assert_eq!(
+            crate::mir::lower::take_mir_section_cache_hits(),
+            0,
+            "{label}: repeat run must stay cold (ineligible unit)"
+        );
+        assert_eq!(
+            crate::mir::lower::take_local_host_mir_lowering_calls(),
+            1,
+            "{label}: repeat run must still lower from HIR"
+        );
+        assert_eq!(second, fresh, "{label}: repeat run must match fresh MIR");
+    }
 }
