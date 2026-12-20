@@ -363,6 +363,11 @@ pub struct BuildArgs {
     #[arg(long = "no-ir-cache")]
     pub no_ir_cache: bool,
 
+    /// Include co-located `+++ faber test` sections and standalone `*.proba` suites when the
+    /// selected external emitter plugin advertises `test_emission` support.
+    #[arg(long = "with-tests")]
+    pub with_tests: bool,
+
     /// Reader locale policy; `None` retains manifest and product defaults.
     #[command(flatten)]
     pub source: SourcePolicyArgs,

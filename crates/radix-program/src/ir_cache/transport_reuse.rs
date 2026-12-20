@@ -57,7 +57,9 @@ pub struct TransportReuseKey {
     pub tier: ArtifactTier,
     /// Exact HIR wire schema version.
     pub hir_schema_version: u32,
-    /// Exact wire shape hash (`radix_hir_fhir::wire_shape_hash()`).
+    /// Exact wire shape hash (`radix_hir_fhir::wire_shape_hash()`) for legacy schema-169
+    /// artifacts, or `0` for Canonical HIR `format 1` entries keyed fail-closed on
+    /// `policy_digest` (`producer_build_identity`) and `hir_schema_version`.
     pub wire_shape_hash: u64,
     /// Whether host floats are widened prior to HIR serialization.
     pub host_float_widen: bool,

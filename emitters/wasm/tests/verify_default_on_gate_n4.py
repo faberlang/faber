@@ -793,37 +793,42 @@ def _run_section_opt_in_and_routes(
         "fn scale_sum(tf32[2] x) → f32 {\n    return (x + x).sum()\n}\n",
     )
     air_ref_dir = tmp / "air_route_ref"
-    _copy_tree(air_dir, air_ref_dir)
-    c_air_auth = _measure_cmd(faber_bin, ["emit", "--target", "air", str(air_file)], air_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_cand)
-    r_air_auth = _measure_cmd(faber_bin, ["emit", "--target", "air", "--no-ir-cache", str(air_ref_dir / "model.fab")], air_ref_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
-    m_air_auth = _phase_metrics(c_air_auth["phases"])
-    ref_clean_air_auth = _ref_cache_clean(air_ref_dir, r_air_auth["phases"])
-    parity_air_auth = (
-        c_air_auth["exit_code"] == r_air_auth["exit_code"] == 0
-        and c_air_auth["stdout"] == r_air_auth["stdout"]
-        and c_air_auth["stderr"] == r_air_auth["stderr"]
-    )
-    ok_air_auth = (
-        parity_air_auth
-        and ref_clean_air_auth
-        and m_air_auth["exact_hits"] == 0
-        and m_air_auth["last_miss_reason"] == "authored_exact"
-        and not (air_dir / CACHE_REL_ROOT).exists()
-    )
-    results.append({
-        "name": "emit_air_authored_refusal",
-        "route": "emit-air",
-        "ok": ok_air_auth,
-        "false_hit": m_air_auth["exact_hits"] > 0 and not parity_air_auth,
-        "cand_exit": c_air_auth["exit_code"],
-        "ref_exit": r_air_auth["exit_code"],
-        "ref_cache_clean": ref_clean_air_auth,
-        "stdout_match": c_air_auth["stdout"] == r_air_auth["stdout"],
-        "elapsed_s": c_air_auth["elapsed_s"],
-        "ref_elapsed_s": r_air_auth["elapsed_s"],
-        "rss_mib": c_air_auth["rss_mib"],
-        "metrics": m_air_auth,
-    })
+    for label, expect_hit in [("emit_air_canonical_cold", False), ("emit_air_canonical_warm", True)]:
+        if air_ref_dir.exists():
+            shutil.rmtree(air_ref_dir)
+        _copy_tree(air_dir, air_ref_dir)
+        if (air_ref_dir / CACHE_REL_ROOT).exists():
+            shutil.rmtree(air_ref_dir / CACHE_REL_ROOT)
+        c_air = _measure_cmd(faber_bin, ["emit", "--target", "air", str(air_file)], air_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_cand)
+        r_air = _measure_cmd(faber_bin, ["emit", "--target", "air", "--no-ir-cache", str(air_ref_dir / "model.fab")], air_ref_dir, home_dir, {IR_CACHE_ENV: "1"}, phase_ref)
+        m_air = _phase_metrics(c_air["phases"])
+        ref_clean_air = _ref_cache_clean(air_ref_dir, r_air["phases"])
+        parity_air = (
+            c_air["exit_code"] == r_air["exit_code"] == 0
+            and c_air["stdout"] == r_air["stdout"]
+            and c_air["stderr"] == r_air["stderr"]
+        )
+        head_exists = (air_dir / CACHE_REL_ROOT / "heads" / "air.json").is_file()
+        hit_ok = (m_air["exact_hits"] == 1 and m_air["generations_published"] == 0) if expect_hit else (m_air["exact_hits"] == 0 and m_air["generations_published"] == 1)
+        fh = m_air["exact_hits"] > 0 and not parity_air
+        if fh:
+            false_hits += 1
+        ok_air = parity_air and ref_clean_air and hit_ok and head_exists and not fh
+        results.append({
+            "name": label,
+            "route": "emit-air",
+            "ok": ok_air,
+            "false_hit": fh,
+            "cand_exit": c_air["exit_code"],
+            "ref_exit": r_air["exit_code"],
+            "ref_cache_clean": ref_clean_air,
+            "stdout_match": c_air["stdout"] == r_air["stdout"],
+            "store_exists": head_exists,
+            "elapsed_s": c_air["elapsed_s"],
+            "ref_elapsed_s": r_air["elapsed_s"],
+            "rss_mib": c_air["rss_mib"],
+            "metrics": m_air,
+        })
 
     # Eligible standalone AIR reuse (--internal-standalone-air inside a manifest-backed package)
     air_pkg = tmp / "air_standalone_pkg"
@@ -1651,7 +1656,10 @@ def _run_section_warm_hit_write_trace(
     home_dir: pathlib.Path,
 ) -> dict[str, Any]:
     work = tmp / "warm_trace"
-    pkg, vendor, _ = d5._create_synthetic_package(work, module_count=6, fanout=2)
+    vendor, pkg, _ = base.build_diamond_fixture(
+        root=work,
+        profile=base._parse_profiles("2:2:16")[0],
+    )
     store = pkg / CACHE_REL_ROOT
     phase_f = tmp / "warm_trace_phase.json"
     out_cold = work / "out_cold"

@@ -55,6 +55,56 @@ class IrType {
     let bool is_mut
     let string raw_kind
     let bool is_generic
+    let int type_var_db = -1
+    let int type_var_index = -1
+    let bool is_dyn_trait = false
+    let int dyn_trait_id = -1
+}
+
+@ public
+class IrTraitRef {
+    let string kind
+    let int impl_id
+    let int trait_id
+    let int clause_db
+    let int clause_id
+    let list<IrType> trait_type_args
+    let list<IrType> impl_type_args
+    let list<IrTraitRef> impl_trait_refs
+}
+
+@ public
+class IrTraitMethodDecl {
+    let int method_id
+    let string name
+}
+
+@ public
+class IrTraitDecl {
+    let IrMeta meta
+    let list<IrTraitMethodDecl> methods
+}
+
+@ public
+class IrTraitImpl {
+    let IrMeta meta
+    let int trait_id
+    let IrType ∪ none self_ty
+    let list<IrType> trait_type_args
+    let list<IrType> impl_type_args
+    let list<int> method_fun_ids
+}
+
+@ public
+class IrTraitIndex {
+    let map<string, string> trait_paths
+    let map<string, bool> trait_is_local
+    let map<string, list<string>> trait_method_names
+    let map<string, int> impl_trait_ids
+    let map<string, bool> impl_is_local
+    let map<string, list<int>> impl_method_fun_ids
+    let map<string, IrType> impl_self_tys
+    let map<string, list<int>> impls_by_trait
 }
 
 @ public
@@ -176,6 +226,7 @@ class IrRvalue {
     let string ref_kind
     let IrConstExpr ∪ none repeat_len
     let IrType ∪ none result_ty
+    let int vtable_trait_impl_id = -1
 }
 
 @ public
@@ -194,6 +245,9 @@ class IrCallInfo {
     let list<IrType> type_args
     let IrPlace ∪ none dest
     let bool has_unwind
+    let int trait_method_id = -1
+    let IrTraitRef ∪ none trait_ref = null
+    let list<IrTraitRef> trait_refs = []
 }
 
 @ public
@@ -233,6 +287,8 @@ class IrFunDecl {
     let int arg_count
     let list<IrLocal> locals
     let IrBlock ∪ none body
+    let list<string> generic_type_names = []
+    let int generic_trait_clause_count = 0
 }
 
 @ public
@@ -251,6 +307,9 @@ class IrEnv {
     let string charon_version
     let map<string, string> files
     let IrDropIndex drops
+    let IrTraitIndex traits
+    mut map<string, IrTraitDecl> trait_decl_cache
+    mut map<string, IrTraitImpl> trait_impl_cache
     mut map<string, IrTypeDecl> type_cache
     mut map<string, IrGlobalDecl> global_cache
     mut map<string, IrFunDecl> fun_cache
@@ -729,10 +788,8 @@ fn extract_const_len_int(value cg_node) → int {
     if kind ⊭ map<string, value> then return -1
 
     let value lit ← unwrap_node(value.get(kind, "Literal"))
-
-    if lit ⊭ map<string, value> then return -1
-
-    let value iv ← unwrap_node(value.get(lit, "Integer"))
+    let value iv_src ← when lit ⊨ map<string, value> then lit else kind
+    let value iv ← unwrap_node(value.get(iv_src, "Integer"))
 
     if iv ⊨ map<string, value> {
         let value ug ← value.get(iv, "Unsigned")
@@ -917,10 +974,56 @@ fn decode_type(value ty_node) → IrType {
         if ls ≡ "Str" then return scalar_type("str")
     }
 
-    let value tvar ← value.get(u, "TypeVar")
+    let value tvar ← unwrap_node(value.get(u, "TypeVar"))
 
     if tvar ⊭ none {
-        return IrType { kind ← "type_var", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← [], const_args ← [], elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "TypeVar", is_generic ← true }
+        mut int tv_db ← 0
+        mut int tv_idx ← 0
+
+        if tvar ⊨ map<string, value> {
+            let value bound_v ← unwrap_node(value.get(tvar, "Bound"))
+
+            if bound_v ⊨ list<value> {
+                let list<value> bparts ← as_list(bound_v)
+
+                if bparts.length() ≽ 2 {
+                    tv_db ← as_int(bparts[0], 0)
+                    tv_idx ← as_int(bparts[1], 0)
+                }
+            }
+        }
+
+        return IrType { kind ← "type_var", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← [], const_args ← [], elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "TypeVar", is_generic ← true, type_var_db ← tv_db, type_var_index ← tv_idx }
+    }
+
+    let value dyn_v ← unwrap_node(value.get(u, "DynTrait"))
+
+    if dyn_v ⊭ none {
+        mut int dt_id ← -1
+
+        if dyn_v ⊨ map<string, value> {
+            let value binder ← unwrap_node(value.get(dyn_v, "binder"))
+
+            if binder ⊨ map<string, value> {
+                let value params ← unwrap_node(value.get(binder, "params"))
+
+                if params ⊨ map<string, value> {
+                    let list<value> tcs ← as_list(value.get(params, "trait_clauses"))
+
+                    if tcs.length() ≻ 0 {
+                        let value tc0 ← unwrap_node(tcs[0])
+                        let value tr_v ← unwrap_node(value.get(tc0, "trait_"))
+                        let value sb ← unwrap_node(value.get(tr_v, "skip_binder"))
+
+                        if sb ⊨ map<string, value> {
+                            dt_id ← as_int(value.get(sb, "id"), -1)
+                        }
+                    }
+                }
+            }
+        }
+
+        return IrType { kind ← "dyn_trait", scalar_name ← "", adt_def_id ← -1, builtin ← "", type_args ← [], const_args ← [], elem ← null, array_len ← 0, has_array_len ← false, is_mut ← false, raw_kind ← "DynTrait", is_generic ← false, is_dyn_trait ← true, dyn_trait_id ← dt_id }
     }
 
     let value fn_def ← value.get(u, "FnDef")
@@ -1124,6 +1227,24 @@ fn decode_const_expr(value ce_node) → IrConstExpr {
         }
 
         return IrConstExpr { kind ← "array", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← elems, ty ← ty, raw_kind ← "Array" }
+    }
+
+    let value rep ← unwrap_node(value.get(kind, "Repeat"))
+
+    if rep ⊨ map<string, value> {
+        let value val_n ← value.get(rep, "value")
+        let int cnt ← extract_const_len_int(value.get(rep, "count"))
+
+        if val_n ⊭ none and cnt ≽ 0 and cnt ≼ 4096 {
+            let IrConstExpr elem_ce ← decode_const_expr(val_n)
+            mut list<IrConstExpr> elems ← []
+
+            for exclusive cnt {
+                elems.append(elem_ce)
+            }
+
+            return IrConstExpr { kind ← "array", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← elems, ty ← ty, raw_kind ← "Repeat" }
+        }
     }
 
     let value adt ← unwrap_node(value.get(kind, "Adt"))
@@ -1609,6 +1730,8 @@ fn decode_rvalue(value rv_node) → IrRvalue {
             let IrOperand op ← decode_operand(pair[1])
             mut IrType ∪ none cty ← null
 
+            mut int vtable_impl_id ← -1
+
             if un_pair[0] ≡ "Cast" {
                 let value un_u ← unwrap_node(pair[0])
                 let value cast_v ← unwrap_node(value.get(un_u, "Cast"))
@@ -1630,6 +1753,22 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                         if uparts.length() ≽ 1 {
                             cty ← decode_type(uparts[0])
                         }
+
+                        if uparts.length() ≽ 2 {
+                            let value meta_u ← unwrap_node(uparts[1])
+
+                            if meta_u ⊨ map<string, value> {
+                                let list<value> vts ← as_list(value.get(meta_u, "VTable"))
+
+                                if vts.length() ≻ 0 {
+                                    let IrTraitRef vtr ← decode_trait_ref(vts[0])
+
+                                    if vtr.kind ≡ "trait_impl" and vtr.impl_id ≽ 0 {
+                                        vtable_impl_id ← vtr.impl_id
+                                    }
+                                }
+                            }
+                        }
                     }
                     elif un_pair[1] ≡ "Transmute" {
                         let list<value> tparts ← as_list(value.get(cast_v, "Transmute"))
@@ -1641,7 +1780,7 @@ fn decode_rvalue(value rv_node) → IrRvalue {
                 }
             }
 
-            return IrRvalue { kind ← "unary", op1 ← op, op2 ← null, binop ← "", unop ← un_pair[0], cast_ty ← cty, cast_kind ← un_pair[1], adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← [], place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← cty ⁇ op.ty }
+            return IrRvalue { kind ← "unary", op1 ← op, op2 ← null, binop ← "", unop ← un_pair[0], cast_ty ← cty, cast_kind ← un_pair[1], adt_def_id ← -1, variant_id ← -1, agg_kind ← "", agg_ops ← [], place ← null, is_mut_ref ← false, ref_kind ← "", repeat_len ← null, result_ty ← cty ⁇ op.ty, vtable_trait_impl_id ← vtable_impl_id }
         }
     }
 
@@ -1795,6 +1934,106 @@ fn empty_stmt(int sid, string kind, string raw_kind) → IrStmt {
     return IrStmt { id ← sid, kind ← kind, lhs ← null, rhs ← null, call ← null, cond ← null, expected_bool ← true, switch_place ← null, branches ← [], fallback ← null, loop_body ← null, jump_depth ← 0, storage_local ← -1, drop_place ← null, drop_fun_id ← -1, has_drop_fun ← false, raw_kind ← raw_kind }
 }
 
+@ public
+fn decode_trait_ref(value tr_node) → IrTraitRef {
+    mut value u ← unwrap_node(tr_node)
+
+    if u ⊨ map<string, value> {
+        let value sb ← value.get(u, "skip_binder")
+
+        if sb ⊭ none {
+            u ← unwrap_node(sb)
+        }
+    }
+
+    if u ⊭ map<string, value> {
+        return IrTraitRef { kind ← "unknown", impl_id ← -1, trait_id ← -1, clause_db ← -1, clause_id ← -1, trait_type_args ← [], impl_type_args ← [], impl_trait_refs ← [] }
+    }
+
+    mut int trait_id ← -1
+    mut list<IrType> trait_tys ← []
+    let value tdr ← unwrap_node(value.get(u, "trait_decl_ref"))
+
+    if tdr ⊨ map<string, value> {
+        trait_id ← as_int(value.get(tdr, "id"), -1)
+        let value tgens ← unwrap_node(value.get(tdr, "generics"))
+
+        if tgens ⊨ map<string, value> {
+            for from as_list(value.get(tgens, "types")) let ta {
+                trait_tys.append(decode_type(ta))
+            }
+        }
+    }
+
+    let value kind_v ← unwrap_node(value.get(u, "kind"))
+
+    if kind_v ⊨ string {
+        let string ks ← as_string(kind_v, "")
+
+        if ks ≡ "Dyn" {
+            return IrTraitRef { kind ← "dyn", impl_id ← -1, trait_id ← trait_id, clause_db ← -1, clause_id ← -1, trait_type_args ← trait_tys, impl_type_args ← [], impl_trait_refs ← [] }
+        }
+    }
+
+    if kind_v ⊨ map<string, value> {
+        let value ti_v ← unwrap_node(value.get(kind_v, "TraitImpl"))
+
+        if ti_v ⊨ map<string, value> {
+            let int iid ← as_int(value.get(ti_v, "id"), -1)
+            mut list<IrType> impl_tys ← []
+            mut list<IrTraitRef> impl_trs ← []
+            let value igens ← unwrap_node(value.get(ti_v, "generics"))
+
+            if igens ⊨ map<string, value> {
+                for from as_list(value.get(igens, "types")) let ta {
+                    impl_tys.append(decode_type(ta))
+                }
+
+                for from as_list(value.get(igens, "trait_refs")) let itr {
+                    impl_trs.append(decode_trait_ref(itr))
+                }
+            }
+
+            return IrTraitRef { kind ← "trait_impl", impl_id ← iid, trait_id ← trait_id, clause_db ← -1, clause_id ← -1, trait_type_args ← trait_tys, impl_type_args ← impl_tys, impl_trait_refs ← impl_trs }
+        }
+
+        let value cl_v ← unwrap_node(value.get(kind_v, "Clause"))
+
+        if cl_v ⊨ list<value> {
+            let list<value> cparts ← as_list(cl_v)
+            mut int cdb ← 0
+            mut int cid ← -1
+
+            if cparts.length() ≽ 1 {
+                let value var_u ← unwrap_node(cparts[0])
+
+                if var_u ⊨ map<string, value> {
+                    let value b_v ← unwrap_node(value.get(var_u, "Bound"))
+
+                    if b_v ⊨ list<value> {
+                        let list<value> bparts ← as_list(b_v)
+
+                        if bparts.length() ≽ 2 {
+                            cdb ← as_int(bparts[0], 0)
+                            cid ← as_int(bparts[1], -1)
+                        }
+                    }
+                }
+            }
+
+            return IrTraitRef { kind ← "clause", impl_id ← -1, trait_id ← trait_id, clause_db ← cdb, clause_id ← cid, trait_type_args ← trait_tys, impl_type_args ← [], impl_trait_refs ← [] }
+        }
+
+        let value dyn_k ← value.get(kind_v, "Dyn")
+
+        if dyn_k ⊭ none {
+            return IrTraitRef { kind ← "dyn", impl_id ← -1, trait_id ← trait_id, clause_db ← -1, clause_id ← -1, trait_type_args ← trait_tys, impl_type_args ← [], impl_trait_refs ← [] }
+        }
+    }
+
+    return IrTraitRef { kind ← "unknown", impl_id ← -1, trait_id ← trait_id, clause_db ← -1, clause_id ← -1, trait_type_args ← trait_tys, impl_type_args ← [], impl_trait_refs ← [] }
+}
+
 fn decode_call_info(value call_node) → IrCallInfo {
     let value cu ← unwrap_node(call_node)
     let value inner ← unwrap_node(value.get(cu, "call"))
@@ -1802,6 +2041,9 @@ fn decode_call_info(value call_node) → IrCallInfo {
     mut int fid ← -1
     mut string iname ← ""
     mut int tr_id ← -1
+    mut int tr_method_id ← -1
+    mut IrTraitRef ∪ none tr_ref ← null
+    mut list<IrTraitRef> call_trefs ← []
     mut list<IrOperand> args ← []
     mut list<IrType> targs ← []
 
@@ -1818,6 +2060,7 @@ fn decode_call_info(value call_node) → IrCallInfo {
                     let value fun_v ← value.get(fk, "Fun")
                     let value bi_v ← unwrap_node(value.get(fk, "Builtin"))
                     let value tr_v ← unwrap_node(value.get(fk, "TraitMethod"))
+                    let value trait_v ← unwrap_node(value.get(fk, "Trait"))
 
                     if fun_v ⊭ none {
                         fn_kind ← "fun"
@@ -1826,6 +2069,20 @@ fn decode_call_info(value call_node) → IrCallInfo {
                     elif bi_v ⊭ none {
                         fn_kind ← "builtin"
                         iname ← when bi_v ⊨ string then as_string(bi_v, "") else first_key(bi_v) ⁇ "builtin"
+                    }
+                    elif trait_v ⊨ list<value> {
+                        fn_kind ← "trait_method"
+                        let list<value> tparts ← as_list(trait_v)
+
+                        if tparts.length() ≽ 1 {
+                            let IrTraitRef decoded_tr ← decode_trait_ref(tparts[0])
+                            tr_ref ← decoded_tr
+                            tr_id ← decoded_tr.trait_id
+                        }
+
+                        if tparts.length() ≽ 2 {
+                            tr_method_id ← as_int(tparts[1], -1)
+                        }
                     }
                     elif tr_v ⊨ list<value> {
                         fn_kind ← "trait_method"
@@ -1846,6 +2103,10 @@ fn decode_call_info(value call_node) → IrCallInfo {
                     for from as_list(value.get(gens, "types")) let ta {
                         targs.append(decode_type(ta))
                     }
+
+                    for from as_list(value.get(gens, "trait_refs")) let itr {
+                        call_trefs.append(decode_trait_ref(itr))
+                    }
                 }
             }
             else {
@@ -1865,7 +2126,7 @@ fn decode_call_info(value call_node) → IrCallInfo {
     let value dest_v ← value.get(cu, "dest")
     let IrPlace ∪ none dest ← when dest_v ⊭ none then decode_place(dest_v) else null
     let bool has_unwind ← value.get(cu, "on_unwind") ⊭ none
-    return IrCallInfo { fn_kind ← fn_kind, fun_def_id ← fid, intrinsic_name ← iname, trait_ref_id ← tr_id, args ← args, type_args ← targs, dest ← dest, has_unwind ← has_unwind }
+    return IrCallInfo { fn_kind ← fn_kind, fun_def_id ← fid, intrinsic_name ← iname, trait_ref_id ← tr_id, args ← args, type_args ← targs, dest ← dest, has_unwind ← has_unwind, trait_method_id ← tr_method_id, trait_ref ← tr_ref, trait_refs ← call_trefs }
 }
 
 fn decode_switch_stmt(int sid, value sw_node) → IrStmt {
@@ -2137,6 +2398,19 @@ fn decode_fun_decl(value decl_ok, map<string, string> files) → IrFunDecl {
     }
 
     let bool has_gen ← has_generics_in_decl(decl_ok)
+    mut list<string> gen_ty_names ← []
+    mut int gen_tc_count ← 0
+    let value fgens ← unwrap_node(value.get(decl_ok, "generics"))
+
+    if fgens ⊨ map<string, value> {
+        for from as_list(value.get(fgens, "types")) let tp {
+            let value tpu ← unwrap_node(tp)
+            gen_ty_names.append(as_string(value.get(tpu, "name"), "T"))
+        }
+
+        gen_tc_count ← as_list(value.get(fgens, "trait_clauses")).length()
+    }
+
     mut int arg_count ← inputs.length()
     mut list<IrLocal> locals ← []
     mut IrBlock ∪ none body ← null
@@ -2170,7 +2444,132 @@ fn decode_fun_decl(value decl_ok, map<string, string> files) → IrFunDecl {
         }
     }
 
-    return IrFunDecl { meta ← meta, inputs ← inputs, output ← output, is_unsafe ← is_unsafe, has_generics ← has_gen, arg_count ← arg_count, locals ← locals, body ← body }
+    return IrFunDecl { meta ← meta, inputs ← inputs, output ← output, is_unsafe ← is_unsafe, has_generics ← has_gen, arg_count ← arg_count, locals ← locals, body ← body, generic_type_names ← gen_ty_names, generic_trait_clause_count ← gen_tc_count }
+}
+
+@ public
+fn decode_trait_decl(value ok_v, map<string, string> files) → IrTraitDecl {
+    let IrMeta meta ← decode_meta("trait_decl", ok_v, files)
+    mut list<IrTraitMethodDecl> methods ← []
+    mut int mi ← 0
+
+    for from as_list(value.get(ok_v, "methods")) let m {
+        let value mu ← unwrap_node(m)
+        let value sb ← unwrap_node(value.get(mu, "skip_binder"))
+        let string mname ← when sb ⊨ map<string, value> then as_string(value.get(sb, "name"), "method_§"(mi)) else "method_§"(mi)
+        methods.append(IrTraitMethodDecl { method_id ← mi, name ← mname })
+        mi ↑
+    }
+
+    return IrTraitDecl { meta ← meta, methods ← methods }
+}
+
+@ public
+fn decode_trait_impl(value ok_v, map<string, string> files) → IrTraitImpl {
+    let IrMeta meta ← decode_meta("trait_impl", ok_v, files)
+    mut int trait_id ← -1
+    mut list<IrType> trait_tys ← []
+    mut IrType ∪ none self_ty ← null
+    let value impl_trait ← unwrap_node(value.get(ok_v, "impl_trait"))
+
+    if impl_trait ⊨ map<string, value> {
+        trait_id ← as_int(value.get(impl_trait, "id"), -1)
+        let value gens ← unwrap_node(value.get(impl_trait, "generics"))
+
+        if gens ⊨ map<string, value> {
+            for from as_list(value.get(gens, "types")) let ta {
+                let IrType dt ← decode_type(ta)
+
+                if self_ty ≡ null {
+                    self_ty ← dt
+                }
+
+                trait_tys.append(dt)
+            }
+        }
+    }
+
+    mut list<IrType> impl_tys ← []
+    let value igens ← unwrap_node(value.get(ok_v, "generics"))
+
+    if igens ⊨ map<string, value> {
+        for from as_list(value.get(igens, "types")) let ta {
+            impl_tys.append(decode_type(ta))
+        }
+    }
+
+    mut list<int> mfids ← []
+
+    for from as_list(value.get(ok_v, "methods")) let m {
+        let value mu ← unwrap_node(m)
+        let value sb ← unwrap_node(value.get(mu, "skip_binder"))
+        mut int fid ← -1
+
+        if sb ⊨ map<string, value> {
+            fid ← as_int(value.get(sb, "id"), -1)
+        }
+
+        mfids.append(fid)
+    }
+
+    return IrTraitImpl { meta ← meta, trait_id ← trait_id, self_ty ← self_ty, trait_type_args ← trait_tys, impl_type_args ← impl_tys, method_fun_ids ← mfids }
+}
+
+fn build_trait_index_from_lists(list<value> trait_decls, list<value> trait_impls, map<string, string> files) → IrTraitIndex {
+    mut map<string, string> tpaths ← empty
+    mut map<string, bool> tis_loc ← empty
+    mut map<string, list<string>> tmethods ← empty
+    mut map<string, int> itrait ← empty
+    mut map<string, bool> iis_loc ← empty
+    mut map<string, list<int>> imethods ← empty
+    mut map<string, IrType> iself ← empty
+    mut map<string, list<int>> by_trait ← empty
+
+    for from trait_decls let entry {
+        let value ok_v ← unwrap_node(value.get(unwrap_node(entry), "Ok"))
+
+        if ok_v ⊨ map<string, value> {
+            let IrTraitDecl td ← decode_trait_decl(ok_v, files)
+            let string tk ← "§"(td.meta.def_id)
+            tpaths[tk] ← td.meta.rust_path
+            tis_loc[tk] ← td.meta.is_local
+            mut list<string> mnames ← []
+
+            for from td.methods let m {
+                mnames.append(m.name)
+            }
+
+            tmethods[tk] ← mnames
+        }
+    }
+
+    for from trait_impls let entry {
+        let value ok_v ← unwrap_node(value.get(unwrap_node(entry), "Ok"))
+
+        if ok_v ⊨ map<string, value> {
+            let IrTraitImpl ti ← decode_trait_impl(ok_v, files)
+            let string ik ← "§"(ti.meta.def_id)
+            itrait[ik] ← ti.trait_id
+            iis_loc[ik] ← ti.meta.is_local
+            imethods[ik] ← ti.method_fun_ids
+
+            if ti.self_ty ≢ null {
+                iself[ik] ← ti.self_ty
+            }
+
+            let string bk ← "§"(ti.trait_id)
+            mut list<int> lst ← []
+
+            if by_trait.has(bk) {
+                lst ← copy by_trait[bk]
+            }
+
+            lst.append(ti.meta.def_id)
+            by_trait[bk] ← lst
+        }
+    }
+
+    return IrTraitIndex { trait_paths ← tpaths, trait_is_local ← tis_loc, trait_method_names ← tmethods, impl_trait_ids ← itrait, impl_is_local ← iis_loc, impl_method_fun_ids ← imethods, impl_self_tys ← iself, impls_by_trait ← by_trait }
 }
 
 fn build_drop_index_from_lists(list<value> trait_decls, list<value> trait_impls, map<string, string> type_paths) → IrDropIndex {
@@ -2283,8 +2682,9 @@ fn build_env_from_table(mut decl_table.DeclTable tbl) → IrEnv {
     }
 
     let IrDropIndex drops ← build_drop_index_from_lists(trait_decls, trait_impls, type_paths)
+    let IrTraitIndex traits ← build_trait_index_from_lists(trait_decls, trait_impls, files)
     let int pw ← when tbl.pointer_width ≻ 0 then tbl.pointer_width else 64
-    return IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
+    return IrEnv { crate_name ← tbl.crate_name, target ← tbl.target, pointer_width ← pw, overflow_checks ← tbl.overflow_checks, charon_version ← tbl.charon_version, files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← tbl, fallback_tree ← null }
 }
 
 @ public
@@ -2367,7 +2767,8 @@ fn build_env_from_value(value llbc_tree) → IrEnv {
     }
 
     let IrDropIndex drops ← build_drop_index_from_lists(as_list(value.get(translated, "trait_decls")), as_list(value.get(translated, "trait_impls")), type_paths)
-    return IrEnv { crate_name ← as_string(value.get(translated, "crate_name"), "imported"), target ← "", pointer_width ← pw, overflow_checks ← overflow, charon_version ← as_string(value.get(unwrap_node(llbc_tree), "charon_version"), "0.1.343"), files ← files, drops ← drops, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← null, fallback_tree ← llbc_tree }
+    let IrTraitIndex traits ← build_trait_index_from_lists(as_list(value.get(translated, "trait_decls")), as_list(value.get(translated, "trait_impls")), files)
+    return IrEnv { crate_name ← as_string(value.get(translated, "crate_name"), "imported"), target ← "", pointer_width ← pw, overflow_checks ← overflow, charon_version ← as_string(value.get(unwrap_node(llbc_tree), "charon_version"), "0.1.343"), files ← files, drops ← drops, traits ← traits, trait_decl_cache ← empty, trait_impl_cache ← empty, type_cache ← empty, global_cache ← empty, fun_cache ← empty, fun_paths ← fun_paths, type_paths ← type_paths, global_paths ← global_paths, fun_is_local ← fun_is_local, fun_has_body ← fun_has_body, table ← null, fallback_tree ← llbc_tree }
 }
 
 fn find_ok_in_fallback(value llbc_tree, string list_key, int def_id) → value ∪ none {
@@ -2448,6 +2849,36 @@ fn get_fun_decl(mut IrEnv env, int def_id) → IrFunDecl ∪ none {
     let IrFunDecl fd ← decode_fun_decl(ok_v, env.files)
     env.fun_cache[key] ← fd
     return fd
+}
+
+@ public
+fn get_trait_decl(mut IrEnv env, int def_id) → IrTraitDecl ∪ none {
+    let string key ← "§"(def_id)
+
+    if env.trait_decl_cache.has(key) then return env.trait_decl_cache[key]
+
+    let value ∪ none ok_v ← decode_ok_from_env(mut env, "trait_decl", "trait_decls", def_id)
+
+    if ok_v ≡ null then return null
+
+    let IrTraitDecl td ← decode_trait_decl(ok_v, env.files)
+    env.trait_decl_cache[key] ← td
+    return td
+}
+
+@ public
+fn get_trait_impl(mut IrEnv env, int def_id) → IrTraitImpl ∪ none {
+    let string key ← "§"(def_id)
+
+    if env.trait_impl_cache.has(key) then return env.trait_impl_cache[key]
+
+    let value ∪ none ok_v ← decode_ok_from_env(mut env, "trait_impl", "trait_impls", def_id)
+
+    if ok_v ≡ null then return null
+
+    let IrTraitImpl ti ← decode_trait_impl(ok_v, env.files)
+    env.trait_impl_cache[key] ← ti
+    return ti
 }
 
 @ public

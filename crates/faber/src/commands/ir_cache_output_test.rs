@@ -24,6 +24,7 @@ fn base_options() -> OutputTargetOptions {
         browser_glue: false,
         entry_file_name: Some("sample.wasm".to_owned()),
         experimental_bfab: false,
+        with_tests: false,
     }
 }
 
@@ -101,6 +102,10 @@ fn output_key_binds_exact_key_emitter_sha_and_all_target_options() {
         },
         OutputTargetOptions {
             experimental_bfab: true,
+            ..base_options()
+        },
+        OutputTargetOptions {
+            with_tests: true,
             ..base_options()
         },
     ];

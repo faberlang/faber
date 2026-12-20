@@ -487,13 +487,28 @@ pub(super) enum PackageProviderCarriage {
 /// S-expression / binary layout policy for package HIR documents.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum PackageHirLayout {
-    /// Pretty-printed multi-line S-expression payload (default).
+    /// Pretty-printed multi-line S-expression payload (default, legacy schema 169).
     #[default]
     Pretty,
     /// Compact single-line S-expression payload for plugins advertising `package_compact_hir`.
     Compact,
     /// Experimental BFAB v1 binary container for HIR-only plugins when opted in.
     BfabV1,
+    /// Pretty-printed Canonical HIR `format 1` payload.
+    CanonicalPretty,
+    /// Compact single-line Canonical HIR `format 1` payload.
+    CanonicalCompact,
+    /// BFAB v1 container carrying Canonical HIR `format 1`.
+    CanonicalBfabV1,
+}
+
+impl PackageHirLayout {
+    pub(super) fn is_canonical(self) -> bool {
+        matches!(
+            self,
+            Self::CanonicalPretty | Self::CanonicalCompact | Self::CanonicalBfabV1
+        )
+    }
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -545,7 +560,17 @@ pub(super) fn prepare_package_module_hir_with_layout(
                         host_float_widen,
                     )
                 }
-                PackageHirLayout::BfabV1 => {
+                PackageHirLayout::CanonicalPretty => {
+                    radix::services::prepare_canonical_hir_package_document(
+                        source, unit, None, false,
+                    )
+                }
+                PackageHirLayout::CanonicalCompact => {
+                    radix::services::prepare_canonical_hir_package_document(
+                        source, unit, None, true,
+                    )
+                }
+                PackageHirLayout::BfabV1 | PackageHirLayout::CanonicalBfabV1 => {
                     return Err(source_error(
                         "BFAB v1 package HIR cannot be encoded via text document helper",
                     ));
@@ -581,7 +606,23 @@ pub(super) fn prepare_package_module_hir_with_layout(
                         &omitted,
                     )
                 }
-                PackageHirLayout::BfabV1 => {
+                PackageHirLayout::CanonicalPretty => {
+                    radix::services::prepare_canonical_hir_package_document(
+                        source,
+                        unit,
+                        Some(&omitted),
+                        false,
+                    )
+                }
+                PackageHirLayout::CanonicalCompact => {
+                    radix::services::prepare_canonical_hir_package_document(
+                        source,
+                        unit,
+                        Some(&omitted),
+                        true,
+                    )
+                }
+                PackageHirLayout::BfabV1 | PackageHirLayout::CanonicalBfabV1 => {
                     return Err(source_error(
                         "BFAB v1 package HIR cannot be encoded via text document helper",
                     ));
@@ -599,6 +640,7 @@ fn prepare_package_module_hir_bfab(
     config: &radix::Config,
     host_float_widen: bool,
     selection: Option<&LocalProviderSelection>,
+    canonical_v1: bool,
 ) -> Result<radix::services::PreparedPortableHirBfabDocument, Failure> {
     let omitted = selection.map(|selection| {
         selection
@@ -612,13 +654,17 @@ fn prepare_package_module_hir_bfab(
         let omitted_count = omitted.as_ref().map_or(0, |set| set.len() as u64);
         phase_counts::record_hir_snapshot_encoded(provider_snapshots, omitted_count);
     }
-    radix::services::prepare_portable_hir_package_bfab(
-        source,
-        unit,
-        config,
-        host_float_widen,
-        omitted.as_ref(),
-    )
+    if canonical_v1 {
+        radix::services::prepare_canonical_hir_package_bfab(source, unit, omitted.as_ref())
+    } else {
+        radix::services::prepare_portable_hir_package_bfab(
+            source,
+            unit,
+            config,
+            host_float_widen,
+            omitted.as_ref(),
+        )
+    }
     .map_err(diagnostics)
 }
 
@@ -747,6 +793,7 @@ pub(super) enum LocaleLoaderKind {
 pub(super) struct PreflightPackageConfigKey {
     input: PathBuf,
     forced_source: bool,
+    with_tests: bool,
     locale_loader: LocaleLoaderKind,
     has_locale_pack: bool,
     target: radix::module::codegen::Target,
@@ -802,9 +849,20 @@ impl PreflightPackageConfigKey {
         locale_loader: LocaleLoaderKind,
         forced_source: bool,
     ) -> Self {
+        Self::from_config_for_mode(input, config, locale_loader, forced_source, false)
+    }
+
+    pub(super) fn from_config_for_mode(
+        input: &Path,
+        config: &radix::module::Config,
+        locale_loader: LocaleLoaderKind,
+        forced_source: bool,
+        with_tests: bool,
+    ) -> Self {
         Self {
             input: input.to_path_buf(),
             forced_source,
+            with_tests,
             locale_loader,
             has_locale_pack: config.locale_pack.is_some(),
             target: config.target,
@@ -1157,9 +1215,10 @@ pub(super) struct TestEmissionPlanOptions {
 /// Stage a test-aware package transport directory and return the package-wide test plan.
 ///
 /// Unlike [`prepare`], this analyzes via `analyze_package_for_tests_retaining_library_cache`,
-/// bypasses preflight and IR-cache reuse (partitioning belongs to `#829`), emits `kind`,
-/// `owner`, safe `unit_id`, and `test_focus` in `package.json`, and keeps `::test` spellings
-/// strictly off all transport paths (retained in [`radix::program::test_plan::TestUnitPlan::diagnostic_path`]).
+/// partitions preflight reuse by `with_tests = true`, bypasses unproven IR-cache paths, emits
+/// `kind`, `owner`, safe `unit_id`, and `test_focus` in `package.json`, and keeps `::test`
+/// spellings strictly off all transport paths (retained in
+/// [`radix::program::test_plan::TestUnitPlan::diagnostic_path`]).
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prepare_for_tests(
@@ -1176,6 +1235,51 @@ pub(super) fn prepare_for_tests(
     supports_rational: bool,
     carriage: PackageProviderCarriage,
     hir_layout: PackageHirLayout,
+    test_options: TestEmissionPlanOptions,
+) -> Result<
+    (
+        tempfile::TempDir,
+        radix::program::test_plan::PackageTestPlan,
+    ),
+    Failure,
+> {
+    prepare_for_tests_with_preflight(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir_omit_edge_guard,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        None,
+        test_options,
+    )
+}
+
+/// Like [`prepare_for_tests`], reusing an analyzed test-mode preflight package when its
+/// `with_tests`-partitioned [`PreflightPackageConfigKey`] matches.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_for_tests_with_preflight(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir_omit_edge_guard: Option<bool>,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    preflight_package: Option<AnalyzedPreflightPackage>,
     test_options: TestEmissionPlanOptions,
 ) -> Result<
     (
@@ -1204,7 +1308,7 @@ pub(super) fn prepare_for_tests(
         carriage,
         hir_layout,
         stream_hir_only,
-        None,
+        preflight_package,
         Some(test_options),
         #[cfg(feature = "hir-fhir")]
         None,
@@ -1383,11 +1487,12 @@ fn prepare_with_options_inner(
 > {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     let config = package_analysis_config(&input, library_home);
-    let prepare_key = PreflightPackageConfigKey::from_config(
+    let prepare_key = PreflightPackageConfigKey::from_config_for_mode(
         &input,
         &config,
         LocaleLoaderKind::EmbeddedProduct,
         false,
+        test_options.is_some(),
     );
     faber_cli::package::discover_package(&input).map_err(|diagnostic| {
         let status = if diagnostic.issue() == Some("package_path_missing") {
@@ -1400,13 +1505,8 @@ fn prepare_with_options_inner(
             radix::module::diagnostics::render_plain(&diagnostic),
         )
     })?;
-    // Bypass preflight and IR cache reuse when test emission is enabled; cache partitioning
-    // is owned by #829.
-    let preflight_package = if test_options.is_some() {
-        None
-    } else {
-        preflight_package
-    };
+    // Partition preflight reuse strictly on `with_tests` via `PreflightPackageConfigKey`;
+    // explicitly bypass unproven IR-cache capture and transport reuse in test mode.
     #[cfg(feature = "hir-fhir")]
     let cache_capture = if test_options.is_some() {
         None
@@ -1427,16 +1527,23 @@ fn prepare_with_options_inner(
         captured_comptime_reads,
         mut captured_template_deps,
     ) = if test_options.is_some() {
-        let (pkg, cache) = phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
-                &config,
-                &input,
-                None,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(diagnostics)?;
-        (pkg, cache, None, BTreeMap::new(), None)
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => {
+                reusable.into_parts_with_captures()
+            }
+            Some(_) | None => {
+                let (pkg, cache) = phase_counts::measure_prepare(|| {
+                    radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+                        &config,
+                        &input,
+                        None,
+                        &faber_cli::package::faber_analysis_seams(),
+                    )
+                })
+                .map_err(diagnostics)?;
+                (pkg, cache, None, BTreeMap::new(), None)
+            }
+        }
     } else {
         match preflight_package {
             Some(reusable) if reusable.matches_key(&prepare_key) => {
@@ -1487,15 +1594,18 @@ fn prepare_with_options_inner(
     }
     #[cfg(not(feature = "hir-fhir"))]
     let (mut package, library_cache) = if test_options.is_some() {
-        phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
-                &config,
-                &input,
-                None,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(diagnostics)?
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
+            Some(_) | None => phase_counts::measure_prepare(|| {
+                radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+                    &config,
+                    &input,
+                    None,
+                    &faber_cli::package::faber_analysis_seams(),
+                )
+            })
+            .map_err(diagnostics)?,
+        }
     } else {
         match preflight_package {
             Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
@@ -1656,7 +1766,11 @@ fn prepare_with_options_inner(
     } else {
         None
     };
-    let bfab_mode = hir && hir_layout == PackageHirLayout::BfabV1;
+    let bfab_mode = hir
+        && matches!(
+            hir_layout,
+            PackageHirLayout::BfabV1 | PackageHirLayout::CanonicalBfabV1
+        );
     if bfab_mode && (mir_omit_edge_guard.is_some() || kir.is_some()) {
         return Err(Failure::new(
             faber_cli::exit_status::UNAVAILABLE,
@@ -1687,10 +1801,13 @@ fn prepare_with_options_inner(
     let capture_enabled = cache_capture.is_some();
     #[cfg(feature = "hir-fhir")]
     let expected_encoding = match hir_layout {
-        PackageHirLayout::Compact => radix::program::ir_cache::PayloadEncoding::CompactText,
-        PackageHirLayout::Pretty | PackageHirLayout::BfabV1 => {
-            radix::program::ir_cache::PayloadEncoding::Text
+        PackageHirLayout::Compact | PackageHirLayout::CanonicalCompact => {
+            radix::program::ir_cache::PayloadEncoding::CompactText
         }
+        PackageHirLayout::Pretty
+        | PackageHirLayout::BfabV1
+        | PackageHirLayout::CanonicalPretty
+        | PackageHirLayout::CanonicalBfabV1 => radix::program::ir_cache::PayloadEncoding::Text,
     };
     #[cfg(feature = "hir-fhir")]
     let mut captured_modules = Vec::new();
@@ -1789,8 +1906,20 @@ fn prepare_with_options_inner(
                 &config,
                 host_float_widen,
                 local_selection.as_ref(),
+                hir_layout.is_canonical(),
             )?;
-            if !supports_rational {
+            if hir_layout.is_canonical() && !supports_rational {
+                let reqs = radix_hir_fhir::compute_required_features(&prepared.artifact);
+                radix_codegen_shared::emitter_operation::check_required_features(
+                    target,
+                    "hir",
+                    "canonical",
+                    radix_hir_fhir::CANONICAL_FORMAT_VERSION,
+                    &reqs,
+                    &[],
+                )
+                .map_err(|diag| Failure::coded(&diag))?;
+            } else if !supports_rational {
                 emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
             }
             let doc_bytes = prepared.bytes.len();
@@ -1856,7 +1985,18 @@ fn prepare_with_options_inner(
                         local_selection.as_ref(),
                         hir_layout,
                     )?;
-                    if !supports_rational {
+                    if hir_layout.is_canonical() && !supports_rational {
+                        let reqs = radix_hir_fhir::compute_required_features(&prepared.artifact);
+                        radix_codegen_shared::emitter_operation::check_required_features(
+                            target,
+                            "hir",
+                            "canonical",
+                            radix_hir_fhir::CANONICAL_FORMAT_VERSION,
+                            &reqs,
+                            &[],
+                        )
+                        .map_err(|diag| Failure::coded(&diag))?;
+                    } else if !supports_rational {
                         if disable_typed_rational {
                             emitter_plugin::reject_document_rational(
                                 Tier::Hir,
@@ -2202,10 +2342,13 @@ pub(super) fn prepare_from_incremental_package(
     let temp = tempfile::tempdir().map_err(|e| transport_error("create", e))?;
     let capture_enabled = cache_capture.is_some();
     let expected_encoding = match hir_layout {
-        PackageHirLayout::Compact => radix::program::ir_cache::PayloadEncoding::CompactText,
-        PackageHirLayout::Pretty | PackageHirLayout::BfabV1 => {
-            radix::program::ir_cache::PayloadEncoding::Text
+        PackageHirLayout::Compact | PackageHirLayout::CanonicalCompact => {
+            radix::program::ir_cache::PayloadEncoding::CompactText
         }
+        PackageHirLayout::Pretty
+        | PackageHirLayout::BfabV1
+        | PackageHirLayout::CanonicalPretty
+        | PackageHirLayout::CanonicalBfabV1 => radix::program::ir_cache::PayloadEncoding::Text,
     };
     let mut captured_modules = Vec::with_capacity(incremental.nodes.len());
     let mut captured_local_links = Vec::new();
@@ -2382,15 +2525,29 @@ pub(super) fn prepare_from_incremental_package(
                                 &omitted,
                             )
                         }
-                        PackageHirLayout::BfabV1 => {
+                        PackageHirLayout::BfabV1
+                        | PackageHirLayout::CanonicalPretty
+                        | PackageHirLayout::CanonicalCompact
+                        | PackageHirLayout::CanonicalBfabV1 => {
                             return Err(source_error(
-                                "BFAB v1 is unsupported with frontend skip",
+                                "BFAB v1 / canonical format 1 is unsupported with legacy frontend skip",
                             ));
                         }
                     }
                     .map_err(diagnostics)?;
 
-                    if !supports_rational {
+                    if hir_layout.is_canonical() && !supports_rational {
+                        let reqs = radix_hir_fhir::compute_required_features(&prepared.artifact);
+                        radix_codegen_shared::emitter_operation::check_required_features(
+                            target,
+                            "hir",
+                            "canonical",
+                            radix_hir_fhir::CANONICAL_FORMAT_VERSION,
+                            &reqs,
+                            &[],
+                        )
+                        .map_err(|diag| Failure::coded(&diag))?;
+                    } else if !supports_rational {
                         if disable_typed_rational {
                             emitter_plugin::reject_document_rational(
                                 Tier::Hir,

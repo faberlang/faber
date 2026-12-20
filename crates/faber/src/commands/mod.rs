@@ -655,6 +655,10 @@ fn dispatch(command: Command) {
             };
             reject_in_memory_engine(target);
             reject_emit_only_target(target);
+            if args.with_tests {
+                eprintln!("error: `--with-tests` is not supported for this target");
+                exit_status::exit_usage();
+            }
             reject_reader_locale_without_package(
                 args.source.locale.as_deref(),
                 std::slice::from_ref(&args.input),
@@ -824,6 +828,22 @@ fn dispatch(command: Command) {
                 Err(_) => emitter_plugin::dispatch_emit(&args, ir_cache_mode),
             };
             reject_in_memory_engine(Some(target));
+            if let Err(refusal) = faber_cli::emitter_protocol::resolve_output_destination(
+                args.output.is_some(),
+                args.out_dir.is_some(),
+            ) {
+                let failure = refusal.into_failure();
+                failure.report();
+                exit_status::exit_with(failure.status);
+            }
+            if args.out_dir.is_some() {
+                eprintln!("error: `--out-dir` is not supported for this target");
+                exit_status::exit_usage();
+            }
+            if args.with_tests {
+                eprintln!("error: `--with-tests` is not supported for this target");
+                exit_status::exit_usage();
+            }
             let diagnostic_policy = args.diagnostics.diagnostic_policy();
             if args.emit_library && !args.internal_standalone_air {
                 eprintln!("error: `--library` is not supported for this target");
@@ -841,11 +861,17 @@ fn dispatch(command: Command) {
                 eprintln!("error: internal MIR lowering option requires `--target mir`");
                 exit_status::exit_usage();
             }
-            if args.internal_hir_host_float_widen
+            if (args.internal_hir_host_float_widen || args.internal_hir_canonical)
                 && (target != crate::cli::FaberCliTarget::HirDocument || args.cache)
             {
                 eprintln!(
                     "error: internal HIR lowering option requires `--target hir` without `--cache`"
+                );
+                exit_status::exit_usage();
+            }
+            if args.internal_hir_host_float_widen && args.internal_hir_canonical {
+                eprintln!(
+                    "error: `--internal-hir-canonical` cannot be combined with `--internal-hir-host-float-widen`"
                 );
                 exit_status::exit_usage();
             }

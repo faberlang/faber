@@ -1,0 +1,275 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end CLI verification for static trait-impl resolution and monomorphized
+# `FnMut`/`FnOnce` callback lowering (Issue #742).
+# Uses the native CLIF `charon-import` binary (overridable via `CHARON_IMPORT_BIN`)
+# to verify through the live CLI entry point:
+#   - 2-impl local trait dispatch (`Emit` with `Asm` & `KernelEmit`) producing
+#     deterministic monomorphized functions (`emit_negate__Asm`, `emit_negate__KernelEmit`,
+#     `emit_pair__Asm`, `emit_pair__KernelEmit`) and `impl AsRef<str>` method generics
+#   - `impl AsRef<str>` and `impl Into<String>` callers with `&str` and `String`
+#   - Non-escaping `&mut dyn FnMut` callbacks mutating caller state (`lower_with_callbacks`)
+#     and generic `impl FnOnce(&mut Self) -> T` (`Builder::guarded`) specialized with
+#     explicit `mut` captured state parameters (zero escaping closures or dynamic dispatch)
+#   - Fail-closed escaping trait object refusals (`escape_box_dyn`, `use_dyn_holder`,
+#     `escape_ref_dyn`) with exit 65 and `stage: "lower"`, `reason: "escaping_trait_object"`
+#   - Exact stdout parity vs `rustc` across all positive cases.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 }) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command: §"(argv.join(" "))
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn require_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn expect_translate_ok(string bin, list<string> args, string dest, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ 0 {
+        throw "§ translate failed (exit §):\nstdout: §\nstderr: §"(label, res.status, res.stdout, res.stderr)
+    }
+
+    let json doc ← json_codec.parse(res.stdout.trim())
+    let value obj ← doc ↦ value
+    require_true(value.get(obj, "ok") ↦ bool ⊥ false, label + " ok")
+    require_true(value.get(obj, "verified") ↦ bool ⊥ false, label + " verified")
+}
+
+fn expect_refused(string bin, list<string> args, string dest, string expected_stage, string expected_reason, int expected_exit, string label) → void ⇥ string {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let RunResult res ← run_cmd(argv)
+
+    if res.status ≢ expected_exit {
+        throw "§ expected exit §, got §:\nstdout: §\nstderr: §"(label, expected_exit, res.status, res.stdout, res.stderr)
+    }
+
+    require_true(¬ fs.exists(dest), label + " left no partial dest")
+    let json doc ← json_codec.parse(res.stderr.trim())
+    let value obj ← doc ↦ value
+    let string got_stage ← value.get(obj, "stage") ↦ string ⊥ ""
+    let string got_reason ← value.get(obj, "reason") ↦ string ⊥ ""
+    require_true(got_stage ≡ expected_stage, "§ expected stage `§`, got `§`"(label, expected_stage, got_stage))
+    require_true(got_reason ≡ expected_reason, "§ expected reason `§`, got `§`"(label, expected_reason, got_reason))
+}
+
+fn cleanup_temp(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn resolve_bin(string work_dir) → string ⇥ string {
+    let string env_bin ← process.read_env("CHARON_IMPORT_BIN") ⁇ ""
+
+    if env_bin.length() ≻ 0 {
+        return env_bin
+    }
+
+    let string bin_dir ← fs.join([work_dir, "bin"])
+
+    do {
+        fs.create_dir(bin_dir)
+    }
+    catch err {
+        throw "failed to create bin dir: §"(err)
+    }
+
+    let RunResult built ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", bin_dir, "tools/charon-import/src/main.fab"])
+
+    if built.status ≢ 0 {
+        throw "failed to build native charon-import:\n§"(built.stderr)
+    }
+
+    return fs.join([bin_dir, "charon-import"])
+}
+
+fn run_rustc_oracle(string work_dir, string crate_dir) → string ⇥ string {
+    let string rlib_path ← fs.join([work_dir, "libtraits_callbacks.rlib"])
+    let string rs_path ← fs.join([work_dir, "oracle.rs"])
+    let string exe_path ← fs.join([work_dir, "oracle"])
+    let string lib_rs ← fs.join([crate_dir, "src", "lib.rs"])
+    let string rs_src ← «use charon_traits_callbacks_fixture::*;↵fn main() {↵    let (d1, b1, d2, b2) = run_emit_negate();↵    println!("neg={}|{}|{}|{}", d1, b1, d2, b2);↵    let (a1, pb1, a2, pb2) = run_emit_pair();↵    println!("pair={}|{}|{}|{}", a1, pb1, a2, pb2);↵    println!("conv={}", run_convert_helpers());↵    println!("cb={}", run_callbacks(3));↵    println!("gt={}", run_guarded(true));↵    println!("gf={}", run_guarded(false));↵}↵»
+
+    do {
+        fs.write_file(rs_path, rs_src)
+    }
+    catch err {
+        throw "failed to write rustc oracle: §"(err)
+    }
+
+    let RunResult rlib_res ← run_cmd(["rustc", "--edition", "2021", "--crate-type", "rlib", lib_rs, "-o", rlib_path])
+
+    if rlib_res.status ≢ 0 {
+        throw "rustc rlib compile failed:\n§"(rlib_res.stderr)
+    }
+
+    let RunResult bin_res ← run_cmd(["rustc", "--edition", "2021", "--extern", "charon_traits_callbacks_fixture=" + rlib_path, rs_path, "-o", exe_path])
+
+    if bin_res.status ≢ 0 {
+        throw "rustc oracle compile failed:\n§"(bin_res.stderr)
+    }
+
+    let RunResult run_res ← run_cmd([exe_path])
+
+    if run_res.status ≢ 0 {
+        throw "rustc oracle run failed:\n§"(run_res.stderr)
+    }
+
+    return run_res.stdout.trim()
+}
+
+fn main_run() → void ⇥ string {
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-742-test-§"(process.pid())])
+    cleanup_temp(work_dir)
+
+    do {
+        fs.create_dir(work_dir)
+    }
+    catch err {
+        throw "failed to create work dir: §"(err)
+    }
+
+    do {
+        let string bin ← resolve_bin(work_dir)
+        let string fix_dir ← "fixtures/charon/traits_callbacks"
+        let string neg_llbc ← fs.join([fix_dir, "run_emit_negate.llbc.json"])
+        let string pair_llbc ← fs.join([fix_dir, "run_emit_pair.llbc.json"])
+        let string conv_llbc ← fs.join([fix_dir, "run_convert_helpers.llbc.json"])
+        let string cb_llbc ← fs.join([fix_dir, "run_callbacks.llbc.json"])
+        let string grd_llbc ← fs.join([fix_dir, "run_guarded.llbc.json"])
+        let string esc_box_llbc ← fs.join([fix_dir, "escape_box_dyn.llbc.json"])
+        let string esc_fld_llbc ← fs.join([fix_dir, "use_dyn_holder.llbc.json"])
+        let string esc_ref_llbc ← fs.join([fix_dir, "escape_ref_dyn.llbc.json"])
+
+        # 1. Positive trait-impl & callback specializations through live CLI
+        expect_translate_ok(bin, ["--input", neg_llbc, "--root", "charon_traits_callbacks_fixture::run_emit_negate", "--profile", "unified"], fs.join([work_dir, "run_emit_negate"]), "run_emit_negate")
+        expect_translate_ok(bin, ["--input", pair_llbc, "--root", "charon_traits_callbacks_fixture::run_emit_pair", "--profile", "unified"], fs.join([work_dir, "run_emit_pair"]), "run_emit_pair")
+        expect_translate_ok(bin, ["--input", conv_llbc, "--root", "charon_traits_callbacks_fixture::run_convert_helpers", "--profile", "unified"], fs.join([work_dir, "run_convert_helpers"]), "run_convert_helpers")
+        expect_translate_ok(bin, ["--input", cb_llbc, "--root", "charon_traits_callbacks_fixture::run_callbacks", "--profile", "unified"], fs.join([work_dir, "run_callbacks"]), "run_callbacks")
+        expect_translate_ok(bin, ["--input", grd_llbc, "--root", "charon_traits_callbacks_fixture::run_guarded", "--profile", "unified"], fs.join([work_dir, "run_guarded"]), "run_guarded")
+
+        # 2. Assert deterministic monomorphized names & explicit `mut` callback captures
+        let string neg_src ← fs.read_file(fs.join([work_dir, "run_emit_negate", "src", "generated.fab"])) ⊥ ""
+        require_true(neg_src.contains("fn emit_negate__Asm("), "emits emit_negate__Asm")
+        require_true(neg_src.contains("fn emit_negate__KernelEmit("), "emits emit_negate__KernelEmit")
+        require_true(neg_src.contains("fn asm_line__str("), "emits asm_line__str")
+        require_true(neg_src.contains("fn kernelemit_line__String("), "emits kernelemit_line__String")
+
+        let string pair_src ← fs.read_file(fs.join([work_dir, "run_emit_pair", "src", "generated.fab"])) ⊥ ""
+        require_true(pair_src.contains("fn emit_pair__Asm("), "emits emit_pair__Asm")
+        require_true(pair_src.contains("fn emit_pair__KernelEmit("), "emits emit_pair__KernelEmit")
+
+        let string conv_src ← fs.read_file(fs.join([work_dir, "run_convert_helpers", "src", "generated.fab"])) ⊥ ""
+        require_true(conv_src.contains("fn wrap_as_ref__str("), "emits wrap_as_ref__str")
+        require_true(conv_src.contains("fn wrap_as_ref__String("), "emits wrap_as_ref__String")
+        require_true(conv_src.contains("fn wrap_into_string__str("), "emits wrap_into_string__str")
+        require_true(conv_src.contains("fn wrap_into_string__String("), "emits wrap_into_string__String")
+
+        let string cb_src ← fs.read_file(fs.join([work_dir, "run_callbacks", "src", "generated.fab"])) ⊥ ""
+        require_true(cb_src.contains("fn lower_with_callbacks__cb_2_3_4(i32 n, mut i32 cb2_c0, mut i32 cb3_c0, mut string cb4_c0)"), "specializes &mut dyn FnMut callbacks with explicit mut state params")
+        require_true(cb_src.contains("fn cl_2_p2_fn9(mut i32 cb2_c0, Tuple1_i32 tupled_args) → i32"), "emits concrete closure fn cl_2_p2_fn9")
+        require_true(cb_src.contains("fn cl_3_p3_fn10(mut i32 cb3_c0) → string"), "emits concrete closure fn cl_3_p3_fn10")
+        require_true(cb_src.contains("fn cl_4_p4_fn11(mut string cb4_c0, Tuple1_string tupled_args) → void"), "emits concrete closure fn cl_4_p4_fn11")
+        require_true(cb_src.contains("cl_2_p2_fn9(mut cb2_c0,"), "calls specialized cl_2_p2_fn9 directly")
+        require_true(cb_src.contains("cl_3_p3_fn10(mut cb3_c0)"), "calls specialized cl_3_p3_fn10 directly")
+        require_true(cb_src.contains("cl_4_p4_fn11(mut cb4_c0,"), "calls specialized cl_4_p4_fn11 directly")
+        require_true(cb_src.contains("lower_with_callbacks__cb_2_3_4(t12, mut next_id, mut lbl_id, mut log)"), "passes explicit mut captured caller state at call site")
+        require_true(¬ cb_src.contains("dyn "), "zero dyn dispatch in emitted callback output")
+
+        let string grd_src ← fs.read_file(fs.join([work_dir, "run_guarded", "src", "generated.fab"])) ⊥ ""
+        require_true(grd_src.contains("fn guarded__i32_run_guarded_cb_4(mut Builder l_self, bool cond, string cb3_c0) → i32"), "specializes impl FnOnce callback")
+        require_true(grd_src.contains("fn cl_4_p3_fn9(string cb3_c0, mut Tuple1_Builder tupled_args) → i32"), "emits concrete FnOnce closure fn cl_4_p3_fn9")
+        require_true(grd_src.contains("cl_4_p3_fn9(cb3_c0, mut cb_arg_1)"), "calls specialized cl_4_p3_fn9 directly")
+        require_true(grd_src.contains("guarded__i32_run_guarded_cb_4(mut b, t8, l_tag)"), "passes explicit mut Builder and captured tag at call site")
+
+        # 3. Negative controls: escaping `Box<dyn Trait>`, struct field `Box<dyn Trait>`, and `&dyn Trait` return
+        expect_refused(bin, ["--input", esc_box_llbc, "--root", "charon_traits_callbacks_fixture::escape_box_dyn", "--profile", "unified"], fs.join([work_dir, "esc_box"]), "lower", "escaping_trait_object", 65, "escape_box_dyn")
+        expect_refused(bin, ["--input", esc_fld_llbc, "--root", "charon_traits_callbacks_fixture::use_dyn_holder", "--profile", "unified"], fs.join([work_dir, "esc_fld"]), "lower", "escaping_trait_object", 65, "use_dyn_holder")
+        expect_refused(bin, ["--input", esc_ref_llbc, "--root", "charon_traits_callbacks_fixture::escape_ref_dyn", "--profile", "unified"], fs.join([work_dir, "esc_ref"]), "lower", "escaping_trait_object", 65, "escape_ref_dyn")
+
+        # 4. Differential stdout parity vs `rustc`
+        let string expected ← run_rustc_oracle(work_dir, fix_dir)
+        let string driver_path ← fs.join([work_dir, "driver.fab"])
+        let string driver_src ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "./run_emit_negate/src/generated" let en↵import from "./run_emit_pair/src/generated" let ep↵import from "./run_convert_helpers/src/generated" let conv↵import from "./run_callbacks/src/generated" let cb↵import from "./run_guarded/src/generated" let grd↵main {↵    let en.Tuple4_string_string_string_string nr ← en.run_emit_negate()↵    console.out ⇇ "neg=§|§|§|§\n"(nr.f0, nr.f1, nr.f2, nr.f3)↵    let ep.Tuple4_string_string_string_string pr ← ep.run_emit_pair()↵    console.out ⇇ "pair=§|§|§|§\n"(pr.f0, pr.f1, pr.f2, pr.f3)↵    console.out ⇇ "conv=§\n"(conv.run_convert_helpers())↵    console.out ⇇ "cb=§\n"(cb.run_callbacks(3))↵    console.out ⇇ "gt=§\n"(grd.run_guarded(true))↵    console.out ⇇ "gf=§\n"(grd.run_guarded(false))↵}↵»
+
+        do {
+            fs.write_file(driver_path, driver_src)
+        }
+        catch err {
+            throw "failed to write parity driver: §"(err)
+        }
+
+        let RunResult fab_res ← run_cmd(["fsh", driver_path])
+
+        if fab_res.status ≢ 0 {
+            throw "CLIF parity driver failed (exit §):\n§"(fab_res.status, fab_res.stderr)
+        }
+
+        let string got ← fab_res.stdout.trim()
+        require_true(got ≡ expected, "parity mismatch:\nexpected:\n§\ngot:\n§"(expected, got))
+        cleanup_temp(work_dir)
+    }
+    catch err {
+        cleanup_temp(work_dir)
+        throw err
+    }
+}
+
+main {
+    do {
+        main_run()
+        console.out ⇇ "unified_traits_test: PASS\n"
+    }
+    catch err {
+        console.warn_line("unified_traits_test: FAIL: §"(err))
+        process.exit_process(1)
+    }
+}

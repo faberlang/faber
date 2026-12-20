@@ -1,10 +1,10 @@
 use super::*;
 
-pub(super) fn hir_id(v: radix_hir::HirId) -> Sexp {
+pub(in crate::sexp) fn hir_id(v: radix_hir::HirId) -> Sexp {
     encode_u64(u64::from(v.0))
 }
 
-pub(super) fn read_hir_id(v: &Sexp) -> Result<radix_hir::HirId, HirArtifactError> {
+pub(in crate::sexp) fn read_hir_id(v: &Sexp) -> Result<radix_hir::HirId, HirArtifactError> {
     Ok(radix_hir::HirId(index_number(v)?))
 }
 
@@ -28,11 +28,11 @@ pub(super) fn read_i64(v: &Sexp) -> Result<i64, HirArtifactError> {
     i64::try_from(decode_i128(v)?).map_err(|_| invalid("signed integer out of range"))
 }
 
-pub(super) fn text(v: &str) -> Sexp {
+pub(in crate::sexp) fn text(v: &str) -> Sexp {
     Sexp::Str(v.to_owned())
 }
 
-pub(super) fn read_text(v: &Sexp) -> Result<String, HirArtifactError> {
+pub(in crate::sexp) fn read_text(v: &Sexp) -> Result<String, HirArtifactError> {
     match v {
         Sexp::Str(s) => Ok(s.clone()),
         _ => Err(invalid("expected text")),

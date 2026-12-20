@@ -25,13 +25,28 @@ fn env_opt_in_parses_truthy_and_falsy_values() {
 }
 
 #[test]
-fn route_candidate_requires_wasm_package_without_library_cache_or_stdin() {
-    assert!(is_v1_route_candidate("wasm", true, false, false, false));
-    assert!(!is_v1_route_candidate("rust", true, false, false, false));
-    assert!(!is_v1_route_candidate("wasm", false, false, false, false));
-    assert!(!is_v1_route_candidate("wasm", true, true, false, false));
-    assert!(!is_v1_route_candidate("wasm", true, false, true, false));
-    assert!(!is_v1_route_candidate("wasm", true, false, false, true));
+fn route_candidate_requires_wasm_package_without_library_cache_stdin_or_tests() {
+    assert!(is_v1_route_candidate(
+        "wasm", true, false, false, false, false
+    ));
+    assert!(!is_v1_route_candidate(
+        "rust", true, false, false, false, false
+    ));
+    assert!(!is_v1_route_candidate(
+        "wasm", false, false, false, false, false
+    ));
+    assert!(!is_v1_route_candidate(
+        "wasm", true, true, false, false, false
+    ));
+    assert!(!is_v1_route_candidate(
+        "wasm", true, false, true, false, false
+    ));
+    assert!(!is_v1_route_candidate(
+        "wasm", true, false, false, true, false
+    ));
+    assert!(!is_v1_route_candidate(
+        "wasm", true, false, false, false, true
+    ));
 }
 
 #[cfg(feature = "hir-fhir")]

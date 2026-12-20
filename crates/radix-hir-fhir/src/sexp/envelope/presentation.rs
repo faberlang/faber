@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn presentation(
+pub(in crate::sexp) fn presentation(
     v: &HirPresentation,
     interner: &Interner,
 ) -> Result<Sexp, HirArtifactError> {
@@ -318,7 +318,7 @@ pub(super) fn presentation(
     ))
 }
 
-pub(super) fn read_presentation(
+pub(in crate::sexp) fn read_presentation(
     v: &Sexp,
     interner: &mut Interner,
     types: &radix_types::TypeTable,

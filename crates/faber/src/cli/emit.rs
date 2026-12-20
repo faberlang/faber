@@ -92,6 +92,11 @@ pub struct EmitArgs {
     #[arg(long = "library")]
     pub emit_library: bool,
 
+    /// Include co-located `+++ faber test` sections and standalone `*.proba` suites when the
+    /// selected external emitter plugin advertises `test_emission` support.
+    #[arg(long = "with-tests")]
+    pub with_tests: bool,
+
     /// Internal transport for plugins requiring an AIR-only module with positional tuples.
     #[arg(long, hide = true)]
     pub internal_standalone_air: bool,
@@ -107,6 +112,10 @@ pub struct EmitArgs {
     /// Internal transport for a negotiated external HIR lowering profile.
     #[arg(long, hide = true)]
     pub internal_hir_host_float_widen: bool,
+
+    /// Internal transport for Canonical HIR `format 1` encoding.
+    #[arg(long, hide = true)]
+    pub internal_hir_canonical: bool,
 
     /// Explicit opt-in in-place section cache refresh (`--target hir`, `--target air`, or an
     /// external plugin that declares `cache_section`). Appends or replaces the file's
@@ -147,9 +156,15 @@ pub struct EmitArgs {
     pub threads: Option<u32>,
 
     /// Optional artifact destination. `Some` requests a file instead of stdout, for both ordinary
-    /// output and reflection JSON; `None` leaves the selected output on stdout.
+    /// output and reflection JSON; `None` leaves the selected output on stdout. Conflicts with
+    /// `--out-dir`.
     #[arg(short = 'o', long = "output")]
     pub output: Option<PathBuf>,
+
+    /// Optional bundle output directory for multi-file external target emission (required for
+    /// companion `--with-tests` layouts). Conflicts with `-o` / `--output`.
+    #[arg(long = "out-dir", value_name = "DIR")]
+    pub out_dir: Option<PathBuf>,
 
     /// Input file or package path, or `-` to read one source document from stdin.
     /// Consumers use the first element, not a batch of sources.

@@ -77,6 +77,63 @@ pub(super) fn reject_hir_artifact_rational(
     Ok(())
 }
 
+fn check_preflight_rational(
+    caps: &Capabilities,
+    hir_negotiated: Option<NegotiatedTier>,
+    hir_canonical: bool,
+    has_non_hir_tier: bool,
+    rational: Option<radix_codegen_shared::CodegenError>,
+) -> Result<(), Failure> {
+    let Some(error) = rational else {
+        return Ok(());
+    };
+    if let Some(negotiated) = hir_negotiated
+        && hir_canonical
+    {
+        let req = RequiredFeature::new(radix_hir_fhir::FEATURE_RATIONAL_V1);
+        caps.check_tier_features(negotiated, &[req])
+            .map_err(|diag| Failure::coded(&diag))?;
+        if has_non_hir_tier && !caps.supports_rational {
+            return Err(rational_failure(error));
+        }
+        return Ok(());
+    }
+    if !caps.supports_rational {
+        return Err(rational_failure(error));
+    }
+    Ok(())
+}
+
+fn check_canonical_hir_document_features(
+    caps: &Capabilities,
+    negotiated: NegotiatedTier,
+    text: &str,
+) -> Result<(), Failure> {
+    let split = radix::module::driver::split_frontmatter(text).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("invalid prepared document: {error:?}"),
+        )
+    })?;
+    let section = split
+        .hir_section()
+        .ok_or_else(|| Failure::new(faber_cli::exit_status::DATA_ERROR, "missing HIR section"))?;
+    let header =
+        radix_hir_fhir::decode_canonical_header_sexp(section.content).map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                format!("invalid canonical HIR document header: {error}"),
+            )
+        })?;
+    let reqs = header
+        .requires
+        .into_iter()
+        .map(RequiredFeature::new)
+        .collect::<Vec<_>>();
+    caps.check_tier_features(negotiated, &reqs)
+        .map_err(|diag| Failure::coded(&diag))
+}
+
 pub(super) fn reject_document_rational(
     tier: Tier,
     text: &str,
@@ -248,6 +305,8 @@ pub(crate) struct TierInput<'a> {
     pub emit_library: bool,
     /// Whether host float arithmetic should be widened for HIR.
     pub host_float_widen: bool,
+    /// Whether Canonical HIR `format 1` encoding was negotiated.
+    pub hir_canonical: bool,
     /// Whether MIR's i64 edge guard is explicitly disabled by the plugin.
     pub omit_mir_edge_guard: bool,
     pub mir_arena: bool,
@@ -281,7 +340,9 @@ fn spawn_prepare(
             command.arg("--library");
         }
     }
-    if tier == Tier::Hir && request.host_float_widen {
+    if tier == Tier::Hir && request.hir_canonical {
+        command.arg("--internal-hir-canonical");
+    } else if tier == Tier::Hir && request.host_float_widen {
         command.arg("--internal-hir-host-float-widen");
     }
     if tier == Tier::Mir && request.mir_arena {
@@ -381,6 +442,7 @@ pub(crate) fn emit(
                 emit_library,
                 false,
                 stdin.is_some(),
+                false,
             ) =>
         {
             Some(radix::program::ir_cache::PackageRouteKind::Emit)
@@ -422,6 +484,91 @@ pub(crate) fn emit(
             deferred_preflight,
             cache_mode,
             program_requires: &[],
+            with_tests: false,
+            destination: if output.is_some() {
+                OutputDestination::SingleFile
+            } else {
+                OutputDestination::Stdout
+            },
+        },
+        Tier::preparation_available,
+        &|tier, request| spawn_prepare(tier, request, library_home),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_with_tests(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    output: Option<&Path>,
+    out_dir: Option<&Path>,
+    destination: OutputDestination,
+    library_home: Option<&Path>,
+    package: bool,
+    emit_library: bool,
+    with_tests: bool,
+    cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) -> Result<(), Failure> {
+    let canonical = canonical_external_target(target);
+    let air_library = emit_library && canonical == "stablehlo" && !package;
+    let retain_package = package || (canonical == "sexp" && input != "-");
+    let deferred_preflight = match cache_mode {
+        Some(radix::program::ir_cache::CacheControlMode::Enabled)
+            if super::ir_cache_driver::is_v1_route_candidate(
+                canonical,
+                package,
+                emit_library,
+                false,
+                stdin.is_some(),
+                with_tests,
+            ) =>
+        {
+            Some(radix::program::ir_cache::PackageRouteKind::Emit)
+        }
+        Some(radix::program::ir_cache::CacheControlMode::Bypass) => {
+            phase_counts::record_ir_cache_miss("bypassed");
+            None
+        }
+        Some(radix::program::ir_cache::CacheControlMode::Enabled) if with_tests => {
+            phase_counts::record_ir_cache_miss("with_tests_bypassed");
+            None
+        }
+        _ => None,
+    };
+    let preflight = if deferred_preflight.is_some() || with_tests {
+        PreflightResult {
+            rational: None,
+            package: None,
+        }
+    } else {
+        preflight_external_input(
+            canonical,
+            input,
+            stdin,
+            library_home,
+            air_library,
+            retain_package,
+        )?
+    };
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin,
+            output,
+            build_dir: out_dir,
+            cache: false,
+            package,
+            emit_library,
+            library_home,
+            rational: preflight.rational,
+            preflight_package: preflight.package,
+            deferred_preflight,
+            cache_mode,
+            program_requires: &[],
+            with_tests,
+            destination,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home),
@@ -482,6 +629,8 @@ pub(crate) fn emit_cache(
             deferred_preflight: None,
             cache_mode: None,
             program_requires: &[],
+            with_tests: false,
+            destination: OutputDestination::Stdout,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home),
@@ -511,12 +660,15 @@ pub(crate) fn emit_cache_with(
             deferred_preflight: None,
             cache_mode: None,
             program_requires: &[],
+            with_tests: false,
+            destination: OutputDestination::Stdout,
         },
         |_| true,
         prepare,
     )
 }
 
+#[allow(clippy::struct_excessive_bools)] // WHY: each bool is an independent CLI request flag.
 struct EmitRequest<'a> {
     target: &'a str,
     input: &'a str,
@@ -532,6 +684,8 @@ struct EmitRequest<'a> {
     deferred_preflight: Option<radix::program::ir_cache::PackageRouteKind>,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
     program_requires: &'a [(Tier, &'a [RequiredFeature])],
+    with_tests: bool,
+    destination: OutputDestination,
 }
 
 struct PreparedCacheTarget {
@@ -765,6 +919,12 @@ pub(crate) fn emit_with_requirements(
             deferred_preflight: None,
             cache_mode: None,
             program_requires,
+            with_tests: false,
+            destination: if output.is_some() {
+                OutputDestination::SingleFile
+            } else {
+                OutputDestination::Stdout
+            },
         },
         |_| true,
         prepare,
@@ -801,6 +961,14 @@ fn emit_with_mode_checked(
             deferred_preflight: None,
             cache_mode: None,
             program_requires: &[],
+            with_tests: false,
+            destination: if build_dir.is_some() {
+                OutputDestination::BundleDir
+            } else if output.is_some() {
+                OutputDestination::SingleFile
+            } else {
+                OutputDestination::Stdout
+            },
         },
         tier_available,
         prepare,
@@ -810,6 +978,159 @@ fn emit_with_mode_checked(
 struct PreflightResult {
     rational: Option<radix_codegen_shared::CodegenError>,
     package: Option<super::emitter_package::AnalyzedPreflightPackage>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TestInputShape {
+    is_package: bool,
+    has_multiple_units: bool,
+    entryless_library: bool,
+    test_only: bool,
+}
+
+fn classify_test_input(
+    input: &str,
+    package: bool,
+    emit_library: bool,
+) -> Result<TestInputShape, Failure> {
+    if input == "-" {
+        return Err(Failure::new(
+            faber_cli::exit_status::USAGE,
+            "`--with-tests` requires a file or package path, not stdin",
+        ));
+    }
+    let path = Path::new(input);
+    if package {
+        let entryless_library = if emit_library {
+            true
+        } else {
+            match faber_cli::package::discover_package(path) {
+                Ok(spec) if spec.manifest_backed && !spec.explicit_file_input => {
+                    faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+                        .is_ok_and(|manifest| {
+                            manifest.build.kind == "lib" && manifest.paths.entry.is_none()
+                        })
+                }
+                _ => false,
+            }
+        };
+        return Ok(TestInputShape {
+            is_package: true,
+            has_multiple_units: true,
+            entryless_library,
+            test_only: false,
+        });
+    }
+    if radix::program::source_files::is_proba_source_path(path) {
+        return Ok(TestInputShape {
+            is_package: false,
+            has_multiple_units: false,
+            entryless_library: emit_library,
+            test_only: true,
+        });
+    }
+    let source = std::fs::read_to_string(path).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::NO_INPUT,
+            format!("cannot read `{}`: {error}", path.display()),
+        )
+    })?;
+    let split = radix::module::driver::split_frontmatter(&source).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    let test_only = split.is_test_only();
+    let has_multiple_units = !test_only && split.test.is_some();
+    Ok(TestInputShape {
+        is_package: false,
+        has_multiple_units,
+        entryless_library: emit_library,
+        test_only,
+    })
+}
+
+fn preflight_external_input_for_tests(
+    target: &str,
+    input: &str,
+    library_home: Option<&Path>,
+    retain_package: bool,
+) -> Result<PreflightResult, Failure> {
+    let path = faber_cli::package::absolutize_path(Path::new(input));
+    let config = super::emitter_package::package_analysis_config(&path, library_home);
+    let config_key = retain_package.then(|| {
+        super::emitter_package::PreflightPackageConfigKey::from_config_for_mode(
+            &path,
+            &config,
+            super::emitter_package::LocaleLoaderKind::EmbeddedProduct,
+            false,
+            true,
+        )
+    });
+    let (package, library_cache) = phase_counts::measure_preflight(|| {
+        radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+            &config,
+            &path,
+            None,
+            &faber_cli::package::faber_analysis_seams(),
+        )
+    })
+    .map_err(|diagnostics| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            diagnostics
+                .iter()
+                .map(radix::module::diagnostics::render_plain)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    })?;
+    let plugin = format!("faber-emit-{target}");
+    let canonical = radix::module::codegen::Target::ALL
+        .iter()
+        .find(|candidate| candidate.external_emitter_plugin() == Some(plugin.as_str()))
+        .map_or(target, |candidate| candidate.as_str());
+    radix::program::analyze::preflight_external_emitter(&package, canonical, &plugin).map_err(
+        |error| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                radix::module::diagnostics::render_plain(&error),
+            )
+        },
+    )?;
+    use radix::module::codegen::input::CodegenAnalysis;
+    let rational = package
+        .nodes
+        .values()
+        .find_map(|node| node.analysis.reject_rational_route(target, false).err());
+    let reusable = config_key
+        .filter(|_| {
+            !super::emitter_package::internal_ablation_disabled(
+                "FABER_INTERNAL_DISABLE_PREFLIGHT_REUSE",
+            )
+        })
+        .map(|key| {
+            super::emitter_package::AnalyzedPreflightPackage::new(key, package, library_cache)
+        });
+    Ok(PreflightResult {
+        rational,
+        package: reusable,
+    })
+}
+
+fn manifest_allowlist_for(caps: &Capabilities) -> Vec<&str> {
+    caps.test_emission
+        .as_ref()
+        .filter(|tests| tests.supported)
+        .map(|tests| {
+            tests
+                .manifest_filenames
+                .iter()
+                .map(String::as_str)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn preflight_external_input(
@@ -1058,15 +1379,47 @@ fn emit_with_artifact(
         deferred_preflight,
         cache_mode,
         program_requires,
+        with_tests,
+        destination,
     } = request;
     let target = canonical_external_target(target);
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     phase_counts::record_plugin_capability_probe();
     let caps = capabilities(&path, target)?;
+    let (test_shape, negotiated_test) = if with_tests {
+        if !caps.supports_tests() {
+            let negotiated = caps.check_test_emission(TestEmissionRequest {
+                is_package: package,
+                has_multiple_units: false,
+                entryless_library: emit_library,
+                test_only: false,
+                requested_layout: None,
+                destination,
+            })?;
+            (None, Some(negotiated))
+        } else {
+            let shape = classify_test_input(input, package, emit_library)?;
+            let negotiated = caps.check_test_emission(TestEmissionRequest {
+                is_package: shape.is_package,
+                has_multiple_units: shape.has_multiple_units,
+                entryless_library: shape.entryless_library,
+                test_only: shape.test_only,
+                requested_layout: None,
+                destination,
+            })?;
+            (Some(shape), Some(negotiated))
+        }
+    } else {
+        (None, None)
+    };
+    let allow_entryless_bundle = test_shape.is_some_and(|s| s.entryless_library || s.test_only);
+    let dispatch_package = package
+        || negotiated_test.is_some_and(|n| n.input_transport == InputTransport::PackageEnvelope);
     if emit_library
         && !(caps.supports_emit_library && build_dir.is_none())
         && !(caps.standalone_air && !package)
+        && !(with_tests && test_shape.is_some_and(|s| s.entryless_library))
     {
         return Err(Failure::new(
             faber_cli::exit_status::USAGE,
@@ -1074,7 +1427,7 @@ fn emit_with_artifact(
         ));
     }
     let (extension, negotiated_tiers) = caps.check_dispatch_negotiated(
-        package,
+        dispatch_package,
         build_dir.is_some(),
         tier_available,
         HostTierSupport::current,
@@ -1083,11 +1436,53 @@ fn emit_with_artifact(
     if runnable {
         caps.check_host_run(package, tier_available)?;
     }
-    if !caps.supports_rational {
-        if let Some(error) = rational {
-            return Err(rational_failure(error));
-        }
-    }
+    let (rational, preflight_package) = if with_tests {
+        let pre = preflight_external_input_for_tests(
+            target,
+            input,
+            library_home,
+            dispatch_package && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir),
+        )?;
+        (pre.rational, pre.package)
+    } else {
+        (rational, preflight_package)
+    };
+    let hir_negotiated = negotiated_tiers
+        .iter()
+        .find(|entry| entry.tier == Tier::Hir)
+        .copied();
+    let hir_canonical = matches!(
+        hir_negotiated,
+        Some(NegotiatedTier {
+            family: WireFamily::Canonical,
+            ..
+        })
+    );
+    let has_non_hir_tier = caps.input_tiers.iter().any(|req| req.tier != Tier::Hir);
+    let hir_supports_rational = if hir_canonical {
+        caps.input_tiers
+            .iter()
+            .find(|req| req.tier == Tier::Hir)
+            .is_some_and(|req| req.supports_feature(radix_hir_fhir::FEATURE_RATIONAL_V1))
+    } else {
+        caps.supports_rational
+    };
+    // Only substitute the HIR tier's `rational-v1` feature flag for the package-wide
+    // `supports_rational` flag on HIR-only canonical packages; multi-tier transitional
+    // descriptors (e.g. canonical HIR + legacy MIR) must keep legacy rational gating
+    // for every non-HIR tier.
+    let package_supports_rational = if hir_canonical && !has_non_hir_tier {
+        hir_supports_rational
+    } else {
+        caps.supports_rational
+    };
+    check_preflight_rational(
+        &caps,
+        hir_negotiated,
+        hir_canonical,
+        has_non_hir_tier,
+        rational,
+    )?;
     let cache_target = if cache {
         Some(prepare_cache_target(
             target,
@@ -1141,16 +1536,21 @@ fn emit_with_artifact(
             ));
         }
         let extension = if entryless_library {
-            caps.library_output_extension
+            match caps
+                .library_output_extension
                 .as_deref()
                 .and_then(safe_extension)
                 .filter(|extension| !extension.is_empty())
-                .ok_or_else(|| {
-                    Failure::new(
+            {
+                Some(lib_ext) => lib_ext,
+                None if with_tests => extension,
+                None => {
+                    return Err(Failure::new(
                         faber_cli::exit_status::UNAVAILABLE,
                         "plugin does not support entryless library builds",
-                    )
-                })?
+                    ));
+                }
+            }
         } else {
             extension
         };
@@ -1183,16 +1583,24 @@ fn emit_with_artifact(
         None
     };
     let output = build_output.as_deref().or(output);
+    let prior_bundle_owner = build_dir.is_some_and(|dir| {
+        caps.package_files_v1
+            && caps.supports_tests()
+            && dir.join(format!(".faber-{target}-modules.json")).exists()
+    });
+    let files = match negotiated_test {
+        Some(negotiated) => negotiated.use_bundle_verb,
+        None => build_dir.is_some() && caps.package_files_v1 && (package || prior_bundle_owner),
+    };
     // Racket path inputs can import Norma providers even without a manifest.
     // Preserve the source stem for builds while transporting the resolved graph.
-    let per_module_package = (package || (target == "sexp" && input != "-"))
+    let per_module_package = (dispatch_package || files || (target == "sexp" && input != "-"))
         && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
     phase_counts::set_package_mode(per_module_package);
     let verb = radix_codegen_shared::emitter_operation::verb(
         build_dir.is_some(),
         caps.distinct_build_verb,
     );
-    let files = package && build_dir.is_some() && caps.package_files_v1;
     let verb = if files { "build-files" } else { verb };
     let browser_output = if per_module_package && target == "wasm" && build_output.is_some() {
         let spec = faber_cli::package::discover_package(Path::new(input))
@@ -1231,6 +1639,7 @@ fn emit_with_artifact(
                     browser_glue: browser_output.is_some(),
                     entry_file_name,
                     experimental_bfab: experimental_bfab_enabled(),
+                    with_tests,
                 };
                 Some((emitter_sha256, options))
             });
@@ -1263,7 +1672,7 @@ fn emit_with_artifact(
     let package_transport = if per_module_package {
         #[cfg(feature = "hir-fhir")]
         let (exact_hit, deferred_frontend_skip, deferred_preflight_package, deferred_pre_snapshot) =
-            if let Some(route) = deferred_preflight {
+            if let Some(route) = deferred_preflight.filter(|_| !hir_canonical) {
                 phase_counts::set_ir_cache_enabled(true);
                 let output_lookup =
                     output_cache_context
@@ -1292,18 +1701,24 @@ fn emit_with_artifact(
                         rendered_diagnostics,
                     } => {
                         if let Some(dir) = build_dir {
-                            let materialized = super::ir_cache_output::materialize_build_output(
-                                &verified,
-                                dir,
-                                target,
-                                extension.unwrap_or_default(),
-                            )?;
+                            let manifest_allowlist = manifest_allowlist_for(&caps);
+                            let materialized =
+                                super::ir_cache_output::materialize_build_output_with_options(
+                                    &verified,
+                                    dir,
+                                    target,
+                                    extension.unwrap_or_default(),
+                                    super::emitter_files::PublishOptions {
+                                        allowed_manifests: &manifest_allowlist,
+                                        allow_entryless: allow_entryless_bundle,
+                                    },
+                                )?;
                             for line in &rendered_diagnostics {
                                 eprintln!("{line}");
                             }
                             phase_counts::record_ir_cache_hit();
                             return Ok(EmitArtifact {
-                                path: Some(materialized),
+                                path: materialized,
                                 browser_materialized: browser_output.is_some(),
                                 pending_output_publish: None,
                             });
@@ -1388,11 +1803,13 @@ fn emit_with_artifact(
                                     true,
                                     policy_digest,
                                 )?;
-                                if !caps.supports_rational
-                                    && let Some(error) = deferred.rational
-                                {
-                                    return Err(rational_failure(error));
-                                }
+                                check_preflight_rational(
+                                    &caps,
+                                    hir_negotiated,
+                                    hir_canonical,
+                                    has_non_hir_tier,
+                                    deferred.rational,
+                                )?;
                                 (None, None, deferred.package, pre)
                             }
                         }
@@ -1431,6 +1848,7 @@ fn emit_with_artifact(
                         input,
                         stdin: None,
                         host_float_widen: false,
+                        hir_canonical: false,
                         standalone_air: false,
                         emit_library: false,
                         omit_mir_edge_guard: false,
@@ -1452,15 +1870,23 @@ fn emit_with_artifact(
             } else {
                 None
             };
-            let hir_layout = match bfab_version {
-                Some(PACKAGE_BFAB_V1) => super::emitter_package::PackageHirLayout::BfabV1,
-                _ if caps.package_compact_hir => super::emitter_package::PackageHirLayout::Compact,
-                _ => super::emitter_package::PackageHirLayout::Pretty,
+            let hir_layout = match (hir_canonical, bfab_version, caps.package_compact_hir) {
+                (true, Some(PACKAGE_BFAB_V1), _) => {
+                    super::emitter_package::PackageHirLayout::CanonicalBfabV1
+                }
+                (true, _, true) => super::emitter_package::PackageHirLayout::CanonicalCompact,
+                (true, _, false) => super::emitter_package::PackageHirLayout::CanonicalPretty,
+                (false, Some(PACKAGE_BFAB_V1), _) => {
+                    super::emitter_package::PackageHirLayout::BfabV1
+                }
+                (false, _, true) => super::emitter_package::PackageHirLayout::Compact,
+                (false, _, false) => super::emitter_package::PackageHirLayout::Pretty,
             };
             #[cfg(feature = "hir-fhir")]
             let mut pending_capture = deferred_preflight
                 .filter(|_| {
-                    bfab_version.is_none()
+                    !hir_canonical
+                        && bfab_version.is_none()
                         && caps.package_omit_local_providers
                         && super::ir_cache_driver::is_hir_only_capabilities(&caps)
                 })
@@ -1473,22 +1899,43 @@ fn emit_with_artifact(
                     (route, deferred_pre_snapshot, capture)
                 });
             #[cfg(feature = "hir-fhir")]
-            let mut transport_reuse_session = deferred_preflight.and_then(|route| {
-                super::ir_cache_driver::TransportReuseSession::open(
-                    input,
-                    route,
-                    &caps,
-                    library_home,
-                )
-            });
+            let mut transport_reuse_session = deferred_preflight
+                .filter(|_| !hir_canonical)
+                .and_then(|route| {
+                    super::ir_cache_driver::TransportReuseSession::open(
+                        input,
+                        route,
+                        &caps,
+                        library_home,
+                    )
+                });
             #[cfg(feature = "hir-fhir")]
-            let temp = if let Some(pinned_skip) = deferred_frontend_skip {
+            let temp = if with_tests {
+                let (temp, _plan) = super::emitter_package::prepare_for_tests_with_preflight(
+                    input,
+                    library_home,
+                    requests(Tier::Hir),
+                    caps.host_float_widen,
+                    requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                    kir,
+                    build_output.as_deref(),
+                    browser_output.as_deref(),
+                    caps.library_output_extension.is_some() || allow_entryless_bundle,
+                    target,
+                    package_supports_rational,
+                    carriage,
+                    hir_layout,
+                    effective_preflight_package,
+                    super::emitter_package::TestEmissionPlanOptions::default(),
+                )?;
+                temp
+            } else if let Some(pinned_skip) = deferred_frontend_skip {
                 let temp = super::emitter_package::prepare_from_incremental_package(
                     &pinned_skip,
                     caps.host_float_widen,
                     caps.library_output_extension.is_some(),
                     target,
-                    caps.supports_rational,
+                    package_supports_rational,
                     hir_layout,
                     caps.package_module_digests,
                     pending_capture.as_mut().map(|(_, _, capture)| capture),
@@ -1508,7 +1955,7 @@ fn emit_with_artifact(
                     browser_output.as_deref(),
                     caps.library_output_extension.is_some(),
                     target,
-                    caps.supports_rational,
+                    package_supports_rational,
                     carriage,
                     hir_layout,
                     effective_preflight_package,
@@ -1517,22 +1964,43 @@ fn emit_with_artifact(
                 )?
             };
             #[cfg(not(feature = "hir-fhir"))]
-            let temp = super::emitter_package::prepare_with_options_and_preflight_and_cache(
-                input,
-                library_home,
-                requests(Tier::Hir),
-                caps.host_float_widen,
-                requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
-                kir,
-                build_output.as_deref(),
-                browser_output.as_deref(),
-                caps.library_output_extension.is_some(),
-                target,
-                caps.supports_rational,
-                carriage,
-                hir_layout,
-                effective_preflight_package,
-            )?;
+            let temp = if with_tests {
+                let (temp, _plan) = super::emitter_package::prepare_for_tests_with_preflight(
+                    input,
+                    library_home,
+                    requests(Tier::Hir),
+                    caps.host_float_widen,
+                    requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                    kir,
+                    build_output.as_deref(),
+                    browser_output.as_deref(),
+                    caps.library_output_extension.is_some() || allow_entryless_bundle,
+                    target,
+                    package_supports_rational,
+                    carriage,
+                    hir_layout,
+                    effective_preflight_package,
+                    super::emitter_package::TestEmissionPlanOptions::default(),
+                )?;
+                temp
+            } else {
+                super::emitter_package::prepare_with_options_and_preflight_and_cache(
+                    input,
+                    library_home,
+                    requests(Tier::Hir),
+                    caps.host_float_widen,
+                    requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+                    kir,
+                    build_output.as_deref(),
+                    browser_output.as_deref(),
+                    caps.library_output_extension.is_some(),
+                    target,
+                    package_supports_rational,
+                    carriage,
+                    hir_layout,
+                    effective_preflight_package,
+                )?
+            };
             #[cfg(feature = "hir-fhir")]
             drop(transport_reuse_session);
             #[cfg(feature = "hir-fhir")]
@@ -1551,11 +2019,13 @@ fn emit_with_artifact(
         if deferred_preflight.is_some() {
             let deferred =
                 preflight_external_input(target, input, stdin, library_home, false, false)?;
-            if !caps.supports_rational
-                && let Some(error) = deferred.rational
-            {
-                return Err(rational_failure(error));
-            }
+            check_preflight_rational(
+                &caps,
+                hir_negotiated,
+                hir_canonical,
+                has_non_hir_tier,
+                deferred.rational,
+            )?;
         }
         None
     };
@@ -1564,11 +2034,13 @@ fn emit_with_artifact(
         if deferred_preflight.is_some() {
             let deferred =
                 preflight_external_input(target, input, stdin, library_home, false, false)?;
-            if !caps.supports_rational
-                && let Some(error) = deferred.rational
-            {
-                return Err(rational_failure(error));
-            }
+            check_preflight_rational(
+                &caps,
+                hir_negotiated,
+                hir_canonical,
+                has_non_hir_tier,
+                deferred.rational,
+            )?;
         }
         if per_module_package {
             return Err(Failure::new(
@@ -1609,7 +2081,10 @@ fn emit_with_artifact(
                 stdin,
                 standalone_air: request.tier == Tier::Air && caps.standalone_air,
                 emit_library: emit_library && request.tier == Tier::Air && caps.standalone_air,
-                host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
+                host_float_widen: request.tier == Tier::Hir
+                    && !hir_canonical
+                    && caps.host_float_widen,
+                hir_canonical: request.tier == Tier::Hir && hir_canonical,
                 omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
                 mir_arena,
                 kir_profile: if request.tier == Tier::Kir {
@@ -1619,7 +2094,12 @@ fn emit_with_artifact(
                 },
             };
             let text = prepare(request.tier, &tier_input)?;
-            if !caps.supports_rational {
+            if request.tier == Tier::Hir
+                && hir_canonical
+                && let Some(negotiated) = hir_negotiated
+            {
+                check_canonical_hir_document_features(&caps, negotiated, &text)?;
+            } else if !caps.supports_rational {
                 reject_document_rational(request.tier, &text, target)?;
                 // Schema 2 omits type and layout arenas, so its type IDs cannot
                 // establish absence of rational. Inspect a companion arena document
@@ -1746,6 +2226,9 @@ fn emit_with_artifact(
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
         command.arg("--library");
     }
+    if negotiated_test.is_some() {
+        command.arg("--with-tests");
+    }
     if let Some(transport) = &package_transport {
         command.arg(transport.dir());
     }
@@ -1822,15 +2305,23 @@ fn emit_with_artifact(
         }
     }
     if let Some(dir) = build_dir.filter(|_| files) {
-        let published =
-            super::emitter_files::publish(dir, target, extension.unwrap_or_default(), &stdout)
-                .map(Some)
-                .map_err(|error| {
-                    Failure::new(
-                        faber_cli::exit_status::CANT_CREATE,
-                        format!("cannot publish package: {error}"),
-                    )
-                })?;
+        let manifest_allowlist = manifest_allowlist_for(&caps);
+        let published = super::emitter_files::publish_bundle(
+            dir,
+            target,
+            extension.unwrap_or_default(),
+            super::emitter_files::PublishOptions {
+                allowed_manifests: &manifest_allowlist,
+                allow_entryless: allow_entryless_bundle,
+            },
+            &stdout,
+        )
+        .map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!("cannot publish package: {error}"),
+            )
+        })?;
         #[cfg(feature = "hir-fhir")]
         {
             let published_ir = if let (
@@ -2046,6 +2537,10 @@ pub(super) fn check_build_collision(output: &Path, source: &Path) -> Result<(), 
     Ok(())
 }
 
+#[cfg(all(test, feature = "hir-fhir"))]
+#[path = "canonical_hir_test.rs"]
+mod canonical_hir_tests;
+
 #[cfg(test)]
 #[path = "emitter_plugin_library_test.rs"]
 mod library_tests;
@@ -2085,6 +2580,7 @@ pub(crate) fn dispatch_emit(
         || args.internal_mir_omit_i64_edge_guard
         || args.internal_mir_arena
         || args.internal_hir_host_float_widen
+        || args.internal_hir_canonical
     {
         refuse("HIR, MIR and AIR lowering options are negotiated by the plugin descriptor");
     }
@@ -2140,8 +2636,26 @@ pub(crate) fn dispatch_emit(
     if package && input == "-" {
         refuse("external package emit requires a path, not stdin");
     }
+    let destination =
+        match resolve_output_destination(args.output.is_some(), args.out_dir.is_some()) {
+            Ok(destination) => destination,
+            Err(refusal) => {
+                let failure = refusal.into_failure();
+                failure.report();
+                exit_with(failure.status);
+            }
+        };
     if args.emit_library && args.cache {
         refuse("`--library` cannot be combined with `--cache`");
+    }
+    if args.with_tests && args.cache {
+        refuse("`--with-tests` cannot be combined with `--cache`");
+    }
+    if args.out_dir.is_some() && args.cache {
+        refuse("`--out-dir` cannot be combined with `--cache`");
+    }
+    if args.with_tests && input == "-" {
+        refuse("`--with-tests` requires a file or package path, not stdin");
     }
     if args.cache {
         if args.output.is_some() {
@@ -2177,14 +2691,17 @@ pub(crate) fn dispatch_emit(
     } else {
         None
     };
-    if let Err(failure) = emit(
+    if let Err(failure) = emit_with_tests(
         target,
         input,
         stdin_bytes.as_deref(),
         args.output.as_deref(),
+        args.out_dir.as_deref(),
+        destination,
         args.library.library_home.as_deref(),
         package,
         args.emit_library,
+        args.with_tests,
         cache_mode,
     ) {
         failure.report();
@@ -2272,22 +2789,24 @@ pub(crate) fn dispatch_build(
     } else {
         dir
     };
-    let result = external_build(
+    let result = external_build_with_tests(
         target,
         &args.input,
         dir,
         package,
         args.library.library_home.as_deref(),
         false,
+        args.with_tests,
         cache_mode,
     );
     match result {
-        Ok(path) => {
+        Ok(Some(path)) => {
             if let Err(error) = writeln!(std::io::stdout(), "{}", path.display()) {
                 eprintln!("error: cannot write build output: {error}");
                 exit_with(faber_cli::exit_status::CANT_CREATE);
             }
         }
+        Ok(None) => {}
         Err(failure) => {
             failure.report();
             exit_with(failure.status);
@@ -2327,12 +2846,41 @@ pub(super) fn external_build(
     runnable: bool,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> Result<PathBuf, Failure> {
+    external_build_with_tests(
+        target,
+        input,
+        dir,
+        package,
+        library_home,
+        runnable,
+        false,
+        cache_mode,
+    )?
+    .ok_or_else(|| {
+        Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            "external build did not publish an artifact",
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn external_build_with_tests(
+    target: &str,
+    input: &str,
+    dir: &Path,
+    package: bool,
+    library_home: Option<&Path>,
+    runnable: bool,
+    with_tests: bool,
+    cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
+) -> Result<Option<PathBuf>, Failure> {
     let canonical = canonical_external_target(target);
     let retain_package = package || (canonical == "sexp" && input != "-");
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
-                canonical, package, false, false, false,
+                canonical, package, false, false, false, with_tests,
             ) =>
         {
             Some(radix::program::ir_cache::PackageRouteKind::Build)
@@ -2341,9 +2889,13 @@ pub(super) fn external_build(
             phase_counts::record_ir_cache_miss("bypassed");
             None
         }
+        Some(radix::program::ir_cache::CacheControlMode::Enabled) if with_tests => {
+            phase_counts::record_ir_cache_miss("with_tests_bypassed");
+            None
+        }
         _ => None,
     };
-    let preflight = if deferred_preflight.is_some() {
+    let preflight = if deferred_preflight.is_some() || with_tests {
         PreflightResult {
             rational: None,
             package: None,
@@ -2390,23 +2942,25 @@ pub(super) fn external_build(
             deferred_preflight,
             cache_mode,
             program_requires: &[],
+            with_tests,
+            destination: OutputDestination::BundleDir,
         },
         Tier::preparation_available,
         &|tier, request| spawn_prepare(tier, request, library_home),
         runnable,
     )?;
+    if !browser {
+        return Ok(emitted.path);
+    }
     let artifact = emitted.path.ok_or_else(|| {
         Failure::new(
             faber_cli::exit_status::UNAVAILABLE,
             "external build did not publish an artifact",
         )
     })?;
-    if !browser {
-        return Ok(artifact);
-    }
     #[cfg(feature = "hir-fhir")]
     if emitted.browser_materialized {
-        return Ok(artifact);
+        return Ok(Some(artifact));
     }
     let bytes = std::fs::read(&artifact).map_err(|error| {
         Failure::new(
@@ -2474,7 +3028,7 @@ pub(super) fn external_build(
             Some("browser.mjs"),
         ));
     }
-    Ok(path)
+    Ok(Some(path))
 }
 
 fn python_interpreter() -> PathBuf {
