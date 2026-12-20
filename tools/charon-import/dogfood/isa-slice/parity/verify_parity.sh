@@ -43,7 +43,8 @@ RPC_COUNT="$(grep -c '^RPC ' "$WORK_DIR/faber.dump")"
 ORDER_COUNT="$(grep -c '^ORDER ' "$WORK_DIR/faber.dump")"
 FRAME_COUNT="$(grep -c '^FRAME ' "$WORK_DIR/faber.dump")"
 PLAN_COUNT="$(grep -c '^PLAN ' "$WORK_DIR/faber.dump")"
-echo "POSITIVE CONTROL PASSED: ${LINE_COUNT} lines, 0 diffs (obj=${OBJ_COUNT}, align=${ALIGN_COUNT}, trap=${TRAP_COUNT}, rpc=${RPC_COUNT}, order=${ORDER_COUNT}, frame=${FRAME_COUNT}, plan=${PLAN_COUNT})"
+OPT_COUNT="$(grep -c '^OPT ' "$WORK_DIR/faber.dump")"
+echo "POSITIVE CONTROL PASSED: ${LINE_COUNT} lines, 0 diffs (obj=${OBJ_COUNT}, align=${ALIGN_COUNT}, trap=${TRAP_COUNT}, rpc=${RPC_COUNT}, order=${ORDER_COUNT}, frame=${FRAME_COUNT}, plan=${PLAN_COUNT}, opt=${OPT_COUNT})"
 
 # 4. Negative control A: flip one hex nibble in Mach-O .o payload and assert diff detects it.
 python3 - "$WORK_DIR/faber.dump" "$WORK_DIR/faber-mutated-obj.dump" <<'PY'
@@ -103,3 +104,21 @@ if diff -u "$SCRIPT_DIR/expected.dump" "$WORK_DIR/faber-mutated-frame.dump" >/de
     exit 1
 fi
 echo "NEGATIVE CONTROL C PASSED: deliberate FrameLayout frame_size mutation detected (non-zero diff)"
+
+# 7. Negative control D: perturb one register assignment in AllocPlan::optimized_with_config output and assert diff detects it.
+python3 - "$WORK_DIR/faber.dump" "$WORK_DIR/faber-mutated-opt.dump" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+text = open(src).read()
+needle = "OPT a slots=0:R(1),1:R(0),2:S(0) vals=0:R(2),6:R(3) region=8 size=16"
+replacement = "OPT a slots=0:R(0),1:R(1),2:S(0) vals=0:R(2),6:R(3) region=8 size=16"
+if needle not in text:
+    raise SystemExit("no OPT a line found to mutate")
+open(dst, "w").write(text.replace(needle, replacement, 1))
+PY
+
+if diff -u "$SCRIPT_DIR/expected.dump" "$WORK_DIR/faber-mutated-opt.dump" >/dev/null 2>&1; then
+    echo "NEGATIVE CONTROL D FAILED: AllocPlan::optimized_with_config mutation was not detected!" >&2
+    exit 1
+fi
+echo "NEGATIVE CONTROL D PASSED: deliberate optimized_with_config register-assignment mutation detected (non-zero diff)"

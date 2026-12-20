@@ -178,26 +178,6 @@ fn ty_name(Ty ty) → string {
 }
 
 @ public
-fn byte_size(Ty ty, int ptr_bytes) → int {
-    match ty {
-        case Ty.I8 then return 1
-        case Ty.I16 then return 2
-        case Ty.I32 then return 4
-        case Ty.F32 then return 4
-        case Ty.I64 then return 8
-        case Ty.F64 then return 8
-        case Ty.I128 then return 16
-        case Ty.V128 let ? then return 16
-        case Ty.Ptr then return ptr_bytes
-    }
-}
-
-@ public
-fn canonical_byte_size(Ty ty) → int {
-    return byte_size(ty, CANONICAL_PTR_BYTES)
-}
-
-@ public
 fn parse_ty(string name) → Ty ∪ none {
     switch name {
         case "i8" then return variant Ty.I8

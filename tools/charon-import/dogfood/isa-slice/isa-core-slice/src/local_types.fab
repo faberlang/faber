@@ -4,6 +4,8 @@ locale = "en"
 +++ faber
 import from "norma:lir/ir" let ir
 
+import from "norma:lir/program" let program
+
 import from "norma:lir/types" let types
 
 @ public
@@ -17,6 +19,15 @@ const int order_blocks_Builtin = 0
 
 @ public
 const list<u8> Builtin_3 = [1]
+
+@ public
+const list<u8> Builtin_5 = [0]
+
+@ public
+const list<u8> Builtin_6 = [98, 108, 111, 99, 107, 32, 101, 120, 105, 115, 116, 115]
+
+@ public
+const list<u8> Builtin_7 = [108, 97, 115, 116, 95, 117, 115, 101, 32, 101, 110, 116, 114, 121]
 
 @ public
 class Tuple2_u32_u32 {
@@ -59,6 +70,124 @@ class Tuple2_int_ValLoc {
 }
 
 @ public
+class Tuple2_u64_int {
+    mut u64 f0 = 0
+    mut int f1 = 0
+}
+
+@ public
+class Tuple2_Tuple2_u64_int_u8 {
+    let Tuple2_u64_int f0
+    mut u8 f1 = 0
+}
+
+@ public
+class Tuple2_u64_ir_Inst {
+    mut u64 f0 = 0
+    mut ir.Inst f1
+}
+
+@ public
+class Tuple4_int_u64_map_int__u64__map_int__u64_ {
+    mut int f0 = 0
+    mut u64 f1 = 0
+    mut map<int, u64> f2 = empty
+    mut map<int, u64> f3 = empty
+}
+
+@ public
+class Tuple2_int_u64 {
+    mut int f0 = 0
+    mut u64 f1 = 0
+}
+
+@ public
+class Tuple3_u64_u64_int {
+    mut u64 f0 = 0
+    mut u64 f1 = 0
+    mut int f2 = 0
+}
+
+@ public
+class Tuple3_u64_u8_int {
+    mut u64 f0 = 0
+    mut u8 f1 = 0
+    mut int f2 = 0
+}
+
+@ public
+class Tuple1_program_StackSlot {
+    mut program.StackSlot f0
+}
+
+@ public
+class Tuple1_ir_Block {
+    mut ir.Block f0
+}
+
+@ public
+class Tuple1_ir_Inst {
+    mut ir.Inst f0
+}
+
+@ public
+class Tuple1_u8 {
+    mut u8 f0 = 0
+}
+
+@ public
+class Tuple1_int {
+    mut int f0 = 0
+}
+
+@ public
+class Tuple2_Tuple2_u64_int_Tuple2_u64_int {
+    let Tuple2_u64_int f0
+    let Tuple2_u64_int f1
+}
+
+@ public
+class Tuple2_int_int {
+    mut int f0 = 0
+    mut int f1 = 0
+}
+
+@ public
+class Tuple1_Tuple2_int_int {
+    let Tuple2_int_int f0
+}
+
+@ public
+class Tuple1_u64 {
+    mut u64 f0 = 0
+}
+
+@ public
+class Tuple1_set_int_ {
+    mut set<int> f0 = empty
+}
+
+@ public
+class Tuple1_list_u64_ {
+    mut list<u64> f0 = []
+}
+
+@ public
+class Tuple1_ir_SwitchCase {
+    mut ir.SwitchCase f0
+}
+
+@ public
+class Tuple1_Tuple2_int_u64 {
+    let Tuple2_int_u64 f0
+}
+
+@ public
+class Tuple1_Tuple3_u64_u64_int {
+    let Tuple3_u64_u64_int f0
+}
+
+@ public
 class FrameLayout {
     mut map<int, u32> slot_offsets = empty
     mut map<int, u32> val_offsets = empty
@@ -94,6 +223,15 @@ fn mk_CopyStep_SaveToScratch(u32 src) → CopyStep {
 @ public
 fn mk_CopyStep_RestoreFromScratch(u32 dst) → CopyStep {
     return variant CopyStep.RestoreFromScratch { dst ← dst }
+}
+
+@ public
+class RegAllocConfig {
+    mut list<u8> reg_pool = []
+    mut set<u8> callee_saved = empty
+    mut u64 min_ssa_regs = 0
+    mut set<int> elided_vals = empty
+    mut bool alias_promoted_loads = false
 }
 
 @ public
@@ -152,4 +290,9 @@ class AllocPlan {
 @ public
 fn Builtin_4() → ir.BlockHint {
     return variant ir.BlockHint.Cold
+}
+
+@ public
+fn regalloc_optimized_with_config_builtin_Builtin() → program.SlotKind {
+    return variant program.SlotKind.Local
 }

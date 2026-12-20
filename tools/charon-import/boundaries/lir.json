@@ -88,7 +88,25 @@
       "rust_symbol": "radix_lir::types::Ty::canonical_byte_size",
       "kind": "fn",
       "faber_module": "norma:lir/types",
-      "faber_symbol": "canonical_byte_size",
+      "faber_symbol": "ty_canonical_byte_size",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::Ty::byte_size",
+      "kind": "fn",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "ty_byte_size",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::MemFlags::unaligned",
+      "kind": "fn",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "mem_unaligned",
       "norma_backing": "norma:lir/types",
       "status": "bound"
     },

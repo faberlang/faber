@@ -529,7 +529,7 @@ fn is_range_path(string path) → bool {
 
 fn is_iter_carrier_path(string path) → bool {
     let string p ← strip_adt_path(path)
-    return p.contains("core::slice::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("alloc::collections::btree::map::Iter") or p.contains("alloc::collections::btree::map::Keys") or p.contains("alloc::collections::btree::map::Values") or p.contains("alloc::collections::btree::map::IntoIter") or p.contains("alloc::collections::btree::map::entry::") or p.contains("alloc::collections::btree::set::Iter") or p.contains("alloc::collections::btree::set::IntoIter") or p.contains("core::iter::adapters::") or p.contains("core::str::iter::") or p.contains("core::str::pattern::") or p.contains("core::array::iter::") or p.contains("core::option::Iter") or p.contains("core::option::IntoIter")
+    return p.contains("core::slice::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("alloc::vec::splice::") or p.contains("alloc::collections::btree::map::Iter") or p.contains("alloc::collections::btree::map::Keys") or p.contains("alloc::collections::btree::map::Values") or p.contains("alloc::collections::btree::map::IntoIter") or p.contains("alloc::collections::btree::map::entry::") or p.contains("alloc::collections::btree::set::Iter") or p.contains("alloc::collections::btree::set::IntoIter") or p.contains("core::iter::adapters::") or p.contains("core::str::iter::") or p.contains("core::str::pattern::") or p.contains("core::array::iter::") or p.contains("core::option::Iter") or p.contains("core::option::IntoIter")
 }
 
 fn is_std_marker_path(string path) → bool {

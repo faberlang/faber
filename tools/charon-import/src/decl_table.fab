@@ -1086,4 +1086,28 @@ describe "DeclTable lazy full-namespace deduplication" {
             }
         }
     }
+
+    test "resolves Deduplicated InherentImplBlock alias and rejects non-inherent impl blocks" {
+        let list<b8> bytes ↤ «{"charon_version":"0.1.343","has_errors":false,"translated":{"crate_name":"demo","target_information":[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}],"runtime_checks":{"overflow_checks":true},"files":[{"id":0,"name":{"Local":"src/lib.rs"}}],"short_names":[],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[10,{"parent":null,"elem":{"Ident":["Widget",0]}}]},"span":{"Value":[1,{"data":{"file_id":0,"beg":{"line":1,"col":0},"end":{"line":1,"col":10}},"generated_from_span":null}]}},"kind":{"Struct":[]},"generics":{"types":[{"Value":[20,{"Adt":{"id":0,"generics":{"regions":[],"types":[],"const_generics":[],"trait_refs":[]}}}]}],"const_generics":[],"trait_refs":[]}}}],"trait_decls":[],"trait_impls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[12,{"parent":{"Value":[11,{"parent":{"Deduplicated":10},"elem":{"Impl":{"Ty":{"kind":"InherentImplBlock","skip_binder":{"Deduplicated":20}}}}}]},"elem":{"Ident":["compute",0]}}]},"span":{"Deduplicated":1}},"signature":{"inputs":[],"output":{"Tuple":[]}},"generics":{"types":[],"const_generics":[],"trait_refs":[]},"body":{"Structured":{"locals":{},"body":{"statements":[]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Value":[14,{"parent":{"Value":[13,{"parent":{"Deduplicated":10},"elem":{"Impl":{"Ty":{"kind":"TraitImplBlock","skip_binder":{"Deduplicated":20}}}}}]},"elem":{"Ident":["other",0]}}]},"span":{"Deduplicated":1}},"signature":{"inputs":[],"output":{"Tuple":[]}},"generics":{"types":[],"const_generics":[],"trait_refs":[]},"body":{"Structured":{"locals":{},"body":{"statements":[]}}}}}]}}»
+        let DeclTableLoadResult loaded ← load_decl_table_from_bytes("mem.json", bytes, 1048576, 64)
+        assert loaded.ok
+        assert loaded.table ≢ null
+
+        if loaded.table ≢ null {
+            mut DeclTable tbl ← copy loaded.table
+            let map<string, string> tshort ← { "0": "Widget" }
+            let int ∪ none inh_tid ← resolve_inherent_impl_type_id(mut tbl, 0)
+            assert (inh_tid ⁇ -1) ≡ 0
+            let string ∪ none alias_ok ← resolve_inherent_impl_alias(mut tbl, 0, "demo::<impl>::compute", tshort)
+            assert (alias_ok ⁇ "") ≡ "demo::Widget::compute"
+            # Non-inherent impl block kind returns null.
+            let int ∪ none trait_tid ← resolve_inherent_impl_type_id(mut tbl, 1)
+            assert trait_tid ≡ null
+            let string ∪ none alias_trait ← resolve_inherent_impl_alias(mut tbl, 1, "demo::<impl>::other", tshort)
+            assert alias_trait ≡ null
+            # Path without `<impl>` returns null early.
+            let string ∪ none alias_plain ← resolve_inherent_impl_alias(mut tbl, 0, "demo::plain", tshort)
+            assert alias_plain ≡ null
+        }
+    }
 }

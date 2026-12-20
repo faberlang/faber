@@ -933,7 +933,23 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
 
     if boundaries ≢ null and boundaries.active {
         let reach.ReachGraph traced ← reach.trace_reachable_from_table(mut tbl, decl_index, resolved_ids, boundaries)
-        ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← traced.nodes, edges ← traced.edges, bodies ← body_ids, blockers ← [], counts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← traced.counts.intrinsic_count, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← traced.counts.node_count, edge_count ← traced.counts.edge_count, boundary_count ← traced.counts.boundary_count, boundary_unmapped_count ← 0 }, complete ← true, boundary_refs ← traced.boundary_refs }
+        mut list<reach.ReachNode> canon_nodes ← []
+
+        for from traced.nodes let rn {
+            mut string rp ← rn.path
+
+            if rn.kind ≡ "fun" and rn.typed_id.starts_with("fun:") {
+                let string fid_k ← rn.typed_id.slice(4, rn.typed_id.length()) ⊥ ""
+
+                if fid_k.length() ≻ 0 and cenv.ir.fun_alias_paths.has(fid_k) {
+                    rp ← cenv.ir.fun_alias_paths[fid_k]
+                }
+            }
+
+            canon_nodes.append(reach.ReachNode { typed_id ← rn.typed_id, kind ← rn.kind, path ← rp, category ← rn.category, origin ← rn.origin, body_status ← rn.body_status, is_root ← rn.is_root, is_blocker ← rn.is_blocker, blocker_reason ← rn.blocker_reason, root_path ← rn.root_path })
+        }
+
+        ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← canon_nodes, edges ← traced.edges, bodies ← body_ids, blockers ← [], counts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← traced.counts.intrinsic_count, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← traced.counts.node_count, edge_count ← traced.counts.edge_count, boundary_count ← traced.counts.boundary_count, boundary_unmapped_count ← 0 }, complete ← true, boundary_refs ← traced.boundary_refs }
     }
 
     let admit.AdmissionReport ok_adm ← admit.AdmissionReport { admitted ← true, policy_name ← "unified-core", checked_items ← body_ids, refusals ← [], diagnostics ← [] }

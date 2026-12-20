@@ -53,8 +53,6 @@ fn align_up(u32 l_value, u32 align) → u32 {
 
             break
         }
-        else {
-        }
 
         t0 ← l_value
         break
@@ -174,8 +172,6 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
     mut u32 t52 ← 0
     mut u64 pos_2 ← 0
     mut u64 ∪ none t54 ← null
-    mut string t62 ← ""
-    mut string t63 ← ""
     mut u32 next_src ← 0
     mut u32 dst_2 ← 0
     mut local_types.Tuple2_u32_u32 t66
@@ -197,182 +193,135 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
     pending ← copy iter_flt_3
 
     for ∞ {
+        t10 ← pending.length() ↦ wrapping<u64>
+        t12 ← ((t10) + (2))
+        t9 ← t12
+        steps ← []
+
         for ∞ {
-            t10 ← pending.length() ↦ wrapping<u64>
-            t12 ← ((t10) + (2))
-            t9 ← t12
-            steps ← []
+            t13 ← (pending.length() ≡ 0)
 
-            for ∞ {
+            if t13 {
+                break
+            }
+
+            mut int __it_idx_2 ← 0
+            mut set<u32> __col_3 ← empty
+
+            for from pending let __itv_3 {
+                let _ __cv_3 ← cl_33_p0_fn276(local_types.Tuple1_Tuple2_u32_u32 { f0 ← __itv_3 })
+                __col_3.add(__cv_3)
+            }
+
+            srcs ← __col_3
+            mut int __it_idx_4 ← 0
+            mut u64 ∪ none __pos_res_5 ← null
+            mut int __pos_idx_5 ← 0
+
+            for from pending let __pos_el_5 {
+                if __pos_res_5 ≡ null and cl_34_p0_fn277(srcs, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_5 }) { __pos_res_5 ← __pos_idx_5 ↦ wrapping<u64> }
+
+                __pos_idx_5 ↑
+            }
+
+            t22 ← __pos_res_5
+
+            if (t22) ≡ null {
+                let int __rm_i_43 ← (0) ↦ int ⊥ 0
+                let _ __rm_v_43 ← pending[__rm_i_43]
+                mut int __rm_j_43 ← __rm_i_43
+
+                for ∞ while __rm_j_43 + 1 ≺ pending.length() {
+                    pending[__rm_j_43] ← pending[__rm_j_43 + 1]
+                    __rm_j_43 ↑
+                }
+
+                let _ ? ← pending.remove_last()
+                t43 ← __rm_v_43
+                cycle_src ← t43.f0
+                cycle_dst ← t43.f1
+                t48 ← cycle_src
+                t47 ← local_types.mk_CopyStep_SaveToScratch(t48)
+                steps.append(t47)
+                cur_dst ← cycle_src
+
                 for ∞ {
-                    t13 ← (pending.length() ≡ 0)
+                    t51 ← cur_dst
+                    t52 ← cycle_dst
+                    t50 ← ((t51) ≢ (t52))
 
-                    if ¬ (t13) {
-                    }
-                    else {
-                        __cf_brk ← true
-                        __cf_lvl ← 0
+                    if ¬ (t50) {
                         break
                     }
 
-                    mut int __it_idx_2 ← 0
-                    mut set<u32> __col_3 ← empty
+                    mut int __it_idx_6 ← 0
+                    mut u64 ∪ none __pos_res_7 ← null
+                    mut int __pos_idx_7 ← 0
 
-                    for from pending let __itv_3 {
-                        __col_3.add(cl_33_p0_fn276(local_types.Tuple1_Tuple2_u32_u32 { f0 ← __itv_3 }))
+                    for from pending let __pos_el_7 {
+                        if __pos_res_7 ≡ null and cl_35_p0_fn278(cur_dst, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_7 }) { __pos_res_7 ← __pos_idx_7 ↦ wrapping<u64> }
+
+                        __pos_idx_7 ↑
                     }
 
-                    srcs ← __col_3
-                    mut int __it_idx_4 ← 0
-                    mut u64 ∪ none __pos_res_5 ← null
-                    mut int __pos_idx_5 ← 0
+                    t54 ← __pos_res_7
 
-                    for from pending let __pos_el_5 {
-                        if __pos_res_5 ≡ null and cl_34_p0_fn277(srcs, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_5 }) { __pos_res_5 ← __pos_idx_5 ↦ wrapping<u64> }
+                    if (t54) ≡ null { panic "cycle must close" } else { pos_2 ← t54 }
 
-                        __pos_idx_5 ↑
+                    t68 ← pos_2
+                    let int __rm_i_66 ← (t68) ↦ int ⊥ 0
+                    let _ __rm_v_66 ← pending[__rm_i_66]
+                    mut int __rm_j_66 ← __rm_i_66
+
+                    for ∞ while __rm_j_66 + 1 ≺ pending.length() {
+                        pending[__rm_j_66] ← pending[__rm_j_66 + 1]
+                        __rm_j_66 ↑
                     }
 
-                    t22 ← __pos_res_5
-
-                    if (t22) ≡ null {
-                        let int __rm_i_43 ← (0) ↦ int ⊥ 0
-                        let _ __rm_v_43 ← pending[__rm_i_43]
-
-                        for range (__rm_i_43 + 1) ‥ pending.length() let __rm_j_43 { pending[__rm_j_43 - 1] ← pending[__rm_j_43] }
-
-                        let _ ? ← pending.remove_last()
-                        t43 ← __rm_v_43
-                        cycle_src ← t43.f0
-                        cycle_dst ← t43.f1
-                        t48 ← cycle_src
-                        t47 ← local_types.mk_CopyStep_SaveToScratch(t48)
-                        steps.append(t47)
-                        cur_dst ← cycle_src
-
-                        for ∞ {
-                            t51 ← cur_dst
-                            t52 ← cycle_dst
-                            t50 ← ((t51) ≢ (t52))
-
-                            if ¬ (t50) {
-                                break
-                            }
-                            else {
-                                mut int __it_idx_6 ← 0
-                                mut u64 ∪ none __pos_res_7 ← null
-                                mut int __pos_idx_7 ← 0
-
-                                for from pending let __pos_el_7 {
-                                    if __pos_res_7 ≡ null and cl_35_p0_fn278(cur_dst, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_7 }) { __pos_res_7 ← __pos_idx_7 ↦ wrapping<u64> }
-
-                                    __pos_idx_7 ↑
-                                }
-
-                                t54 ← __pos_res_7
-                                t63 ← "cycle must close"
-                                t62 ← t63
-
-                                if (t54) ≡ null { panic t62 } else { pos_2 ← t54 }
-
-                                t68 ← pos_2
-                                let int __rm_i_66 ← (t68) ↦ int ⊥ 0
-                                let _ __rm_v_66 ← pending[__rm_i_66]
-
-                                for range (__rm_i_66 + 1) ‥ pending.length() let __rm_j_66 { pending[__rm_j_66 - 1] ← pending[__rm_j_66] }
-
-                                let _ ? ← pending.remove_last()
-                                t66 ← __rm_v_66
-                                next_src ← t66.f0
-                                dst_2 ← t66.f1
-                                t72 ← next_src
-                                t73 ← dst_2
-                                t71 ← local_types.mk_CopyStep_Move(t72, t73)
-                                steps.append(t71)
-                                t74 ← next_src
-                                cur_dst ← t74
-                            }
-
-                            continue
-                        }
-
-                        t78 ← cycle_dst
-                        t77 ← local_types.mk_CopyStep_RestoreFromScratch(t78)
-                        steps.append(t77)
-                    }
-                    else {
-                        pos ← t22
-                        t35 ← pos
-                        let int __rm_i_33 ← (t35) ↦ int ⊥ 0
-                        let _ __rm_v_33 ← pending[__rm_i_33]
-
-                        for range (__rm_i_33 + 1) ‥ pending.length() let __rm_j_33 { pending[__rm_j_33 - 1] ← pending[__rm_j_33] }
-
-                        let _ ? ← pending.remove_last()
-                        t33 ← __rm_v_33
-                        src ← t33.f0
-                        dst ← t33.f1
-                        t39 ← src
-                        t40 ← dst
-                        t38 ← local_types.mk_CopyStep_Move(t39, t40)
-                        steps.append(t38)
-                    }
-
-                    __cf_cont ← true
-                    __cf_lvl ← 0
-                    break
-                    break
-                }
-
-                if __cf_brk {
-                    if __cf_lvl ≡ 0 {
-                        __cf_brk ← false
-                        break
-                    }
-
-                    __cf_lvl ← __cf_lvl - 1
-                    break
-                }
-
-                if __cf_cont {
-                    if __cf_lvl ≡ 0 {
-                        __cf_cont ← false
-                        continue
-                    }
-
-                    __cf_lvl ← __cf_lvl - 1
-                    break
-                }
-
-                __cf_brk ← true
-                __cf_lvl ← 0
-                break
-                continue
-            }
-
-            if __cf_brk {
-                if __cf_lvl ≡ 0 {
-                    __cf_brk ← false
-                    break
-                }
-
-                __cf_lvl ← __cf_lvl - 1
-                break
-            }
-
-            if __cf_cont {
-                if __cf_lvl ≡ 0 {
-                    __cf_cont ← false
+                    let _ ? ← pending.remove_last()
+                    t66 ← __rm_v_66
+                    next_src ← t66.f0
+                    dst_2 ← t66.f1
+                    t72 ← next_src
+                    t73 ← dst_2
+                    t71 ← local_types.mk_CopyStep_Move(t72, t73)
+                    steps.append(t71)
+                    t74 ← next_src
+                    cur_dst ← t74
                     continue
                 }
 
-                __cf_lvl ← __cf_lvl - 1
-                break
+                t78 ← cycle_dst
+                t77 ← local_types.mk_CopyStep_RestoreFromScratch(t78)
+                steps.append(t77)
+            }
+            else {
+                pos ← t22
+                t35 ← pos
+                let int __rm_i_33 ← (t35) ↦ int ⊥ 0
+                let _ __rm_v_33 ← pending[__rm_i_33]
+                mut int __rm_j_33 ← __rm_i_33
+
+                for ∞ while __rm_j_33 + 1 ≺ pending.length() {
+                    pending[__rm_j_33] ← pending[__rm_j_33 + 1]
+                    __rm_j_33 ↑
+                }
+
+                let _ ? ← pending.remove_last()
+                t33 ← __rm_v_33
+                src ← t33.f0
+                dst ← t33.f1
+                t39 ← src
+                t40 ← dst
+                t38 ← local_types.mk_CopyStep_Move(t39, t40)
+                steps.append(t38)
             }
 
-            t0 ← steps
-            return t0
+            continue
+            __cf_brk ← true
+            __cf_lvl ← 0
             break
+            continue
         }
 
         if __cf_brk {
@@ -395,6 +344,8 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
             break
         }
 
+        t0 ← steps
+        return t0
         break
     }
 
@@ -421,66 +372,61 @@ fn order_blocks(program.Function func) → list<int> {
     t33 ← false
     t3 ← func.blocks.length() ↦ wrapping<u64>
     normal ← []
+    cold ← []
+    t33 ← true
+    mut int __it_idx_1 ← 0
 
     for ∞ {
-        cold ← []
-        t33 ← true
-        mut int __it_idx_1 ← 0
+        if __it_idx_1 ≺ (func.blocks).length() {
+            t9 ← (func.blocks)[__it_idx_1]
+            __it_idx_1 ↑
+        } else {
+            t9 ← null
+        }
 
-        for ∞ {
-            if __it_idx_1 ≺ (func.blocks).length() {
-                t9 ← (func.blocks)[__it_idx_1]
-                __it_idx_1 ↑
-            } else {
-                t9 ← null
-            }
+        if (t9) ≡ null {
+            break
+        }
 
-            if (t9) ≡ null {
-                break
-            }
+        block ← t9
+        t32 ← local_types.order_blocks_Builtin
+        t13 ← ((block.id) ≡ (t32))
 
-            block ← t9
-            t32 ← local_types.order_blocks_Builtin
-            t13 ← ((block.id) ≡ (t32))
+        if ¬ (t13) {
+            t31 ← local_types.Builtin_4()
+            t19 ← ((block.hint) ≡ (t31))
 
-            if ¬ (t13) {
-                t31 ← local_types.Builtin_4()
-                t19 ← ((block.hint) ≡ (t31))
-
-                if ¬ (t19) {
-                    t27 ← block.id
-                    normal.append(t27)
-                }
-                else {
-                    t24 ← block.id
-                    cold.append(t24)
-                }
+            if ¬ (t19) {
+                t27 ← block.id
+                normal.append(t27)
             }
             else {
-                t18 ← block.id
-                normal.insert((0) ↦ int ⊥ 0, t18) ⊥ pass
+                t24 ← block.id
+                cold.append(t24)
             }
-
-            continue
-        }
-
-        t33 ← false
-        t30 ← cold
-
-        for from t30 let xe {
-            normal.append(xe)
-        }
-
-        t0 ← normal
-        t33 ← false
-        return t0
-
-        if ¬ (t33) {
         }
         else {
+            t18 ← block.id
+            normal.insert((0) ↦ int ⊥ 0, t18) ⊥ pass
         }
 
-        break
+        continue
+    }
+
+    t33 ← false
+    t30 ← cold
+
+    for from t30 let xe {
+        normal.append(xe)
+    }
+
+    t0 ← normal
+    t33 ← false
+    return t0
+
+    if ¬ (t33) {
+    }
+    else {
     }
 
     panic "unreachable"
@@ -550,192 +496,181 @@ fn compute(program.Function func) → local_types.FrameLayout {
     mut u32 t94 ← 0
     l_cursor ← 0
     slot_offsets ← empty
+    mut int __it_idx_1 ← 0
 
     for ∞ {
-        mut int __it_idx_1 ← 0
-
-        for ∞ {
-            if __it_idx_1 ≺ (func.slots).length() {
-                t7 ← (func.slots)[__it_idx_1]
-                __it_idx_1 ↑
-            } else {
-                t7 ← null
-            }
-
-            if (t7) ≡ null {
-                break
-            }
-
-            slot ← t7
-            t12 ← slot.align
-            align ← when (t12) ≽ (1) then (t12) else (1)
-            t14 ← l_cursor
-            t15 ← align
-            t13 ← align_up(t14, t15)
-            l_cursor ← t13
-            t18 ← slot.id
-            t19 ← l_cursor
-            let _ prev16 ← slot_offsets.get(t18)
-            slot_offsets.put(t18, t19)
-            t16 ← prev16
-            t21 ← slot.size
-            t20 ← when (t21) ≽ (1) then (t21) else (1)
-            t22 ← ((l_cursor) + (t20))
-            l_cursor ← t22
-            continue
+        if __it_idx_1 ≺ (func.slots).length() {
+            t7 ← (func.slots)[__it_idx_1]
+            __it_idx_1 ↑
+        } else {
+            t7 ← null
         }
 
-        t24 ← l_cursor
-        slots_region_bytes ← align_up(t24, 8)
-        t25 ← slots_region_bytes
-        l_cursor ← t25
-        val_types ← empty
-
-        for ∞ {
-            mut int __it_idx_3 ← 0
-
-            for ∞ {
-                if __it_idx_3 ≺ (func.blocks).length() {
-                    t30 ← (func.blocks)[__it_idx_3]
-                    __it_idx_3 ↑
-                } else {
-                    t30 ← null
-                }
-
-                if (t30) ≡ null {
-                    break
-                }
-
-                block ← t30
-                mut int __it_idx_5 ← 0
-
-                for ∞ {
-                    if __it_idx_5 ≺ (block.params).length() {
-                        t37 ← (block.params)[__it_idx_5]
-                        __it_idx_5 ↑
-                    } else {
-                        t37 ← null
-                    }
-
-                    if (t37) ≡ null {
-                        break
-                    }
-
-                    val ← t37!val
-                    l_ty ← t37!ty
-                    t44 ← val
-                    t45 ← l_ty
-                    let _ prev42 ← val_types.get(t44)
-                    val_types.put(t44, t45)
-                    t42 ← prev42
-                    continue
-                }
-
-                mut int __it_idx_7 ← 0
-
-                for ∞ {
-                    if __it_idx_7 ≺ (block.insts).length() {
-                        t49 ← (block.insts)[__it_idx_7]
-                        __it_idx_7 ↑
-                    } else {
-                        t49 ← null
-                    }
-
-                    if (t49) ≡ null {
-                        break
-                    }
-
-                    inst ← t49
-                    mut int __it_idx_9 ← 0
-
-                    for ∞ {
-                        if __it_idx_9 ≺ (inst.results).length() {
-                            t56 ← (inst.results)[__it_idx_9]
-                            __it_idx_9 ↑
-                        } else {
-                            t56 ← null
-                        }
-
-                        if (t56) ≡ null {
-                            break
-                        }
-
-                        val_2 ← t56!val
-                        l_ty_2 ← t56!ty
-                        t63 ← val_2
-                        t64 ← l_ty_2
-                        let _ prev61 ← val_types.get(t63)
-                        val_types.put(t63, t64)
-                        t61 ← prev61
-                        continue
-                    }
-
-                    continue
-                }
-
-                continue
-            }
-
-            val_offsets ← empty
-            let list<int> bm_keys_66 ← sort via asc from val_types.keys()
-            mut list<local_types.Tuple2_int_types_Ty> bm_pairs_66 ← []
-
-            for from bm_keys_66 let bm_k_66 {
-                let _ bm_v_66 ← val_types.get(bm_k_66)
-
-                if bm_v_66 ≢ null { bm_pairs_66.append(local_types.Tuple2_int_types_Ty { f0 ← bm_k_66, f1 ← bm_v_66 }) }
-            }
-
-            mut int bm_idx_66 ← 0
-
-            for ∞ {
-                if bm_idx_66 ≺ (bm_pairs_66).length() {
-                    t69 ← (bm_pairs_66)[bm_idx_66]
-                    bm_idx_66 ↑
-                } else {
-                    t69 ← null
-                }
-
-                if (t69) ≡ null {
-                    break
-                }
-
-                val_3 ← t69!f0
-                l_ty_3 ← t69!f1
-                t76 ← l_ty_3
-                t75 ← types.canonical_byte_size(t76)
-                l_size ← when (t75) ≽ (8) then (t75) else (8)
-                t78 ← l_size
-                align_2 ← when (t78) ≼ (16) then (t78) else (16)
-                t80 ← l_cursor
-                t81 ← align_2
-                t79 ← align_up(t80, t81)
-                l_cursor ← t79
-                t84 ← val_3
-                t85 ← l_cursor
-                let _ prev82 ← val_offsets.get(t84)
-                val_offsets.put(t84, t85)
-                t82 ← prev82
-                t86 ← l_size
-                t87 ← ((l_cursor) + (t86))
-                l_cursor ← t87
-                continue
-            }
-
-            t89 ← l_cursor
-            frame_size ← align_up(t89, 16)
-            t90 ← slot_offsets
-            t91 ← val_offsets
-            t92 ← val_types
-            t93 ← slots_region_bytes
-            t94 ← frame_size
-            t0 ← local_types.FrameLayout { slot_offsets ← t90, val_offsets ← t91, val_types ← t92, slots_region_bytes ← t93, frame_size ← t94 }
-            return t0
+        if (t7) ≡ null {
             break
         }
 
-        break
+        slot ← t7
+        t12 ← slot.align
+        align ← when (t12) ≽ (1) then (t12) else (1)
+        t14 ← l_cursor
+        t15 ← align
+        t13 ← align_up(t14, t15)
+        l_cursor ← t13
+        t18 ← slot.id
+        t19 ← l_cursor
+        let _ prev16 ← slot_offsets.get(t18)
+        slot_offsets.put(t18, t19)
+        t16 ← prev16
+        t21 ← slot.size
+        t20 ← when (t21) ≽ (1) then (t21) else (1)
+        t22 ← ((l_cursor) + (t20))
+        l_cursor ← t22
+        continue
     }
 
-    panic "unreachable"
+    t24 ← l_cursor
+    slots_region_bytes ← align_up(t24, 8)
+    t25 ← slots_region_bytes
+    l_cursor ← t25
+    val_types ← empty
+    mut int __it_idx_3 ← 0
+
+    for ∞ {
+        if __it_idx_3 ≺ (func.blocks).length() {
+            t30 ← (func.blocks)[__it_idx_3]
+            __it_idx_3 ↑
+        } else {
+            t30 ← null
+        }
+
+        if (t30) ≡ null {
+            break
+        }
+
+        block ← t30
+        mut int __it_idx_5 ← 0
+
+        for ∞ {
+            if __it_idx_5 ≺ (block.params).length() {
+                t37 ← (block.params)[__it_idx_5]
+                __it_idx_5 ↑
+            } else {
+                t37 ← null
+            }
+
+            if (t37) ≡ null {
+                break
+            }
+
+            val ← t37!val
+            l_ty ← t37!ty
+            t44 ← val
+            t45 ← l_ty
+            let _ prev42 ← val_types.get(t44)
+            val_types.put(t44, t45)
+            t42 ← prev42
+            continue
+        }
+
+        mut int __it_idx_7 ← 0
+
+        for ∞ {
+            if __it_idx_7 ≺ (block.insts).length() {
+                t49 ← (block.insts)[__it_idx_7]
+                __it_idx_7 ↑
+            } else {
+                t49 ← null
+            }
+
+            if (t49) ≡ null {
+                break
+            }
+
+            inst ← t49
+            mut int __it_idx_9 ← 0
+
+            for ∞ {
+                if __it_idx_9 ≺ (inst.results).length() {
+                    t56 ← (inst.results)[__it_idx_9]
+                    __it_idx_9 ↑
+                } else {
+                    t56 ← null
+                }
+
+                if (t56) ≡ null {
+                    break
+                }
+
+                val_2 ← t56!val
+                l_ty_2 ← t56!ty
+                t63 ← val_2
+                t64 ← l_ty_2
+                let _ prev61 ← val_types.get(t63)
+                val_types.put(t63, t64)
+                t61 ← prev61
+                continue
+            }
+
+            continue
+        }
+
+        continue
+    }
+
+    val_offsets ← empty
+    let list<int> bm_keys_66 ← sort via asc from val_types.keys()
+    mut list<local_types.Tuple2_int_types_Ty> bm_pairs_66 ← []
+
+    for from bm_keys_66 let bm_k_66 {
+        let _ bm_v_66 ← val_types.get(bm_k_66)
+
+        if bm_v_66 ≢ null { bm_pairs_66.append(local_types.Tuple2_int_types_Ty { f0 ← bm_k_66, f1 ← bm_v_66 }) }
+    }
+
+    mut int bm_idx_66 ← 0
+
+    for ∞ {
+        if bm_idx_66 ≺ (bm_pairs_66).length() {
+            t69 ← (bm_pairs_66)[bm_idx_66]
+            bm_idx_66 ↑
+        } else {
+            t69 ← null
+        }
+
+        if (t69) ≡ null {
+            break
+        }
+
+        val_3 ← t69!f0
+        l_ty_3 ← t69!f1
+        t76 ← l_ty_3
+        t75 ← types.ty_canonical_byte_size(t76)
+        l_size ← when (t75) ≽ (8) then (t75) else (8)
+        t78 ← l_size
+        align_2 ← when (t78) ≼ (16) then (t78) else (16)
+        t80 ← l_cursor
+        t81 ← align_2
+        t79 ← align_up(t80, t81)
+        l_cursor ← t79
+        t84 ← val_3
+        t85 ← l_cursor
+        let _ prev82 ← val_offsets.get(t84)
+        val_offsets.put(t84, t85)
+        t82 ← prev82
+        t86 ← l_size
+        t87 ← ((l_cursor) + (t86))
+        l_cursor ← t87
+        continue
+    }
+
+    t89 ← l_cursor
+    frame_size ← align_up(t89, 16)
+    t90 ← slot_offsets
+    t91 ← val_offsets
+    t92 ← val_types
+    t93 ← slots_region_bytes
+    t94 ← frame_size
+    t0 ← local_types.FrameLayout { slot_offsets ← t90, val_offsets ← t91, val_types ← t92, slots_region_bytes ← t93, frame_size ← t94 }
+    return t0
 }
