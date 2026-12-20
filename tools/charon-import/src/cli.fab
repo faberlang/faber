@@ -19,6 +19,7 @@ class CliOptions {
     let list<string> roots
     let string dest
     let string ∪ none record
+    let string ∪ none package_name
     let int max_bytes
     let int max_depth
 }
@@ -39,6 +40,8 @@ class ArgBuilder {
     mut bool has_dest = false
     mut string ∪ none record = null
     mut bool has_record = false
+    mut string ∪ none package_name = null
+    mut bool has_package_name = false
     mut int max_bytes = DEFAULT_MAX_BYTES
     mut bool has_max_bytes = false
     mut int max_depth = DEFAULT_MAX_DEPTH
@@ -49,7 +52,7 @@ class ArgBuilder {
 
 @ public
 fn usage_text() → string {
-    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] --dest <fresh-dir> [--record <provenance-json>] [--max-bytes <bytes>] [--max-depth <depth>]"
+    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] --dest <fresh-dir> [--record <provenance-json>] [--package-name <name>] [--max-bytes <bytes>] [--max-depth <depth>]"
 }
 
 fn is_blank(string s) → bool {
@@ -62,7 +65,7 @@ fn fail_cli(string reason, string ∪ none item, string message) → ParseResult
 }
 
 fn help_result() → ParseResult {
-    let CliOptions opts ← CliOptions { command ← "help", input ← "", roots ← [], dest ← "", record ← null, max_bytes ← DEFAULT_MAX_BYTES, max_depth ← DEFAULT_MAX_DEPTH }
+    let CliOptions opts ← CliOptions { command ← "help", input ← "", roots ← [], dest ← "", record ← null, package_name ← null, max_bytes ← DEFAULT_MAX_BYTES, max_depth ← DEFAULT_MAX_DEPTH }
     return ParseResult { options ← opts, error ← null }
 }
 
@@ -123,6 +126,21 @@ fn apply_record(mut ArgBuilder b, string value_text) → void {
 
     b.record ← value_text
     b.has_record ← true
+}
+
+fn apply_package_name(mut ArgBuilder b, string value_text) → void {
+    if b.has_package_name {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--package-name` flag")
+        return
+    }
+
+    if is_blank(value_text) {
+        set_error(mut b, "invalid_arguments", null, "`--package-name` value must not be empty")
+        return
+    }
+
+    b.package_name ← value_text
+    b.has_package_name ← true
 }
 
 fn parse_positive_int(string text) → int ∪ none {
@@ -205,15 +223,20 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
         return
     }
 
+    if flag ≡ "--package-name" {
+        apply_package_name(mut b, value_text)
+        return
+    }
+
     apply_record(mut b, value_text)
 }
 
 fn is_value_flag(string arg) → bool {
-    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
+    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--package-name" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
 }
 
 fn split_inline_flag(string arg) → list<string> ∪ none {
-    let list<string> flags ← ["--input", "--root", "--dest", "--record", "--max-bytes", "--max-depth"]
+    let list<string> flags ← ["--input", "--root", "--dest", "--record", "--package-name", "--max-bytes", "--max-depth"]
 
     for from flags let flag {
         let string prefix ← flag + "="
@@ -282,7 +305,7 @@ fn finalize_builder(ArgBuilder b) → ParseResult {
         return fail_cli("invalid_arguments", null, "missing required `--dest` path")
     }
 
-    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, dest ← b.dest, record ← b.record, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
+    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, dest ← b.dest, record ← b.record, package_name ← b.package_name, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
     return ParseResult { options ← opts, error ← null }
 }
 
@@ -404,5 +427,27 @@ describe "CLI argument parsing" {
         if err2 ≢ null {
             assert err2.reason ≡ "invalid_arguments"
         }
+    }
+
+    test "parses optional package-name and rejects blank or duplicate values" {
+        let ParseResult ok ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--package-name=demo-lib"])
+        assert ok.error ⊨ none
+        let CliOptions ∪ none opts ← ok.options
+        assert opts ≢ null
+
+        if opts ≢ null {
+            let string ∪ none pkg ← opts.package_name
+            assert pkg ≢ null
+
+            if pkg ≢ null {
+                assert pkg ≡ "demo-lib"
+            }
+        }
+
+        let ParseResult blank ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--package-name", "  "])
+        assert blank.error ⊭ none
+
+        let ParseResult dup ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--package-name", "a", "--package-name", "b"])
+        assert dup.error ⊭ none
     }
 }

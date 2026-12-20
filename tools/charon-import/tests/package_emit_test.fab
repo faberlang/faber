@@ -1,0 +1,530 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verified library emission & report test suite for `charon-import` (Issue #449).
+# Runs `tools/charon-import/src/main.fab` with `rustc`, `cargo`, and `charon` absent from PATH:
+# 1. Double-import determinism: byte-for-byte identical `faber.toml`, `src/generated.fab`,
+#    and `import-report.json` across two different destinations and input paths, with zero
+#    volatile paths inside the package or report and matching SHA-256 digests.
+# 2. Separate Faber consumer package built and executed via `faber check --lower`,
+#    `faber run`, and `faber build --target clif` with zero Rust/Charon dependency.
+# 3. Safe failure modes leaving `--dest` absent (or untouched) and zero leftover staging dirs:
+#    - malformed/unresolved call dependency
+#    - admission refusal (raw pointer parameter AND real `scalar.llbc.json` unwind)
+#    - occupied destination containing a working package/sentinel
+#    - simulated `faber check --lower` failure via a failing `faber` shim on PATH
+#    - invalid `--package-name`
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn check_tool_absent(string tool, string cwd, map<string, string> env) → void ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(["/usr/bin/env", "which", tool], opts) ⊥ null
+
+    if res ⊨ none then return
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≡ 0 {
+        throw "expected `§` to be absent from restricted PATH"(tool)
+    }
+}
+
+fn run_cmd(list<string> argv, string cwd, map<string, string> env) → RunResult ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cwd, map<string, string> env) → RunResult ⇥ string {
+    mut list<string> argv ← [fsh_bin, entry_path]
+
+    for from cli_args let arg {
+        argv.append(arg)
+    }
+
+    return run_cmd(argv, cwd, env)
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn list_entries(string path) → list<string> ⇥ string {
+    do {
+        return fs.list_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to list dir §"(path)
+    }
+}
+
+fn sha256_hex(string text) → string ⇥ string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> dig ← crypto.digest<via sha256>(raw)
+        return encoding.hex(dig)
+    }
+    catch err {
+        throw "failed to hash text: §"(err)
+    }
+}
+
+fn utf8_len(string text) → int {
+    let list<b8> raw ↤ text
+    return raw.length()
+}
+
+fn parse_object(string raw, string label) → value ⇥ string {
+    let json doc ← json_codec.parse(raw.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object"(label)
+    }
+
+    return tree
+}
+
+fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected '§', got '§'"(label, expected, actual)
+    }
+}
+
+fn expect_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "§: expected true"(label)
+    }
+}
+
+fn expect_absent(string path, string label) → void ⇥ string {
+    if fs.exists(path) or fs.is_symlink(path) {
+        throw "§: path unexpectedly exists: §"(label, path)
+    }
+}
+
+fn expect_no_stage_dirs(string parent_dir, string label) → void ⇥ string {
+    let list<string> names ← list_entries(parent_dir)
+
+    for from names let name {
+        if name.starts_with(".charon-import-stage-") or name.starts_with(".charon-import-promote-") {
+            throw "§: leftover staging directory found: §"(label, name)
+        }
+    }
+}
+
+fn t_i32() → string {
+    return «{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}»
+}
+
+fn t_raw_ptr_i32() → string {
+    return «{"Untagged":{"RawPtr":[§,"Mut"]}}»(t_i32())
+}
+
+fn span_json() → string {
+    return «{"Untagged":{"data":{"beg":{"col":0,"line":1},"end":{"col":1,"line":1},"file_id":0},"span_kind":"User"}}»
+}
+
+fn name_2(string mod_name, string fn_name) → string {
+    return «{"Untagged":{"elem":{"Ident":["§",0]},"parent":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}}}»(fn_name, mod_name)
+}
+
+fn pl(int id, string ty) → string {
+    return «{"kind":{"Local":§},"ty":§}»(id, ty)
+}
+
+fn op_copy(int id, string ty) → string {
+    return «{"Copy":[§,{}]}»(pl(id, ty))
+}
+
+fn op_i32(string dec) → string {
+    return «{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","§"]}},"ty":§}}}»(dec, t_i32())
+}
+
+fn st_assign(int id, string ty, string op) → string {
+    return «{"id":§,"kind":{"Assign":[§,{"Use":[§,"Yes"]}]}}»(id, pl(id, ty), op)
+}
+
+fn st_call(int target_id, string args_json, int dest_id, string dest_ty) → string {
+    return «{"id":§,"kind":{"Call":{"call":{"args":[§],"func":{"Regular":{"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"kind":{"Fun":§}}},"safety":"Inherit"},"dest":§}}}»(dest_id + 10, args_json, target_id, pl(dest_id, dest_ty))
+}
+
+fn fn_decl(int def_id, string mod_name, string fn_name, string inputs_json, string output_json, int arg_count, string locals_json, string stmts_json) → string {
+    let string body_json ← «{"Structured":{"arg_count":§,"body":{"span":§,"statements":[§]},"locals":{"arg_count":§,"locals":[§]},"span":§}}»(arg_count, span_json(), stmts_json, arg_count, locals_json, span_json())
+    return «{"Ok":{"body":§,"def_id":§,"generics":{"const_var_groups":[],"region_var_groups":[],"trait_clauses":[],"type_var_groups":[]},"item_meta":{"attr_info":{"attributes":[],"public":true},"is_local":true,"name":§,"opacity":"Public","span":§},"signature":{"inputs":[§],"output":§,"regions_hierarchy":[]}}}»(body_json, def_id, name_2(mod_name, fn_name), span_json(), inputs_json, output_json)
+}
+
+fn opaque_fn_decl(int def_id, string mod_name, string fn_name) → string {
+    return «{"Ok":{"body":{"Opaque":null},"def_id":§,"generics":{"const_var_groups":[],"region_var_groups":[],"trait_clauses":[],"type_var_groups":[]},"item_meta":{"attr_info":{"attributes":[],"public":false},"is_local":false,"name":§,"opacity":"Transparent","span":§},"signature":{"inputs":[§],"output":§,"regions_hierarchy":[]}}}»(def_id, name_2(mod_name, fn_name), span_json(), t_i32(), t_i32())
+}
+
+fn wrap_valid_llbc(string fun_decls_json) → string {
+    let string files ← «[{"id":0,"name":{"Local":"src/lib.rs"}}]»
+    let string target_info ← «[{"key":"aarch64-apple-darwin","value":{"target_pointer_size":8}}]»
+    let string rc ← «{"contract_checks":false,"overflow_checks":true,"ub_checks":true}»
+    return «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":§,"fun_decls":[§],"global_decls":[],"runtime_checks":§,"target_information":§,"type_decls":[]}}»(files, fun_decls_json, rc, target_info)
+}
+
+fn build_admitted_llbc() → string {
+    let string f_leaf ← fn_decl(0, "charon_pkg_demo", "leaf", t_i32(), t_i32(), 1, «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(t_i32(), t_i32()), «§,{"id":99,"kind":"Return"}»(st_assign(0, t_i32(), op_copy(1, t_i32()))))
+    let string f_mid ← fn_decl(1, "charon_pkg_demo", "mid", t_i32(), t_i32(), 1, «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(t_i32(), t_i32()), «§,{"id":99,"kind":"Return"}»(st_call(0, op_copy(1, t_i32()), 0, t_i32())))
+    let string f_root ← fn_decl(2, "charon_pkg_demo", "root", t_i32(), t_i32(), 1, «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(t_i32(), t_i32()), «§,{"id":99,"kind":"Return"}»(st_call(1, op_copy(1, t_i32()), 0, t_i32())))
+    let string f_const ← fn_decl(3, "charon_pkg_demo", "answer", "", t_i32(), 0, «{"index":0,"name":null,"ty":§}»(t_i32()), «§,{"id":99,"kind":"Return"}»(st_assign(0, t_i32(), op_i32("7"))))
+    let string f_unused_opaque ← opaque_fn_decl(4, "charon_pkg_demo", "unused_extern")
+    return wrap_valid_llbc("§,§,§,§,§"(f_leaf, f_mid, f_root, f_const, f_unused_opaque))
+}
+
+fn build_unresolved_llbc() → string {
+    let string f_bad ← fn_decl(0, "charon_pkg_demo", "broken", t_i32(), t_i32(), 1, «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§}»(t_i32(), t_i32()), «§,{"id":99,"kind":"Return"}»(st_call(999, op_copy(1, t_i32()), 0, t_i32())))
+    return wrap_valid_llbc(f_bad)
+}
+
+fn build_raw_ptr_llbc() → string {
+    let string f_ptr ← fn_decl(0, "charon_pkg_demo", "bad_ptr", t_raw_ptr_i32(), t_i32(), 1, «{"index":0,"name":null,"ty":§},{"index":1,"name":"p","ty":§}»(t_i32(), t_raw_ptr_i32()), «§,{"id":99,"kind":"Return"}»(st_assign(0, t_i32(), op_i32("0"))))
+    return wrap_valid_llbc(f_ptr)
+}
+
+fn build_provenance_json(string llbc_text) → string ⇥ string {
+    let string dig ← sha256_hex(llbc_text)
+    let int len ← utf8_len(llbc_text)
+    return «{"artifacts":{"fun_decl_count":5,"replay_llbc_bytes":§,"replay_llbc_sha256":"§","type_decl_count":0},"build":{"overflow_checks":true,"pointer_width":64,"target":"aarch64-apple-darwin"},"charon_options":{"cli_flags":["--no-dedup-serialized-ast"],"no_dedup_serialized_ast":true,"representation":"structured_llbc"},"runtime_checks":{"contract_checks":false,"overflow_checks":true,"ub_checks":true},"schema_version":"1","selection":{"include":[],"start_from":["charon_pkg_demo::root","charon_pkg_demo::answer"]},"source":{"crate_manifest_sha256":"1111111111111111111111111111111111111111111111111111111111111111","crate_name":"charon_pkg_demo","crate_source_sha256":"2222222222222222222222222222222222222222222222222222222222222222","source_id":"charon_pkg_demo@0.1.0"},"tool_versions":{"charon_version":"0.1.343"},"upstream_notice":{"notice_file":"NOTICE","notice_sha256":"3333333333333333333333333333333333333333333333333333333333333333","origin":"First-party synthetic test fixture; Apache-2.0 OR MIT"}}»(len, dig)
+}
+
+fn require_list(value obj, string key) → list<value> ⇥ string {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊭ list<value> {
+        throw "expected list field `§`"(key)
+    }
+
+    let list<value> items ↤ raw
+    return items
+}
+
+fn assert_report_fields(string report_text, string dest_a, string dest_b, string input_a, string input_b, string manifest_text, string gen_text) → void ⇥ string {
+    expect_true(¬ report_text.contains(dest_a), "report excludes dest_a")
+    expect_true(¬ report_text.contains(dest_b), "report excludes dest_b")
+    expect_true(¬ report_text.contains(input_a), "report excludes input_a")
+    expect_true(¬ report_text.contains(input_b), "report excludes input_b")
+    expect_true(¬ report_text.contains("charon-import-stage-"), "report excludes stage path")
+    let value rep ← parse_object(report_text, "import-report.json")
+    expect_eq_str(value.require_string(rep, "schema_version"), "1", "report schema_version")
+    let value src ← value.get(rep, "source")
+    expect_eq_str(value.require_string(src, "charon_version"), "0.1.343", "report source.charon_version")
+    expect_eq_str(value.require_string(src, "crate_name"), "charon_pkg_demo", "report source.crate_name")
+    expect_eq_str(value.require_string(src, "source_id"), "charon_pkg_demo@0.1.0", "report source.source_id")
+    expect_eq_str(value.require_string(src, "notice_file"), "NOTICE", "report source.notice_file")
+    expect_true(value.get(src, "digest_verified") ↦ bool ⊥ false, "report source.digest_verified")
+    let value pkg ← value.get(rep, "package")
+    expect_eq_str(value.require_string(pkg, "name"), "charon-pkg-demo", "report package.name")
+    expect_eq_str(value.require_string(pkg, "kind"), "lib", "report package.kind")
+    let value tools ← value.get(rep, "tool_settings")
+    expect_eq_str(value.require_string(tools, "tool"), "charon-import", "report tool_settings.tool")
+    expect_eq_str(value.require_string(tools, "admission_policy"), "scalar-only", "report tool_settings.admission_policy")
+    let value deps ← value.get(rep, "dependencies")
+    expect_true(value.get(deps, "complete") ↦ bool ⊥ false, "report dependencies.complete")
+    let list<value> unresolved ← require_list(rep, "unresolved_items")
+    expect_eq_int(unresolved.length(), 0, "report unresolved_items count")
+    let list<value> roots ← require_list(rep, "selected_roots")
+    expect_eq_int(roots.length(), 2, "report selected_roots count")
+    let list<value> exported ← require_list(rep, "exported_names")
+    expect_eq_int(exported.length(), 2, "report exported_names count")
+    expect_eq_str(exported[0] ↦ string ⊥ "", "kw_answer", "report exported_names[0] escaped keyword")
+    expect_eq_str(exported[1] ↦ string ⊥ "", "root", "report exported_names[1]")
+    let value mappings ← value.get(rep, "mappings")
+    expect_true(value.is_map(value.get(mappings, "items")), "report mappings.items")
+    let list<value> renames ← require_list(value.get(mappings, "items"), "exported_renames")
+    expect_true(renames.length() ≽ 1, "report mappings.items.exported_renames populated")
+    let list<value> files ← require_list(rep, "generated_files")
+    expect_eq_int(files.length(), 2, "report generated_files count")
+    expect_eq_str(value.require_string(files[0], "path"), "faber.toml", "report file 0 path")
+    expect_eq_str(value.require_string(files[0], "sha256"), sha256_hex(manifest_text), "report file 0 sha256")
+    expect_eq_str(value.require_string(files[1], "path"), "src/generated.fab", "report file 1 path")
+    expect_eq_str(value.require_string(files[1], "sha256"), sha256_hex(gen_text), "report file 1 sha256")
+}
+
+fn copy_generated_package(string src_pkg, string dst_pkg) → void ⇥ string {
+    make_dir(dst_pkg)
+    make_dir(fs.join([dst_pkg, "src"]))
+    make_dir(fs.join([dst_pkg, "src/adapters"]))
+    write_text(fs.join([dst_pkg, "faber.toml"]), read_text(fs.join([src_pkg, "faber.toml"])))
+    write_text(fs.join([dst_pkg, "src/generated.fab"]), read_text(fs.join([src_pkg, "src/generated.fab"])))
+    write_text(fs.join([dst_pkg, "import-report.json"]), read_text(fs.join([src_pkg, "import-report.json"])))
+}
+
+fn verify_consumer_no_rust(string faber_bin, string generated_pkg, string tmp_dir, map<string, string> restricted_env) → void ⇥ string {
+    let string consumer_dir ← fs.join([tmp_dir, "consumer"])
+    let string libhome ← fs.join([consumer_dir, "libhome"])
+    let string pkg_dst ← fs.join([libhome, "charon-pkg-demo"])
+    let string consumer_src ← fs.join([consumer_dir, "src"])
+    let string out_dir ← fs.join([tmp_dir, "consumer-out"])
+    make_dir(consumer_src)
+    make_dir(libhome)
+    copy_generated_package(generated_pkg, pkg_dst)
+    write_text(fs.join([consumer_dir, "faber.toml"]), «[package]↵name = "consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    write_text(fs.join([consumer_src, "main.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "charon-pkg-demo:generated" let { root, kw_answer }↵↵main {↵    console.out ⇇ "root=§ answer=§\n"(root(-42), kw_answer())↵}↵»)
+    let RunResult chk ← run_cmd([faber_bin, "check", "--lower", consumer_dir], tmp_dir, restricted_env)
+
+    if chk.status ≢ 0 {
+        throw "consumer faber check --lower failed (status §): §"(chk.status, chk.stderr + chk.stdout)
+    }
+
+    let RunResult run_res ← run_cmd([faber_bin, "run", consumer_dir], tmp_dir, restricted_env)
+    expect_eq_int(run_res.status, 0, "consumer faber run status")
+    expect_true(run_res.stdout.contains("root=-42 answer=7"), "consumer faber run output")
+    let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir], tmp_dir, restricted_env)
+    expect_eq_int(bld.status, 0, "consumer faber build --target clif status")
+    let string built_bin ← fs.join([out_dir, "consumer"])
+    expect_true(fs.exists(built_bin), "consumer native clif binary exists")
+    let RunResult exec_res ← run_cmd([built_bin], tmp_dir, restricted_env)
+    expect_eq_int(exec_res.status, 0, "consumer native binary exit status")
+    expect_eq_str(exec_res.stdout.trim(), "root=-42 answer=7", "consumer native binary output")
+}
+
+fn verify_determinism(string fsh_bin, string faber_bin, string entry_path, string tmp_dir, map<string, string> restricted_env) → string ⇥ string {
+    let string llbc_text ← build_admitted_llbc()
+    let string prov_text ← build_provenance_json(llbc_text)
+    let string input_a ← fs.join([tmp_dir, "input-a.llbc.json"])
+    let string input_b ← fs.join([tmp_dir, "input-b.llbc.json"])
+    let string prov_path ← fs.join([tmp_dir, "demo.provenance.json"])
+    let string dest_a ← fs.join([tmp_dir, "pkg-out-a"])
+    let string dest_b ← fs.join([tmp_dir, "pkg-out-b"])
+    write_text(input_a, llbc_text)
+    write_text(input_b, llbc_text)
+    write_text(prov_path, prov_text)
+    let RunResult res_a ← run_entry(fsh_bin, entry_path, ["translate", "--input", input_a, "--root", "charon_pkg_demo::root", "--root", "charon_pkg_demo::answer", "--dest", dest_a, "--record", prov_path], tmp_dir, restricted_env)
+
+    if res_a.status ≢ 0 {
+        throw "translate A failed (status §): §"(res_a.status, res_a.stderr)
+    }
+
+    let RunResult res_b ← run_entry(fsh_bin, entry_path, ["import", "--input", input_b, "--root", "charon_pkg_demo::answer", "--root", "charon_pkg_demo::root", "--dest", dest_b, "--record", prov_path], tmp_dir, restricted_env)
+
+    if res_b.status ≢ 0 {
+        throw "import B failed (status §): §"(res_b.status, res_b.stderr)
+    }
+
+    let value env_a ← parse_object(res_a.stdout, "translate A stdout")
+    expect_true(value.get(env_a, "ok") ↦ bool ⊥ false, "translate A ok")
+    expect_true(value.get(env_a, "verified") ↦ bool ⊥ false, "translate A verified")
+    expect_eq_str(value.require_string(env_a, "stage"), "verify", "translate A stage")
+    expect_eq_str(value.require_string(env_a, "package_name"), "charon-pkg-demo", "translate A package_name")
+    let string manifest_a ← read_text(fs.join([dest_a, "faber.toml"]))
+    let string manifest_b ← read_text(fs.join([dest_b, "faber.toml"]))
+    let string gen_a ← read_text(fs.join([dest_a, "src/generated.fab"]))
+    let string gen_b ← read_text(fs.join([dest_b, "src/generated.fab"]))
+    let string rep_a ← read_text(fs.join([dest_a, "import-report.json"]))
+    let string rep_b ← read_text(fs.join([dest_b, "import-report.json"]))
+    expect_eq_str(manifest_a, manifest_b, "deterministic faber.toml")
+    expect_eq_str(gen_a, gen_b, "deterministic src/generated.fab")
+    expect_eq_str(rep_a, rep_b, "deterministic import-report.json")
+    expect_true(fs.is_directory(fs.join([dest_a, "src/adapters"])), "src/adapters dir exists")
+    expect_eq_int(list_entries(fs.join([dest_a, "src/adapters"])).length(), 0, "src/adapters empty")
+    expect_no_stage_dirs(tmp_dir, "after determinism")
+    assert_report_fields(rep_a, dest_a, dest_b, input_a, input_b, manifest_a, gen_a)
+    let RunResult fmt_res ← run_cmd([faber_bin, "format", "--check", dest_a], tmp_dir, restricted_env)
+    expect_eq_int(fmt_res.status, 0, "generated package faber format --check")
+    return dest_a
+}
+
+fn verify_failures(string fsh_bin, string entry_path, string scalar_llbc, string scalar_prov, string tmp_dir, map<string, string> restricted_env) → void ⇥ string {
+    let string unresolved_path ← fs.join([tmp_dir, "unresolved.llbc.json"])
+    let string raw_ptr_path ← fs.join([tmp_dir, "raw-ptr.llbc.json"])
+    let string dest_unres ← fs.join([tmp_dir, "dest-unresolved"])
+    let string dest_ptr ← fs.join([tmp_dir, "dest-raw-ptr"])
+    let string dest_scalar ← fs.join([tmp_dir, "dest-scalar"])
+    let string dest_bad_pkg ← fs.join([tmp_dir, "dest-bad-pkg"])
+    let string dest_check_fail ← fs.join([tmp_dir, "dest-check-fail"])
+    let string existing_pkg ← fs.join([tmp_dir, "existing-pkg"])
+    let string sentinel ← fs.join([existing_pkg, "keep.fab"])
+    write_text(unresolved_path, build_unresolved_llbc())
+    write_text(raw_ptr_path, build_raw_ptr_llbc())
+    make_dir(existing_pkg)
+    write_text(sentinel, "# working package sentinel\n")
+
+    let RunResult unres_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", unresolved_path, "--root", "charon_pkg_demo::broken", "--dest", dest_unres], tmp_dir, restricted_env)
+    expect_eq_int(unres_res.status, 65, "unresolved dependency exit status")
+    let value unres_diag ← parse_object(unres_res.stderr, "unresolved dependency diagnostic")
+    expect_eq_str(value.require_string(unres_diag, "stage"), "index", "unresolved dependency stage")
+    expect_eq_str(value.require_string(unres_diag, "reason"), "dangling_id", "unresolved dependency reason")
+    expect_absent(dest_unres, "unresolved dependency")
+    expect_no_stage_dirs(tmp_dir, "unresolved dependency")
+
+    let RunResult ptr_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", raw_ptr_path, "--root", "charon_pkg_demo::bad_ptr", "--dest", dest_ptr], tmp_dir, restricted_env)
+    expect_eq_int(ptr_res.status, 65, "raw pointer admission refusal exit status")
+    let value ptr_diag ← parse_object(ptr_res.stderr, "raw pointer diagnostic")
+    expect_eq_str(value.require_string(ptr_diag, "stage"), "admit", "raw pointer stage")
+    expect_absent(dest_ptr, "raw pointer refusal")
+    expect_no_stage_dirs(tmp_dir, "raw pointer refusal")
+
+    let RunResult scalar_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", scalar_llbc, "--root", "charon_scalar_fixture::add_pair", "--dest", dest_scalar, "--record", scalar_prov], tmp_dir, restricted_env)
+    expect_eq_int(scalar_res.status, 65, "scalar unwind refusal exit status")
+    let value scalar_diag ← parse_object(scalar_res.stderr, "scalar unwind diagnostic")
+    expect_eq_str(value.require_string(scalar_diag, "stage"), "admit", "scalar unwind stage")
+    expect_eq_str(value.require_string(scalar_diag, "reason"), "nontrivial_unwind", "scalar unwind reason")
+    expect_absent(dest_scalar, "scalar unwind refusal")
+    expect_no_stage_dirs(tmp_dir, "scalar unwind refusal")
+
+    let string valid_input ← fs.join([tmp_dir, "input-a.llbc.json"])
+    let RunResult occ_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", valid_input, "--root", "charon_pkg_demo::root", "--dest", existing_pkg], tmp_dir, restricted_env)
+    expect_eq_int(occ_res.status, 64, "occupied dest exit status")
+    let value occ_diag ← parse_object(occ_res.stderr, "occupied dest diagnostic")
+    expect_eq_str(value.require_string(occ_diag, "stage"), "cli", "occupied dest stage")
+    expect_eq_str(value.require_string(occ_diag, "reason"), "destination_exists", "occupied dest reason")
+    expect_eq_str(read_text(sentinel), "# working package sentinel\n", "occupied dest sentinel intact")
+    expect_eq_int(list_entries(existing_pkg).length(), 1, "occupied dest entry count")
+
+    let RunResult bad_pkg_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", valid_input, "--root", "charon_pkg_demo::root", "--dest", dest_bad_pkg, "--package-name", "Bad_Name"], tmp_dir, restricted_env)
+    expect_eq_int(bad_pkg_res.status, 64, "invalid package name exit status")
+    let value bad_pkg_diag ← parse_object(bad_pkg_res.stderr, "invalid package name diagnostic")
+    expect_eq_str(value.require_string(bad_pkg_diag, "stage"), "emit", "invalid package name stage")
+    expect_eq_str(value.require_string(bad_pkg_diag, "reason"), "invalid_package_name", "invalid package name reason")
+    expect_absent(dest_bad_pkg, "invalid package name")
+
+    let string fail_bin ← fs.join([tmp_dir, "fail-bin"])
+    let string fake_faber ← fs.join([fail_bin, "faber"])
+    make_dir(fail_bin)
+    write_text(fake_faber, "#!/bin/sh\necho 'simulated compiler error' >&2\nexit 65\n")
+
+    do {
+        fs.set_mode(fake_faber, 493)
+    }
+    catch err {
+        throw "failed to chmod fake faber: §"(err)
+    }
+
+    mut map<string, string> fail_env ← empty
+    fail_env["PATH"] ← "§:§:/usr/bin:/bin"(fail_bin, fs.parent(fsh_bin))
+    let RunResult chk_fail_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", valid_input, "--root", "charon_pkg_demo::root", "--dest", dest_check_fail], tmp_dir, fail_env)
+    expect_eq_int(chk_fail_res.status, 70, "simulated faber check failure exit status")
+    let value chk_fail_diag ← parse_object(chk_fail_res.stderr, "simulated faber check failure diagnostic")
+    expect_eq_str(value.require_string(chk_fail_diag, "stage"), "verify", "simulated faber check failure stage")
+    expect_eq_str(value.require_string(chk_fail_diag, "reason"), "faber_check_failed", "simulated faber check failure reason")
+    expect_true(value.require_string(chk_fail_diag, "message").contains("simulated compiler error"), "simulated faber check failure message")
+    expect_absent(dest_check_fail, "simulated faber check failure")
+    expect_no_stage_dirs(tmp_dir, "simulated faber check failure")
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+main {
+    let string entry_path ← fs.resolve("tools/charon-import/src/main.fab")
+    let string scalar_llbc ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string scalar_prov ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-pkg-emit-§"(process.pid())])
+    let string restricted_bin ← fs.join([tmp_dir, "bin"])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_binary("fsh")
+        let string faber_bin ← find_binary("faber")
+        fs.create_dir(tmp_dir)
+        fs.create_dir(restricted_bin)
+        let string linked_fsh ← fs.join([restricted_bin, "fsh"])
+        let string linked_faber ← fs.join([restricted_bin, "faber"])
+        fs.create_link(fsh_bin, linked_fsh)
+        fs.create_link(faber_bin, linked_faber)
+        mut map<string, string> restricted_env ← empty
+        restricted_env["PATH"] ← restricted_bin + ":/usr/bin:/bin"
+        check_tool_absent("rustc", tmp_dir, restricted_env)
+        check_tool_absent("cargo", tmp_dir, restricted_env)
+        check_tool_absent("charon", tmp_dir, restricted_env)
+        let string generated_pkg ← verify_determinism(linked_fsh, linked_faber, entry_path, tmp_dir, restricted_env)
+        verify_consumer_no_rust(linked_faber, generated_pkg, tmp_dir, restricted_env)
+        verify_failures(linked_fsh, entry_path, scalar_llbc, scalar_prov, tmp_dir, restricted_env)
+        console.write_line("ok: charon-import package emission & verification tests passed (rustc/cargo/charon absent)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

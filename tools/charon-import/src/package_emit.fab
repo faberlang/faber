@@ -1,0 +1,912 @@
++++ toml
+locale = "en"
+
++++ faber
+# Verified standalone Faber library emitter and deterministic report writer (Issue #449).
+# Stages `faber.toml`, isolated `src/generated.fab`, empty `src/adapters/`, and
+# path-independent `import-report.json` in a fresh staging directory, verifies the staged
+# package with live `faber check --lower`, and only then promotes it to `--dest`.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+import from "./adapter"
+
+import from "./admit"
+
+import from "./diagnostic"
+
+import from "./naming"
+
+import from "./reach"
+
+import from "./validate"
+
+@ public
+const string TOOL_NAME = "charon-import"
+
+@ public
+const string TOOL_VERSION = "0.1.0"
+
+@ public
+const string REPORT_SCHEMA_VERSION = "1"
+
+@ public
+const string PACKAGE_VERSION = "0.1.0"
+
+@ public
+const string PACKAGE_EDITION = "balbus"
+
+@ public
+const string MANIFEST_FILE_NAME = "faber.toml"
+
+@ public
+const string GENERATED_REL = "src/generated.fab"
+
+@ public
+const string ADAPTERS_DIR_REL = "src/adapters"
+
+@ public
+const string REPORT_FILE_NAME = "import-report.json"
+
+@ public
+const string STAGE_EMIT = "emit"
+
+@ public
+const string STAGE_VERIFY = "verify"
+
+@ public
+const string REASON_DEST_EXISTS = "destination_exists"
+
+@ public
+const string REASON_INVALID_PACKAGE_NAME = "invalid_package_name"
+
+@ public
+const string REASON_EMPTY_EXPORTS = "empty_exports"
+
+@ public
+const string REASON_UNRESOLVED_DEPS = "unresolved_dependencies"
+
+@ public
+const string REASON_STAGE_IO = "staging_io_failed"
+
+@ public
+const string REASON_PROMOTE_IO = "promotion_io_failed"
+
+@ public
+const string REASON_CHECK_FAILED = "faber_check_failed"
+
+@ public
+const string REASON_CHECK_UNAVAILABLE = "faber_check_unavailable"
+
+@ public
+class SourceIdentity {
+    let string input_kind
+    let string charon_version
+    let string ∪ none schema_version
+    let string target
+    let int pointer_width
+    let bool overflow_checks
+    let string llbc_sha256
+    let bool digest_verified
+    let int llbc_byte_length
+    let int max_depth_seen
+    let int fun_decl_count
+    let int type_decl_count
+    let int global_decl_count
+    let string ∪ none crate_name
+    let string ∪ none source_id
+    let string ∪ none crate_manifest_sha256
+    let string ∪ none crate_source_sha256
+    let string ∪ none notice_origin
+    let string ∪ none notice_file
+    let string ∪ none notice_sha256
+}
+
+@ public
+class ToolSettings {
+    let string tool_name
+    let string tool_version
+    let string locale
+    let int max_bytes
+    let int max_depth
+    let string admission_policy
+    let list<string> faber_targets
+}
+
+@ public
+class RootSelection {
+    let string requested
+    let string typed_id
+}
+
+@ public
+class EmitRequest {
+    let string package_name
+    let string dest
+    let string locale
+    let list<RootSelection> selected_roots
+    let SourceIdentity source_identity
+    let ToolSettings tool_settings
+    let naming.ItemNameTable item_names
+    let reach.ReachGraph reach_graph
+    let admit.AdmissionReport ∪ none admission_report
+    let adapter.AdapterResolutionReport ∪ none adapter_report
+    let string generated_source
+    let string ∪ none faber_bin
+}
+
+@ public
+class GeneratedFileDigest {
+    let string path
+    let int byte_length
+    let string sha256
+}
+
+@ public
+class EmitResult {
+    let bool ok
+    let string package_name
+    let string dest
+    let string report_path
+    let list<GeneratedFileDigest> generated_files
+    let list<string> exported_names
+    let string report_sha256
+    let string report_json
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class CheckOutcome {
+    let bool ok
+    let string reason
+    let string message
+}
+
+class StageLocation {
+    let string stage_dir
+    let bool same_parent
+}
+
+@ public
+fn default_targets() → list<string> {
+    return ["clif"]
+}
+
+@ public
+fn default_tool_settings(string locale, int max_bytes, int max_depth, string admission_policy) → ToolSettings {
+    return ToolSettings { tool_name ← TOOL_NAME, tool_version ← TOOL_VERSION, locale ← locale, max_bytes ← max_bytes, max_depth ← max_depth, admission_policy ← admission_policy, faber_targets ← default_targets() }
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn opt_string_from_map(value obj, string key) → string ∪ none {
+    if obj ⊭ map<string, value> then return null
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ string then return null
+
+    let string text ← v ↦ string ⊥ ""
+
+    if text.length() ≡ 0 then return null
+
+    return text
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let item {
+        out.append(item ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn sha256_hex_text(string text) → string {
+    let list<b8> raw ↤ text
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        panic "charon-import: failed to compute SHA-256 digest: §"(err)
+    }
+}
+
+fn utf8_byte_length(string text) → int {
+    let list<b8> raw ↤ text
+    return raw.length()
+}
+
+fn ascii_lower_byte(int b) → int {
+    if b ≽ 65 and b ≼ 90 then return b + 32
+
+    return b
+}
+
+fn is_lower_alpha(int b) → bool {
+    return b ≽ 97 and b ≼ 122
+}
+
+fn is_digit_byte(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_pkg_char_byte(int b) → bool {
+    return is_lower_alpha(b) or is_digit_byte(b) or b ≡ 45
+}
+
+@ public
+fn is_valid_package_name(string name) → bool {
+    let list<b8> raw ↤ name
+
+    if raw.length() ≡ 0 or raw.length() ≻ 64 then return false
+
+    let int first ← (raw[0] ↦ u8) ↦ int
+
+    if ¬ is_lower_alpha(first) then return false
+
+    let int last ← (raw[raw.length() - 1] ↦ u8) ↦ int
+
+    if last ≡ 45 then return false
+
+    mut bool prev_dash ← false
+
+    for from raw let raw_b {
+        let int b ← (raw_b ↦ u8) ↦ int
+
+        if ¬ is_pkg_char_byte(b) then return false
+
+        if b ≡ 45 {
+            if prev_dash then return false
+
+            prev_dash ← true
+        }
+        else {
+            prev_dash ← false
+        }
+    }
+
+    return true
+}
+
+fn to_byte(int b) → b8 {
+    let u8 raw ↤ b ⊥ 0
+    return raw ↦ b8
+}
+
+fn trim_trailing_dashes(list<b8> bytes) → list<b8> {
+    mut int end ← bytes.length()
+
+    for ∞ while end ≻ 0 and (bytes[end - 1] ↦ u8) ↦ int ≡ 45 {
+        end ← end - 1
+    }
+
+    mut list<b8> out ← []
+
+    for exclusive end let i {
+        out.append(bytes[i])
+    }
+
+    return out
+}
+
+fn collect_sanitized_bytes(list<b8> bytes) → list<b8> {
+    mut list<b8> out ← []
+    mut bool prev_dash ← true
+
+    for from bytes let raw_b {
+        let int b ← ascii_lower_byte((raw_b ↦ u8) ↦ int)
+
+        if is_lower_alpha(b) or is_digit_byte(b) {
+            out.append(to_byte(b))
+            prev_dash ← false
+        }
+        elif ¬ prev_dash and out.length() ≻ 0 {
+            out.append(to_byte(45))
+            prev_dash ← true
+        }
+    }
+
+    return trim_trailing_dashes(out)
+}
+
+fn ensure_alpha_prefix(list<b8> bytes) → list<b8> {
+    if is_lower_alpha((bytes[0] ↦ u8) ↦ int) then return bytes
+
+    mut list<b8> prefixed ← [to_byte(112), to_byte(107), to_byte(103), to_byte(45)]
+
+    for from bytes let b {
+        prefixed.append(b)
+    }
+
+    return prefixed
+}
+
+fn cap_pkg_bytes(list<b8> bytes) → list<b8> {
+    if bytes.length() ≼ 64 then return bytes
+
+    mut list<b8> trimmed ← []
+
+    for exclusive 64 let i {
+        trimmed.append(bytes[i])
+    }
+
+    return trim_trailing_dashes(trimmed)
+}
+
+@ public
+fn sanitize_package_name(string raw) → string {
+    let list<b8> bytes ↤ raw
+    let list<b8> cleaned ← collect_sanitized_bytes(bytes)
+
+    if cleaned.length() ≡ 0 then return "imported-lib"
+
+    let list<b8> final_bytes ← cap_pkg_bytes(ensure_alpha_prefix(cleaned))
+
+    if final_bytes.length() ≡ 0 then return "imported-lib"
+
+    do {
+        let string result ↤ final_bytes
+        return result
+    }
+    catch err {
+        let _ ? ← err
+        return "imported-lib"
+    }
+}
+
+fn first_path_segment(string path) → string {
+    let list<string> parts ← path.split("::")
+
+    if parts.length() ≡ 0 then return ""
+
+    return parts[0]
+}
+
+@ public
+fn derive_package_name(string ∪ none requested, string ∪ none crate_name, list<string> requested_roots) → string {
+    if requested ≢ null {
+        return requested.trim()
+    }
+
+    if crate_name ≢ null and crate_name.trim().length() ≻ 0 {
+        return sanitize_package_name(crate_name)
+    }
+
+    if requested_roots.length() ≻ 0 {
+        let string head ← first_path_segment(requested_roots[0])
+
+        if head.length() ≻ 0 then return sanitize_package_name(head)
+    }
+
+    return "imported-lib"
+}
+
+@ public
+fn load_record_metadata(string ∪ none record_path) → value ∪ none {
+    if record_path ≡ null then return null
+
+    do {
+        let string raw ← fs.read_file<string>(record_path)
+        let json doc ← json_codec.parse(raw)
+        let value tree ← doc ↦ value
+
+        if tree ⊨ map<string, value> then return tree
+
+        return null
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+@ public
+fn source_identity_from_summary(validate.ValidatedInput summary, int global_decl_count, value ∪ none record_tree) → SourceIdentity {
+    let value src_obj ← when record_tree ≢ null then value.get(record_tree, "source") else null
+    let value notice_obj ← when record_tree ≢ null then value.get(record_tree, "upstream_notice") else null
+    return SourceIdentity { input_kind ← summary.input_kind, charon_version ← summary.charon_version, schema_version ← summary.schema_version, target ← summary.target, pointer_width ← summary.pointer_width, overflow_checks ← summary.overflow_checks, llbc_sha256 ← summary.sha256, digest_verified ← summary.digest_verified, llbc_byte_length ← summary.byte_length, max_depth_seen ← summary.max_depth_seen, fun_decl_count ← summary.fun_decl_count, type_decl_count ← summary.type_decl_count, global_decl_count ← global_decl_count, crate_name ← opt_string_from_map(src_obj, "crate_name"), source_id ← opt_string_from_map(src_obj, "source_id"), crate_manifest_sha256 ← opt_string_from_map(src_obj, "crate_manifest_sha256"), crate_source_sha256 ← opt_string_from_map(src_obj, "crate_source_sha256"), notice_origin ← opt_string_from_map(notice_obj, "origin"), notice_file ← opt_string_from_map(notice_obj, "notice_file"), notice_sha256 ← opt_string_from_map(notice_obj, "notice_sha256") }
+}
+
+fn format_targets_toml(list<string> targets) → string {
+    let list<string> eff ← when targets.length() ≻ 0 then targets else default_targets()
+    mut list<string> quoted ← []
+
+    for from eff let t {
+        quoted.append(«"§"»(t))
+    }
+
+    return "[§]"(quoted.join(", "))
+}
+
+@ public
+fn render_library_manifest(string package_name, string locale, list<string> targets) → string {
+    let string eff_locale ← when locale.trim().length() ≻ 0 then locale.trim() else "en"
+    mut list<string> lines ← []
+    lines.append("[package]")
+    lines.append(«name = "§"»(package_name))
+    lines.append(«version = "§"»(PACKAGE_VERSION))
+    lines.append(«edition = "§"»(PACKAGE_EDITION))
+    lines.append("")
+    lines.append("[library]")
+    lines.append(«provider = "§"»(package_name))
+    lines.append("")
+    lines.append("[paths]")
+    lines.append(«source = "src"»)
+    lines.append("")
+    lines.append("[build]")
+    lines.append(«kind = "lib"»)
+    lines.append("targets = §"(format_targets_toml(targets)))
+    lines.append("")
+    lines.append("[locale]")
+    lines.append(«locale = "§"»(eff_locale))
+    return lines.join("\n") + "\n"
+}
+
+fn sort_strings(list<string> items) → list<string> {
+    let list<string> sorted ← sort via asc from items let r {
+        return r
+    }
+
+    return sorted
+}
+
+fn sort_root_selections(list<RootSelection> items) → list<RootSelection> {
+    let list<RootSelection> sorted ← sort via asc from items let r {
+        return "§|§"(r.typed_id, r.requested)
+    }
+
+    return sorted
+}
+
+fn sort_file_digests(list<GeneratedFileDigest> items) → list<GeneratedFileDigest> {
+    let list<GeneratedFileDigest> sorted ← sort via asc from items let r {
+        return r.path
+    }
+
+    return sorted
+}
+
+fn collect_exported_names(naming.ItemNameTable table) → list<string> {
+    mut list<string> names ← []
+
+    for from table.entries let entry {
+        if entry.is_public_export {
+            names.append(entry.faber_name)
+        }
+    }
+
+    return sort_strings(names)
+}
+
+fn source_identity_to_value(SourceIdentity src) → value {
+    mut map<string, value> obj ← empty
+    obj["input_kind"] ← src.input_kind ↦ value
+    obj["charon_version"] ← src.charon_version ↦ value
+    obj["schema_version"] ← opt_str_value(src.schema_version)
+    obj["target"] ← src.target ↦ value
+    obj["pointer_width"] ← src.pointer_width ↦ value
+    obj["overflow_checks"] ← src.overflow_checks ↦ value
+    obj["llbc_sha256"] ← src.llbc_sha256 ↦ value
+    obj["digest_verified"] ← src.digest_verified ↦ value
+    obj["llbc_byte_length"] ← src.llbc_byte_length ↦ value
+    obj["max_depth_seen"] ← src.max_depth_seen ↦ value
+    obj["fun_decl_count"] ← src.fun_decl_count ↦ value
+    obj["type_decl_count"] ← src.type_decl_count ↦ value
+    obj["global_decl_count"] ← src.global_decl_count ↦ value
+    obj["crate_name"] ← opt_str_value(src.crate_name)
+    obj["source_id"] ← opt_str_value(src.source_id)
+    obj["crate_manifest_sha256"] ← opt_str_value(src.crate_manifest_sha256)
+    obj["crate_source_sha256"] ← opt_str_value(src.crate_source_sha256)
+    obj["notice_origin"] ← opt_str_value(src.notice_origin)
+    obj["notice_file"] ← opt_str_value(src.notice_file)
+    obj["notice_sha256"] ← opt_str_value(src.notice_sha256)
+    return obj ↦ value
+}
+
+fn package_meta_to_value(EmitRequest req) → value {
+    mut map<string, value> layout ← empty
+    layout["manifest"] ← MANIFEST_FILE_NAME ↦ value
+    layout["generated"] ← GENERATED_REL ↦ value
+    layout["adapters_dir"] ← ADAPTERS_DIR_REL ↦ value
+    mut map<string, value> pkg ← empty
+    pkg["name"] ← req.package_name ↦ value
+    pkg["version"] ← PACKAGE_VERSION ↦ value
+    pkg["edition"] ← PACKAGE_EDITION ↦ value
+    pkg["provider"] ← req.package_name ↦ value
+    pkg["kind"] ← "lib" ↦ value
+    pkg["locale"] ← req.locale ↦ value
+    pkg["targets"] ← str_list_to_value(req.tool_settings.faber_targets)
+    pkg["layout"] ← layout ↦ value
+    return pkg ↦ value
+}
+
+fn tool_settings_to_value(ToolSettings s) → value {
+    mut map<string, value> obj ← empty
+    obj["tool"] ← s.tool_name ↦ value
+    obj["version"] ← s.tool_version ↦ value
+    obj["locale"] ← s.locale ↦ value
+    obj["max_bytes"] ← s.max_bytes ↦ value
+    obj["max_depth"] ← s.max_depth ↦ value
+    obj["admission_policy"] ← s.admission_policy ↦ value
+    obj["targets"] ← str_list_to_value(s.faber_targets)
+    return obj ↦ value
+}
+
+fn selected_roots_to_value(list<RootSelection> selections, naming.ItemNameTable table) → value {
+    let list<RootSelection> sorted ← sort_root_selections(selections)
+    mut list<value> out ← []
+
+    for from sorted let sel {
+        let naming.ItemNameEntry ∪ none entry ← naming.lookup_item_entry(table, sel.typed_id)
+        mut map<string, value> row ← empty
+        row["requested"] ← sel.requested ↦ value
+        row["typed_id"] ← sel.typed_id ↦ value
+
+        if entry ≢ null {
+            row["faber_name"] ← entry.faber_name ↦ value
+            row["renamed"] ← entry.renamed ↦ value
+            row["rename_reason"] ← opt_str_value(entry.rename_reason)
+        }
+        else {
+            row["faber_name"] ← null
+            row["renamed"] ← false ↦ value
+            row["rename_reason"] ← null
+        }
+
+        out.append(row ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn unresolved_items_to_value(reach.ReachGraph graph) → value {
+    mut list<value> out ← []
+
+    for from graph.blockers let b {
+        mut map<string, value> row ← empty
+        row["typed_id"] ← b.typed_id ↦ value
+        row["kind"] ← b.kind ↦ value
+        row["path"] ← b.path ↦ value
+        row["category"] ← b.category ↦ value
+        row["blocker_reason"] ← opt_str_value(b.blocker_reason)
+        row["root_path"] ← str_list_to_value(b.root_path)
+        out.append(row ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn file_digests_to_value(list<GeneratedFileDigest> digests) → value {
+    let list<GeneratedFileDigest> sorted ← sort_file_digests(digests)
+    mut list<value> out ← []
+
+    for from sorted let d {
+        mut map<string, value> row ← empty
+        row["path"] ← d.path ↦ value
+        row["byte_length"] ← d.byte_length ↦ value
+        row["sha256"] ← d.sha256 ↦ value
+        out.append(row ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn mappings_to_value(EmitRequest req) → value {
+    mut map<string, value> mappings ← empty
+    mappings["items"] ← naming.name_mapping_to_value(req.item_names)
+    let adapter.AdapterResolutionReport ∪ none adp ← req.adapter_report
+    mappings["adapters"] ← when adp ≢ null then adapter.adapter_report_to_value(adp) else null
+    return mappings ↦ value
+}
+
+@ public
+fn build_import_report_value(EmitRequest req, list<GeneratedFileDigest> file_digests) → value {
+    mut map<string, value> report ← empty
+    report["schema_version"] ← REPORT_SCHEMA_VERSION ↦ value
+    report["package"] ← package_meta_to_value(req)
+    report["source"] ← source_identity_to_value(req.source_identity)
+    report["selected_roots"] ← selected_roots_to_value(req.selected_roots, req.item_names)
+    report["exported_names"] ← str_list_to_value(collect_exported_names(req.item_names))
+    report["tool_settings"] ← tool_settings_to_value(req.tool_settings)
+    report["mappings"] ← mappings_to_value(req)
+    report["dependencies"] ← reach.reach_to_value(req.reach_graph)
+    report["unresolved_items"] ← unresolved_items_to_value(req.reach_graph)
+    let admit.AdmissionReport ∪ none adm ← req.admission_report
+    report["admission"] ← when adm ≢ null then admit.admission_to_value(adm) else null
+    report["generated_files"] ← file_digests_to_value(file_digests)
+    return report ↦ value
+}
+
+@ public
+fn build_import_report_json(EmitRequest req, list<GeneratedFileDigest> file_digests) → string {
+    do {
+        let json doc ↤ build_import_report_value(req, file_digests)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize import report JSON: §"(err)
+    }
+}
+
+fn emit_failure(string package_name, string dest, string stage, string reason, string message, int exit_code) → EmitResult {
+    let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, package_name, null, message)
+    return EmitResult { ok ← false, package_name ← package_name, dest ← dest, report_path ← "", generated_files ← [], exported_names ← [], report_sha256 ← "", report_json ← "", error ← diag, exit_code ← exit_code }
+}
+
+fn trim_trailing_slashes(string path) → string {
+    mut string s ← path
+
+    for ∞ while s.length() ≻ 1 and s.ends_with("/") {
+        s ← s.slice(0, s.length() - 1) ⊥ s
+    }
+
+    return s
+}
+
+fn dest_is_occupied(string dest) → bool {
+    return fs.exists(dest) or fs.is_symlink(dest)
+}
+
+fn unique_stage_path(string base_dir, string prefix) → string {
+    let int pid ← process.pid()
+    mut int attempt ← 1
+
+    for ∞ {
+        let string candidate ← fs.join([base_dir, "§§-§"(prefix, pid, attempt)])
+
+        if ¬ fs.exists(candidate) and ¬ fs.is_symlink(candidate) {
+            return candidate
+        }
+
+        attempt ← attempt + 1
+    }
+}
+
+fn pick_stage_location(string clean_dest) → StageLocation {
+    let string parent_dir ← fs.parent(clean_dest)
+
+    if parent_dir.length() ≻ 0 and fs.exists(parent_dir) and fs.is_directory(parent_dir) {
+        return StageLocation { stage_dir ← unique_stage_path(parent_dir, ".charon-import-stage-"), same_parent ← true }
+    }
+
+    return StageLocation { stage_dir ← unique_stage_path(fs.temp_dir(), "charon-import-stage-"), same_parent ← false }
+}
+
+fn cleanup_dir(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn write_staged_files(string stage_dir, string manifest, string generated_src, string report_json) → string ∪ none {
+    let string src_dir ← fs.join([stage_dir, "src"])
+    let string adapters_dir ← fs.join([stage_dir, ADAPTERS_DIR_REL])
+
+    do {
+        fs.create_dir(stage_dir)
+        fs.create_dir(src_dir)
+        fs.create_dir(adapters_dir)
+        fs.write_file(fs.join([stage_dir, MANIFEST_FILE_NAME]), manifest)
+        fs.write_file(fs.join([stage_dir, GENERATED_REL]), generated_src)
+        fs.write_file(fs.join([stage_dir, REPORT_FILE_NAME]), report_json)
+        return null
+    }
+    catch err {
+        return "failed to write staged package files: §"(err)
+    }
+}
+
+fn summarize_check_output(string stderr_text, string stdout_text, int status) → string {
+    let string err_trim ← stderr_text.trim()
+
+    if err_trim.length() ≻ 0 {
+        return "faber check --lower failed (exit §): §"(status, err_trim)
+    }
+
+    let string out_trim ← stdout_text.trim()
+
+    if out_trim.length() ≻ 0 {
+        return "faber check --lower failed (exit §): §"(status, out_trim)
+    }
+
+    return "faber check --lower failed with exit status §"(status)
+}
+
+fn run_faber_check(string faber_bin, string stage_dir) → CheckOutcome {
+    do {
+        let value res ← process.capture([faber_bin, "check", "--lower", stage_dir])
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let string out ← value.get(res, "stdout") ↦ string ⊥ ""
+        let string err ← value.get(res, "stderr") ↦ string ⊥ ""
+
+        if status ≡ 0 {
+            return CheckOutcome { ok ← true, reason ← "", message ← "" }
+        }
+
+        return CheckOutcome { ok ← false, reason ← REASON_CHECK_FAILED, message ← summarize_check_output(err, out, status) }
+    }
+    catch spawn_err {
+        return CheckOutcome { ok ← false, reason ← REASON_CHECK_UNAVAILABLE, message ← "failed to run `§ check --lower`: §"(faber_bin, spawn_err) }
+    }
+}
+
+fn promote_staged_dir(StageLocation loc, string clean_dest) → string ∪ none {
+    if dest_is_occupied(clean_dest) {
+        return "destination already exists: §"(clean_dest)
+    }
+
+    if loc.same_parent {
+        do {
+            fs.rename(loc.stage_dir, clean_dest)
+            return null
+        }
+        catch err {
+            return "failed to promote staged package to destination: §"(err)
+        }
+    }
+
+    let string parent_dir ← fs.parent(clean_dest)
+
+    do {
+        if parent_dir.length() ≻ 0 and ¬ fs.exists(parent_dir) {
+            fs.create_dir(parent_dir)
+        }
+
+        fs.rename(loc.stage_dir, clean_dest)
+        return null
+    }
+    catch rename_err {
+        let _ ? ← rename_err
+        return copy_promote_cross_device(loc.stage_dir, clean_dest)
+    }
+}
+
+fn copy_promote_cross_device(string stage_dir, string clean_dest) → string ∪ none {
+    let string parent_dir ← fs.parent(clean_dest)
+    let string sib_stage ← unique_stage_path(parent_dir, ".charon-import-promote-")
+
+    do {
+        fs.create_dir(sib_stage)
+        fs.create_dir(fs.join([sib_stage, "src"]))
+        fs.create_dir(fs.join([sib_stage, ADAPTERS_DIR_REL]))
+        fs.copy(fs.join([stage_dir, MANIFEST_FILE_NAME]), fs.join([sib_stage, MANIFEST_FILE_NAME]))
+        fs.copy(fs.join([stage_dir, GENERATED_REL]), fs.join([sib_stage, GENERATED_REL]))
+        fs.copy(fs.join([stage_dir, REPORT_FILE_NAME]), fs.join([sib_stage, REPORT_FILE_NAME]))
+
+        if dest_is_occupied(clean_dest) {
+            cleanup_dir(sib_stage)
+            return "destination already exists: §"(clean_dest)
+        }
+
+        fs.rename(sib_stage, clean_dest)
+        cleanup_dir(stage_dir)
+        return null
+    }
+    catch err {
+        cleanup_dir(sib_stage)
+        return "failed to promote staged package across filesystems: §"(err)
+    }
+}
+
+@ public
+fn validate_emit_preconditions(EmitRequest req, string clean_dest) → EmitResult ∪ none {
+    if ¬ is_valid_package_name(req.package_name) {
+        return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_INVALID_PACKAGE_NAME, "invalid package name `§`; expected lowercase ASCII `[a-z][a-z0-9-]*` without leading/trailing/repeated hyphens"(req.package_name), diagnostic.EXIT_USAGE)
+    }
+
+    if dest_is_occupied(req.dest) or dest_is_occupied(clean_dest) {
+        return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_DEST_EXISTS, "destination already exists: §"(clean_dest), diagnostic.EXIT_USAGE)
+    }
+
+    if ¬ req.reach_graph.complete {
+        return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_UNRESOLVED_DEPS, "cannot emit package with § unresolved dependency blocker(s)"(req.reach_graph.blockers.length()), diagnostic.EXIT_DATA_ERR)
+    }
+
+    if collect_exported_names(req.item_names).length() ≡ 0 {
+        return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_EMPTY_EXPORTS, "cannot emit package with no public exported items", diagnostic.EXIT_DATA_ERR)
+    }
+
+    return null
+}
+
+@ public
+fn emit_verified_package(EmitRequest req) → EmitResult {
+    let string clean_dest ← trim_trailing_slashes(req.dest)
+    let EmitResult ∪ none pre_err ← validate_emit_preconditions(req, clean_dest)
+
+    if pre_err ≢ null then return pre_err
+
+    let list<string> exported ← collect_exported_names(req.item_names)
+    let string manifest ← render_library_manifest(req.package_name, req.locale, req.tool_settings.faber_targets)
+    let list<GeneratedFileDigest> file_digests ← sort_file_digests([GeneratedFileDigest { path ← MANIFEST_FILE_NAME, byte_length ← utf8_byte_length(manifest), sha256 ← sha256_hex_text(manifest) }, GeneratedFileDigest { path ← GENERATED_REL, byte_length ← utf8_byte_length(req.generated_source), sha256 ← sha256_hex_text(req.generated_source) }])
+    let string report_json ← build_import_report_json(req, file_digests)
+    let string report_sha256 ← sha256_hex_text(report_json)
+    let StageLocation loc ← pick_stage_location(clean_dest)
+    let string ∪ none write_err ← write_staged_files(loc.stage_dir, manifest, req.generated_source, report_json)
+
+    if write_err ≢ null {
+        cleanup_dir(loc.stage_dir)
+        return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_STAGE_IO, write_err, diagnostic.EXIT_IO)
+    }
+
+    let string faber_bin ← when req.faber_bin ≢ null then req.faber_bin else "faber"
+    let CheckOutcome checked ← run_faber_check(faber_bin, loc.stage_dir)
+
+    if ¬ checked.ok {
+        cleanup_dir(loc.stage_dir)
+        return emit_failure(req.package_name, clean_dest, STAGE_VERIFY, checked.reason, checked.message, diagnostic.EXIT_VERIFY)
+    }
+
+    if dest_is_occupied(req.dest) or dest_is_occupied(clean_dest) {
+        cleanup_dir(loc.stage_dir)
+        return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_DEST_EXISTS, "destination already exists: §"(clean_dest), diagnostic.EXIT_USAGE)
+    }
+
+    let string ∪ none promo_err ← promote_staged_dir(loc, clean_dest)
+
+    if promo_err ≢ null {
+        cleanup_dir(loc.stage_dir)
+        return emit_failure(req.package_name, clean_dest, STAGE_EMIT, REASON_PROMOTE_IO, promo_err, diagnostic.EXIT_IO)
+    }
+
+    return EmitResult { ok ← true, package_name ← req.package_name, dest ← clean_dest, report_path ← fs.join([clean_dest, REPORT_FILE_NAME]), generated_files ← file_digests, exported_names ← exported, report_sha256 ← report_sha256, report_json ← report_json, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
++++ faber test
+describe "package name validation and derivation" {
+    test "validates strict lowercase package names" {
+        assert is_valid_package_name("demo-lib")
+        assert is_valid_package_name("a")
+        assert is_valid_package_name("calendar2026")
+        assert ¬ is_valid_package_name("")
+        assert ¬ is_valid_package_name("-demo")
+        assert ¬ is_valid_package_name("demo-")
+        assert ¬ is_valid_package_name("demo--lib")
+        assert ¬ is_valid_package_name("Demo")
+        assert ¬ is_valid_package_name("demo_lib")
+        assert ¬ is_valid_package_name("demo/lib")
+        assert ¬ is_valid_package_name("123lib")
+    }
+
+    test "sanitizes Rust crate and root names deterministically" {
+        assert sanitize_package_name("charon_scalar_fixture") ≡ "charon-scalar-fixture"
+        assert sanitize_package_name("MyCrate::Sub__Mod") ≡ "mycrate-sub-mod"
+        assert sanitize_package_name("42crate") ≡ "pkg-42crate"
+        assert sanitize_package_name("___") ≡ "imported-lib"
+        assert derive_package_name(null, "charon_scalar_fixture", ["x::y"]) ≡ "charon-scalar-fixture"
+        assert derive_package_name(null, null, ["demo_mod::root"]) ≡ "demo-mod"
+        assert derive_package_name("custom-pkg", "ignored", ["a::b"]) ≡ "custom-pkg"
+    }
+
+    test "renders canonical library manifest" {
+        let string toml_text ← render_library_manifest("demo-lib", "en", ["clif"])
+        assert toml_text.contains(«name = "demo-lib"»)
+        assert toml_text.contains(«provider = "demo-lib"»)
+        assert toml_text.contains(«kind = "lib"»)
+        assert toml_text.contains(«targets = ["clif"]»)
+        assert toml_text.contains(«locale = "en"»)
+    }
+}

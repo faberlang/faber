@@ -1,0 +1,456 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end Unicode scalar `char` lowering tests (Issue #451).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `lower_scalar.fab`,
+# `lower_branch.fab`, and `lower_char.fab` into a temp directory with a driver
+# harness (respecting E0570), then:
+# 1. Verifies decoding and lowering of Charon 0.1.343 `Scalar::Char`, `Char`
+#    constants, `PartialEq<char>::ne` / `eq` calls with `&char` `Ref` arguments
+#    (matching `fixtures/charon/hamming/specialized.llbc.json`), `BinaryOp`
+#    comparisons (`Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`), `char` `Switch` /
+#    `SwitchInt`, Boolean branch lexer predicate `is_ident_start`, and explicit
+#    `u32 -> char` / `char -> u32` casts.
+# 2. Exercises `U+0000` (0), `'a'` (97), `'λ'` (955), `U+D7FF` (55295),
+#    `U+E000` (57344), `U+10000` (65536), `'🦀'` (129408), `U+10FFFF` (1114111),
+#    AND invalid values on both sides of the surrogate gap (`U+D800` = 55296,
+#    `U+DFFF` = 57343) plus `U+110000` (1114112) and `u32::MAX` (4294967295).
+# 3. Verifies generated `.fab` passes `faber check --lower`, `faber format --check`,
+#    AND executes identically on both `faber run` and `fsh` — including runtime
+#    rejection of invalid scalars without U+FFFD replacement or numeric-text parsing.
+# 4. Verifies import-time fail-closed stage "lower" diagnostics and structured
+#    `CharMappingMetadata` JSON output.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn read_text_file(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn assert_eq(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§ mismatch:\nactual:   §\nexpected: §"(label, actual, expected)
+    }
+}
+
+fn assert_true(bool cond, string label) → void ⇥ string {
+    if ¬ cond {
+        throw "assertion failed: §"(label)
+    }
+}
+
+fn write_driver(string driver_path, string out_fab_path, string hamming_path) → void ⇥ string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "norma:value"»)
+    lines.append(«import from "./index"»)
+    lines.append(«import from "./lower_char"»)
+    lines.append(«import from "./naming"»)
+    lines.append("")
+    lines.append("fn parse_doc(string raw) → value {")
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad json: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn must_lower(string raw, string fun_id) → lower_char.CharFn {")
+    lines.append("    let value root ← parse_doc(raw)")
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append(«    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")»)
+    lines.append("    let lower_char.CharLowerResult res ← lower_char.lower_char_function(root, idx, names, fun_id, true)")
+    lines.append("    let lower_char.CharFn ∪ none func ← res.func")
+    lines.append("")
+    lines.append("    if ¬ res.ok or func ≡ null {")
+    lines.append(«        let string msg ← when res.error ≢ null then "§: §"(res.error.reason, res.error.message) else "unknown"»)
+    lines.append(«        panic "expected lower ok for §, got §"(fun_id, msg)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    return func")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn must_reject(string raw, string fun_id, string expected_reason) → void {")
+    lines.append("    let value root ← parse_doc(raw)")
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append(«    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")»)
+    lines.append("    let lower_char.CharLowerResult res ← lower_char.lower_char_function(root, idx, names, fun_id, true)")
+    lines.append("")
+    lines.append("    if res.ok or res.error ≡ null {")
+    lines.append(«        panic "expected rejection (§) for §"(expected_reason, fun_id)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    if res.error.reason ≢ expected_reason {")
+    lines.append(«        panic "wrong reason for §: got §, want §"(fun_id, res.error.reason, expected_reason)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn must_reject_const(string raw, string expected_reason) → void {")
+    lines.append("    let lower_char.CharConstResult res ← lower_char.decode_char_constant(parse_doc(raw), «fun:0», null)")
+    lines.append("")
+    lines.append("    if res.const_val ≢ null or res.error ≡ null {")
+    lines.append(«        panic "expected const rejection (§)"(expected_reason)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    if res.error.reason ≢ expected_reason {")
+    lines.append(«        panic "wrong const reason: got §, want §"(res.error.reason, expected_reason)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "failed to write §: §"(path, err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn read_file_str(string path) → string {")
+    lines.append("    do {")
+    lines.append("        return fs.read_file<string>(path)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "failed to read §: §"(path, err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn verify_hamming_fixture() → void {")
+    lines.append(«    let value root ← parse_doc(read_file_str("§"))»(hamming_path))
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append(«    let index.DeclEntry ∪ none ne_entry ← index.lookup_entry(idx, "fun:6")»)
+    lines.append("")
+    lines.append("    if ne_entry ≡ null {")
+    lines.append(«        panic "missing fun:6 PartialEq<char>::ne in hamming fixture"»)
+    lines.append("    }")
+    lines.append("")
+    lines.append(«    if ¬ ne_entry.path.contains("ne") or ¬ ne_entry.path.contains("char") {»)
+    lines.append(«        panic "unexpected fun:6 path: §"(ne_entry.path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn char_cmp_json(string fn_name, string op) → string {")
+    lines.append(«    return «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":"Char"}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":2,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":1,"name":"a","ty":{"Untagged":{"Scalar":"Char"}}},{"index":2,"name":"b","ty":{"Untagged":{"Scalar":"Char"}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"BinaryOp":["§",{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}},{}]},{"Copy":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":"Char"}}},{}]}]}]}},{"id":2,"kind":"Return"}]}}}}}]}}»(fn_name, op)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("fn cast_const_json(string lit) → string {")
+    lines.append(«    return «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["bad_cast",0]},"parent":null}}},"signature":{"inputs":[],"output":{"Untagged":{"Scalar":"Char"}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":0,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":"Char"}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Char"}}},{"UnaryOp":[{"Cast":{"Scalar":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},{"Untagged":{"Scalar":"Char"}}]}},{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U32","§"]}},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}}}}]}]}},{"id":2,"kind":"Return"}]}}}}}]}}»(lit)»)
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append("    verify_hamming_fixture()")
+    lines.append("")
+    lines.append(«    let lower_char.CharFn f_eq ← must_lower(char_cmp_json("char_eq", "Eq"), "fun:0")»)
+    lines.append(«    let lower_char.CharFn f_ne ← must_lower(char_cmp_json("char_ne", "Ne"), "fun:0")»)
+    lines.append(«    let lower_char.CharFn f_lt ← must_lower(char_cmp_json("char_lt", "Lt"), "fun:0")»)
+    lines.append(«    let lower_char.CharFn f_le ← must_lower(char_cmp_json("char_le", "Le"), "fun:0")»)
+    lines.append(«    let lower_char.CharFn f_gt ← must_lower(char_cmp_json("char_gt", "Gt"), "fun:0")»)
+    lines.append(«    let lower_char.CharFn f_ge ← must_lower(char_cmp_json("char_ge", "Ge"), "fun:0")»)
+    lines.append("")
+    lines.append(«    let string ref_ne_raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["char_ref_ne",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":"Char"}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":2,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":1,"name":"a","ty":{"Untagged":{"Scalar":"Char"}}},{"index":2,"name":"b","ty":{"Untagged":{"Scalar":"Char"}}},{"index":3,"name":null,"ty":{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Scalar":"Char"}},"Shared"]}}},{"index":4,"name":null,"ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":"Char"}},"Shared"]}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"StorageLive":3}},{"id":2,"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Scalar":"Char"}},"Shared"]}}},{"Ref":{"kind":"Shared","place":{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}}}}]}},{"id":3,"kind":{"StorageLive":4}},{"id":4,"kind":{"Assign":[{"kind":{"Local":4},"ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":"Char"}},"Shared"]}}},{"Ref":{"kind":"Shared","place":{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":"Char"}}}}}]}},{"id":5,"kind":{"Call":{"call":{"func":{"Regular":{"fun_id":1}},"args":[{"Move":{"kind":{"Local":3},"ty":{"Untagged":{"Ref":[{"Body":0},{"Untagged":{"Scalar":"Char"}},"Shared"]}}}},{"Move":{"kind":{"Local":4},"ty":{"Untagged":{"Ref":[{"Body":1},{"Untagged":{"Scalar":"Char"}},"Shared"]}}}}],"dest":{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}}}}}},{"id":6,"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":false,"opacity":"Foreign","name":{"Untagged":{"elem":{"Ident":["ne",0]},"parent":{"Untagged":{"elem":{"Impl":{"Trait":{"impl_id":5,"impl_trait":{"Untagged":{"skip_binder":{"id":6,"generics":{"types":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":"Char"}}]}}}}}}},"parent":{"Untagged":{"elem":{"Ident":["impls",0]},"parent":{"Untagged":{"elem":{"Ident":["cmp",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}}}}}},"signature":{"inputs":[{"Untagged":{"Ref":[{"Var":{"Bound":[0,0]}},{"Untagged":{"Scalar":"Char"}},"Shared"]}},{"Untagged":{"Ref":[{"Var":{"Bound":[0,1]}},{"Untagged":{"Scalar":"Char"}},"Shared"]}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":"Opaque"}}],"trait_decls":[{"Ok":{"def_id":6,"item_meta":{"is_local":false,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["PartialEq",0]},"parent":{"Untagged":{"elem":{"Ident":["cmp",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}},"generics":{}}}]}}»»)
+    lines.append(«    let lower_char.CharFn f_ref_ne ← must_lower(ref_ne_raw, "fun:0")»)
+    lines.append("")
+    lines.append(«    let string ident_raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["is_ident_start",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Scalar":"Char"}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":1,"name":"c","ty":{"Untagged":{"Scalar":"Char"}}},{"index":2,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":3,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":4,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":5,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":6,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"Assign":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":"Bool"}}},{"BinaryOp":["Ge",{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}},{}]},{"Const":{"Untagged":{"kind":{"Char":"a"},"ty":{"Untagged":{"Scalar":"Char"}}}}}]}]}},{"id":2,"kind":{"Switch":{"If":[{"Copy":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":"Bool"}}},{}]},[{"id":3,"kind":{"Assign":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Bool"}}},{"BinaryOp":["Le",{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}},{}]},{"Const":{"Untagged":{"kind":{"Char":"z"},"ty":{"Untagged":{"Scalar":"Char"}}}}}]}]}},{"id":4,"kind":{"Switch":{"If":[{"Copy":[{"kind":{"Local":3},"ty":{"Untagged":{"Scalar":"Bool"}}},{}]},[{"id":5,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":true},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":6,"kind":"Return"}],[]]}}}],[]]}}},{"id":7,"kind":{"Switch":{"SwitchInt":[{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}},{}]},[[{"Untagged":{"kind":{"Char":"_"},"ty":{"Untagged":{"Scalar":"Char"}}}},[{"id":8,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":true},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":9,"kind":"Return"}]],[{"Untagged":{"kind":{"Char":"λ"},"ty":{"Untagged":{"Scalar":"Char"}}}},[{"id":10,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":true},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":11,"kind":"Return"}]],[{"Untagged":{"kind":{"Char":"🦀"},"ty":{"Untagged":{"Scalar":"Char"}}}},[{"id":12,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":true},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":13,"kind":"Return"}]]],[{"id":14,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":false},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":15,"kind":"Return"}]]}}}]}}}}}]}}»»)
+    lines.append(«    let lower_char.CharFn f_ident ← must_lower(ident_raw, "fun:0")»)
+    lines.append("")
+    lines.append(«    let string cast_rt_raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["cast_u32_char",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}],"output":{"Untagged":{"Scalar":"Char"}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":"Char"}}},{"index":1,"name":"cp","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Char"}}},{"UnaryOp":[{"Cast":{"Scalar":[{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}},{"Untagged":{"Scalar":"Char"}}]}},{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{}]}]}]}},{"id":2,"kind":"Return"}]}}}}}]}}»»)
+    lines.append(«    let lower_char.CharFn f_cast ← must_lower(cast_rt_raw, "fun:0")»)
+    lines.append("")
+    lines.append(«    let string cast_round_raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["char_code",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Scalar":"Char"}}],"output":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{"index":1,"name":"c","ty":{"Untagged":{"Scalar":"Char"}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{"UnaryOp":[{"Cast":{"Scalar":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}]}},{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}},{}]}]}]}},{"id":2,"kind":"Return"}]}}}}}]}}»»)
+    lines.append(«    let lower_char.CharFn f_code ← must_lower(cast_round_raw, "fun:0")»)
+    lines.append("")
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Char":""},"ty":{"Untagged":{"Scalar":"Char"}}}}», "invalid_char_constant")»)
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Char":"65"},"ty":{"Untagged":{"Scalar":"Char"}}}}», "invalid_char_constant")»)
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Char":"0x41"},"ty":{"Untagged":{"Scalar":"Char"}}}}», "invalid_char_constant")»)
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Char":55296},"ty":{"Untagged":{"Scalar":"Char"}}}}», "char_surrogate_code_point")»)
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Char":57343},"ty":{"Untagged":{"Scalar":"Char"}}}}», "char_surrogate_code_point")»)
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Char":1114112},"ty":{"Untagged":{"Scalar":"Char"}}}}», "char_out_of_range")»)
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Char":4294967295},"ty":{"Untagged":{"Scalar":"Char"}}}}», "char_out_of_range")»)
+    lines.append(«    must_reject_const(«{"Untagged":{"kind":{"Integer":{"Unsigned":["U32","65"]}},"ty":{"Untagged":{"Scalar":"Char"}}}}», "incompatible_type")»)
+    lines.append("")
+    lines.append(«    must_reject(cast_const_json("55296"), "fun:0", "char_surrogate_code_point")»)
+    lines.append(«    must_reject(cast_const_json("57343"), "fun:0", "char_surrogate_code_point")»)
+    lines.append(«    must_reject(cast_const_json("1114112"), "fun:0", "char_out_of_range")»)
+    lines.append(«    must_reject(cast_const_json("4294967295"), "fun:0", "char_out_of_range")»)
+    lines.append("")
+    lines.append(«    let string dup_sw_raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["bad_sw",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Scalar":"Char"}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":1,"name":"c","ty":{"Untagged":{"Scalar":"Char"}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"Switch":{"SwitchInt":[{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}},{}]},[[{"Untagged":{"kind":{"Char":"a"},"ty":{"Untagged":{"Scalar":"Char"}}}},[{"id":2,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":true},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":3,"kind":"Return"}]],[{"Untagged":{"kind":{"Char":"a"},"ty":{"Untagged":{"Scalar":"Char"}}}},[{"id":4,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":false},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":5,"kind":"Return"}]]],[{"id":6,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"Use":[{"Const":{"Untagged":{"kind":{"Bool":false},"ty":{"Untagged":{"Scalar":"Bool"}}}}}]}]}},{"id":7,"kind":"Return"}]]}}}]}}}}}]}}»»)
+    lines.append(«    must_reject(dup_sw_raw, "fun:0", "unsupported_switch_selector")»)
+    lines.append("")
+    lines.append(«    let string mix_cmp_raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["mix_cmp",0]},"parent":null}}},"signature":{"inputs":[{"Untagged":{"Scalar":"Char"}},{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}],"output":{"Untagged":{"Scalar":"Bool"}}},"generics":{},"body":{"Structured":{"locals":{"arg_count":2,"locals":[{"index":0,"name":null,"ty":{"Untagged":{"Scalar":"Bool"}}},{"index":1,"name":"a","ty":{"Untagged":{"Scalar":"Char"}}},{"index":2,"name":"b","ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}}]},"body":{"statements":[{"id":0,"kind":{"StorageLive":0}},{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":"Bool"}}},{"BinaryOp":["Eq",{"Copy":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":"Char"}}},{}]},{"Copy":[{"kind":{"Local":2},"ty":{"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}}},{}]}]}]}},{"id":2,"kind":"Return"}]}}}}}]}}»»)
+    lines.append(«    must_reject(mix_cmp_raw, "fun:0", "incompatible_type")»)
+    lines.append("")
+    lines.append("    let string meta_json ← lower_char.char_mapping_to_json(f_ident.mapping)")
+    lines.append(«    if ¬ meta_json.contains("unicode_scalar_value") or ¬ meta_json.contains("validate_unicode_scalar") or ¬ meta_json.contains("function_entry_param") or ¬ meta_json.contains("import_constant_decode") or ¬ meta_json.contains("import_switch_selector_decode") {»)
+    lines.append(«        panic "mapping metadata missing expected fields: §"(meta_json)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let string cast_meta ← lower_char.char_mapping_to_json(f_cast.mapping)")
+    lines.append(«    if ¬ cast_meta.contains("explicit_u32_to_char_cast") {»)
+    lines.append(«        panic "cast mapping missing explicit_u32_to_char_cast: §"(cast_meta)»)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    let string mod_src ← lower_char.render_char_module_with_helpers([f_eq, f_ne, f_lt, f_le, f_gt, f_ge, f_ref_ne, f_ident, f_cast, f_code])")
+    lines.append(«    write_out("§", mod_src)»(out_fab_path))
+    lines.append(«    console.out ⇇ "driver_ok\n"»)
+    lines.append("}")
+    write_text(driver_path, lines.join("\n") + "\n")
+}
+
+fn write_runtime_harness(string path, string mod_path, string mod_content) → void ⇥ string {
+    let _ ? ← mod_path
+    mut list<string> lines ← []
+    lines.append(mod_content.trim())
+    lines.append("")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append("fn try_char_from_u32(u32 cp) → string {")
+    lines.append("    do {")
+    lines.append("        let u32 v ← char_from_u32(cp)")
+    lines.append(«        return "ok:§"(v)»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        return "err"»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    console.out ⇇ "eq_0=§\n"(char_eq(0, 0))»)
+    lines.append(«    console.out ⇇ "eq_crab=§\n"(char_eq(129408, 129408))»)
+    lines.append(«    console.out ⇇ "ne_a_lam=§\n"(char_ne(97, 955))»)
+    lines.append(«    console.out ⇇ "ref_ne_a_lam=§\n"(char_ref_ne(97, 955))»)
+    lines.append(«    console.out ⇇ "ref_ne_crab_same=§\n"(char_ref_ne(129408, 129408))»)
+    lines.append(«    console.out ⇇ "lt_0_a=§\n"(char_lt(0, 97))»)
+    lines.append(«    console.out ⇇ "lt_a_lam=§\n"(char_lt(97, 955))»)
+    lines.append(«    console.out ⇇ "lt_lam_d7ff=§\n"(char_lt(955, 55295))»)
+    lines.append(«    console.out ⇇ "lt_d7ff_e000=§\n"(char_lt(55295, 57344))»)
+    lines.append(«    console.out ⇇ "lt_e000_10000=§\n"(char_lt(57344, 65536))»)
+    lines.append(«    console.out ⇇ "lt_10000_crab=§\n"(char_lt(65536, 129408))»)
+    lines.append(«    console.out ⇇ "lt_crab_max=§\n"(char_lt(129408, 1114111))»)
+    lines.append(«    console.out ⇇ "le_d7ff_d7ff=§\n"(char_le(55295, 55295))»)
+    lines.append(«    console.out ⇇ "gt_max_e000=§\n"(char_gt(1114111, 57344))»)
+    lines.append(«    console.out ⇇ "ge_e000_d7ff=§\n"(char_ge(57344, 55295))»)
+    lines.append(«    console.out ⇇ "ident_a=§\n"(is_ident_start(97))»)
+    lines.append(«    console.out ⇇ "ident_z=§\n"(is_ident_start(122))»)
+    lines.append(«    console.out ⇇ "ident_us=§\n"(is_ident_start(95))»)
+    lines.append(«    console.out ⇇ "ident_lam=§\n"(is_ident_start(955))»)
+    lines.append(«    console.out ⇇ "ident_crab=§\n"(is_ident_start(129408))»)
+    lines.append(«    console.out ⇇ "ident_0=§\n"(is_ident_start(0))»)
+    lines.append(«    console.out ⇇ "ident_d7ff=§\n"(is_ident_start(55295))»)
+    lines.append(«    console.out ⇇ "ident_e000=§\n"(is_ident_start(57344))»)
+    lines.append(«    console.out ⇇ "ident_max=§\n"(is_ident_start(1114111))»)
+    lines.append(«    console.out ⇇ "code_crab=§\n"(char_code(129408))»)
+    lines.append(«    console.out ⇇ "cast_0=§\n"(cast_u32_char(0))»)
+    lines.append(«    console.out ⇇ "cast_d7ff=§\n"(cast_u32_char(55295))»)
+    lines.append(«    console.out ⇇ "cast_e000=§\n"(cast_u32_char(57344))»)
+    lines.append(«    console.out ⇇ "cast_crab=§\n"(cast_u32_char(129408))»)
+    lines.append(«    console.out ⇇ "cast_max=§\n"(cast_u32_char(1114111))»)
+    lines.append(«    console.out ⇇ "v_d800=§\n"(try_char_from_u32(55296))»)
+    lines.append(«    console.out ⇇ "v_dfff=§\n"(try_char_from_u32(57343))»)
+    lines.append(«    console.out ⇇ "v_110000=§\n"(try_char_from_u32(1114112))»)
+    lines.append(«    console.out ⇇ "v_u32max=§\n"(try_char_from_u32(4294967295))»)
+    lines.append("}")
+    write_text(path, lines.join("\n") + "\n")
+}
+
+fn write_trap_probe(string path, string mod_content, string call_expr) → void ⇥ string {
+    mut list<string> lines ← []
+    lines.append(mod_content.trim())
+    lines.append("")
+    lines.append(«import from "norma:console"»)
+    lines.append("")
+    lines.append("main {")
+    lines.append(«    console.out ⇇ "§\n"(§)»("§", call_expr))
+    lines.append("}")
+    write_text(path, lines.join("\n") + "\n")
+}
+
+fn verify_trap_case(string faber_bin, string fsh_bin, string tmp_dir, string mod_content, string label, string call_expr) → void ⇥ string {
+    let string probe_path ← "§/trap_§.fab"(tmp_dir, label)
+    write_trap_probe(probe_path, mod_content, call_expr)
+    let RunResult frun ← run_cmd([faber_bin, "run", probe_path])
+    assert_true(frun.status ≢ 0, "faber run should reject invalid scalar §"(label))
+    let RunResult srun ← run_cmd([fsh_bin, probe_path])
+    assert_true(srun.status ≢ 0, "fsh should reject invalid scalar §"(label))
+}
+
+fn strip_engine_line(string raw) → string {
+    mut list<string> kept ← []
+
+    for from raw.split("\n") let line {
+        if ¬ line.starts_with("engine:") and line.trim().length() ≻ 0 {
+            kept.append(line.trim())
+        }
+    }
+
+    return kept.join("\n")
+}
+
+fn run_suite() → void ⇥ string {
+    let string faber_bin ← find_binary("faber")
+    let string fsh_bin ← find_binary("fsh")
+    let string tmp_dir ← "tools/charon-import/tests/.tmp_lower_char_test"
+    cleanup_temp(tmp_dir)
+    make_dir(tmp_dir)
+    let list<string> src_files ← ["diagnostic.fab", "index.fab", "naming.fab", "lower_scalar.fab", "lower_branch.fab", "lower_char.fab"]
+
+    for from src_files let fname {
+        copy_text_file("tools/charon-import/src/§"(fname), "§/§"(tmp_dir, fname))
+    }
+
+    let string driver_path ← "§/driver.fab"(tmp_dir)
+    let string out_mod_path ← "§/lowered_char.fab"(tmp_dir)
+    write_driver(driver_path, out_mod_path, "fixtures/charon/hamming/specialized.llbc.json")
+    let RunResult drv_res ← run_cmd([fsh_bin, driver_path])
+
+    if drv_res.status ≢ 0 {
+        throw "driver failed (exit §):\nstdout: §\nstderr: §"(drv_res.status, drv_res.stdout, drv_res.stderr)
+    }
+
+    assert_true(drv_res.stdout.contains("driver_ok"), "driver did not emit driver_ok")
+    let RunResult chk_res ← run_cmd([faber_bin, "check", "--lower", out_mod_path])
+
+    if chk_res.status ≢ 0 {
+        throw "generated module failed faber check --lower:\n§\n§"(chk_res.stdout, chk_res.stderr)
+    }
+
+    let RunResult fmt_res ← run_cmd([faber_bin, "format", "--check", out_mod_path])
+
+    if fmt_res.status ≢ 0 {
+        throw "generated module failed faber format --check:\n§\n§"(fmt_res.stdout, fmt_res.stderr)
+    }
+
+    let string mod_content ← read_text_file(out_mod_path)
+    let string run_path ← "§/runtime_harness.fab"(tmp_dir)
+    write_runtime_harness(run_path, out_mod_path, mod_content)
+    let RunResult frun ← run_cmd([faber_bin, "run", run_path])
+
+    if frun.status ≢ 0 {
+        throw "runtime harness failed on faber run:\n§\n§"(frun.stdout, frun.stderr)
+    }
+
+    let RunResult srun ← run_cmd([fsh_bin, run_path])
+
+    if srun.status ≢ 0 {
+        throw "runtime harness failed on fsh:\n§\n§"(srun.stdout, srun.stderr)
+    }
+
+    let string expected ← "eq_0=true\neq_crab=true\nne_a_lam=true\nref_ne_a_lam=true\nref_ne_crab_same=false\nlt_0_a=true\nlt_a_lam=true\nlt_lam_d7ff=true\nlt_d7ff_e000=true\nlt_e000_10000=true\nlt_10000_crab=true\nlt_crab_max=true\nle_d7ff_d7ff=true\ngt_max_e000=true\nge_e000_d7ff=true\nident_a=true\nident_z=true\nident_us=true\nident_lam=true\nident_crab=true\nident_0=false\nident_d7ff=false\nident_e000=false\nident_max=false\ncode_crab=129408\ncast_0=0\ncast_d7ff=55295\ncast_e000=57344\ncast_crab=129408\ncast_max=1114111\nv_d800=err\nv_dfff=err\nv_110000=err\nv_u32max=err"
+    assert_eq(strip_engine_line(frun.stdout), expected, "faber run stdout")
+    assert_eq(strip_engine_line(srun.stdout), expected, "fsh stdout")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "ident_d800", "is_ident_start(55296)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "ident_dfff", "is_ident_start(57343)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "ident_110000", "is_ident_start(1114112)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "ident_u32max", "is_ident_start(4294967295)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "cast_d800", "cast_u32_char(55296)")
+    verify_trap_case(faber_bin, fsh_bin, tmp_dir, mod_content, "cast_110000", "cast_u32_char(1114112)")
+    cleanup_temp(tmp_dir)
+}
+
+main {
+    do {
+        run_suite()
+        console.out ⇇ "lower_char_test: ok\n"
+    }
+    catch err {
+        cleanup_temp("tools/charon-import/tests/.tmp_lower_char_test")
+        panic "lower_char_test failed: §"(err)
+    }
+}
