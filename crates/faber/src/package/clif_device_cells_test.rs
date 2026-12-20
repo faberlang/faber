@@ -656,7 +656,16 @@ fn tensor_to_bytes_matches_legacy_route_across_u32_f32_views_edges_and_deferred(
             let handle = with_bridge(arena, |state| {
                 tensor_handle(state, &Rc::new(RefCell::new(tensor.clone())))
             });
-            let direct = unsafe { list_cells(arena, tensor_to_bytes(arena, handle, width, flags)) };
+            let before_boxed = tensor.data.boxed_elements();
+            let direct_list = unsafe { tensor_to_bytes(arena, handle, width, flags) };
+            let after_boxed = tensor.data.boxed_elements();
+            if tensor.is_dense_row_major() && !tensor.data.is_deferred_zeros() {
+                assert_eq!(
+                    after_boxed, before_boxed,
+                    "{label}: contiguous fast path must not box elements"
+                );
+            }
+            let direct = unsafe { list_cells(arena, direct_list) };
             let legacy_flat = unsafe { tensor_flatten(arena, handle, tag as i32) };
             let legacy = unsafe {
                 list_cells(
@@ -908,7 +917,14 @@ fn tensor_to_bytes_downloads_repeated_device_writes_without_scalar_reads() {
         for expected_gen in [1_u32, 2_u32] {
             generation.set(expected_gen);
             tensor.mark_device_resident(DeviceToken(expected_gen.into()), Rc::clone(&hook), false);
-            let encoded = unsafe { list_cells(arena, tensor_to_bytes(arena, handle, 4, 0)) };
+            let before_boxed = tensor.data.boxed_elements();
+            let encoded_list = unsafe { tensor_to_bytes(arena, handle, 4, 0) };
+            assert_eq!(
+                tensor.data.boxed_elements(),
+                before_boxed,
+                "generation {expected_gen}: device serialization must not box elements"
+            );
+            let encoded = unsafe { list_cells(arena, encoded_list) };
             let expected: Vec<(i32, i64)> = [0x1000 + expected_gen, 0x2000 + expected_gen]
                 .into_iter()
                 .flat_map(u32::to_le_bytes)
@@ -1042,7 +1058,7 @@ fn tensor_to_bytes_propagates_residency_download_failures() {
     }
 
     const PROBE: &str = "FABER_TEST_TENSOR_TO_BYTES_DOWNLOAD_FAILURE";
-    const TEST_PATH: &str = "package::clif_device::cells::tests::tensor_to_bytes_propagates_residency_download_failures";
+    const TEST_PATH: &str = "package::clif_device::cells::b16_dense_tests::tensor_to_bytes_propagates_residency_download_failures";
     if std::env::var_os(PROBE).is_some() {
         unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
             let arena = unsafe { &*pointer.cast::<Arena>() };
