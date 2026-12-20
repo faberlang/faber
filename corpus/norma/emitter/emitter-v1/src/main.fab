@@ -82,11 +82,11 @@ fn check_protocol() → void {
     assert ny_wire.contains(«"issue":"demo_unsupported"»)
     assert ny_wire.contains(«"shape":"Complex"»)
 
-    let proto.Refusal sp ← proto.refusal_with_span("schema", "bad_schema", «bad "2"», "in.kir", 4, 12, "header")
+    let proto.Refusal sp ← proto.refusal_with_span("schema", "bad_schema", «val "2"», "in.kir", 4, 12, "header")
     let string sp_wire ← proto.refusal_json(sp) ⊥ ""
     assert sp_wire.contains(«"file":"in.kir"»)
     assert sp_wire.contains(«"span":{"end":12,"start":4}»)
-    assert sp_wire.contains(«"message":"bad \"2\""»)
+    assert sp_wire.contains(«"message":"val \"2\""»)
 
     let proto.Refusal mk ← proto.make_refusal("section", "missing_section", "missing")
     assert mk.category ≡ "section" and mk.code ≡ "missing_section"
