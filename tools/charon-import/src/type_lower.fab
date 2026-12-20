@@ -12,6 +12,10 @@ locale = "en"
 # Fails closed with structured `stage: "lower"` diagnostics on raw unions, interior mutability,
 # raw pointer fields, unsized tail fields, uninstantiated generics, and unboxed value cycles.
 
+import from "./boundary"
+
+import from "./boundary_lower"
+
 import from "./diagnostic"
 
 import from "./ir_decode"
@@ -132,6 +136,12 @@ class TypeRegistry {
     mut map<string, bool> allow_raw_ptr_local
     mut list<diagnostic.Diagnostic> diagnostics
     mut map<string, bool> has_failed_id
+    mut boundary.BoundarySet ∪ none boundaries = null
+    mut map<string, LoweredAdt> foreign_adts = empty
+    mut map<string, string> foreign_module_aliases = empty
+    mut map<string, string> foreign_imports = empty
+    mut map<string, string> foreign_binding_kinds = empty
+    mut map<string, bool> foreign_enum_is_unit = empty
 }
 
 @ public
@@ -833,6 +843,13 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
             return TypeLowerResult { ty ← FaberType { kind ← adt.adt_kind, faber_type ← adt.faber_name, rust_type ← adt.rust_path, def_id ← adt.def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← adt.module_key }, error ← null }
         }
 
+        if reg.foreign_adts.has(dkey) {
+            let LoweredAdt fadt ← reg.foreign_adts[dkey]
+            let string alias ← reg.foreign_module_aliases.get(dkey) ⁇ ""
+            let string qname ← when alias.length() ≻ 0 then "§.§"(alias, fadt.faber_name) else fadt.faber_name
+            return TypeLowerResult { ty ← FaberType { kind ← fadt.adt_kind, faber_type ← qname, rust_type ← fadt.rust_path, def_id ← fadt.def_id, is_unsigned ← false, is_float ← false, is_bool ← false, is_char ← false, is_str ← false, is_unit ← false, is_never ← false, is_mut ← false, is_boxed ← false, is_ref ← false, is_copy ← false, bit_width ← 0, array_len ← 0, elem_type ← null, tuple_elems ← [], module_key ← alias }, error ← null }
+        }
+
         return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_UNSUPPORTED_TYPE, item_ctx, null, "unresolved ADT def_id §"(ir_ty.adt_def_id)) }
     }
 
@@ -903,6 +920,178 @@ fn record_diag(mut TypeRegistry reg, diagnostic.Diagnostic diag) → diagnostic.
     return diag
 }
 
+fn parse_boundary_field_type(string ∪ none raw_ty) → FaberType {
+    let string t ← (raw_ty ⁇ "").trim()
+
+    if t.length() ≻ 0 {
+        let FaberType ∪ none sc ← lower_scalar_name(t, 64)
+
+        if sc ≢ null then return sc
+
+        if t ≡ "string" or t ≡ "&str" or t ≡ "String" {
+            return make_scalar_type("str", "string", t, false, false, false, false, true, 0)
+        }
+    }
+
+    return unit_type()
+}
+
+fn build_foreign_adt_from_specs(int def_id, ir_decode.IrTypeDecl td, boundary.BoundaryBinding b, string alias) → LoweredAdt {
+    mut list<LoweredField> fields ← []
+    mut list<LoweredVariant> variants ← []
+    mut string adt_kind ← when b.kind ≡ "enum" or b.kind ≡ "union" then "enum" else "struct"
+    mut string skind ← "named"
+
+    if adt_kind ≡ "struct" {
+        if b.fields.length() ≡ 0 {
+            skind ← "unit"
+        }
+        elif b.fields[0].is_positional {
+            skind ← "tuple"
+        }
+
+        mut int fi ← 0
+
+        for from b.fields let bf {
+            let string fname ← safe_field_name(bf.name, fi, bf.is_positional)
+            fields.append(LoweredField { index ← fi, rust_name ← bf.name, faber_name ← fname, ty ← parse_boundary_field_type(bf.ty), is_positional ← bf.is_positional })
+            fi ↑
+        }
+    }
+    else {
+        mut int vi ← 0
+
+        for from b.variant_specs let vs {
+            mut list<LoweredField> vfields ← []
+            mut int fi ← 0
+
+            for from vs.fields let vf {
+                let string vfname ← safe_field_name(vf.name, fi, vf.is_positional)
+                vfields.append(LoweredField { index ← fi, rust_name ← vf.name, faber_name ← vfname, ty ← parse_boundary_field_type(vf.ty), is_positional ← vf.is_positional })
+                fi ↑
+            }
+
+            mut string vkind ← vs.kind
+
+            if vkind.length() ≡ 0 {
+                if vfields.length() ≡ 0 {
+                    vkind ← "unit"
+                }
+                elif vfields[0].is_positional {
+                    vkind ← "tuple"
+                }
+                else {
+                    vkind ← "struct"
+                }
+            }
+
+            variants.append(LoweredVariant { variant_id ← vi, discriminant ← "§"(vi), rust_name ← vs.name, faber_name ← safe_variant_name(vs.name, vi), kind ← vkind, fields ← vfields })
+            vi ↑
+        }
+    }
+
+    return LoweredAdt { def_id ← def_id, typed_id ← td.meta.typed_id, rust_path ← td.meta.rust_path, faber_name ← b.faber_symbol, adt_kind ← adt_kind, struct_kind ← skind, is_public ← true, is_recursive ← false, module_key ← alias, fields ← fields, variants ← variants }
+}
+
+fn ensure_foreign_adt_bound(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id, ir_decode.IrTypeDecl td, boundary.BoundaryBinding b) → diagnostic.Diagnostic ∪ none {
+    let string dkey ← "§"(def_id)
+    let string rpath ← td.meta.rust_path
+
+    if b.kind ≡ "struct" {
+        let diagnostic.Diagnostic ∪ none serr ← boundary_lower.validate_ir_struct_binding(b, td, env)
+
+        if serr ≢ null then return record_diag(mut reg, serr)
+    }
+    elif b.kind ≡ "enum" or b.kind ≡ "union" {
+        let diagnostic.Diagnostic ∪ none eerr ← boundary_lower.validate_ir_enum_binding(b, td, env)
+
+        if eerr ≢ null then return record_diag(mut reg, eerr)
+    }
+
+    let string alias ← boundary.faber_module_alias(b.faber_module)
+    reg.foreign_imports[b.faber_module] ← alias
+    reg.foreign_module_aliases[dkey] ← alias
+    reg.foreign_binding_kinds[dkey] ← b.kind
+    reg.visit_state[dkey] ← 1
+    mut list<LoweredField> lfields ← []
+    mut list<LoweredVariant> lvars ← []
+    mut string skind ← "named"
+    mut string eff_kind ← when b.kind ≡ "enum" or b.kind ≡ "union" then "enum" else "struct"
+    mut bool is_unit_enum ← false
+
+    if td.kind ≡ "struct" {
+        eff_kind ← "struct"
+
+        if td.fields.length() ≡ 0 {
+            skind ← "unit"
+        }
+        elif td.fields[0].is_positional {
+            skind ← "tuple"
+        }
+
+        for from td.fields let f {
+            mut FaberType fty ← unit_type()
+            let TypeLowerResult fr ← lower_type(mut env, mut reg, f.ty, false, rpath)
+
+            if fr.error ≢ null {
+                if fr.error.reason ≡ boundary.REASON_UNMAPPED_TYPE or fr.error.reason ≡ boundary.REASON_AMBIGUOUS_BINDING or fr.error.reason ≡ boundary.REASON_SIGNATURE_MISMATCH {
+                    return fr.error
+                }
+            }
+            elif fr.ty ≢ null {
+                fty ← fr.ty
+            }
+
+            lfields.append(LoweredField { index ← f.index, rust_name ← f.rust_name, faber_name ← safe_field_name(f.rust_name, f.index, f.is_positional), ty ← fty, is_positional ← f.is_positional })
+        }
+    }
+    elif td.kind ≡ "enum" {
+        eff_kind ← "enum"
+        is_unit_enum ← b.kind ≡ "enum" and boundary_lower.is_enum_all_unit(td)
+        mut int vi ← 0
+
+        for from td.variants let v {
+            mut list<LoweredField> vfields ← []
+            mut string vkind ← "unit"
+
+            if v.fields.length() ≻ 0 {
+                vkind ← when v.fields[0].is_positional then "tuple" else "struct"
+            }
+
+            for from v.fields let f {
+                mut FaberType fty ← unit_type()
+                let TypeLowerResult fr ← lower_type(mut env, mut reg, f.ty, false, rpath)
+
+                if fr.error ≢ null {
+                    if fr.error.reason ≡ boundary.REASON_UNMAPPED_TYPE or fr.error.reason ≡ boundary.REASON_AMBIGUOUS_BINDING or fr.error.reason ≡ boundary.REASON_SIGNATURE_MISMATCH {
+                        return fr.error
+                    }
+                }
+                elif fr.ty ≢ null {
+                    fty ← fr.ty
+                }
+
+                vfields.append(LoweredField { index ← f.index, rust_name ← f.rust_name, faber_name ← safe_field_name(f.rust_name, f.index, f.is_positional), ty ← fty, is_positional ← f.is_positional })
+            }
+
+            lvars.append(LoweredVariant { variant_id ← v.variant_id, discriminant ← v.discriminant, rust_name ← v.rust_name, faber_name ← safe_variant_name(v.rust_name, vi), kind ← vkind, fields ← vfields })
+            vi ↑
+        }
+    }
+    else {
+        let LoweredAdt spec_adt ← build_foreign_adt_from_specs(def_id, td, b, alias)
+        reg.foreign_adts[dkey] ← spec_adt
+        reg.foreign_enum_is_unit[dkey] ← b.kind ≡ "enum" and spec_adt.adt_kind ≡ "enum"
+        reg.visit_state[dkey] ← 2
+        return null
+    }
+
+    reg.foreign_adts[dkey] ← LoweredAdt { def_id ← def_id, typed_id ← td.meta.typed_id, rust_path ← rpath, faber_name ← b.faber_symbol, adt_kind ← eff_kind, struct_kind ← skind, is_public ← true, is_recursive ← false, module_key ← alias, fields ← lfields, variants ← lvars }
+    reg.foreign_enum_is_unit[dkey] ← is_unit_enum
+    reg.visit_state[dkey] ← 2
+    return null
+}
+
 @ public
 fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id) → diagnostic.Diagnostic ∪ none {
     if def_id ≺ 0 {
@@ -911,7 +1100,7 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
 
     let string dkey ← "§"(def_id)
 
-    if reg.by_def_id.has(dkey) then return null
+    if reg.by_def_id.has(dkey) or reg.foreign_adts.has(dkey) then return null
 
     let int state ← reg.visit_state.get(dkey) ⁇ 0
 
@@ -929,6 +1118,22 @@ fn ensure_adt_lowered(mut ir_decode.IrEnv env, mut TypeRegistry reg, int def_id)
     }
 
     let string rpath ← td.meta.rust_path
+
+    if reg.boundaries ≢ null and reg.boundaries.active {
+        let boundary.BoundaryMatch bm ← boundary.match_boundary_path_kind(reg.boundaries, rpath, "type")
+
+        if bm.is_boundary {
+            if bm.ambiguous {
+                return record_diag(mut reg, diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_AMBIGUOUS_BINDING, rpath, null, "boundary type `§` matches multiple bindings"(rpath)))
+            }
+
+            if bm.binding ≡ null {
+                return record_diag(mut reg, diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_UNMAPPED_TYPE, rpath, null, "unmapped boundary type `§` has no binding entry"(rpath)))
+            }
+
+            return ensure_foreign_adt_bound(mut env, mut reg, def_id, td, bm.binding)
+        }
+    }
 
     if is_interior_mutable_path(rpath) {
         return record_diag(mut reg, ir_decode.lower_diag(REASON_SHARED_MUTATION, rpath, td.meta.span, "interior mutability type `§` is not supported"(rpath)))

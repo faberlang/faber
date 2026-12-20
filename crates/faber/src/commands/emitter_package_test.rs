@@ -2595,3 +2595,6 @@ mod preflight_reuse_tests;
 
 #[path = "emitter_package_bfab_test.rs"]
 mod bfab_tests;
+
+#[path = "emitter_package_test_plan_test.rs"]
+mod test_plan_tests;

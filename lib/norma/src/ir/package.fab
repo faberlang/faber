@@ -57,6 +57,14 @@ class DocumentHandle {
 }
 
 @ public
+class TestFocus {
+    let bool focused
+    let list<string> focused_units
+    let int total_cases
+    let int focused_cases
+}
+
+@ public
 fn modules(Package package) → list<ModuleHandle> ⇥ PackageError {
     let list<value> records ← array(package.metadata, "modules")
     mut list<ModuleHandle> result ← []
@@ -183,6 +191,12 @@ fn hir_encoding(Package package) → string ∪ none ⇥ PackageError {
 fn hir_bfab_version(Package package) → int ∪ none ⇥ PackageError {
     let map<string, value> fields ← object(package.metadata)
     return optional_hir_bfab_version(fields)
+}
+
+@ public
+fn test_focus(Package package) → TestFocus ∪ none ⇥ PackageError {
+    let map<string, value> fields ← object(package.metadata)
+    return optional_test_focus(fields)
 }
 
 @ public
@@ -529,6 +543,60 @@ fn optional_hir_bfab_version(map<string, value> fields) → int ∪ none ⇥ Pac
     return version
 }
 
+fn optional_test_focus(map<string, value> fields) → TestFocus ∪ none ⇥ PackageError {
+    if ¬ fields.has("test_focus") then return null
+
+    let value raw ← fields.get("test_focus")
+
+    if raw ⊨ none then return null
+
+    let map<string, value> obj ← object(raw)
+    let value raw_focused ← field(raw, "focused")
+
+    if raw_focused ⊭ bool then throw variant Invalid { reason = "invalid test_focus focused flag" }
+
+    let bool focused ↤ raw_focused ⊥ false
+    let value raw_total ← field(raw, "total_cases")
+
+    if raw_total ⊭ int then throw variant Invalid { reason = "invalid test_focus total_cases" }
+
+    let int total_cases ↤ raw_total ⊥ 0
+
+    if total_cases ≺ 0 then throw variant Invalid { reason = "invalid test_focus total_cases" }
+
+    let value raw_focused_cases ← field(raw, "focused_cases")
+
+    if raw_focused_cases ⊭ int then throw variant Invalid { reason = "invalid test_focus focused_cases" }
+
+    let int focused_cases ↤ raw_focused_cases ⊥ 0
+
+    if focused_cases ≺ 0 or focused_cases ≻ total_cases then throw variant Invalid { reason = "test_focus focused_cases exceeds total_cases" }
+
+    mut list<string> focused_units ← []
+
+    if obj.has("focused_units") {
+        let list<value> items ← array(raw, "focused_units")
+
+        for from items let item {
+            if item ⊭ string then throw variant Invalid { reason = "invalid test_focus unit id" }
+
+            let string uid ↤ item ⊥ ""
+
+            if ¬ safe_path(uid) then throw variant Path
+
+            focused_units.append(uid)
+        }
+    }
+
+    if focused_cases ≻ 0 and focused_units.length() ≡ 0 then throw variant Invalid { reason = "test_focus with focused_cases requires focused_units" }
+
+    if focused_cases ≡ 0 and focused_units.length() ≻ 0 then throw variant Invalid { reason = "test_focus focused_units must be empty when focused_cases is 0" }
+
+    if focused_units.length() ≻ focused_cases then throw variant Invalid { reason = "test_focus focused_units exceeds focused_cases" }
+
+    return TestFocus { focused = focused, focused_units = focused_units, total_cases = total_cases, focused_cases = focused_cases }
+}
+
 fn safe_path(string path) → bool {
     if path ≡ "" then return false
 
@@ -714,6 +782,7 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     mut map<string, bool> documents ← empty
     mut map<string, bool> identities ← empty
     mut map<string, bool> unit_ids ← empty
+    mut map<string, bool> effective_unit_ids ← empty
     mut map<string, bool> test_section_owners ← empty
     mut map<string, bool> provider_identities ← empty
 
@@ -749,6 +818,10 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
             if unit_ids.has(unit_id) then throw variant Duplicate { kind = "unit_id" }
 
             unit_ids.put(unit_id, true)
+            effective_unit_ids.put(unit_id, true)
+        }
+        else {
+            effective_unit_ids.put(source, true)
         }
 
         sources.put(source, true)
@@ -860,6 +933,20 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
             if binding ≡ "" or name ≡ "" or selective ⊭ bool then throw variant Invalid { reason = "invalid provider" }
 
             if visibility ≢ "public" and visibility ≢ "private" then throw variant Invalid { reason = "invalid provider visibility" }
+        }
+    }
+
+    let TestFocus ∪ none focus ← optional_test_focus(top)
+
+    if focus ≢ null {
+        mut map<string, bool> seen_focused ← empty
+
+        for from focus.focused_units let uid {
+            if seen_focused.has(uid) then throw variant Duplicate { kind = "test_focus_unit_id" }
+
+            if ¬ effective_unit_ids.has(uid) then throw variant MissingTarget { kind = "test_focus_unit_id" }
+
+            seen_focused.put(uid, true)
         }
     }
 

@@ -1,0 +1,269 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:air" let air
+import from "norma:air/types" let types
+import from "norma:air/ir" let ir
+import from "norma:air/validate" let validator
+import from "norma:console"
+import from "norma:sexp"
+
+fn expect_decode_err(string src, string expected_name) → void {
+    do {
+        air.decode(src)
+        panic "expected decode error " + expected_name
+    }
+    catch err {
+        let string got ← air.codec_error_name(err)
+        let string msg ← air.format_codec_error(err)
+        assert got ≡ expected_name
+        assert msg.length() ≻ 0
+    }
+}
+
+fn expect_validate_err(string src, string expected_name) → void {
+    do {
+        let ir.AirDocument doc ← air.decode(src)
+        let list<validator.ValidationError> errs ← air.validate(doc)
+        assert errs.length() ≻ 0
+        assert air.error_name(errs[0]) ≡ expected_name
+        assert air.format_error(errs[0]).length() ≻ 0
+    }
+    catch err {
+        panic "expected validate error " + expected_name
+    }
+}
+
+main {
+    mut int checks ← 0
+
+    # 1. Unsupported schema
+    expect_decode_err("(air (schema 2) (types) (origins) (functions) (companions))", "unsupported-schema")
+    checks ↑
+
+    # 2. Invalid envelope
+    expect_decode_err("(not-air (schema 1) (types) (origins) (functions) (companions))", "invalid-envelope")
+    checks ↑
+
+    # 3. Missing (device ...) posture
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1)
+      (params) (ret t0) (body (block (span 0 1)))))
+  (companions))», "malformed")
+    checks ↑
+
+    # 4. Bad (device ...) value
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device maybe)
+      (params) (ret t0) (body (block (span 0 1)))))
+  (companions))», "malformed")
+    checks ↑
+
+    # 5. Duplicate record field
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (f32)) (t1 (record ("a" t0) ("a" t0))))
+  (origins) (functions) (companions))», "malformed")
+    checks ↑
+
+    # 6. Unsorted record fields (validation rejects non-canonical order)
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)) (t1 (record ("z" t0) ("a" t0))))
+  (origins) (functions) (companions))», "unsorted-record-fields")
+    checks ↑
+
+    # 7. Malformed exact_dec (hex prefix)
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (exact)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params) (ret t0)
+      (body (block (span 0 1)
+        (bind v0 (ty t0) (origin o0) (span 0 1) (literal (exact_dec "0x1")))
+        (result v0)))))
+  (companions))», "malformed")
+    checks ↑
+
+    # 8. Unknown sym_const
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (exact)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params) (ret t0)
+      (body (block (span 0 1)
+        (bind v0 (ty t0) (origin o0) (span 0 1) (literal (sym_const bogus)))
+        (result v0)))))
+  (companions))», "malformed")
+    checks ↑
+
+    # 9. Non-exact operand to materialize
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params (param v0 (source (def 2)) (name "x") (ty t0) (mode owned) (span 0 1)))
+      (ret t0)
+      (body (block (span 0 1)
+        (bind v1 (ty t0) (origin o0) (span 0 1) (materialize f32 v0))
+        (result v1)))))
+  (companions))», "invalid-numeric")
+    checks ↑
+
+    # 10. Widthless literal without exact type
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params) (ret t0)
+      (body (block (span 0 1)
+        (bind v0 (ty t0) (origin o0) (span 0 1) (literal (exact_dec "0.1")))
+        (result v0)))))
+  (companions))», "invalid-numeric")
+    checks ↑
+
+    # 11. Machine float with exact type
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (exact)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params) (ret t0)
+      (body (block (span 0 1)
+        (bind v0 (ty t0) (origin o0) (span 0 1) (literal (float (bits |#x3FF0000000000000|))))
+        (result v0)))))
+  (companions))», "invalid-numeric")
+    checks ↑
+
+    # 12. Dangling VJP origin
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins
+    (o0 (def 1) (span 0 1) (role primal))
+    (o1 (def 1) (span 0 1) (role (vjp (primal_fn f0) (primal_bind v99)))))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params (param v0 (source (def 2)) (name "x") (ty t0) (mode owned) (span 0 1)))
+      (ret t0)
+      (body (block (span 0 1) (result v0)))))
+  (companions))», "invalid-origin")
+    checks ↑
+
+    # 13. Companion primal == backward
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params (param v0 (source (def 2)) (name "x") (ty t0) (mode owned) (span 0 1)))
+      (ret t0)
+      (body (block (span 0 1) (result v0)))))
+  (companions
+    (companion (primal f0) (backward f0) (wrt v0) (explicit_wrt false) (device false))))», "invalid-companion")
+    checks ↑
+
+    # 14. Resource limit exceeded
+    let types.AirLimits tiny ← types.AirLimits { wire ← sexp.Limits { bytes ← 16, nodes ← 16, children ← 16, atom_bytes ← 16, depth ← 4 } }
+
+    do {
+        air.decode_bounded("(air (schema 1) (types) (origins) (functions) (companions))" ↦ list<b8>, tiny)
+        panic "expected limit-exceeded"
+    }
+    catch err {
+        assert air.codec_error_name(err) ≡ "limit-exceeded"
+        checks ↑
+    }
+
+    # 15. Lowercase hex bits rejected
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (f64)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params) (ret t0)
+      (body (block (span 0 1)
+        (bind v0 (ty t0) (origin o0) (span 0 1) (literal (float (bits |#x3ff0000000000000|))))
+        (result v0)))))
+  (companions))», "malformed")
+    checks ↑
+
+    # 16. Ranged-float NaN endpoint rejected
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (ranged-float f64 trapping (bits |#x7FF8000000000000|) (bits |#x3FF0000000000000|) inclusive)))
+  (origins) (functions) (companions))», "malformed")
+    checks ↑
+
+    # 17. Duplicate schema field rejected
+    expect_decode_err("(air (schema 1) (schema 2) (types) (origins) (functions) (companions))", "malformed")
+    checks ↑
+
+    # 18. Dangling value reference
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params) (ret t0)
+      (body (block (span 0 1)
+        (bind v0 (ty t0) (origin o0) (span 0 1) (copy v99))
+        (result v0)))))
+  (companions))», "dangling-value")
+    checks ↑
+
+    # 19. Nested block binding does not escape scope
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params (param v0 (source (def 2)) (name "x") (ty t0) (mode owned) (span 0 1)))
+      (ret t0)
+      (body (block (span 0 1)
+        (bind v1 (ty t0) (origin o0) (span 0 1) (block (span 0 1) (bind v2 (ty t0) (origin o0) (span 0 1) (copy v0)) (result v2)))
+        (result v2)))))
+  (companions))», "dangling-value")
+    checks ↑
+
+    # 20. Duplicate companion for same primal
+    expect_validate_err(«(air (schema 1)
+  (types (t0 (f32)))
+  (origins (o0 (def 1) (span 0 1) (role primal)) (o1 (def 2) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params (param v0 (source (def 10)) (name "x") (ty t0) (mode owned) (span 0 1)))
+      (ret t0) (body (block (span 0 1) (result v0))))
+    (fn f1 (name "g") (source (def 2)) (origin o1) (span 0 1) (device false)
+      (params (param v0 (source (def 10)) (name "x") (ty t0) (mode owned) (span 0 1)))
+      (ret t0) (body (block (span 0 1) (result v0)))))
+  (companions
+    (companion (primal f0) (backward f1) (wrt v0) (explicit_wrt false) (device false))
+    (companion (primal f0) (backward f1) (wrt v0) (explicit_wrt false) (device false))))», "invalid-companion")
+    checks ↑
+
+    # 21. Exact-dec with underscore separator rejected
+    expect_decode_err(«(air (schema 1)
+  (types (t0 (exact)))
+  (origins (o0 (def 1) (span 0 1) (role primal)))
+  (functions
+    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)
+      (params) (ret t0)
+      (body (block (span 0 1)
+        (bind v0 (ty t0) (origin o0) (span 0 1) (literal (exact_dec "0_1")))
+        (result v0)))))
+  (companions))», "malformed")
+    checks ↑
+
+    console.out ⇇ "air negative ok: § checks\n"(checks)
+}
+
++++ text stdout
+air negative ok: 21 checks

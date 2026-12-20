@@ -27,6 +27,8 @@ locale = "en"
 #   - Integer overflow/wrapping/checked/saturating/bit/mem intrinsics
 #   - Explicit extension hooks for `#742` (traits/`FnMut`) and `#743` (boundary calls).
 
+import from "./boundary"
+
 import from "./diagnostic"
 
 import from "./ir_decode"
@@ -106,6 +108,14 @@ class CallRequest {
     let list<type_lower.FaberType> arg_tys
     let list<int> arg_local_ids
     let string type_qual_prefix
+    let boundary.BoundarySet ∪ none boundaries = null
+    let string bound_module = ""
+    let string bound_alias = ""
+    let string bound_symbol = ""
+    let bool is_boundary_call = false
+    let bool boundary_unmapped = false
+    let bool boundary_ambiguous = false
+    let list<bool> arg_is_mut = []
 }
 
 @ public
@@ -475,12 +485,71 @@ fn dispatch_trait_or_clause_call(CallRequest req) → CallOutcome {
     return unhandled_outcome()
 }
 
-# CLEAN SEAM FOR #743 (transparent foreign boundary types/calls):
-# Boundary-mapped external calls route through this single hook.
+# Boundary-mapped external calls route through this single hook (#743).
 @ public
 fn dispatch_boundary_call(CallRequest req) → CallOutcome {
-    let _ ? ← req
-    return unhandled_outcome()
+    mut bool is_bnd ← req.is_boundary_call
+    mut bool is_unmapped ← req.boundary_unmapped
+    mut bool is_ambig ← req.boundary_ambiguous
+    mut string mod_path ← req.bound_module
+    mut string alias ← req.bound_alias
+    mut string sym ← req.bound_symbol
+
+    if ¬ is_bnd and req.boundaries ≢ null and req.boundaries.active {
+        let boundary.BoundaryMatch bm ← boundary.match_boundary_path_kind(req.boundaries, req.callee_path, "fun")
+
+        if bm.is_boundary {
+            is_bnd ← true
+            is_ambig ← bm.ambiguous
+
+            if bm.binding ≢ null {
+                mod_path ← bm.binding.faber_module
+                alias ← boundary.faber_module_alias(mod_path)
+                sym ← bm.binding.faber_symbol
+            }
+            elif ¬ is_ambig {
+                is_unmapped ← true
+            }
+        }
+    }
+
+    if ¬ is_bnd then return unhandled_outcome()
+
+    if is_ambig {
+        return CallOutcome { handled ← true, ok ← false, lines ← [], helpers_needed ← [], set_alias ← false, alias_expr ← "", set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_AMBIGUOUS_BINDING, req.callee_path, null, "boundary call `§` matches multiple bindings"(req.callee_path)) }
+    }
+
+    if is_unmapped or alias.length() ≡ 0 or sym.length() ≡ 0 {
+        return CallOutcome { handled ← true, ok ← false, lines ← [], helpers_needed ← [], set_alias ← false, alias_expr ← "", set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_UNMAPPED_CALL, req.callee_path, null, "unmapped boundary call `§` has no binding entry"(req.callee_path)) }
+    }
+
+    mut list<string> fargs ← []
+    mut int ai ← 0
+
+    for from req.arg_exprs let ae {
+        if ai ≺ req.arg_is_mut.length() and req.arg_is_mut[ai] {
+            fargs.append("mut §"(ae))
+        }
+        else {
+            fargs.append(ae)
+        }
+
+        ai ↑
+    }
+
+    let string call_expr ← "§.§(§)"(alias, sym, fargs.join(", "))
+    let bool is_unit_ret ← req.dest_ty ≢ null and req.dest_ty.is_unit
+    mut list<string> helpers ← []
+
+    if mod_path.length() ≻ 0 {
+        helpers.append("boundary_import:§"(mod_path))
+    }
+
+    if req.dest_expr ≢ null and ¬ is_unit_ret {
+        return ok_lines_outcome(["§§ ← §"(req.indent, req.dest_expr, call_expr)], helpers, false)
+    }
+
+    return ok_lines_outcome(["§§"(req.indent, call_expr)], helpers, false)
 }
 
 fn bits_type_for_width(int bw) → string {

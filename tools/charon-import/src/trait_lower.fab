@@ -483,6 +483,7 @@ fn resolve_trait_call(mut ir_decode.IrEnv env, ir_decode.IrCallInfo ci, list<ir_
     if eff_tr.kind ≡ "trait_impl" and eff_tr.impl_id ≽ 0 {
         let string ik ← "§"(eff_tr.impl_id)
         let bool impl_is_loc ← env.traits.impl_is_local.get(ik) ⁇ false
+
         if env.traits.impl_method_fun_ids.has(ik) {
             let list<int> mfids ← env.traits.impl_method_fun_ids[ik]
 

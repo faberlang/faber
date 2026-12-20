@@ -40,6 +40,8 @@ import from "./body_lower"
 
 import from "./boundary"
 
+import from "./boundary_lower"
+
 import from "./calendar_import"
 
 import from "./call_lower"
@@ -863,6 +865,8 @@ fn should_try_unified_core(cli.CliOptions opts, diagnostic.Diagnostic scalar_dia
     let string r ← scalar_diag.reason
     let string msg ← scalar_diag.message
 
+    if boundary_lower.is_boundary_refusal_reason(r) then return false
+
     # Preserve `#430` scalar controls refusals on straight-line single-root wrapping/shift/bounds-check
     # panic probes unless the root uses unified control flow (`Loop`/`Switch`/`Break`/`Continue`) or
     # the caller explicitly selects `--profile unified`.
@@ -906,6 +910,8 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
     let ir_decode.IrEnv ir_env ← ir_decode.build_env_from_table(mut tbl)
     let bool strict_flag ← opts.mode ≢ null and opts.mode ≡ "strict"
     mut body_lower.CoreLowerEnv cenv ← body_lower.new_core_env(ir_env, ¬ strict_flag, strict_flag)
+    cenv.boundaries ← boundaries
+    cenv.types.boundaries ← boundaries
     let emit_faber.EmitUnitResult emitted_ir ← emit_faber.emit_lowered_unit(mut cenv, root_fids, true)
 
     if ¬ emitted_ir.ok {
@@ -920,8 +926,13 @@ fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, v
         body_ids.append(fn_item.typed_id)
     }
 
-    let reach.ReachCounts rcounts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← 0, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← body_ids.length(), edge_count ← 0 }
-    let reach.ReachGraph ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← [], edges ← [], bodies ← body_ids, blockers ← [], counts ← rcounts, complete ← true }
+    mut reach.ReachGraph ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← [], edges ← [], bodies ← body_ids, blockers ← [], counts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← 0, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← body_ids.length(), edge_count ← 0 }, complete ← true }
+
+    if boundaries ≢ null and boundaries.active {
+        let reach.ReachGraph traced ← reach.trace_reachable_from_table(mut tbl, decl_index, resolved_ids, boundaries)
+        ok_graph ← reach.ReachGraph { roots ← resolved_ids, nodes ← traced.nodes, edges ← traced.edges, bodies ← body_ids, blockers ← [], counts ← reach.ReachCounts { body_count ← body_ids.length(), external_obligation_count ← 0, intrinsic_count ← traced.counts.intrinsic_count, missing_definition_count ← 0, unsupported_reference_count ← 0, blocker_count ← 0, node_count ← traced.counts.node_count, edge_count ← traced.counts.edge_count, boundary_count ← traced.counts.boundary_count, boundary_unmapped_count ← 0 }, complete ← true, boundary_refs ← traced.boundary_refs }
+    }
+
     let admit.AdmissionReport ok_adm ← admit.AdmissionReport { admitted ← true, policy_name ← "unified-core", checked_items ← body_ids, refusals ← [], diagnostics ← [] }
     mut list<package_emit.ExtraGeneratedFile> extra ← []
 

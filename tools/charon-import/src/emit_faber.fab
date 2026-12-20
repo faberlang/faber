@@ -10,6 +10,8 @@ locale = "en"
 
 import from "./body_lower"
 
+import from "./boundary_lower"
+
 import from "./call_lower"
 
 import from "./diagnostic"
@@ -143,37 +145,59 @@ fn file_header() → list<string> {
     return ["+++ toml", «locale = "en"», "", "+++ faber"]
 }
 
+fn merged_boundary_imports(body_lower.CoreLowerEnv cenv) → map<string, string> {
+    mut map<string, string> all ← empty
+
+    for from cenv.types.foreign_imports.keys() let k {
+        all[k] ← cenv.types.foreign_imports[k]
+    }
+
+    for from cenv.boundary_imports.keys() let k {
+        all[k] ← cenv.boundary_imports[k]
+    }
+
+    return all
+}
+
 fn emit_single_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> adts, list<string> exported) → EmitUnitResult {
-    mut list<string> lines ← file_header()
+    mut list<string> body_lines ← []
     let map<string, string> empty_quals ← empty
 
     for from cenv.globals.globals let g {
         if g.emit_as_const {
-            append_block(mut lines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+            append_block(mut body_lines, global_lower.render_global_decl(g, cenv.types, empty_quals))
         }
     }
 
     for from cenv.types.tuple_classes let tc {
-        append_block(mut lines, type_lower.render_tuple_class(tc))
+        append_block(mut body_lines, type_lower.render_tuple_class(tc))
     }
 
     for from adts let adt {
-        append_block(mut lines, type_lower.render_adt_decl(adt, empty_quals))
+        append_block(mut body_lines, type_lower.render_adt_decl(adt, empty_quals))
     }
 
     for from cenv.globals.globals let g {
         if ¬ g.emit_as_const {
-            append_block(mut lines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+            append_block(mut body_lines, global_lower.render_global_decl(g, cenv.types, empty_quals))
         }
     }
 
     let list<string> helpers ← call_lower.emit_needed_runtime_helpers(cenv.runtime_helpers)
-    append_block(mut lines, helpers)
+    append_block(mut body_lines, helpers)
 
     for from cenv.fun_order let f {
-        append_block(mut lines, render_fn_decl(f, empty_quals))
+        append_block(mut body_lines, render_fn_decl(f, empty_quals))
     }
 
+    mut list<string> lines ← file_header()
+    let list<string> bimports ← boundary_lower.render_boundary_imports(merged_boundary_imports(cenv), body_lines.join("\n"))
+
+    for from bimports let bi {
+        append_block(mut lines, [bi])
+    }
+
+    append_block(mut lines, body_lines)
     let string src ← lines.join("\n") + "\n"
     let list<EmittedModule> mods ← [EmittedModule { rel_path ← "src/generated.fab", module_key ← "generated", source ← src }]
     return EmitUnitResult { ok ← true, modules ← mods, exported_names ← exported, is_multi_module ← false, primary_source ← src, diagnostics ← [] }
@@ -187,23 +211,25 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
     mut map<string, string> type_quals ← empty
     let map<string, string> empty_quals ← empty
 
+    let map<string, string> all_bimports ← merged_boundary_imports(cenv)
+
     if has_shared_types {
-        mut list<string> tlines ← file_header()
+        mut list<string> t_body ← []
         type_quals["__tuple__"] ← "types"
 
         for from cenv.globals.globals let g {
             if g.emit_as_const {
-                append_block(mut tlines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+                append_block(mut t_body, global_lower.render_global_decl(g, cenv.types, empty_quals))
             }
         }
 
         for from cenv.types.tuple_classes let tc {
-            append_block(mut tlines, type_lower.render_tuple_class(tc))
+            append_block(mut t_body, type_lower.render_tuple_class(tc))
         }
 
         for from adts let adt {
             type_quals["§"(adt.def_id)] ← "types"
-            append_block(mut tlines, type_lower.render_adt_decl(adt, empty_quals))
+            append_block(mut t_body, type_lower.render_adt_decl(adt, empty_quals))
 
             if adt.adt_kind ≡ "enum" {
                 for from adt.variants let v {
@@ -225,17 +251,25 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
                     }
 
                     ctor_lines.append("}")
-                    append_block(mut tlines, ctor_lines)
+                    append_block(mut t_body, ctor_lines)
                 }
             }
         }
 
         for from cenv.globals.globals let g {
             if ¬ g.emit_as_const {
-                append_block(mut tlines, global_lower.render_global_decl(g, cenv.types, empty_quals))
+                append_block(mut t_body, global_lower.render_global_decl(g, cenv.types, empty_quals))
             }
         }
 
+        mut list<string> tlines ← file_header()
+        let list<string> t_bimports ← boundary_lower.render_boundary_imports(all_bimports, t_body.join("\n"))
+
+        for from t_bimports let bi {
+            append_block(mut tlines, [bi])
+        }
+
+        append_block(mut tlines, t_body)
         out_mods.append(EmittedModule { rel_path ← "src/types.fab", module_key ← "types", source ← tlines.join("\n") + "\n" })
     }
 
@@ -263,6 +297,11 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
         }
 
         let string fn_text ← fn_blocks.join("\n")
+        let list<string> m_bimports ← boundary_lower.render_boundary_imports(all_bimports, fn_text)
+
+        for from m_bimports let bi {
+            append_block(mut mlines, [bi])
+        }
 
         if has_shared_types and fn_text.contains("types.") {
             append_block(mut mlines, [«import from "./types"»])

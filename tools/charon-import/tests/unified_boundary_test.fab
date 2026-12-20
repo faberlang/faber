@@ -1,0 +1,290 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verification for issue #743:
+# Unified crate-boundary binding for transparent foreign types and opaque foreign calls.
+#
+# Proves against the live native CLIF `charon-import` binary (`CHARON_IMPORT_BIN`):
+# 1. Two-crate boundary import (`crate_a` -> `crate_b`):
+#    - Transparent foreign enum with unit (`Noop`), tuple (`Add`), and struct (`MulAdd`) variants
+#    - Transparent foreign unit enum (`Mode`) and struct (`Prog`) with nested field projection
+#    - Opaque foreign `&self` (`score`), `&mut self` (`bump_scale`), and free fn (`helper_mix`) calls
+#    - No duplicate local copies of foreign types/functions in emitted Faber source
+#    - Native CLIF `faber build --target clif` output matches `rustc` differential oracle exactly
+# 2. Three-crate boundary import (`crate_a` + `crate_b` -> `crate_c`):
+#    - Two `--boundary` manifests + `--library-home` resolving multiple pre-imported packages
+#    - Foreign struct construction (`Coeff`, `Layer`), union struct-variant construction (`Act.Scale`)
+#    - Nested foreign struct field projection (`layer.coeff`) and projected foreign enum match (`layer.act`)
+#    - Inventory records 2 boundary manifests and all bound refs
+#    - Native CLIF `faber build --target clif` output matches `rustc` differential oracle exactly
+# 3. Negative controls (all exit 65, structured JSON diagnostics, no partial dest):
+#    - `boundary_unmapped_call` (`crate_b::call_unmapped_fn`)
+#    - `boundary_unmapped_type` (`crate_b::use_unmapped_type`)
+#    - `boundary_signature_mismatch` (fn signature, transparent struct field, transparent enum payload)
+#    - `boundary_duplicate_symbol` (duplicate `(rust_symbol, kind)`)
+# 4. Kind disambiguation: same `rust_symbol` with distinct `kind` (`struct` vs `fn`) succeeds.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class CmdResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn fail(string msg) → never {
+    console.warn_line("FAIL: §"(msg)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn assert_true(bool cond, string label) → void {
+    if ¬ cond {
+        fail(label)
+    }
+}
+
+fn assert_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected {
+        fail("§: expected `§`, got `§`"(label, expected, actual))
+    }
+}
+
+fn assert_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected {
+        fail("§: expected §, got §"(label, expected, actual))
+    }
+}
+
+fn run_cmd(list<string> argv) → CmdResult {
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000 })
+        return CmdResult { status ← value.get(raw, "status") ↦ int ⊥ -1, stdout ← value.get(raw, "stdout") ↦ string ⊥ "", stderr ← value.get(raw, "stderr") ↦ string ⊥ "" }
+    }
+    catch err {
+        fail("failed to run `§`: §"(argv.join(" "), err))
+    }
+}
+
+fn parse_json_obj(string raw, string label) → value {
+    do {
+        let json doc ← json_codec.parse(raw.trim())
+        return doc ↦ value
+    }
+    catch err {
+        fail("§: invalid JSON: §\nraw: §"(label, err, raw))
+    }
+}
+
+fn cleanup_quiet(string dir_path) → void {
+    do {
+        if fs.exists(dir_path) {
+            fs.remove_tree(dir_path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn write_or_fail(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        fail("failed to write `§`: §"(path, err))
+    }
+}
+
+fn read_or_fail(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail("failed to read `§`: §"(path, err))
+    }
+}
+
+fn mkdir_or_fail(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        fail("failed to create dir `§`: §"(path, err))
+    }
+}
+
+fn expect_refused_65(string bin, list<string> args, string dest, string expected_reason, string label) → void {
+    mut list<string> argv ← [bin, "translate"]
+
+    for from args let a {
+        argv.append(a)
+    }
+
+    argv.append("--dest")
+    argv.append(dest)
+    let CmdResult res ← run_cmd(argv)
+    assert_eq_int(res.status, 65, "§ exit code"(label))
+    assert_true(¬ fs.exists(dest), "§ leaves no partial dest"(label))
+    let value diag ← parse_json_obj(res.stderr, label)
+    assert_eq_str(value.get(diag, "reason") ↦ string ⊥ "", expected_reason, "§ reason"(label))
+}
+
+fn copy_dir_tree(string src, string dst) → void {
+    let CmdResult cp_res ← run_cmd(["cp", "-R", src, dst])
+    assert_eq_int(cp_res.status, 0, "copy § -> §"(src, dst))
+}
+
+fn verify_two_crate(string bin, string tmp_root) → void {
+    let string fx ← "fixtures/charon/boundary_unified"
+    let string llbc ← fs.join([fx, "two.llbc.json"])
+    let string bnd ← fs.join([fx, "boundary_two.json"])
+    let string libhome ← fs.join([fx, "libhome_two"])
+    let string pkg_dir ← fs.join([tmp_root, "two-out"])
+    let CmdResult tr ← run_cmd([bin, "translate", "--input", llbc, "--root", "crate_b::run_prog", "--root", "crate_b::eval_op", "--boundary", bnd, "--library-home", libhome, "--package-name", "crate-b-two", "--dest", pkg_dir, "--inventory"])
+    assert_eq_int(tr.status, 0, "2-crate translate failed:\nstdout: §\nstderr: §"(tr.stdout, tr.stderr))
+    let string gen_src ← read_or_fail(fs.join([pkg_dir, "src/generated.fab"]))
+    assert_true(gen_src.contains(«import from "crate_a:prog" let crate_a_prog»), "2-crate imports crate_a:prog")
+    assert_true(gen_src.contains("crate_a_prog.Op.Noop"), "2-crate matches unit variant Op.Noop")
+    assert_true(gen_src.contains("crate_a_prog.Op.Add"), "2-crate matches tuple variant Op.Add")
+    assert_true(gen_src.contains("crate_a_prog.Op.MulAdd"), "2-crate matches struct variant Op.MulAdd")
+    assert_true(gen_src.contains("match p.mode"), "2-crate matches projected field p.mode")
+    assert_true(gen_src.contains("crate_a_prog.prog_score("), "2-crate calls &self method score")
+    assert_true(gen_src.contains("crate_a_prog.prog_bump_scale(mut p,"), "2-crate calls &mut self method bump_scale")
+    assert_true(gen_src.contains("crate_a_prog.helper_mix("), "2-crate calls free fn helper_mix")
+    assert_true(¬ gen_src.contains("class Prog"), "2-crate does not duplicate Prog")
+    assert_true(¬ gen_src.contains("union Op"), "2-crate does not duplicate Op")
+    assert_true(¬ gen_src.contains("enum Mode"), "2-crate does not duplicate Mode")
+    let string consumer ← fs.join([tmp_root, "two-consumer"])
+    let string c_src ← fs.join([consumer, "src"])
+    let string c_lib ← fs.join([consumer, "libhome"])
+    mkdir_or_fail(consumer)
+    mkdir_or_fail(c_src)
+    copy_dir_tree(libhome, c_lib)
+    copy_dir_tree(pkg_dir, fs.join([c_lib, "crate-b-two"]))
+    write_or_fail(fs.join([consumer, "faber.toml"]), «[package]↵name = "two-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    write_or_fail(fs.join([c_src, "main.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "crate_a:prog" let crate_a_prog↵import from "crate-b-two:generated" let cb↵import from "norma:console"↵↵main {↵    mut crate_a_prog.Prog p1 ← crate_a_prog.Prog { base ← 10, scale ← 3, mode ← crate_a_prog.Mode.Fast }↵    mut crate_a_prog.Prog p2 ← crate_a_prog.Prog { base ← -20, scale ← 2, mode ← crate_a_prog.Mode.Safe }↵    console.out ⇇ "§\n"(cb.eval_op(variant crate_a_prog.Op.Noop, 7))↵    console.out ⇇ "§\n"(cb.eval_op(variant crate_a_prog.Op.Add { f0 ← 5 }, 7))↵    console.out ⇇ "§\n"(cb.eval_op(variant crate_a_prog.Op.MulAdd { factor ← 4, bias ← -3 }, 7))↵    console.out ⇇ "§\n"(cb.run_prog(mut p1, variant crate_a_prog.Op.MulAdd { factor ← 2, bias ← 1 }, 3))↵    console.out ⇇ "§\n"(p1.scale)↵    console.out ⇇ "§\n"(cb.run_prog(mut p2, variant crate_a_prog.Op.Add { f0 ← 1 }, 4))↵    console.out ⇇ "§\n"(p2.scale)↵}↵»)
+    let CmdResult build ← run_cmd(["faber", "build", "--target", "clif", consumer])
+    assert_eq_int(build.status, 0, "2-crate consumer CLIF build failed:\n§\n§"(build.stdout, build.stderr))
+    let CmdResult fab_run ← run_cmd([fs.join([consumer, "target/faber/clif/two-consumer"])])
+    assert_eq_int(fab_run.status, 0, "2-crate CLIF run failed:\n§"(fab_run.stderr))
+    let string rs_path ← fs.join([tmp_root, "two_oracle.rs"])
+    let string rs_bin ← fs.join([tmp_root, "two_oracle"])
+    write_or_fail(rs_path, «#[derive(Copy, Clone)] enum Mode { Fast, Safe }↵#[derive(Copy, Clone)] enum Op { Noop, Add(i32), MulAdd { factor: i32, bias: i32 } }↵#[derive(Copy, Clone)] struct Prog { base: i32, scale: i32, mode: Mode }↵impl Prog {↵    fn score(&self, x: i32) -> i32 { let bv = self.base.wrapping_add(x.wrapping_mul(self.scale)); match self.mode { Mode::Fast => bv, Mode::Safe => if bv < 0 { 0 } else { bv } } }↵    fn bump_scale(&mut self, delta: i32) { self.scale = self.scale.wrapping_add(delta); }↵}↵fn helper_mix(x: i32, y: i32) -> i32 { x.wrapping_mul(3).wrapping_add(y) }↵fn eval_op(op: Op, x: i32) -> i32 { match op { Op::Noop => x, Op::Add(d) => x.wrapping_add(d), Op::MulAdd { factor, bias } => x.wrapping_mul(factor).wrapping_add(bias) } }↵fn run_prog(p: &mut Prog, op: Op, x: i32) -> i32 { let v = eval_op(op, x); let b = match p.mode { Mode::Fast => 1, Mode::Safe => 2 }; let s1 = p.score(v); p.bump_scale(b); let s2 = p.score(p.base); helper_mix(s1, s2) }↵fn main() {↵    let mut p1 = Prog { base: 10, scale: 3, mode: Mode::Fast };↵    let mut p2 = Prog { base: -20, scale: 2, mode: Mode::Safe };↵    println!("{}", eval_op(Op::Noop, 7));↵    println!("{}", eval_op(Op::Add(5), 7));↵    println!("{}", eval_op(Op::MulAdd { factor: 4, bias: -3 }, 7));↵    println!("{}", run_prog(&mut p1, Op::MulAdd { factor: 2, bias: 1 }, 3));↵    println!("{}", p1.scale);↵    println!("{}", run_prog(&mut p2, Op::Add(1), 4));↵    println!("{}", p2.scale);↵}↵»)
+    let CmdResult rc ← run_cmd(["rustc", "--edition=2021", rs_path, "-o", rs_bin])
+    assert_eq_int(rc.status, 0, "2-crate rustc oracle build failed:\n§"(rc.stderr))
+    let CmdResult rs_run ← run_cmd([rs_bin])
+    assert_eq_int(rs_run.status, 0, "2-crate rustc oracle run failed")
+    assert_eq_str(fab_run.stdout, rs_run.stdout, "2-crate CLIF output matches rustc oracle")
+    console.out ⇇ "ok: 2-crate transparent foreign types + opaque methods match rustc\n"
+}
+
+fn verify_three_crate(string bin, string tmp_root) → void {
+    let string fx ← "fixtures/charon/boundary_unified"
+    let string llbc ← fs.join([fx, "three.llbc.json"])
+    let string bnd_a ← fs.join([fx, "boundary_three_a.json"])
+    let string bnd_b ← fs.join([fx, "boundary_three_b.json"])
+    let string libhome ← fs.join([fx, "libhome_three"])
+    let string pkg_dir ← fs.join([tmp_root, "three-out"])
+    let CmdResult tr ← run_cmd([bin, "translate", "--input", llbc, "--root", "crate_c::run_pipeline", "--root", "crate_c::build_and_run", "--boundary", bnd_a, "--boundary", bnd_b, "--library-home", libhome, "--package-name", "crate-c-three", "--dest", pkg_dir, "--inventory"])
+    assert_eq_int(tr.status, 0, "3-crate translate failed:\nstdout: §\nstderr: §"(tr.stdout, tr.stderr))
+    let string gen_src ← read_or_fail(fs.join([pkg_dir, "src/generated.fab"]))
+    assert_true(gen_src.contains(«import from "crate_a:core_a" let crate_a_core_a»), "3-crate imports crate_a:core_a")
+    assert_true(gen_src.contains(«import from "crate_b:layer_b" let crate_b_layer_b»), "3-crate imports crate_b:layer_b")
+    assert_true(gen_src.contains("crate_a_core_a.apply_coeff(layer.coeff,"), "3-crate calls crate_a with nested field")
+    assert_true(gen_src.contains("crate_b_layer_b.run_layer(layer,"), "3-crate calls crate_b")
+    assert_true(gen_src.contains("match layer.act"), "3-crate matches projected foreign enum layer.act")
+    assert_true(gen_src.contains("variant crate_a_core_a.Act.Scale"), "3-crate constructs foreign union struct variant")
+    assert_true(¬ gen_src.contains("class Coeff"), "3-crate does not duplicate Coeff")
+    assert_true(¬ gen_src.contains("union Act"), "3-crate does not duplicate Act")
+    assert_true(¬ gen_src.contains("class Layer"), "3-crate does not duplicate Layer")
+    let value inv ← parse_json_obj(read_or_fail(fs.join([pkg_dir, "charon-inventory.json"])), "3-crate charon-inventory.json")
+    let value counts ← value.get(inv, "ownership_counts")
+    assert_eq_int(value.get(counts, "boundary_manifests") ↦ int ⊥ -1, 2, "3-crate inventory records 2 boundary manifests")
+    assert_true(value.get(counts, "boundary_refs") ↦ int ⊥ -1 ≽ 5, "3-crate inventory records >= 5 boundary refs")
+    let string consumer ← fs.join([tmp_root, "three-consumer"])
+    let string c_src ← fs.join([consumer, "src"])
+    let string c_lib ← fs.join([consumer, "libhome"])
+    mkdir_or_fail(consumer)
+    mkdir_or_fail(c_src)
+    copy_dir_tree(libhome, c_lib)
+    copy_dir_tree(pkg_dir, fs.join([c_lib, "crate-c-three"]))
+    write_or_fail(fs.join([consumer, "faber.toml"]), «[package]↵name = "three-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
+    write_or_fail(fs.join([c_src, "main.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "crate_a:core_a" let crate_a_core_a↵import from "crate_b:layer_b" let crate_b_layer_b↵import from "crate-c-three:generated" let cc↵import from "norma:console"↵↵main {↵    let crate_b_layer_b.Layer l_id ← crate_b_layer_b.Layer { coeff ← crate_a_core_a.Coeff { gain ← 2, offset ← 1 }, act ← variant crate_a_core_a.Act.Id }↵    let crate_b_layer_b.Layer l_cl ← crate_b_layer_b.Layer { coeff ← crate_a_core_a.Coeff { gain ← 3, offset ← -2 }, act ← variant crate_a_core_a.Act.Clamp { f0 ← 10 } }↵    let crate_b_layer_b.Layer l_sc ← crate_b_layer_b.Layer { coeff ← crate_a_core_a.Coeff { gain ← 2, offset ← 3 }, act ← variant crate_a_core_a.Act.Scale { mul ← 4, add ← -5 } }↵    console.out ⇇ "§\n"(cc.run_pipeline(l_id, 5))↵    console.out ⇇ "§\n"(cc.run_pipeline(l_cl, 4))↵    console.out ⇇ "§\n"(cc.run_pipeline(l_sc, 2))↵    console.out ⇇ "§\n"(cc.build_and_run(3, 1, 2))↵}↵»)
+    let CmdResult build ← run_cmd(["faber", "build", "--target", "clif", consumer])
+    assert_eq_int(build.status, 0, "3-crate consumer CLIF build failed:\n§\n§"(build.stdout, build.stderr))
+    let CmdResult fab_run ← run_cmd([fs.join([consumer, "target/faber/clif/three-consumer"])])
+    assert_eq_int(fab_run.status, 0, "3-crate CLIF run failed:\n§"(fab_run.stderr))
+    let string rs_path ← fs.join([tmp_root, "three_oracle.rs"])
+    let string rs_bin ← fs.join([tmp_root, "three_oracle"])
+    write_or_fail(rs_path, «#[derive(Copy, Clone)] struct Coeff { gain: i32, offset: i32 }↵#[derive(Copy, Clone)] enum Act { Id, Clamp(i32), Scale { mul: i32, add: i32 } }↵#[derive(Copy, Clone)] struct Layer { coeff: Coeff, act: Act }↵fn apply_coeff(c: &Coeff, x: i32) -> i32 { x.wrapping_mul(c.gain).wrapping_add(c.offset) }↵fn run_layer(l: &Layer, x: i32) -> i32 { let v = apply_coeff(&l.coeff, x); match l.act { Act::Id => v, Act::Clamp(hi) => if v > hi { hi } else { v }, Act::Scale { mul, add } => v.wrapping_mul(mul).wrapping_add(add) } }↵fn run_pipeline(layer: Layer, x: i32) -> i32 { let pre = apply_coeff(&layer.coeff, x); let mid = run_layer(&layer, pre); let bonus = match layer.act { Act::Id => 0, Act::Clamp(hi) => hi, Act::Scale { mul, add } => mul.wrapping_add(add) }; mid.wrapping_add(bonus) }↵fn build_and_run(gain: i32, offset: i32, x: i32) -> i32 { let c = Coeff { gain, offset }; let l = Layer { coeff: c, act: Act::Scale { mul: 2, add: 1 } }; run_pipeline(l, x) }↵fn main() {↵    let l_id = Layer { coeff: Coeff { gain: 2, offset: 1 }, act: Act::Id };↵    let l_cl = Layer { coeff: Coeff { gain: 3, offset: -2 }, act: Act::Clamp(10) };↵    let l_sc = Layer { coeff: Coeff { gain: 2, offset: 3 }, act: Act::Scale { mul: 4, add: -5 } };↵    println!("{}", run_pipeline(l_id, 5));↵    println!("{}", run_pipeline(l_cl, 4));↵    println!("{}", run_pipeline(l_sc, 2));↵    println!("{}", build_and_run(3, 1, 2));↵}↵»)
+    let CmdResult rc ← run_cmd(["rustc", "--edition=2021", rs_path, "-o", rs_bin])
+    assert_eq_int(rc.status, 0, "3-crate rustc oracle build failed:\n§"(rc.stderr))
+    let CmdResult rs_run ← run_cmd([rs_bin])
+    assert_eq_int(rs_run.status, 0, "3-crate rustc oracle run failed")
+    assert_eq_str(fab_run.stdout, rs_run.stdout, "3-crate CLIF output matches rustc oracle")
+    console.out ⇇ "ok: 3-crate (A + B -> C) boundary import matches rustc\n"
+}
+
+fn verify_negative_controls(string bin, string tmp_root) → void {
+    let string fx ← "fixtures/charon/boundary_unified"
+    let string llbc ← fs.join([fx, "two.llbc.json"])
+    let string bnd ← fs.join([fx, "boundary_two.json"])
+    let string libhome ← fs.join([fx, "libhome_two"])
+    expect_refused_65(bin, ["--input", llbc, "--root", "crate_b::call_unmapped_fn", "--boundary", bnd], fs.join([tmp_root, "neg-call"]), "boundary_unmapped_call", "unmapped call")
+    expect_refused_65(bin, ["--input", llbc, "--root", "crate_b::use_unmapped_type", "--boundary", bnd], fs.join([tmp_root, "neg-type"]), "boundary_unmapped_type", "unmapped type")
+    expect_refused_65(bin, ["--input", llbc, "--root", "crate_b::call_mismatch_fn", "--boundary", bnd], fs.join([tmp_root, "neg-fn-sig"]), "boundary_signature_mismatch", "fn signature mismatch")
+    let value base_doc ← parse_json_obj(read_or_fail(bnd), "boundary_two.json")
+    let string bad_struct_path ← fs.join([tmp_root, "bad_struct.json"])
+    let string bad_struct_txt ← read_or_fail(bnd).replace(«"name": "scale", "type": "i32"», «"name": "scale", "type": "f64"»)
+    let _ ? ← base_doc
+    write_or_fail(bad_struct_path, bad_struct_txt)
+    expect_refused_65(bin, ["--profile", "unified", "--input", llbc, "--root", "crate_b::run_prog", "--boundary", bad_struct_path, "--library-home", libhome], fs.join([tmp_root, "neg-struct"]), "boundary_signature_mismatch", "struct field mismatch")
+    let string bad_enum_path ← fs.join([tmp_root, "bad_enum.json"])
+    let string bad_enum_txt ← read_or_fail(bnd).replace(«"name": "factor", "type": "i32"», «"name": "factor", "type": "u64"»)
+    write_or_fail(bad_enum_path, bad_enum_txt)
+    expect_refused_65(bin, ["--input", llbc, "--root", "crate_b::eval_op", "--boundary", bad_enum_path, "--library-home", libhome], fs.join([tmp_root, "neg-enum"]), "boundary_signature_mismatch", "enum payload mismatch")
+    let string dup_path ← fs.join([tmp_root, "dup.json"])
+    write_or_fail(dup_path, «{"schema_version":1,"stop_crates":["crate_a"],"bindings":[{"rust_crate":"crate_a","rust_symbol":"crate_a::Op","kind":"union","faber_module":"crate_a:prog","faber_symbol":"Op1"},{"rust_crate":"crate_a","rust_symbol":"crate_a::Op","kind":"union","faber_module":"crate_a:prog","faber_symbol":"Op2"}]}»)
+    expect_refused_65(bin, ["--input", llbc, "--root", "crate_b::eval_op", "--boundary", dup_path], fs.join([tmp_root, "neg-dup"]), "boundary_duplicate_symbol", "duplicate (symbol, kind)")
+    let string disambig_path ← fs.join([tmp_root, "disambig.json"])
+    write_or_fail(disambig_path, «{"schema_version":1,"stop_crates":["crate_a"],"bindings":[{"rust_crate":"crate_a","rust_symbol":"crate_a::Op","kind":"union","faber_module":"crate_a:prog","faber_symbol":"Op"},{"rust_crate":"crate_a","rust_symbol":"crate_a::Op","kind":"fn","faber_module":"crate_a:prog","faber_symbol":"make_op"}]}»)
+    let CmdResult dis_ok ← run_cmd([bin, "translate", "--input", llbc, "--root", "crate_b::eval_op", "--boundary", disambig_path, "--library-home", libhome, "--dest", fs.join([tmp_root, "disambig-out"])])
+    assert_eq_int(dis_ok.status, 0, "kind disambiguation (union + fn sharing path) succeeds:\n§"(dis_ok.stderr))
+    console.out ⇇ "ok: all negative controls exit 65 and kind disambiguation succeeds\n"
+}
+
+fn resolve_bin(string tmp_root) → string {
+    let string env_bin ← process.read_env("CHARON_IMPORT_BIN") ⁇ ""
+
+    if env_bin.length() ≻ 0 {
+        return env_bin
+    }
+
+    let string bin_dir ← fs.join([tmp_root, "bin"])
+    mkdir_or_fail(bin_dir)
+    let CmdResult built ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", bin_dir, "tools/charon-import/src/main.fab"])
+    assert_eq_int(built.status, 0, "failed to build native charon-import:\n§"(built.stderr))
+    return fs.join([bin_dir, "charon-import"])
+}
+
+main {
+    let string tmp_root ← fs.join([fs.temp_dir(), "charon-unified-boundary-§"(process.pid())])
+    cleanup_quiet(tmp_root)
+    mkdir_or_fail(tmp_root)
+    let string bin ← resolve_bin(tmp_root)
+    verify_two_crate(bin, tmp_root)
+    verify_three_crate(bin, tmp_root)
+    verify_negative_controls(bin, tmp_root)
+    cleanup_quiet(tmp_root)
+    console.out ⇇ "PASS: unified_boundary_test.fab (all #743 E2E checks passed)\n"
+}

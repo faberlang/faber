@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "format": "charon-import-boundary-v1",
+  "package": "crate-a-three",
+  "provider": "crate_a",
+  "stop_crates": ["crate_a"],
+  "stop_modules": [],
+  "bindings": [
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Coeff",
+      "kind": "struct",
+      "transparent": true,
+      "faber_module": "crate_a:core_a",
+      "faber_symbol": "Coeff",
+      "fields": [
+        { "name": "gain", "type": "i32" },
+        { "name": "offset", "type": "i32" }
+      ]
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::Act",
+      "kind": "union",
+      "transparent": true,
+      "faber_module": "crate_a:core_a",
+      "faber_symbol": "Act",
+      "variants": [
+        { "name": "Id", "kind": "unit" },
+        { "name": "Clamp", "kind": "tuple", "fields": [{ "name": "0", "type": "i32" }] },
+        { "name": "Scale", "kind": "struct", "fields": [{ "name": "mul", "type": "i32" }, { "name": "add", "type": "i32" }] }
+      ]
+    },
+    {
+      "rust_crate": "crate_a",
+      "rust_symbol": "crate_a::apply_coeff",
+      "kind": "fn",
+      "faber_module": "crate_a:core_a",
+      "faber_symbol": "apply_coeff",
+      "params": ["&crate_a::Coeff", "i32"],
+      "ret": "i32"
+    }
+  ]
+}
