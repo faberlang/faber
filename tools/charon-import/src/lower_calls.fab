@@ -26,7 +26,7 @@ import from "./reach"
 const string STAGE_LOWER = "lower"
 
 @ public
-class FunSig {
+class CallFunSig {
     let list<lower_scalar.ScalarType> inputs
     let lower_scalar.ScalarType output
 }
@@ -78,7 +78,7 @@ class LoweredCallUnit {
     let list<diagnostic.Diagnostic> diagnostics
 }
 
-class LocalState {
+class CallLocalState {
     let int local_id
     let string faber_name
     let string role
@@ -95,33 +95,33 @@ class CallLowerCtx {
     let naming.BodyNameTable body_names
     let naming.ItemNameTable item_names
     let index.DeclIndex decl_index
-    let map<string, FunSig> sigs
+    let map<string, CallFunSig> sigs
     let map<string, string> files
     let diagnostic.SourceLocation ∪ none fn_source
-    mut map<string, LocalState> states
+    mut map<string, CallLocalState> states
     mut list<int> local_order
     mut list<LoweredCallStmt> stmts
     mut bool returned
 }
 
-class PlaceDecodeResult {
+class CallPlaceDecodeResult {
     let int ∪ none local_id
     let lower_scalar.ScalarType ∪ none ty
     let diagnostic.Diagnostic ∪ none error
 }
 
-class RvalueDecodeResult {
+class CallRvalueDecodeResult {
     let lower_scalar.LoweredRvalue ∪ none rhs
     let diagnostic.Diagnostic ∪ none error
 }
 
-class LhsTargetResult {
-    let LocalState ∪ none state
+class CallLhsTargetResult {
+    let CallLocalState ∪ none state
     let diagnostic.Diagnostic ∪ none error
 }
 
 class SigDecodeResult {
-    let FunSig ∪ none sig
+    let CallFunSig ∪ none sig
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -130,7 +130,7 @@ class CalleeResolveResult {
     let diagnostic.Diagnostic ∪ none error
 }
 
-class TopoState {
+class CallTopoState {
     mut map<string, int> color
     mut list<string> order
     mut diagnostic.Diagnostic ∪ none cycle_error
@@ -141,7 +141,7 @@ class FnLowerResult {
     let diagnostic.Diagnostic ∪ none error
 }
 
-class BodyInitResult {
+class CallBodyInitResult {
     let CallLowerCtx ∪ none ctx
     let diagnostic.Diagnostic ∪ none error
 }
@@ -474,7 +474,7 @@ fn decode_fun_sig(value ok_val, string typed_id, diagnostic.SourceLocation ∪ n
         }
     }
 
-    return SigDecodeResult { sig ← FunSig { inputs ← inputs, output ← out_ty }, error ← null }
+    return SigDecodeResult { sig ← CallFunSig { inputs ← inputs, output ← out_ty }, error ← null }
 }
 
 fn build_adj_from_reach(reach.ReachGraph reach_graph) → map<string, list<string>> {
@@ -537,7 +537,7 @@ fn check_reach_blockers(list<string> roots, value llbc_tree, index.DeclIndex dec
     return diags
 }
 
-fn topo_visit(string node_id, map<string, list<string>> adj, map<string, bool> allowed, mut TopoState state) → void {
+fn topo_visit(string node_id, map<string, list<string>> adj, map<string, bool> allowed, mut CallTopoState state) → void {
     if state.cycle_error ≢ null then return
 
     if ¬ allowed.has(node_id) then return
@@ -574,7 +574,7 @@ fn topo_visit(string node_id, map<string, list<string>> adj, map<string, bool> a
     state.order.append(node_id)
 }
 
-fn compute_topo_order(list<string> roots, map<string, list<string>> adj, index.DeclIndex decl_index, reach.ReachGraph reach_graph) → TopoState {
+fn compute_topo_order(list<string> roots, map<string, list<string>> adj, index.DeclIndex decl_index, reach.ReachGraph reach_graph) → CallTopoState {
     mut map<string, bool> allowed ← empty
 
     for from reach_graph.bodies let bid {
@@ -587,7 +587,7 @@ fn compute_topo_order(list<string> roots, map<string, list<string>> adj, index.D
         }
     }
 
-    mut TopoState state ← TopoState { color ← empty, order ← [], cycle_error ← null }
+    mut CallTopoState state ← CallTopoState { color ← empty, order ← [], cycle_error ← null }
 
     for from roots let root_id {
         topo_visit(root_id, adj, allowed, mut state)
@@ -598,7 +598,7 @@ fn compute_topo_order(list<string> roots, map<string, list<string>> adj, index.D
     return state
 }
 
-fn collect_sigs(list<string> fun_ids, value llbc_tree, index.DeclIndex decl_index, map<string, string> files, mut map<string, FunSig> sigs) → list<diagnostic.Diagnostic> {
+fn collect_sigs(list<string> fun_ids, value llbc_tree, index.DeclIndex decl_index, map<string, string> files, mut map<string, CallFunSig> sigs) → list<diagnostic.Diagnostic> {
     mut list<diagnostic.Diagnostic> diags ← []
 
     for from fun_ids let fid {
@@ -630,24 +630,24 @@ fn collect_sigs(list<string> fun_ids, value llbc_tree, index.DeclIndex decl_inde
     return diags
 }
 
-fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → PlaceDecodeResult {
+fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → CallPlaceDecodeResult {
     let value raw ← unwrap_untagged(place_val)
 
     if raw ⊭ map<string, value> {
-        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("invalid_place", item, source, "place must be an object") }
+        return CallPlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("invalid_place", item, source, "place must be an object") }
     }
 
     let value kind_val ← value.get(raw, "kind")
 
     if kind_val ⊭ map<string, value> {
-        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place encoding") }
+        return CallPlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place encoding") }
     }
 
     let value local_val ← value.get(kind_val, "Local")
 
     if local_val ⊭ int {
         let string ∪ none pkey ← first_map_key(kind_val)
-        return PlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
+        return CallPlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
     }
 
     let int lid ← local_val ↦ int ⊥ -1
@@ -657,16 +657,16 @@ fn decode_place_local(value place_val, string item, diagnostic.SourceLocation �
         let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_return_type(ty_val, item, source)
 
         if dec.error ≢ null {
-            return PlaceDecodeResult { local_id ← null, ty ← null, error ← dec.error }
+            return CallPlaceDecodeResult { local_id ← null, ty ← null, error ← dec.error }
         }
 
-        return PlaceDecodeResult { local_id ← lid, ty ← dec.ty, error ← null }
+        return CallPlaceDecodeResult { local_id ← lid, ty ← dec.ty, error ← null }
     }
 
-    return PlaceDecodeResult { local_id ← lid, ty ← null, error ← null }
+    return CallPlaceDecodeResult { local_id ← lid, ty ← null, error ← null }
 }
 
-fn lookup_local_state(CallLowerCtx ctx, int lid) → LocalState ∪ none {
+fn lookup_local_state(CallLowerCtx ctx, int lid) → CallLocalState ∪ none {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return null
@@ -679,55 +679,55 @@ fn set_local_state(mut CallLowerCtx ctx, int lid, string life, bool assigned, bo
 
     if ¬ ctx.states.has(key) then return
 
-    let LocalState cur ← ctx.states[key]
-    ctx.states[key] ← LocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
+    let CallLocalState cur ← ctx.states[key]
+    ctx.states[key] ← CallLocalState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read }
 }
 
-fn verify_read_local(mut CallLowerCtx ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
-    let PlaceDecodeResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+fn verify_read_local(mut CallLowerCtx ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → CallRvalueDecodeResult {
+    let CallPlaceDecodeResult pl ← decode_place_local(place_val, ctx.typed_id, source)
 
-    if pl.error ≢ null then return RvalueDecodeResult { rhs ← null, error ← pl.error }
+    if pl.error ≢ null then return CallRvalueDecodeResult { rhs ← null, error ← pl.error }
 
     let int ∪ none lid ← pl.local_id
 
     if lid ≡ null {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id") }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id") }
     }
 
-    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+    let CallLocalState ∪ none st ← lookup_local_state(ctx, lid)
 
     if st ≡ null {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "local slot `§` is out of range"(lid)) }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "local slot `§` is out of range"(lid)) }
     }
 
     if st.ty.name ≡ lower_scalar.TY_VOID {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_type", ctx.typed_id, source, "cannot read void slot `§`"(lid)) }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_type", ctx.typed_id, source, "cannot read void slot `§`"(lid)) }
     }
 
     let lower_scalar.ScalarType ∪ none pty ← pl.ty
 
     if pty ≢ null and pty.name ≢ st.ty.name {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)) }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)) }
     }
 
     if st.life ≡ "moved" {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("moved_local_reuse", ctx.typed_id, source, "local slot `§` was moved and reused without re-assignment"(lid)) }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("moved_local_reuse", ctx.typed_id, source, "local slot `§` was moved and reused without re-assignment"(lid)) }
     }
 
     if st.life ≢ "init" {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("uninitialized_read", ctx.typed_id, source, "read of uninitialized or dead local slot `§` (state: §)"(lid, st.life)) }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("uninitialized_read", ctx.typed_id, source, "read of uninitialized or dead local slot `§` (state: §)"(lid, st.life)) }
     }
 
     let string next_life ← when op_kind ≡ "move" then "moved" else st.life
     set_local_state(mut ctx, lid, next_life, st.is_assigned, true)
-    return RvalueDecodeResult { rhs ← lower_scalar.LoweredRvalue { kind ← op_kind, ty ← st.ty, literal ← null, source_local_id ← lid, source_name ← st.faber_name }, error ← null }
+    return CallRvalueDecodeResult { rhs ← lower_scalar.LoweredRvalue { kind ← op_kind, ty ← st.ty, literal ← null, source_local_id ← lid, source_name ← st.faber_name }, error ← null }
 }
 
-fn decode_operand(mut CallLowerCtx ctx, value op_val, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+fn decode_operand(mut CallLowerCtx ctx, value op_val, diagnostic.SourceLocation ∪ none source) → CallRvalueDecodeResult {
     let value raw ← unwrap_untagged(op_val)
 
     if raw ⊭ map<string, value> {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "operand must be an object") }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "operand must be an object") }
     }
 
     let value copy_val ← value.get(raw, "Copy")
@@ -745,7 +745,7 @@ fn decode_operand(mut CallLowerCtx ctx, value op_val, diagnostic.SourceLocation 
             return verify_read_local(mut ctx, copy_val, "copy", source)
         }
 
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Copy operand") }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Copy operand") }
     }
 
     let value move_val ← value.get(raw, "Move")
@@ -759,26 +759,26 @@ fn decode_operand(mut CallLowerCtx ctx, value op_val, diagnostic.SourceLocation 
     if const_val ⊭ none {
         let lower_scalar.ScalarConstResult cres ← lower_scalar.decode_scalar_constant(const_val, ctx.typed_id, source)
 
-        if cres.error ≢ null then return RvalueDecodeResult { rhs ← null, error ← cres.error }
+        if cres.error ≢ null then return CallRvalueDecodeResult { rhs ← null, error ← cres.error }
 
         let lower_scalar.ScalarConst ∪ none cv ← cres.const_val
 
         if cv ≡ null {
-            return RvalueDecodeResult { rhs ← null, error ← lower_diag("invalid_constant", ctx.typed_id, source, "missing constant value") }
+            return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("invalid_constant", ctx.typed_id, source, "missing constant value") }
         }
 
-        return RvalueDecodeResult { rhs ← lower_scalar.LoweredRvalue { kind ← "const", ty ← cv.ty, literal ← cv.literal, source_local_id ← null, source_name ← null }, error ← null }
+        return CallRvalueDecodeResult { rhs ← lower_scalar.LoweredRvalue { kind ← "const", ty ← cv.ty, literal ← cv.literal, source_local_id ← null, source_name ← null }, error ← null }
     }
 
     let string ∪ none okey ← first_map_key(raw)
-    return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")) }
+    return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")) }
 }
 
-fn decode_rvalue(mut CallLowerCtx ctx, value rval, diagnostic.SourceLocation ∪ none source) → RvalueDecodeResult {
+fn decode_rvalue(mut CallLowerCtx ctx, value rval, diagnostic.SourceLocation ∪ none source) → CallRvalueDecodeResult {
     let value raw ← unwrap_untagged(rval)
 
     if raw ⊭ map<string, value> {
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "rvalue must be an object") }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "rvalue must be an object") }
     }
 
     let value use_val ← value.get(raw, "Use")
@@ -791,48 +791,48 @@ fn decode_rvalue(mut CallLowerCtx ctx, value rval, diagnostic.SourceLocation ∪
                 return decode_operand(mut ctx, items[0], source)
             }
 
-            return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "empty Use rvalue payload") }
+            return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "empty Use rvalue payload") }
         }
 
         if use_val ⊨ map<string, value> {
             return decode_operand(mut ctx, use_val, source)
         }
 
-        return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Use rvalue") }
+        return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Use rvalue") }
     }
 
     let string ∪ none rkey ← first_map_key(raw)
-    return RvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported rvalue kind `§`"(rkey ⁇ "unknown")) }
+    return CallRvalueDecodeResult { rhs ← null, error ← lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported rvalue kind `§`"(rkey ⁇ "unknown")) }
 }
 
-fn resolve_dest_target(CallLowerCtx ctx, value place_val, bool allow_void, string mismatch_reason, diagnostic.SourceLocation ∪ none source) → LhsTargetResult {
-    let PlaceDecodeResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+fn resolve_dest_target(CallLowerCtx ctx, value place_val, bool allow_void, string mismatch_reason, diagnostic.SourceLocation ∪ none source) → CallLhsTargetResult {
+    let CallPlaceDecodeResult pl ← decode_place_local(place_val, ctx.typed_id, source)
 
-    if pl.error ≢ null then return LhsTargetResult { state ← null, error ← pl.error }
+    if pl.error ≢ null then return CallLhsTargetResult { state ← null, error ← pl.error }
 
     let int ∪ none lid ← pl.local_id
 
     if lid ≡ null {
-        return LhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
+        return CallLhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
     }
 
-    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+    let CallLocalState ∪ none st ← lookup_local_state(ctx, lid)
 
     if st ≡ null {
-        return LhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lid)) }
+        return CallLhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lid)) }
     }
 
     if ¬ allow_void and st.ty.name ≡ lower_scalar.TY_VOID {
-        return LhsTargetResult { state ← null, error ← lower_diag(mismatch_reason, ctx.typed_id, source, "cannot assign non-void value to void slot `§`"(lid)) }
+        return CallLhsTargetResult { state ← null, error ← lower_diag(mismatch_reason, ctx.typed_id, source, "cannot assign non-void value to void slot `§`"(lid)) }
     }
 
     let lower_scalar.ScalarType ∪ none pty ← pl.ty
 
     if pty ≢ null and pty.name ≢ st.ty.name {
-        return LhsTargetResult { state ← null, error ← lower_diag(mismatch_reason, ctx.typed_id, source, "destination place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)) }
+        return CallLhsTargetResult { state ← null, error ← lower_diag(mismatch_reason, ctx.typed_id, source, "destination place type `§` does not match local slot `§` type `§`"(pty.name, lid, st.ty.name)) }
     }
 
-    return LhsTargetResult { state ← st, error ← null }
+    return CallLhsTargetResult { state ← st, error ← null }
 }
 
 fn lower_assign_stmt(mut CallLowerCtx ctx, value assign_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
@@ -846,17 +846,17 @@ fn lower_assign_stmt(mut CallLowerCtx ctx, value assign_val, diagnostic.SourceLo
         return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must have exactly 2 elements")
     }
 
-    let LhsTargetResult target ← resolve_dest_target(ctx, pair[0], false, "incompatible_type", source)
+    let CallLhsTargetResult target ← resolve_dest_target(ctx, pair[0], false, "incompatible_type", source)
 
     if target.error ≢ null then return target.error
 
-    let LocalState ∪ none lhs_st ← target.state
+    let CallLocalState ∪ none lhs_st ← target.state
 
     if lhs_st ≡ null {
         return lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot")
     }
 
-    let RvalueDecodeResult rhs_res ← decode_rvalue(mut ctx, pair[1], source)
+    let CallRvalueDecodeResult rhs_res ← decode_rvalue(mut ctx, pair[1], source)
 
     if rhs_res.error ≢ null then return rhs_res.error
 
@@ -879,7 +879,7 @@ fn lower_assign_stmt(mut CallLowerCtx ctx, value assign_val, diagnostic.SourceLo
     return null
 }
 
-fn lower_call_args(mut CallLowerCtx ctx, value args_val, FunSig callee_sig, string callee_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ list<LoweredCallArg> {
+fn lower_call_args(mut CallLowerCtx ctx, value args_val, CallFunSig callee_sig, string callee_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ list<LoweredCallArg> {
     if args_val ⊭ list<value> {
         return lower_diag("call_arity_mismatch", ctx.typed_id, source, "call `args` for `§` must be a list"(callee_id))
     }
@@ -894,7 +894,7 @@ fn lower_call_args(mut CallLowerCtx ctx, value args_val, FunSig callee_sig, stri
     mut int idx ← 0
 
     for from raw_args let raw_arg {
-        let RvalueDecodeResult ares ← decode_operand(mut ctx, raw_arg, source)
+        let CallRvalueDecodeResult ares ← decode_operand(mut ctx, raw_arg, source)
 
         if ares.error ≢ null then return ares.error
 
@@ -950,7 +950,7 @@ fn lower_call_stmt(mut CallLowerCtx ctx, value call_payload, diagnostic.SourceLo
         return lower_diag("missing_item_name", callee_id, source, "item name table is missing entry for callee `§`"(callee_id))
     }
 
-    let FunSig callee_sig ← ctx.sigs[callee_id]
+    let CallFunSig callee_sig ← ctx.sigs[callee_id]
     let diagnostic.Diagnostic ∪ list<LoweredCallArg> args_res ← lower_call_args(mut ctx, value.get(call_obj, "args"), callee_sig, callee_id, source)
 
     if args_res ⊨ diagnostic.Diagnostic {
@@ -962,13 +962,13 @@ fn lower_call_stmt(mut CallLowerCtx ctx, value call_payload, diagnostic.SourceLo
     return finish_call_dest(mut ctx, value.get(call_payload, "dest"), callee_id, callee_name, callee_sig, lowered_args, source)
 }
 
-fn finish_call_dest(mut CallLowerCtx ctx, value dest_val, string callee_id, string callee_name, FunSig callee_sig, list<LoweredCallArg> lowered_args, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn finish_call_dest(mut CallLowerCtx ctx, value dest_val, string callee_id, string callee_name, CallFunSig callee_sig, list<LoweredCallArg> lowered_args, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     let bool is_void ← callee_sig.output.name ≡ lower_scalar.TY_VOID
-    let LhsTargetResult target ← resolve_dest_target(ctx, dest_val, is_void, "call_signature_mismatch", source)
+    let CallLhsTargetResult target ← resolve_dest_target(ctx, dest_val, is_void, "call_signature_mismatch", source)
 
     if target.error ≢ null then return target.error
 
-    let LocalState ∪ none dst_st ← target.state
+    let CallLocalState ∪ none dst_st ← target.state
 
     if dst_st ≡ null {
         return lower_diag("bad_local_slot", ctx.typed_id, source, "missing call destination local slot")
@@ -993,7 +993,7 @@ fn lower_storage_marker(mut CallLowerCtx ctx, value local_id_val, string next_li
     }
 
     let int lid ← local_id_val ↦ int ⊥ -1
-    let LocalState ∪ none st ← lookup_local_state(ctx, lid)
+    let CallLocalState ∪ none st ← lookup_local_state(ctx, lid)
 
     if st ≡ null {
         return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker references out-of-range local slot `§`"(lid))
@@ -1010,7 +1010,7 @@ fn lower_return_stmt(mut CallLowerCtx ctx, diagnostic.SourceLocation ∪ none so
         return null
     }
 
-    let LocalState ∪ none ret_st ← lookup_local_state(ctx, 0)
+    let CallLocalState ∪ none ret_st ← lookup_local_state(ctx, 0)
 
     if ret_st ≡ null {
         return lower_diag("bad_local_slot", ctx.typed_id, source, "missing return slot 0")
@@ -1133,7 +1133,7 @@ fn local_role_for(int lid, int arg_count) → string {
     return naming.ROLE_LOCAL
 }
 
-fn check_local_sig_type(int lid, lower_scalar.ScalarType ty, int arg_count, FunSig sig, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn check_local_sig_type(int lid, lower_scalar.ScalarType ty, int arg_count, CallFunSig sig, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if lid ≡ 0 and ty.name ≢ sig.output.name {
         return lower_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig.output.name))
     }
@@ -1145,7 +1145,7 @@ fn check_local_sig_type(int lid, lower_scalar.ScalarType ty, int arg_count, FunS
     return null
 }
 
-fn register_local_entry(int lid, lower_scalar.ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+fn register_local_entry(int lid, lower_scalar.ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, CallLocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
     let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
 
     if fname ≡ null {
@@ -1155,12 +1155,12 @@ fn register_local_entry(int lid, lower_scalar.ScalarType ty, int arg_count, nami
     let string role ← local_role_for(lid, arg_count)
     let bool is_param ← lid ≽ 1 and lid ≼ arg_count
     let string init_life ← when is_param then "init" else "uninit"
-    states["§"(lid)] ← LocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← ty, life ← init_life, is_assigned ← is_param, is_read ← false }
+    states["§"(lid)] ← CallLocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← ty, life ← init_life, is_assigned ← is_param, is_read ← false }
     ids.append(lid)
     return null
 }
 
-fn validate_and_register_local(value item, int pos, int arg_count, FunSig sig, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, LocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+fn validate_and_register_local(value item, int pos, int arg_count, CallFunSig sig, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, CallLocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
     if item ⊭ map<string, value> {
         return lower_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
     }
@@ -1190,7 +1190,7 @@ fn validate_and_register_local(value item, int pos, int arg_count, FunSig sig, n
     return register_local_entry(lid, ty, arg_count, body_names, typed_id, fn_source, mut states, mut ids)
 }
 
-fn verify_required_slots(map<string, LocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn verify_required_slots(map<string, CallLocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if ¬ states.has("0") {
         return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
     }
@@ -1208,53 +1208,53 @@ fn verify_required_slots(map<string, LocalState> states, int arg_count, string t
     return null
 }
 
-fn init_call_ctx(value ok_val, string typed_id, FunSig sig, naming.ItemNameTable item_names, index.DeclIndex decl_index, map<string, FunSig> sigs, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source, string locale) → BodyInitResult {
+fn init_call_ctx(value ok_val, string typed_id, CallFunSig sig, naming.ItemNameTable item_names, index.DeclIndex decl_index, map<string, CallFunSig> sigs, map<string, string> files, diagnostic.SourceLocation ∪ none fn_source, string locale) → CallBodyInitResult {
     let value struct_val ← value.get(value.get(ok_val, "body"), "Structured")
 
     if struct_val ⊭ map<string, value> {
-        return BodyInitResult { ctx ← null, error ← lower_diag("unsupported_body", typed_id, fn_source, "function does not have a Structured LLBC body") }
+        return CallBodyInitResult { ctx ← null, error ← lower_diag("unsupported_body", typed_id, fn_source, "function does not have a Structured LLBC body") }
     }
 
     let value locals_val ← value.get(struct_val, "locals")
 
     if locals_val ⊭ map<string, value> {
-        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
+        return CallBodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
     }
 
     let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
 
     if arg_count ≢ sig.inputs.length() {
-        return BodyInitResult { ctx ← null, error ← lower_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig.inputs.length())) }
+        return CallBodyInitResult { ctx ← null, error ← lower_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig.inputs.length())) }
     }
 
     let value list_val ← value.get(locals_val, "locals")
 
     if list_val ⊭ list<value> {
-        return BodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function `locals.locals` must be a list") }
+        return CallBodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function `locals.locals` must be a list") }
     }
 
     let list<value> raw_locals ↤ list_val ⊥ []
     let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, locale)
-    mut map<string, LocalState> states ← empty
+    mut map<string, CallLocalState> states ← empty
     mut list<int> raw_ids ← []
     mut int pos ← 0
 
     for from raw_locals let item {
         let diagnostic.Diagnostic ∪ none err ← validate_and_register_local(item, pos, arg_count, sig, body_names, typed_id, fn_source, mut states, mut raw_ids)
 
-        if err ≢ null then return BodyInitResult { ctx ← null, error ← err }
+        if err ≢ null then return CallBodyInitResult { ctx ← null, error ← err }
 
         pos ↑
     }
 
     let diagnostic.Diagnostic ∪ none slot_err ← verify_required_slots(states, arg_count, typed_id, fn_source)
 
-    if slot_err ≢ null then return BodyInitResult { ctx ← null, error ← slot_err }
+    if slot_err ≢ null then return CallBodyInitResult { ctx ← null, error ← slot_err }
 
     let list<int> sorted_ids ← sort via asc from raw_ids let id {
         return pad_sort_num(id)
     }
-    return BodyInitResult { ctx ← CallLowerCtx { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig.output, body_names ← body_names, item_names ← item_names, decl_index ← decl_index, sigs ← sigs, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
+    return CallBodyInitResult { ctx ← CallLowerCtx { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig.output, body_names ← body_names, item_names ← item_names, decl_index ← decl_index, sigs ← sigs, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
 }
 
 fn lower_body_block(mut CallLowerCtx ctx, value ok_val, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
@@ -1290,7 +1290,7 @@ fn build_lowered_call_fn(CallLowerCtx ctx, string faber_name, bool is_public, st
     mut list<lower_scalar.LoweredLocal> locals ← []
 
     for from ctx.local_order let lid {
-        let LocalState st ← ctx.states["§"(lid)]
+        let CallLocalState st ← ctx.states["§"(lid)]
         let naming.LocalNameEntry ∪ none entry ← when ctx.body_names.by_local_id.has("§"(lid)) then ctx.body_names.by_local_id["§"(lid)] else null
         let string role ← when entry ≢ null then entry.role else st.role
         let lower_scalar.LoweredLocal rec ← lower_scalar.LoweredLocal { local_id ← st.local_id, faber_name ← st.faber_name, role ← role, ty ← st.ty, is_assigned ← st.is_assigned, is_read ← st.is_read }
@@ -1307,7 +1307,7 @@ fn build_lowered_call_fn(CallLowerCtx ctx, string faber_name, bool is_public, st
     return LoweredCallFn { typed_id ← ctx.typed_id, faber_name ← faber_name, is_public ← is_public, origin ← origin, params ← params, locals ← locals, return_ty ← ctx.return_ty, return_slot_name ← ret_slot_name, stmts ← ctx.stmts, body_names ← ctx.body_names }
 }
 
-fn lower_one_function(string fun_id, bool is_public, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, map<string, FunSig> sigs, map<string, string> files, string locale) → FnLowerResult {
+fn lower_one_function(string fun_id, bool is_public, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, map<string, CallFunSig> sigs, map<string, string> files, string locale) → FnLowerResult {
     let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_id)
 
     if entry ≡ null or ¬ is_structured_fun_entry(entry) {
@@ -1327,7 +1327,7 @@ fn lower_one_function(string fun_id, bool is_public, value llbc_tree, index.Decl
     }
 
     let diagnostic.SourceLocation ∪ none fn_src ← lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files)
-    let BodyInitResult init_res ← init_call_ctx(ok_val, fun_id, sigs[fun_id], item_names, decl_index, sigs, files, fn_src, locale)
+    let CallBodyInitResult init_res ← init_call_ctx(ok_val, fun_id, sigs[fun_id], item_names, decl_index, sigs, files, fn_src, locale)
 
     if init_res.error ≢ null then return FnLowerResult { func ← null, error ← init_res.error }
 
@@ -1574,13 +1574,13 @@ fn lower_call_unit(value llbc_tree, index.DeclIndex decl_index, list<string> sel
     }
 
     let map<string, list<string>> adj ← build_adj_from_reach(reach_graph)
-    let TopoState topo ← compute_topo_order(roots, adj, decl_index, reach_graph)
+    let CallTopoState topo ← compute_topo_order(roots, adj, decl_index, reach_graph)
 
     if topo.cycle_error ≢ null {
         return unit_fail(roots, item_names, reach_graph, [topo.cycle_error])
     }
 
-    mut map<string, FunSig> sigs ← empty
+    mut map<string, CallFunSig> sigs ← empty
     let list<diagnostic.Diagnostic> sig_diags ← collect_sigs(topo.order, llbc_tree, decl_index, files, mut sigs)
 
     if sig_diags.length() ≻ 0 {
@@ -1590,7 +1590,7 @@ fn lower_call_unit(value llbc_tree, index.DeclIndex decl_index, list<string> sel
     return lower_ordered_functions(roots, topo.order, llbc_tree, decl_index, item_names, reach_graph, sigs, files, eff_locale)
 }
 
-fn lower_ordered_functions(list<string> roots, list<string> ordered_ids, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, reach.ReachGraph reach_graph, map<string, FunSig> sigs, map<string, string> files, string locale) → LoweredCallUnit {
+fn lower_ordered_functions(list<string> roots, list<string> ordered_ids, value llbc_tree, index.DeclIndex decl_index, naming.ItemNameTable item_names, reach.ReachGraph reach_graph, map<string, CallFunSig> sigs, map<string, string> files, string locale) → LoweredCallUnit {
     mut map<string, bool> root_set ← empty
 
     for from roots let r {

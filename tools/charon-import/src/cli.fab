@@ -22,6 +22,8 @@ class CliOptions {
     let string ∪ none record
     let string ∪ none package_name
     let string ∪ none profile
+    let string ∪ none mode
+    let string ∪ none adapter_map
     let string ∪ none notice
     let string ∪ none previous
     let string ∪ none candidate
@@ -29,6 +31,7 @@ class CliOptions {
     let bool elide_temps
     let bool iter_borrow
     let bool allow_update
+    let bool write_inventory
     let int max_bytes
     let int max_depth
 }
@@ -54,6 +57,10 @@ class ArgBuilder {
     mut bool has_package_name = false
     mut string ∪ none profile = null
     mut bool has_profile = false
+    mut string ∪ none mode = null
+    mut bool has_mode = false
+    mut string ∪ none adapter_map = null
+    mut bool has_adapter_map = false
     mut string ∪ none notice = null
     mut bool has_notice = false
     mut string ∪ none previous = null
@@ -65,6 +72,7 @@ class ArgBuilder {
     mut bool elide_temps = false
     mut bool iter_borrow = false
     mut bool allow_update = false
+    mut bool write_inventory = false
     mut int max_bytes = DEFAULT_MAX_BYTES
     mut bool has_max_bytes = false
     mut int max_depth = DEFAULT_MAX_DEPTH
@@ -75,7 +83,7 @@ class ArgBuilder {
 
 @ public
 fn usage_text() → string {
-    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure>] [--notice <path>] [--iter-borrow] [--elide-temps] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
+    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] [--export <item>...] --dest <dir> [--record <provenance-json>] [--package-name <name>] [--profile <scalar|calendar|lexer|alignment|hamming|closure>] [--mode <strict|checked>] [--adapter-map <registry-json>] [--notice <path>] [--iter-borrow] [--elide-temps] [--inventory] [--allow-update] [--max-bytes <bytes>] [--max-depth <depth>] | charon-import diff --previous <dir> --candidate <dir> [--format <json|markdown>]"
 }
 
 fn is_blank(string s) → bool {
@@ -88,7 +96,7 @@ fn fail_cli(string reason, string ∪ none item, string message) → ParseResult
 }
 
 fn help_result() → ParseResult {
-    let CliOptions opts ← CliOptions { command ← "help", input ← "", roots ← [], exports ← [], dest ← "", record ← null, package_name ← null, profile ← null, notice ← null, previous ← null, candidate ← null, format ← "json", elide_temps ← false, iter_borrow ← false, allow_update ← false, max_bytes ← DEFAULT_MAX_BYTES, max_depth ← DEFAULT_MAX_DEPTH }
+    let CliOptions opts ← CliOptions { command ← "help", input ← "", roots ← [], exports ← [], dest ← "", record ← null, package_name ← null, profile ← null, mode ← null, adapter_map ← null, notice ← null, previous ← null, candidate ← null, format ← "json", elide_temps ← false, iter_borrow ← false, allow_update ← false, write_inventory ← false, max_bytes ← DEFAULT_MAX_BYTES, max_depth ← DEFAULT_MAX_DEPTH }
     return ParseResult { options ← opts, error ← null }
 }
 
@@ -192,6 +200,36 @@ fn apply_profile(mut ArgBuilder b, string value_text) → void {
 
     b.profile ← value_text
     b.has_profile ← true
+}
+
+fn apply_mode(mut ArgBuilder b, string value_text) → void {
+    if b.has_mode {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--mode` flag")
+        return
+    }
+
+    if value_text ≢ "strict" and value_text ≢ "checked" {
+        set_error(mut b, "invalid_arguments", value_text, "unsupported `--mode` value: " + value_text)
+        return
+    }
+
+    b.mode ← value_text
+    b.has_mode ← true
+}
+
+fn apply_adapter_map(mut ArgBuilder b, string value_text) → void {
+    if b.has_adapter_map {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--adapter-map` flag")
+        return
+    }
+
+    if is_blank(value_text) {
+        set_error(mut b, "invalid_arguments", null, "`--adapter-map` value must not be empty")
+        return
+    }
+
+    b.adapter_map ← value_text
+    b.has_adapter_map ← true
 }
 
 fn apply_notice(mut ArgBuilder b, string value_text) → void {
@@ -349,6 +387,16 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
         return
     }
 
+    if flag ≡ "--mode" {
+        apply_mode(mut b, value_text)
+        return
+    }
+
+    if flag ≡ "--adapter-map" {
+        apply_adapter_map(mut b, value_text)
+        return
+    }
+
     if flag ≡ "--notice" {
         apply_notice(mut b, value_text)
         return
@@ -373,11 +421,11 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
 }
 
 fn is_value_flag(string arg) → bool {
-    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--export" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--package-name" or arg ≡ "--profile" or arg ≡ "--notice" or arg ≡ "--previous" or arg ≡ "--candidate" or arg ≡ "--format" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
+    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--export" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--package-name" or arg ≡ "--profile" or arg ≡ "--mode" or arg ≡ "--adapter-map" or arg ≡ "--notice" or arg ≡ "--previous" or arg ≡ "--candidate" or arg ≡ "--format" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
 }
 
 fn split_inline_flag(string arg) → list<string> ∪ none {
-    let list<string> flags ← ["--input", "--root", "--export", "--dest", "--record", "--package-name", "--profile", "--notice", "--previous", "--candidate", "--format", "--max-bytes", "--max-depth"]
+    let list<string> flags ← ["--input", "--root", "--export", "--dest", "--record", "--package-name", "--profile", "--mode", "--adapter-map", "--notice", "--previous", "--candidate", "--format", "--max-bytes", "--max-depth"]
 
     for from flags let flag {
         let string prefix ← flag + "="
@@ -410,6 +458,11 @@ fn step_arg(mut ArgBuilder b, list<string> args, int idx) → int {
 
     if arg ≡ "--allow-update" {
         b.allow_update ← true
+        return idx + 1
+    }
+
+    if arg ≡ "--inventory" {
+        b.write_inventory ← true
         return idx + 1
     }
 
@@ -458,7 +511,7 @@ fn finalize_builder(ArgBuilder b) → ParseResult {
             return fail_cli("invalid_arguments", null, "missing required `--candidate` path for `diff`")
         }
 
-        let CliOptions diff_opts ← CliOptions { command ← b.command, input ← "", roots ← [], exports ← [], dest ← "", record ← null, package_name ← null, profile ← null, notice ← null, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← false, iter_borrow ← false, allow_update ← false, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
+        let CliOptions diff_opts ← CliOptions { command ← b.command, input ← "", roots ← [], exports ← [], dest ← "", record ← null, package_name ← null, profile ← null, mode ← null, adapter_map ← null, notice ← null, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← false, iter_borrow ← false, allow_update ← false, write_inventory ← false, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
         return ParseResult { options ← diff_opts, error ← null }
     }
 
@@ -477,7 +530,7 @@ fn finalize_builder(ArgBuilder b) → ParseResult {
         return fail_cli("invalid_arguments", null, "missing required `--dest` path")
     }
 
-    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, exports ← b.exports, dest ← b.dest, record ← b.record, package_name ← b.package_name, profile ← b.profile, notice ← b.notice, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← b.elide_temps, iter_borrow ← b.iter_borrow, allow_update ← b.allow_update, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
+    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, exports ← b.exports, dest ← b.dest, record ← b.record, package_name ← b.package_name, profile ← b.profile, mode ← b.mode, adapter_map ← b.adapter_map, notice ← b.notice, previous ← b.previous, candidate ← b.candidate, format ← b.format, elide_temps ← b.elide_temps, iter_borrow ← b.iter_borrow, allow_update ← b.allow_update, write_inventory ← b.write_inventory, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
     return ParseResult { options ← opts, error ← null }
 }
 
@@ -657,5 +710,29 @@ describe "CLI argument parsing" {
 
         let ParseResult diff_missing ← parse_args(["diff", "--previous", "prev"])
         assert diff_missing.error ⊭ none
+    }
+
+    test "parses mode, adapter-map, and inventory flags and validates values" {
+        let ParseResult ok ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--mode", "strict", "--adapter-map=adapters.json", "--inventory"])
+        assert ok.error ⊨ none
+        assert ok.options ≢ null
+
+        if ok.options ≢ null {
+            assert (ok.options.mode ⁇ "") ≡ "strict"
+            assert (ok.options.adapter_map ⁇ "") ≡ "adapters.json"
+            assert ok.options.write_inventory
+        }
+
+        let ParseResult bad_mode ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--mode", "unsafe"])
+        assert bad_mode.error ⊭ none
+
+        let ParseResult dup_mode ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--mode", "strict", "--mode", "checked"])
+        assert dup_mode.error ⊭ none
+
+        let ParseResult blank_map ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--adapter-map", "  "])
+        assert blank_map.error ⊭ none
+
+        let ParseResult dup_map ← parse_args(["translate", "--input", "a.json", "--root", "demo::f", "--dest", "out", "--adapter-map", "a.json", "--adapter-map", "b.json"])
+        assert dup_map.error ⊭ none
     }
 }

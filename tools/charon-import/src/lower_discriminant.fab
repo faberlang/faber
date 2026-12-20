@@ -197,7 +197,7 @@ class PlacePath {
     let string base_place_key
 }
 
-class PlaceDecodeResult {
+class DiscrPlaceDecodeResult {
     let PlacePath ∪ none place
     let diagnostic.Diagnostic ∪ none error
 }
@@ -782,11 +782,11 @@ fn validate_tuple_base_place(value base_raw, DiscriminantEnv env, string item, d
     return lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "tuple field projection base is not an admitted 2-field tuple")
 }
 
-fn place_err(string reason, string item, diagnostic.SourceLocation ∪ none source, string message) → PlaceDecodeResult {
-    return PlaceDecodeResult { place ← null, error ← lower_diag(reason, item, source, message) }
+fn place_err(string reason, string item, diagnostic.SourceLocation ∪ none source, string message) → DiscrPlaceDecodeResult {
+    return DiscrPlaceDecodeResult { place ← null, error ← lower_diag(reason, item, source, message) }
 }
 
-fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagnostic.SourceLocation ∪ none source) → PlaceDecodeResult {
+fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagnostic.SourceLocation ∪ none source) → DiscrPlaceDecodeResult {
     let value raw ← unwrap_untagged(base_val)
 
     if raw ⊭ map<string, value> {
@@ -805,7 +805,7 @@ fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagn
         let int lid ← local_val ↦ int ⊥ -1
         let int ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, false, null)
         let string pkey ← "_§"(lid)
-        return PlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← false, tuple_field_index ← null, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
+        return DiscrPlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← false, tuple_field_index ← null, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
     }
 
     let value proj_val ← value.get(kind_val, "Projection")
@@ -847,17 +847,17 @@ fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagn
 
             let diagnostic.Diagnostic ∪ none terr ← validate_tuple_base_place(inner_base_raw, env, item, source)
 
-            if terr ≢ null then return PlaceDecodeResult { place ← null, error ← terr }
+            if terr ≢ null then return DiscrPlaceDecodeResult { place ← null, error ← terr }
 
             let int lid ← inner_local ↦ int ⊥ -1
             let int ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, true, fidx)
             let string pkey ← "_§.§"(lid, fidx)
-            return PlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← true, tuple_field_index ← fidx, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
+            return DiscrPlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← true, tuple_field_index ← fidx, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
         }
 
         if var_tag ⊨ int {
             let int vid ← var_tag ↦ int ⊥ -1
-            let PlaceDecodeResult base_res ← decode_adt_base_place(inner_base_raw, env, item, source)
+            let DiscrPlaceDecodeResult base_res ← decode_adt_base_place(inner_base_raw, env, item, source)
 
             if base_res.error ≢ null or base_res.place ≡ null then return base_res
 
@@ -868,7 +868,7 @@ fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagn
             }
 
             let string pkey ← "§@(v§).§"(bp.place_key, vid, fidx)
-            return PlaceDecodeResult { place ← PlacePath { root_local_id ← bp.root_local_id, has_tuple_field ← bp.has_tuple_field, tuple_field_index ← bp.tuple_field_index, has_variant_field ← true, variant_id ← vid, variant_field_index ← fidx, adt_def_id ← extract_adt_def_id_from_ty(value.get(raw, "ty")), base_adt_def_id ← bp.adt_def_id, place_key ← pkey, base_place_key ← bp.place_key }, error ← null }
+            return DiscrPlaceDecodeResult { place ← PlacePath { root_local_id ← bp.root_local_id, has_tuple_field ← bp.has_tuple_field, tuple_field_index ← bp.tuple_field_index, has_variant_field ← true, variant_id ← vid, variant_field_index ← fidx, adt_def_id ← extract_adt_def_id_from_ty(value.get(raw, "ty")), base_adt_def_id ← bp.adt_def_id, place_key ← pkey, base_place_key ← bp.place_key }, error ← null }
         }
 
         return place_err(REASON_INVALID_VARIANT_PROJECTION, item, source, "variant tag in `Field` projection must be null or integer")
@@ -977,7 +977,7 @@ fn check_place_value_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string 
 
     if ¬ place_has_variant_field_proj(raw) then return null
 
-    let PlaceDecodeResult res ← decode_adt_base_place(raw, env, item, source)
+    let DiscrPlaceDecodeResult res ← decode_adt_base_place(raw, env, item, source)
 
     if res.error ≢ null then return res.error
 
@@ -1437,7 +1437,7 @@ fn check_match_switch(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSt
         return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "compact `Match` switch missing place or branches") }
     }
 
-    let PlaceDecodeResult pl_res ← decode_adt_base_place(parts[0], env, item, source)
+    let DiscrPlaceDecodeResult pl_res ← decode_adt_base_place(parts[0], env, item, source)
 
     if pl_res.error ≢ null or pl_res.place ≡ null {
         return ArmEvalResult { state ← state, error ← pl_res.error }
@@ -1588,7 +1588,7 @@ fn check_assign_stmt(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSta
             return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "`Discriminant` assignment destination must be a direct local slot") }
         }
 
-        let PlaceDecodeResult pl_res ← decode_adt_base_place(disc_val, env, item, source)
+        let DiscrPlaceDecodeResult pl_res ← decode_adt_base_place(disc_val, env, item, source)
 
         if pl_res.error ≢ null or pl_res.place ≡ null {
             return ArmEvalResult { state ← state, error ← pl_res.error }
@@ -1622,7 +1622,7 @@ fn check_assign_stmt(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSta
         invalidate_local_facts(mut state, dest_lid)
     }
     else {
-        let PlaceDecodeResult lhs_pl ← decode_adt_base_place(lhs_val, env, item, source)
+        let DiscrPlaceDecodeResult lhs_pl ← decode_adt_base_place(lhs_val, env, item, source)
 
         if lhs_pl.error ≡ null and lhs_pl.place ≢ null {
             invalidate_place_facts(mut state, lhs_pl.place.place_key)
@@ -1660,7 +1660,7 @@ fn check_call_stmt(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState
             invalidate_local_facts(mut state, dlid_val ↦ int ⊥ -1)
         }
         else {
-            let PlaceDecodeResult dpl ← decode_adt_base_place(raw_dest, env, item, source)
+            let DiscrPlaceDecodeResult dpl ← decode_adt_base_place(raw_dest, env, item, source)
 
             if dpl.error ≡ null and dpl.place ≢ null {
                 invalidate_place_facts(mut state, dpl.place.place_key)

@@ -123,18 +123,18 @@ class LoopContext {
     mut list<map<string, LoopLocalState>> continue_states
 }
 
-class ExprResult {
+class LoopExprResult {
     let LoopExpr ∪ none expr
     let diagnostic.Diagnostic ∪ none error
 }
 
-class PlaceResult {
+class LoopPlaceResult {
     let int ∪ none local_id
     let lower_scalar.ScalarType ∪ none ty
     let diagnostic.Diagnostic ∪ none error
 }
 
-class LhsResult {
+class LoopLhsResult {
     let LoopLocalState ∪ none state
     let diagnostic.Diagnostic ∪ none error
 }
@@ -144,43 +144,43 @@ class LoopBodyInitResult {
     let diagnostic.Diagnostic ∪ none error
 }
 
-class SwitchDecodeResult {
+class LoopSwitchDecodeResult {
     let LoopExpr ∪ none cond
     let list<value> then_raw
     let list<value> else_raw
     let diagnostic.Diagnostic ∪ none error
 }
 
-class BoolTargetPair {
+class LoopBoolTargetPair {
     let int ∪ none true_idx
     let int ∪ none false_idx
     let diagnostic.Diagnostic ∪ none error
 }
 
-class SwitchIntTargets {
+class LoopSwitchIntTargets {
     let list<value> ∪ none true_stmts
     let list<value> ∪ none false_stmts
     let diagnostic.Diagnostic ∪ none error
 }
 
-class BoolSelectorResult {
+class LoopBoolSelectorResult {
     let bool ∪ none value
     let diagnostic.Diagnostic ∪ none error
 }
 
-class ScrutineeOpResult {
+class LoopScrutineeOpResult {
     let value op_val
     let diagnostic.Diagnostic ∪ none error
 }
 
-class SwitchIntSpec {
+class LoopSwitchIntSpec {
     let value op_val
     let value targets_val
     let value otherwise_val
     let diagnostic.Diagnostic ∪ none error
 }
 
-class ArmLowerResult {
+class LoopArmLowerResult {
     let list<LoopStmt> stmts
     let map<string, LoopLocalState> states
     let bool returned
@@ -202,14 +202,14 @@ class LoopBodyResult {
     let diagnostic.Diagnostic ∪ none error
 }
 
-class BinOpSpec {
+class LoopBinOpSpec {
     let string kind
     let string op
     let string policy
 }
 
 class BinOpSpecResult {
-    let BinOpSpec ∪ none spec
+    let LoopBinOpSpec ∪ none spec
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -242,16 +242,16 @@ fn loop_fail(diagnostic.Diagnostic err) → LoopLowerResult {
     return LoopLowerResult { ok ← false, func ← null, faber_source ← "", body_names ← null, error ← err }
 }
 
-fn expr_ok(LoopExpr expr) → ExprResult {
-    return ExprResult { expr ← expr, error ← null }
+fn expr_ok(LoopExpr expr) → LoopExprResult {
+    return LoopExprResult { expr ← expr, error ← null }
 }
 
-fn expr_err(diagnostic.Diagnostic err) → ExprResult {
-    return ExprResult { expr ← null, error ← err }
+fn expr_err(diagnostic.Diagnostic err) → LoopExprResult {
+    return LoopExprResult { expr ← null, error ← err }
 }
 
-fn switch_err(diagnostic.Diagnostic err) → SwitchDecodeResult {
-    return SwitchDecodeResult { cond ← null, then_raw ← [], else_raw ← [], error ← err }
+fn switch_err(diagnostic.Diagnostic err) → LoopSwitchDecodeResult {
+    return LoopSwitchDecodeResult { cond ← null, then_raw ← [], else_raw ← [], error ← err }
 }
 
 fn empty_stmt(string kind) → LoopStmt {
@@ -492,7 +492,7 @@ fn append_state_list(mut list<map<string, LoopLocalState>> dst, list<map<string,
     }
 }
 
-fn merge_branch_exits(mut LoopContext ctx, ArmLowerResult then_res, ArmLowerResult else_res) → void {
+fn merge_branch_exits(mut LoopContext ctx, LoopArmLowerResult then_res, LoopArmLowerResult else_res) → void {
     append_state_list(mut ctx.break_states, then_res.break_states)
     append_state_list(mut ctx.break_states, else_res.break_states)
     append_state_list(mut ctx.continue_states, then_res.continue_states)
@@ -500,7 +500,7 @@ fn merge_branch_exits(mut LoopContext ctx, ArmLowerResult then_res, ArmLowerResu
     ctx.saw_return ← ctx.saw_return or then_res.saw_return or else_res.saw_return
 }
 
-fn merge_branch_states(mut LoopContext ctx, ArmLowerResult then_res, ArmLowerResult else_res) → void {
+fn merge_branch_states(mut LoopContext ctx, LoopArmLowerResult then_res, LoopArmLowerResult else_res) → void {
     merge_branch_exits(mut ctx, then_res, else_res)
 
     if then_res.exited and else_res.exited {
@@ -551,24 +551,24 @@ fn read_reason_for_life(string life) → string {
     return "uninitialized_read"
 }
 
-fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → PlaceResult {
+fn decode_place_local(value place_val, string item, diagnostic.SourceLocation ∪ none source) → LoopPlaceResult {
     let value raw ← unwrap_untagged(place_val)
 
     if raw ⊭ map<string, value> {
-        return PlaceResult { local_id ← null, ty ← null, error ← lower_diag("invalid_place", item, source, "place must be an object") }
+        return LoopPlaceResult { local_id ← null, ty ← null, error ← lower_diag("invalid_place", item, source, "place must be an object") }
     }
 
     let value kind_val ← value.get(raw, "kind")
 
     if kind_val ⊭ map<string, value> {
-        return PlaceResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place encoding") }
+        return LoopPlaceResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place encoding") }
     }
 
     let value local_val ← value.get(kind_val, "Local")
 
     if local_val ⊭ int {
         let string ∪ none pkey ← first_map_key(kind_val)
-        return PlaceResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
+        return LoopPlaceResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
     }
 
     let int lid ← local_val ↦ int ⊥ -1
@@ -578,17 +578,17 @@ fn decode_place_local(value place_val, string item, diagnostic.SourceLocation �
         let lower_scalar.ScalarTypeResult decoded ← lower_scalar.decode_scalar_type(ty_val, item, source)
 
         if decoded.error ≢ null {
-            return PlaceResult { local_id ← null, ty ← null, error ← decoded.error }
+            return LoopPlaceResult { local_id ← null, ty ← null, error ← decoded.error }
         }
 
-        return PlaceResult { local_id ← lid, ty ← decoded.ty, error ← null }
+        return LoopPlaceResult { local_id ← lid, ty ← decoded.ty, error ← null }
     }
 
-    return PlaceResult { local_id ← lid, ty ← null, error ← null }
+    return LoopPlaceResult { local_id ← lid, ty ← null, error ← null }
 }
 
-fn verify_read_local(mut LoopContext ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → ExprResult {
-    let PlaceResult pl ← decode_place_local(place_val, ctx.typed_id, source)
+fn verify_read_local(mut LoopContext ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
+    let LoopPlaceResult pl ← decode_place_local(place_val, ctx.typed_id, source)
 
     if pl.error ≢ null then return expr_err(pl.error)
 
@@ -623,7 +623,7 @@ fn verify_read_local(mut LoopContext ctx, value place_val, string op_kind, diagn
     return expr_ok(LoopExpr { kind ← op_kind, ty ← st.ty, literal ← null, source_local_id ← lid, source_name ← st.faber_name, op ← null, wrap_ty ← null, wide_ty ← null, left ← null, right ← null })
 }
 
-fn decode_operand(mut LoopContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn decode_operand(mut LoopContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     let value raw ← unwrap_untagged(op_val)
 
     if raw ⊭ map<string, value> {
@@ -674,7 +674,7 @@ fn decode_operand(mut LoopContext ctx, value op_val, diagnostic.SourceLocation �
     return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")))
 }
 
-fn decode_use_rvalue(mut LoopContext ctx, value use_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn decode_use_rvalue(mut LoopContext ctx, value use_val, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     if use_val ⊨ list<value> {
         let list<value> items ↤ use_val ⊥ []
 
@@ -694,11 +694,11 @@ fn decode_use_rvalue(mut LoopContext ctx, value use_val, diagnostic.SourceLocati
 
 fn decode_string_binop_spec(string op, string typed_id, diagnostic.SourceLocation ∪ none source) → BinOpSpecResult {
     if lower_branch.comparison_glyph(op) ≢ null {
-        return BinOpSpecResult { spec ← BinOpSpec { kind ← "cmp", op ← op, policy ← "" }, error ← null }
+        return BinOpSpecResult { spec ← LoopBinOpSpec { kind ← "cmp", op ← op, policy ← "" }, error ← null }
     }
 
     if arith_glyph(op) ≢ null {
-        return BinOpSpecResult { spec ← BinOpSpec { kind ← "arith", op ← op, policy ← "plain" }, error ← null }
+        return BinOpSpecResult { spec ← LoopBinOpSpec { kind ← "arith", op ← op, policy ← "plain" }, error ← null }
     }
 
     return BinOpSpecResult { spec ← null, error ← lower_diag("unsupported_rvalue", typed_id, source, "unsupported binary operation `§`"(op)) }
@@ -713,14 +713,14 @@ fn decode_policy_binop(string tag, value pol_val, string typed_id, diagnostic.So
 
     if tag ≡ "Rem" {
         if pol ≡ "Panic" {
-            return BinOpSpecResult { spec ← BinOpSpec { kind ← "arith", op ← "Rem", policy ← "plain" }, error ← null }
+            return BinOpSpecResult { spec ← LoopBinOpSpec { kind ← "arith", op ← "Rem", policy ← "plain" }, error ← null }
         }
 
         return BinOpSpecResult { spec ← null, error ← lower_diag("unsupported_rvalue", typed_id, source, "unsupported Rem policy `§`"(pol)) }
     }
 
     if pol ≡ "Wrap" or pol ≡ "Panic" {
-        return BinOpSpecResult { spec ← BinOpSpec { kind ← "arith", op ← tag, policy ← pol }, error ← null }
+        return BinOpSpecResult { spec ← LoopBinOpSpec { kind ← "arith", op ← tag, policy ← pol }, error ← null }
     }
 
     return BinOpSpecResult { spec ← null, error ← lower_diag("unsupported_rvalue", typed_id, source, "unsupported arithmetic policy `§` for `§`"(pol, tag)) }
@@ -764,7 +764,7 @@ fn decode_binop_spec(value bin_val, string typed_id, diagnostic.SourceLocation �
     return BinOpSpecResult { spec ← null, error ← lower_diag("unsupported_rvalue", typed_id, source, "malformed BinaryOp operator encoding") }
 }
 
-fn build_cmp_expr(string op, LoopExpr lhs, LoopExpr rhs, string typed_id, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn build_cmp_expr(string op, LoopExpr lhs, LoopExpr rhs, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     if lhs.ty.name ≢ rhs.ty.name {
         return expr_err(lower_diag("incompatible_type", typed_id, source, "comparison `§` operands must have equal types, got `§` and `§`"(op, lhs.ty.name, rhs.ty.name)))
     }
@@ -776,7 +776,7 @@ fn build_cmp_expr(string op, LoopExpr lhs, LoopExpr rhs, string typed_id, diagno
     return expr_ok(LoopExpr { kind ← "cmp", ty ← bool_scalar_type(), literal ← null, source_local_id ← null, source_name ← null, op ← op, wrap_ty ← null, wide_ty ← null, left ← lhs, right ← rhs })
 }
 
-fn build_arith_expr(BinOpSpec spec, LoopExpr lhs, LoopExpr rhs, string typed_id, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn build_arith_expr(LoopBinOpSpec spec, LoopExpr lhs, LoopExpr rhs, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     if lhs.ty.name ≢ rhs.ty.name {
         return expr_err(lower_diag("incompatible_type", typed_id, source, "arithmetic `§` operands must have equal types, got `§` and `§`"(spec.op, lhs.ty.name, rhs.ty.name)))
     }
@@ -798,20 +798,20 @@ fn build_arith_expr(BinOpSpec spec, LoopExpr lhs, LoopExpr rhs, string typed_id,
     return expr_ok(LoopExpr { kind ← "arith", ty ← lhs.ty, literal ← null, source_local_id ← null, source_name ← null, op ← spec.op, wrap_ty ← null, wide_ty ← null, left ← lhs, right ← rhs })
 }
 
-fn decode_binary_op(mut LoopContext ctx, value bin_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn decode_binary_op(mut LoopContext ctx, value bin_val, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     let BinOpSpecResult spec_res ← decode_binop_spec(bin_val, ctx.typed_id, source)
-    let BinOpSpec ∪ none spec ← spec_res.spec
+    let LoopBinOpSpec ∪ none spec ← spec_res.spec
 
     if spec_res.error ≢ null or spec ≡ null {
         return expr_err(spec_res.error ⁇ lower_diag("unsupported_rvalue", ctx.typed_id, source, "invalid binary operation"))
     }
 
     let list<value> parts ↤ bin_val ⊥ []
-    let ExprResult lhs_res ← decode_operand(mut ctx, parts[1], source)
+    let LoopExprResult lhs_res ← decode_operand(mut ctx, parts[1], source)
 
     if lhs_res.error ≢ null then return lhs_res
 
-    let ExprResult rhs_res ← decode_operand(mut ctx, parts[2], source)
+    let LoopExprResult rhs_res ← decode_operand(mut ctx, parts[2], source)
 
     if rhs_res.error ≢ null then return rhs_res
 
@@ -829,7 +829,7 @@ fn decode_binary_op(mut LoopContext ctx, value bin_val, diagnostic.SourceLocatio
     return build_arith_expr(spec, lhs, rhs, ctx.typed_id, source)
 }
 
-fn decode_unary_not(mut LoopContext ctx, value un_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn decode_unary_not(mut LoopContext ctx, value un_val, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     if un_val ⊭ list<value> {
         return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "UnaryOp payload must be a [op, operand] pair"))
     }
@@ -846,7 +846,7 @@ fn decode_unary_not(mut LoopContext ctx, value un_val, diagnostic.SourceLocation
         return expr_err(lower_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported unary operation `§`"(op)))
     }
 
-    let ExprResult inner_res ← decode_operand(mut ctx, parts[1], source)
+    let LoopExprResult inner_res ← decode_operand(mut ctx, parts[1], source)
 
     if inner_res.error ≢ null then return inner_res
 
@@ -859,7 +859,7 @@ fn decode_unary_not(mut LoopContext ctx, value un_val, diagnostic.SourceLocation
     return expr_ok(LoopExpr { kind ← "unary_not", ty ← bool_scalar_type(), literal ← null, source_local_id ← null, source_name ← null, op ← "Not", wrap_ty ← null, wide_ty ← null, left ← inner, right ← null })
 }
 
-fn decode_rvalue(mut LoopContext ctx, value rval, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn decode_rvalue(mut LoopContext ctx, value rval, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     let value raw ← unwrap_untagged(rval)
 
     if raw ⊭ map<string, value> {
@@ -946,12 +946,12 @@ fn operand_is_bool_hint(value op_val) → bool {
     return false
 }
 
-fn decode_bool_scrutinee_op(mut LoopContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → ExprResult {
+fn decode_bool_scrutinee_op(mut LoopContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → LoopExprResult {
     if ¬ operand_is_bool_hint(op_val) {
         return expr_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "switch scrutinee must be a bool operand"))
     }
 
-    let ExprResult res ← decode_operand(mut ctx, op_val, source)
+    let LoopExprResult res ← decode_operand(mut ctx, op_val, source)
 
     if res.error ≢ null then return res
 
@@ -964,75 +964,75 @@ fn decode_bool_scrutinee_op(mut LoopContext ctx, value op_val, diagnostic.Source
     return res
 }
 
-fn decode_bool_selector_const(value sel_val, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolSelectorResult {
+fn decode_bool_selector_const(value sel_val, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolSelectorResult {
     let value raw ← unwrap_untagged(sel_val)
 
     if raw ⊨ bool {
-        return BoolSelectorResult { value ← raw ↦ bool ⊥ false, error ← null }
+        return LoopBoolSelectorResult { value ← raw ↦ bool ⊥ false, error ← null }
     }
 
     if raw ⊨ map<string, value> {
         let lower_scalar.ScalarConstResult cres ← lower_scalar.decode_scalar_constant(raw, typed_id, source)
 
         if cres.error ≢ null or cres.const_val ≡ null {
-            return BoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch branch selector must be a bool constant") }
+            return LoopBoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch branch selector must be a bool constant") }
         }
 
         if cres.const_val.ty.name ≢ lower_scalar.TY_BOOL {
-            return BoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch branch selector must be bool, got `§`"(cres.const_val.ty.name)) }
+            return LoopBoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch branch selector must be bool, got `§`"(cres.const_val.ty.name)) }
         }
 
         let bool is_true ← cres.const_val.literal ≡ "true"
-        return BoolSelectorResult { value ← is_true, error ← null }
+        return LoopBoolSelectorResult { value ← is_true, error ← null }
     }
 
-    return BoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "unsupported switch branch selector encoding") }
+    return LoopBoolSelectorResult { value ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "unsupported switch branch selector encoding") }
 }
 
-fn update_bool_index(bool is_true, int target, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+fn update_bool_index(bool is_true, int target, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
     if is_true {
         if cur_true ≢ null {
-            return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `true` branch in bool switch") }
+            return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `true` branch in bool switch") }
         }
 
-        return BoolTargetPair { true_idx ← target, false_idx ← cur_false, error ← null }
+        return LoopBoolTargetPair { true_idx ← target, false_idx ← cur_false, error ← null }
     }
 
     if cur_false ≢ null {
-        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `false` branch in bool switch") }
+        return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `false` branch in bool switch") }
     }
 
-    return BoolTargetPair { true_idx ← cur_true, false_idx ← target, error ← null }
+    return LoopBoolTargetPair { true_idx ← cur_true, false_idx ← target, error ← null }
 }
 
-fn apply_bool_index_entry(value entry, int branch_count, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+fn apply_bool_index_entry(value entry, int branch_count, int ∪ none cur_true, int ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
     if entry ⊭ list<value> {
-        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [bool_const, int_index] pair") }
+        return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [bool_const, int_index] pair") }
     }
 
     let list<value> pair ↤ entry ⊥ []
 
     if pair.length() ≢ 2 or pair[1] ⊭ int {
-        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [bool_const, int_index] pair") }
+        return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target entry must be a [bool_const, int_index] pair") }
     }
 
     let int target ← pair[1] ↦ int ⊥ -1
 
     if target ≺ 0 or target ≽ branch_count {
-        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target branch index `§` is out of range"(target)) }
+        return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch target branch index `§` is out of range"(target)) }
     }
 
-    let BoolSelectorResult sel ← decode_bool_selector_const(pair[0], typed_id, source)
+    let LoopBoolSelectorResult sel ← decode_bool_selector_const(pair[0], typed_id, source)
     let bool ∪ none sval ← sel.value
 
     if sel.error ≢ null or sval ≡ null {
-        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← sel.error ⁇ lower_diag("unsupported_switch_selector", typed_id, source, "invalid switch selector") }
+        return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← sel.error ⁇ lower_diag("unsupported_switch_selector", typed_id, source, "invalid switch selector") }
     }
 
     return update_bool_index(sval, target, cur_true, cur_false, typed_id, source)
 }
 
-fn fill_bool_fallback_index(int ∪ none cur_true, int ∪ none cur_false, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+fn fill_bool_fallback_index(int ∪ none cur_true, int ∪ none cur_false, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
     mut int ∪ none true_idx ← cur_true
     mut int ∪ none false_idx ← cur_false
 
@@ -1040,7 +1040,7 @@ fn fill_bool_fallback_index(int ∪ none cur_true, int ∪ none cur_false, value
         let int fb ← fallback_val ↦ int ⊥ -1
 
         if fb ≺ 0 or fb ≽ branch_count {
-            return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch fallback index `§` is out of range"(fb)) }
+            return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch fallback index `§` is out of range"(fb)) }
         }
 
         true_idx ← true_idx ⁇ fb
@@ -1048,18 +1048,18 @@ fn fill_bool_fallback_index(int ∪ none cur_true, int ∪ none cur_false, value
     }
 
     if true_idx ≡ null or false_idx ≡ null {
-        return BoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "bool switch is missing a true or false branch target") }
+        return LoopBoolTargetPair { true_idx ← null, false_idx ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "bool switch is missing a true or false branch target") }
     }
 
-    return BoolTargetPair { true_idx ← true_idx, false_idx ← false_idx, error ← null }
+    return LoopBoolTargetPair { true_idx ← true_idx, false_idx ← false_idx, error ← null }
 }
 
-fn resolve_bool_index_pair(list<value> entries, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → BoolTargetPair {
+fn resolve_bool_index_pair(list<value> entries, value fallback_val, int branch_count, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopBoolTargetPair {
     mut int ∪ none true_idx ← null
     mut int ∪ none false_idx ← null
 
     for from entries let entry {
-        let BoolTargetPair step ← apply_bool_index_entry(entry, branch_count, true_idx, false_idx, typed_id, source)
+        let LoopBoolTargetPair step ← apply_bool_index_entry(entry, branch_count, true_idx, false_idx, typed_id, source)
 
         if step.error ≢ null then return step
 
@@ -1070,24 +1070,24 @@ fn resolve_bool_index_pair(list<value> entries, value fallback_val, int branch_c
     return fill_bool_fallback_index(true_idx, false_idx, fallback_val, branch_count, typed_id, source)
 }
 
-fn extract_charon_scrutinee_op(value data_val, string typed_id, diagnostic.SourceLocation ∪ none source) → ScrutineeOpResult {
+fn extract_charon_scrutinee_op(value data_val, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopScrutineeOpResult {
     let value scr_val ← unwrap_untagged(value.get(data_val, "scrutinee"))
 
     if scr_val ⊭ map<string, value> {
-        return ScrutineeOpResult { op_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch scrutinee must be an object") }
+        return LoopScrutineeOpResult { op_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "switch scrutinee must be an object") }
     }
 
     let value op_val ← value.get(scr_val, "Value")
 
     if op_val ⊨ none {
         let string ∪ none skey ← first_map_key(scr_val)
-        return ScrutineeOpResult { op_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "unsupported switch scrutinee kind `§`"(skey ⁇ "unknown")) }
+        return LoopScrutineeOpResult { op_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "unsupported switch scrutinee kind `§`"(skey ⁇ "unknown")) }
     }
 
-    return ScrutineeOpResult { op_val ← op_val, error ← null }
+    return LoopScrutineeOpResult { op_val ← op_val, error ← null }
 }
 
-fn finish_charon_switch(LoopExpr cond_expr, list<value> branch_blocks, BoolTargetPair idxs, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+fn finish_charon_switch(LoopExpr cond_expr, list<value> branch_blocks, LoopBoolTargetPair idxs, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopSwitchDecodeResult {
     let int ∪ none t_idx ← idxs.true_idx
     let int ∪ none f_idx ← idxs.false_idx
 
@@ -1102,10 +1102,10 @@ fn finish_charon_switch(LoopExpr cond_expr, list<value> branch_blocks, BoolTarge
         return switch_err(lower_diag("unsupported_switch_selector", typed_id, source, "switch branch block is missing `statements` list"))
     }
 
-    return SwitchDecodeResult { cond ← cond_expr, then_raw ← then_raw, else_raw ← else_raw, error ← null }
+    return LoopSwitchDecodeResult { cond ← cond_expr, then_raw ← then_raw, else_raw ← else_raw, error ← null }
 }
 
-fn decode_charon_switch(mut LoopContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+fn decode_charon_switch(mut LoopContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → LoopSwitchDecodeResult {
     let value data_val ← value.get(sw_val, "data")
     let value branches_val ← value.get(sw_val, "branches")
 
@@ -1113,11 +1113,11 @@ fn decode_charon_switch(mut LoopContext ctx, value sw_val, diagnostic.SourceLoca
         return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch must contain `data` object and `branches` list"))
     }
 
-    let ScrutineeOpResult op_res ← extract_charon_scrutinee_op(data_val, ctx.typed_id, source)
+    let LoopScrutineeOpResult op_res ← extract_charon_scrutinee_op(data_val, ctx.typed_id, source)
 
     if op_res.error ≢ null then return switch_err(op_res.error)
 
-    let ExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, op_res.op_val, source)
+    let LoopExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, op_res.op_val, source)
     let LoopExpr ∪ none cond_expr ← cond_res.expr
 
     if cond_res.error ≢ null or cond_expr ≡ null {
@@ -1132,14 +1132,14 @@ fn decode_charon_switch(mut LoopContext ctx, value sw_val, diagnostic.SourceLoca
 
     let list<value> branch_blocks ↤ branches_val ⊥ []
     let list<value> target_entries ↤ targets_val ⊥ []
-    let BoolTargetPair idxs ← resolve_bool_index_pair(target_entries, value.get(data_val, "fallback"), branch_blocks.length(), ctx.typed_id, source)
+    let LoopBoolTargetPair idxs ← resolve_bool_index_pair(target_entries, value.get(data_val, "fallback"), branch_blocks.length(), ctx.typed_id, source)
 
     if idxs.error ≢ null then return switch_err(idxs.error)
 
     return finish_charon_switch(cond_expr, branch_blocks, idxs, ctx.typed_id, source)
 }
 
-fn decode_if_switch(mut LoopContext ctx, value if_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+fn decode_if_switch(mut LoopContext ctx, value if_val, diagnostic.SourceLocation ∪ none source) → LoopSwitchDecodeResult {
     if if_val ⊭ list<value> {
         return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch.If payload must be [cond, then_block, else_block]"))
     }
@@ -1150,7 +1150,7 @@ fn decode_if_switch(mut LoopContext ctx, value if_val, diagnostic.SourceLocation
         return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch.If payload must have exactly 3 elements"))
     }
 
-    let ExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, parts[0], source)
+    let LoopExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, parts[0], source)
 
     if cond_res.error ≢ null then return switch_err(cond_res.error)
 
@@ -1161,49 +1161,49 @@ fn decode_if_switch(mut LoopContext ctx, value if_val, diagnostic.SourceLocation
         return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "Switch.If branch block must be a statement list or block object"))
     }
 
-    return SwitchDecodeResult { cond ← cond_res.expr, then_raw ← then_raw, else_raw ← else_raw, error ← null }
+    return LoopSwitchDecodeResult { cond ← cond_res.expr, then_raw ← then_raw, else_raw ← else_raw, error ← null }
 }
 
-fn apply_inline_bool_entry(value entry, list<value> ∪ none cur_true, list<value> ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntTargets {
+fn apply_inline_bool_entry(value entry, list<value> ∪ none cur_true, list<value> ∪ none cur_false, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopSwitchIntTargets {
     if entry ⊭ list<value> {
-        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target must be a [selector, block] pair") }
+        return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target must be a [selector, block] pair") }
     }
 
     let list<value> pair ↤ entry ⊥ []
 
     if pair.length() ≢ 2 {
-        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target must have exactly 2 elements") }
+        return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target must have exactly 2 elements") }
     }
 
-    let BoolSelectorResult sel ← decode_bool_selector_const(pair[0], typed_id, source)
+    let LoopBoolSelectorResult sel ← decode_bool_selector_const(pair[0], typed_id, source)
     let bool ∪ none sval ← sel.value
 
     if sel.error ≢ null or sval ≡ null {
-        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← sel.error ⁇ lower_diag("unsupported_switch_selector", typed_id, source, "invalid SwitchInt selector") }
+        return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← sel.error ⁇ lower_diag("unsupported_switch_selector", typed_id, source, "invalid SwitchInt selector") }
     }
 
     let list<value> ∪ none blk ← extract_block_stmts(pair[1])
 
     if blk ≡ null {
-        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target block is invalid") }
+        return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt target block is invalid") }
     }
 
     if sval {
         if cur_true ≢ null {
-            return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `true` branch in SwitchInt") }
+            return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `true` branch in SwitchInt") }
         }
 
-        return SwitchIntTargets { true_stmts ← blk, false_stmts ← cur_false, error ← null }
+        return LoopSwitchIntTargets { true_stmts ← blk, false_stmts ← cur_false, error ← null }
     }
 
     if cur_false ≢ null {
-        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `false` branch in SwitchInt") }
+        return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "duplicate `false` branch in SwitchInt") }
     }
 
-    return SwitchIntTargets { true_stmts ← cur_true, false_stmts ← blk, error ← null }
+    return LoopSwitchIntTargets { true_stmts ← cur_true, false_stmts ← blk, error ← null }
 }
 
-fn fill_inline_fallback(list<value> ∪ none cur_true, list<value> ∪ none cur_false, value otherwise_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntTargets {
+fn fill_inline_fallback(list<value> ∪ none cur_true, list<value> ∪ none cur_false, value otherwise_val, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopSwitchIntTargets {
     mut list<value> ∪ none true_stmts ← cur_true
     mut list<value> ∪ none false_stmts ← cur_false
 
@@ -1211,7 +1211,7 @@ fn fill_inline_fallback(list<value> ∪ none cur_true, list<value> ∪ none cur_
         let list<value> ∪ none fb_stmts ← extract_block_stmts(otherwise_val)
 
         if fb_stmts ≡ null {
-            return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt fallback block is invalid") }
+            return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "SwitchInt fallback block is invalid") }
         }
 
         true_stmts ← true_stmts ⁇ fb_stmts
@@ -1219,18 +1219,18 @@ fn fill_inline_fallback(list<value> ∪ none cur_true, list<value> ∪ none cur_
     }
 
     if true_stmts ≡ null or false_stmts ≡ null {
-        return SwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "bool SwitchInt is missing a true or false branch") }
+        return LoopSwitchIntTargets { true_stmts ← null, false_stmts ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "bool SwitchInt is missing a true or false branch") }
     }
 
-    return SwitchIntTargets { true_stmts ← true_stmts, false_stmts ← false_stmts, error ← null }
+    return LoopSwitchIntTargets { true_stmts ← true_stmts, false_stmts ← false_stmts, error ← null }
 }
 
-fn resolve_inline_bool_targets(list<value> entries, value otherwise_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntTargets {
+fn resolve_inline_bool_targets(list<value> entries, value otherwise_val, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopSwitchIntTargets {
     mut list<value> ∪ none true_stmts ← null
     mut list<value> ∪ none false_stmts ← null
 
     for from entries let entry {
-        let SwitchIntTargets step ← apply_inline_bool_entry(entry, true_stmts, false_stmts, typed_id, source)
+        let LoopSwitchIntTargets step ← apply_inline_bool_entry(entry, true_stmts, false_stmts, typed_id, source)
 
         if step.error ≢ null then return step
 
@@ -1241,32 +1241,32 @@ fn resolve_inline_bool_targets(list<value> entries, value otherwise_val, string 
     return fill_inline_fallback(true_stmts, false_stmts, otherwise_val, typed_id, source)
 }
 
-fn parse_switch_int_spec(value si_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SwitchIntSpec {
+fn parse_switch_int_spec(value si_val, string typed_id, diagnostic.SourceLocation ∪ none source) → LoopSwitchIntSpec {
     if si_val ⊨ list<value> {
         let list<value> parts ↤ si_val ⊥ []
 
         if parts.length() ≢ 3 {
-            return SwitchIntSpec { op_val ← null, targets_val ← null, otherwise_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "Switch.SwitchInt array payload must be [scrutinee, targets, otherwise]") }
+            return LoopSwitchIntSpec { op_val ← null, targets_val ← null, otherwise_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "Switch.SwitchInt array payload must be [scrutinee, targets, otherwise]") }
         }
 
-        return SwitchIntSpec { op_val ← parts[0], targets_val ← parts[1], otherwise_val ← parts[2], error ← null }
+        return LoopSwitchIntSpec { op_val ← parts[0], targets_val ← parts[1], otherwise_val ← parts[2], error ← null }
     }
 
     if si_val ⊨ map<string, value> {
         let value t_a ← value.get(si_val, "targets")
         let value fb_a ← value.get(si_val, "otherwise")
-        return SwitchIntSpec { op_val ← value.get(si_val, "scrutinee"), targets_val ← when t_a ⊭ none then t_a else value.get(si_val, "branches"), otherwise_val ← when fb_a ⊭ none then fb_a else value.get(si_val, "fallback"), error ← null }
+        return LoopSwitchIntSpec { op_val ← value.get(si_val, "scrutinee"), targets_val ← when t_a ⊭ none then t_a else value.get(si_val, "branches"), otherwise_val ← when fb_a ⊭ none then fb_a else value.get(si_val, "fallback"), error ← null }
     }
 
-    return SwitchIntSpec { op_val ← null, targets_val ← null, otherwise_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "malformed Switch.SwitchInt payload") }
+    return LoopSwitchIntSpec { op_val ← null, targets_val ← null, otherwise_val ← null, error ← lower_diag("unsupported_switch_selector", typed_id, source, "malformed Switch.SwitchInt payload") }
 }
 
-fn decode_switch_int_payload(mut LoopContext ctx, value si_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
-    let SwitchIntSpec spec ← parse_switch_int_spec(si_val, ctx.typed_id, source)
+fn decode_switch_int_payload(mut LoopContext ctx, value si_val, diagnostic.SourceLocation ∪ none source) → LoopSwitchDecodeResult {
+    let LoopSwitchIntSpec spec ← parse_switch_int_spec(si_val, ctx.typed_id, source)
 
     if spec.error ≢ null then return switch_err(spec.error)
 
-    let ExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, spec.op_val, source)
+    let LoopExprResult cond_res ← decode_bool_scrutinee_op(mut ctx, spec.op_val, source)
 
     if cond_res.error ≢ null then return switch_err(cond_res.error)
 
@@ -1275,16 +1275,16 @@ fn decode_switch_int_payload(mut LoopContext ctx, value si_val, diagnostic.Sourc
     }
 
     let list<value> entries ↤ spec.targets_val ⊥ []
-    let SwitchIntTargets resolved ← resolve_inline_bool_targets(entries, spec.otherwise_val, ctx.typed_id, source)
+    let LoopSwitchIntTargets resolved ← resolve_inline_bool_targets(entries, spec.otherwise_val, ctx.typed_id, source)
 
     if resolved.error ≢ null or resolved.true_stmts ≡ null or resolved.false_stmts ≡ null {
         return switch_err(resolved.error ⁇ lower_diag("unsupported_switch_selector", ctx.typed_id, source, "failed to resolve SwitchInt arms"))
     }
 
-    return SwitchDecodeResult { cond ← cond_res.expr, then_raw ← resolved.true_stmts, else_raw ← resolved.false_stmts, error ← null }
+    return LoopSwitchDecodeResult { cond ← cond_res.expr, then_raw ← resolved.true_stmts, else_raw ← resolved.false_stmts, error ← null }
 }
 
-fn decode_switch(mut LoopContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → SwitchDecodeResult {
+fn decode_switch(mut LoopContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → LoopSwitchDecodeResult {
     let value raw ← unwrap_untagged(sw_val)
 
     if raw ⊭ map<string, value> {
@@ -1311,30 +1311,30 @@ fn decode_switch(mut LoopContext ctx, value sw_val, diagnostic.SourceLocation �
     return switch_err(lower_diag("unsupported_switch_selector", ctx.typed_id, source, "unsupported Switch encoding `§`"(skey ⁇ "unknown")))
 }
 
-fn resolve_assign_target(LoopContext ctx, value place_val, diagnostic.SourceLocation ∪ none source) → LhsResult {
-    let PlaceResult lhs_pl ← decode_place_local(place_val, ctx.typed_id, source)
+fn resolve_assign_target(LoopContext ctx, value place_val, diagnostic.SourceLocation ∪ none source) → LoopLhsResult {
+    let LoopPlaceResult lhs_pl ← decode_place_local(place_val, ctx.typed_id, source)
 
-    if lhs_pl.error ≢ null then return LhsResult { state ← null, error ← lhs_pl.error }
+    if lhs_pl.error ≢ null then return LoopLhsResult { state ← null, error ← lhs_pl.error }
 
     let int ∪ none lhs_id ← lhs_pl.local_id
 
     if lhs_id ≡ null {
-        return LhsResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
+        return LoopLhsResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
     }
 
     let LoopLocalState ∪ none lhs_st ← lookup_local_state(ctx, lhs_id)
 
     if lhs_st ≡ null {
-        return LhsResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lhs_id)) }
+        return LoopLhsResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lhs_id)) }
     }
 
     let lower_scalar.ScalarType ∪ none lhs_pty ← lhs_pl.ty
 
     if lhs_pty ≢ null and lhs_pty.name ≢ lhs_st.ty.name {
-        return LhsResult { state ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "destination place type `§` does not match local slot `§` type `§`"(lhs_pty.name, lhs_id, lhs_st.ty.name)) }
+        return LoopLhsResult { state ← null, error ← lower_diag("incompatible_type", ctx.typed_id, source, "destination place type `§` does not match local slot `§` type `§`"(lhs_pty.name, lhs_id, lhs_st.ty.name)) }
     }
 
-    return LhsResult { state ← lhs_st, error ← null }
+    return LoopLhsResult { state ← lhs_st, error ← null }
 }
 
 fn lower_assign_stmt(mut LoopContext ctx, value assign_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
@@ -1348,7 +1348,7 @@ fn lower_assign_stmt(mut LoopContext ctx, value assign_val, diagnostic.SourceLoc
         return lower_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must have exactly 2 elements")
     }
 
-    let LhsResult target ← resolve_assign_target(ctx, pair[0], source)
+    let LoopLhsResult target ← resolve_assign_target(ctx, pair[0], source)
 
     if target.error ≢ null then return target.error
 
@@ -1358,7 +1358,7 @@ fn lower_assign_stmt(mut LoopContext ctx, value assign_val, diagnostic.SourceLoc
         return lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot")
     }
 
-    let ExprResult rhs_res ← decode_rvalue(mut ctx, pair[1], source)
+    let LoopExprResult rhs_res ← decode_rvalue(mut ctx, pair[1], source)
 
     if rhs_res.error ≢ null then return rhs_res.error
 
@@ -1561,22 +1561,22 @@ fn lower_loop_stmt(mut LoopContext ctx, value loop_val, diagnostic.SourceLocatio
     return null
 }
 
-fn lower_arm_stmts(LoopContext base_ctx, list<value> raw_stmts) → ArmLowerResult {
+fn lower_arm_stmts(LoopContext base_ctx, list<value> raw_stmts) → LoopArmLowerResult {
     mut LoopContext arm_ctx ← clone_context_with(base_ctx, base_ctx.states, base_ctx.loop_depth)
 
     for from raw_stmts let child {
         let diagnostic.Diagnostic ∪ none err ← lower_statement(mut arm_ctx, child)
 
         if err ≢ null {
-            return ArmLowerResult { stmts ← [], states ← empty, returned ← false, exited ← false, exit_kind ← "", saw_return ← false, break_states ← [], continue_states ← [], error ← err }
+            return LoopArmLowerResult { stmts ← [], states ← empty, returned ← false, exited ← false, exit_kind ← "", saw_return ← false, break_states ← [], continue_states ← [], error ← err }
         }
     }
 
-    return ArmLowerResult { stmts ← arm_ctx.stmts, states ← arm_ctx.states, returned ← arm_ctx.returned, exited ← arm_ctx.exited, exit_kind ← arm_ctx.exit_kind, saw_return ← arm_ctx.saw_return, break_states ← arm_ctx.break_states, continue_states ← arm_ctx.continue_states, error ← null }
+    return LoopArmLowerResult { stmts ← arm_ctx.stmts, states ← arm_ctx.states, returned ← arm_ctx.returned, exited ← arm_ctx.exited, exit_kind ← arm_ctx.exit_kind, saw_return ← arm_ctx.saw_return, break_states ← arm_ctx.break_states, continue_states ← arm_ctx.continue_states, error ← null }
 }
 
 fn lower_switch_stmt(mut LoopContext ctx, value sw_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
-    let SwitchDecodeResult dec ← decode_switch(mut ctx, sw_val, source)
+    let LoopSwitchDecodeResult dec ← decode_switch(mut ctx, sw_val, source)
 
     if dec.error ≢ null then return dec.error
 
@@ -1586,11 +1586,11 @@ fn lower_switch_stmt(mut LoopContext ctx, value sw_val, diagnostic.SourceLocatio
         return lower_diag("unsupported_switch_selector", ctx.typed_id, source, "missing switch condition expression")
     }
 
-    let ArmLowerResult then_res ← lower_arm_stmts(ctx, dec.then_raw)
+    let LoopArmLowerResult then_res ← lower_arm_stmts(ctx, dec.then_raw)
 
     if then_res.error ≢ null then return then_res.error
 
-    let ArmLowerResult else_res ← lower_arm_stmts(ctx, dec.else_raw)
+    let LoopArmLowerResult else_res ← lower_arm_stmts(ctx, dec.else_raw)
 
     if else_res.error ≢ null then return else_res.error
 
