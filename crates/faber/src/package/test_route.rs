@@ -105,11 +105,55 @@ pub fn test_source_filter_for_input(
 ///
 /// # Panics
 /// Resumes a worker panic if the worker is joined before returning.
+/// Optional callback wrapping package-test analysis for opt-in IR cache preflight reuse.
+pub type TestPreflightHook = dyn Fn(
+    &Config,
+    &Path,
+    Option<&TestSourceFilter>,
+    &dyn Fn() -> Result<AnalyzedProgram, Vec<Diagnostic>>,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>>;
+
+thread_local! {
+    static TEST_PREFLIGHT_HOOK: std::cell::RefCell<Option<Box<TestPreflightHook>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Install a thread-local wrapper around [`analyze_package_for_tests`] (used for opt-in
+/// `FABER_IR_CACHE=1` preflight caching in `faber test`).
+pub fn set_test_preflight_hook(
+    hook: impl Fn(
+        &Config,
+        &Path,
+        Option<&TestSourceFilter>,
+        &dyn Fn() -> Result<AnalyzedProgram, Vec<Diagnostic>>,
+    ) -> Result<AnalyzedProgram, Vec<Diagnostic>>
+    + 'static,
+) {
+    TEST_PREFLIGHT_HOOK.with(|cell| {
+        *cell.borrow_mut() = Some(Box::new(hook));
+    });
+}
+
 pub fn analyze_package_for_tests(
     config: &Config,
     input: &Path,
     proba_filter: Option<&TestSourceFilter>,
 ) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    let hook = TEST_PREFLIGHT_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        let result = hook(config, input, proba_filter, &|| {
+            analyze_package_for_tests_with_budget(
+                config,
+                input,
+                proba_filter,
+                PACKAGE_TEST_ANALYZE_BUDGET,
+            )
+        });
+        TEST_PREFLIGHT_HOOK.with(|cell| {
+            *cell.borrow_mut() = Some(hook);
+        });
+        return result;
+    }
     analyze_package_for_tests_with_budget(config, input, proba_filter, PACKAGE_TEST_ANALYZE_BUDGET)
 }
 
@@ -138,20 +182,38 @@ pub(crate) fn analyze_package_for_tests_with_budget(
     // The snapshot explains the requested source set, not live worker progress. Take it before
     // moving owned inputs into the thread; later compiler discovery may observe changed files.
     let descent = test_route_descent(&input, filter);
-    run_with_analyze_budget(budget, {
+    // Propagate worker-thread analysis phase counts back into the caller's active scope.
+    let measure_worker = radix::program::analyze::phase_counts::is_active();
+    let result = run_with_analyze_budget(budget, {
         let config = config.clone();
         let input = input.clone();
         let filter = filter.cloned();
         move || {
-            radix::program::analyze::analyze_package_for_tests(
-                &config,
-                &input,
-                filter.as_ref(),
-                &super::faber_analysis_seams(),
-            )
+            let run = || {
+                radix::program::analyze::analyze_package_for_tests(
+                    &config,
+                    &input,
+                    filter.as_ref(),
+                    &super::faber_analysis_seams(),
+                )
+            };
+            if measure_worker {
+                let (value, observed) = radix::program::analyze::phase_counts::measure(run);
+                (value, Some(observed))
+            } else {
+                (run(), None)
+            }
         }
-    })
-    .unwrap_or_else(|()| Err(vec![bounded_analyze_diagnostic(budget, &descent)]))
+    });
+    match result {
+        Ok((value, observed)) => {
+            if let Some(observed) = observed {
+                radix::program::analyze::phase_counts::merge(observed);
+            }
+            value
+        }
+        Err(()) => Err(vec![bounded_analyze_diagnostic(budget, &descent)]),
+    }
 }
 
 /// Run owned work on an 8 MiB-stack thread with a `budget` timeout on receiving its result.

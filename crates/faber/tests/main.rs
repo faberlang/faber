@@ -67,6 +67,7 @@ mod ir_cache_exact_hit_test;
 mod ir_cache_frontend_skip_test;
 mod ir_cache_lazy_reload_test;
 mod ir_cache_maintenance_test;
+mod ir_cache_run_and_test;
 mod ir_cache_transport_reuse_test;
 mod ir_export_cli_test;
 mod kernel_complexity_test;

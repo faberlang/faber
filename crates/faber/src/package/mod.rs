@@ -184,6 +184,8 @@ pub use cmd::{
     compile_package_input, compile_package_metal_text, fail_compilation, fail_with_diagnostic,
     report_diagnostics_and_exit_mode, standalone_linked_compile_result,
 };
+/// Optional opt-in `faber run` preflight hook owned by `cmd`.
+pub use cmd::{run_package_preflight_with_hook, set_run_preflight_hook};
 /// Manifest device inputs owned by `manifest`.
 pub(crate) use manifest::manifest_device_inputs;
 /// Manifest reader-locale selection owned by `manifest`.
@@ -221,7 +223,9 @@ use std::path::{Path, PathBuf};
 /// Unique staging-path allocation owned by `temp_dir`.
 pub(crate) use temp_dir::unique_temp_sibling;
 /// Package test analysis and source filtering owned by `test_route`.
-pub use test_route::{analyze_package_for_tests, test_source_filter_for_input};
+pub use test_route::{
+    analyze_package_for_tests, set_test_preflight_hook, test_source_filter_for_input,
+};
 
 /// Package-routing override forwarded to emitted-host `faber run --target` launchers.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

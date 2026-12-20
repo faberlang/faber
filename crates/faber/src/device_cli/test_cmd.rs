@@ -372,7 +372,7 @@ pub fn cmd_test(args: &TestArgs) {
             Ok(run) => run,
             Err(failure) => {
                 eprintln!("{failure}");
-                std::process::exit(failure.status);
+                exit_status::exit_with(failure.status);
             }
         },
         package::TestInputRoute::ManifestLessDirectory => {
@@ -394,11 +394,11 @@ pub fn cmd_test(args: &TestArgs) {
         } else {
             eprintln!("error: {detail}");
         }
-        std::process::exit(code);
+        exit_status::exit_with(code);
     }
 
     print_report(&report, args.nocapture, args.json, &metadata, args.list);
-    std::process::exit(i32::from(!report.success()));
+    exit_status::exit_with(i32::from(!report.success()));
 }
 
 /// Refuse `--partitions` when `faber test` is not running on `--device cpu`.
@@ -541,7 +541,7 @@ fn run_single_file_with_options(
                 options.diagnostic_mode,
                 options.diagnostics_locale_pack.as_ref(),
             );
-            std::process::exit(match &error {
+            crate::exit_status::exit_with(match &error {
                 SourceRunError::Frontend(diagnostics) => {
                     crate::exit_status::status_for_diagnostics(diagnostics)
                 }

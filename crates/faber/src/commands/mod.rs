@@ -155,6 +155,8 @@ mod source;
 pub(crate) mod targets;
 #[cfg(feature = "run")]
 pub(crate) mod test;
+#[cfg(all(feature = "run", feature = "hir-fhir"))]
+mod test_ir_cache;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "type_range_format_test.rs"]
 mod type_range_format_test;

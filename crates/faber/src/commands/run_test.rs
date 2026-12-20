@@ -58,6 +58,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         stats_file: None,
         shuffle_seed: None,
         debug: false,
+        no_ir_cache: false,
         diagnostics: crate::cli::DiagnosticsArgs::default(),
         args: Vec::new(),
     }
