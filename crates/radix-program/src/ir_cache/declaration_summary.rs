@@ -1116,6 +1116,9 @@ pub struct SummaryParam {
     pub sponte: bool,
     /// Whether the parameter carries the `axis` marker.
     pub axis: bool,
+    /// Whether the parameter declares a source default expression (distinct from `sponte`).
+    #[serde(default)]
+    pub has_default: bool,
 }
 
 /// Nominal category tag.
@@ -1835,6 +1838,7 @@ impl BuildContext<'_> {
                 optional: param.optional,
                 sponte: param.sponte,
                 axis: param.axis,
+                has_default: param.has_default,
             })
             .collect();
         let ret = Box::new(self.build_type(label, &callable.ret));
@@ -3554,6 +3558,7 @@ fn rebuild_callable(callable: &SummaryCallable) -> InterfaceCallable {
                 optional: param.optional,
                 sponte: param.sponte,
                 axis: param.axis,
+                has_default: param.has_default,
             })
             .collect(),
         ret: Box::new(rebuild_type(&callable.ret)),

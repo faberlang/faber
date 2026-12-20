@@ -2709,3 +2709,145 @@ fn append_shifted_parts_rejects_colliding_closure_environment_id() {
         Some("package_mir_duplicate_closure_environment")
     );
 }
+
+#[test]
+fn local_host_mir_key_inputs_hashes_all_selective_bindings_and_avoids_disk_reread() {
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-selective-toctou");
+    let pkg_root = fixture.join("pkg");
+    let cache_root = fixture.join("cache");
+    write_local_pkg_manifest(&pkg_root);
+
+    let lib_source = r#"+++
+locale = "en"
++++
+
+@ public
+fn alpha(int x) → int {
+    return x + 1
+}
+
+@ public
+fn beta(int x) → int {
+    return x + 2
+}
+
+@ public
+fn gamma(int x) → int {
+    return x + 3
+}
+"#;
+    let unit_ab = r#"+++
+locale = "en"
++++
+
+import from "./lib" let { alpha, beta }
+
+@ public
+fn run(int x) → int {
+    return alpha(x) + beta(x)
+}
+"#;
+    let unit_ba = r#"+++
+locale = "en"
++++
+
+import from "./lib" let { beta, alpha }
+
+@ public
+fn run(int x) → int {
+    return alpha(x) + beta(x)
+}
+"#;
+    let unit_ag = r#"+++
+locale = "en"
++++
+
+import from "./lib" let { alpha, gamma }
+
+@ public
+fn run(int x) → int {
+    return alpha(x) + gamma(x)
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./unit" unit
+
+main {
+    print unit.run(1)
+}
+"#;
+    fs::write(pkg_root.join("src").join("lib.fab"), lib_source).expect("write lib.fab");
+    let unit_path = pkg_root.join("src").join("unit.fab");
+    let entry_path = pkg_root.join("src").join("main.fab");
+    fs::write(&entry_path, main_source).expect("write main.fab");
+
+    let config = Config::default().with_host_kernels();
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
+
+    let compute_unit_inputs = |unit_src: &str, overwrite_after_analyze: Option<&str>| {
+        fs::write(&unit_path, unit_src).expect("write unit.fab");
+        let analyzed = crate::analyze::analyze_package(
+            &config,
+            &entry_path,
+            &crate::test_support::test_mir_seams().analysis,
+        )
+        .expect("analyze package");
+        if let Some(modified) = overwrite_after_analyze {
+            fs::write(&unit_path, modified).expect("overwrite unit.fab on disk");
+        }
+        let node = analyzed
+            .nodes
+            .values()
+            .find(|node| node.path == unit_path)
+            .expect("unit node");
+        crate::mir::lower::build_local_unit_host_mir_key_inputs_for_test(
+            &node.analysis,
+            &unit_path,
+            false,
+            radix_types::KernelLowering::Host,
+            false,
+            &std::collections::HashMap::new(),
+            &ctx,
+        )
+        .expect("key inputs")
+    };
+
+    let ab = compute_unit_inputs(unit_ab, None);
+    // Overwriting the file on disk AFTER analysis must not change `source_digest` (no TOCTOU).
+    let ab_after_disk_edit =
+        compute_unit_inputs(unit_ab, Some("# modified on disk after analysis\n"));
+    assert_eq!(
+        ab.source_digest, ab_after_disk_edit.source_digest,
+        "build_local_unit_host_mir_key_inputs must not re-read unit_path from disk"
+    );
+
+    let ba = compute_unit_inputs(unit_ba, None);
+    assert_eq!(
+        ab.imported_interface_digests, ba.imported_interface_digests,
+        "reordering selective import bindings must produce the same canonical import digest"
+    );
+
+    let ag = compute_unit_inputs(unit_ag, None);
+    assert_ne!(
+        ab.imported_interface_digests, ag.imported_interface_digests,
+        "changing the second selective import binding must change imported_interface_digests"
+    );
+    assert!(
+        ab.imported_interface_digests
+            .keys()
+            .any(|key| key.contains("alpha") && key.contains("beta")),
+        "key must include all selective bindings, got {:?}",
+        ab.imported_interface_digests.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        ag.imported_interface_digests
+            .keys()
+            .any(|key| key.contains("alpha") && key.contains("gamma")),
+        "key must include all selective bindings, got {:?}",
+        ag.imported_interface_digests.keys().collect::<Vec<_>>()
+    );
+}

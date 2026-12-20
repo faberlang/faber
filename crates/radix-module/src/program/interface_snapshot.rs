@@ -915,6 +915,13 @@ fn snapshot_interface_method(
             .map(|param| param.mode == HirParamMode::Axis)
             .collect::<Vec<_>>(),
     );
+    callable.set_default_params(
+        &method
+            .params
+            .iter()
+            .map(|param| param.default.is_some())
+            .collect::<Vec<_>>(),
+    );
     Ok(callable)
 }
 
@@ -1124,6 +1131,14 @@ fn snapshot_struct_method(
             .map(|param| param.mode == HirParamMode::Axis)
             .collect::<Vec<_>>(),
     );
+    callable.set_default_params(
+        &method
+            .func
+            .params
+            .iter()
+            .map(|param| param.default.is_some())
+            .collect::<Vec<_>>(),
+    );
     Ok(callable)
 }
 
@@ -1249,6 +1264,13 @@ fn snapshot_function(
             .params
             .iter()
             .map(|param| param.mode == HirParamMode::Axis)
+            .collect::<Vec<_>>(),
+    );
+    callable.set_default_params(
+        &func
+            .params
+            .iter()
+            .map(|param| param.default.is_some())
             .collect::<Vec<_>>(),
     );
     // Device role, launch visibility, and body availability must travel with the signature.

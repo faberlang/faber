@@ -43,14 +43,14 @@ use serde::{Deserialize, Serialize};
 
 use super::digest::{hash_digest_map, hash_str_map};
 use super::{
-    ArtifactTier, BlobMissReason, BlobReadOutcome, CacheDegradationReason, CacheOpOutcome,
-    CommitOutcome, DEVICE_DEMAND_SCHEMA_VERSION, DerivationInputs, DerivationKey,
+    ArtifactTier, BlobMissReason, BlobReadOutcome, BlobStoreError, CacheDegradationReason,
+    CacheOpOutcome, CommitOutcome, DEVICE_DEMAND_SCHEMA_VERSION, DerivationInputs, DerivationKey,
     DeviceCallRewriteRecord, DeviceCloneIdentity, DeviceDemandSnapshot, EffectivePolicyFingerprint,
     EntryMetadata, GenerationId, GenerationManifest, GenerationMissReason, GenerationOpenOutcome,
     GenerationStoreError, LogicalModuleId, MaintenanceError, ManagedCache, MergeConflictPolicy,
     ModuleArtifactRecord, PackageDerivationInputs, PackageInstanceId, PayloadDigest,
     PayloadEncoding, PolicyDisableReason, ProviderCarriageMode, ReuseEligibility,
-    STORE_SCHEMA_VERSION, Sha256Hex, StoreContractError, TierPolicy, TierProfile,
+    STORE_SCHEMA_VERSION, Sha256Hex, StoreContractError, StoreFaultPolicy, TierPolicy, TierProfile,
     compute_package_derivation_inputs_digest, hash_len_prefixed_str, validate_non_empty_field,
 };
 use radix_module::driver::Config;
@@ -1592,7 +1592,18 @@ impl PackageKirCache {
                     },
                 ));
             }
-            Err(error) => return Err(map_generation_error(error)),
+            Err(error) => match classify_read_artifact_error(
+                self.cache.fault_policy(),
+                "read package KIR metadata",
+                error,
+            ) {
+                Ok(reason) => {
+                    return Ok(PackageKirLookupOutcome::Miss(
+                        PackageKirMissReason::Degraded { reason },
+                    ));
+                }
+                Err(maintenance) => return Err(PackageKirCacheError::Maintenance(maintenance)),
+            },
         };
 
         let meta_text = match std::str::from_utf8(&meta_bytes) {
@@ -1626,7 +1637,18 @@ impl PackageKirCache {
                     PackageKirMissReason::InvalidBlob { reason },
                 ));
             }
-            Err(error) => return Err(map_generation_error(error)),
+            Err(error) => match classify_read_artifact_error(
+                self.cache.fault_policy(),
+                "read package KIR artifact",
+                error,
+            ) {
+                Ok(reason) => {
+                    return Ok(PackageKirLookupOutcome::Miss(
+                        PackageKirMissReason::Degraded { reason },
+                    ));
+                }
+                Err(maintenance) => return Err(PackageKirCacheError::Maintenance(maintenance)),
+            },
         };
 
         if let Err(detail) = validate_payload(&bytes, &key.kir_profile, validator) {
@@ -1710,22 +1732,10 @@ impl PackageKirCache {
             metadata_digest: None,
         };
 
-        // Keep package-level inputs profile-independent so distinct KIR target profiles for the
-        // same package and qualified kernel graph merge cleanly into one generation manifest while
-        // source, helper, or caller-demand edits replace the stale generation atomically.
-        let mut semantic_options = BTreeMap::new();
-        semantic_options.insert(
-            "package_kir.producer_build_identity".to_owned(),
-            key.producer_build_identity.clone(),
-        );
-        semantic_options.insert(
-            "package_kir.qualified_graph_digest".to_owned(),
-            key.qualified_graph_digest.as_str().to_owned(),
-        );
-        semantic_options.insert(
-            "package_kir.demand_snapshot_digest".to_owned(),
-            key.demand_snapshot_digest.as_str().to_owned(),
-        );
+        // Keep package-level inputs tier-, module-, and profile-independent so sibling tiers,
+        // modules, and KIR target profiles merge cleanly into one generation manifest when sharing
+        // a store root. Individual slot staleness is enforced via per-artifact derivation keys and
+        // companion metadata records.
         let derivation_inputs_digest =
             compute_package_derivation_inputs_digest(&PackageDerivationInputs {
                 store_schema_version: STORE_SCHEMA_VERSION,
@@ -1734,8 +1744,8 @@ impl PackageKirCache {
                 edition: key.edition.clone(),
                 manifest_digest: None,
                 lockfile_digest: None,
-                semantic_options,
-                dependency_digests: inputs.kernel_graph.imported_interface_digests.clone(),
+                semantic_options: BTreeMap::new(),
+                dependency_digests: BTreeMap::new(),
             })?;
 
         let manifest = GenerationManifest::build(
@@ -1743,7 +1753,7 @@ impl PackageKirCache {
             EntryMetadata {
                 entry_module: None,
                 edition: key.edition.clone(),
-                package_kind: Some("package-kir".to_owned()),
+                package_kind: Some("ir-cache".to_owned()),
             },
             derivation_inputs_digest,
             vec![artifact_record, meta_record],
@@ -1940,12 +1950,43 @@ fn metadata_module_id(
     LogicalModuleId::new(meta_package, PACKAGE_KIR_METADATA_SOURCE_PATH)
 }
 
-fn map_generation_error(error: GenerationStoreError) -> PackageKirCacheError {
-    match error {
-        GenerationStoreError::BlobStore(err) => {
-            PackageKirCacheError::Maintenance(MaintenanceError::BlobStore(err))
+fn classify_read_artifact_error(
+    fault_policy: StoreFaultPolicy,
+    operation: &'static str,
+    error: GenerationStoreError,
+) -> Result<CacheDegradationReason, MaintenanceError> {
+    if fault_policy == StoreFaultPolicy::Strict {
+        return Err(match error {
+            GenerationStoreError::BlobStore(err) => MaintenanceError::BlobStore(err),
+            other => MaintenanceError::GenerationStore(other),
+        });
+    }
+    match &error {
+        GenerationStoreError::Io { detail, .. }
+        | GenerationStoreError::BlobStore(BlobStoreError::Io { detail, .. }) => {
+            Ok(CacheDegradationReason::IoFailure {
+                operation,
+                detail: detail.clone(),
+            })
         }
-        other => PackageKirCacheError::Maintenance(MaintenanceError::GenerationStore(other)),
+        GenerationStoreError::LockTimeout { .. }
+        | GenerationStoreError::CommitRetryExhausted { .. }
+        | GenerationStoreError::TempFileAllocationFailed { .. }
+        | GenerationStoreError::BlobStore(BlobStoreError::TempFileAllocationFailed { .. }) => {
+            Ok(CacheDegradationReason::IoFailure {
+                operation,
+                detail: error.to_string(),
+            })
+        }
+        GenerationStoreError::InvalidContract(_)
+        | GenerationStoreError::BlobStore(_)
+        | GenerationStoreError::MissingOrCorruptBlob { .. }
+        | GenerationStoreError::MergeConflict { .. }
+        | GenerationStoreError::ArtifactNotInGeneration { .. }
+        | GenerationStoreError::UnsafePath { .. } => Err(match error {
+            GenerationStoreError::BlobStore(err) => MaintenanceError::BlobStore(err),
+            other => MaintenanceError::GenerationStore(other),
+        }),
     }
 }
 

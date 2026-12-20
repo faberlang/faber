@@ -253,6 +253,12 @@ impl Scorer {
         self.with_depth(body_depth, |scorer| scorer.visit_block(body));
     }
 
+    fn score_loop_expr(&mut self, body: &HirExpression) {
+        self.add_structure(true);
+        let body_depth = self.nested_depth();
+        self.with_depth(body_depth, |scorer| scorer.visit_expr(body));
+    }
+
     fn score_match_arms(&mut self, arms: &[HirMatchArm]) {
         self.add_structure(false);
         let arm_depth = self.nested_depth();
@@ -435,11 +441,11 @@ impl HirVisitor for Scorer {
             }
             HirExpressionKind::CarriedReduce { init, nest, .. } => {
                 self.visit_expr(init);
-                self.visit_expr(nest);
+                self.score_loop_expr(nest);
             }
             HirExpressionKind::CarriedReduction { init, walk, .. } => {
                 self.visit_expr(init);
-                self.visit_expr(walk);
+                self.score_loop_expr(walk);
             }
             _ => walk_expr(self, expr),
         }

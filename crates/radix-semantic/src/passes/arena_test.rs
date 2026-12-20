@@ -865,3 +865,785 @@ fn with_do_device() arena → int {
         DiagnosticId::ArenaDoDeviceForbidden,
     );
 }
+
+fn check_synthetic_arena_param(
+    mode: radix_hir::HirParamMode,
+    build_ty: impl FnOnce(&mut TypeTable) -> crate::TypeId,
+) -> Vec<SemanticError> {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let param_ty = build_ty(&mut types);
+    let func = HirFunction {
+        name: interner.intern("f"),
+        type_params: Vec::new(),
+        params: vec![radix_hir::HirParam {
+            def_id: DefId(11),
+            name: interner.intern("x"),
+            ty: param_ty,
+            mode,
+            optional: false,
+            sponte: false,
+            default: None,
+            span: Span::default(),
+        }],
+        cli_args: None,
+        ret_ty: Some(types.primitive(Primitive::Void)),
+        err_ty: None,
+        body: Some(HirBlock::simple(Vec::new(), None, Span::default())),
+        posture: CallablePosture::default(),
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+        is_arena: true,
+        is_kernel: false,
+        test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
+    };
+    let hir = radix_hir::HirModule {
+        items: vec![HirItem {
+            id: radix_types::HirId(1),
+            def_id: DefId(10),
+            annotations: Vec::new(),
+            kind: HirItemKind::Function(Box::new(func)),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    arena::check(&hir, &resolver, &types, &interner)
+}
+
+#[test]
+fn arena_rejects_own_and_from_non_scalar_params() {
+    assert_diagnostic_en(
+        r#"
+fn take_own_list(own list<int> xs) arena → int {
+    xs.append(1)
+    return xs.length()
+}
+"#,
+        DiagnosticId::ArenaMutNonScalarParam,
+    );
+
+    assert_diagnostic_en(
+        r#"
+class Bucket {
+    mut list<int> items
+}
+
+fn take_own_class(own Bucket b) arena → int {
+    return b.items.length()
+}
+"#,
+        DiagnosticId::ArenaMutNonScalarParam,
+    );
+
+    assert_diagnostic_en(
+        r#"
+fn take_own_string(own string s) arena → string {
+    return s
+}
+"#,
+        DiagnosticId::ArenaMutNonScalarParam,
+    );
+
+    // Legacy `HirParamMode::From` rejects non-scalars and admits scalars.
+    let from_list_diags = check_synthetic_arena_param(radix_hir::HirParamMode::From, |types| {
+        let int_ty = types.primitive(Primitive::Int);
+        types.intern(Type::Array(int_ty))
+    });
+    assert!(
+        from_list_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutNonScalarParam)),
+        "expected ArenaMutNonScalarParam for From list<int>, got: {from_list_diags:?}"
+    );
+
+    let from_int_diags = check_synthetic_arena_param(radix_hir::HirParamMode::From, |types| {
+        types.primitive(Primitive::Int)
+    });
+    assert!(
+        from_int_diags.is_empty(),
+        "expected From int to pass, got: {from_int_diags:?}"
+    );
+
+    // Mutable ref type with `Owned` param mode must still be rejected.
+    let mut_ref_diags = check_synthetic_arena_param(radix_hir::HirParamMode::Owned, |types| {
+        let int_ty = types.primitive(Primitive::Int);
+        let list_ty = types.intern(Type::Array(int_ty));
+        types.intern(Type::Ref(SemanticMutability::Mutable, list_ty))
+    });
+    assert!(
+        mut_ref_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutNonScalarParam)),
+        "expected ArenaMutNonScalarParam for Owned ref mut list<int>, got: {mut_ref_diags:?}"
+    );
+}
+
+#[test]
+fn arena_receiver_fails_closed_on_imported_methods() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
+        InterfaceStructExport, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use std::collections::BTreeMap;
+
+    let source = r#"
+import from "./util" let util
+
+class Holder {
+    mut util.Widget w
+
+    fn touch() arena → void {
+        self.w.grow()
+    }
+}
+"#;
+
+    for (mutates_receiver, rejected) in [(Some(true), true), (None, true), (Some(false), false)] {
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "Widget".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                name: "Widget".into(),
+                is_json: false,
+                implements: vec![],
+                params: vec![],
+                fields: vec![],
+                methods: vec![InterfaceMethodExport {
+                    name: "grow".into(),
+                    visibility: radix_syntax::MemberVisibility::Public,
+                    unavailable: vec![],
+                    callable: InterfaceCallable {
+                        mutates_receiver,
+                        type_params: vec![],
+                        tensor_edge_policy_requirements: vec![],
+                        params: vec![],
+                        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
+                        err: None,
+                        is_async: false,
+                        is_generator: false,
+                        eligibility: None,
+                        device: None,
+                        is_capturing: false,
+                        is_pure: false,
+                        is_readonly: false,
+                        is_static: false,
+                    },
+                }],
+                annotation_contract: None,
+            }),
+        });
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
+        );
+        config.namespace_exports = BTreeMap::from([(
+            "util".into(),
+            BTreeMap::from([("Widget".into(), VisibilityTier::Public)]),
+        )]);
+        config.file_interfaces = BTreeMap::from([("util".into(), interface)]);
+
+        let fixture = analyze_source_with_config(source, config);
+        let has_mut_recv = fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutReceiverForbidden));
+        assert_eq!(
+            has_mut_recv, rejected,
+            "mutates_receiver={mutates_receiver:?}: {:?}",
+            fixture.result.diagnostics
+        );
+        if !rejected {
+            let errors: Vec<_> = fixture
+                .result
+                .diagnostics
+                .iter()
+                .filter(|d| d.is_error())
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "expected no errors for mutates_receiver=Some(false), got: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arena_receiver_fails_closed_on_aliased_self() {
+    // Aliasing `self` through a tuple.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn via_tuple() arena → void {
+        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        pair[0].n ← 1
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Aliasing `self` through a list.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn via_list() arena → void {
+        let list<Counter> xs ← [self]
+        xs[0].n ← 1
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Aliasing `self` through a branch.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn via_branch(bool flag, Counter other) arena → void {
+        mut Counter target ← other
+        if flag {
+            target ← self
+        }
+        target.n ← 1
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Calling a local helper method that aliases `self` through a tuple.
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn sneaky() → void {
+        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        pair[0].n ← 1
+    }
+
+    fn run() arena → void {
+        self.sneaky()
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Mutating intrinsic on a field of `self` is rejected; non-mutating intrinsic passes.
+    assert_diagnostic_en(
+        r#"
+class Bag {
+    mut list<int> items
+
+    fn push_one() arena → void {
+        self.items.append(1)
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    assert_ok_en(
+        r#"
+class Bag {
+    let list<int> items
+    let int bias
+
+    fn read_bias() → int {
+        return self.bias + 1
+    }
+
+    fn size_plus_bias() arena → int {
+        return self.items.length() + self.read_bias()
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn arena_rejects_ranged_byte_views_and_mutable_refs_at_exit() {
+    let mut types = TypeTable::new();
+    let b8 = types.intern(Type::Bits(BitsWidth::B8));
+    let ranged_b8 = types.intern(Type::RangedArray {
+        element: b8,
+        min: 1,
+        max: Some(4),
+    });
+    let ranged_byte_view = types.intern(Type::Ref(SemanticMutability::Immutable, ranged_b8));
+    let int_ty = types.primitive(Primitive::Int);
+    let str_ty = types.primitive(Primitive::String);
+    let bytes_ty = types.primitive(Primitive::Bytes);
+
+    // Owned ranged byte list remains promotable; borrowed immutable view is forbidden.
+    assert!(is_arena_promotable(&types, ranged_b8, &mut HashSet::new()));
+    assert!(!is_arena_promotable(
+        &types,
+        ranged_byte_view,
+        &mut HashSet::new()
+    ));
+
+    // Mutable references cannot cross an arena exit boundary.
+    for payload in [int_ty, str_ty, bytes_ty, ranged_b8] {
+        let mut_ref = types.intern(Type::Ref(SemanticMutability::Mutable, payload));
+        assert!(
+            !is_arena_promotable(&types, mut_ref, &mut HashSet::new()),
+            "mutable ref to {:?} must not be promotable",
+            types.get(payload)
+        );
+    }
+
+    let ranged_diags = check_synthetic_arena_return(|types| {
+        let b8 = types.intern(Type::Bits(BitsWidth::B8));
+        let ranged = types.intern(Type::RangedArray {
+            element: b8,
+            min: 1,
+            max: Some(4),
+        });
+        types.intern(Type::Ref(SemanticMutability::Immutable, ranged))
+    });
+    assert!(
+        ranged_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected ArenaExitTypeNotPromotable for RangedArray<b8> ref, got: {ranged_diags:?}"
+    );
+
+    let mut_ref_bytes_diags = check_synthetic_arena_return(|types| {
+        let bytes = types.primitive(Primitive::Bytes);
+        types.intern(Type::Ref(SemanticMutability::Mutable, bytes))
+    });
+    assert!(
+        mut_ref_bytes_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected ArenaExitTypeNotPromotable for mut ref Bytes, got: {mut_ref_bytes_diags:?}"
+    );
+}
+
+#[test]
+fn arena_admits_concrete_generic_structs_and_enums_and_rejects_bad_args() {
+    assert_ok_en(
+        r#"
+class Box<T> {
+    let T value
+}
+
+class WrapList<T> {
+    let list<T> items
+}
+
+class Swap<A, B> {
+    let A first
+    let B second
+}
+
+class Pair<A, B> {
+    let Swap<B, A> swapped
+}
+
+class GenNode<T> {
+    let T value
+    let GenNode<T> ∪ none next
+}
+
+union GenResult<T> {
+    Ok { T value },
+    Err { string msg }
+}
+
+union GenTree<T> {
+    Leaf { T value },
+    Branch { list<GenTree<T>> children }
+}
+
+fn ret_box_int(Box<int> b) arena → Box<int> {
+    return b
+}
+
+fn ret_nested_box(Box<Box<int>> b) arena → Box<Box<int>> {
+    return b
+}
+
+fn ret_wrap_list(WrapList<int> w) arena → WrapList<int> {
+    return w
+}
+
+fn ret_pair_swapped(Pair<int, string> p) arena → Pair<int, string> {
+    return p
+}
+
+fn ret_gen_node(GenNode<int> n) arena → GenNode<int> {
+    return n
+}
+
+fn ret_gen_result(GenResult<int> r) arena → GenResult<int> {
+    return r
+}
+
+fn err_gen_result() arena → int ⇥ GenResult<int> {
+    return 1
+}
+
+fn ret_gen_tree(GenTree<int> t) arena → GenTree<int> {
+    return t
+}
+"#,
+    );
+
+    // Non-promotable type argument on generic struct return.
+    assert_diagnostic_en(
+        r#"
+class Box<T> {
+    let T value
+}
+
+fn ret_box_regex(Box<regex> b) arena → Box<regex> {
+    return b
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Nested generic struct carrying a non-promotable type argument.
+    assert_diagnostic_en(
+        r#"
+class Box<T> {
+    let T value
+}
+
+fn ret_nested_box_regex(Box<Box<regex>> b) arena → Box<Box<regex>> {
+    return b
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Generic struct with a hardcoded non-promotable field stays rejected.
+    assert_diagnostic_en(
+        r#"
+class BadBox<T> {
+    let T value
+    let regex pat
+}
+
+fn ret_bad_box(BadBox<int> b) arena → BadBox<int> {
+    return b
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Non-promotable type argument on recursive generic struct.
+    assert_diagnostic_en(
+        r#"
+class GenNode<T> {
+    let T value
+    let GenNode<T> ∪ none next
+}
+
+fn ret_gen_node_regex(GenNode<regex> n) arena → GenNode<regex> {
+    return n
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Non-promotable type argument on generic enum return and error channel.
+    assert_diagnostic_en(
+        r#"
+union GenResult<T> {
+    Ok { T value },
+    Err { string msg }
+}
+
+fn ret_gen_result_regex(GenResult<regex> r) arena → GenResult<regex> {
+    return r
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    assert_diagnostic_en(
+        r#"
+union GenResult<T> {
+    Ok { T value },
+    Err { string msg }
+}
+
+fn err_gen_result_regex() arena → int ⇥ GenResult<regex> {
+    return 1
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Non-promotable type argument through swapped/shadowed generic params.
+    assert_diagnostic_en(
+        r#"
+class Swap<A, B> {
+    let A first
+    let B second
+}
+
+class Pair<A, B> {
+    let Swap<B, A> swapped
+}
+
+fn ret_pair_regex(Pair<int, regex> p) arena → Pair<int, regex> {
+    return p
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+}
+
+#[test]
+fn arena_handles_synthetic_applied_uninstantiated_nonregular_and_ref_params() {
+    use radix_hir::{HirField, HirTypeParam, HirTypeParamConstraint};
+    use radix_syntax::{FieldModifier, GenericParamKind};
+    use radix_types::AppliedArg;
+
+    let check_generic_struct =
+        |build: &dyn Fn(
+            &mut Interner,
+            &mut TypeTable,
+            DefId,
+        ) -> (Vec<HirTypeParam>, Vec<HirField>, crate::TypeId)| {
+            let mut interner = Interner::new();
+            let mut types = TypeTable::new();
+            let resolver = Resolver::new();
+            let struct_def = DefId(40);
+            let (type_params, fields, ret_ty) = build(&mut interner, &mut types, struct_def);
+            let struct_item = HirStruct {
+                name: interner.intern("Generic"),
+                type_params,
+                fields,
+                methods: Vec::new(),
+                implements: Vec::new(),
+            };
+            let func = HirFunction {
+                name: interner.intern("f"),
+                type_params: Vec::new(),
+                params: Vec::new(),
+                cli_args: None,
+                ret_ty: Some(ret_ty),
+                err_ty: None,
+                body: Some(HirBlock::simple(Vec::new(), None, Span::default())),
+                posture: CallablePosture::default(),
+                is_async: false,
+                is_generator: false,
+                is_capturing: false,
+                is_pure: false,
+                is_readonly: false,
+                is_static: false,
+                is_arena: true,
+                is_kernel: false,
+                test: None,
+                field_walk_template: false,
+                field_walk_instance: false,
+            };
+            let hir = radix_hir::HirModule {
+                items: vec![
+                    HirItem {
+                        id: radix_types::HirId(1),
+                        def_id: struct_def,
+                        annotations: Vec::new(),
+                        kind: HirItemKind::Struct(struct_item),
+                        span: Span::default(),
+                    },
+                    HirItem {
+                        id: radix_types::HirId(2),
+                        def_id: DefId(41),
+                        annotations: Vec::new(),
+                        kind: HirItemKind::Function(Box::new(func)),
+                        span: Span::default(),
+                    },
+                ],
+                entry: None,
+                entry_annotations: Vec::new(),
+                entry_args_name: None,
+                entry_is_async: false,
+            };
+            arena::check(&hir, &resolver, &types, &interner)
+        };
+
+    let make_type_param = |interner: &mut Interner, name: &str, id: u32| HirTypeParam {
+        def_id: DefId(id),
+        kind: GenericParamKind::Type,
+        name: interner.intern(name),
+        span: Span::default(),
+        constraint: HirTypeParamConstraint::Any,
+        default: None,
+        domain: None,
+    };
+
+    let make_field = |interner: &mut Interner, name: &str, ty: crate::TypeId| HirField {
+        def_id: DefId(99),
+        name: interner.intern(name),
+        ty,
+        modifier: Some(FieldModifier::Let),
+        sponte: false,
+        annotations: Vec::new(),
+        init: None,
+        span: Span::default(),
+    };
+
+    // Uninstantiated Type::Param inside Type::Applied(Box, [T]) stays rejected.
+    let uninstantiated_diags = check_generic_struct(&|interner, types, struct_def| {
+        let tp = make_type_param(interner, "T", 50);
+        let t_ty = types.intern(Type::Param(tp.name));
+        let base = types.intern(Type::Struct(struct_def));
+        let applied = types.intern(Type::Applied(base, vec![AppliedArg::Type(t_ty)]));
+        (vec![tp], vec![make_field(interner, "value", t_ty)], applied)
+    });
+    assert!(
+        uninstantiated_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected E1974 for uninstantiated Box<T>, got: {uninstantiated_diags:?}"
+    );
+
+    // Non-regular recursive generic `Inf<T> { value: T, next: Inf<list<T>>? }` terminates.
+    let nonregular_ok_diags = check_generic_struct(&|interner, types, struct_def| {
+        let tp = make_type_param(interner, "T", 51);
+        let t_ty = types.intern(Type::Param(tp.name));
+        let list_t = types.intern(Type::Array(t_ty));
+        let base = types.intern(Type::Struct(struct_def));
+        let rec = types.intern(Type::Applied(base, vec![AppliedArg::Type(list_t)]));
+        let next = types.intern(Type::Option(rec));
+        let int_ty = types.primitive(Primitive::Int);
+        let applied = types.intern(Type::Applied(base, vec![AppliedArg::Type(int_ty)]));
+        (
+            vec![tp],
+            vec![
+                make_field(interner, "value", t_ty),
+                make_field(interner, "next", next),
+            ],
+            applied,
+        )
+    });
+    assert!(
+        nonregular_ok_diags.is_empty(),
+        "expected non-regular Inf<int> to pass without overflowing, got: {nonregular_ok_diags:?}"
+    );
+
+    let nonregular_bad_diags = check_generic_struct(&|interner, types, struct_def| {
+        let tp = make_type_param(interner, "T", 52);
+        let t_ty = types.intern(Type::Param(tp.name));
+        let list_t = types.intern(Type::Array(t_ty));
+        let base = types.intern(Type::Struct(struct_def));
+        let rec = types.intern(Type::Applied(base, vec![AppliedArg::Type(list_t)]));
+        let next = types.intern(Type::Option(rec));
+        let regex_ty = types.primitive(Primitive::Regex);
+        let applied = types.intern(Type::Applied(base, vec![AppliedArg::Type(regex_ty)]));
+        (
+            vec![tp],
+            vec![
+                make_field(interner, "value", t_ty),
+                make_field(interner, "next", next),
+            ],
+            applied,
+        )
+    });
+    assert!(
+        nonregular_bad_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected E1974 for Inf<regex>, got: {nonregular_bad_diags:?}"
+    );
+
+    // Borrowed view through generic parameter (`ref T` with `T = bytes`) stays rejected.
+    let view_bytes_diags = check_generic_struct(&|interner, types, struct_def| {
+        let tp = make_type_param(interner, "T", 53);
+        let t_ty = types.intern(Type::Param(tp.name));
+        let ref_t = types.intern(Type::Ref(SemanticMutability::Immutable, t_ty));
+        let base = types.intern(Type::Struct(struct_def));
+        let bytes_ty = types.primitive(Primitive::Bytes);
+        let applied = types.intern(Type::Applied(base, vec![AppliedArg::Type(bytes_ty)]));
+        (vec![tp], vec![make_field(interner, "view", ref_t)], applied)
+    });
+    assert!(
+        view_bytes_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected E1974 for View<bytes>, got: {view_bytes_diags:?}"
+    );
+
+    let view_int_diags = check_generic_struct(&|interner, types, struct_def| {
+        let tp = make_type_param(interner, "T", 54);
+        let t_ty = types.intern(Type::Param(tp.name));
+        let ref_t = types.intern(Type::Ref(SemanticMutability::Immutable, t_ty));
+        let base = types.intern(Type::Struct(struct_def));
+        let int_ty = types.primitive(Primitive::Int);
+        let applied = types.intern(Type::Applied(base, vec![AppliedArg::Type(int_ty)]));
+        (vec![tp], vec![make_field(interner, "view", ref_t)], applied)
+    });
+    assert!(
+        view_int_diags.is_empty(),
+        "expected View<int> to pass, got: {view_int_diags:?}"
+    );
+}
+
+#[test]
+fn is_arena_promotable_does_not_pollute_visiting_set() {
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let regex_ty = types.primitive(Primitive::Regex);
+    let nominal_ty = types.intern(Type::Struct(DefId(77)));
+    let error_ty = types.intern(Type::Error);
+    let bad_tuple_ty = types.intern(Type::Tuple(vec![int_ty, regex_ty]));
+
+    for bad_ty in [regex_ty, nominal_ty, error_ty, bad_tuple_ty] {
+        let mut visiting = HashSet::new();
+        assert!(
+            !is_arena_promotable(&types, bad_ty, &mut visiting),
+            "first call on {:?} must return false",
+            types.get(bad_ty)
+        );
+        assert!(
+            visiting.is_empty(),
+            "failed query on {:?} must not leave entries in visiting: {visiting:?}",
+            types.get(bad_ty)
+        );
+        assert!(
+            !is_arena_promotable(&types, bad_ty, &mut visiting),
+            "second call on {:?} with same HashSet must still return false",
+            types.get(bad_ty)
+        );
+    }
+
+    // Querying a composite forbidden type must not poison subsequent queries for its children.
+    let mut shared = HashSet::new();
+    assert!(!is_arena_promotable(&types, bad_tuple_ty, &mut shared));
+    assert!(!is_arena_promotable(&types, regex_ty, &mut shared));
+    assert!(is_arena_promotable(&types, int_ty, &mut shared));
+    assert!(!is_arena_promotable(&types, regex_ty, &mut shared));
+
+    // Caller-seeded active cycle entries remain intact without retaining extra entries.
+    let list_int = types.intern(Type::Array(int_ty));
+    let mut active = HashSet::new();
+    active.insert(list_int);
+    assert!(is_arena_promotable(&types, int_ty, &mut active));
+    assert!(!is_arena_promotable(&types, regex_ty, &mut active));
+    assert_eq!(active, HashSet::from([list_int]));
+}

@@ -696,6 +696,7 @@ fn imports_function_export_before_struct_alphabetically() {
                 optional: false,
                 sponte: false,
                 axis: false,
+                has_default: false,
             }],
             ret: Box::new(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
                 kind: InterfaceNominalKind::Struct,

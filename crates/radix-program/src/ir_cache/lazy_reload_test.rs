@@ -508,6 +508,8 @@ fn reload_cached_provider_corrupt_blob_after_pin_falls_back_cleanly() {
         source_text: prov_src,
         current_providers: &current_providers,
         allowed_external_providers: &allowed_external,
+        relocation_table: None,
+        provider_exports: None,
     };
 
     let (result, counts) = crate::analyze::phase_counts::measure(|| {

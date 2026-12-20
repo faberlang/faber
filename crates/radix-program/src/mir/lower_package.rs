@@ -1605,6 +1605,27 @@ pub fn take_local_host_mir_lowering_calls() -> usize {
     LOCAL_HOST_MIR_LOWERING_CALLS.swap(0, std::sync::atomic::Ordering::SeqCst)
 }
 
+#[cfg(test)]
+pub(crate) fn build_local_unit_host_mir_key_inputs_for_test(
+    analysis: &AnalyzedModule,
+    unit_path: &Path,
+    no_fuse: bool,
+    kernel_lowering: KernelLowering,
+    infer_kernel_helpers: bool,
+    source_rewrites: &SourceRewrites,
+    cache_ctx: &crate::ir_cache::HostMirCacheContext<'_>,
+) -> Option<crate::ir_cache::HostMirCacheKeyInputs> {
+    build_local_unit_host_mir_key_inputs(
+        analysis,
+        unit_path,
+        no_fuse,
+        kernel_lowering,
+        infer_kernel_helpers,
+        source_rewrites,
+        cache_ctx,
+    )
+}
+
 fn build_local_unit_host_mir_key_inputs(
     analysis: &AnalyzedModule,
     unit_path: &Path,
@@ -1619,9 +1640,16 @@ fn build_local_unit_host_mir_key_inputs(
         .ok()
         .map(|rel| rel.to_string_lossy().replace('\\', "/"))?;
     let module = crate::ir_cache::LogicalModuleId::new(cache_ctx.package.clone(), rel_path).ok()?;
-    let source_bytes = std::fs::read(unit_path).ok()?;
-    let source_digest = crate::ir_cache::Sha256Hex::of_bytes(&source_bytes);
     let validated_hir_digest = crate::ir_cache::compute_validated_hir_digest(analysis).ok()?;
+    // WHY: `AnalyzedModule` does not retain raw authored bytes; re-reading `unit_path` from disk
+    // after analysis introduces a TOCTOU mismatch if the file changes between frontend analysis
+    // and MIR lowering. Bind `source_digest` to the already-analyzed in-memory HIR snapshot.
+    let source_digest = {
+        let mut hasher = handroll::Sha256::new();
+        hasher.update(b"faber.ir-cache.host-mir.analyzed-source.v1\0");
+        hasher.update(validated_hir_digest.as_str().as_bytes());
+        crate::ir_cache::Sha256Hex::from_hasher(hasher)
+    };
     let imported_nominal_layouts_digest =
         crate::ir_cache::compute_imported_nominal_layouts_digest(analysis).ok()?;
 
@@ -1652,39 +1680,81 @@ fn build_local_unit_host_mir_key_inputs(
             continue;
         };
         let specifier = analysis.interner.resolve(import.path).to_owned();
-        let binding = import
+        let mut bindings: Vec<(String, String)> = import
             .items
-            .first()
+            .iter()
             .map(|entry| {
-                let sym = entry.alias.unwrap_or(entry.name);
-                analysis.interner.resolve(sym).to_owned()
+                let original = analysis.interner.resolve(entry.name).to_owned();
+                let local = entry
+                    .alias
+                    .map(|alias| analysis.interner.resolve(alias).to_owned())
+                    .unwrap_or_else(|| original.clone());
+                (local, original)
             })
-            .unwrap_or_else(|| specifier.clone());
+            .collect();
+        bindings.sort();
+
+        let binding = if bindings.is_empty() {
+            specifier.clone()
+        } else if !import.selective && bindings.len() == 1 {
+            bindings[0].0.clone()
+        } else {
+            let joined = bindings
+                .iter()
+                .map(|(local, original)| {
+                    if local == original {
+                        local.clone()
+                    } else {
+                        format!("{original}->{local}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            if import.selective {
+                format!("selective:{{{joined}}}")
+            } else {
+                format!("{{{joined}}}")
+            }
+        };
 
         let mut ns_hasher = handroll::Sha256::new();
+        ns_hasher.update(&[u8::from(import.selective)]);
         ns_hasher.update(specifier.as_bytes());
         ns_hasher.update(&[0]);
-        ns_hasher.update(binding.as_bytes());
-        ns_hasher.update(&[0]);
+        ns_hasher.update(&(bindings.len() as u64).to_be_bytes());
+        for (local, original) in &bindings {
+            ns_hasher.update(original.as_bytes());
+            ns_hasher.update(&[0]);
+            ns_hasher.update(local.as_bytes());
+            ns_hasher.update(&[0]);
+        }
         ns_hasher.update(imported_nominal_layouts_digest.as_str().as_bytes());
-        if let Some(binding_sym) = analysis.interner.lookup(&binding) {
-            let mut structs = analysis
-                .resolver
-                .imported_file_structs_for_namespace(binding_sym);
-            structs.sort_by_key(|entry| entry.0.0);
-            for (def_id, fields, methods, _) in &structs {
-                ns_hasher.update(&def_id.0.to_be_bytes());
-                ns_hasher.update(&(fields.len() as u64).to_be_bytes());
-                for field in fields {
-                    ns_hasher.update(analysis.interner.resolve(field.name).as_bytes());
-                    ns_hasher.update(&[0]);
+        for (local, _) in &bindings {
+            if let Some(binding_sym) = analysis.interner.lookup(local) {
+                let mut structs = analysis
+                    .resolver
+                    .imported_file_structs_for_namespace(binding_sym);
+                structs.sort_by_key(|entry| entry.0.0);
+                for (def_id, fields, methods, _) in &structs {
+                    ns_hasher.update(&def_id.0.to_be_bytes());
+                    ns_hasher.update(&(fields.len() as u64).to_be_bytes());
+                    for field in fields {
+                        ns_hasher.update(analysis.interner.resolve(field.name).as_bytes());
+                        ns_hasher.update(&[0]);
+                    }
+                    ns_hasher.update(&(methods.len() as u64).to_be_bytes());
                 }
-                ns_hasher.update(&(methods.len() as u64).to_be_bytes());
             }
         }
         let iface_digest =
             crate::ir_cache::Sha256Hex::of_bytes(ns_hasher.finalize_hex().as_bytes());
-        let key = format!("{binding}->{specifier}");
+        let base_key = format!("{binding}->{specifier}");
+        let mut key = base_key.clone();
+        let mut dup_idx = 1usize;
+        while imported_interface_digests.contains_key(&key) {
+            key = format!("{base_key}#{dup_idx}");
+            dup_idx += 1;
+        }
         imported_interface_digests.insert(key.clone(), iface_digest.clone());
         resolved_imports.insert(
             key,

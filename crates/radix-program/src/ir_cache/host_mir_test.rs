@@ -397,3 +397,135 @@ fn validate_self_contained_mir_bytes_rejects_malformed_truncated_and_wrong_schem
         .is_err()
     );
 }
+
+#[test]
+fn host_mir_profiles_and_host_lir_coexist_in_shared_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mir_cache = open_cache(dir.path(), CacheControlMode::Enabled);
+    let lir_cache = crate::ir_cache::HostLirCache::new(ManagedCache::new(
+        GenerationStore::new(dir.path()),
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::Strict,
+    ));
+
+    let mir_a = sample_inputs();
+    let mut mir_b = sample_inputs();
+    mir_b.policy.omit_mir_edge_guard = true;
+    mir_b.policy.profile_id = "plain-host-unguarded".to_owned();
+
+    let mir_payload_a = sample_payload();
+    let mut mir_payload_b = sample_payload();
+    mir_payload_b.extend_from_slice(b" ");
+
+    let pkg = mir_a.module.package.clone();
+    let lir_inputs = crate::ir_cache::HostLirCacheKeyInputs {
+        cache_schema_version: crate::ir_cache::HOST_LIR_CACHE_SCHEMA_VERSION,
+        lir_schema_version: 1,
+        module: LogicalModuleId::new(pkg, "src/lib.fab").expect("lir module"),
+        input_ir_digest: Sha256Hex::of_bytes(b"validated-mir-v1"),
+        imported_interface_digests: BTreeMap::new(),
+        producer_version: mir_a.producer_version.clone(),
+        producer_build_identity: mir_a.producer_build_identity.clone(),
+        edition: mir_a.edition.clone(),
+        target_id: crate::ir_cache::HOST_LIR_PROFILE_CLIF_HOST.to_owned(),
+        abi: crate::ir_cache::HostLirAbiProfile::clif_host(),
+        lowering: crate::ir_cache::HostLirLoweringSettings::default(),
+        package_transport: false,
+    };
+    let lir_payload = b"(lir (schema 1) (target clif-host))";
+
+    mir_cache
+        .publish(
+            &mir_a,
+            &mir_payload_a,
+            PayloadEncoding::Text,
+            simple_validator,
+        )
+        .expect("publish mir a");
+    mir_cache
+        .publish(
+            &mir_b,
+            &mir_payload_b,
+            PayloadEncoding::Text,
+            simple_validator,
+        )
+        .expect("publish mir b");
+    lir_cache
+        .publish(&lir_inputs, lir_payload, PayloadEncoding::Text, |bytes| {
+            if bytes.starts_with(b"(lir ") {
+                Ok(())
+            } else {
+                Err("bad lir".to_owned())
+            }
+        })
+        .expect("publish lir");
+
+    // All sibling profiles and tiers remain independently hittable in the shared store.
+    assert!(matches!(
+        mir_cache
+            .lookup(&mir_a, simple_validator)
+            .expect("lookup mir a"),
+        HostMirLookupOutcome::Hit(_)
+    ));
+    assert!(matches!(
+        mir_cache
+            .lookup(&mir_b, simple_validator)
+            .expect("lookup mir b"),
+        HostMirLookupOutcome::Hit(_)
+    ));
+    assert!(matches!(
+        lir_cache
+            .lookup(&lir_inputs, |bytes| {
+                if bytes.starts_with(b"(lir ") {
+                    Ok(())
+                } else {
+                    Err("bad lir".to_owned())
+                }
+            })
+            .expect("lookup lir"),
+        crate::ir_cache::HostLirLookupOutcome::Hit(_)
+    ));
+}
+
+#[test]
+fn host_mir_read_artifact_io_error_honors_fault_policy() {
+    let io_err =
+        crate::ir_cache::GenerationStoreError::BlobStore(crate::ir_cache::BlobStoreError::Io {
+            path: std::path::PathBuf::from("blobs/aa/fake.blob"),
+            operation: "read",
+            detail: "input/output error".to_owned(),
+        });
+    assert!(matches!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::FailOpen,
+            "read host MIR artifact",
+            io_err.clone()
+        ),
+        Ok(crate::ir_cache::CacheDegradationReason::IoFailure { .. })
+    ));
+    assert!(matches!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::Strict,
+            "read host MIR artifact",
+            io_err
+        ),
+        Err(crate::ir_cache::MaintenanceError::BlobStore(
+            crate::ir_cache::BlobStoreError::Io { .. }
+        ))
+    ));
+
+    let unsafe_err = crate::ir_cache::GenerationStoreError::UnsafePath {
+        path: std::path::PathBuf::from("blobs/aa/link.blob"),
+        detail: "symlink refused".to_owned(),
+    };
+    assert!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::FailOpen,
+            "read host MIR artifact",
+            unsafe_err
+        )
+        .is_err(),
+        "unsafe path errors must never fail open"
+    );
+}
