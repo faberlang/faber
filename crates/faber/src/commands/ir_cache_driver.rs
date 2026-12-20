@@ -33,8 +33,9 @@ use radix::program::discovery::PackageSpec;
 #[cfg(feature = "hir-fhir")]
 use radix::program::ir_cache::{
     ArtifactTier, CacheOpOutcome, CommandMode, DiagnosticCapPolicy, EffectivePolicyFingerprint,
-    ExactHitVerdict, GenerationStore, HirInitMode, InputCaptureContext, LogicalModuleId,
-    ManagedCache, ModeAndLintPolicy, NegotiatedCapabilities, NormaIdentity, ObservedImport,
+    ExactHitVerdict, FrontendSkipBaseline, FrontendSkipLibraryFacts, FrontendSkipModuleEvidence,
+    GenerationStore, HirInitMode, InputCaptureContext, LogicalModuleId, ManagedCache,
+    ModeAndLintPolicy, NegotiatedCapabilities, NormaIdentity, ObservedImport,
     POLICY_FINGERPRINT_SCHEMA_VERSION, PackageInputFingerprint, PackageInstanceId, PackageLinkKind,
     PackageLinkRecord, PackageRouteKind, PayloadDigest, PayloadEncoding, PersistedProviderBinding,
     PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode, PublishPackageResult,
@@ -156,6 +157,7 @@ pub(super) struct CapturedModuleDocument {
     pub(super) document: String,
     pub(super) providers: Vec<PersistedProviderBinding>,
     pub(super) transport_reuse: Option<TransportReuseEvidence>,
+    pub(super) frontend_skip: Option<FrontendSkipModuleEvidence>,
 }
 
 /// Cold-path package facts captured during `prepare_with_options` for post-success publication.
@@ -178,6 +180,7 @@ pub(super) struct PreparedCacheCapture {
     pub(super) config: radix::Config,
     pub(super) initial_input: Option<PackageInputFingerprint>,
     pub(super) initial_policy: Option<EffectivePolicyFingerprint>,
+    pub(super) frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -209,6 +212,7 @@ impl PreparedCacheCapture {
             config: radix::Config::default(),
             initial_input: None,
             initial_policy: None,
+            frontend_skip_library_facts: None,
         }
     }
 }
@@ -797,6 +801,7 @@ fn publish_after_cold_prepare_checked(
             profile: profile.clone(),
             providers: module.providers.clone(),
             transport_reuse: module.transport_reuse.clone(),
+            frontend_skip: module.frontend_skip.clone(),
         });
     }
 
@@ -833,6 +838,7 @@ fn publish_after_cold_prepare_checked(
         modules: validated_modules,
         links,
         admission,
+        frontend_skip_library_facts: capture.frontend_skip_library_facts.clone(),
     };
 
     let store_root = cache_store_root(&capture.spec.package_root);
@@ -1315,6 +1321,249 @@ fn build_transport_spec(
         modules,
         device: None,
     })
+}
+
+/// Pinned baseline generation paired with a successful summary-backed incremental package
+/// analysis (`#339`). Dropping this value releases the reader pin lease.
+#[cfg(feature = "hir-fhir")]
+pub(super) struct PinnedFrontendSkip {
+    pub(super) pinned: radix::program::ir_cache::PinnedGeneration,
+    pub(super) incremental: radix::program::analyze::IncrementalPackageProgram,
+    pub(super) package_name: String,
+    pub(super) package_version: String,
+    pub(super) package_kind: Option<String>,
+    pub(super) edition: String,
+    pub(super) config: radix::Config,
+}
+
+/// Outcome of attempting summary-backed frontend skipping (`#339`).
+#[cfg(feature = "hir-fhir")]
+pub(super) enum FrontendSkipLookup {
+    /// Verified incremental analysis skipped at least one unchanged module without fabricating a
+    /// placeholder `AnalyzedModule`.
+    Hit(Box<PinnedFrontendSkip>),
+    /// Fail-closed miss; caller must run full `preflight_external_input`.
+    Fallback { reason: String },
+}
+
+/// Derive the [`PackageInstanceId`] for a discovered package input path.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn package_instance_id_for_input(input: &Path) -> Option<PackageInstanceId> {
+    let spec = faber_cli::package::discover_package(input).ok()?;
+    let (package_id, _name, _kind, _edition) = package_identity(&spec).ok()?;
+    Some(package_id)
+}
+
+/// Attempt summary-backed incremental package analysis after an exact-hit miss (`#339`).
+///
+/// Only freshly analyzed nodes run `preflight_external_emitter_node` and `reject_rational_route`.
+/// Output collisions are checked for ALL nodes (fresh and skipped). Any missing evidence, policy
+/// mismatch, unsupported construct, warning, or fallback forces clean full analysis.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn try_analyze_with_frontend_skip(
+    ctx: &ExactHitContext<'_>,
+) -> Result<FrontendSkipLookup, Failure> {
+    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false)
+        || !ctx.caps.package_omit_local_providers
+        || !is_hir_only_capabilities(ctx.caps)
+    {
+        return Ok(FrontendSkipLookup::Fallback {
+            reason: "route or capabilities ineligible for frontend skip".to_owned(),
+        });
+    }
+    let hir_schema_version = ctx
+        .caps
+        .input_tiers
+        .iter()
+        .find(|req| req.tier == Tier::Hir)
+        .map_or(0, |req| req.schema_version);
+    if hir_schema_version == 0 || hir_schema_version != radix_hir_fhir::SCHEMA_VERSION {
+        return Ok(FrontendSkipLookup::Fallback {
+            reason: "HIR schema version mismatch".to_owned(),
+        });
+    }
+    let input_path = faber_cli::package::absolutize_path(Path::new(ctx.input));
+    let spec = match faber_cli::package::discover_package(&input_path) {
+        Ok(spec) => spec,
+        Err(diagnostic) => {
+            return Ok(FrontendSkipLookup::Fallback {
+                reason: format!(
+                    "package discovery failed: {}",
+                    diagnostic.issue().unwrap_or("invalid_package")
+                ),
+            });
+        }
+    };
+    let (package_id, package_name, package_kind, edition) = match package_identity(&spec) {
+        Ok(identity) => identity,
+        Err(reason) => return Ok(FrontendSkipLookup::Fallback { reason }),
+    };
+    let config = build_analysis_config(&input_path, ctx.library_home);
+    let resolver =
+        match faber_cli::package::library_resolver_for_package(&config, &spec.package_root) {
+            Ok(resolver) => resolver,
+            Err(_) => {
+                return Ok(FrontendSkipLookup::Fallback {
+                    reason: "library resolver setup failed".to_owned(),
+                });
+            }
+        };
+    let norma_identity = match resolve_norma_identity(&resolver) {
+        Ok(identity) => identity,
+        Err(reason) => return Ok(FrontendSkipLookup::Fallback { reason }),
+    };
+    let live_policy = match build_effective_policy(ctx.route, &edition, ctx.caps, &config) {
+        Ok(policy) => policy,
+        Err(reason) => return Ok(FrontendSkipLookup::Fallback { reason }),
+    };
+    let policy_digest = match live_policy.compute_digest() {
+        Ok(digest) => digest,
+        Err(err) => {
+            return Ok(FrontendSkipLookup::Fallback {
+                reason: err.to_string(),
+            });
+        }
+    };
+    let encoding = if ctx.caps.package_compact_hir {
+        PayloadEncoding::CompactText
+    } else {
+        PayloadEncoding::Text
+    };
+    let Some(baseline_meta) = open_baseline_metadata(
+        &spec.package_root,
+        &package_id,
+        ctx.route,
+        &policy_digest,
+        ctx.caps.supports_rational,
+    ) else {
+        return Ok(FrontendSkipLookup::Fallback {
+            reason: "no compatible pinned baseline generation".to_owned(),
+        });
+    };
+    let record = &baseline_meta.admission_record;
+    let baseline = match FrontendSkipBaseline::from_pinned_record(
+        &baseline_meta.pinned,
+        &record.input_fingerprint,
+        &policy_digest,
+        encoding,
+        hir_schema_version,
+        radix_hir_fhir::wire_shape_hash(),
+        ctx.caps.host_float_widen,
+        ctx.caps.supports_rational,
+        record.admission.warning_free,
+        record.admission.hir_validated,
+        record.admission.rational_checked,
+        record.admission.rational_supported,
+        &record.manifest_metadata.modules,
+        record.frontend_skip_library_facts.as_ref(),
+    ) {
+        Ok(baseline) => baseline,
+        Err(reason) => {
+            drop(baseline_meta);
+            return Ok(FrontendSkipLookup::Fallback {
+                reason: reason.to_string(),
+            });
+        }
+    };
+
+    let (attempt_res, observed) = radix::program::analyze::phase_counts::measure(|| {
+        radix::program::analyze::analyze_package_with_frontend_skip(
+            &config,
+            &input_path,
+            &faber_cli::package::faber_analysis_seams(),
+            &package_id,
+            &baseline,
+            norma_identity,
+        )
+    });
+    let attempt = match attempt_res {
+        Ok(attempt) => attempt,
+        Err(diagnostics) => {
+            phase_counts::absorb_preflight(observed);
+            return Err(Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                diagnostics
+                    .iter()
+                    .map(radix::module::diagnostics::render_plain)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ));
+        }
+    };
+
+    let incremental = match attempt {
+        radix::program::analyze::FrontendSkipAttempt::Incremental(program) => {
+            phase_counts::absorb_preflight(observed);
+            *program
+        }
+        radix::program::analyze::FrontendSkipAttempt::Fallback { reason } => {
+            drop(baseline_meta);
+            return Ok(FrontendSkipLookup::Fallback {
+                reason: reason.to_string(),
+            });
+        }
+    };
+
+    let plugin = format!("faber-emit-{}", ctx.target);
+    let canonical = radix::module::codegen::Target::ALL
+        .iter()
+        .find(|candidate| candidate.external_emitter_plugin() == Some(plugin.as_str()))
+        .map_or(ctx.target, |candidate| candidate.as_str());
+
+    for node in incremental.nodes.values() {
+        let (path, expanded_libs) = match node {
+            radix::program::analyze::IncrementalPackageNode::Analyzed(analyzed) => {
+                radix::program::analyze::preflight_external_emitter_node(
+                    &analyzed.path,
+                    &analyzed.analysis,
+                    canonical,
+                    &plugin,
+                )
+                .map_err(|error| {
+                    Failure::new(
+                        faber_cli::exit_status::DATA_ERROR,
+                        radix::module::diagnostics::render_plain(&error),
+                    )
+                })?;
+                if !ctx.caps.supports_rational {
+                    use radix::module::codegen::input::CodegenAnalysis;
+                    analyzed
+                        .analysis
+                        .reject_rational_route(ctx.target, false)
+                        .map_err(emitter_plugin::rational_failure)?;
+                }
+                (&analyzed.path, &analyzed.expanded_library_imports)
+            }
+            radix::program::analyze::IncrementalPackageNode::Skipped(skipped) => {
+                (&skipped.path, &skipped.expanded_library_imports)
+            }
+        };
+        for output in [ctx.build_output, ctx.browser_output].into_iter().flatten() {
+            emitter_plugin::check_build_collision(output, path)?;
+            for binding in expanded_libs {
+                emitter_plugin::check_build_collision(output, &binding.module.interface_path)?;
+            }
+        }
+    }
+
+    let package_version = if spec.manifest_backed {
+        faber_cli::package::read_manifest(&spec.package_root.join("faber.toml")).map_or_else(
+            |_| DEFAULT_PACKAGE_VERSION.to_owned(),
+            |m| m.package.version,
+        )
+    } else {
+        DEFAULT_PACKAGE_VERSION.to_owned()
+    };
+
+    Ok(FrontendSkipLookup::Hit(Box::new(PinnedFrontendSkip {
+        pinned: baseline_meta.pinned,
+        incremental,
+        package_name,
+        package_version,
+        package_kind,
+        edition,
+        config,
+    })))
 }
 
 #[cfg(test)]

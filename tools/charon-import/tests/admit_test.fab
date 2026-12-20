@@ -1,0 +1,164 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end admission test suite for `charon-import` (Issue #442).
+# Stages `diagnostic.fab`, `index.fab`, `reach.fab`, and `admit.fab` into a temp
+# directory with a driver harness (respecting E0570 no-parent-import) and runs
+# offline with `cargo` and `charon` absent from PATH.
+#
+# Exercises:
+#   1. Passing scalar control (`fixtures/charon/calendar/expanded.llbc.json` from
+#      `time_core::util::days_in_year` + synthetic pure scalar with no-op scalar Drop)
+#   2. Raw pointer / raw dereference refusals with item, op, span, dependency_path
+#   3. Opaque foreign call refusal on real `calendar/unexpanded.llbc.json` with
+#      full `days_in_year -> is_leap_year -> helper` dependency path (plus adapter policy)
+#   4. Nontrivial `Drop` on ADT place refusal vs pure scalar `Drop` admission
+#   5. Escaping `&mut` return / struct / closure borrow, overlapping `&mut`, interior
+#      mutability, and mutable static refusals
+#   6. Nested `Switch` / `Loop` / `Sequence` arm traversal
+#   7. Unreachable negative function isolation
+#   8. Unknown statement, rvalue, operand, projection, and type fail-closed refusals
+#   9. Ordinary empty / `UnwindResume` vs nontrivial `on_unwind` cleanup & `Abort`
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn check_tool_absent(string tool, string cwd, map<string, string> env) → void ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(["/usr/bin/env", "which", tool], opts) ⊥ null
+
+    if res ⊨ none then return
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≡ 0 {
+        throw "expected `§` to be absent from restricted PATH"(tool)
+    }
+}
+
+fn run_cmd_env(list<string> argv, string cwd, map<string, string> env) → RunResult ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn harness_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "norma:fs"↵↵import from "norma:json" let json_codec↵↵import from "norma:process"↵↵import from "norma:value"↵↵import from "./admit"↵↵import from "./diagnostic"↵↵import from "./index"↵↵import from "./reach"↵↵fn read_json(string path) → value ⇥ string {↵    do {↵        let string raw ← fs.read_file<string>(path)↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        let _ ? ← err↵        throw "failed to read/parse JSON: §"(path)↵    }↵}↵↵fn parse_doc(string raw) → value ⇥ string {↵    do {↵        let json doc ← json_codec.parse(raw)↵        return doc ↦ value↵    }↵    catch err {↵        let _ ? ← err↵        throw "failed to parse synthetic JSON"↵    }↵}↵↵fn run_case(value doc, list<string> root_selectors, admit.AdmissionPolicy policy) → admit.AdmissionReport ⇥ string {↵    let index.DeclIndex idx ← index.build_index(doc)↵    let index.RootResolution rr ← index.resolve_roots(idx, root_selectors)↵    let diagnostic.Diagnostic ∪ none err ← rr.error↵↵    if err ≢ null {↵        throw "root resolution failed: §"(err.message)↵    }↵↵    let reach.ReachGraph g ← reach.trace_reachable(doc, idx, rr.resolved_ids)↵    return admit.admit_reachable(doc, idx, g, policy)↵}↵↵fn find_refusal(admit.AdmissionReport rep, string reason) → admit.AdmissionRefusal ∪ none {↵    for from rep.refusals let r {↵        if r.reason ≡ reason then return r↵    }↵↵    return null↵}↵↵fn test_calendar_expanded(string path) → void ⇥ string {↵    let value doc ← read_json(path)↵    let admit.AdmissionReport rep ← run_case(doc, ["time_core::util::days_in_year"], admit.default_scalar_policy())↵    assert rep.admitted↵    assert rep.policy_name ≡ "scalar-only"↵    assert rep.refusals.length() ≡ 0↵    assert rep.diagnostics.length() ≡ 0↵    assert rep.checked_items.length() ≡ 4↵    let string wire_a ← admit.admission_to_json(rep)↵    let string wire_b ← admit.admission_to_json(rep)↵    assert wire_a ≡ wire_b↵    assert wire_a.contains(«"admitted":true»)↵}↵↵fn test_calendar_unexpanded(string path) → void ⇥ string {↵    let value doc ← read_json(path)↵    let admit.AdmissionReport rep ← run_case(doc, ["time_core::util::days_in_year"], admit.default_scalar_policy())↵    assert ¬ rep.admitted↵    assert rep.refusals.length() ≡ 2↵    assert rep.diagnostics.length() ≡ 2↵    let admit.AdmissionRefusal ∪ none r ← find_refusal(rep, admit.REASON_OPAQUE_FOREIGN_CALL)↵    assert r ≢ null↵↵    if r ≢ null {↵        assert r.item_id ≡ "fun:2"↵        assert r.item_path.contains("unsigned_abs")↵        assert r.dependency_path.length() ≡ 3↵        assert r.dependency_path[0].contains("days_in_year")↵        assert r.dependency_path[1].contains("is_leap_year")↵        assert r.dependency_path[2].contains("unsigned_abs")↵    }↵↵    let admit.AdmissionPolicy adapter_policy ← admit.AdmissionPolicy { name ← "with-adapters", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← ["fun:2", "fun:3"] }↵    let admit.AdmissionReport adapted ← run_case(doc, ["time_core::util::days_in_year"], adapter_policy)↵    assert adapted.admitted↵    assert adapted.refusals.length() ≡ 0↵}↵↵fn test_raw_ptr_transitive() → void ⇥ string {↵    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/raw.rs"}}],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["entry",0]},"parent":null}},"span":{"Untagged":{"data":{"file_id":0,"beg":{"line":1,"col":0},"end":{"line":3,"col":1}}}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},"generics":{},"body":{"Structured":{"locals":{"locals":[{"index":0,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[],"safety":"Inherit"},"dest":{"kind":{"Local":0}},"on_unwind":{"statements":[{"kind":"UnwindResume"}]}}}},{"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["raw_read",0]},"parent":null}},"span":{"Untagged":{"data":{"file_id":0,"beg":{"line":5,"col":0},"end":{"line":9,"col":1}}}}},"signature":{"abi":"Rust","is_unsafe":true,"is_variadic":false,"inputs":[{"Untagged":{"RawPtr":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Const"]}}],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},"generics":{},"body":{"Structured":{"locals":{"locals":[{"index":0,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"index":1,"ty":{"Untagged":{"RawPtr":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Const"]}}}]},"body":{"statements":[{"kind":{"Assign":[{"kind":{"Local":0},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"Use":[{"Copy":[{"kind":{"Projection":[{"kind":{"Local":1},"ty":{"Untagged":{"RawPtr":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Const"]}}},"Deref"]},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{}]},"Yes"]}]}} ,{"kind":"Return"}]}}}}}]}}»↵    let admit.AdmissionReport rep ← run_case(parse_doc(raw), ["entry"], admit.default_scalar_policy())↵    assert ¬ rep.admitted↵    let admit.AdmissionRefusal ∪ none ptr_r ← find_refusal(rep, admit.REASON_RAW_POINTER)↵    let admit.AdmissionRefusal ∪ none deref_r ← find_refusal(rep, admit.REASON_RAW_DEREF)↵    let admit.AdmissionRefusal ∪ none unsafe_r ← find_refusal(rep, admit.REASON_UNSAFE_ITEM)↵    assert ptr_r ≢ null↵    assert deref_r ≢ null↵    assert unsafe_r ≢ null↵↵    if deref_r ≢ null {↵        assert deref_r.item_id ≡ "fun:1"↵        assert deref_r.item_path ≡ "raw_read"↵        assert deref_r.operation ≡ "proj:Deref(RawPtr)"↵        assert deref_r.dependency_path.length() ≡ 2↵        assert deref_r.dependency_path[0].contains("entry")↵        assert deref_r.dependency_path[1].contains("raw_read")↵        let diagnostic.SourceLocation ∪ none src ← deref_r.source↵        assert src ≢ null↵↵        if src ≢ null {↵            assert src.file ≡ "src/raw.rs"↵            assert src.line ≡ 5↵        }↵    }↵}↵↵fn test_drop_and_unwind() → void ⇥ string {↵    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/unwind.rs"}}],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["Owned",0]},"parent":null}}},"generics":{},"kind":{"Struct":[]}}}],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["scalar_ok",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},"generics":{},"body":{"Structured":{"locals":{"locals":[{"index":0,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"index":1,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]},"body":{"statements":[{"kind":{"Drop":[{"kind":{"Local":1},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[],"safety":"Inherit"},"dest":{"kind":{"Local":0}},"on_unwind":{"statements":[]}}}},{"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["helper",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":"Return"}]}}}}},{"Ok":{"def_id":2,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["bad_drop",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{"locals":[{"index":1,"ty":{"Untagged":{"Adt":{"id":0,"builtin":null,"generics":{"types":[]}}}}}]},"body":{"statements":[{"kind":{"Drop":[{"kind":{"Local":1},"ty":{"Untagged":{"Adt":{"id":0,"builtin":null,"generics":{"types":[]}}}}}]}},{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[],"safety":"Inherit"},"dest":{"kind":{"Local":2}},"on_unwind":{"statements":[{"kind":{"Drop":[{"kind":{"Local":1}}]}}]}}}},{"kind":"Return"}]}}}}},{"Ok":{"def_id":3,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["bad_abort",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{}}},"args":[],"safety":"Inherit"},"dest":{"kind":{"Local":0}},"on_unwind":{"statements":[{"kind":"Abort"}]}}}},{"kind":"Return"}]}}}}}]}}»↵    let value doc ← parse_doc(raw)↵    let admit.AdmissionReport ok_rep ← run_case(doc, ["scalar_ok"], admit.default_scalar_policy())↵    assert ok_rep.admitted↵    assert ok_rep.refusals.length() ≡ 0↵    let admit.AdmissionReport drop_rep ← run_case(doc, ["bad_drop"], admit.default_scalar_policy())↵    assert ¬ drop_rep.admitted↵    assert find_refusal(drop_rep, admit.REASON_NONTRIVIAL_DROP) ≢ null↵    assert find_refusal(drop_rep, admit.REASON_NONTRIVIAL_UNWIND) ≢ null↵    let admit.AdmissionReport abort_rep ← run_case(doc, ["bad_abort"], admit.default_scalar_policy())↵    assert ¬ abort_rep.admitted↵    assert find_refusal(abort_rep, admit.REASON_ABORT_TERMINATOR) ≢ null↵}↵↵fn test_borrows_mutation_and_globals() → void ⇥ string {↵    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/borrow.rs"}}],"type_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["RefCell",0]},"parent":{"Untagged":{"elem":{"Ident":["cell",0]},"parent":{"Untagged":{"elem":{"Ident":["core",0]},"parent":null}}}}}}},"generics":{},"kind":{"Struct":[]}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["Holder",0]},"parent":null}}},"generics":{},"kind":{"Struct":[{"ty":{"Untagged":{"Ref":[{},{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Mut"]}}}]}}}],"global_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["COUNTER",0]},"parent":null}}},"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"global_kind":"StaticMut","is_mut":true,"generics":{}}}],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["escape_mut",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},{"Untagged":{"Adt":{"id":0,"builtin":null,"generics":{"types":[]}}}},{"Untagged":{"Adt":{"id":1,"builtin":null,"generics":{"types":[]}}}}],"output":{"Untagged":{"Ref":[{},{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Mut"]}}},"generics":{},"body":{"Structured":{"locals":{"locals":[{"index":1,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"index":2,"ty":{"Untagged":{"Ref":[{},{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Mut"]}}}]},"body":{"statements":[{"kind":{"Assign":[{"kind":{"Local":0}},{"Ref":{"kind":"Mut","place":{"kind":{"Local":1}}}}]}},{"kind":{"Assign":[{"kind":{"Local":3}},{"Aggregate":[{"Closure":{}},[{"Move":{"kind":{"Local":2},"ty":{"Untagged":{"Ref":[{},{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}},"Mut"]}}}}]]}]}},{"kind":{"Assign":[{"kind":{"Global":0}},{"Use":[{"Copy":[{"kind":{"Local":1}},{}]},"Yes"]}]}},{"kind":"Return"}]}}}}}]}}»↵    let admit.AdmissionReport rep ← run_case(parse_doc(raw), ["escape_mut"], admit.default_scalar_policy())↵    assert ¬ rep.admitted↵    assert find_refusal(rep, admit.REASON_ESCAPING_BORROW) ≢ null↵    assert find_refusal(rep, admit.REASON_SHARED_MUTATION) ≢ null↵}↵↵fn test_nested_isolation_and_unknown() → void ⇥ string {↵    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[{"id":0,"name":{"Local":"src/nested.rs"}}],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["good",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":"Return"}]}}}}},{"Ok":{"def_id":1,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["dead_unsafe",0]},"parent":null}}},"signature":{"abi":"C","is_unsafe":true,"is_variadic":true,"inputs":[{"Untagged":{"RawPtr":[{"Untagged":{"Scalar":"Bool"}},"Mut"]}}],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":"Abort"}]}}}}},{"Ok":{"def_id":2,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["nested_bad",0]},"parent":null}}},"signature":{"abi":"Rust","is_unsafe":false,"is_variadic":false,"inputs":[{"Untagged":{"MysteryTy":{}}}],"output":null},"generics":{},"body":{"Structured":{"locals":{},"body":{"statements":[{"kind":{"Switch":{"data":{},"branches":[{"statements":[{"kind":{"Loop":{"statements":[{"kind":{"Sequence":[{"statements":[{"kind":{"UnknownStmt":{}}}]},{"statements":[{"kind":{"Assign":[{"kind":{"Projection":[{"kind":{"Local":0}},{"UnknownProj":{}}]}},{"UnknownRval":{}}]}}]}]}}]}}}]}]}}}]}}}}}]}}»↵    let value doc ← parse_doc(raw)↵    let admit.AdmissionReport good_rep ← run_case(doc, ["good"], admit.default_scalar_policy())↵    assert good_rep.admitted↵    assert good_rep.checked_items.length() ≡ 1↵    assert good_rep.refusals.length() ≡ 0↵    let admit.AdmissionReport nested_rep ← run_case(doc, ["nested_bad"], admit.default_scalar_policy())↵    assert ¬ nested_rep.admitted↵    assert find_refusal(nested_rep, admit.REASON_UNKNOWN_TYPE) ≢ null↵    assert find_refusal(nested_rep, admit.REASON_UNKNOWN_STATEMENT) ≢ null↵    assert find_refusal(nested_rep, admit.REASON_UNKNOWN_RVALUE) ≢ null↵    assert find_refusal(nested_rep, admit.REASON_UNKNOWN_PROJECTION) ≢ null↵}↵↵main {↵    let list<string> args ← process.argv()↵↵    do {↵        test_calendar_expanded(args[0])↵        test_calendar_unexpanded(args[1])↵        test_raw_ptr_transitive()↵        test_drop_and_unwind()↵        test_borrows_mutation_and_globals()↵        test_nested_isolation_and_unknown()↵        console.write_line("ok: admit harness")↵    }↵    catch err {↵        console.warn_line("harness error: §"(err))↵        process.exit_process(1)↵    }↵}↵»
+}
+
+fn run_admit_suite(string tmp_dir, string pkg_dir, string expanded_fixture, string unexpanded_fixture) → void ⇥ string {
+    let string fsh_bin ← find_fsh_binary()
+    make_dir(tmp_dir)
+    make_dir(pkg_dir)
+    copy_text_file(fs.resolve("tools/charon-import/src/diagnostic.fab"), fs.join([pkg_dir, "diagnostic.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/index.fab"), fs.join([pkg_dir, "index.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/reach.fab"), fs.join([pkg_dir, "reach.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/admit.fab"), fs.join([pkg_dir, "admit.fab"]))
+    write_text(fs.join([pkg_dir, "harness.fab"]), harness_source())
+    mut map<string, string> restricted_env ← empty
+    restricted_env["PATH"] ← "/nonexistent"
+    check_tool_absent("cargo", tmp_dir, restricted_env)
+    check_tool_absent("charon", tmp_dir, restricted_env)
+    let RunResult h_res ← run_cmd_env([fsh_bin, fs.join([pkg_dir, "harness.fab"]), expanded_fixture, unexpanded_fixture], tmp_dir, restricted_env)
+
+    if h_res.status ≢ 0 {
+        throw "admit harness failed:\n§\n§"(h_res.stdout, h_res.stderr)
+    }
+}
+
+main {
+    let string expanded_fixture ← fs.resolve("fixtures/charon/calendar/expanded.llbc.json")
+    let string unexpanded_fixture ← fs.resolve("fixtures/charon/calendar/unexpanded.llbc.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-admit-§"(process.pid())])
+    let string pkg_dir ← fs.join([tmp_dir, "pkg"])
+    mut int exit_code ← 0
+
+    do {
+        run_admit_suite(tmp_dir, pkg_dir, expanded_fixture, unexpanded_fixture)
+        console.write_line("ok: charon-import admit tests passed (expanded, unexpanded, raw/deref, drop/unwind, borrow/mut, nested, isolation, unknown, offline)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}

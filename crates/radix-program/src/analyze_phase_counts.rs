@@ -13,6 +13,8 @@ pub struct AnalysisPhaseCounts {
     pub modules_analyzed: u64,
     /// Local package modules satisfied by a pre-decoded portable HIR unit.
     pub modules_reused_portable: u64,
+    /// Local package modules skipped without running frontend semantic analysis (F2, #339).
+    pub modules_skipped_frontend: u64,
     /// Distinct provider-carriage entries minted through `provider_unit_for_*`.
     pub provider_units_minted: u64,
     /// Library module interfaces analyzed from source on a library-cache miss.
@@ -60,6 +62,10 @@ pub(crate) fn record_module_analyzed() {
 
 pub(crate) fn record_module_reused_portable() {
     bump(|counts| counts.modules_reused_portable += 1);
+}
+
+pub(crate) fn record_module_skipped_frontend() {
+    bump(|counts| counts.modules_skipped_frontend += 1);
 }
 
 pub(crate) fn record_provider_unit_minted() {
