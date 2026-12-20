@@ -482,12 +482,169 @@ main {
   }
 }
 
+function testMixedLocaleIndirectCallbacks() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "faber-mixed-indirect-"));
+  try {
+    const appDir = path.join(tmpDir, "app");
+    const srcDir = path.join(appDir, "src");
+    fs.mkdirSync(srcDir, { recursive: true });
+
+    const laPath = path.join(srcDir, "la_cb.fab");
+    const mainPath = path.join(srcDir, "main.fab");
+    fs.writeFileSync(
+      laPath,
+      `+++ toml
+locale = "la"
+
++++ faber
+@ publica
+functio fmt_trampoline(bivalens b) → textus {
+    redde "tr:§"(b)
+}
+
+@ publica
+functio make_trampoline() → (bivalens) → textus {
+    redde fmt_trampoline
+}
+
+@ publica
+functio make_closure() → (bivalens) → textus {
+    redde functio (bivalens b) → textus ∴ "cl:§"(b)
+}
+
+@ publica
+functio make_pred() → (numerus) → bivalens {
+    redde functio (numerus x) → bivalens {
+        redde "§"(verum) ≡ "verum" et x ≻ 1
+    }
+}
+
+@ publica
+functio make_reducer() → (textus, numerus) → textus {
+    redde functio (textus acc, numerus x) → textus ∴ "§,§"(acc, x ≡ 2)
+}
+
+@ publica
+functio make_sort_key() → (bivalens) → textus {
+    redde functio (bivalens b) → textus ∴ "§"(b)
+}
+
+@ publica
+functio make_failing() → (bivalens) → textus ⇥ textus {
+    redde functio (bivalens b) → textus ⇥ textus {
+        iace "boom:§"(b)
+    }
+}
+`,
+      "utf8",
+    );
+    fs.writeFileSync(
+      mainPath,
+      `+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "./la_cb" let la
+
+main {
+    let (bool) → string tramp ← la.make_trampoline()
+    console.write_line(«tramp=§|en=§»(tramp(true), false))
+
+    let (bool) → string cl ← la.make_closure()
+    console.write_line(«cl=§|en=§»(cl(false), true))
+
+    let list<int> nums ← [1, 2, 3]
+    let list<bool> bs ← [true, false]
+    let list<string> mapped ← bs.map(cl)
+    let list<int> filtered ← nums.filter(la.make_pred())
+    let string reduced ← nums.reduce(la.make_reducer(), "init")
+    mut list<bool> sorted_bs ← [true, false]
+    sorted_bs.sort(la.make_sort_key())
+    let regex re ← _ /x/
+    let string replaced ← re.replace("axb", fn (_ m) ∴ «§:§:§»(m.text(), la.fmt_trampoline(true), false))
+    console.write_line(«ho=§|§|§|§|§|en=§»(mapped.join(","), filtered.length(), reduced, sorted_bs[0], replaced, true))
+
+    let (bool) → string ⇥ string fail_cb ← la.make_failing()
+    mut string caught ← ""
+    do {
+        let _ ? ← fail_cb(true)
+    } catch err {
+        caught ← «§|en=§»(err, false)
+    }
+    console.write_line(«catch=§»(caught))
+}
+`,
+      "utf8",
+    );
+
+    const transport = path.join(tmpDir, "transport");
+    fs.mkdirSync(transport);
+    const maxBuffer = 64 * 1024 * 1024;
+    const h0 = spawnSync(FABER, ["emit", "--target", "hir", mainPath], { encoding: null, maxBuffer });
+    const h1 = spawnSync(FABER, ["emit", "--target", "hir", laPath], { encoding: null, maxBuffer });
+    assert.equal(h0.status, 0, h0.stderr.toString("utf8"));
+    assert.equal(h1.status, 0, h1.stderr.toString("utf8"));
+    fs.writeFileSync(path.join(transport, "module-0.fab"), h0.stdout);
+    fs.writeFileSync(path.join(transport, "module-1.fab"), h1.stdout);
+    fs.writeFileSync(
+      path.join(transport, "package.json"),
+      JSON.stringify({
+        version: 1,
+        manifest: "",
+        entry: "src/main.fab",
+        modules: [
+          {
+            source: "src/main.fab",
+            segments: [],
+            document: "module-0.fab",
+            imports: [{ binding: "la", source: "src/la_cb.fab" }],
+            providers: [],
+          },
+          {
+            source: "src/la_cb.fab",
+            segments: ["la_cb"],
+            document: "module-1.fab",
+            imports: [],
+            providers: [],
+          },
+        ],
+        device: null,
+      }),
+      "utf8",
+    );
+
+    const em = spawnSync(PLUGIN, ["emit", transport], { encoding: null, maxBuffer });
+    assert.equal(em.status, 0, em.stderr.toString("utf8"));
+
+    const diag = [];
+    const inst = instantiateWithDisplaySpy(em.stdout, { onDiagnostic: (l) => diag.push(l) });
+    inst.exports.main();
+    assert.deepEqual(diag, [
+      "tramp=tr:verum|en=false",
+      "cl=cl:falsum|en=true",
+      "ho=cl:verum,cl:falsum|2|init,falsum,verum,falsum|false|ax:tr:verum:falseb|en=true",
+      "catch=boom:verum|en=false",
+    ]);
+    // Every Latin callback must switch to la tokens and restore en tokens immediately afterwards.
+    assert.deepEqual(inst.tokenCalls[0], ["true", "false", "none", "tuple"]);
+    assert.deepEqual(inst.tokenCalls[inst.tokenCalls.length - 1], ["true", "false", "none", "tuple"]);
+    assert.ok(
+      inst.tokenCalls.some((t) => t[0] === "verum"),
+      "expected Latin display token switches during indirect callbacks",
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 export async function runDisplayTokenTests() {
   await testSingleLocale("en", EN_SOURCE, ["true", "false", "none", "tuple"]);
   await testSingleLocale("la", LA_SOURCE, ["verum", "falsum", "nihil", "iuncta"]);
   testMixedLocalePackage();
+  testMixedLocaleIndirectCallbacks();
   process.stdout.write(
-    "[PASS] display tokens (#243): English + Latin (entry, export, isolated sessions, nested/resumed @ answer, bool return), mixed-locale package switch+restore\n",
+    "[PASS] display tokens (#243/#576): English + Latin (entry, export, isolated sessions, nested/resumed @ answer, bool return), mixed-locale package direct + indirect/closure/trampoline/HO/sort/regex/failable callbacks\n",
   );
 }
 

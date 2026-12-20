@@ -74,9 +74,21 @@ fn emit_call_fn_decl(
 
     emit_unit_display_tokens_init(units, mut st, mut mod, fd.unit_id)
     st.call(fd.wasm_fn_idx)
+    emit_restore_display_tokens(units, cur_unit, mut st, mut mod, fd.ret_wasm_type)
+}
 
-    if fd.ret_wasm_type ≢ 0 {
-        let int tmp ← st.alloc_local(-1, fd.ret_wasm_type)
+@ public
+fn emit_restore_display_tokens(
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    int ret_wty
+) → void {
+    if ¬has_mixed_display_tokens(units) then return
+
+    if ret_wty ≢ 0 {
+        let int tmp ← st.alloc_local(-1, ret_wty)
         st.local_set(tmp)
         emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
         st.local_get(tmp)
@@ -391,6 +403,7 @@ fn host_format_import(mb.WasmModule mod, list<string> kinds) → int {
 
 @ public
 fn emit_pending_trampoline(
+    list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
     list<ec.PendingTrampoline> pending_trampolines,
     list<es.FnDecl> fn_decls,
@@ -411,16 +424,18 @@ fn emit_pending_trampoline(
     }
 
     let int tidx ← mod.add_type(params, results)
-    mut list<int> code ← []
+    mut es.FnState st ← es.new_fn_state([], params.length(), fd.ret_wasm_type, fd.ret_ty_id, 0, fd.is_failable, es.empty_pair_analysis())
 
-    for range 0 ‥ fd.param_types.length() let i {
-        code.append(binary.OP_LOCAL_GET)
-        binary.write_u32(mut code, i + 1)
+    if has_mixed_display_tokens(units) {
+        emit_unit_display_tokens_init(units, mut st, mut mod, fd.unit_id)
     }
 
-    code.append(binary.OP_CALL)
-    binary.write_u32(mut code, fd.wasm_fn_idx)
-    let int fidx ← mod.add_func(tidx, [], code)
+    for range 0 ‥ fd.param_types.length() let i {
+        st.local_get(i + 1)
+    }
+
+    st.call(fd.wasm_fn_idx)
+    let int fidx ← mod.add_func(tidx, st.extra_locals, st.code)
     mod.set_table_slot(pt.table_idx, fidx)
 }
 

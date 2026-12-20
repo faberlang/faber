@@ -4226,7 +4226,8 @@ class WasmEmitter {
             }
         }
 
-        eso.emit_call_indirect_tail(mut st, self.mod, fn_loc, tidx, sig.is_failable, self.wasm_val_type(sig.ret_ty_id))
+        let int ret_wty ← self.wasm_val_type(sig.ret_ty_id)
+        eso.emit_call_indirect_tail(self.units, self.cur_unit, mut st, mut self.mod, fn_loc, tidx, sig.is_failable, ret_wty)
         self.emit_wrap_if_option(mut st, res_ty_id, self.type_kind(sig.ret_ty_id))
     }
 
@@ -4280,7 +4281,7 @@ class WasmEmitter {
     }
 
     fn emit_pending_trampoline(int ti) → void {
-        eha.emit_pending_trampoline(mut self.mod, self.pending_trampolines, self.fn_decls, ti)
+        eha.emit_pending_trampoline(self.units, mut self.mod, self.pending_trampolines, self.fn_decls, ti)
     }
 
     fn emit_closure_expr(mut es.FnState st, int closure_node, int ty_id) → void {
@@ -4369,6 +4370,10 @@ class WasmEmitter {
             is_failable,
             es.empty_pair_analysis()
         )
+
+        if eha.has_mixed_display_tokens(self.units) {
+            eha.emit_unit_display_tokens_init(self.units, mut cst, mut self.mod, pc.unit_id)
+        }
 
         eso.emit_fn_param_boxing(mut cst, self.mod, pdefs, ptypes, pty_ids, 1)
         eso.emit_closure_capture_loads(mut cst, self.mod, pc)
@@ -5022,7 +5027,7 @@ class WasmEmitter {
         st.local_set(arr_loc)
         self.emit_expr(mut st, fn_expr)
         st.local_set(fn_loc)
-        esort.emit_keyed_call_sort(mut st, self.mod, arr_loc, fn_loc, keys_loc, len_loc, i_loc, tidx, elem_kind, elem_wty, key_kind, key_wty, sig.is_failable, desc, key_code, in_place, drop_result)
+        esort.emit_keyed_call_sort(self.units, self.cur_unit, mut st, mut self.mod, arr_loc, fn_loc, keys_loc, len_loc, i_loc, tidx, elem_kind, elem_wty, key_kind, key_wty, sig.is_failable, desc, key_code, in_place, drop_result)
     }
 
     fn emit_array_method(mut es.FnState st, int recv, int recv_ty, string mname, list<int> aks, int res_ty, string policy) → void {
@@ -5087,7 +5092,7 @@ class WasmEmitter {
                 let int ln_loc ← st.alloc_local(-1, binary.VAL_I64)
                 let int rp_loc ← st.alloc_local(-1, binary.VAL_I32)
                 let int i_loc ← st.alloc_local(-1, binary.VAL_I64)
-                er.emit_replace_loop(mut st, self.mod, tidx, re_loc, txt_loc, fn_loc, ms_loc, ln_loc, rp_loc, i_loc, sig.is_failable)
+                er.emit_replace_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, re_loc, txt_loc, fn_loc, ms_loc, ln_loc, rp_loc, i_loc, sig.is_failable)
                 return
             }
         }
@@ -5859,7 +5864,7 @@ class WasmEmitter {
         let int tidx ← self.mod.add_type(wasm_params, [ret_wty])
 
         if eho.is_ho_filter(mname) {
-            eho.emit_ho_filter_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, elem_kcode, sig.is_failable)
+            eho.emit_ho_filter_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, arr_loc, fn_loc, elem_wty, elem_kcode, sig.is_failable)
             return
         }
 
@@ -5872,22 +5877,22 @@ class WasmEmitter {
             let int out_wty ← self.wty_for_kind(out_ekind)
             let int out_kcode ← self.host_kind_code(out_ekind)
             let int wrap_opt ← when out_ekind ≡ "option" and ret_kind ≢ "option" then self.host_kind_code(self.option_elem_kind(out_elem_ty)) else 0
-            eho.emit_ho_map_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, ret_wty, out_wty, out_kcode, wrap_opt, sig.is_failable)
+            eho.emit_ho_map_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, arr_loc, fn_loc, elem_wty, ret_wty, out_wty, out_kcode, wrap_opt, sig.is_failable)
             return
         }
 
         if eho.is_ho_all(mname) or eho.is_ho_any(mname) {
-            eho.emit_ho_bool_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, eho.is_ho_all(mname), sig.is_failable)
+            eho.emit_ho_bool_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, arr_loc, fn_loc, elem_wty, eho.is_ho_all(mname), sig.is_failable)
             return
         }
 
         if eho.is_ho_find(mname) {
-            eho.emit_ho_find_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, elem_kcode, sig.is_failable)
+            eho.emit_ho_find_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, arr_loc, fn_loc, elem_wty, elem_kcode, sig.is_failable)
             return
         }
 
         if eho.is_ho_position(mname) {
-            eho.emit_ho_position_loop(mut st, self.mod, tidx, arr_loc, fn_loc, elem_wty, sig.is_failable)
+            eho.emit_ho_position_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, arr_loc, fn_loc, elem_wty, sig.is_failable)
             return
         }
 
@@ -5912,12 +5917,12 @@ class WasmEmitter {
         st.local_set(acc_loc)
 
         if eho.is_ho_reduce(mname) {
-            eho.emit_ho_reduce_loop(mut st, self.mod, tidx, arr_loc, fn_loc, acc_loc, elem_wty, acc_wty, sig.is_failable)
+            eho.emit_ho_reduce_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, arr_loc, fn_loc, acc_loc, elem_wty, acc_wty, sig.is_failable)
             return
         }
 
         let int acc_kcode ← self.host_kind_code(acc_ekind)
-        eho.emit_ho_cumulate_loop(mut st, self.mod, tidx, arr_loc, fn_loc, acc_loc, elem_wty, acc_wty, acc_kcode, sig.is_failable)
+        eho.emit_ho_cumulate_loop(self.units, self.cur_unit, mut st, mut self.mod, tidx, arr_loc, fn_loc, acc_loc, elem_wty, acc_wty, acc_kcode, sig.is_failable)
     }
 
     fn emit_reduction(mut es.FnState st, int red_node, int res_ty) → void {

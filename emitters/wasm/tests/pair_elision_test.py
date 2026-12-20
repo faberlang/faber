@@ -647,6 +647,48 @@ union Shape {
     assert_rejected(rep, "bad_types", "three", "not_two_fields")
     assert_rejected(rep, "bad_types", "cp", "not_two_fields")
     assert_not_admitted(rep, "bad_types", "sh")
+    # For-loop filter expressions (ks[10]) must be scanned for escaping calls, captures, and reads (#576)
+    src_for_filter = wrap(
+        """fn use_pair(Pair p) → int {
+    return p.x + p.y
+}
+
+fn filter_call_escape() → int {
+    let Pair p ← Pair { x ← 1, y ← 2 }
+    mut int acc ← 0
+    for range 0 ‥ 3 let i if use_pair(p) ≻ 0 {
+        acc ← acc + i
+    }
+    return acc
+}
+
+fn filter_capture_escape() → int {
+    let Pair p ← Pair { x ← 1, y ← 2 }
+    mut int acc ← 0
+    for range 0 ‥ 3 let i if (fn (int n) capture → bool ∴ p.x + n ≻ 0)(i) {
+        acc ← acc + i
+    }
+    return acc
+}
+
+fn filter_field_read() → int {
+    let Pair p ← Pair { x ← 1, y ← 2 }
+    mut int acc ← 0
+    for range 0 ‥ 3 let i if p.x ≺ p.y {
+        acc ← acc + i
+    }
+    return acc
+}
+
+main {
+    console.write_line(«§,§,§»(filter_call_escape(), filter_capture_escape(), filter_field_read()))
+}"""
+    )
+    ff_rep = analyze_source(src_for_filter)
+    assert_rejected(ff_rep, "filter_call_escape", "p", "call_arg")
+    assert_rejected(ff_rep, "filter_capture_escape", "p", "capture")
+    ff_ep = assert_admitted(ff_rep, "filter_field_read", "p")
+    assert ff_ep["read_count"] == 2, f"expected read_count=2 for p.x < p.y in for-filter, got {ff_ep}"
     # Generic struct: rejected cleanly at emit collection time (never admitted)
     src_gen = wrap(
         """fn gen_pair() → int {
