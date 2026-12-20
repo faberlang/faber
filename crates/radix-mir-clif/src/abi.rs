@@ -3728,6 +3728,17 @@ pub mod device {
         params: &[I64, I32],
         ret: Some(Ptr),
     };
+    /// Encode a dense `u32` or `f32` tensor's logical cells directly into an exact-sized
+    /// `list<b8>`: (handle, byte width, flags) -> list handle. Flags follow
+    /// [`LIST_ENCODE_BYTES`] (bit 0 big-endian, bit 2 float). Contiguous row-major dense
+    /// storage is read without intermediate value vectors, typed lists, or temporary
+    /// tagged byte vectors. Reads of device-resident cells make the required host range
+    /// current first, and download failures end the run with the device error.
+    pub const TENSOR_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_to_bytes",
+        params: &[I64, I32, I32],
+        ret: Some(Ptr),
+    };
     /// Build a tensor from a flat list: (list, shape list of `TAG_INT` cells, element kind code,
     /// fill tag, fill bits, flags) -> handle. Flag bit 0 selects the padded form: a list shorter
     /// than the shape is filled out with the given cell, and a longer one ends the run. Without it
@@ -4683,6 +4694,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_LENGTH,
     device::TENSOR_SHAPE,
     device::TENSOR_FLATTEN,
+    device::TENSOR_TO_BYTES,
     device::TENSOR_FROM_FLAT,
     device::TENSOR_FLAT_FAILURE,
     device::TENSOR_NARROW_CHECKED,

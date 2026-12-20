@@ -1,0 +1,56 @@
++++ toml
+origin = "crates/faber/src/package/clif_device_cells_test.rs::tensor_to_bytes_matches_legacy_route_across_u32_f32_views_edges_and_deferred"
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Dense u32 and f32 tensors encode directly to raw bytes in both byte orders,
+# preserving -0.0, non-finite floats, nontrivial u32 patterns, empty/partial
+# shapes, and strided view order.
+main {
+    let list<u32> u32_values ← [0, 1, 16909060, 2147483648, 3735928559, 4294967295]
+    let tensor<u32, [2, 3]> u32_t ← u32_values ↦ tensor<u32, [2, 3]>
+    let list<b8> u32_le ← u32_t ↦ list<b8> via le
+    let list<b8> u32_be ← u32_t ↦ list<b8> via be
+    console.out ⇇ "§\n"(u32_le)
+    console.out ⇇ "§\n"(u32_be)
+
+    let list<b8> u32_empty ← u32_t.slice(0, 0) ↦ list<b8> via le
+    let list<b8> u32_partial ← u32_t.slice(0, 1) ↦ list<b8> via le
+    console.out ⇇ "§\n"(u32_empty)
+    console.out ⇇ "§\n"(u32_partial)
+
+    let tensor<u32, [4]> flat_u32 ← [10, 20, 30, 40] ↦ tensor<u32, [4]>
+    let list<b8> strided_le ← flat_u32.slice(0, 4, 2) ↦ list<b8> via le
+    let list<b8> strided_be ← flat_u32.slice(0, 4, 2) ↦ list<b8> via be
+    console.out ⇇ "§\n"(strided_le)
+    console.out ⇇ "§\n"(strided_be)
+
+    let f32 pos_inf ← 1.0 / 0.0
+    let f32 neg_inf ← -1.0 / 0.0
+    let f32 quiet_nan ← 0.0 / 0.0
+    let list<f32> f32_values ← [0.0, -0.0, pos_inf, neg_inf, quiet_nan, 1.5]
+    let tensor<f32, [6]> f32_t ← f32_values ↦ tensor<f32, [6]>
+    let list<b8> f32_le ← f32_t ↦ list<b8> via le
+    let list<b8> f32_be ← f32_t ↦ list<b8> via be
+    console.out ⇇ "§\n"(f32_le)
+    console.out ⇇ "§\n"(f32_be)
+
+    let list<b8> f32_empty ← f32_t.slice(0, 0) ↦ list<b8> via be
+    let list<b8> f32_strided ← f32_t.slice(0, 6, 2) ↦ list<b8> via le
+    console.out ⇇ "§\n"(f32_empty)
+    console.out ⇇ "§\n"(f32_strided)
+}
+
++++ text stdout
+[0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01, 0x00, 0x00, 0x00, 0x80, 0xef, 0xbe, 0xad, 0xde, 0xff, 0xff, 0xff, 0xff]
+[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x02, 0x03, 0x04, 0x80, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef, 0xff, 0xff, 0xff, 0xff]
+[]
+[0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01]
+[0x0a, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00]
+[0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x1e]
+[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x80, 0x7f, 0x00, 0x00, 0x80, 0xff, 0x00, 0x00, 0xc0, 0x7f, 0x00, 0x00, 0xc0, 0x3f]
+[0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x7f, 0x80, 0x00, 0x00, 0xff, 0x80, 0x00, 0x00, 0x7f, 0xc0, 0x00, 0x00, 0x3f, 0xc0, 0x00, 0x00]
+[]
+[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x7f, 0x00, 0x00, 0xc0, 0x7f]

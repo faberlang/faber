@@ -7035,5 +7035,102 @@ fn fault_union_message_projection_checks_all_members() {
     );
 }
 
+#[test]
+fn dense_u32_and_f32_tensor_bytes_lower_directly_without_flatten_or_list_encode() {
+    let mut types = TypeTable::new();
+    let extent = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let byte = types.bits(BitsWidth::B8);
+    let bytes = MirType::semantic(types.array(byte));
+    let mut interner = Interner::new();
+    let le = interner.intern("le");
+    let be = interner.intern("be");
+
+    let direct_elements = [
+        types.sized_numeric(Primitive::Int, NumericWidth::U32),
+        types.sized_numeric(Primitive::Float, NumericWidth::F32),
+    ];
+    let fallback_elements = [
+        types.sized_numeric(Primitive::Int, NumericWidth::I32),
+        types.sized_numeric(Primitive::Int, NumericWidth::U16),
+        types.sized_numeric(Primitive::Float, NumericWidth::F64),
+    ];
+
+    let mut emit_tensor_to_bytes = |element: radix_types::TypeId, hint: radix_lexer::Symbol| {
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, bytes)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: tensor,
+                    target_ty: bytes,
+                    params: vec![hint],
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                bytes,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Void),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let structs = StructMeta::default();
+        let input = ProgramInput {
+            structs: &structs,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        lower_program(&input).expect("dense tensor byte conversion lowers")
+    };
+
+    for element in direct_elements {
+        for hint in [le, be] {
+            let object = emit_tensor_to_bytes(element, hint);
+            assert!(
+                names(&object, crate::abi::device::TENSOR_TO_BYTES.name),
+                "expected direct TENSOR_TO_BYTES call"
+            );
+            assert!(
+                !names(&object, crate::abi::device::TENSOR_FLATTEN.name),
+                "dense u32/f32 byte conversion must not emit TENSOR_FLATTEN"
+            );
+            assert!(
+                !names(&object, crate::abi::LIST_ENCODE_BYTES.name),
+                "dense u32/f32 byte conversion must not emit LIST_ENCODE_BYTES"
+            );
+        }
+    }
+
+    for element in fallback_elements {
+        let object = emit_tensor_to_bytes(element, le);
+        assert!(
+            names(&object, crate::abi::device::TENSOR_FLATTEN.name),
+            "non-u32/f32 dense conversion keeps TENSOR_FLATTEN"
+        );
+        assert!(
+            names(&object, crate::abi::LIST_ENCODE_BYTES.name),
+            "non-u32/f32 dense conversion keeps LIST_ENCODE_BYTES"
+        );
+        assert!(
+            !names(&object, crate::abi::device::TENSOR_TO_BYTES.name),
+            "non-u32/f32 dense conversion must not emit TENSOR_TO_BYTES"
+        );
+    }
+}
+
 #[path = "lower_test/routed_contraction_test.rs"]
 mod routed_contraction_test;

@@ -1327,6 +1327,99 @@ pub(super) unsafe extern "C" fn tensor_flatten(
     })
 }
 
+/// Encode a dense `u32` or `f32` tensor's logical cells directly into an exact-sized
+/// `list<b8>`, avoiding intermediate logical value vectors, typed lists, and temporary
+/// tagged byte vectors when a contiguous row-major read is valid.
+///
+/// # Safety
+///
+/// `arena` is the run's live root arena and `handle` names a tensor in the bridge registry.
+pub(super) unsafe extern "C" fn tensor_to_bytes(
+    arena: *const Arena,
+    handle: i64,
+    width: i32,
+    flags: i32,
+) -> *mut List {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    if width != 4 || flags & !(1 | 4) != 0 {
+        trap(arena, "invalid dense tensor byte encoding");
+    }
+    let big_endian = flags & 1 != 0;
+    let is_float = flags & 4 != 0;
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    if snapshot.is_dense_row_major() && !snapshot.data.is_deferred_zeros() {
+        let Some(count) = snapshot.logical_len() else {
+            trap(arena, "tensor logical layout is invalid");
+        };
+        if !snapshot.make_host_current(0..count) {
+            with_bridge(arena, |state| match snapshot.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            });
+        }
+        if !snapshot.data.is_deferred_zeros() {
+            let encoded = if is_float {
+                snapshot
+                    .data
+                    .with_slice::<f32, _>(|items| {
+                        items.get(..count).map(|slice| {
+                            faber_rt_clif::list_from_f32_bytes(arena, slice, big_endian)
+                        })
+                    })
+                    .flatten()
+            } else {
+                snapshot
+                    .data
+                    .with_slice::<u32, _>(|items| {
+                        items.get(..count).map(|slice| {
+                            faber_rt_clif::list_from_u32_bytes(arena, slice, big_endian)
+                        })
+                    })
+                    .flatten()
+            };
+            if let Some(result) = encoded {
+                return result.unwrap_or_else(|| trap(arena, "tensor byte list size overflow"));
+            }
+        }
+    }
+    // Custom edge callbacks may reenter the bridge; keep neither the registry nor the
+    // tensor borrowed while resolving the logical cells.
+    let values = match snapshot.logical_values_checked() {
+        Ok(Some(values)) => values,
+        Ok(None) => with_bridge(arena, |state| match snapshot.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, "tensor logical layout is invalid"),
+        }),
+        Err(error) => with_bridge(arena, |state| {
+            let error = radix_mir_values::tensor_edge::custom_edge_error(error, Span::default());
+            fail_run(arena, state, &error)
+        }),
+    };
+    with_bridge(arena, |state| {
+        faber_rt_clif::list_from_four_byte_words(
+            arena,
+            values.len(),
+            big_endian,
+            values.iter().map(|value| {
+                let bits = match value {
+                    Value::Float(v) => v.to_bits(),
+                    Value::Int(v) => v.cast_unsigned(),
+                    Value::UInt(v) => *v,
+                    other => tensor_value_cell(arena, state, other).1.cast_unsigned(),
+                };
+                if is_float {
+                    faber_rt_clif::f32_bits_from_carrier(bits)
+                } else {
+                    u32::try_from(bits & u64::from(u32::MAX)).unwrap_or_default()
+                }
+            }),
+        )
+        .unwrap_or_else(|| trap(arena, "tensor byte list size overflow"))
+    })
+}
+
 /// The empty tensor aggregate: register one shapeless, dataless tensor.
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn tensor_empty(arena: *const Arena) -> i64 {

@@ -639,6 +639,73 @@ pub(crate) fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut L
     })
 }
 
+/// Allocate a fresh `list<b8>` sized for exactly `elem_count * 4` tagged byte cells
+/// and encode each 32-bit word yielded by `words` directly into the arena buffer.
+///
+/// If `words` yields fewer than `elem_count` items, the returned list length stops
+/// at the cells actually written so uninitialized memory is never exposed.
+/// Returns `None` if `elem_count * 4` or its cell-buffer byte size overflows.
+pub fn list_from_four_byte_words(
+    arena: &Arena,
+    elem_count: usize,
+    big_endian: bool,
+    words: impl Iterator<Item = u32>,
+) -> Option<*mut List> {
+    let byte_len = elem_count.checked_mul(4)?;
+    let byte_size = byte_len.checked_mul(size_of::<(i32, i64)>())?;
+    isize::try_from(byte_size).ok()?;
+    let arena_ptr: *const Arena = arena;
+    if byte_len == 0 {
+        return Some(list_new_from(arena_ptr, &[]));
+    }
+    let mut items: ArenaBuf<(i32, i64)> = ArenaBuf::with_capacity(arena_ptr, byte_len);
+    let mut written = 0_usize;
+    for word in words.take(elem_count) {
+        let bytes = if big_endian {
+            word.to_be_bytes()
+        } else {
+            word.to_le_bytes()
+        };
+        // SAFETY: `items` has capacity `byte_len == elem_count * 4`, and
+        // `written <= (elem_count - 1) * 4`, so `written..written + 4` is in bounds.
+        unsafe {
+            let dst = items.items.add(written);
+            dst.write((TAG_BITS, i64::from(bytes[0])));
+            dst.add(1).write((TAG_BITS, i64::from(bytes[1])));
+            dst.add(2).write((TAG_BITS, i64::from(bytes[2])));
+            dst.add(3).write((TAG_BITS, i64::from(bytes[3])));
+        }
+        written += 4;
+    }
+    items.length = written;
+    Some(arena_ptr.put(List {
+        items,
+        wide_storage: ArenaBuf::new(),
+    }))
+}
+
+/// Encode a slice of 32-bit unsigned words directly into an exact-sized `list<b8>`.
+///
+/// Returns `None` if `words.len() * 4` or its cell-buffer byte size overflows.
+pub fn list_from_u32_bytes(arena: &Arena, words: &[u32], big_endian: bool) -> Option<*mut List> {
+    list_from_four_byte_words(arena, words.len(), big_endian, words.iter().copied())
+}
+
+/// Encode a slice of `f32` values directly into an exact-sized `list<b8>`, preserving
+/// the runtime's existing `f64`-carrier to binary32 bit-conversion rules.
+///
+/// Returns `None` if `values.len() * 4` or its cell-buffer byte size overflows.
+pub fn list_from_f32_bytes(arena: &Arena, values: &[f32], big_endian: bool) -> Option<*mut List> {
+    list_from_four_byte_words(
+        arena,
+        values.len(),
+        big_endian,
+        values
+            .iter()
+            .map(|&value| crate::numeric::f32_bits_from_carrier(f64::from(value).to_bits())),
+    )
+}
+
 /// Build a fresh list of copies of a tagged value, or reject an invalid count.
 ///
 /// Handle-valued cells retain the same handle; they do not copy the referent.

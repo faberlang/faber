@@ -2214,28 +2214,7 @@ impl FunctionLower<'_, '_> {
                 bytes,
                 float,
                 wide,
-            } => {
-                let list = self.dense_tensor_list(tensor, element)?;
-                let big = if wide {
-                    self.byte_order_flag(conversion, "tensor byte conversion without a byte order")?
-                } else {
-                    0
-                };
-                let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
-                let bf16_flag = if matches!(
-                    resolve(self.state.input.types, element),
-                    Type::SizedNumeric(Primitive::Float, NumericWidth::BF16)
-                ) {
-                    8
-                } else {
-                    0
-                };
-                let flags = self
-                    .builder
-                    .ins()
-                    .iconst(types::I32, big | if float { 4 } else { 0 } | bf16_flag);
-                self.call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])?
-            }
+            } => self.dense_tensor_bytes_call(conversion, tensor, element, bytes, float, wide)?,
         }
         .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
         if complex {
