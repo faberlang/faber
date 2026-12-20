@@ -601,7 +601,11 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_from_i128(
     is_bits: i32,
 ) {
     let bits = width_bits(bits);
-    let fill = if high < 0 { u64::MAX } else { 0 };
+    let fill = if is_bits == 0 && signed != 0 && high < 0 {
+        u64::MAX
+    } else {
+        0
+    };
     unsafe {
         write_scalar_slot(
             out,

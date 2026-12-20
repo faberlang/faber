@@ -404,3 +404,132 @@ fn scalar_wide_native_products_execute_without_limb_binary() {
         assert!(!ir.contains(WIDE_BINOP_SIGNATURE), "{ir}");
     }
 }
+
+#[test]
+fn scalar_wide_rejects_noncanonical_unsigned_bits_64() {
+    use super::scalar_type_range;
+    use radix_types::Type;
+
+    assert_eq!(
+        scalar_type_range(&Type::SizedNumeric(
+            Primitive::Int,
+            NumericWidth::UnsignedBits(64),
+        )),
+        None
+    );
+    assert_eq!(
+        scalar_type_range(&Type::SizedNumeric(Primitive::Int, NumericWidth::U64)),
+        Some((0, i128::from(u64::MAX)))
+    );
+    assert_eq!(
+        scalar_type_range(&Type::SizedNumeric(Primitive::Int, NumericWidth::I64)),
+        Some((i128::from(i64::MIN), i128::from(i64::MAX)))
+    );
+    assert_eq!(scalar_type_range(&Type::Primitive(Primitive::Int)), None);
+}
+
+#[test]
+fn scalar_wide_rejects_non_int_shared_cell_slot() {
+    use radix_mir::{MirAggregate, MirAggregateFields, MirAggregateKind};
+
+    let mut types = TypeTable::new();
+    let operand_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let result_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let span = Span::default();
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: operand_ty,
+                    mutable: true,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: operand_ty,
+                    mutable: false,
+                    span,
+                },
+            ],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: result_ty,
+                span,
+            }],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::SharedCell,
+                                ty: operand_ty,
+                                fields: MirAggregateFields::Ordered(vec![]),
+                            },
+                        },
+                        span,
+                    },
+                    assign(
+                        MirPlace::temp(MirTempId(0)),
+                        0,
+                        result_ty,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        },
+                    ),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: result_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let interner = Interner::new();
+    let structs = StructMeta::default();
+    let input = ProgramInput {
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        structs: &structs,
+        cli_help: None,
+        device: None,
+    };
+    let symbols = [
+        (abi::SET_DISPLAY_TOKENS.name, tokens as *const u8),
+        (abi::CALL_ENTER.name, boundary as *const u8),
+        (abi::CALL_LEAVE.name, boundary as *const u8),
+        (abi::WIDE_LIMBS_BOX.name, box_wide as *const u8),
+        (abi::WIDE_LIMBS_COPY.name, copy_wide as *const u8),
+        (abi::WIDE_LIMBS_BINOP.name, unexpected_helper as *const u8),
+        (abi::TRAP.name, unexpected_helper as *const u8),
+        (abi::TRAP_TEXT.name, unexpected_helper as *const u8),
+    ];
+    let result = with_captured_ir(|| lower_program_jit_value(&input, &symbols));
+    assert!(
+        result.0.is_err(),
+        "shared cell handle must not be fed to scalar_wide iadd: {:?}",
+        result.1
+    );
+}

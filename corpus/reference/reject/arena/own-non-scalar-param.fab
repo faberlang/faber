@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena function rejects an own non-scalar parameter."
+syntax = "fn mutate(own list<int> xs) arena → int"
+related = ["functio"]
+no_expected = "rejects"
+diagnostics = ["E1971"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn mutate(own list<int> xs) arena → int {
+    xs.append(1)
+    return xs.length()
+}
+
+main {}

@@ -9,6 +9,10 @@ use crate::ins::{self, __faber_clif_v1_ins_from_epoch};
 use crate::list::{List, list_new_from, list_ref};
 use crate::map::{Map, map_equal, map_find, map_new_from_entries};
 use crate::pages::{self, __faber_clif_v1_pages_zero};
+use crate::tensor::{
+    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_create_lanes, __faber_clif_v1_tensor_get,
+    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_transpose,
+};
 use crate::text::{
     __faber_clif_v1_text_slice, TextView, ascii_single_handle, char_text, empty_text_handle,
     text_bytes, text_new, text_str,
@@ -924,4 +928,363 @@ fn non_promotable_tags_fail_closed_top_level_and_nested() {
     }
 
     arena_release_child(root_ptr, child);
+}
+
+const TENSOR_KIND_F64: i64 = 1;
+const TENSOR_KIND_I64: i64 = 3;
+const TENSOR_KIND_U8: i64 = 4;
+const TENSOR_KIND_BOOL: i64 = 7;
+const TENSOR_KIND_TEXT: i64 = 9;
+const TENSOR_KIND_OPT: i64 = 13;
+const TENSOR_KIND_CF32: i64 = 16;
+const TENSOR_KIND_CF64: i64 = 17;
+
+#[test]
+fn scalar_dense_tensors_remain_zero_alloc_pass_through() {
+    let root = Arena::new();
+    let root_ptr = &raw const root;
+    let shape = list_new_from(root_ptr, &[(TAG_INT, 4)]);
+    let handles = [
+        unsafe { __faber_clif_v1_tensor_create(root_ptr, TAG_FLOAT, 0, shape, TENSOR_KIND_F64) },
+        unsafe { __faber_clif_v1_tensor_create(root_ptr, TAG_INT, 7, shape, TENSOR_KIND_I64) },
+        unsafe { __faber_clif_v1_tensor_create(root_ptr, TAG_INT, 3, shape, TENSOR_KIND_U8) },
+        unsafe { __faber_clif_v1_tensor_create(root_ptr, TAG_BOOL, 1, shape, TENSOR_KIND_BOOL) },
+    ];
+
+    let prev = arena_enter_child(root_ptr);
+    let child = arena_detach_active(root_ptr, prev);
+
+    let before = root.alloc_stats();
+    for handle in handles {
+        let out = promote_to_arena(root_ptr, child, TAG_TENSOR, handle);
+        assert_eq!(out, handle);
+    }
+    let delta = root.alloc_stats().delta_since(before);
+    assert_eq!(delta.allocations, 0);
+    assert_eq!(delta.committed_bytes, 0);
+
+    arena_release_child(root_ptr, child);
+}
+
+#[test]
+fn promotes_pointer_bearing_tensors_text_opt_complex_across_child_clobber() {
+    let root = Arena::new();
+    let root_ptr = &raw const root;
+    let parent_text = text_new(root_ptr, b"parent-stable");
+
+    // tensor<string>: child short text, child long TextView slice, shared child DAG text, parent text.
+    let long_data = "tensor_slice_payload_0123456789_".repeat(4);
+    let mut shared_before_ptr: *const u8 = std::ptr::null();
+    let (_, text_tensor, child) = promote_and_clobber(root_ptr, |a| {
+        let shape = list_new_from(a, &[(TAG_INT, 4)]);
+        let shared = text_new(a, b"shared-cell");
+        shared_before_ptr = shared;
+        let long_base = text_new(a, long_data.as_bytes());
+        let sliced = unsafe { __faber_clif_v1_text_slice(a, long_base, 7, 97) };
+        let t = unsafe {
+            __faber_clif_v1_tensor_create(a, TAG_TEXT, shared as i64, shape, TENSOR_KIND_TEXT)
+        };
+        let i1 = list_new_from(a, &[(TAG_INT, 1)]);
+        let i2 = list_new_from(a, &[(TAG_INT, 2)]);
+        let i3 = list_new_from(a, &[(TAG_INT, 3)]);
+        unsafe {
+            __faber_clif_v1_tensor_set(a, t, i1, TAG_TEXT, sliced as i64);
+            __faber_clif_v1_tensor_set(a, t, i2, TAG_TEXT, parent_text as i64);
+            __faber_clif_v1_tensor_set(a, t, i3, TAG_TEXT, shared as i64);
+        }
+        (TAG_TENSOR, t)
+    });
+    let idx = |i: i64| list_new_from(root_ptr, &[(TAG_INT, i)]);
+    let c0 = unsafe { __faber_clif_v1_tensor_get(root_ptr, text_tensor, idx(0)) } as *const u8;
+    let c1 = unsafe { __faber_clif_v1_tensor_get(root_ptr, text_tensor, idx(1)) } as *const u8;
+    let c2 = unsafe { __faber_clif_v1_tensor_get(root_ptr, text_tensor, idx(2)) } as *const u8;
+    let c3 = unsafe { __faber_clif_v1_tensor_get(root_ptr, text_tensor, idx(3)) } as *const u8;
+    assert!(root.owns_ptr(c0));
+    assert!(!unsafe { &*child }.owns_ptr(c0));
+    assert_ne!(c0, shared_before_ptr);
+    assert_eq!(c0, c3, "DAG sharing across tensor cells must be preserved");
+    assert_eq!(unsafe { text_str(text_bytes(c0)) }, "shared-cell");
+    assert!(root.owns_ptr(c1));
+    assert_eq!(unsafe { text_str(text_bytes(c1)) }, &long_data[7..97]);
+    assert_eq!(c2, parent_text, "parent-owned cell keeps identity");
+
+    // tensor<T?>: none (0), Some(child text), Some(child Record).
+    let (_, opt_tensor, _) = promote_and_clobber(root_ptr, |a| {
+        let shape = list_new_from(a, &[(TAG_INT, 3)]);
+        let t = unsafe { __faber_clif_v1_tensor_create(a, TAG_OPT, 0, shape, TENSOR_KIND_OPT) };
+        let some_txt = __faber_clif_v1_opt_some(a, TAG_TEXT, text_new(a, b"opt-cell") as i64);
+        let rec_name = text_new(a, b"Item");
+        let rec = unsafe { __faber_clif_v1_record_new(a, rec_name, 0) };
+        unsafe {
+            __faber_clif_v1_record_set(
+                a,
+                rec,
+                0,
+                rec_name,
+                TAG_TEXT,
+                text_new(a, b"in-rec") as i64,
+            );
+        }
+        let some_rec = __faber_clif_v1_opt_some(a, TAG_STRUCT, rec as i64);
+        unsafe {
+            __faber_clif_v1_tensor_set(
+                a,
+                t,
+                list_new_from(a, &[(TAG_INT, 1)]),
+                TAG_OPT,
+                some_txt as i64,
+            );
+            __faber_clif_v1_tensor_set(
+                a,
+                t,
+                list_new_from(a, &[(TAG_INT, 2)]),
+                TAG_OPT,
+                some_rec as i64,
+            );
+        }
+        (TAG_TENSOR, t)
+    });
+    assert_eq!(
+        unsafe { __faber_clif_v1_tensor_get(root_ptr, opt_tensor, idx(0)) },
+        0
+    );
+    let o1 =
+        unsafe { &*(__faber_clif_v1_tensor_get(root_ptr, opt_tensor, idx(1)) as *const Present) };
+    assert!(root.owns_ptr(std::ptr::from_ref(o1).cast::<u8>()));
+    assert!(root.owns_ptr(o1.bits as *const u8));
+    assert_eq!(
+        unsafe { text_str(text_bytes(o1.bits as *const u8)) },
+        "opt-cell"
+    );
+    let o2 =
+        unsafe { &*(__faber_clif_v1_tensor_get(root_ptr, opt_tensor, idx(2)) as *const Present) };
+    let o2_rec = unsafe { &*(o2.bits as *const Record) };
+    assert!(root.owns_ptr(o2_rec.fields[0].bits as *const u8));
+    assert_eq!(
+        unsafe { text_str(text_bytes(o2_rec.fields[0].bits as *const u8)) },
+        "in-rec"
+    );
+
+    // tensor<complex<f32>> and tensor<complex<f64>>.
+    let (_, cf32_tensor, _) = promote_and_clobber(root_ptr, |a| {
+        let shape = list_new_from(a, &[(TAG_INT, 2)]);
+        let fill = __faber_clif_v1_complex_new(a, 1.5, -2.5, F32_PACKED_FMT);
+        let t = unsafe {
+            __faber_clif_v1_tensor_create(a, TAG_COMPLEX, fill as i64, shape, TENSOR_KIND_CF32)
+        };
+        let second = __faber_clif_v1_complex_new(a, 3.0, 4.0, F32_PACKED_FMT);
+        unsafe {
+            __faber_clif_v1_tensor_set(
+                a,
+                t,
+                list_new_from(a, &[(TAG_INT, 1)]),
+                TAG_COMPLEX,
+                second as i64,
+            );
+        }
+        (TAG_TENSOR, t)
+    });
+    let z0 = unsafe { __faber_clif_v1_tensor_get(root_ptr, cf32_tensor, idx(0)) } as *const u8;
+    let z1 = unsafe { __faber_clif_v1_tensor_get(root_ptr, cf32_tensor, idx(1)) } as *const u8;
+    let exp_z0 = __faber_clif_v1_complex_new(root_ptr, 1.5, -2.5, F32_PACKED_FMT);
+    let exp_z1 = __faber_clif_v1_complex_new(root_ptr, 3.0, 4.0, F32_PACKED_FMT);
+    assert!(root.owns_ptr(z0));
+    assert!(root.owns_ptr(z1));
+    assert_eq!(unsafe { complex_ref(z0) }.narrow, 1);
+    assert!(unsafe { complex_eq(z0, exp_z0) });
+    assert!(unsafe { complex_eq(z1, exp_z1) });
+
+    let (_, cf64_tensor, _) = promote_and_clobber(root_ptr, |a| {
+        let shape = list_new_from(a, &[(TAG_INT, 2)]);
+        let fill = __faber_clif_v1_complex_new(a, 6.25, -7.75, F64_PACKED_FMT);
+        let t = unsafe {
+            __faber_clif_v1_tensor_create(a, TAG_COMPLEX, fill as i64, shape, TENSOR_KIND_CF64)
+        };
+        let second = __faber_clif_v1_complex_new(a, 9.5, 10.125, F64_PACKED_FMT);
+        unsafe {
+            __faber_clif_v1_tensor_set(
+                a,
+                t,
+                list_new_from(a, &[(TAG_INT, 1)]),
+                TAG_COMPLEX,
+                second as i64,
+            );
+        }
+        (TAG_TENSOR, t)
+    });
+    let w0 = unsafe { __faber_clif_v1_tensor_get(root_ptr, cf64_tensor, idx(0)) } as *const u8;
+    let w1 = unsafe { __faber_clif_v1_tensor_get(root_ptr, cf64_tensor, idx(1)) } as *const u8;
+    let exp_w0 = __faber_clif_v1_complex_new(root_ptr, 6.25, -7.75, F64_PACKED_FMT);
+    let exp_w1 = __faber_clif_v1_complex_new(root_ptr, 9.5, 10.125, F64_PACKED_FMT);
+    assert!(root.owns_ptr(w0));
+    assert!(root.owns_ptr(w1));
+    assert_eq!(unsafe { complex_ref(w0) }.narrow, 0);
+    assert!(unsafe { complex_eq(w0, exp_w0) });
+    assert!(unsafe { complex_eq(w1, exp_w1) });
+}
+
+#[test]
+fn promotes_nested_transposed_cyclic_and_lane_tensors_and_rejects_bad_opt_cell() {
+    let root = Arena::new();
+    let root_ptr = &raw const root;
+
+    // Transposed 2x2 tensor<string> wrapped in a list, map, record, opt, and matrix.
+    let mut base_handle: i64 = 0;
+    let (_, wrapper_rec, _) = promote_and_clobber(root_ptr, |a| {
+        let shape = list_new_from(a, &[(TAG_INT, 2), (TAG_INT, 2)]);
+        let t = unsafe {
+            __faber_clif_v1_tensor_create(
+                a,
+                TAG_TEXT,
+                text_new(a, b"t00") as i64,
+                shape,
+                TENSOR_KIND_TEXT,
+            )
+        };
+        base_handle = t;
+        let p01 = list_new_from(a, &[(TAG_INT, 0), (TAG_INT, 1)]);
+        unsafe {
+            __faber_clif_v1_tensor_set(a, t, p01, TAG_TEXT, text_new(a, b"t01") as i64);
+        }
+        let view = unsafe { __faber_clif_v1_tensor_transpose(a, t) };
+        let lst = list_new_from(a, &[(TAG_TENSOR, view)]);
+        let map = map_new_from_entries(
+            a,
+            false,
+            false,
+            &[(TAG_TEXT, text_new(a, b"k") as i64, TAG_TENSOR, view)],
+        );
+        let opt = __faber_clif_v1_opt_some(a, TAG_TENSOR, view);
+        let mat = __faber_clif_v1_matrix_new(a, 1, 1, TAG_TENSOR);
+        unsafe { (*mat).cells.set(0, view) };
+        let name = text_new(a, b"Wrap");
+        let rec = unsafe { __faber_clif_v1_record_new(a, name, 0) };
+        unsafe {
+            __faber_clif_v1_record_set(a, rec, 0, name, TAG_LIST, lst as i64);
+            __faber_clif_v1_record_set(a, rec, 1, name, TAG_MAP, map as i64);
+            __faber_clif_v1_record_set(a, rec, 2, name, TAG_OPT, opt as i64);
+            __faber_clif_v1_record_set(a, rec, 3, name, TAG_MATRIX, mat as i64);
+        }
+        (TAG_STRUCT, rec as i64)
+    });
+    let wrap = unsafe { &*(wrapper_rec as *const Record) };
+    let lst = unsafe { list_ref(wrap.fields[0].bits as *const List) };
+    let view_handle = lst.items[0].1;
+    let p10 = list_new_from(root_ptr, &[(TAG_INT, 1), (TAG_INT, 0)]);
+    let read_transposed = unsafe { __faber_clif_v1_tensor_get(root_ptr, view_handle, p10) };
+    assert!(root.owns_ptr(read_transposed as *const u8));
+    assert_eq!(
+        unsafe { text_str(text_bytes(read_transposed as *const u8)) },
+        "t01"
+    );
+    let read_base = unsafe {
+        __faber_clif_v1_tensor_get(
+            root_ptr,
+            base_handle,
+            list_new_from(root_ptr, &[(TAG_INT, 0), (TAG_INT, 1)]),
+        )
+    };
+    assert_eq!(read_base, read_transposed);
+
+    // Cycle: Record -> tensor<Opt> -> Record (must terminate without RefCell double-borrow).
+    let (_, cyc_rec, _) = promote_and_clobber(root_ptr, |a| {
+        let shape = list_new_from(a, &[(TAG_INT, 1)]);
+        let t = unsafe { __faber_clif_v1_tensor_create(a, TAG_OPT, 0, shape, TENSOR_KIND_OPT) };
+        let name = text_new(a, b"CycleNode");
+        let rec = unsafe { __faber_clif_v1_record_new(a, name, 0) };
+        let some_rec = __faber_clif_v1_opt_some(a, TAG_STRUCT, rec as i64);
+        unsafe {
+            __faber_clif_v1_record_set(a, rec, 0, name, TAG_TENSOR, t);
+            __faber_clif_v1_tensor_set(
+                a,
+                t,
+                list_new_from(a, &[(TAG_INT, 0)]),
+                TAG_OPT,
+                some_rec as i64,
+            );
+        }
+        (TAG_STRUCT, rec as i64)
+    });
+    let node = unsafe { &*(cyc_rec as *const Record) };
+    let cyc_tensor = node.fields[0].bits;
+    let back_opt = unsafe {
+        &*(__faber_clif_v1_tensor_get(
+            root_ptr,
+            cyc_tensor,
+            list_new_from(root_ptr, &[(TAG_INT, 0)]),
+        ) as *const Present)
+    };
+    assert_eq!(back_opt.bits, cyc_rec);
+
+    // Nested inner child -> outer child tensor<string> promotion does not allocate on root.
+    let prev_outer = arena_enter_child(root_ptr);
+    let outer_ptr = root.active_arena() as *const Arena;
+    let prev_inner = arena_enter_child(root_ptr);
+    let inner_shape = list_new_from(root_ptr, &[(TAG_INT, 1)]);
+    let inner_t = unsafe {
+        __faber_clif_v1_tensor_create(
+            root_ptr,
+            TAG_TEXT,
+            text_new(root_ptr, b"inner-tensor-str") as i64,
+            inner_shape,
+            TENSOR_KIND_TEXT,
+        )
+    };
+    let inner_ptr = arena_detach_active(root_ptr, prev_inner);
+    let root_before = root.alloc_stats();
+    promote_to_arena(root_ptr, inner_ptr, TAG_TENSOR, inner_t);
+    let root_after = root.alloc_stats().delta_since(root_before);
+    assert_eq!(root_after.allocations, 0);
+    arena_release_child(root_ptr, inner_ptr);
+    let outer_cell = unsafe {
+        __faber_clif_v1_tensor_get(root_ptr, inner_t, list_new_from(root_ptr, &[(TAG_INT, 0)]))
+    } as *const u8;
+    assert!(unsafe { &*outer_ptr }.owns_ptr(outer_cell));
+    assert!(!root.owns_ptr(outer_cell));
+    assert_eq!(
+        unsafe { text_str(text_bytes(outer_cell)) },
+        "inner-tensor-str"
+    );
+    let outer_detached = arena_detach_active(root_ptr, prev_outer);
+    arena_release_child(root_ptr, outer_detached);
+
+    // Lane tensor carrying child-owned text cell.
+    let (_, lane_tensor, _) = promote_and_clobber(root_ptr, |a| {
+        let shape = list_new_from(a, &[(TAG_INT, 1)]);
+        let fill = list_new_from(a, &[(TAG_TEXT, text_new(a, b"lane-str") as i64)]);
+        let t = unsafe { __faber_clif_v1_tensor_create_lanes(a, fill, shape, TENSOR_KIND_TEXT, 1) };
+        (TAG_TENSOR, t)
+    });
+    let lane_list = unsafe {
+        list_ref(__faber_clif_v1_tensor_get(
+            root_ptr,
+            lane_tensor,
+            list_new_from(root_ptr, &[(TAG_INT, 0)]),
+        ) as *const List)
+    };
+    assert!(root.owns_ptr(lane_list.items[0].1 as *const u8));
+    assert_eq!(
+        unsafe { text_str(text_bytes(lane_list.items[0].1 as *const u8)) },
+        "lane-str"
+    );
+
+    // Non-promotable tag inside tensor<T?> fails closed.
+    let prev_bad = arena_enter_child(root_ptr);
+    let bad_shape = list_new_from(root_ptr, &[(TAG_INT, 1)]);
+    let bad_opt = __faber_clif_v1_opt_some(root_ptr, TAG_REGEX, 123);
+    let bad_tensor = unsafe {
+        __faber_clif_v1_tensor_create(
+            root_ptr,
+            TAG_OPT,
+            bad_opt as i64,
+            bad_shape,
+            TENSOR_KIND_OPT,
+        )
+    };
+    let bad_child = arena_detach_active(root_ptr, prev_bad);
+    assert_eq!(
+        try_promote_to_arena(root_ptr, bad_child, TAG_TENSOR, bad_tensor),
+        Err(TAG_REGEX)
+    );
+    arena_release_child(root_ptr, bad_child);
 }

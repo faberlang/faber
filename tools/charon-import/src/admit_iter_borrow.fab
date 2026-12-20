@@ -419,7 +419,7 @@ fn adt_contains_ref_kind(value adt_val, bool mut_only, int depth) → bool {
 }
 
 fn type_contains_ref_kind(value ty_val, bool mut_only, int depth) → bool {
-    if depth ≻ 32 then return false
+    if depth ≻ 32 then return true
 
     let value raw ← unwrap_untagged(ty_val)
 
@@ -935,6 +935,9 @@ fn signature_safe_rust(value sig_val) → bool {
 
         if abi.length() ≻ 0 and abi ≢ "Rust" then return false
     }
+    elif abi_val ⊭ none {
+        return false
+    }
 
     return true
 }
@@ -1235,8 +1238,15 @@ fn check_adt_type_safety(value adt_val, mut FnBorrowCtx ctx, string place_label,
     }
 }
 
+fn is_moved(FlowState st, string key) → bool {
+    return st.moved.has(key) and st.moved[key]
+}
+
 fn check_type_safety(value ty_val, mut FnBorrowCtx ctx, string place_label, diagnostic.SourceLocation ∪ none source, int depth) → void {
-    if depth ≻ 32 then return
+    if depth ≻ 32 {
+        record_refusal(mut ctx, place_label, "", REASON_UNSUPPORTED_TYPE, "type nesting exceeds admission depth limit at §"(place_label), source)
+        return
+    }
 
     let value raw ← unwrap_untagged(ty_val)
 
@@ -1249,6 +1259,11 @@ fn check_type_safety(value ty_val, mut FnBorrowCtx ctx, string place_label, diag
 
     if value.get(raw, "PtrMetadata") ⊭ none {
         record_refusal(mut ctx, place_label, "", REASON_RAW_POINTER, "pointer metadata type is not admitted in §"(place_label), source)
+        return
+    }
+
+    if value.get(raw, "TypeVar") ⊭ none {
+        record_refusal(mut ctx, place_label, "", REASON_UNSUPPORTED_TYPE, "unresolved generic type variable `TypeVar` is not admitted at §"(place_label), source)
         return
     }
 
@@ -1267,6 +1282,26 @@ fn check_type_safety(value ty_val, mut FnBorrowCtx ctx, string place_label, diag
         if parts.length() ≽ 2 {
             check_type_safety(parts[1], mut ctx, place_label, source, depth + 1)
         }
+
+        return
+    }
+
+    let value arr_val ← value.get(raw, "Array")
+
+    if arr_val ⊨ list<value> {
+        let list<value> parts ↤ arr_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            check_type_safety(parts[0], mut ctx, place_label, source, depth + 1)
+        }
+
+        return
+    }
+
+    let value sl_val ← value.get(raw, "Slice")
+
+    if sl_val ⊭ none {
+        check_type_safety(sl_val, mut ctx, place_label, source, depth + 1)
     }
 }
 
@@ -1303,7 +1338,7 @@ fn check_operand_general(value op, mut FlowState st, mut FnBorrowCtx ctx, bool d
         check_active_origin_conflict(st, lid, true, mut ctx, REASON_INTERVENING_MUTATION, "intervening access to `§`"(plabel), source)
         let string ∪ none mv_key ← place_move_key(place)
 
-        if mv_key ≢ null and (st.moved.has(mv_key) or st.moved.has("local:§"(lid))) {
+        if mv_key ≢ null and (is_moved(st, mv_key) or is_moved(st, "local:§"(lid))) {
             record_refusal(mut ctx, plabel, "", REASON_USE_AFTER_MOVE, "use of moved place `§`"(plabel), source)
         }
 
@@ -1402,7 +1437,7 @@ fn validate_ref_origin(value borrowed_place, int origin_lid, bool is_mut, FlowSt
         return null
     }
 
-    if st.moved.has("local:§"(origin_lid)) {
+    if is_moved(st, "local:§"(origin_lid)) {
         record_refusal(mut ctx, origin_place, borrow_label, REASON_USE_AFTER_MOVE, "cannot borrow `§` after it has been moved"(origin_place), source)
         return null
     }
@@ -1526,12 +1561,18 @@ fn check_use_rvalue(value use_val, mut FlowState st, mut FnBorrowCtx ctx, diagno
     check_operand_general(op, mut st, mut ctx, true, source)
 }
 
-fn check_op_list_rvalue(value list_val, int min_len, int start_idx, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
-    if list_val ⊭ list<value> then return
+fn check_op_list_rvalue(value list_val, string op_name, string lhs_label, int min_len, int start_idx, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if list_val ⊭ list<value> {
+        record_refusal(mut ctx, lhs_label, "", REASON_UNKNOWN_OPERATION, "invalid `§` rvalue encoding"(op_name), source)
+        return
+    }
 
     let list<value> parts ↤ list_val ⊥ []
 
-    if parts.length() ≺ min_len then return
+    if parts.length() ≺ min_len {
+        record_refusal(mut ctx, lhs_label, "", REASON_UNKNOWN_OPERATION, "truncated `§` rvalue encoding"(op_name), source)
+        return
+    }
 
     mut int i ← start_idx
 
@@ -1550,21 +1591,24 @@ fn check_place_read_rvalue(value place, string op_name, FlowState st, mut FnBorr
     check_active_origin_conflict(st, plid, true, mut ctx, REASON_INTERVENING_MUTATION, "§ of `§`"(op_name, plabel), source)
 }
 
-fn check_op_rvalue_variant(string k, value rhs, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
+fn check_op_rvalue_variant(string k, value rhs, string lhs_label, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
     if k ≡ "BinaryOp" {
-        check_op_list_rvalue(value.get(rhs, "BinaryOp"), 3, 1, mut st, mut ctx, source)
+        check_op_list_rvalue(value.get(rhs, "BinaryOp"), "BinaryOp", lhs_label, 3, 1, mut st, mut ctx, source)
     }
     elif k ≡ "UnaryOp" {
-        check_op_list_rvalue(value.get(rhs, "UnaryOp"), 2, 1, mut st, mut ctx, source)
+        check_op_list_rvalue(value.get(rhs, "UnaryOp"), "UnaryOp", lhs_label, 2, 1, mut st, mut ctx, source)
     }
     elif k ≡ "Repeat" {
-        check_op_list_rvalue(value.get(rhs, "Repeat"), 1, 0, mut st, mut ctx, source)
+        check_op_list_rvalue(value.get(rhs, "Repeat"), "Repeat", lhs_label, 1, 0, mut st, mut ctx, source)
     }
     elif k ≡ "Discriminant" {
         check_place_read_rvalue(value.get(rhs, "Discriminant"), "discriminant read", st, mut ctx, source)
     }
     elif k ≡ "Len" {
         check_place_read_rvalue(value.get(rhs, "Len"), "length read", st, mut ctx, source)
+    }
+    else {
+        record_refusal(mut ctx, lhs_label, "", REASON_UNKNOWN_OPERATION, "unrecognized or unsupported LLBC rvalue variant `§`"(k), source)
     }
 }
 
@@ -1578,7 +1622,10 @@ fn check_assign_rvalue(value rhs, value lhs, mut FlowState st, mut FnBorrowCtx c
 
     let string ∪ none k ← map_first_key(rhs)
 
-    if k ≡ null then return
+    if k ≡ null {
+        record_refusal(mut ctx, lhs_label, "", REASON_UNKNOWN_OPERATION, "empty LLBC rvalue object", source)
+        return
+    }
 
     if k ≡ "Ref" {
         handle_ref_rvalue(value.get(rhs, "Ref"), lhs, mut st, mut ctx, stmt_idx, source)
@@ -1596,7 +1643,7 @@ fn check_assign_rvalue(value rhs, value lhs, mut FlowState st, mut FnBorrowCtx c
         check_aggregate_rvalue(value.get(rhs, "Aggregate"), lhs_label, mut st, mut ctx, source)
     }
     else {
-        check_op_rvalue_variant(k, rhs, mut st, mut ctx, source)
+        check_op_rvalue_variant(k, rhs, lhs_label, mut st, mut ctx, source)
     }
 }
 
@@ -1724,7 +1771,10 @@ fn unwind_block_is_trivial(value block_val, bool allow_ub, mut FnBorrowCtx ctx, 
 
     let value stmts_val ← value.get(block_val, "statements")
 
-    if stmts_val ⊭ list<value> then return
+    if stmts_val ⊭ list<value> {
+        record_refusal(mut ctx, "on_unwind", "", REASON_NONTRIVIAL_UNWIND, "malformed `on_unwind` block missing `statements` list", fallback_source)
+        return
+    }
 
     let list<value> stmts ↤ stmts_val ⊥ []
 
@@ -1792,6 +1842,7 @@ fn consume_borrow_arg(mut ActiveBorrow b, CalleeMatch target, int arg_count, mut
 
 fn check_call_arg(value arg, CalleeMatch target, int arg_count, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
     let value op_place ← extract_copy_or_move_place(arg)
+    mut bool is_active_borrow ← false
 
     if op_place ⊨ map<string, value> {
         let int ∪ none alid ← root_local_id(op_place)
@@ -1802,21 +1853,22 @@ fn check_call_arg(value arg, CalleeMatch target, int arg_count, mut FlowState st
             mut ActiveBorrow b ← st.active[akey]
             consume_borrow_arg(mut b, target, arg_count, mut ctx, source)
             st.active[akey] ← b
-            return
+            is_active_borrow ← true
         }
+        else {
+            let value arg_ty ← resolve_place_type(op_place, ctx)
 
-        let value arg_ty ← resolve_place_type(op_place, ctx)
+            if type_contains_ref_kind(arg_ty, false, 0) {
+                let bool ok_direct_str ← target.kind ≡ KIND_STR_VIEW and arg_count ≡ 1 and type_is_shared_str_ref(arg_ty)
 
-        if type_contains_ref_kind(arg_ty, false, 0) {
-            let bool ok_direct_str ← target.kind ≡ KIND_STR_VIEW and arg_count ≡ 1 and type_is_shared_str_ref(arg_ty)
-
-            if ¬ ok_direct_str {
-                record_refusal(mut ctx, alabel, alabel, REASON_UNKNOWN_BORROW_CALLEE, "reference value `§` passed to non-whitelisted callee `§`"(alabel, target.callee_path), source)
+                if ¬ ok_direct_str {
+                    record_refusal(mut ctx, alabel, alabel, REASON_UNKNOWN_BORROW_CALLEE, "reference value `§` passed to non-whitelisted callee `§`"(alabel, target.callee_path), source)
+                }
             }
         }
     }
 
-    check_operand_general(arg, mut st, mut ctx, true, source)
+    check_operand_general(arg, mut st, mut ctx, ¬ is_active_borrow, source)
 }
 
 fn check_call_dest(value dest, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
@@ -2033,11 +2085,17 @@ fn collect_switch_branches(value switch_val, mut FlowState st, mut FnBorrowCtx c
 }
 
 fn check_switch_stmt(value switch_val, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
-    if switch_val ⊭ map<string, value> then return
+    if switch_val ⊭ map<string, value> {
+        record_refusal(mut ctx, "stmt:Switch", "", REASON_UNKNOWN_OPERATION, "invalid `Switch` statement encoding", source)
+        return
+    }
 
     let list<value> branches ← collect_switch_branches(switch_val, mut st, mut ctx, source)
 
-    if branches.length() ≡ 0 then return
+    if branches.length() ≡ 0 {
+        record_refusal(mut ctx, "stmt:Switch", "", REASON_UNKNOWN_OPERATION, "empty or malformed `Switch` statement with no branches", source)
+        return
+    }
 
     mut list<FlowState> outcomes ← []
 
@@ -2146,6 +2204,38 @@ fn check_stmt_control_map(string k, value kind_val, mut FlowState st, mut FnBorr
     return false
 }
 
+fn check_set_discriminant_stmt(value sd_val, FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → void {
+    if sd_val ⊭ list<value> {
+        record_refusal(mut ctx, "stmt:SetDiscriminant", "", REASON_UNKNOWN_OPERATION, "invalid `SetDiscriminant` statement encoding", source)
+        return
+    }
+
+    let list<value> parts ↤ sd_val ⊥ []
+
+    if parts.length() ≺ 1 {
+        record_refusal(mut ctx, "stmt:SetDiscriminant", "", REASON_UNKNOWN_OPERATION, "empty `SetDiscriminant` statement encoding", source)
+        return
+    }
+
+    let value target ← parts[0]
+    let string tlabel ← format_place_label(target, ctx.local_names)
+
+    if is_global_place(target) {
+        record_refusal(mut ctx, tlabel, "", REASON_SHARED_MUTATION, "discriminant write to global/static place `§` is not admitted"(tlabel), source)
+    }
+
+    let int ∪ none tlid ← root_local_id(target)
+
+    if tlid ≢ null {
+        check_active_origin_conflict(st, tlid, false, mut ctx, REASON_INTERVENING_MUTATION, "SetDiscriminant write to `§`"(tlabel), source)
+
+        if st.active.has("§"(tlid)) {
+            let ActiveBorrow b ← st.active["§"(tlid)]
+            record_refusal(mut ctx, b.origin_place, b.borrow_local_label, REASON_ESCAPING_BORROW, "SetDiscriminant overwrites active borrow local `§`"(b.borrow_local_label), source)
+        }
+    }
+}
+
 fn check_stmt_terminator_map(string k, mut FlowState st, mut FnBorrowCtx ctx, diagnostic.SourceLocation ∪ none source) → bool {
     if k ≡ "Break" or k ≡ "Continue" {
         check_return_leaks(st, mut ctx, "loop control transfer (`§`)"(k), source)
@@ -2170,7 +2260,7 @@ fn check_stmt_terminator_map(string k, mut FlowState st, mut FnBorrowCtx ctx, di
         return true
     }
 
-    return k ≡ "SetDiscriminant" or k ≡ "PlaceMention" or k ≡ "Nop"
+    return k ≡ "PlaceMention" or k ≡ "Nop"
 }
 
 fn check_stmt_map(string k, value kind_val, mut FlowState st, mut FnBorrowCtx ctx, int stmt_idx, diagnostic.SourceLocation ∪ none source) → void {
@@ -2188,6 +2278,9 @@ fn check_stmt_map(string k, value kind_val, mut FlowState st, mut FnBorrowCtx ct
     }
     elif k ≡ "Drop" or k ≡ "Deinit" {
         check_drop_stmt(value.get(kind_val, k), st, mut ctx, source)
+    }
+    elif k ≡ "SetDiscriminant" {
+        check_set_discriminant_stmt(value.get(kind_val, "SetDiscriminant"), st, mut ctx, source)
     }
     elif check_stmt_control_map(k, kind_val, mut st, mut ctx, source) {
         return
@@ -2247,9 +2340,15 @@ fn check_single_stmt(value stmt, mut FlowState st, mut FnBorrowCtx ctx) → void
     elif kind_val ⊨ map<string, value> {
         let string ∪ none k ← map_first_key(kind_val)
 
-        if k ≢ null {
+        if k ≡ null {
+            record_refusal(mut ctx, "stmt:empty", "", REASON_UNKNOWN_OPERATION, "empty LLBC statement kind object", stmt_src)
+        }
+        else {
             check_stmt_map(k, kind_val, mut st, mut ctx, stmt_idx, stmt_src)
         }
+    }
+    else {
+        record_refusal(mut ctx, "stmt:invalid", "", REASON_UNKNOWN_OPERATION, "invalid LLBC statement kind encoding", stmt_src)
     }
 }
 
@@ -2329,6 +2428,9 @@ fn check_fun_io_types(value sig_val, string item_path, mut FnBorrowCtx ctx) → 
             if ref_type_kind(inp) ≢ null and ¬ type_is_shared_str_ref(inp) {
                 record_refusal(mut ctx, plabel, "", REASON_ESCAPING_BORROW, "non-`&str` reference parameter `§` is not admitted in function `§`"(plabel, item_path), null)
             }
+            elif ref_type_kind(inp) ≡ null and type_contains_ref_kind(inp, true, 0) {
+                record_refusal(mut ctx, plabel, "", REASON_STORED_MUT_REF, "nested mutable reference parameter `§` is not admitted in function `§`"(plabel, item_path), null)
+            }
 
             pidx ↑
         }
@@ -2366,6 +2468,11 @@ fn check_fun_abi_and_safety(value sig_val, string item_path, mut FnBorrowCtx ctx
         if abi.length() ≻ 0 and abi ≢ "Rust" {
             record_refusal(mut ctx, "signature", "", REASON_FOREIGN_ABI, "foreign ABI `§` on function `§` is not admitted"(abi, item_path), null)
         }
+    }
+    elif abi_val ⊭ none {
+        let string ∪ none k ← map_first_key(abi_val)
+        let string label ← when k ≢ null then k else "non-string"
+        record_refusal(mut ctx, "signature", "", REASON_FOREIGN_ABI, "foreign ABI `§` on function `§` is not admitted"(label, item_path), null)
     }
 }
 
