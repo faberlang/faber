@@ -38,7 +38,9 @@ fn inspect(string source) → void ⇥ envelope.HirError {
 main {
     # The fixture was produced with schema 164; this reader pins schema 161.
     let string original ← fs.read_file("corpus/norma/hir/envelope/provider.fhir") ⊥ ""
-    let string fixture ← original.replace("(header 164 17010403993399033230)", "(header 161 2274128918431553436)").replace("          (authored-wide-int " + "#nil)\n", "")
+    let string f12 ← "            " + "#false\n"
+    let string f18 ← "                  " + "#false\n"
+    let string fixture ← original.replace("(header 164 17010403993399033230)", "(header 161 2274128918431553436)").replace("          (authored-wide-int " + "#nil)\n", "").replace(f12 + "          )\n          " + "#nil\n", f12 + f12 + "          )\n          " + "#nil\n").replace(f18 + "                )\n                " + "#nil\n", f18 + f18 + "                )\n                " + "#nil\n")
 
     assert original ≢ fixture
     assert original.replace("(header 164 17010403993399033230)", "") ≢ original

@@ -311,7 +311,7 @@ class BfabWasmPilotTests(unittest.TestCase):
         self.assertTrue(caps["package_compact_hir"])
         self.assertEqual(caps["package_bfab_versions"], [1])
         self.assertEqual(caps["input_tiers"], ["hir"])
-        self.assertEqual(caps["schema_versions"]["hir"], 168)
+        self.assertEqual(caps["schema_versions"]["hir"], 169)
 
     def test_four_way_matrix_carriage_independence_and_wasm_parity(self) -> None:
         root = pathlib.Path(self._tmpdir.name)
@@ -452,10 +452,10 @@ class BfabWasmPilotTests(unittest.TestCase):
         refusal = self._run_plugin_expect_refusal(dst)
         self.assertIn("unsupported HIR schema version: 167", refusal["message"])
 
-        # 10. Inner HIR schema mismatch (TOC=168, inner header=167).
+        # 10. Inner HIR schema mismatch (TOC=169, inner header=167).
         dst, meta = clone_pkg("bad_inner_schema")
         doc_path = dst / meta["modules"][0]["document"]
-        encoded = ref.encode_container([("hir", 168, bad_root, False)])
+        encoded = ref.encode_container([("hir", 169, bad_root, False)])
         blob = encoded[0] if isinstance(encoded, tuple) else encoded
         doc_path.write_bytes(blob)
         refusal = self._run_plugin_expect_refusal(dst)

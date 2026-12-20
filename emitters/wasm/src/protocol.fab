@@ -22,7 +22,7 @@ fn capabilities_json() → string {
   "package_bfab_versions": [1],
   "input_tiers": ["hir"],
   "schema_versions": {
-    "hir": 168
+    "hir": 169
   }
 }»
 }

@@ -1028,7 +1028,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 167 records contextual countdown direction on ranges.
 /// Version 168 adds `proven_slices`, `proven_ats`, and `suffix_slices` to `ShapeObligationTableWire`
 /// and retires `Primitive::Char`.
-pub const SCHEMA_VERSION: u32 = 168;
+/// Version 169 adds `is_arena` to `HirFunction` flags in the FHIR sexp wire format.
+pub const SCHEMA_VERSION: u32 = 169;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

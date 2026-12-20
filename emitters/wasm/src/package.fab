@@ -277,7 +277,7 @@ fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
 
     let int schema ← hir.parse_int_atom(htree, sexp.kid_at(htree, header, 1))
 
-    if schema ≢ 168 {
+    if schema ≢ 169 {
         throw "unsupported HIR schema version: §"(schema)
     }
 
@@ -310,7 +310,7 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
 
     let bfab.TocEntry entry ← container.toc[sec_idx]
 
-    if entry.tier_schema_version ≢ 168 {
+    if entry.tier_schema_version ≢ 169 {
         throw "unsupported HIR schema version: §"(entry.tier_schema_version)
     }
 

@@ -29,7 +29,7 @@ import from "./mir"
 
 import from "./protocol"
 
-const int HIR_SCHEMA = 168
+const int HIR_SCHEMA = 169
 
 const int MIR_SCHEMA = 2
 
