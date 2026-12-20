@@ -50,6 +50,9 @@ const string REASON_UNSUPPORTED_TYPE = "unsupported_type"
 const string REASON_NONDET_ITER = "nondeterministic_iteration_forbidden"
 
 @ public
+const string REASON_ESCAPING_TRAIT_OBJECT = "escaping_trait_object"
+
+@ public
 class FaberType {
     let string kind
     let string faber_type
@@ -558,6 +561,11 @@ fn lower_type(mut ir_decode.IrEnv env, mut TypeRegistry reg, ir_decode.IrType ir
 
     if ir_ty.kind ≡ "type_var" {
         return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_GENERIC_TYPE, item_ctx, null, "uninstantiated generic type variable is not supported") }
+    }
+
+    if ir_ty.kind ≡ "dyn_trait" {
+        let string tname ← when ir_ty.dyn_trait_id ≽ 0 and env.traits.trait_paths.has("§"(ir_ty.dyn_trait_id)) then env.traits.trait_paths["§"(ir_ty.dyn_trait_id)] else "Trait"
+        return TypeLowerResult { ty ← null, error ← ir_decode.lower_diag(REASON_ESCAPING_TRAIT_OBJECT, item_ctx, null, "escaping trait object `dyn §` is not supported"(tname)) }
     }
 
     if ir_ty.kind ≡ "array" and ir_ty.elem ≢ null {
@@ -1376,6 +1384,9 @@ fn render_tuple_class(TupleClassDef def) → list<string> {
 
         if dv.length() ≻ 0 {
             lines.append("    mut § § = §"(f.ty.faber_type, f.faber_name, dv))
+        }
+        elif f.ty.kind ≡ "struct" or f.ty.kind ≡ "enum" or f.ty.is_mut {
+            lines.append("    mut § §"(f.ty.faber_type, f.faber_name))
         }
         else {
             lines.append("    let § §"(f.ty.faber_type, f.faber_name))

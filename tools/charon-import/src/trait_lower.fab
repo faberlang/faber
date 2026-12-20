@@ -1,0 +1,548 @@
++++ toml
+locale = "en"
+
++++ faber
+# Static trait-impl resolution, generic specialization, and non-escaping `FnMut`/`FnOnce`
+# callback lowering for `charon-import` (Issue #742).
+#
+# Handles:
+#   - Recursive de Bruijn substitution of `TypeVar.Bound[0, i]` and `Clause([Bound([0, c])])`
+#   - Deterministic monomorphized function naming (e.g. `emit_negate__Asm`, `emit_negate__KernelEmit`)
+#   - Static resolution of `TraitImpl`, `Clause`, and non-escaping `Dyn` callback calls
+#   - Standard helper trait dispatch (`AsRef`, `Into`, `From`, `Clone`, `PartialEq`, `fmt::Write`)
+#   - Closure capture extraction for both `&mut dyn FnMut(...)` and generic `impl FnOnce(...)`/`F: FnMut(...)`
+#   - Fail-closed diagnostics for escaping trait objects (`escaping_trait_object`) and
+#     unresolvable trait/clause/dyn dispatch (`unresolved_trait_dispatch`).
+
+import from "./diagnostic"
+
+import from "./ir_decode"
+
+import from "./type_lower"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_ESCAPING_TRAIT_OBJECT = "escaping_trait_object"
+
+@ public
+const string REASON_UNRESOLVED_TRAIT = "unresolved_trait_dispatch"
+
+@ public
+class ClosureCapture {
+    let int field_index
+    let string faber_name
+    let ir_decode.IrType inner_ty
+    let bool is_mut
+}
+
+@ public
+class CallbackBinding {
+    let int param_index
+    let int closure_type_id
+    let int call_fun_id
+    let string call_trait_kind
+    let list<ClosureCapture> captures
+}
+
+@ public
+class ResolvedTraitCall {
+    let bool ok
+    let string kind
+    let int target_fun_id
+    let list<ir_decode.IrType> target_type_args
+    let list<ir_decode.IrTraitRef> target_trait_refs
+    let string trait_path
+    let string method_name
+    let CallbackBinding ∪ none callback
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+fn subst_ir_type(ir_decode.IrType ty, list<ir_decode.IrType> type_args) → ir_decode.IrType {
+    if ty.kind ≡ "type_var" {
+        if ty.type_var_db ≡ 0 and ty.type_var_index ≽ 0 and ty.type_var_index ≺ type_args.length() {
+            return type_args[ty.type_var_index]
+        }
+
+        if ty.type_var_db ≺ 0 and type_args.length() ≡ 1 {
+            return type_args[0]
+        }
+
+        return ty
+    }
+
+    if (ty.kind ≡ "ref" or ty.kind ≡ "raw_ptr" or ty.kind ≡ "array" or ty.kind ≡ "slice") and ty.elem ≢ null {
+        let ir_decode.IrType se ← subst_ir_type(ty.elem, type_args)
+        return ir_decode.IrType { kind ← ty.kind, scalar_name ← ty.scalar_name, adt_def_id ← ty.adt_def_id, builtin ← ty.builtin, type_args ← ty.type_args, const_args ← ty.const_args, elem ← se, array_len ← ty.array_len, has_array_len ← ty.has_array_len, is_mut ← ty.is_mut, raw_kind ← ty.raw_kind, is_generic ← se.is_generic, type_var_db ← ty.type_var_db, type_var_index ← ty.type_var_index, is_dyn_trait ← ty.is_dyn_trait, dyn_trait_id ← ty.dyn_trait_id }
+    }
+
+    if ty.kind ≡ "tuple" or ty.kind ≡ "adt" {
+        if ty.type_args.length() ≡ 0 then return ty
+
+        mut list<ir_decode.IrType> next_args ← []
+        mut bool any_gen ← false
+
+        for from ty.type_args let ta {
+            let ir_decode.IrType sta ← subst_ir_type(ta, type_args)
+
+            if sta.is_generic {
+                any_gen ← true
+            }
+
+            next_args.append(sta)
+        }
+
+        return ir_decode.IrType { kind ← ty.kind, scalar_name ← ty.scalar_name, adt_def_id ← ty.adt_def_id, builtin ← ty.builtin, type_args ← next_args, const_args ← ty.const_args, elem ← ty.elem, array_len ← ty.array_len, has_array_len ← ty.has_array_len, is_mut ← ty.is_mut, raw_kind ← ty.raw_kind, is_generic ← any_gen, type_var_db ← ty.type_var_db, type_var_index ← ty.type_var_index, is_dyn_trait ← ty.is_dyn_trait, dyn_trait_id ← ty.dyn_trait_id }
+    }
+
+    return ty
+}
+
+@ public
+fn subst_ir_trait_ref(ir_decode.IrTraitRef tr, list<ir_decode.IrTraitRef> clause_subst, list<ir_decode.IrType> type_args) → ir_decode.IrTraitRef {
+    if tr.kind ≡ "clause" {
+        if tr.clause_db ≡ 0 and tr.clause_id ≽ 0 and tr.clause_id ≺ clause_subst.length() {
+            return clause_subst[tr.clause_id]
+        }
+
+        return tr
+    }
+
+    mut list<ir_decode.IrType> next_trait_tys ← []
+
+    for from tr.trait_type_args let ta {
+        next_trait_tys.append(subst_ir_type(ta, type_args))
+    }
+
+    mut list<ir_decode.IrType> next_impl_tys ← []
+
+    for from tr.impl_type_args let ta {
+        next_impl_tys.append(subst_ir_type(ta, type_args))
+    }
+
+    mut list<ir_decode.IrTraitRef> next_impl_trs ← []
+
+    for from tr.impl_trait_refs let itr {
+        next_impl_trs.append(subst_ir_trait_ref(itr, clause_subst, type_args))
+    }
+
+    return ir_decode.IrTraitRef { kind ← tr.kind, impl_id ← tr.impl_id, trait_id ← tr.trait_id, clause_db ← tr.clause_db, clause_id ← tr.clause_id, trait_type_args ← next_trait_tys, impl_type_args ← next_impl_tys, impl_trait_refs ← next_impl_trs }
+}
+
+@ public
+fn peel_ref_type(ir_decode.IrType ty) → ir_decode.IrType {
+    mut ir_decode.IrType cur ← ty
+
+    for exclusive 8 {
+        if cur.kind ≡ "ref" {
+            let ir_decode.IrType ∪ none next ← cur.elem
+
+            if next ≢ null {
+                cur ← next
+                continue
+            }
+        }
+
+        return cur
+    }
+
+    return cur
+}
+
+@ public
+fn is_dyn_fn_type(ir_decode.IrEnv env, ir_decode.IrType ty) → bool {
+    let ir_decode.IrType inner ← peel_ref_type(ty)
+
+    if ¬ inner.is_dyn_trait then return false
+
+    if inner.dyn_trait_id ≺ 0 then return false
+
+    let string tk ← "§"(inner.dyn_trait_id)
+
+    if env.traits.trait_method_names.has(tk) {
+        for from env.traits.trait_method_names[tk] let mn {
+            if mn ≡ "call_mut" or mn ≡ "call_once" or mn ≡ "call" {
+                return true
+            }
+        }
+    }
+
+    let string tp ← env.traits.trait_paths.get(tk) ⁇ ""
+    return tp.contains("ops::function::Fn")
+}
+
+@ public
+fn trait_path_of(ir_decode.IrEnv env, int trait_id) → string {
+    if trait_id ≺ 0 then return "trait:unknown"
+
+    let string tk ← "§"(trait_id)
+
+    if env.traits.trait_paths.has(tk) {
+        return env.traits.trait_paths[tk]
+    }
+
+    return "trait:§"(trait_id)
+}
+
+@ public
+fn trait_method_name_of(ir_decode.IrEnv env, int trait_id, int method_id) → string {
+    if trait_id ≺ 0 or method_id ≺ 0 then return "method_§"(method_id)
+
+    let string tk ← "§"(trait_id)
+
+    if env.traits.trait_method_names.has(tk) {
+        let list<string> names ← env.traits.trait_method_names[tk]
+
+        if method_id ≺ names.length() {
+            return names[method_id]
+        }
+    }
+
+    return "method_§"(method_id)
+}
+
+@ public
+fn is_std_helper_trait_method(string trait_path, string method_name, bool is_local_trait) → bool {
+    if is_local_trait then return false
+
+    if method_name ≡ "as_ref" or method_name ≡ "into" or method_name ≡ "from" or method_name ≡ "clone" or method_name ≡ "eq" or method_name ≡ "ne" or method_name ≡ "write_str" or method_name ≡ "write_fmt" or method_name ≡ "write_char" {
+        return true
+    }
+
+    return trait_path.contains("AsRef") or trait_path.contains("Into") or trait_path.contains("From") or trait_path.contains("Clone") or trait_path.contains("PartialEq") or trait_path.contains("fmt::Write")
+}
+
+@ public
+fn is_fn_trait_method(string trait_path, string method_name) → bool {
+    if method_name ≡ "call_mut" or method_name ≡ "call_once" or method_name ≡ "call" {
+        return true
+    }
+
+    return trait_path.contains("ops::function::Fn")
+}
+
+@ public
+fn short_type_tag(ir_decode.IrEnv env, ir_decode.IrType ty) → string {
+    let ir_decode.IrType inner ← peel_ref_type(ty)
+
+    if inner.kind ≡ "unit" then return "unit"
+
+    if inner.kind ≡ "never" then return "never"
+
+    if inner.kind ≡ "scalar" then return type_lower.sanitize_ident(inner.scalar_name, "s")
+
+    if inner.kind ≡ "array" and inner.elem ≢ null {
+        return "arr_§"(short_type_tag(env, inner.elem))
+    }
+
+    if inner.kind ≡ "slice" and inner.elem ≢ null {
+        return "slc_§"(short_type_tag(env, inner.elem))
+    }
+
+    if inner.kind ≡ "tuple" {
+        mut list<string> parts ← []
+
+        for from inner.type_args let ta {
+            parts.append(short_type_tag(env, ta))
+        }
+
+        return "tup_§"(parts.join("_"))
+    }
+
+    if inner.kind ≡ "adt" and inner.adt_def_id ≽ 0 {
+        let string tkey ← "§"(inner.adt_def_id)
+
+        if env.type_paths.has(tkey) {
+            let string full ← ir_decode.strip_inst_suffix(env.type_paths[tkey])
+            let list<string> segs ← full.split("::")
+            let string tail ← when segs.length() ≻ 0 then segs[segs.length() - 1] else "t§"(inner.adt_def_id)
+            let string cleaned ← type_lower.sanitize_ident(tail, "t§"(inner.adt_def_id))
+
+            if cleaned.starts_with("{") or cleaned.contains("closure") or cleaned.contains("Closure") {
+                return "cl§"(inner.adt_def_id)
+            }
+
+            if inner.type_args.length() ≻ 0 {
+                mut list<string> ap ← [cleaned]
+
+                for from inner.type_args let ta {
+                    ap.append(short_type_tag(env, ta))
+                }
+
+                return ap.join("_")
+            }
+
+            return cleaned
+        }
+
+        return "t§"(inner.adt_def_id)
+    }
+
+    if inner.is_dyn_trait {
+        return "dyn§"(inner.dyn_trait_id)
+    }
+
+    return "x"
+}
+
+fn ir_type_spec_key(ir_decode.IrType ty) → string {
+    mut list<string> parts ← [ty.kind, ty.scalar_name, "§"(ty.adt_def_id), ty.builtin, ty.raw_kind, when ty.is_mut then "M" else "I", when ty.is_dyn_trait then "D§"(ty.dyn_trait_id) else "", when ty.has_array_len then "N§"(ty.array_len) else "", when ty.type_var_db ≽ 0 or ty.type_var_index ≽ 0 then "V§_§"(ty.type_var_db, ty.type_var_index) else ""]
+
+    if ty.elem ≢ null {
+        parts.append("E(§)"(ir_type_spec_key(ty.elem)))
+    }
+
+    if ty.type_args.length() ≻ 0 {
+        mut list<string> tparts ← []
+
+        for from ty.type_args let arg {
+            tparts.append(ir_type_spec_key(arg))
+        }
+
+        parts.append("A[§]"(tparts.join(",")))
+    }
+
+    if ty.const_args.length() ≻ 0 {
+        parts.append("C[§]"(ty.const_args.join(",")))
+    }
+
+    return parts.join(":")
+}
+
+@ public
+fn build_spec_key(int fun_def_id, list<ir_decode.IrType> type_args, list<CallbackBinding> cb_bindings) → string {
+    if type_args.length() ≡ 0 and cb_bindings.length() ≡ 0 {
+        return "§"(fun_def_id)
+    }
+
+    mut list<string> parts ← ["§"(fun_def_id)]
+
+    for from type_args let ta {
+        parts.append("T:§"(ir_type_spec_key(ta)))
+    }
+
+    for from cb_bindings let cb {
+        parts.append("CB:§:§:§"(cb.param_index, cb.closure_type_id, cb.call_fun_id))
+    }
+
+    return parts.join("|")
+}
+
+@ public
+fn build_spec_faber_name(string base_name, ir_decode.IrEnv env, list<ir_decode.IrType> type_args, list<CallbackBinding> cb_bindings) → string {
+    if type_args.length() ≡ 0 and cb_bindings.length() ≡ 0 {
+        return base_name
+    }
+
+    mut list<string> tags ← []
+
+    for from type_args let ta {
+        tags.append(short_type_tag(env, ta))
+    }
+
+    if cb_bindings.length() ≻ 0 {
+        mut list<string> cb_ids ← ["cb"]
+
+        for from cb_bindings let cb {
+            cb_ids.append("§"(cb.closure_type_id))
+        }
+
+        tags.append(cb_ids.join("_"))
+    }
+
+    return "§__§"(base_name, tags.join("_"))
+}
+
+@ public
+fn extract_closure_call_fun_id(ir_decode.IrEnv env, int impl_id) → int {
+    if impl_id ≺ 0 then return -1
+
+    let string ik ← "§"(impl_id)
+
+    if env.traits.impl_method_fun_ids.has(ik) {
+        let list<int> mfids ← env.traits.impl_method_fun_ids[ik]
+
+        if mfids.length() ≻ 0 and mfids[0] ≽ 0 {
+            return mfids[0]
+        }
+    }
+
+    return -1
+}
+
+@ public
+fn find_closure_impl_for_type(ir_decode.IrEnv env, int closure_type_id, string want_kind) → int {
+    if closure_type_id ≺ 0 then return -1
+
+    mut int fallback_id ← -1
+    let list<string> impl_keys ← sort via asc from env.traits.impl_trait_ids.keys()
+
+    for from impl_keys let ik {
+        if ¬ (env.traits.impl_is_local.get(ik) ⁇ false) then continue
+
+        if ¬ env.traits.impl_self_tys.has(ik) then continue
+
+        let ir_decode.IrType sty ← env.traits.impl_self_tys[ik]
+
+        if sty.kind ≢ "adt" or sty.adt_def_id ≢ closure_type_id then continue
+
+        let int tid ← env.traits.impl_trait_ids[ik]
+        let string tk ← "§"(tid)
+
+        if env.traits.trait_method_names.has(tk) {
+            for from env.traits.trait_method_names[tk] let mn {
+                if mn ≡ want_kind {
+                    return ik ↦ int ⊥ -1
+                }
+
+                if mn ≡ "call_mut" or mn ≡ "call_once" or mn ≡ "call" {
+                    fallback_id ← ik ↦ int ⊥ -1
+                }
+            }
+        }
+    }
+
+    return fallback_id
+}
+
+@ public
+fn resolve_closure_captures(mut ir_decode.IrEnv env, int param_index, int closure_type_id) → list<ClosureCapture> {
+    let ir_decode.IrTypeDecl ∪ none td ← ir_decode.get_type_decl(mut env, closure_type_id)
+
+    if td ≡ null then return []
+
+    mut list<ClosureCapture> caps ← []
+    mut int fi ← 0
+
+    for from td.fields let fld {
+        let bool is_mut_cap ← fld.ty.kind ≡ "ref" and fld.ty.is_mut
+        let ir_decode.IrType inner ← peel_ref_type(fld.ty)
+        caps.append(ClosureCapture { field_index ← fi, faber_name ← "cb§_c§"(param_index, fi), inner_ty ← inner, is_mut ← is_mut_cap })
+        fi ↑
+    }
+
+    return caps
+}
+
+@ public
+fn find_callback_for_param(list<CallbackBinding> cbs, int param_index) → CallbackBinding ∪ none {
+    for from cbs let cb {
+        if cb.param_index ≡ param_index then return cb
+    }
+
+    return null
+}
+
+@ public
+fn find_impl_for_trait_and_self(ir_decode.IrEnv env, int trait_id, ir_decode.IrType self_ty) → int {
+    let string tk ← "§"(trait_id)
+
+    if ¬ env.traits.impls_by_trait.has(tk) then return -1
+
+    let ir_decode.IrType want ← peel_ref_type(self_ty)
+
+    for from env.traits.impls_by_trait[tk] let iid {
+        let string ik ← "§"(iid)
+
+        if ¬ env.traits.impl_self_tys.has(ik) then continue
+
+        let ir_decode.IrType cand ← peel_ref_type(env.traits.impl_self_tys[ik])
+
+        if cand.kind ≡ "adt" and want.kind ≡ "adt" and cand.adt_def_id ≡ want.adt_def_id and cand.adt_def_id ≽ 0 {
+            return iid
+        }
+
+        if cand.kind ≡ "scalar" and want.kind ≡ "scalar" and cand.scalar_name ≡ want.scalar_name {
+            return iid
+        }
+    }
+
+    return -1
+}
+
+fn unresolved_diag(string item, string msg) → diagnostic.Diagnostic {
+    return ir_decode.lower_diag(REASON_UNRESOLVED_TRAIT, item, null, msg)
+}
+
+@ public
+fn resolve_trait_call(mut ir_decode.IrEnv env, ir_decode.IrCallInfo ci, list<ir_decode.IrType> type_subst, list<ir_decode.IrTraitRef> trait_subst, CallbackBinding ∪ none recv_cb, string caller_path) → ResolvedTraitCall {
+    let ir_decode.IrTraitRef ∪ none raw_tr ← ci.trait_ref
+
+    if raw_tr ≡ null {
+        let string msg ← "missing trait_ref metadata on trait call in `§`"(caller_path)
+        return ResolvedTraitCall { ok ← false, kind ← "error", target_fun_id ← -1, target_type_args ← [], target_trait_refs ← [], trait_path ← "", method_name ← "", callback ← null, error ← unresolved_diag(caller_path, msg) }
+    }
+
+    let ir_decode.IrTraitRef eff_tr ← subst_ir_trait_ref(raw_tr, trait_subst, type_subst)
+    let int trait_id ← when eff_tr.trait_id ≽ 0 then eff_tr.trait_id else raw_tr.trait_id
+    let string tpath ← trait_path_of(env, trait_id)
+    let bool is_loc_trait ← env.traits.trait_is_local.get("§"(trait_id)) ⁇ false
+    let string mname ← when ci.trait_method_id ≽ 0 then trait_method_name_of(env, trait_id, ci.trait_method_id) else ci.intrinsic_name
+
+    # Substitute call-site generics for the target method call.
+    mut list<ir_decode.IrType> call_tys ← []
+
+    for from ci.type_args let ta {
+        call_tys.append(subst_ir_type(ta, type_subst))
+    }
+
+    mut list<ir_decode.IrTraitRef> call_trs ← []
+
+    for from ci.trait_refs let ctr {
+        call_trs.append(subst_ir_trait_ref(ctr, trait_subst, type_subst))
+    }
+
+    # Case 1: Callback invocation (`FnMut::call_mut`, `FnOnce::call_once`, `Fn::call`)
+    # on a statically specialized closure parameter (both `&mut dyn FnMut` and `impl FnOnce`).
+    if recv_cb ≢ null and is_fn_trait_method(tpath, mname) {
+        return ResolvedTraitCall { ok ← true, kind ← "closure_call", target_fun_id ← recv_cb.call_fun_id, target_type_args ← [], target_trait_refs ← [], trait_path ← tpath, method_name ← mname, callback ← recv_cb, error ← null }
+    }
+
+    # Case 2: Concrete `TraitImpl` (either directly from call site or resolved via `Clause`).
+    if eff_tr.kind ≡ "trait_impl" and eff_tr.impl_id ≽ 0 {
+        let string ik ← "§"(eff_tr.impl_id)
+        let bool impl_is_loc ← env.traits.impl_is_local.get(ik) ⁇ false
+
+        if env.traits.impl_method_fun_ids.has(ik) {
+            let list<int> mfids ← env.traits.impl_method_fun_ids[ik]
+
+            if ci.trait_method_id ≽ 0 and ci.trait_method_id ≺ mfids.length() {
+                let int target_fid ← mfids[ci.trait_method_id]
+
+                if target_fid ≽ 0 and (impl_is_loc or env.fun_is_local.get("§"(target_fid)) ⁇ false) and env.fun_has_body.get("§"(target_fid)) ⁇ false {
+                    return ResolvedTraitCall { ok ← true, kind ← "local_fun", target_fun_id ← target_fid, target_type_args ← call_tys, target_trait_refs ← call_trs, trait_path ← tpath, method_name ← mname, callback ← null, error ← null }
+                }
+            }
+        }
+    }
+
+    # Case 3: Standard helper traits (`AsRef`, `Into`, `From`, `Clone`, `PartialEq`, `fmt::Write`).
+    if is_std_helper_trait_method(tpath, mname, is_loc_trait) {
+        return ResolvedTraitCall { ok ← true, kind ← "std_trait_op", target_fun_id ← -1, target_type_args ← call_tys, target_trait_refs ← call_trs, trait_path ← tpath, method_name ← mname, callback ← null, error ← null }
+    }
+
+    # Case 4: Fallback lookup by concrete `trait_id` + `Self` type argument.
+    if eff_tr.trait_type_args.length() ≽ 1 {
+        let int matched_impl ← find_impl_for_trait_and_self(env, trait_id, eff_tr.trait_type_args[0])
+
+        if matched_impl ≽ 0 and env.traits.impl_method_fun_ids.has("§"(matched_impl)) {
+            let string mik ← "§"(matched_impl)
+            let bool m_impl_is_loc ← env.traits.impl_is_local.get(mik) ⁇ false
+            let list<int> mfids ← env.traits.impl_method_fun_ids[mik]
+
+            if ci.trait_method_id ≽ 0 and ci.trait_method_id ≺ mfids.length() {
+                let int target_fid ← mfids[ci.trait_method_id]
+
+                if target_fid ≽ 0 and (m_impl_is_loc or env.fun_is_local.get("§"(target_fid)) ⁇ false) and env.fun_has_body.get("§"(target_fid)) ⁇ false {
+                    return ResolvedTraitCall { ok ← true, kind ← "local_fun", target_fun_id ← target_fid, target_type_args ← call_tys, target_trait_refs ← call_trs, trait_path ← tpath, method_name ← mname, callback ← null, error ← null }
+                }
+            }
+        }
+    }
+
+    # Case 5: Unresolvable `Clause` / `Dyn` / `TraitImpl` dispatch -> fail closed.
+    let string msg ← "unresolvable trait dispatch `§::§` (kind=`§`) in `§`"(tpath, mname, eff_tr.kind, caller_path)
+    return ResolvedTraitCall { ok ← false, kind ← "error", target_fun_id ← -1, target_type_args ← [], target_trait_refs ← [], trait_path ← tpath, method_name ← mname, callback ← null, error ← unresolved_diag(caller_path, msg) }
+}
