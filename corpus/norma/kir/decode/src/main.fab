@@ -5,12 +5,14 @@ locale = "en"
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:kir" let kir
-import from "norma:kir/target" let target
-import from "norma:sexp" let sexp
-import from "norma:value" let value
+import from "norma:kir"
+import from "norma:kir/target"
+import from "norma:sexp"
+import from "norma:value"
 
-fn descriptor() → string ∴ «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[1,2,18446744073709551615],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[{"elem":"i4","bits":4,"acc":"i32","tier":"default","shape":{"m":8,"n":8,"k":8},"precision":"exact"},{"elem":"f32","bits":32,"acc":"f32","tier":"relaxed","shape":{"m":8,"n":8,"k":8},"precision":"nvidia_tf32"}],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":["scan","dot"]}»
+fn descriptor() → string {
+    return «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[1,2,18446744073709551615],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[{"elem":"i4","bits":4,"acc":"i32","tier":"default","shape":{"m":8,"n":8,"k":8},"precision":"exact"},{"elem":"f32","bits":32,"acc":"f32","tier":"relaxed","shape":{"m":8,"n":8,"k":8},"precision":"nvidia_tf32"}],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":["scan","dot"]}»
+}
 
 fn limits() → kir.KirLimits {
     let _ wire ← sexp.Limits { bytes ← 16384, nodes ← 4096, children ← 4096, atom_bytes ← 4096, depth ← 128 }
@@ -24,11 +26,21 @@ fn envelope(string desc, string schema) → string {
 
 fn classify_error(target.TargetError err) → string {
     match err {
-        case Malformed let ? ∴ "malformed"
-        case UnsupportedSchema let ? ∴ "schema"
-        case LimitExceeded let ? ∴ "limit"
-        case InvalidReference let ? ∴ "reference"
-        case UnsupportedConstruct let ? ∴ "construct"
+        case Malformed let ? {
+            return "malformed"
+        }
+        case UnsupportedSchema let ? {
+            return "schema"
+        }
+        case LimitExceeded let ? {
+            return "limit"
+        }
+        case InvalidReference let ? {
+            return "reference"
+        }
+        case UnsupportedConstruct let ? {
+            return "construct"
+        }
     }
 }
 
@@ -37,7 +49,9 @@ fn outcome(string source, kir.KirLimits budget) → string {
         kir.decode(source ↦ list<b8>, budget)
         return "ok"
     }
-    catch err { return classify_error(err) }
+    catch err {
+        return classify_error(err)
+    }
 }
 
 fn target_outcome(string source, int bytes, int depth) → string {
@@ -45,7 +59,9 @@ fn target_outcome(string source, int bytes, int depth) → string {
         target.decode(source, bytes, depth)
         return "ok"
     }
-    catch err { return classify_error(err) }
+    catch err {
+        return classify_error(err)
+    }
 }
 
 main {
@@ -102,16 +118,72 @@ main {
         assert value.is_list(fragment_value)
         let list<value> fragments ↤ fragment_value ⊥ empty
         assert fragments.length() ≡ 2
-        assert (value.get(fragments[0], "elem") ↦ string ⊥ "") ≡ "i4"
-        assert (value.get(fragments[1], "precision") ↦ string ⊥ "") ≡ "nvidia_tf32"
+        assert value.get(fragments[0], "elem") ↦ string ⊥ "" ≡ "i4"
+        assert value.get(fragments[1], "precision") ↦ string ⊥ "" ≡ "nvidia_tf32"
         let value feature_value ← value.get(root, "features")
         assert value.is_list(feature_value)
         let list<value> features ↤ feature_value ⊥ empty
         assert features.length() ≡ 2
-        assert (features[0] ↦ string ⊥ "") ≡ "scan"
-        assert (features[1] ↦ string ⊥ "") ≡ "dot"
+        assert features[0] ↦ string ⊥ "" ≡ "scan"
+        assert features[1] ↦ string ⊥ "" ≡ "dot"
+        let target.Target typed ← target.decode_target(desc, 4096, 16)
+        assert typed.schema ≡ 1
+        assert typed.id ≡ "metal"
+        assert typed.kind ≡ "metal"
+        assert typed.subgroup_width ≡ 32
+        assert typed.max_workgroup ≡ 1024
+        assert typed.max_grid.length() ≡ 3
+        let inf expected_u64_max ← 4294967295
+        assert typed.max_grid[2] ≡ expected_u64_max * 4294967296 + expected_u64_max
+        assert typed.shared_bytes ≡ 32768
+        assert typed.shared_banks ≡ null
+        assert typed.shared_pad ≡ 0
+        assert typed.vector_width_bytes ≡ 16
+        assert typed.vector_align ≡ "element"
+        assert ¬ typed.uniform_control_required
+        assert typed.fragments.length() ≡ 2
+        assert typed.fragments[0].elem ≡ "i4"
+        assert typed.fragments[0].bits ≡ 4
+        assert typed.fragments[0].acc ≡ "i32"
+        assert typed.fragments[0].tier ≡ "default"
+        assert typed.fragments[0].shape.m ≡ 8
+        assert typed.fragments[0].shape.n ≡ 8
+        assert typed.fragments[0].shape.k ≡ 8
+        assert typed.fragments[0].precision ≡ "exact"
+        assert typed.fragments[1].precision ≡ "nvidia_tf32"
+        assert typed.routines.length() ≡ 0
+        assert typed.math_library ≡ "metal-precise-fast"
+        assert typed.fill.grid_partial_cap ≡ 1024
+        assert typed.fill.gemv_rows_per_workgroup ≡ 8
+        assert typed.max_private_bytes ≡ null
+        assert typed.features.length() ≡ 2
+        assert target.has_feature(typed, "scan")
+        assert target.has_feature(typed, "dot")
+        assert ¬ target.has_feature(typed, "float64")
+        let string rich_desc ← desc.replace(«"shared_banks":null», «"shared_banks":{"count":32,"width_bytes":4}»).replace(«"routines":[]», «"routines":[{"op":"gemm","elem":"f32","provider":"accelerate","min_work":18446744073709551615}]»).replace(«"max_private_bytes":null», «"max_private_bytes":65536»)
+        let target.Target rich ← kir.decode_target(rich_desc, 4096, 16)
+        assert rich.shared_banks ≢ null
+
+        if rich.shared_banks ≢ null {
+            assert rich.shared_banks.count ≡ 32
+            assert rich.shared_banks.width_bytes ≡ 4
+        }
+
+        assert rich.routines.length() ≡ 1
+        assert rich.routines[0].op ≡ "gemm"
+        assert rich.routines[0].elem ≡ "f32"
+        assert rich.routines[0].provider ≡ "accelerate"
+        assert rich.routines[0].min_work ≡ expected_u64_max * 4294967296 + expected_u64_max
+        assert rich.max_private_bytes ≢ null
+
+        if rich.max_private_bytes ≢ null {
+            let inf expected_priv ← 65536
+            assert rich.max_private_bytes ≡ expected_priv
+        }
     }
-    catch err { panic "KIR decode failed" }
+    catch err {
+        panic "KIR decode failed"
+    }
 }
 
 +++ text stdout

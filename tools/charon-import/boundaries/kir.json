@@ -1,79 +1,79 @@
 {
   "bindings": [
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "ScalarType",
       "kind": "enum",
-      "norma_backing": "norma:kir/program",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::ScalarType",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "VectorWidth",
       "kind": "enum",
-      "norma_backing": "norma:kir/program",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::VectorWidth",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "AccessWidth",
       "kind": "enum",
-      "norma_backing": "norma:kir/body",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::AccessWidth",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "PackedType",
       "kind": "struct",
-      "norma_backing": "norma:kir/program",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::Packed",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "RecordLayout",
       "kind": "struct",
-      "norma_backing": "norma:kir/program",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::Record",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "RecordField",
       "kind": "struct",
-      "norma_backing": "norma:kir/program",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::Field",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "KirType",
       "kind": "union",
-      "norma_backing": "norma:kir/program",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::Type",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "DECIMAL128_BYTES",
       "kind": "const",
-      "norma_backing": "none",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::types::DECIMAL128_BYTES",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "Access",
       "kind": "enum",
       "norma_backing": "norma:kir/program",
@@ -82,7 +82,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "AlignFact",
       "kind": "struct",
       "norma_backing": "norma:kir/program",
@@ -91,7 +91,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "Param",
       "kind": "struct",
       "norma_backing": "norma:kir/program",
@@ -100,7 +100,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "Extent",
       "kind": "struct",
       "norma_backing": "norma:kir/program",
@@ -109,7 +109,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "ConstantSlot",
       "kind": "struct",
       "norma_backing": "norma:kir/program",
@@ -118,7 +118,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "Scratch",
       "kind": "struct",
       "norma_backing": "norma:kir/program",
@@ -127,7 +127,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "ScratchInit",
       "kind": "enum",
       "norma_backing": "norma:kir/program",
@@ -136,7 +136,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "Launch",
       "kind": "struct",
       "norma_backing": "norma:kir/program",
@@ -145,7 +145,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "Determinism",
       "kind": "enum",
       "norma_backing": "norma:kir/program",
@@ -154,7 +154,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "KernelDomain",
       "kind": "enum",
       "norma_backing": "norma:kir/program",
@@ -163,7 +163,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/program",
       "faber_symbol": "Program",
       "kind": "struct",
       "norma_backing": "norma:kir/program",
@@ -172,7 +172,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/target",
       "faber_symbol": "Target",
       "kind": "struct",
       "norma_backing": "norma:kir/target",
@@ -181,7 +181,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/target",
       "faber_symbol": "TargetKind",
       "kind": "enum",
       "norma_backing": "norma:kir/target",
@@ -190,16 +190,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
-      "faber_symbol": "MathLibrary",
-      "kind": "enum",
-      "norma_backing": "norma:kir/target",
-      "rust_crate": "radix-kir",
-      "rust_symbol": "radix_kir::target::MathLibrary",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "UnaryOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -208,7 +199,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "BinaryOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -217,7 +208,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "WordOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -226,7 +217,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "CompareOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -235,7 +226,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "StorePolicy",
       "kind": "struct",
       "norma_backing": "norma:kir/body",
@@ -244,7 +235,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "Rounding",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -253,7 +244,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "FloatBits",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -262,7 +253,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "DecimalOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -271,16 +262,16 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "DecimalRounding",
       "kind": "enum",
-      "norma_backing": "norma:kir/body",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::decimal::DecimalRounding",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "MathOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -289,25 +280,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
-      "faber_symbol": "TileOp",
-      "kind": "enum",
-      "norma_backing": "norma:kir/body",
-      "rust_crate": "radix-kir",
-      "rust_symbol": "radix_kir::ir::Stmt",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_types",
-      "faber_symbol": "CoopOp",
-      "kind": "enum",
-      "norma_backing": "norma:kir/body",
-      "rust_crate": "radix-kir",
-      "rust_symbol": "radix_kir::ir::Stmt",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "AtomicOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -316,7 +289,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "FoldOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -325,7 +298,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "ScanOp",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -334,7 +307,7 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/body",
       "faber_symbol": "ScanTotal",
       "kind": "enum",
       "norma_backing": "norma:kir/body",
@@ -343,62 +316,62 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "FAULT_FATAL_BOUNDS",
       "kind": "const",
-      "norma_backing": "none",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::ir::FAULT_FATAL_BOUNDS",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "FAULT_FATAL_ARITHMETIC",
       "kind": "const",
-      "norma_backing": "none",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::ir::FAULT_FATAL_ARITHMETIC",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "FAULT_FATAL_GATHER_BOUNDS",
       "kind": "const",
-      "norma_backing": "none",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::ir::FAULT_FATAL_GATHER_BOUNDS",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "FAULT_FATAL_GATHER_SIGNED_BOUNDS",
       "kind": "const",
-      "norma_backing": "none",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::ir::FAULT_FATAL_GATHER_SIGNED_BOUNDS",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT",
       "kind": "const",
-      "norma_backing": "none",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::ir::FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_types",
+      "faber_module": "faber:kir/types",
       "faber_symbol": "KIR_SCHEMA_VERSION",
       "kind": "const",
-      "norma_backing": "norma:kir",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::program_codec::SCHEMA_VERSION",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_decode",
-      "faber_symbol": "decode_kir",
+      "faber_module": "faber:kir",
+      "faber_symbol": "decode",
       "kind": "fn",
       "norma_backing": "norma:kir",
       "rust_crate": "radix-kir",
@@ -406,8 +379,8 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_decode",
-      "faber_symbol": "decode_kir_bounded",
+      "faber_module": "faber:kir",
+      "faber_symbol": "decode_programs",
       "kind": "fn",
       "norma_backing": "norma:kir",
       "rust_crate": "radix-kir",
@@ -415,26 +388,17 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_decode",
-      "faber_symbol": "extract_kir_section",
+      "faber_module": "faber:ir/wire",
+      "faber_symbol": "parse_kir",
       "kind": "fn",
-      "norma_backing": "norma:ir/document",
-      "rust_crate": "radix-kir",
-      "rust_symbol": "radix_kir::program_codec::decode_program",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_decode",
-      "faber_symbol": "parse_kir_sexp",
-      "kind": "fn",
-      "norma_backing": "norma:sexp",
+      "norma_backing": "norma:ir/wire",
       "rust_crate": "radix-kir",
       "rust_symbol": "radix_kir::program_codec::Parser",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_decode",
-      "faber_symbol": "KirDecodeError",
+      "faber_module": "faber:kir/target",
+      "faber_symbol": "TargetError",
       "kind": "struct",
       "norma_backing": "norma:kir/target",
       "rust_crate": "radix-kir",
@@ -442,111 +406,21 @@
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_decode",
-      "faber_symbol": "DecodedDocument",
-      "kind": "struct",
-      "norma_backing": "norma:kir",
+      "faber_module": "faber:kir/types",
+      "faber_symbol": "DECIMAL_STORED_SCALE",
+      "kind": "const",
+      "norma_backing": "norma:kir/types",
       "rust_crate": "radix-kir",
-      "rust_symbol": "radix_kir::program::Program",
+      "rust_symbol": "radix_kir::decimal::STORED_SCALE",
       "status": "bound"
     },
     {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "MathOpInfo",
+      "faber_module": "faber:kir/body",
+      "faber_symbol": "Body",
       "kind": "struct",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::Function",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "list_math_ops",
-      "kind": "fn",
-      "norma_backing": "none",
+      "norma_backing": "norma:kir/body",
       "rust_crate": "radix-kir",
-      "rust_symbol": "radix_kir::ir::MathFn",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "list_expansion_ops",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::Function::ALL",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "lookup_math_op",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::Function::name",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "arity_of",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::Function::arity",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "ulp_bound",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::bounds::bound",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "has_f64_expansion",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::Function::expand_f64",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "math_lowering_hint",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::Function",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "math_ir_ty_info",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::ir::Ty",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "math_ir_op_arity",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::ir::Op",
-      "status": "bound"
-    },
-    {
-      "faber_module": "shared_kir:kir_math",
-      "faber_symbol": "math_ir_cmp_ptx_pred",
-      "kind": "fn",
-      "norma_backing": "none",
-      "rust_crate": "radix-kir-math",
-      "rust_symbol": "radix_kir_math::ir::Cmp",
+      "rust_symbol": "radix_kir::ir::Stmt",
       "status": "bound"
     }
   ],
@@ -555,12 +429,11 @@
     "#675"
   ],
   "format": "charon-import-boundary-v1",
-  "package": "emitter-shared-kir",
-  "package_path": "tools/emitter-shared-kir",
-  "provider": "shared_kir",
+  "package": "norma",
+  "package_path": "lib/norma/src/kir",
+  "provider": "faber_kir",
   "schema_version": 1,
   "source_crates": [
-    "radix-kir",
-    "radix-kir-math"
+    "radix-kir"
   ]
 }

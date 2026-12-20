@@ -1,0 +1,423 @@
++++ toml
+locale = "en"
+
++++ faber
+# Target-neutral KIR IR constants, scalar/type layout model, and fault codes.
+#
+# Public import: import from "norma:kir/types" let types
+# Depends on: none
+#
+# Contains only target-neutral KIR IR facts (no backend lowering tables).
+
+@ public
+const int KIR_SCHEMA_VERSION = 1
+
+@ public
+const int DECIMAL128_BYTES = 24
+
+@ public
+const int DECIMAL_STORED_SCALE = 8
+
+@ public
+const int FAULT_FATAL_BOUNDS = 2147483649
+
+@ public
+const int FAULT_FATAL_ARITHMETIC = 2147483650
+
+@ public
+const int FAULT_FATAL_GATHER_BOUNDS = 2147483651
+
+@ public
+const int FAULT_FATAL_GATHER_SIGNED_BOUNDS = 2147483652
+
+@ public
+const int FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT = 2147483653
+
+@ public
+enum ScalarType {
+    F32,
+    F64,
+    F16,
+    Bf16,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    Bool,
+    B8,
+    B16,
+    B32,
+    B64
+}
+
+@ public
+enum VectorWidth {
+    W2,
+    W4
+}
+
+@ public
+enum AccessWidth {
+    W1,
+    W2,
+    W4
+}
+
+@ public
+enum DecimalRounding {
+    Trunc,
+    Floor,
+    Ceil,
+    HalfEven
+}
+
+@ public
+class PackedType {
+    let int bits
+    let int block
+}
+
+@ public
+class RecordField {
+    let string name
+    let int offset
+    let int size_bytes
+    let int align_bytes
+    let bool mentions_f64
+}
+
+@ public
+class RecordLayout {
+    let string name
+    let int size
+    let int align
+    let list<RecordField> fields
+}
+
+@ public
+union KirType {
+    Scalar {
+        ScalarType scalar
+    },
+    Vector {
+        ScalarType elem
+        VectorWidth width
+    },
+    Record {
+        RecordLayout layout
+    },
+    Decimal128,
+    Packed {
+        PackedType packed
+    }
+}
+
+@ public
+fn parse_scalar_type(string name) → ScalarType ∪ none {
+    switch name {
+        case "f32" then return F32
+        case "F32" then return F32
+        case "f64" then return F64
+        case "F64" then return F64
+        case "f16" then return F16
+        case "F16" then return F16
+        case "bf16" then return Bf16
+        case "Bf16" then return Bf16
+        case "i8" then return I8
+        case "I8" then return I8
+        case "i16" then return I16
+        case "I16" then return I16
+        case "i32" then return I32
+        case "I32" then return I32
+        case "i64" then return I64
+        case "I64" then return I64
+        case "u8" then return U8
+        case "U8" then return U8
+        case "u16" then return U16
+        case "U16" then return U16
+        case "u32" then return U32
+        case "U32" then return U32
+        case "u64" then return U64
+        case "U64" then return U64
+        case "bool" then return Bool
+        case "Bool" then return Bool
+        case "b8" then return B8
+        case "B8" then return B8
+        case "b16" then return B16
+        case "B16" then return B16
+        case "b32" then return B32
+        case "B32" then return B32
+        case "b64" then return B64
+        case "B64" then return B64
+        default then return null
+    }
+}
+
+@ public
+fn scalar_canonical_name(ScalarType sc) → string {
+    match sc {
+        case F32 then return "f32"
+        case F64 then return "f64"
+        case F16 then return "f16"
+        case Bf16 then return "bf16"
+        case I8 then return "i8"
+        case I16 then return "i16"
+        case I32 then return "i32"
+        case I64 then return "i64"
+        case U8 then return "u8"
+        case U16 then return "u16"
+        case U32 then return "u32"
+        case U64 then return "u64"
+        case Bool then return "bool"
+        case B8 then return "b8"
+        case B16 then return "b16"
+        case B32 then return "b32"
+        case B64 then return "b64"
+    }
+}
+
+@ public
+fn scalar_wire_name(ScalarType sc) → string {
+    match sc {
+        case F32 then return "F32"
+        case F64 then return "F64"
+        case F16 then return "F16"
+        case Bf16 then return "Bf16"
+        case I8 then return "I8"
+        case I16 then return "I16"
+        case I32 then return "I32"
+        case I64 then return "I64"
+        case U8 then return "U8"
+        case U16 then return "U16"
+        case U32 then return "U32"
+        case U64 then return "U64"
+        case Bool then return "Bool"
+        case B8 then return "B8"
+        case B16 then return "B16"
+        case B32 then return "B32"
+        case B64 then return "B64"
+    }
+}
+
+@ public
+fn scalar_size_bytes(ScalarType sc) → int {
+    match sc {
+        case I8 then return 1
+        case U8 then return 1
+        case Bool then return 1
+        case B8 then return 1
+        case F16 then return 2
+        case Bf16 then return 2
+        case I16 then return 2
+        case U16 then return 2
+        case B16 then return 2
+        case F32 then return 4
+        case I32 then return 4
+        case U32 then return 4
+        case B32 then return 4
+        case F64 then return 8
+        case I64 then return 8
+        case U64 then return 8
+        case B64 then return 8
+    }
+}
+
+@ public
+fn scalar_is_float(ScalarType sc) → bool {
+    match sc {
+        case F32 then return true
+        case F64 then return true
+        case F16 then return true
+        case Bf16 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn scalar_is_signed_int(ScalarType sc) → bool {
+    match sc {
+        case I8 then return true
+        case I16 then return true
+        case I32 then return true
+        case I64 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn scalar_is_unsigned_int(ScalarType sc) → bool {
+    match sc {
+        case U8 then return true
+        case U16 then return true
+        case U32 then return true
+        case U64 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn scalar_is_int(ScalarType sc) → bool {
+    return scalar_is_signed_int(sc) or scalar_is_unsigned_int(sc)
+}
+
+@ public
+fn scalar_is_raw_bits(ScalarType sc) → bool {
+    match sc {
+        case B8 then return true
+        case B16 then return true
+        case B32 then return true
+        case B64 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn vector_lanes(VectorWidth w) → int {
+    match w {
+        case VectorWidth.W2 then return 2
+        case VectorWidth.W4 then return 4
+    }
+}
+
+@ public
+fn access_lanes(AccessWidth w) → int {
+    match w {
+        case AccessWidth.W1 then return 1
+        case AccessWidth.W2 then return 2
+        case AccessWidth.W4 then return 4
+    }
+}
+
+@ public
+fn kir_type_size_bytes(KirType ty) → int {
+    match ty {
+        case Scalar let sc then return scalar_size_bytes(sc)
+        case Vector let elem, width then return scalar_size_bytes(elem) * vector_lanes(width)
+        case Record let layout then return layout.size
+        case Decimal128 then return DECIMAL128_BYTES
+        case Packed let packed then return (packed.bits * packed.block + 7) / 8
+    }
+}
+
+@ public
+fn kir_type_align_bytes(KirType ty) → int {
+    match ty {
+        case Scalar let sc then return scalar_size_bytes(sc)
+        case Vector let elem, width then return scalar_size_bytes(elem) * vector_lanes(width)
+        case Record let layout then return layout.align
+        case Decimal128 then return 8
+        case Packed let ? then return 1
+    }
+}
+
+@ public
+fn kir_type_mentions_f64(KirType ty) → bool {
+    match ty {
+        case Scalar let sc then return sc ≡ F64
+        case Vector let elem, ? then return elem ≡ F64
+        case Record let layout {
+            for from layout.fields let field {
+                if field.mentions_f64 then return true
+            }
+
+            return false
+        }
+        case Decimal128 then return false
+        case Packed let ? then return false
+    }
+}
+
+@ public
+fn decimal_rounding_code(DecimalRounding mode) → int {
+    match mode {
+        case Trunc then return 0
+        case Floor then return 1
+        case Ceil then return 2
+        case HalfEven then return 3
+    }
+}
+
+@ public
+fn fault_code_name(int code) → string {
+    switch code {
+        case 2147483649 then return "FAULT_FATAL_BOUNDS"
+        case 2147483650 then return "FAULT_FATAL_ARITHMETIC"
+        case 2147483651 then return "FAULT_FATAL_GATHER_BOUNDS"
+        case 2147483652 then return "FAULT_FATAL_GATHER_SIGNED_BOUNDS"
+        case 2147483653 then return "FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT"
+        default then return "FAULT_RECOVERABLE"
+    }
+}
+
++++ faber test
+import from "./types" let kt
+
+fn scalar_is(kt.ScalarType ∪ none opt, kt.ScalarType expected) → bool {
+    if opt ≢ null then return opt ≡ expected
+
+    return false
+}
+
+describe "kir types neutral helpers" {
+    test "parses canonical and wire scalar spellings" {
+        assert scalar_is(kt.parse_scalar_type("f32"), kt.ScalarType.F32)
+        assert scalar_is(kt.parse_scalar_type("F64"), kt.ScalarType.F64)
+        assert scalar_is(kt.parse_scalar_type("bf16"), kt.ScalarType.Bf16)
+        assert scalar_is(kt.parse_scalar_type("B32"), kt.ScalarType.B32)
+        assert kt.parse_scalar_type("bogus") ≡ null
+        assert kt.scalar_canonical_name(kt.ScalarType.Bf16) ≡ "bf16"
+        assert kt.scalar_wire_name(kt.ScalarType.U64) ≡ "U64"
+    }
+
+    test "classifies scalar families" {
+        assert kt.scalar_is_float(kt.ScalarType.F16)
+        assert kt.scalar_is_float(kt.ScalarType.Bf16)
+        assert ¬ kt.scalar_is_float(kt.ScalarType.I32)
+        assert kt.scalar_is_signed_int(kt.ScalarType.I64)
+        assert kt.scalar_is_unsigned_int(kt.ScalarType.U8)
+        assert kt.scalar_is_int(kt.ScalarType.U32)
+        assert kt.scalar_is_raw_bits(kt.ScalarType.B64)
+        assert ¬ kt.scalar_is_int(kt.ScalarType.B32)
+    }
+
+    test "computes neutral sizes, alignments, and f64 containment" {
+        let kt.KirType f16_ty ← variant Scalar { scalar ← kt.ScalarType.F16 }
+        let kt.KirType v4_f32 ← variant Vector { elem ← kt.ScalarType.F32, width ← kt.VectorWidth.W4 }
+        let kt.KirType v2_f64 ← variant Vector { elem ← kt.ScalarType.F64, width ← kt.VectorWidth.W2 }
+        let kt.KirType dec_ty ← variant Decimal128
+        let kt.KirType q4_ty ← variant Packed { packed ← kt.PackedType { bits ← 4, block ← 32 } }
+        let kt.KirType rec_ty ← variant Record { layout ← kt.RecordLayout { name ← "Pair", size ← 16, align ← 8, fields ← [kt.RecordField { name ← "x", offset ← 0, size_bytes ← 8, align_bytes ← 8, mentions_f64 ← true }] } }
+        assert kt.kir_type_size_bytes(f16_ty) ≡ 2
+        assert kt.kir_type_size_bytes(v4_f32) ≡ 16
+        assert kt.kir_type_align_bytes(v4_f32) ≡ 16
+        assert kt.kir_type_size_bytes(dec_ty) ≡ 24
+        assert kt.kir_type_align_bytes(dec_ty) ≡ 8
+        assert kt.kir_type_size_bytes(q4_ty) ≡ 16
+        assert kt.kir_type_size_bytes(rec_ty) ≡ 16
+        assert kt.kir_type_align_bytes(rec_ty) ≡ 8
+        assert kt.kir_type_mentions_f64(v2_f64)
+        assert kt.kir_type_mentions_f64(rec_ty)
+        assert ¬ kt.kir_type_mentions_f64(v4_f32)
+        assert ¬ kt.kir_type_mentions_f64(dec_ty)
+    }
+
+    test "maps fault codes and decimal rounding modes" {
+        assert kt.KIR_SCHEMA_VERSION ≡ 1
+        assert kt.DECIMAL128_BYTES ≡ 24
+        assert kt.DECIMAL_STORED_SCALE ≡ 8
+        assert kt.fault_code_name(kt.FAULT_FATAL_BOUNDS) ≡ "FAULT_FATAL_BOUNDS"
+        assert kt.fault_code_name(kt.FAULT_FATAL_ARITHMETIC) ≡ "FAULT_FATAL_ARITHMETIC"
+        assert kt.fault_code_name(kt.FAULT_FATAL_GATHER_BOUNDS) ≡ "FAULT_FATAL_GATHER_BOUNDS"
+        assert kt.fault_code_name(kt.FAULT_FATAL_GATHER_SIGNED_BOUNDS) ≡ "FAULT_FATAL_GATHER_SIGNED_BOUNDS"
+        assert kt.fault_code_name(kt.FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT) ≡ "FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT"
+        assert kt.fault_code_name(7) ≡ "FAULT_RECOVERABLE"
+        assert kt.decimal_rounding_code(kt.DecimalRounding.Trunc) ≡ 0
+        assert kt.decimal_rounding_code(kt.DecimalRounding.Floor) ≡ 1
+        assert kt.decimal_rounding_code(kt.DecimalRounding.Ceil) ≡ 2
+        assert kt.decimal_rounding_code(kt.DecimalRounding.HalfEven) ≡ 3
+    }
+}
