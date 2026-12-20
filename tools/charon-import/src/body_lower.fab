@@ -5667,6 +5667,7 @@ fn maybe_hoist_fallthrough_switch(ir_decode.IrStmt st, list<ir_decode.IrStmt> re
     }
 
     if ¬ needs_variant_guard then return null
+
     mut int empty_idx ← -1
     mut int empty_count ← 0
     mut int bi ← 0
