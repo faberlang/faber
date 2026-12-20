@@ -1,0 +1,2072 @@
++++ toml
+locale = "en"
+
++++ faber
+# Checked scalar arithmetic lowering for `charon-import` (Issue #448).
+# Lowers explicit panic-on-overflow integer addition and subtraction
+# (`add_with_overflow`/`sub_with_overflow` + `Assert(Overflow)` and direct
+# `CheckedAdd`/`CheckedSub`/`Add(Checked)`/`Sub(Checked)`/`Add(Panic)`/`Sub(Panic)`)
+# on `u8..u64` and `i8..i64`, plus unsigned remainder (`Rem` on `u8..u64`) with
+# division/remainder-by-zero checks.
+#
+# Every lowered checked operation evaluates each operand once into a dedicated
+# temporary and binds the operation result through an explicit `trapping<W>`
+# store so intermediate overflow and zero-divisor traps are always observed at
+# the exact Rust operation boundary (never masked by Faber expression widening).
+# Fails closed with structured stage `"lower"` diagnostics on signed remainder,
+# unknown overflow policies, nontrivial `on_unwind` handlers, mixed widths,
+# unsupported widths/types, and unguarded `Rem(UB)` operations.
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+@ public
+const string FAILURE_CLASS_EXECUTION = "execution_failure"
+
+@ public
+const string OP_CHECKED_ADD = "checked_add"
+
+@ public
+const string OP_CHECKED_SUB = "checked_sub"
+
+@ public
+const string OP_UNSIGNED_REM = "unsigned_rem"
+
+@ public
+const string POLICY_TRAPPING = "trapping"
+
+const string INTRINSIC_ADD_OVF = "add_with_overflow"
+
+const string INTRINSIC_SUB_OVF = "sub_with_overflow"
+
+const string SLOT_SCALAR = "scalar"
+
+const string SLOT_OVF_TUPLE = "ovf_tuple"
+
+@ public
+class CheckedOpRecord {
+    let string op_kind
+    let string operator
+    let lower_scalar.ScalarType ty
+    let string policy
+    let string failure_class
+    let string lhs_temp
+    let string rhs_temp
+    let string result_temp
+}
+
+@ public
+class CheckedOperand {
+    let string kind
+    let lower_scalar.ScalarType ty
+    let string ∪ none literal
+    let string ∪ none local_name
+}
+
+@ public
+class CheckedStmt {
+    let string kind
+    let string ∪ none target_name
+    let CheckedOperand ∪ none rhs
+    let CheckedOpRecord ∪ none op
+    let CheckedOperand ∪ none lhs_op
+    let CheckedOperand ∪ none rhs_op
+    let lower_scalar.ScalarType ∪ none return_ty
+    let string ∪ none return_name
+}
+
+@ public
+class CheckedLocal {
+    let int local_id
+    let string faber_name
+    let string role
+    let lower_scalar.ScalarType ty
+    let bool is_assigned
+    let bool is_read
+}
+
+@ public
+class CheckedFn {
+    let string typed_id
+    let string faber_name
+    let bool is_public
+    let list<CheckedLocal> params
+    let list<CheckedLocal> locals
+    let lower_scalar.ScalarType return_ty
+    let string ∪ none return_slot_name
+    let list<CheckedStmt> stmts
+    let list<CheckedOpRecord> checked_ops
+    let naming.BodyNameTable body_names
+}
+
+@ public
+class CheckedLowerResult {
+    let bool ok
+    let CheckedFn ∪ none func
+    let string faber_source
+    let naming.BodyNameTable ∪ none body_names
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class SlotState {
+    let int local_id
+    let string faber_name
+    let string role
+    let string slot_kind
+    let lower_scalar.ScalarType ty
+    mut string life
+    mut bool is_assigned
+    mut bool is_read
+    mut bool is_zero_flag
+}
+
+class PendingOvfCall {
+    let int tuple_slot_id
+    let string op_kind
+    let string operator
+    let lower_scalar.ScalarType ty
+    let CheckedOperand lhs
+    let CheckedOperand rhs
+    let diagnostic.SourceLocation ∪ none source
+}
+
+class PendingZeroCheck {
+    let int flag_slot_id
+    let int rhs_local_id
+    let lower_scalar.ScalarType ty
+}
+
+class VerifiedTupleResult {
+    let lower_scalar.ScalarType ty
+    let string result_temp
+}
+
+class CheckedContext {
+    let string typed_id
+    let int arg_count
+    let lower_scalar.ScalarType return_ty
+    let naming.BodyNameTable body_names
+    let map<string, string> files
+    let map<string, string> intrinsics
+    let diagnostic.SourceLocation ∪ none fn_source
+    mut map<string, SlotState> states
+    mut list<int> local_order
+    mut map<string, bool> used_names
+    mut map<string, PendingOvfCall> pending_ovf
+    mut map<string, VerifiedTupleResult> verified_tuples
+    mut map<string, PendingZeroCheck> pending_zero
+    mut map<string, bool> zero_guarded
+    mut int temp_counter
+    mut list<CheckedStmt> stmts
+    mut list<CheckedOpRecord> checked_ops
+    mut bool returned
+}
+
+class SlotTypeDecode {
+    let string ∪ none slot_kind
+    let lower_scalar.ScalarType ∪ none ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class OperandDecode {
+    let CheckedOperand ∪ none op
+    let int ∪ none source_local_id
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BinOpSpec {
+    let string kind
+    let string op_kind
+    let string operator
+    let bool requires_zero_guard
+}
+
+class BinOpDecode {
+    let BinOpSpec ∪ none spec
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class ProjPlace {
+    let int local_id
+    let int ∪ none field_index
+    let lower_scalar.ScalarType ∪ none ty
+}
+
+class ProjPlaceDecode {
+    let ProjPlace ∪ none place
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class InitCheckedResult {
+    let CheckedContext ∪ none ctx
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn first_map_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn chk_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(lower_scalar.STAGE_LOWER, reason, item, source, message)
+}
+
+fn chk_fail(diagnostic.Diagnostic err) → CheckedLowerResult {
+    return CheckedLowerResult { ok ← false, func ← null, faber_source ← "", body_names ← null, error ← err }
+}
+
+@ public
+fn is_supported_checked_arith_type(string ty_name) → bool {
+    let lower_scalar.ScalarType ∪ none ty ← lower_scalar.scalar_type_from_name(ty_name)
+
+    if ty ≡ null then return false
+
+    return ty.kind ≡ "signed" or ty.kind ≡ "unsigned"
+}
+
+@ public
+fn is_supported_unsigned_rem_type(string ty_name) → bool {
+    let lower_scalar.ScalarType ∪ none ty ← lower_scalar.scalar_type_from_name(ty_name)
+
+    if ty ≡ null then return false
+
+    return ty.kind ≡ "unsigned"
+}
+
+@ public
+fn checked_op_failure_class(string op_kind) → string {
+    if op_kind ≡ OP_CHECKED_ADD or op_kind ≡ OP_CHECKED_SUB or op_kind ≡ OP_UNSIGNED_REM {
+        return FAILURE_CLASS_EXECUTION
+    }
+
+    return "unknown"
+}
+
+fn is_zero_literal(string ∪ none lit) → bool {
+    return lit ≢ null and lit ≡ "0"
+}
+
+fn extract_file_name(value item) → string {
+    let value name_val ← value.get(item, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_v ← value.get(name_val, "Local")
+
+        if local_v ⊨ string then return local_v ↦ string ⊥ ""
+
+        let value virt_v ← value.get(name_val, "Virtual")
+
+        if virt_v ⊨ string then return virt_v ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+fn build_file_map(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value files_val ← value.get(translated, "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn build_intrinsic_map(value translated) → map<string, string> {
+    mut map<string, string> intrinsics ← empty
+    let value funs_val ← value.get(translated, "fun_decls")
+
+    if funs_val ⊭ list<value> then return intrinsics
+
+    let list<value> funs ↤ funs_val ⊥ []
+
+    for from funs let slot {
+        let value ok_val ← value.get(slot, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let value intr_val ← value.get(value.get(ok_val, "body"), "Intrinsic")
+
+            if id_val ⊨ int and intr_val ⊨ map<string, value> {
+                let value name_val ← value.get(intr_val, "name")
+
+                if name_val ⊨ string {
+                    intrinsics["§"(id_val ↦ int ⊥ -1)] ← name_val ↦ string ⊥ ""
+                }
+            }
+        }
+    }
+
+    return intrinsics
+}
+
+fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none {
+    let value translated ← value.get(llbc_root, "translated")
+
+    if translated ⊭ map<string, value> then return null
+
+    let value funs_val ← value.get(translated, "fun_decls")
+
+    if funs_val ⊭ list<value> then return null
+
+    let list<value> funs ↤ funs_val ⊥ []
+
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ funs.length() then return null
+
+    let value ok_val ← value.get(funs[entry.slot_index], "Ok")
+
+    if ok_val ⊭ map<string, value> then return null
+
+    let value def_id_val ← value.get(ok_val, "def_id")
+
+    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+
+    return ok_val
+}
+
+fn try_decode_ovf_tuple_pair(value types_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SlotTypeDecode ∪ none {
+    if types_val ⊭ list<value> then return null
+
+    let list<value> ts ↤ types_val ⊥ []
+
+    if ts.length() ≢ 2 then return null
+
+    let lower_scalar.ScalarTypeResult fst ← lower_scalar.decode_scalar_type(ts[0], typed_id, source)
+
+    if fst.error ≢ null then return SlotTypeDecode { slot_kind ← null, ty ← null, error ← fst.error }
+
+    let lower_scalar.ScalarTypeResult snd ← lower_scalar.decode_scalar_type(ts[1], typed_id, source)
+
+    if snd.error ≢ null then return SlotTypeDecode { slot_kind ← null, ty ← null, error ← snd.error }
+
+    if fst.ty ≢ null and snd.ty ≢ null and is_supported_checked_arith_type(fst.ty.name) and snd.ty.name ≡ lower_scalar.TY_BOOL {
+        return SlotTypeDecode { slot_kind ← SLOT_OVF_TUPLE, ty ← fst.ty, error ← null }
+    }
+
+    return null
+}
+
+fn decode_ovf_tuple_type(value ty_val, string typed_id, diagnostic.SourceLocation ∪ none source) → SlotTypeDecode {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊭ map<string, value> {
+        return SlotTypeDecode { slot_kind ← null, ty ← null, error ← chk_diag("unsupported_type", typed_id, source, "missing or invalid type encoding") }
+    }
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> {
+        let value builtin_val ← value.get(adt_val, "builtin")
+
+        if builtin_val ⊨ string and builtin_val ↦ string ⊥ "" ≡ "Tuple" {
+            let SlotTypeDecode ∪ none tup ← try_decode_ovf_tuple_pair(value.get(value.get(adt_val, "generics"), "types"), typed_id, source)
+
+            if tup ≢ null then return tup
+        }
+    }
+
+    let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_scalar_type(ty_val, typed_id, source)
+
+    if dec.error ≢ null then return SlotTypeDecode { slot_kind ← null, ty ← null, error ← dec.error }
+
+    return SlotTypeDecode { slot_kind ← SLOT_SCALAR, ty ← dec.ty, error ← null }
+}
+
+fn pad_sort_id(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 20 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    return "§§"(zeros, digits)
+}
+
+fn local_role_for(int lid, int arg_count) → string {
+    if lid ≡ 0 then return naming.ROLE_RETURN
+
+    if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
+
+    return naming.ROLE_LOCAL
+}
+
+fn check_sig_slot_type(int lid, string slot_kind, lower_scalar.ScalarType ty, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if lid ≡ 0 {
+        if slot_kind ≢ SLOT_SCALAR or ty.name ≢ sig_output.name {
+            return chk_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig_output.name))
+        }
+    }
+
+    if lid ≽ 1 and lid ≼ arg_count {
+        if slot_kind ≢ SLOT_SCALAR or ty.name ≢ sig_inputs[lid - 1].name {
+            return chk_diag("incompatible_type", typed_id, fn_source, "parameter slot `§` type `§` does not match signature input `§`"(lid, ty.name, sig_inputs[lid - 1].name))
+        }
+    }
+
+    return null
+}
+
+fn decode_slot_kind_and_type(int lid, value ty_val, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → SlotTypeDecode {
+    if lid ≡ 0 {
+        let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_return_type(ty_val, typed_id, fn_source)
+
+        if dec.error ≢ null then return SlotTypeDecode { slot_kind ← null, ty ← null, error ← dec.error }
+
+        return SlotTypeDecode { slot_kind ← SLOT_SCALAR, ty ← dec.ty, error ← null }
+    }
+
+    return decode_ovf_tuple_type(ty_val, typed_id, fn_source)
+}
+
+fn insert_slot_entry(int lid, string slot_kind, lower_scalar.ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, SlotState> states, mut list<int> ids, mut map<string, bool> used_names) → diagnostic.Diagnostic ∪ none {
+    let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
+
+    if fname ≡ null {
+        return chk_diag("missing_local_name", typed_id, fn_source, "name table is missing entry for local slot `§`"(lid))
+    }
+
+    let bool is_param ← lid ≽ 1 and lid ≼ arg_count
+    states["§"(lid)] ← SlotState { local_id ← lid, faber_name ← fname, role ← local_role_for(lid, arg_count), slot_kind ← slot_kind, ty ← ty, life ← when is_param then "init" else "uninit", is_assigned ← is_param, is_read ← false, is_zero_flag ← false }
+    used_names[fname] ← true
+    ids.append(lid)
+    return null
+}
+
+fn register_one_slot(value item, int pos, int arg_count, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, SlotState> states, mut list<int> ids, mut map<string, bool> used_names) → diagnostic.Diagnostic ∪ none {
+    if item ⊭ map<string, value> {
+        return chk_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
+    }
+
+    let value idx_val ← value.get(item, "index")
+    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+
+    if lid ≺ 0 or states.has("§"(lid)) {
+        return chk_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
+    }
+
+    let SlotTypeDecode sdec ← decode_slot_kind_and_type(lid, value.get(item, "ty"), typed_id, fn_source)
+
+    if sdec.error ≢ null then return sdec.error
+
+    let lower_scalar.ScalarType ∪ none ty ← sdec.ty
+
+    if ty ≡ null {
+        return chk_diag("unsupported_type", typed_id, fn_source, "failed to decode type for local slot `§`"(lid))
+    }
+
+    let string slot_kind ← sdec.slot_kind ⁇ SLOT_SCALAR
+    let diagnostic.Diagnostic ∪ none mismatch ← check_sig_slot_type(lid, slot_kind, ty, arg_count, sig_inputs, sig_output, typed_id, fn_source)
+
+    if mismatch ≢ null then return mismatch
+
+    return insert_slot_entry(lid, slot_kind, ty, arg_count, body_names, typed_id, fn_source, mut states, mut ids, mut used_names)
+}
+
+fn decode_sig_inputs(value sig_val, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ list<lower_scalar.ScalarType> {
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊭ list<value> {
+        return chk_diag("invalid_signature", typed_id, fn_source, "function signature is missing `inputs` list")
+    }
+
+    let list<value> raw_inputs ↤ inputs_val ⊥ []
+    mut list<lower_scalar.ScalarType> out ← []
+
+    for from raw_inputs let inp {
+        let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_scalar_type(inp, typed_id, fn_source)
+
+        if dec.error ≢ null then return dec.error
+
+        if dec.ty ≢ null {
+            out.append(dec.ty)
+        }
+    }
+
+    return out
+}
+
+fn verify_required_slots(map<string, SlotState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    if ¬ states.has("0") {
+        return chk_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
+    }
+
+    mut int p ← 1
+
+    for ∞ while p ≼ arg_count {
+        if ¬ states.has("§"(p)) {
+            return chk_diag("bad_local_slot", typed_id, fn_source, "locals table is missing parameter slot `§`"(p))
+        }
+
+        p ↑
+    }
+
+    return null
+}
+
+fn init_checked_context(value ok_val, string typed_id, naming.ItemNameTable item_names, map<string, string> files, map<string, string> intrinsics, diagnostic.SourceLocation ∪ none fn_source) → InitCheckedResult {
+    let value sig_val ← value.get(ok_val, "signature")
+
+    if sig_val ⊭ map<string, value> {
+        return InitCheckedResult { ctx ← null, error ← chk_diag("invalid_signature", typed_id, fn_source, "function is missing `signature` object") }
+    }
+
+    let lower_scalar.ScalarTypeResult out_res ← lower_scalar.decode_return_type(value.get(sig_val, "output"), typed_id, fn_source)
+
+    if out_res.error ≢ null then return InitCheckedResult { ctx ← null, error ← out_res.error }
+
+    let lower_scalar.ScalarType ∪ none sig_output ← out_res.ty
+
+    if sig_output ≡ null {
+        return InitCheckedResult { ctx ← null, error ← chk_diag("invalid_signature", typed_id, fn_source, "missing signature output type") }
+    }
+
+    let diagnostic.Diagnostic ∪ list<lower_scalar.ScalarType> inp_res ← decode_sig_inputs(sig_val, typed_id, fn_source)
+
+    if inp_res ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic derr ↤ inp_res ⊥ chk_diag("invalid_signature", typed_id, fn_source, "invalid signature inputs")
+        return InitCheckedResult { ctx ← null, error ← derr }
+    }
+
+    let list<lower_scalar.ScalarType> sig_inputs ↤ inp_res ⊥ []
+    return build_context_from_body(ok_val, typed_id, item_names, files, intrinsics, fn_source, sig_inputs, sig_output)
+}
+
+fn build_context_from_body(value ok_val, string typed_id, naming.ItemNameTable item_names, map<string, string> files, map<string, string> intrinsics, diagnostic.SourceLocation ∪ none fn_source, list<lower_scalar.ScalarType> sig_inputs, lower_scalar.ScalarType sig_output) → InitCheckedResult {
+    let value struct_val ← value.get(value.get(ok_val, "body"), "Structured")
+
+    if struct_val ⊭ map<string, value> {
+        return InitCheckedResult { ctx ← null, error ← chk_diag("unsupported_body", typed_id, fn_source, "function does not have a Structured LLBC body") }
+    }
+
+    let value locals_val ← value.get(struct_val, "locals")
+
+    if locals_val ⊭ map<string, value> {
+        return InitCheckedResult { ctx ← null, error ← chk_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
+    }
+
+    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+
+    if arg_count ≢ sig_inputs.length() {
+        return InitCheckedResult { ctx ← null, error ← chk_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig_inputs.length())) }
+    }
+
+    let value list_val ← value.get(locals_val, "locals")
+
+    if list_val ⊭ list<value> {
+        return InitCheckedResult { ctx ← null, error ← chk_diag("missing_locals", typed_id, fn_source, "function `locals.locals` must be a list") }
+    }
+
+    let list<value> raw_locals ↤ list_val ⊥ []
+    let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
+    mut map<string, SlotState> states ← empty
+    mut list<int> raw_ids ← []
+    mut map<string, bool> used_names ← empty
+    mut int pos ← 0
+
+    for from raw_locals let item {
+        let diagnostic.Diagnostic ∪ none err ← register_one_slot(item, pos, arg_count, sig_inputs, sig_output, body_names, typed_id, fn_source, mut states, mut raw_ids, mut used_names)
+
+        if err ≢ null then return InitCheckedResult { ctx ← null, error ← err }
+
+        pos ↑
+    }
+
+    let diagnostic.Diagnostic ∪ none slot_err ← verify_required_slots(states, arg_count, typed_id, fn_source)
+
+    if slot_err ≢ null then return InitCheckedResult { ctx ← null, error ← slot_err }
+
+    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+        return pad_sort_id(id)
+    }
+    return InitCheckedResult { ctx ← CheckedContext { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig_output, body_names ← body_names, files ← files, intrinsics ← intrinsics, fn_source ← fn_source, states ← states, local_order ← sorted_ids, used_names ← used_names, pending_ovf ← empty, verified_tuples ← empty, pending_zero ← empty, zero_guarded ← empty, temp_counter ← 0, stmts ← [], checked_ops ← [], returned ← false }, error ← null }
+}
+
+fn alloc_fresh_name(mut CheckedContext ctx, string prefix) → string {
+    ctx.temp_counter ↑
+    mut string cand ← "§_§"(prefix, ctx.temp_counter)
+    mut int extra ← 1
+
+    for ∞ while ctx.used_names.has(cand) or naming.is_reserved_name(cand, "en") {
+        cand ← "§_§_§"(prefix, ctx.temp_counter, extra)
+        extra ↑
+    }
+
+    ctx.used_names[cand] ← true
+    return cand
+}
+
+fn lookup_slot(CheckedContext ctx, int lid) → SlotState ∪ none {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return null
+
+    return ctx.states[key]
+}
+
+fn update_slot(mut CheckedContext ctx, int lid, string life, bool assigned, bool read, bool zero_flag) → void {
+    let string key ← "§"(lid)
+
+    if ¬ ctx.states.has(key) then return
+
+    let SlotState cur ← ctx.states[key]
+    ctx.states[key] ← SlotState { local_id ← cur.local_id, faber_name ← cur.faber_name, role ← cur.role, slot_kind ← cur.slot_kind, ty ← cur.ty, life ← life, is_assigned ← assigned, is_read ← read, is_zero_flag ← zero_flag }
+}
+
+fn invalidate_slot_facts(mut CheckedContext ctx, int lid) → void {
+    let string key ← "§"(lid)
+
+    if ctx.zero_guarded.has(key) {
+        ctx.zero_guarded[key] ← false
+    }
+
+    if ctx.verified_tuples.has(key) {
+        mut map<string, VerifiedTupleResult> next ← empty
+
+        for from ctx.verified_tuples.keys() let k {
+            if k ≢ key {
+                next[k] ← ctx.verified_tuples[k]
+            }
+        }
+
+        ctx.verified_tuples ← next
+    }
+}
+
+fn is_trivial_unwind_kind(string s) → bool {
+    return s ≡ "UndefinedBehavior" or s ≡ "UnwindResume" or s ≡ "Nop"
+}
+
+fn check_unwind_stmt(value st, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if st ⊭ map<string, value> {
+        return chk_diag("unsupported_unwind", typed_id, source, "malformed statement inside `on_unwind` handler on §"(ctx_label))
+    }
+
+    let value sk ← value.get(st, "kind")
+
+    if sk ⊭ string {
+        let string ∪ none kname ← first_map_key(sk)
+        return chk_diag("unsupported_unwind", typed_id, source, "nontrivial `on_unwind` cleanup statement `§` on § cannot be represented"(kname ⁇ "unknown", ctx_label))
+    }
+
+    let string sks ← sk ↦ string ⊥ ""
+
+    if is_trivial_unwind_kind(sks) then return null
+
+    return chk_diag("unsupported_unwind", typed_id, source, "nontrivial `on_unwind` cleanup statement `§` on § cannot be represented"(sks, ctx_label))
+}
+
+fn verify_trivial_unwind(value on_unwind_val, string typed_id, string ctx_label, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if on_unwind_val ⊨ none then return null
+
+    if on_unwind_val ⊨ string {
+        let string s ← on_unwind_val ↦ string ⊥ ""
+
+        if is_trivial_unwind_kind(s) or s ≡ "UnwindTerminate" then return null
+
+        return chk_diag("unsupported_unwind", typed_id, source, "unsupported `on_unwind` handler `§` on §"(s, ctx_label))
+    }
+
+    let value stmts_val ← value.get(on_unwind_val, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return chk_diag("unsupported_unwind", typed_id, source, "malformed or missing `on_unwind.statements` on §"(ctx_label))
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        let diagnostic.Diagnostic ∪ none err ← check_unwind_stmt(st, typed_id, ctx_label, source)
+
+        if err ≢ null then return err
+    }
+
+    return null
+}
+
+fn decode_place_proj(value place_val, string typed_id, diagnostic.SourceLocation ∪ none source) → ProjPlaceDecode {
+    let value raw ← unwrap_untagged(place_val)
+
+    if raw ⊭ map<string, value> {
+        return ProjPlaceDecode { place ← null, error ← chk_diag("invalid_place", typed_id, source, "place must be an object") }
+    }
+
+    let value kind_val ← value.get(raw, "kind")
+
+    if kind_val ⊭ map<string, value> {
+        return ProjPlaceDecode { place ← null, error ← chk_diag("unsupported_place", typed_id, source, "unsupported place encoding") }
+    }
+
+    let value local_val ← value.get(kind_val, "Local")
+
+    if local_val ⊨ int {
+        let int lid ← local_val ↦ int ⊥ -1
+        let value ty_val ← value.get(raw, "ty")
+
+        if ty_val ⊭ none {
+            let SlotTypeDecode sdec ← decode_ovf_tuple_type(ty_val, typed_id, source)
+
+            if sdec.error ≢ null then return ProjPlaceDecode { place ← null, error ← sdec.error }
+
+            return ProjPlaceDecode { place ← ProjPlace { local_id ← lid, field_index ← null, ty ← sdec.ty }, error ← null }
+        }
+
+        return ProjPlaceDecode { place ← ProjPlace { local_id ← lid, field_index ← null, ty ← null }, error ← null }
+    }
+
+    let value proj_val ← value.get(kind_val, "Projection")
+
+    if proj_val ⊨ list<value> {
+        return decode_tuple_field_proj(proj_val, value.get(raw, "ty"), typed_id, source)
+    }
+
+    let string ∪ none pkey ← first_map_key(kind_val)
+    return ProjPlaceDecode { place ← null, error ← chk_diag("unsupported_place", typed_id, source, "unsupported place kind `§`"(pkey ⁇ "unknown")) }
+}
+
+fn decode_proj_field_index(value elem_val, string typed_id, diagnostic.SourceLocation ∪ none source) → int ∪ diagnostic.Diagnostic {
+    let value field_val ← value.get(elem_val, "Field")
+
+    if field_val ⊭ list<value> {
+        let string ∪ none ek ← first_map_key(elem_val)
+        return chk_diag("unsupported_place", typed_id, source, "unsupported projection element `§`"(ek ⁇ "unknown"))
+    }
+
+    let list<value> fparts ↤ field_val ⊥ []
+
+    if fparts.length() ≢ 2 or fparts[1] ⊭ int {
+        return chk_diag("unsupported_place", typed_id, source, "malformed Field projection payload")
+    }
+
+    let int fidx ← fparts[1] ↦ int ⊥ -1
+
+    if fidx ≢ 0 and fidx ≢ 1 {
+        return chk_diag("unsupported_place", typed_id, source, "unsupported tuple field index `§`"(fidx))
+    }
+
+    return fidx
+}
+
+fn decode_tuple_field_proj(value proj_val, value outer_ty_val, string typed_id, diagnostic.SourceLocation ∪ none source) → ProjPlaceDecode {
+    let list<value> parts ↤ proj_val ⊥ []
+
+    if parts.length() ≢ 2 {
+        return ProjPlaceDecode { place ← null, error ← chk_diag("unsupported_place", typed_id, source, "projection must be a [base, elem] pair") }
+    }
+
+    let value base_raw ← unwrap_untagged(parts[0])
+    let value base_local ← value.get(value.get(base_raw, "kind"), "Local")
+
+    if base_local ⊭ int {
+        return ProjPlaceDecode { place ← null, error ← chk_diag("unsupported_place", typed_id, source, "only direct local tuple field projections are supported") }
+    }
+
+    let int ∪ diagnostic.Diagnostic fres ← decode_proj_field_index(parts[1], typed_id, source)
+
+    if fres ⊨ diagnostic.Diagnostic {
+        let diagnostic.Diagnostic ferr ↤ fres ⊥ chk_diag("unsupported_place", typed_id, source, "invalid field projection")
+        return ProjPlaceDecode { place ← null, error ← ferr }
+    }
+
+    let int fidx ↤ fres ⊥ -1
+    mut lower_scalar.ScalarType ∪ none fty ← null
+
+    if outer_ty_val ⊭ none {
+        let lower_scalar.ScalarTypeResult dec ← lower_scalar.decode_scalar_type(outer_ty_val, typed_id, source)
+
+        if dec.error ≢ null then return ProjPlaceDecode { place ← null, error ← dec.error }
+
+        fty ← dec.ty
+    }
+
+    return ProjPlaceDecode { place ← ProjPlace { local_id ← base_local ↦ int ⊥ -1, field_index ← fidx, ty ← fty }, error ← null }
+}
+
+fn unwrap_copy_place(value copy_val) → value ∪ none {
+    if copy_val ⊨ list<value> {
+        let list<value> parts ↤ copy_val ⊥ []
+
+        if parts.length() ≽ 1 then return parts[0]
+
+        return null
+    }
+
+    if copy_val ⊨ map<string, value> then return copy_val
+
+    return null
+}
+
+fn read_tuple_field_operand(mut CheckedContext ctx, SlotState st, ProjPlace pl, string op_kind, diagnostic.SourceLocation ∪ none source) → OperandDecode {
+    if st.slot_kind ≢ SLOT_OVF_TUPLE {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_place", ctx.typed_id, source, "field projection on non-tuple local slot `§`"(pl.local_id)) }
+    }
+
+    let int fidx ← pl.field_index ⁇ (-1)
+
+    if fidx ≢ 0 {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_place", ctx.typed_id, source, "overflow flag field 1 may only be read by its matching Assert") }
+    }
+
+    let string tkey ← "§"(pl.local_id)
+
+    if ctx.pending_ovf.has(tkey) {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("missing_overflow_assert", ctx.typed_id, source, "overflow result field 0 read before matching Assert(Overflow) on slot `§`"(pl.local_id)) }
+    }
+
+    if ¬ ctx.verified_tuples.has(tkey) {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("uninitialized_read", ctx.typed_id, source, "read of unverified overflow tuple slot `§`"(pl.local_id)) }
+    }
+
+    let VerifiedTupleResult vt ← ctx.verified_tuples[tkey]
+    update_slot(mut ctx, pl.local_id, st.life, st.is_assigned, true, false)
+    return OperandDecode { op ← CheckedOperand { kind ← op_kind, ty ← vt.ty, literal ← null, local_name ← vt.result_temp }, source_local_id ← pl.local_id, error ← null }
+}
+
+fn read_place_operand(mut CheckedContext ctx, value place_val, string op_kind, diagnostic.SourceLocation ∪ none source) → OperandDecode {
+    let ProjPlaceDecode pdec ← decode_place_proj(place_val, ctx.typed_id, source)
+
+    if pdec.error ≢ null then return OperandDecode { op ← null, source_local_id ← null, error ← pdec.error }
+
+    let ProjPlace ∪ none pl ← pdec.place
+
+    if pl ≡ null {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("bad_local_slot", ctx.typed_id, source, "missing place payload") }
+    }
+
+    let SlotState ∪ none st ← lookup_slot(ctx, pl.local_id)
+
+    if st ≡ null {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("bad_local_slot", ctx.typed_id, source, "local slot `§` is out of range"(pl.local_id)) }
+    }
+
+    if pl.field_index ≢ null then return read_tuple_field_operand(mut ctx, st, pl, op_kind, source)
+
+    if st.slot_kind ≢ SLOT_SCALAR or st.ty.name ≡ lower_scalar.TY_VOID {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_type", ctx.typed_id, source, "cannot read non-scalar slot `§` directly"(pl.local_id)) }
+    }
+
+    if st.is_zero_flag {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_zero_flag_use", ctx.typed_id, source, "division-by-zero flag slot `§` may only be consumed by its matching Assert"(pl.local_id)) }
+    }
+
+    if pl.ty ≢ null and pl.ty.name ≢ st.ty.name {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("incompatible_type", ctx.typed_id, source, "place type `§` does not match local slot `§` type `§`"(pl.ty.name, pl.local_id, st.ty.name)) }
+    }
+
+    if st.life ≢ "init" {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("uninitialized_read", ctx.typed_id, source, "read of uninitialized or dead local slot `§` (state: §)"(pl.local_id, st.life)) }
+    }
+
+    update_slot(mut ctx, pl.local_id, st.life, st.is_assigned, true, false)
+    return OperandDecode { op ← CheckedOperand { kind ← op_kind, ty ← st.ty, literal ← null, local_name ← st.faber_name }, source_local_id ← pl.local_id, error ← null }
+}
+
+fn decode_operand(mut CheckedContext ctx, value op_val, diagnostic.SourceLocation ∪ none source) → OperandDecode {
+    let value raw ← unwrap_untagged(op_val)
+
+    if raw ⊭ map<string, value> {
+        return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_rvalue", ctx.typed_id, source, "operand must be an object") }
+    }
+
+    let value copy_val ← value.get(raw, "Copy")
+
+    if copy_val ⊭ none {
+        let value ∪ none place_val ← unwrap_copy_place(copy_val)
+
+        if place_val ≡ null {
+            return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Copy operand") }
+        }
+
+        return read_place_operand(mut ctx, place_val, "copy", source)
+    }
+
+    let value move_val ← value.get(raw, "Move")
+
+    if move_val ⊭ none then return read_place_operand(mut ctx, move_val, "move", source)
+
+    let value const_val ← value.get(raw, "Const")
+
+    if const_val ⊭ none {
+        let lower_scalar.ScalarConstResult cres ← lower_scalar.decode_scalar_constant(const_val, ctx.typed_id, source)
+
+        if cres.error ≢ null then return OperandDecode { op ← null, source_local_id ← null, error ← cres.error }
+
+        let lower_scalar.ScalarConst ∪ none cv ← cres.const_val
+
+        if cv ≡ null {
+            return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("invalid_constant", ctx.typed_id, source, "missing constant value") }
+        }
+
+        return OperandDecode { op ← CheckedOperand { kind ← "const", ty ← cv.ty, literal ← cv.literal, local_name ← null }, source_local_id ← null, error ← null }
+    }
+
+    let string ∪ none okey ← first_map_key(raw)
+    return OperandDecode { op ← null, source_local_id ← null, error ← chk_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported operand kind `§`"(okey ⁇ "unknown")) }
+}
+
+fn check_overflow_policy(string op_name, string policy, string typed_id, diagnostic.SourceLocation ∪ none source) → BinOpDecode {
+    if policy ≡ "Checked" or policy ≡ "Panic" {
+        if op_name ≡ "Add" {
+            return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_ADD, operator ← "+", requires_zero_guard ← false }, error ← null }
+        }
+
+        if op_name ≡ "Sub" {
+            return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_SUB, operator ← "-", requires_zero_guard ← false }, error ← null }
+        }
+    }
+
+    if op_name ≡ "Rem" {
+        if policy ≡ "UB" {
+            return BinOpDecode { spec ← BinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← true }, error ← null }
+        }
+
+        if policy ≡ "Checked" or policy ≡ "Panic" {
+            return BinOpDecode { spec ← BinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← false }, error ← null }
+        }
+    }
+
+    return BinOpDecode { spec ← null, error ← chk_diag("unsupported_overflow_policy", typed_id, source, "unsupported overflow policy `§` for `§`"(policy, op_name)) }
+}
+
+fn decode_binop_string(string s, string typed_id, diagnostic.SourceLocation ∪ none source) → BinOpDecode {
+    if s ≡ "CheckedAdd" then return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_ADD, operator ← "+", requires_zero_guard ← false }, error ← null }
+
+    if s ≡ "CheckedSub" then return BinOpDecode { spec ← BinOpSpec { kind ← "checked", op_kind ← OP_CHECKED_SUB, operator ← "-", requires_zero_guard ← false }, error ← null }
+
+    if s ≡ "Rem" then return BinOpDecode { spec ← BinOpSpec { kind ← "rem", op_kind ← OP_UNSIGNED_REM, operator ← "%", requires_zero_guard ← false }, error ← null }
+
+    if s ≡ "Eq" then return BinOpDecode { spec ← BinOpSpec { kind ← "eq", op_kind ← "eq", operator ← "≡", requires_zero_guard ← false }, error ← null }
+
+    return BinOpDecode { spec ← null, error ← chk_diag("unsupported_binary_op", typed_id, source, "unsupported binary operator `§`"(s)) }
+}
+
+fn decode_binop_spec(value op_node, string typed_id, diagnostic.SourceLocation ∪ none source) → BinOpDecode {
+    if op_node ⊨ string then return decode_binop_string(op_node ↦ string ⊥ "", typed_id, source)
+
+    if op_node ⊨ map<string, value> {
+        let value add_p ← value.get(op_node, "Add")
+
+        if add_p ⊨ string then return check_overflow_policy("Add", add_p ↦ string ⊥ "", typed_id, source)
+
+        let value sub_p ← value.get(op_node, "Sub")
+
+        if sub_p ⊨ string then return check_overflow_policy("Sub", sub_p ↦ string ⊥ "", typed_id, source)
+
+        let value rem_p ← value.get(op_node, "Rem")
+
+        if rem_p ⊨ string then return check_overflow_policy("Rem", rem_p ↦ string ⊥ "", typed_id, source)
+
+        let string ∪ none k ← first_map_key(op_node)
+        return BinOpDecode { spec ← null, error ← chk_diag("unsupported_binary_op", typed_id, source, "unsupported binary operator `§`"(k ⁇ "unknown")) }
+    }
+
+    return BinOpDecode { spec ← null, error ← chk_diag("unsupported_binary_op", typed_id, source, "malformed binary operator encoding") }
+}
+
+fn emit_checked_op(mut CheckedContext ctx, string op_kind, string operator, lower_scalar.ScalarType ty, CheckedOperand lhs, CheckedOperand rhs) → string {
+    let string lhs_tmp ← alloc_fresh_name(mut ctx, "op_lhs")
+    let string rhs_tmp ← alloc_fresh_name(mut ctx, "op_rhs")
+    let string res_tmp ← alloc_fresh_name(mut ctx, "chk")
+    let CheckedOpRecord rec ← CheckedOpRecord { op_kind ← op_kind, operator ← operator, ty ← ty, policy ← POLICY_TRAPPING, failure_class ← FAILURE_CLASS_EXECUTION, lhs_temp ← lhs_tmp, rhs_temp ← rhs_tmp, result_temp ← res_tmp }
+    ctx.checked_ops.append(rec)
+    ctx.stmts.append(CheckedStmt { kind ← "checked_op", target_name ← null, rhs ← null, op ← rec, lhs_op ← lhs, rhs_op ← rhs, return_ty ← null, return_name ← null })
+    return res_tmp
+}
+
+fn check_same_arith_types(lower_scalar.ScalarType lhs_ty, lower_scalar.ScalarType rhs_ty, lower_scalar.ScalarType dst_ty, string typed_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if lhs_ty.name ≢ rhs_ty.name {
+        return chk_diag("mixed_width_arithmetic", typed_id, source, "mixed-width operands `§` and `§` are not supported"(lhs_ty.name, rhs_ty.name))
+    }
+
+    if dst_ty.name ≢ lhs_ty.name {
+        return chk_diag("mixed_width_arithmetic", typed_id, source, "destination type `§` does not match operand type `§`"(dst_ty.name, lhs_ty.name))
+    }
+
+    return null
+}
+
+fn find_zero_check_local(OperandDecode ldec, OperandDecode rdec) → int ∪ none {
+    let CheckedOperand ∪ none lop ← ldec.op
+    let CheckedOperand ∪ none rop ← rdec.op
+
+    if lop ≡ null or rop ≡ null then return null
+
+    if ldec.source_local_id ≢ null and rop.kind ≡ "const" and is_zero_literal(rop.literal) {
+        return ldec.source_local_id
+    }
+
+    if rdec.source_local_id ≢ null and lop.kind ≡ "const" and is_zero_literal(lop.literal) {
+        return rdec.source_local_id
+    }
+
+    return null
+}
+
+fn record_zero_eq_flag(mut CheckedContext ctx, SlotState lhs_st, OperandDecode ldec, OperandDecode rdec, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let CheckedOperand ∪ none lop ← ldec.op
+    let CheckedOperand ∪ none rop ← rdec.op
+
+    if lop ≡ null or rop ≡ null {
+        return chk_diag("unsupported_binary_op", ctx.typed_id, source, "missing operands for Eq zero check")
+    }
+
+    if lhs_st.ty.name ≢ lower_scalar.TY_BOOL {
+        return chk_diag("incompatible_type", ctx.typed_id, source, "Eq zero-check destination must be bool")
+    }
+
+    if lop.ty.name ≢ rop.ty.name or ¬ is_supported_unsigned_rem_type(lop.ty.name) {
+        return chk_diag("unsupported_binary_op", ctx.typed_id, source, "only unsigned integer Eq(x, 0) remainder guards are supported")
+    }
+
+    let int ∪ none checked_lid ← find_zero_check_local(ldec, rdec)
+
+    if checked_lid ≡ null {
+        return chk_diag("unsupported_binary_op", ctx.typed_id, source, "only Eq(divisor, 0) remainder guards are supported")
+    }
+
+    invalidate_slot_facts(mut ctx, lhs_st.local_id)
+    update_slot(mut ctx, lhs_st.local_id, "init", true, false, true)
+    ctx.pending_zero["§"(lhs_st.local_id)] ← PendingZeroCheck { flag_slot_id ← lhs_st.local_id, rhs_local_id ← checked_lid, ty ← lop.ty }
+    return null
+}
+
+fn lower_binop_assign(mut CheckedContext ctx, SlotState lhs_st, value binop_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if binop_val ⊭ list<value> {
+        return chk_diag("unsupported_rvalue", ctx.typed_id, source, "BinaryOp payload must be a [op, lhs, rhs] triple")
+    }
+
+    let list<value> parts ↤ binop_val ⊥ []
+
+    if parts.length() ≢ 3 {
+        return chk_diag("unsupported_rvalue", ctx.typed_id, source, "BinaryOp payload must have exactly 3 elements")
+    }
+
+    let BinOpDecode sdec ← decode_binop_spec(parts[0], ctx.typed_id, source)
+
+    if sdec.error ≢ null then return sdec.error
+
+    let BinOpSpec ∪ none spec ← sdec.spec
+
+    if spec ≡ null {
+        return chk_diag("unsupported_binary_op", ctx.typed_id, source, "missing binary operator spec")
+    }
+
+    let OperandDecode ldec ← decode_operand(mut ctx, parts[1], source)
+
+    if ldec.error ≢ null then return ldec.error
+
+    let OperandDecode rdec ← decode_operand(mut ctx, parts[2], source)
+
+    if rdec.error ≢ null then return rdec.error
+
+    if spec.kind ≡ "eq" {
+        return record_zero_eq_flag(mut ctx, lhs_st, ldec, rdec, source)
+    }
+
+    let CheckedOperand ∪ none lop ← ldec.op
+    let CheckedOperand ∪ none rop ← rdec.op
+
+    if lop ≡ null or rop ≡ null {
+        return chk_diag("unsupported_rvalue", ctx.typed_id, source, "missing binary operand")
+    }
+
+    if spec.kind ≡ "rem" {
+        return finish_rem_assign(mut ctx, lhs_st, spec, lop, rop, rdec.source_local_id, source)
+    }
+
+    return finish_checked_add_sub_assign(mut ctx, lhs_st, spec, lop, rop, source)
+}
+
+fn finish_checked_add_sub_assign(mut CheckedContext ctx, SlotState lhs_st, BinOpSpec spec, CheckedOperand lop, CheckedOperand rop, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ¬ is_supported_checked_arith_type(lop.ty.name) or ¬ is_supported_checked_arith_type(rop.ty.name) {
+        return chk_diag("unsupported_type", ctx.typed_id, source, "checked arithmetic does not support `§` / `§`"(lop.ty.name, rop.ty.name))
+    }
+
+    let diagnostic.Diagnostic ∪ none width_err ← check_same_arith_types(lop.ty, rop.ty, lhs_st.ty, ctx.typed_id, source)
+
+    if width_err ≢ null then return width_err
+
+    if lhs_st.slot_kind ≢ SLOT_SCALAR {
+        return chk_diag("incompatible_type", ctx.typed_id, source, "direct checked BinaryOp cannot target tuple slot `§`"(lhs_st.local_id))
+    }
+
+    invalidate_slot_facts(mut ctx, lhs_st.local_id)
+    let string res_tmp ← emit_checked_op(mut ctx, spec.op_kind, spec.operator, lhs_st.ty, lop, rop)
+    update_slot(mut ctx, lhs_st.local_id, "init", true, lhs_st.is_read, false)
+    ctx.stmts.append(CheckedStmt { kind ← "assign", target_name ← lhs_st.faber_name, rhs ← CheckedOperand { kind ← "local", ty ← lhs_st.ty, literal ← null, local_name ← res_tmp }, op ← null, lhs_op ← null, rhs_op ← null, return_ty ← null, return_name ← null })
+    return null
+}
+
+fn is_rem_divisor_guarded(CheckedContext ctx, CheckedOperand rop, int ∪ none rhs_local_id) → bool {
+    if rop.kind ≡ "const" and ¬ is_zero_literal(rop.literal) then return true
+
+    if rhs_local_id ≡ null then return false
+
+    let string key ← "§"(rhs_local_id)
+    return ctx.zero_guarded.has(key) and ctx.zero_guarded[key]
+}
+
+fn finish_rem_assign(mut CheckedContext ctx, SlotState lhs_st, BinOpSpec spec, CheckedOperand lop, CheckedOperand rop, int ∪ none rhs_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if lop.ty.kind ≡ "signed" or rop.ty.kind ≡ "signed" {
+        return chk_diag("unsupported_signed_remainder", ctx.typed_id, source, "signed remainder on `§` is not supported (Rust truncates toward zero while Faber `%` takes the divisor's sign)"(lop.ty.name))
+    }
+
+    if ¬ is_supported_unsigned_rem_type(lop.ty.name) or ¬ is_supported_unsigned_rem_type(rop.ty.name) {
+        return chk_diag("unsupported_type", ctx.typed_id, source, "unsigned remainder does not support `§` / `§`"(lop.ty.name, rop.ty.name))
+    }
+
+    let diagnostic.Diagnostic ∪ none width_err ← check_same_arith_types(lop.ty, rop.ty, lhs_st.ty, ctx.typed_id, source)
+
+    if width_err ≢ null then return width_err
+
+    if lhs_st.slot_kind ≢ SLOT_SCALAR {
+        return chk_diag("incompatible_type", ctx.typed_id, source, "unsigned remainder cannot target tuple slot `§`"(lhs_st.local_id))
+    }
+
+    if spec.requires_zero_guard and ¬ is_rem_divisor_guarded(ctx, rop, rhs_local_id) {
+        return chk_diag("unchecked_remainder_by_zero", ctx.typed_id, source, "Rem(UB) on `§` requires a matching RemainderByZero/DivisionByZero assert or non-zero constant divisor"(lop.ty.name))
+    }
+
+    invalidate_slot_facts(mut ctx, lhs_st.local_id)
+    let string res_tmp ← emit_checked_op(mut ctx, OP_UNSIGNED_REM, "%", lhs_st.ty, lop, rop)
+    update_slot(mut ctx, lhs_st.local_id, "init", true, lhs_st.is_read, false)
+    ctx.stmts.append(CheckedStmt { kind ← "assign", target_name ← lhs_st.faber_name, rhs ← CheckedOperand { kind ← "local", ty ← lhs_st.ty, literal ← null, local_name ← res_tmp }, op ← null, lhs_op ← null, rhs_op ← null, return_ty ← null, return_name ← null })
+    return null
+}
+
+fn ensure_no_pending_ovf(CheckedContext ctx, diagnostic.SourceLocation ∪ none source, string context_msg) → diagnostic.Diagnostic ∪ none {
+    if ctx.pending_ovf.keys().length() ≻ 0 {
+        return chk_diag("unasserted_overflow_call", ctx.typed_id, source, "pending checked overflow call was not followed by its Assert(Overflow) before §"(context_msg))
+    }
+
+    return null
+}
+
+fn dispatch_assign_rvalue(mut CheckedContext ctx, SlotState lhs_st, value rv_node, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value rv_raw ← unwrap_untagged(rv_node)
+
+    if rv_raw ⊭ map<string, value> {
+        return chk_diag("unsupported_rvalue", ctx.typed_id, source, "rvalue must be an object")
+    }
+
+    let value binop_val ← value.get(rv_raw, "BinaryOp")
+
+    if binop_val ⊭ none then return lower_binop_assign(mut ctx, lhs_st, binop_val, source)
+
+    let value use_val ← value.get(rv_raw, "Use")
+
+    if use_val ⊭ none then return lower_use_assign(mut ctx, lhs_st, use_val, source)
+
+    let string ∪ none rkey ← first_map_key(rv_raw)
+    return chk_diag("unsupported_rvalue", ctx.typed_id, source, "unsupported rvalue kind `§`"(rkey ⁇ "unknown"))
+}
+
+fn lower_assign_stmt(mut CheckedContext ctx, value assign_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if assign_val ⊭ list<value> {
+        return chk_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must be a [place, rvalue] pair")
+    }
+
+    let list<value> pair ↤ assign_val ⊥ []
+
+    if pair.length() ≢ 2 {
+        return chk_diag("unsupported_statement", ctx.typed_id, source, "Assign payload must have exactly 2 elements")
+    }
+
+    let diagnostic.Diagnostic ∪ none pend_err ← ensure_no_pending_ovf(ctx, source, "Assign")
+
+    if pend_err ≢ null then return pend_err
+
+    let ProjPlaceDecode lhs_dec ← decode_place_proj(pair[0], ctx.typed_id, source)
+
+    if lhs_dec.error ≢ null then return lhs_dec.error
+
+    let ProjPlace ∪ none lhs_pl ← lhs_dec.place
+
+    if lhs_pl ≡ null or lhs_pl.field_index ≢ null {
+        return chk_diag("unsupported_place", ctx.typed_id, source, "assignment destination must be a direct local slot")
+    }
+
+    let SlotState ∪ none lhs_st ← lookup_slot(ctx, lhs_pl.local_id)
+
+    if lhs_st ≡ null {
+        return chk_diag("bad_local_slot", ctx.typed_id, source, "destination local slot `§` is out of range"(lhs_pl.local_id))
+    }
+
+    if lhs_pl.ty ≢ null and lhs_pl.ty.name ≢ lhs_st.ty.name {
+        return chk_diag("incompatible_type", ctx.typed_id, source, "destination type `§` does not match local slot `§` type `§`"(lhs_pl.ty.name, lhs_pl.local_id, lhs_st.ty.name))
+    }
+
+    if lhs_st.life ≡ "dead" {
+        return chk_diag("dead_local_write", ctx.typed_id, source, "write to dead local slot `§` after StorageDead without StorageLive"(lhs_st.local_id))
+    }
+
+    return dispatch_assign_rvalue(mut ctx, lhs_st, pair[1], source)
+}
+
+fn lower_use_assign(mut CheckedContext ctx, SlotState lhs_st, value use_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    mut value ∪ none op_node ← null
+
+    if use_val ⊨ list<value> {
+        let list<value> items ↤ use_val ⊥ []
+
+        if items.length() ≽ 1 {
+            op_node ← items[0]
+        }
+    }
+    elif use_val ⊨ map<string, value> {
+        op_node ← use_val
+    }
+
+    if op_node ≡ null {
+        return chk_diag("unsupported_rvalue", ctx.typed_id, source, "malformed Use rvalue")
+    }
+
+    let OperandDecode rhs_dec ← decode_operand(mut ctx, op_node, source)
+
+    if rhs_dec.error ≢ null then return rhs_dec.error
+
+    let CheckedOperand ∪ none rhs ← rhs_dec.op
+
+    if rhs ≡ null {
+        return chk_diag("unsupported_rvalue", ctx.typed_id, source, "missing lowered operand")
+    }
+
+    if lhs_st.slot_kind ≢ SLOT_SCALAR {
+        return chk_diag("incompatible_type", ctx.typed_id, source, "cannot assign scalar Use rvalue to tuple slot `§`"(lhs_st.local_id))
+    }
+
+    if rhs.ty.name ≢ lhs_st.ty.name {
+        return chk_diag("incompatible_type", ctx.typed_id, source, "cannot assign value of type `§` to local slot `§` of type `§`"(rhs.ty.name, lhs_st.local_id, lhs_st.ty.name))
+    }
+
+    invalidate_slot_facts(mut ctx, lhs_st.local_id)
+    update_slot(mut ctx, lhs_st.local_id, "init", true, lhs_st.is_read, false)
+    ctx.stmts.append(CheckedStmt { kind ← "assign", target_name ← lhs_st.faber_name, rhs ← rhs, op ← null, lhs_op ← null, rhs_op ← null, return_ty ← null, return_name ← null })
+    return null
+}
+
+fn lower_call_stmt(mut CheckedContext ctx, value call_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if call_val ⊭ map<string, value> {
+        return chk_diag("unsupported_statement", ctx.typed_id, source, "Call payload must be an object")
+    }
+
+    let diagnostic.Diagnostic ∪ none pend_err ← ensure_no_pending_ovf(ctx, source, "next Call")
+
+    if pend_err ≢ null then return pend_err
+
+    let diagnostic.Diagnostic ∪ none unwind_err ← verify_trivial_unwind(value.get(call_val, "on_unwind"), ctx.typed_id, "Call", source)
+
+    if unwind_err ≢ null then return unwind_err
+
+    let value call_obj ← value.get(call_val, "call")
+    let value fun_id_val ← value.get(value.get(value.get(call_obj, "func"), "Regular"), "kind")
+    let value fid_inner ← value.get(fun_id_val, "Fun")
+
+    if fid_inner ⊭ int {
+        return chk_diag("unsupported_call", ctx.typed_id, source, "only calls to add_with_overflow / sub_with_overflow intrinsics are supported")
+    }
+
+    let string fid_key ← "§"(fid_inner ↦ int ⊥ -1)
+    let string ∪ none intr_name ← ctx.intrinsics.get(fid_key)
+
+    if intr_name ≡ null or (intr_name ≢ INTRINSIC_ADD_OVF and intr_name ≢ INTRINSIC_SUB_OVF) {
+        return chk_diag("unsupported_call", ctx.typed_id, source, "unsupported call target `§` (expected add_with_overflow or sub_with_overflow)"(intr_name ⁇ "fun:§"(fid_key)))
+    }
+
+    return register_overflow_call(mut ctx, intr_name, call_obj, value.get(call_val, "dest"), source)
+}
+
+fn validate_and_store_ovf_call(mut CheckedContext ctx, string intr_name, SlotState dst_st, CheckedOperand lop, CheckedOperand rop, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if ¬ is_supported_checked_arith_type(lop.ty.name) or ¬ is_supported_checked_arith_type(rop.ty.name) {
+        return chk_diag("unsupported_type", ctx.typed_id, source, "overflow intrinsic does not support `§` / `§`"(lop.ty.name, rop.ty.name))
+    }
+
+    let diagnostic.Diagnostic ∪ none width_err ← check_same_arith_types(lop.ty, rop.ty, dst_st.ty, ctx.typed_id, source)
+
+    if width_err ≢ null then return width_err
+
+    let string op_kind ← when intr_name ≡ INTRINSIC_ADD_OVF then OP_CHECKED_ADD else OP_CHECKED_SUB
+    let string operator ← when intr_name ≡ INTRINSIC_ADD_OVF then "+" else "-"
+    invalidate_slot_facts(mut ctx, dst_st.local_id)
+    ctx.pending_ovf["§"(dst_st.local_id)] ← PendingOvfCall { tuple_slot_id ← dst_st.local_id, op_kind ← op_kind, operator ← operator, ty ← dst_st.ty, lhs ← lop, rhs ← rop, source ← source }
+    update_slot(mut ctx, dst_st.local_id, "init", true, dst_st.is_read, false)
+    return null
+}
+
+fn decode_and_record_ovf_args(mut CheckedContext ctx, string intr_name, SlotState dst_st, value call_obj, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value args_val ← value.get(call_obj, "args")
+
+    if args_val ⊭ list<value> {
+        return chk_diag("unsupported_call", ctx.typed_id, source, "overflow intrinsic call is missing `args` list")
+    }
+
+    let list<value> args ↤ args_val ⊥ []
+
+    if args.length() ≢ 2 {
+        return chk_diag("unsupported_call", ctx.typed_id, source, "overflow intrinsic call must have exactly 2 arguments")
+    }
+
+    let OperandDecode ldec ← decode_operand(mut ctx, args[0], source)
+
+    if ldec.error ≢ null then return ldec.error
+
+    let OperandDecode rdec ← decode_operand(mut ctx, args[1], source)
+
+    if rdec.error ≢ null then return rdec.error
+
+    let CheckedOperand ∪ none lop ← ldec.op
+    let CheckedOperand ∪ none rop ← rdec.op
+
+    if lop ≡ null or rop ≡ null {
+        return chk_diag("unsupported_call", ctx.typed_id, source, "missing overflow intrinsic arguments")
+    }
+
+    return validate_and_store_ovf_call(mut ctx, intr_name, dst_st, lop, rop, source)
+}
+
+fn register_overflow_call(mut CheckedContext ctx, string intr_name, value call_obj, value dest_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let ProjPlaceDecode dst_dec ← decode_place_proj(dest_val, ctx.typed_id, source)
+
+    if dst_dec.error ≢ null then return dst_dec.error
+
+    let ProjPlace ∪ none dst_pl ← dst_dec.place
+
+    if dst_pl ≡ null or dst_pl.field_index ≢ null {
+        return chk_diag("unsupported_place", ctx.typed_id, source, "overflow intrinsic destination must be a direct local tuple slot")
+    }
+
+    let SlotState ∪ none dst_st ← lookup_slot(ctx, dst_pl.local_id)
+
+    if dst_st ≡ null or dst_st.slot_kind ≢ SLOT_OVF_TUPLE {
+        return chk_diag("incompatible_type", ctx.typed_id, source, "overflow intrinsic destination slot `§` must be a (T, bool) tuple"(dst_pl.local_id))
+    }
+
+    if dst_st.life ≡ "dead" {
+        return chk_diag("dead_local_write", ctx.typed_id, source, "overflow intrinsic writes to dead local slot `§`"(dst_pl.local_id))
+    }
+
+    return decode_and_record_ovf_args(mut ctx, intr_name, dst_st, call_obj, source)
+}
+
+fn matches_ovf_assert_string(string s, string want_key) → bool {
+    if s ≡ want_key then return true
+
+    if want_key ≡ "Add" and s ≡ "CheckedAdd" then return true
+
+    return want_key ≡ "Sub" and s ≡ "CheckedSub"
+}
+
+fn check_ovf_assert_node(value op_node, string want_key, string typed_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if op_node ⊨ string {
+        let string s ← op_node ↦ string ⊥ ""
+
+        if matches_ovf_assert_string(s, want_key) then return null
+
+        return chk_diag("unsupported_overflow_policy", typed_id, source, "Assert overflow operator `§` does not match intrinsic `§`"(s, want_key))
+    }
+
+    let value pol_val ← value.get(op_node, want_key)
+
+    if pol_val ⊨ string {
+        let string pol ← pol_val ↦ string ⊥ ""
+
+        if pol ≡ "Wrap" or pol ≡ "Checked" or pol ≡ "Panic" then return null
+
+        return chk_diag("unsupported_overflow_policy", typed_id, source, "unsupported Assert overflow policy `§` for `§`"(pol, want_key))
+    }
+
+    return chk_diag("unsupported_overflow_policy", typed_id, source, "Assert overflow check does not match `§`"(want_key))
+}
+
+fn check_ovf_assert_op(value check_kind, string expected_op_kind, string typed_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value ovf_val ← value.get(check_kind, "Overflow")
+
+    if ovf_val ⊭ list<value> {
+        return chk_diag("unsupported_assert", typed_id, source, "overflow Assert must carry Overflow check_kind")
+    }
+
+    let list<value> parts ↤ ovf_val ⊥ []
+
+    if parts.length() ≺ 1 {
+        return chk_diag("unsupported_assert", typed_id, source, "malformed Overflow check_kind payload")
+    }
+
+    let string want_key ← when expected_op_kind ≡ OP_CHECKED_ADD then "Add" else "Sub"
+    return check_ovf_assert_node(parts[0], want_key, typed_id, source)
+}
+
+fn route_assert_check_kind(mut CheckedContext ctx, ProjPlace cond_pl, value check_kind, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if value.get(check_kind, "Overflow") ⊭ none then return finish_overflow_assert(mut ctx, cond_pl, check_kind, source)
+
+    if value.get(check_kind, "RemainderByZero") ⊭ none or value.get(check_kind, "DivisionByZero") ⊭ none {
+        return finish_zero_assert(mut ctx, cond_pl, source)
+    }
+
+    let string ∪ none ckey ← first_map_key(check_kind)
+    return chk_diag("unsupported_assert", ctx.typed_id, source, "unsupported Assert check kind `§`"(ckey ⁇ "unknown"))
+}
+
+fn dispatch_assert_check(mut CheckedContext ctx, value assert_obj, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let value exp_val ← value.get(assert_obj, "expected")
+
+    if exp_val ⊭ bool or exp_val ↦ bool ⊥ true {
+        return chk_diag("unsupported_failure_handler", ctx.typed_id, source, "Assert `expected` must be `false` for overflow and zero checks")
+    }
+
+    let value check_kind ← value.get(assert_obj, "check_kind")
+
+    if check_kind ⊭ map<string, value> {
+        return chk_diag("unsupported_assert", ctx.typed_id, source, "Assert is missing `check_kind` object")
+    }
+
+    let value cond_val ← unwrap_untagged(value.get(assert_obj, "cond"))
+    let value move_place ← value.get(cond_val, "Move")
+    let value ∪ none cond_place ← when move_place ⊭ none then move_place else unwrap_copy_place(value.get(cond_val, "Copy"))
+
+    if cond_place ≡ null {
+        return chk_diag("unsupported_assert", ctx.typed_id, source, "Assert condition must be a Move or Copy place")
+    }
+
+    let ProjPlaceDecode cdec ← decode_place_proj(cond_place, ctx.typed_id, source)
+
+    if cdec.error ≢ null then return cdec.error
+
+    let ProjPlace ∪ none cond_pl ← cdec.place
+
+    if cond_pl ≡ null {
+        return chk_diag("unsupported_assert", ctx.typed_id, source, "malformed Assert condition place")
+    }
+
+    return route_assert_check_kind(mut ctx, cond_pl, check_kind, source)
+}
+
+fn lower_assert_stmt(mut CheckedContext ctx, value assert_stmt_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if assert_stmt_val ⊭ map<string, value> {
+        return chk_diag("unsupported_statement", ctx.typed_id, source, "Assert payload must be an object")
+    }
+
+    let diagnostic.Diagnostic ∪ none unwind_err ← verify_trivial_unwind(value.get(assert_stmt_val, "on_unwind"), ctx.typed_id, "Assert", source)
+
+    if unwind_err ≢ null then return unwind_err
+
+    let value on_fail ← value.get(assert_stmt_val, "on_failure")
+
+    if on_fail ⊭ string or on_fail ↦ string ⊥ "" ≢ "Panic" {
+        return chk_diag("unsupported_failure_handler", ctx.typed_id, source, "Assert `on_failure` must be `Panic`")
+    }
+
+    let value assert_obj ← value.get(assert_stmt_val, "assert")
+
+    if assert_obj ⊭ map<string, value> {
+        return chk_diag("unsupported_statement", ctx.typed_id, source, "Assert is missing inner `assert` object")
+    }
+
+    return dispatch_assert_check(mut ctx, assert_obj, source)
+}
+
+fn finish_overflow_assert(mut CheckedContext ctx, ProjPlace cond_pl, value check_kind, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let int fidx ← cond_pl.field_index ⁇ (-1)
+
+    if fidx ≢ 1 {
+        return chk_diag("unsupported_assert", ctx.typed_id, source, "Overflow Assert condition must read tuple field 1")
+    }
+
+    let string tkey ← "§"(cond_pl.local_id)
+
+    if ¬ ctx.pending_ovf.has(tkey) {
+        return chk_diag("unsupported_assert", ctx.typed_id, source, "Overflow Assert references slot `§` with no pending checked call"(cond_pl.local_id))
+    }
+
+    let PendingOvfCall pend ← ctx.pending_ovf[tkey]
+    let diagnostic.Diagnostic ∪ none op_err ← check_ovf_assert_op(check_kind, pend.op_kind, ctx.typed_id, source)
+
+    if op_err ≢ null then return op_err
+
+    let string res_tmp ← emit_checked_op(mut ctx, pend.op_kind, pend.operator, pend.ty, pend.lhs, pend.rhs)
+    mut map<string, PendingOvfCall> next_pend ← empty
+
+    for from ctx.pending_ovf.keys() let k {
+        if k ≢ tkey {
+            next_pend[k] ← ctx.pending_ovf[k]
+        }
+    }
+
+    ctx.pending_ovf ← next_pend
+    ctx.verified_tuples[tkey] ← VerifiedTupleResult { ty ← pend.ty, result_temp ← res_tmp }
+    return null
+}
+
+fn finish_zero_assert(mut CheckedContext ctx, ProjPlace cond_pl, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if cond_pl.field_index ≢ null {
+        return chk_diag("unsupported_assert", ctx.typed_id, source, "zero-divisor Assert condition must be a direct bool local")
+    }
+
+    let string fkey ← "§"(cond_pl.local_id)
+
+    if ¬ ctx.pending_zero.has(fkey) {
+        return chk_diag("unsupported_assert", ctx.typed_id, source, "zero-divisor Assert references slot `§` with no matching Eq(divisor, 0)"(cond_pl.local_id))
+    }
+
+    let PendingZeroCheck pz ← ctx.pending_zero[fkey]
+    ctx.zero_guarded["§"(pz.rhs_local_id)] ← true
+    mut map<string, PendingZeroCheck> next_zero ← empty
+
+    for from ctx.pending_zero.keys() let k {
+        if k ≢ fkey {
+            next_zero[k] ← ctx.pending_zero[k]
+        }
+    }
+
+    ctx.pending_zero ← next_zero
+    return null
+}
+
+fn lower_storage_marker(mut CheckedContext ctx, value lid_val, string next_life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if lid_val ⊭ int {
+        return chk_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
+    }
+
+    let int lid ← lid_val ↦ int ⊥ -1
+    let SlotState ∪ none st ← lookup_slot(ctx, lid)
+
+    if st ≡ null {
+        return chk_diag("bad_local_slot", ctx.typed_id, source, "storage marker references out-of-range local slot `§`"(lid))
+    }
+
+    if next_life ≡ "dead" {
+        if ctx.pending_ovf.has("§"(lid)) {
+            return chk_diag("unasserted_overflow_call", ctx.typed_id, source, "overflow tuple slot `§` died before matching Assert(Overflow)"(lid))
+        }
+
+        invalidate_slot_facts(mut ctx, lid)
+    }
+
+    update_slot(mut ctx, lid, next_life, st.is_assigned, st.is_read, st.is_zero_flag)
+    return null
+}
+
+fn lower_return_stmt(mut CheckedContext ctx, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    let diagnostic.Diagnostic ∪ none pend_err ← ensure_no_pending_ovf(ctx, source, "Return")
+
+    if pend_err ≢ null then return pend_err
+
+    if ctx.return_ty.name ≡ lower_scalar.TY_VOID {
+        ctx.returned ← true
+        ctx.stmts.append(CheckedStmt { kind ← "return", target_name ← null, rhs ← null, op ← null, lhs_op ← null, rhs_op ← null, return_ty ← ctx.return_ty, return_name ← null })
+        return null
+    }
+
+    let SlotState ∪ none ret_st ← lookup_slot(ctx, 0)
+
+    if ret_st ≡ null or ret_st.life ≢ "init" {
+        return chk_diag("uninitialized_read", ctx.typed_id, source, "return without initializing slot 0")
+    }
+
+    update_slot(mut ctx, 0, ret_st.life, ret_st.is_assigned, true, false)
+    ctx.returned ← true
+    ctx.stmts.append(CheckedStmt { kind ← "return", target_name ← null, rhs ← null, op ← null, lhs_op ← null, rhs_op ← null, return_ty ← ctx.return_ty, return_name ← ret_st.faber_name })
+    return null
+}
+
+fn lower_statement(mut CheckedContext ctx, value stmt_val) → diagnostic.Diagnostic ∪ none {
+    if stmt_val ⊭ map<string, value> {
+        return chk_diag("unsupported_statement", ctx.typed_id, ctx.fn_source, "statement must be an object")
+    }
+
+    let diagnostic.SourceLocation ∪ none loc ← lower_scalar.extract_source_location(stmt_val, ctx.files) ⁇ ctx.fn_source
+    let value kind_val ← value.get(stmt_val, "kind")
+
+    if kind_val ⊨ string {
+        let string ks ← kind_val ↦ string ⊥ ""
+
+        if ks ≡ "Nop" then return null
+
+        if ks ≡ "Return" {
+            if ctx.returned {
+                return chk_diag("statement_after_return", ctx.typed_id, loc, "duplicate Return statement after function already returned")
+            }
+
+            return lower_return_stmt(mut ctx, loc)
+        }
+
+        return chk_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement `§`"(ks))
+    }
+
+    if kind_val ⊭ map<string, value> {
+        return chk_diag("unsupported_statement", ctx.typed_id, loc, "missing statement kind")
+    }
+
+    return lower_map_stmt(mut ctx, kind_val, loc)
+}
+
+fn lower_map_stmt(mut CheckedContext ctx, value kind_val, diagnostic.SourceLocation ∪ none loc) → diagnostic.Diagnostic ∪ none {
+    let value seq_val ← value.get(kind_val, "Sequence")
+
+    if seq_val ⊭ none then return lower_sequence(mut ctx, seq_val, loc)
+
+    let value dead_val ← value.get(kind_val, "StorageDead")
+
+    if dead_val ⊭ none then return lower_storage_marker(mut ctx, dead_val, "dead", loc)
+
+    if ctx.returned {
+        let string ∪ none k ← first_map_key(kind_val)
+        return chk_diag("statement_after_return", ctx.typed_id, loc, "statement `§` is unreachable after Return"(k ⁇ "unknown"))
+    }
+
+    let value live_val ← value.get(kind_val, "StorageLive")
+
+    if live_val ⊭ none then return lower_storage_marker(mut ctx, live_val, "live", loc)
+
+    let value assign_val ← value.get(kind_val, "Assign")
+
+    if assign_val ⊭ none then return lower_assign_stmt(mut ctx, assign_val, loc)
+
+    let value call_val ← value.get(kind_val, "Call")
+
+    if call_val ⊭ none then return lower_call_stmt(mut ctx, call_val, loc)
+
+    let value assert_val ← value.get(kind_val, "Assert")
+
+    if assert_val ⊭ none then return lower_assert_stmt(mut ctx, assert_val, loc)
+
+    let string ∪ none k ← first_map_key(kind_val)
+    return chk_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement kind `§`"(k ⁇ "unknown"))
+}
+
+fn lower_sequence(mut CheckedContext ctx, value seq_val, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+    if seq_val ⊨ list<value> {
+        let list<value> items ↤ seq_val ⊥ []
+
+        for from items let child {
+            let diagnostic.Diagnostic ∪ none err ← lower_statement(mut ctx, child)
+
+            if err ≢ null then return err
+        }
+
+        return null
+    }
+
+    if seq_val ⊨ map<string, value> {
+        let value stmts_val ← value.get(seq_val, "statements")
+
+        if stmts_val ⊨ list<value> {
+            let list<value> items ↤ stmts_val ⊥ []
+
+            for from items let child {
+                let diagnostic.Diagnostic ∪ none err ← lower_statement(mut ctx, child)
+
+                if err ≢ null then return err
+            }
+
+            return null
+        }
+    }
+
+    return chk_diag("unsupported_statement", ctx.typed_id, source, "malformed Sequence statement")
+}
+
+fn lower_body_block(mut CheckedContext ctx, value ok_val, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+    let value body_block ← value.get(value.get(value.get(ok_val, "body"), "Structured"), "body")
+
+    if body_block ⊭ map<string, value> {
+        return chk_diag("missing_body", ctx.typed_id, fn_source, "structured function body block is missing")
+    }
+
+    let value stmts_val ← value.get(body_block, "statements")
+
+    if stmts_val ⊭ list<value> {
+        return chk_diag("missing_body", ctx.typed_id, fn_source, "structured body is missing `statements` list")
+    }
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let st {
+        let diagnostic.Diagnostic ∪ none serr ← lower_statement(mut ctx, st)
+
+        if serr ≢ null then return serr
+    }
+
+    let diagnostic.Diagnostic ∪ none pend_err ← ensure_no_pending_ovf(ctx, fn_source, "end of function")
+
+    if pend_err ≢ null then return pend_err
+
+    if ¬ ctx.returned {
+        return chk_diag("missing_return", ctx.typed_id, fn_source, "checked arithmetic function ended without a Return statement")
+    }
+
+    return null
+}
+
+fn build_checked_fn(CheckedContext ctx, string faber_name, bool is_public) → CheckedFn {
+    mut list<CheckedLocal> params ← []
+    mut list<CheckedLocal> locals ← []
+
+    for from ctx.local_order let lid {
+        let SlotState st ← ctx.states["§"(lid)]
+
+        if st.slot_kind ≡ SLOT_SCALAR and ¬ st.is_zero_flag {
+            let CheckedLocal rec ← CheckedLocal { local_id ← st.local_id, faber_name ← st.faber_name, role ← st.role, ty ← st.ty, is_assigned ← st.is_assigned, is_read ← st.is_read }
+
+            if lid ≽ 1 and lid ≼ ctx.arg_count {
+                params.append(rec)
+            }
+            else {
+                locals.append(rec)
+            }
+        }
+    }
+
+    let string ∪ none ret_slot_name ← when ctx.return_ty.name ≡ lower_scalar.TY_VOID then null else ctx.states["0"].faber_name
+    return CheckedFn { typed_id ← ctx.typed_id, faber_name ← faber_name, is_public ← is_public, params ← params, locals ← locals, return_ty ← ctx.return_ty, return_slot_name ← ret_slot_name, stmts ← ctx.stmts, checked_ops ← ctx.checked_ops, body_names ← ctx.body_names }
+}
+
+fn render_operand_expr(CheckedOperand op) → string {
+    if op.kind ≡ "const" then return op.literal ⁇ "0"
+
+    return op.local_name ⁇ ""
+}
+
+fn render_checked_stmt(CheckedStmt st, mut list<string> lines) → void {
+    if st.kind ≡ "return" {
+        if st.return_ty ≢ null and st.return_ty.name ≡ lower_scalar.TY_VOID {
+            lines.append("    return")
+        }
+        else {
+            lines.append("    return §"(st.return_name ⁇ "ret_0"))
+        }
+
+        return
+    }
+
+    if st.kind ≡ "checked_op" and st.op ≢ null and st.lhs_op ≢ null and st.rhs_op ≢ null {
+        let CheckedOpRecord op ← st.op
+        lines.append("    let § § ← §"(op.ty.name, op.lhs_temp, render_operand_expr(st.lhs_op)))
+        lines.append("    let § § ← §"(op.ty.name, op.rhs_temp, render_operand_expr(st.rhs_op)))
+        lines.append("    let §<§> § ← § § §"(op.policy, op.ty.name, op.result_temp, op.lhs_temp, op.operator, op.rhs_temp))
+        return
+    }
+
+    if st.kind ≡ "assign" and st.target_name ≢ null and st.rhs ≢ null {
+        lines.append("    § ← §"(st.target_name, render_operand_expr(st.rhs)))
+    }
+}
+
+@ public
+fn render_checked_arith_function(CheckedFn func) → string {
+    mut list<string> param_parts ← []
+
+    for from func.params let p {
+        param_parts.append("§ §"(p.ty.name, p.faber_name))
+    }
+
+    mut list<string> lines ← []
+
+    if func.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(func.faber_name, param_parts.join(", "), func.return_ty.name))
+
+    for from func.locals let l {
+        if l.ty.name ≢ lower_scalar.TY_VOID and (l.is_assigned or l.is_read) {
+            lines.append("    mut § §"(l.ty.name, l.faber_name))
+        }
+    }
+
+    for from func.stmts let st {
+        render_checked_stmt(st, mut lines)
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn render_checked_arith_module(list<CheckedFn> funcs) → string {
+    mut list<string> blocks ← []
+
+    for from funcs let f {
+        blocks.append(render_checked_arith_function(f))
+    }
+
+    let string header ← «+++ toml↵locale = "en"↵↵+++ faber↵»
+
+    if blocks.length() ≡ 0 then return header
+
+    return "§§\n"(header, blocks.join("\n\n"))
+}
+
+@ public
+fn lower_checked_arith_function(value llbc_root, index.DeclIndex decl_index, naming.ItemNameTable item_names, string fun_typed_id, bool is_public) → CheckedLowerResult {
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, fun_typed_id)
+
+    if entry ≡ null or entry.kind ≢ index.KIND_FUN or entry.status ≢ "ok" {
+        return chk_fail(chk_diag("unavailable_function", fun_typed_id, null, "function `§` is missing or unavailable in declaration index"(fun_typed_id)))
+    }
+
+    let string ∪ none faber_name ← naming.lookup_item_name(item_names, fun_typed_id)
+
+    if faber_name ≡ null {
+        return chk_fail(chk_diag("missing_item_name", fun_typed_id, null, "item name table has no entry for `§`"(fun_typed_id)))
+    }
+
+    let value ∪ none ok_val ← find_fun_decl_obj(llbc_root, entry)
+
+    if ok_val ≡ null {
+        return chk_fail(chk_diag("missing_fun_decl", fun_typed_id, null, "could not locate LLBC declaration payload for `§`"(fun_typed_id)))
+    }
+
+    let value translated ← value.get(llbc_root, "translated")
+    let map<string, string> files ← build_file_map(translated)
+    let map<string, string> intrinsics ← build_intrinsic_map(translated)
+    let diagnostic.SourceLocation ∪ none fn_source ← lower_scalar.extract_source_location(value.get(ok_val, "item_meta"), files)
+    let InitCheckedResult init_res ← init_checked_context(ok_val, fun_typed_id, item_names, files, intrinsics, fn_source)
+
+    if init_res.error ≢ null then return chk_fail(init_res.error)
+
+    let CheckedContext ∪ none ctx_opt ← init_res.ctx
+
+    if ctx_opt ≡ null {
+        return chk_fail(chk_diag("internal_error", fun_typed_id, fn_source, "failed to initialize checked arithmetic context"))
+    }
+
+    mut CheckedContext ctx ← copy ctx_opt
+    let diagnostic.Diagnostic ∪ none berr ← lower_body_block(mut ctx, ok_val, fn_source)
+
+    if berr ≢ null then return chk_fail(berr)
+
+    let CheckedFn lowered ← build_checked_fn(ctx, faber_name, is_public)
+    let string source_out ← render_checked_arith_function(lowered)
+    return CheckedLowerResult { ok ← true, func ← lowered, faber_source ← source_out, body_names ← ctx.body_names, error ← null }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+import from "./lower_scalar"
+
+import from "./naming"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn lower_one(string raw, string fun_id) → CheckedLowerResult {
+    let value root ← parse_doc(raw)
+    let index.DeclIndex idx ← index.build_index(root)
+    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")
+    return lower_checked_arith_function(root, idx, names, fun_id, true)
+}
+
+fn ty_int(string sign_key, string tag) → string {
+    return «{"Untagged":{"Scalar":{"Integer":{"§":"§"}}}}»(sign_key, tag)
+}
+
+fn ty_tuple2(string elem_ty) → string {
+    return «{"Untagged":{"Adt":{"builtin":"Tuple","generics":{"types":[§,{"Untagged":{"Scalar":"Bool"}}]},"id":1}}}»(elem_ty)
+}
+
+fn mk_fun_wrap(string name, string inputs_json, string output_json, string locals_json, int arg_count, string stmts_json, string extra_funs) → string {
+    let string sep ← when extra_funs.length() ≻ 0 then "," else ""
+    return «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}},"is_local":true,"opacity":"Transparent"},"signature":{"inputs":[§],"output":§},"body":{"Structured":{"locals":{"arg_count":§,"locals":[§]},"body":{"statements":[§]}}}}}§§]}}»(name, inputs_json, output_json, arg_count, locals_json, stmts_json, sep, extra_funs)
+}
+
+fn intr_decl(int def_id, string intr_name) → string {
+    return «{"Ok":{"def_id":§,"item_meta":{"name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}},"is_local":false,"opacity":"Transparent"},"signature":{"inputs":[],"output":{"Untagged":{"Scalar":"Bool"}}},"body":{"Intrinsic":{"name":"§","arg_names":["x","y"]}}}}»(def_id, intr_name, intr_name)
+}
+
+describe "checked arithmetic type predicates" {
+    test "admits i8..i64 and u8..u64 for checked add/sub, u8..u64 for unsigned rem" {
+        let list<string> arith_ok ← ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"]
+
+        for from arith_ok let w {
+            assert is_supported_checked_arith_type(w)
+        }
+
+        let list<string> rem_ok ← ["u8", "u16", "u32", "u64"]
+
+        for from rem_ok let w {
+            assert is_supported_unsigned_rem_type(w)
+        }
+
+        let list<string> rem_no ← ["i8", "i16", "i32", "i64", "bool", "void", "u128", "f64"]
+
+        for from rem_no let w {
+            assert ¬ is_supported_unsigned_rem_type(w)
+        }
+
+        assert checked_op_failure_class(OP_CHECKED_ADD) ≡ FAILURE_CLASS_EXECUTION
+        assert checked_op_failure_class(OP_CHECKED_SUB) ≡ FAILURE_CLASS_EXECUTION
+        assert checked_op_failure_class(OP_UNSIGNED_REM) ≡ FAILURE_CLASS_EXECUTION
+    }
+}
+
+describe "checked add/sub lowering" {
+    test "lowers add_with_overflow + Assert(Overflow) with trapping temp and single operand eval" {
+        let string t_u8 ← ty_int("Unsigned", "U8")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":"y","ty":§},{"index":3,"name":null,"ty":§}»(t_u8, t_u8, t_u8, ty_tuple2(t_u8))
+        let string stmts ← «{"id":1,"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{"types":[§]}}},"args":[{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Copy":[{"kind":{"Local":2},"ty":§},{}]}]},"dest":{"kind":{"Local":3},"ty":§},"on_unwind":{"statements":[{"kind":"UndefinedBehavior"}]}}}},{"id":2,"kind":{"Assert":{"assert":{"cond":{"Move":{"kind":{"Projection":[{"kind":{"Local":3},"ty":§},{"Field":[null,1]}]},"ty":{"Untagged":{"Scalar":"Bool"}}}},"expected":false,"check_kind":{"Overflow":[{"Add":"Wrap"},{"Move":{"kind":{"Local":1},"ty":§}},{"Move":{"kind":{"Local":2},"ty":§}}]}},"on_failure":"Panic","on_unwind":{"statements":[{"kind":"UnwindResume"}]}}}},{"id":3,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"Use":[{"Move":{"kind":{"Projection":[{"kind":{"Local":3},"ty":§},{"Field":[null,0]}]},"ty":§}},"Yes"]}]}},{"id":4,"kind":"Return"}»(t_u8, t_u8, t_u8, ty_tuple2(t_u8), ty_tuple2(t_u8), t_u8, t_u8, t_u8, ty_tuple2(t_u8), t_u8)
+        let string doc ← mk_fun_wrap("add_u8", "§,§"(t_u8, t_u8), t_u8, locals, 2, stmts, intr_decl(1, "add_with_overflow"))
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert res.ok
+        assert res.error ⊨ none
+        assert res.faber_source.contains("let u8 op_lhs_1 ← x")
+        assert res.faber_source.contains("let u8 op_rhs_2 ← y")
+        assert res.faber_source.contains("let trapping<u8> chk_3 ← op_lhs_1 + op_rhs_2")
+        assert res.faber_source.contains("ret_0 ← chk_3")
+    }
+
+    test "lowers direct CheckedAdd and CheckedSub BinaryOp forms" {
+        let string t_i32 ← ty_int("Signed", "I32")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"name":"t","ty":§}»(t_i32, t_i32, t_i32, t_i32)
+        let string stmts ← «{"id":1,"kind":{"Assign":[{"kind":{"Local":3},"ty":§},{"BinaryOp":["CheckedAdd",{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":2,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":[{"Sub":"Checked"},{"Move":{"kind":{"Local":3},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":3,"kind":"Return"}»(t_i32, t_i32, t_i32, t_i32, t_i32, t_i32)
+        let string doc ← mk_fun_wrap("add_sub_i32", "§,§"(t_i32, t_i32), t_i32, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert res.ok
+        assert res.faber_source.contains("trapping<i32>")
+        assert res.faber_source.contains(" + ")
+        assert res.faber_source.contains(" - ")
+    }
+}
+
+describe "checked arithmetic negative refusals" {
+    test "refuses signed remainder with unsupported_signed_remainder" {
+        let string t_i32 ← ty_int("Signed", "I32")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(t_i32, t_i32, t_i32)
+        let string stmts ← «{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":["Rem",{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":2,"kind":"Return"}»(t_i32, t_i32, t_i32)
+        let string doc ← mk_fun_wrap("rem_i32", "§,§"(t_i32, t_i32), t_i32, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "unsupported_signed_remainder"
+        }
+    }
+
+    test "refuses unknown overflow policy with unsupported_overflow_policy" {
+        let string t_u32 ← ty_int("Unsigned", "U32")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(t_u32, t_u32, t_u32)
+        let string stmts ← «{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":[{"Add":"Wrap"},{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":2,"kind":"Return"}»(t_u32, t_u32, t_u32)
+        let string doc ← mk_fun_wrap("wrap_u32", "§,§"(t_u32, t_u32), t_u32, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "unsupported_overflow_policy"
+        }
+    }
+
+    test "refuses nontrivial on_unwind cleanup handler with unsupported_unwind" {
+        let string t_u8 ← ty_int("Unsigned", "U8")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"x","ty":§},{"index":2,"name":"y","ty":§},{"index":3,"name":null,"ty":§}»(t_u8, t_u8, t_u8, ty_tuple2(t_u8))
+        let string stmts ← «{"id":1,"kind":{"Call":{"call":{"func":{"Regular":{"kind":{"Fun":1},"generics":{"types":[§]}}},"args":[{"Copy":[{"kind":{"Local":1},"ty":§},{}]},{"Copy":[{"kind":{"Local":2},"ty":§},{}]}]},"dest":{"kind":{"Local":3},"ty":§},"on_unwind":{"statements":[{"kind":{"Drop":{"kind":{"Local":1}}}}]}}}},{"id":2,"kind":"Return"}»(t_u8, t_u8, t_u8, ty_tuple2(t_u8))
+        let string doc ← mk_fun_wrap("unwind_u8", "§,§"(t_u8, t_u8), t_u8, locals, 2, stmts, intr_decl(1, "add_with_overflow"))
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "unsupported_unwind"
+        }
+    }
+
+    test "refuses unsupported width u128 with unsupported_type" {
+        let string t_u128 ← ty_int("Unsigned", "U128")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(t_u128, t_u128, t_u128)
+        let string stmts ← «{"id":1,"kind":"Return"}»
+        let string doc ← mk_fun_wrap("bad_u128", "§,§"(t_u128, t_u128), t_u128, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "unsupported_type"
+        }
+    }
+
+    test "refuses unguarded Rem(UB) with unchecked_remainder_by_zero" {
+        let string t_u32 ← ty_int("Unsigned", "U32")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(t_u32, t_u32, t_u32)
+        let string stmts ← «{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":[{"Rem":"UB"},{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":2,"kind":"Return"}»(t_u32, t_u32, t_u32)
+        let string doc ← mk_fun_wrap("rem_ub", "§,§"(t_u32, t_u32), t_u32, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "unchecked_remainder_by_zero"
+        }
+    }
+
+    test "refuses mixed-width binary arithmetic with mixed_width_arithmetic" {
+        let string t_u8 ← ty_int("Unsigned", "U8")
+        let string t_u16 ← ty_int("Unsigned", "U16")
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(t_u8, t_u8, t_u16)
+        let string stmts ← «{"id":1,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":["CheckedAdd",{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":2,"kind":"Return"}»(t_u8, t_u8, t_u16)
+        let string doc ← mk_fun_wrap("mix_u8_u16", "§,§"(t_u8, t_u16), t_u8, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "mixed_width_arithmetic"
+        }
+    }
+}

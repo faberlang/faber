@@ -1466,14 +1466,21 @@ pub(super) fn try_analyze_with_frontend_skip(
         }
     };
 
+    let lazy_reload_ctx = radix::program::ir_cache::LazyReloadContext {
+        pinned: &baseline_meta.pinned,
+        admission_record: &baseline_meta.admission_record,
+        expected_target: ctx.target,
+        expected_route: ctx.route,
+    };
     let (attempt_res, observed) = radix::program::analyze::phase_counts::measure(|| {
-        radix::program::analyze::analyze_package_with_frontend_skip(
+        radix::program::analyze::analyze_package_with_frontend_skip_and_lazy_reload(
             &config,
             &input_path,
             &faber_cli::package::faber_analysis_seams(),
             &package_id,
             &baseline,
             norma_identity,
+            Some(&lazy_reload_ctx),
         )
     });
     let attempt = match attempt_res {
@@ -1497,6 +1504,7 @@ pub(super) fn try_analyze_with_frontend_skip(
             *program
         }
         radix::program::analyze::FrontendSkipAttempt::Fallback { reason } => {
+            phase_counts::absorb_lazy_reload_metrics(observed);
             drop(baseline_meta);
             return Ok(FrontendSkipLookup::Fallback {
                 reason: reason.to_string(),
@@ -1534,7 +1542,8 @@ pub(super) fn try_analyze_with_frontend_skip(
                 }
                 (&analyzed.path, &analyzed.expanded_library_imports)
             }
-            radix::program::analyze::IncrementalPackageNode::Skipped(skipped) => {
+            radix::program::analyze::IncrementalPackageNode::Skipped(skipped)
+            | radix::program::analyze::IncrementalPackageNode::ReloadedLazy(skipped) => {
                 (&skipped.path, &skipped.expanded_library_imports)
             }
         };

@@ -28,6 +28,10 @@ pub(super) struct AnalysisCounts {
     pub(super) modules_reused_portable: u64,
     /// Local package modules skipped without running frontend semantic analysis (`#339`).
     pub(super) modules_skipped_frontend: u64,
+    /// Local package modules lazily reloaded from verified cached HIR blobs (`#344`).
+    pub(super) modules_reloaded_lazy: u64,
+    /// Lazy body reload attempts that failed closed and fell back cleanly (`#344`).
+    pub(super) lazy_reload_fallbacks: u64,
     /// Distinct provider-carriage entries minted through `provider_unit_for_*`.
     pub(super) provider_units_minted: u64,
     /// Library module interfaces analyzed from source on a library-cache miss.
@@ -41,6 +45,8 @@ impl AnalysisCounts {
         self.modules_analyzed += observed.modules_analyzed;
         self.modules_reused_portable += observed.modules_reused_portable;
         self.modules_skipped_frontend += observed.modules_skipped_frontend;
+        self.modules_reloaded_lazy += observed.modules_reloaded_lazy;
+        self.lazy_reload_fallbacks += observed.lazy_reload_fallbacks;
         self.provider_units_minted += observed.provider_units_minted;
         self.library_interfaces_analyzed += observed.library_interfaces_analyzed;
         self.library_interfaces_reused_portable += observed.library_interfaces_reused_portable;
@@ -58,6 +64,10 @@ pub(super) struct PrepareCounts {
     pub(super) modules_reused_portable: u64,
     /// Local package modules skipped without running frontend semantic analysis (`#339`).
     pub(super) modules_skipped_frontend: u64,
+    /// Local package modules lazily reloaded from verified cached HIR blobs (`#344`).
+    pub(super) modules_reloaded_lazy: u64,
+    /// Lazy body reload attempts that failed closed and fell back cleanly (`#344`).
+    pub(super) lazy_reload_fallbacks: u64,
     /// Distinct provider-carriage entries minted during preparation.
     pub(super) provider_units_minted: u64,
     /// Library module interfaces analyzed from source during preparation.
@@ -79,6 +89,8 @@ impl PrepareCounts {
         self.modules_analyzed += observed.modules_analyzed;
         self.modules_reused_portable += observed.modules_reused_portable;
         self.modules_skipped_frontend += observed.modules_skipped_frontend;
+        self.modules_reloaded_lazy += observed.modules_reloaded_lazy;
+        self.lazy_reload_fallbacks += observed.lazy_reload_fallbacks;
         self.provider_units_minted += observed.provider_units_minted;
         self.library_interfaces_analyzed += observed.library_interfaces_analyzed;
         self.library_interfaces_reused_portable += observed.library_interfaces_reused_portable;
@@ -278,6 +290,17 @@ pub(super) fn absorb_preflight(
     update(|report| {
         report.preflight.analyses += 1;
         report.preflight.absorb(observed);
+        report.decodes.hir_document_decodes += observed.hir_document_decodes;
+    });
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(super) fn absorb_lazy_reload_metrics(
+    observed: radix::program::analyze::phase_counts::AnalysisPhaseCounts,
+) {
+    update(|report| {
+        report.preflight.lazy_reload_fallbacks += observed.lazy_reload_fallbacks;
+        report.decodes.hir_document_decodes += observed.hir_document_decodes;
     });
 }
 

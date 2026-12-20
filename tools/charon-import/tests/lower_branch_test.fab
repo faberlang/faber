@@ -1,0 +1,497 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end Boolean branch, early-return, and scalar-join lowering tests (Issue #445).
+# Stages `diagnostic.fab`, `index.fab`, `naming.fab`, `lower_scalar.fab`, and
+# `lower_branch.fab` into a temp directory with a driver harness (respecting E0570),
+# then:
+# 1. Lowers real Charon 0.1.343 `clamp_u8` from `fixtures/charon/scalar/scalar.llbc.json`.
+# 2. Lowers synthetic functions covering nested branches, reversed branch ordering and
+#    fallback polarity (Charon `data`+`branches`, `Switch.If`, `Switch.SwitchInt` array
+#    and object forms), empty `then` and `else` arms, both-empty omission, early returns
+#    on either path, two-arm scalar joins, `UnaryOp.Not`, parameter mutation inside a
+#    branch, and all 6 comparisons (`Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`) across bool,
+#    signed (including i64::MIN/MAX), and unsigned (including u64::MAX) scalars.
+# 3. Verifies generated code passes `faber check --lower`, `faber format --check`,
+#    `faber run`, AND `fsh` across both truth values for every case.
+# 4. Verifies fail-closed stage "lower" diagnostics on unsupported switch selectors,
+#    uninitialized join reads, missing returns, incompatible comparisons, and integer Not.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_binary(string tool) → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", tool]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `§` binary"(tool)
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which §` failed"(tool)
+    }
+
+    return out
+}
+
+fn run_cmd(list<string> argv) → RunResult ⇥ string {
+    let value res ← process.capture(argv) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute command"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn copy_text_file(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file<string>(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn harness_helpers(mut list<string> lines) → void {
+    lines.append("fn read_json(string path) → value ⇥ string {")
+    lines.append("    do {")
+    lines.append("        let string raw ← fs.read_file<string>(path)")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to read JSON: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn write_out(string path, string content) → void ⇥ string {")
+    lines.append("    do {")
+    lines.append("        fs.write_file(path, content)")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append("        let _ ? ← err")
+    lines.append(«        throw "failed to write: §"(path)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn wrap_llbc(string fun_decls_json) → value {")
+    lines.append(«    let string raw ← «{"charon_version":"0.1.343","has_errors":false,"translated":{"files":[],"type_decls":[],"global_decls":[],"fun_decls":[§]}}»(fun_decls_json)»)
+    lines.append("    do {")
+    lines.append("        let json doc ← json_codec.parse(raw)")
+    lines.append("        return doc ↦ value")
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        panic "bad fixture JSON: §"(err)»)
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append(«fn ty_bool() → string { return «{"Untagged":{"Scalar":"Bool"}}» }»)
+    lines.append(«fn ty_s(string t) → string { return «{"Untagged":{"Scalar":{"Integer":{"Signed":"§"}}}}»(t) }»)
+    lines.append(«fn ty_u(string t) → string { return «{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}}»(t) }»)
+    lines.append(«fn pl(int id, string ty) → string { return «{"kind":{"Local":§},"ty":§}»(id, ty) }»)
+    lines.append(«fn op_copy(int id, string ty) → string { return «{"Copy":[§,{}]}»(pl(id, ty)) }»)
+    lines.append(«fn op_move(int id, string ty) → string { return «{"Move":§}»(pl(id, ty)) }»)
+    lines.append(«fn c_bool(bool b) → string { return «{"Untagged":{"kind":{"Bool":§},"ty":§}}»(when b then "true" else "false", ty_bool()) }»)
+    lines.append(«fn op_cb(bool b) → string { return «{"Const":§}»(c_bool(b)) }»)
+    lines.append(«fn op_cs(string t, string d) → string { return «{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["§","§"]}},"ty":§}}}»(t, d, ty_s(t)) }»)
+    lines.append(«fn op_cu(string t, string d) → string { return «{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["§","§"]}},"ty":§}}}»(t, d, ty_u(t)) }»)
+    lines.append(«fn rv_use(string op) → string { return «{"Use":[§,"Yes"]}»(op) }»)
+    lines.append(«fn rv_bin(string op, string a, string b) → string { return «{"BinaryOp":["§",§,§]}»(op, a, b) }»)
+    lines.append(«fn rv_not(string a) → string { return «{"UnaryOp":["Not",§]}»(a) }»)
+    lines.append(«fn st_live(int id) → string { return «{"id":§,"kind":{"StorageLive":§}}»(id, id) }»)
+    lines.append(«fn st_dead(int id) → string { return «{"id":§,"kind":{"StorageDead":§}}»(id, id) }»)
+    lines.append(«fn st_asgn(int id, string ty, string rv) → string { return «{"id":§,"kind":{"Assign":[§,§]}}»(id, pl(id, ty), rv) }»)
+    lines.append(«fn st_ret() → string { return «{"id":99,"kind":"Return"}» }»)
+    lines.append(«fn sw_ch(string scr_op, string targets, int fb, string brs) → string { return «{"id":50,"kind":{"Switch":{"data":{"scrutinee":{"Value":§},"branches":[§],"fallback":§},"branches":[§]}}}»(scr_op, targets, fb, brs) }»)
+    lines.append(«fn sw_if(string cond_op, string t_stmts, string e_stmts) → string { return «{"id":51,"kind":{"Switch":{"If":[§,[§],[§]]}}}»(cond_op, t_stmts, e_stmts) }»)
+    lines.append(«fn blk(int id, string stmts) → string { return «{"id":§,"statements":[§]}»(id, stmts) }»)
+    lines.append(«fn fn_obj(int def_id, string name, string inputs, string output, int argc, string locals, string stmts) → string { return «{"Ok":{"def_id":§,"item_meta":{"is_local":true,"opacity":"Transparent","name":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}},"signature":{"inputs":[§],"output":§},"generics":{},"body":{"Structured":{"locals":{"arg_count":§,"locals":[§]},"body":{"statements":[§]}}}}}»(def_id, name, inputs, output, argc, locals, stmts) }»)
+    lines.append("")
+}
+
+fn harness_positive_suite(mut list<string> lines) → void {
+    lines.append("fn build_synth_fns() → string {")
+    lines.append("    mut list<string> fns ← []")
+    lines.append("    let string tb ← ty_bool()")
+    lines.append(«    let string ti32 ← ty_s("I32")»)
+    lines.append(«    let string ti64 ← ty_s("I64")»)
+    lines.append(«    let string tu64 ← ty_u("U64")»)
+    lines.append(«    let string loc_b2i ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(ti32, tb, tb)»)
+    lines.append(«    let string inner_sw ← sw_ch(op_move(2, tb), «[§,1]»(c_bool(false)), 0, «§,§»(blk(10, st_asgn(0, ti32, rv_use(op_cs("I32", "11")))), blk(11, st_asgn(0, ti32, rv_use(op_cs("I32", "10"))))))»)
+    lines.append(«    let string outer_sw ← sw_ch(op_move(1, tb), «[§,1]»(c_bool(false)), 0, «§,§»(blk(12, inner_sw), blk(13, st_asgn(0, ti32, rv_use(op_cs("I32", "20"))))))»)
+    lines.append(«    fns.append(fn_obj(0, "nested_bool", "§,§"(tb, tb), ti32, 2, loc_b2i, "§,§,§"(st_live(0), outer_sw, st_ret())))»)
+    lines.append(«    let string loc_bi ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"flag","ty":§}»(ti32, tb)»)
+    lines.append(«    let string rev_fb ← sw_ch(op_copy(1, tb), «[§,1]»(c_bool(true)), 0, «§,§»(blk(1, st_asgn(0, ti32, rv_use(op_cs("I32", "2")))), blk(2, st_asgn(0, ti32, rv_use(op_cs("I32", "1"))))))»)
+    lines.append(«    fns.append(fn_obj(1, "rev_polarity", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), rev_fb, st_ret())))»)
+    lines.append(«    let string rev_both ← sw_ch(op_copy(1, tb), «[§,0],[§,1]»(c_bool(false), c_bool(true)), 0, «§,§»(blk(1, st_asgn(0, ti32, rv_use(op_cs("I32", "200")))), blk(2, st_asgn(0, ti32, rv_use(op_cs("I32", "100"))))))»)
+    lines.append(«    fns.append(fn_obj(2, "rev_explicit_both", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), rev_both, st_ret())))»)
+    lines.append(«    let string si_arr ← «{"id":52,"kind":{"Switch":{"SwitchInt":[§,[[§,§],[§,§]],§]}}}»(op_copy(1, tb), c_bool(false), blk(1, st_asgn(0, ti32, rv_use(op_cs("I32", "4")))), c_bool(true), blk(2, st_asgn(0, ti32, rv_use(op_cs("I32", "3")))), blk(3, st_asgn(0, ti32, rv_use(op_cs("I32", "999")))))»)
+    lines.append(«    fns.append(fn_obj(3, "switch_int_arr", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), si_arr, st_ret())))»)
+    lines.append(«    let string si_obj ← «{"id":53,"kind":{"Switch":{"SwitchInt":{"scrutinee":§,"targets":[[§,§]],"otherwise":§}}}}»(op_copy(1, tb), c_bool(true), blk(1, st_asgn(0, ti32, rv_use(op_cs("I32", "7")))), blk(2, st_asgn(0, ti32, rv_use(op_cs("I32", "8")))))»)
+    lines.append(«    fns.append(fn_obj(4, "switch_int_obj", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), si_obj, st_ret())))»)
+    lines.append(«    let string empty_else ← sw_if(op_copy(1, tb), "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "42"))), st_ret()), "")»)
+    lines.append(«    fns.append(fn_obj(5, "empty_else_arm", tb, ti32, 1, loc_bi, "§,§,§,§"(st_live(0), empty_else, st_asgn(0, ti32, rv_use(op_cs("I32", "43"))), st_ret())))»)
+    lines.append(«    let string empty_then ← sw_if(op_copy(1, tb), "", "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "53"))), st_ret()))»)
+    lines.append(«    fns.append(fn_obj(6, "empty_then_arm", tb, ti32, 1, loc_bi, "§,§,§,§"(st_live(0), empty_then, st_asgn(0, ti32, rv_use(op_cs("I32", "52"))), st_ret())))»)
+    lines.append(«    let string both_empty ← sw_if(op_copy(1, tb), "", "")»)
+    lines.append(«    fns.append(fn_obj(7, "both_empty_arm", tb, ti32, 1, loc_bi, "§,§,§,§"(st_live(0), both_empty, st_asgn(0, ti32, rv_use(op_cs("I32", "60"))), st_ret())))»)
+    lines.append(«    let string loc_join ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"flag","ty":§},{"index":2,"name":"x","ty":§},{"index":3,"name":"y","ty":§},{"index":4,"name":"res","ty":§}»(ti32, tb, ti32, ti32, ti32)»)
+    lines.append(«    let string er_then ← sw_if(op_copy(1, tb), "§,§"(st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_ret()), st_asgn(4, ti32, rv_use(op_copy(3, ti32))))»)
+    lines.append(«    fns.append(fn_obj(8, "early_ret_then", "§,§,§"(tb, ti32, ti32), ti32, 3, loc_join, "§,§,§,§,§"(st_live(0), st_live(4), er_then, st_asgn(0, ti32, rv_use(op_copy(4, ti32))), st_ret())))»)
+    lines.append(«    let string er_else ← sw_if(op_copy(1, tb), st_asgn(4, ti32, rv_use(op_copy(2, ti32))), "§,§"(st_asgn(0, ti32, rv_use(op_copy(3, ti32))), st_ret()))»)
+    lines.append(«    fns.append(fn_obj(9, "early_ret_else", "§,§,§"(tb, ti32, ti32), ti32, 3, loc_join, "§,§,§,§,§"(st_live(0), st_live(4), er_else, st_asgn(0, ti32, rv_use(op_copy(4, ti32))), st_ret())))»)
+    lines.append("    let string two_arm ← sw_if(op_copy(1, tb), st_asgn(4, ti32, rv_use(op_copy(2, ti32))), st_asgn(4, ti32, rv_use(op_copy(3, ti32))))")
+    lines.append(«    fns.append(fn_obj(10, "join_two_arms", "§,§,§"(tb, ti32, ti32), ti32, 3, loc_join, "§,§,§,§,§"(st_live(0), st_live(4), two_arm, st_asgn(0, ti32, rv_use(op_copy(4, ti32))), st_ret())))»)
+    lines.append(«    let string loc_not ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"b","ty":§}»(tb, tb)»)
+    lines.append(«    fns.append(fn_obj(11, "not_bool", tb, tb, 1, loc_not, "§,§,§"(st_live(0), st_asgn(0, tb, rv_not(op_copy(1, tb))), st_ret())))»)
+    lines.append(«    let string loc_cmp_i64 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(tb, ti64, ti64)»)
+    lines.append(«    fns.append(fn_obj(12, "eq_i64", "§,§"(ti64, ti64), tb, 2, loc_cmp_i64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Eq", op_copy(1, ti64), op_copy(2, ti64))), st_ret())))»)
+    lines.append(«    fns.append(fn_obj(13, "ne_i64", "§,§"(ti64, ti64), tb, 2, loc_cmp_i64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Ne", op_copy(1, ti64), op_copy(2, ti64))), st_ret())))»)
+    lines.append(«    fns.append(fn_obj(14, "lt_i64", "§,§"(ti64, ti64), tb, 2, loc_cmp_i64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Lt", op_copy(1, ti64), op_copy(2, ti64))), st_ret())))»)
+    lines.append(«    fns.append(fn_obj(15, "le_i64", "§,§"(ti64, ti64), tb, 2, loc_cmp_i64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Le", op_copy(1, ti64), op_copy(2, ti64))), st_ret())))»)
+    lines.append(«    fns.append(fn_obj(16, "gt_i64", "§,§"(ti64, ti64), tb, 2, loc_cmp_i64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Gt", op_copy(1, ti64), op_copy(2, ti64))), st_ret())))»)
+    lines.append(«    fns.append(fn_obj(17, "ge_i64", "§,§"(ti64, ti64), tb, 2, loc_cmp_i64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Ge", op_copy(1, ti64), op_copy(2, ti64))), st_ret())))»)
+    lines.append(«    let string loc_cmp_u64 ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(tb, tu64, tu64)»)
+    lines.append(«    fns.append(fn_obj(18, "lt_u64", "§,§"(tu64, tu64), tb, 2, loc_cmp_u64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Lt", op_copy(1, tu64), op_copy(2, tu64))), st_ret())))»)
+    lines.append(«    fns.append(fn_obj(19, "ge_u64", "§,§"(tu64, tu64), tb, 2, loc_cmp_u64, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Ge", op_copy(1, tu64), op_copy(2, tu64))), st_ret())))»)
+    lines.append(«    let string loc_cmp_b ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(tb, tb, tb)»)
+    lines.append(«    fns.append(fn_obj(20, "eq_bool", "§,§"(tb, tb), tb, 2, loc_cmp_b, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Eq", op_copy(1, tb), op_copy(2, tb))), st_ret())))»)
+    lines.append(«    fns.append(fn_obj(21, "ne_bool", "§,§"(tb, tb), tb, 2, loc_cmp_b, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Ne", op_copy(1, tb), op_copy(2, tb))), st_ret())))»)
+    lines.append(«    let string loc_mutp ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"flag","ty":§},{"index":2,"name":"x","ty":§}»(ti32, tb, ti32)»)
+    lines.append(«    let string mutp_sw ← sw_if(op_copy(1, tb), st_asgn(2, ti32, rv_use(op_cs("I32", "77"))), "")»)
+    lines.append(«    fns.append(fn_obj(22, "mut_param_branch", "§,§"(tb, ti32), ti32, 2, loc_mutp, "§,§,§,§"(st_live(0), mutp_sw, st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_ret())))»)
+    lines.append(«    let string loc_simp ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"name":null,"ty":§}»(ti32, ti32, ti32, tb)»)
+    lines.append(«    let string simp_sw ← sw_if(op_move(3, tb), "", "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "5"))), st_ret()))»)
+    lines.append(«    fns.append(fn_obj(23, "cmp_inv_empty", "§,§"(ti32, ti32), ti32, 2, loc_simp, "§,§,§,§,§,§"(st_live(0), st_live(3), st_asgn(3, tb, rv_bin("Eq", op_copy(1, ti32), op_copy(2, ti32))), simp_sw, st_asgn(0, ti32, rv_use(op_cs("I32", "4"))), st_ret())))»)
+    lines.append(«    return fns.join(",")»)
+    lines.append("}")
+    lines.append("")
+}
+
+fn harness_refusals(mut list<string> lines) → void {
+    lines.append("fn expect_refused(string label, value root, string fun_id, string expected_reason) → void {")
+    lines.append("    let index.DeclIndex idx ← index.build_index(root)")
+    lines.append(«    let naming.ItemNameTable names ← naming.allocate_item_names(idx, [fun_id], "en")»)
+    lines.append("    let lower_branch.BranchLowerResult res ← lower_branch.lower_branch_function(root, idx, names, fun_id, true)")
+    lines.append("    if res.ok or res.error ⊨ none {")
+    lines.append(«        panic "expected refusal for §, got ok"(label)»)
+    lines.append("    }")
+    lines.append("    if res.error ≢ null {")
+    lines.append("        if res.error.stage ≢ lower_branch.STAGE_LOWER {")
+    lines.append(«            panic "expected stage lower for §, got §"(label, res.error.stage)»)
+    lines.append("        }")
+    lines.append("        if res.error.reason ≢ expected_reason {")
+    lines.append(«            panic "expected reason § for §, got § (§)"(expected_reason, label, res.error.reason, res.error.message)»)
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("fn test_refusals(string cal_path) → void ⇥ string {")
+    lines.append("    let string tb ← ty_bool()")
+    lines.append(«    let string ti32 ← ty_s("I32")»)
+    lines.append(«    let string tu32 ← ty_u("U32")»)
+    lines.append(«    let string loc_i ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"n","ty":§}»(ti32, ti32)»)
+    lines.append(«    let string loc_bi ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"flag","ty":§},{"index":2,"name":"v","ty":§}»(ti32, tb, ti32)»)
+    lines.append(«    expect_refused("match_switch", wrap_llbc(fn_obj(0, "m", "", ti32, 0, «{"index":0,"name":null,"ty":§}»(ti32), «{"id":1,"kind":{"Switch":{"Match":[]}}},§»(st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append(«    let string int_si ← «{"id":1,"kind":{"Switch":{"SwitchInt":[§,[[§,§]],§]}}}»(op_copy(1, ti32), op_cs("I32", "0"), blk(1, st_ret()), blk(2, st_ret()))»)
+    lines.append(«    expect_refused("int_switch_int", wrap_llbc(fn_obj(0, "si", ti32, ti32, 1, loc_i, "§,§,§"(st_live(0), int_si, st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append(«    let string disc_sw ← «{"id":1,"kind":{"Switch":{"data":{"scrutinee":{"Discriminant":§},"branches":[],"fallback":0},"branches":[§]}}}»(pl(1, ti32), blk(1, st_ret()))»)
+    lines.append(«    expect_refused("discriminant_sw", wrap_llbc(fn_obj(0, "ds", ti32, ti32, 1, loc_i, "§,§,§"(st_live(0), disc_sw, st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append(«    let string int_scr_sw ← sw_ch(op_copy(1, ti32), «[§,1]»(c_bool(false)), 0, "§,§"(blk(1, st_ret()), blk(2, st_ret())))»)
+    lines.append(«    expect_refused("int_charon_scrutinee", wrap_llbc(fn_obj(0, "is", ti32, ti32, 1, loc_i, "§,§,§"(st_live(0), int_scr_sw, st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append(«    let string int_sel_sw ← sw_ch(op_copy(1, tb), «[{"Untagged":{"kind":{"Integer":{"Signed":["I32","0"]}},"ty":§}},1]»(ti32), 0, "§,§"(blk(1, st_ret()), blk(2, st_ret())))»)
+    lines.append(«    expect_refused("int_selector_const", wrap_llbc(fn_obj(0, "isc", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), int_sel_sw, st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append(«    let string dup_sel_sw ← sw_ch(op_copy(1, tb), «[§,0],[§,1]»(c_bool(true), c_bool(true)), 0, "§,§"(blk(1, st_ret()), blk(2, st_ret())))»)
+    lines.append(«    expect_refused("dup_bool_selector", wrap_llbc(fn_obj(0, "dup", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), dup_sel_sw, st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append(«    let string oob_sw ← sw_ch(op_copy(1, tb), «[§,9]»(c_bool(false)), 0, "§,§"(blk(1, st_ret()), blk(2, st_ret())))»)
+    lines.append(«    expect_refused("oob_branch_index", wrap_llbc(fn_obj(0, "oob", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), oob_sw, st_ret()))), "fun:0", "unsupported_switch_selector")»)
+    lines.append(«    let string bad_join ← sw_if(op_copy(1, tb), st_asgn(2, ti32, rv_use(op_cs("I32", "1"))), "")»)
+    lines.append(«    expect_refused("uninit_join_local", wrap_llbc(fn_obj(0, "bj", tb, ti32, 1, loc_bi, "§,§,§,§,§"(st_live(0), st_live(2), bad_join, st_asgn(0, ti32, rv_use(op_copy(2, ti32))), st_ret()))), "fun:0", "uninitialized_join_read")»)
+    lines.append(«    let string bad_ret_join ← sw_if(op_copy(1, tb), st_asgn(0, ti32, rv_use(op_cs("I32", "1"))), "")»)
+    lines.append(«    expect_refused("uninit_join_ret", wrap_llbc(fn_obj(0, "brj", tb, ti32, 1, loc_bi, "§,§,§"(st_live(0), bad_ret_join, st_ret()))), "fun:0", "uninitialized_join_read")»)
+    lines.append(«    let string miss_ret ← sw_if(op_copy(1, tb), "§,§"(st_asgn(0, ti32, rv_use(op_cs("I32", "1"))), st_ret()), st_asgn(0, ti32, rv_use(op_cs("I32", "2"))))»)
+    lines.append(«    expect_refused("missing_return", wrap_llbc(fn_obj(0, "mr", tb, ti32, 1, loc_bi, "§,§"(st_live(0), miss_ret))), "fun:0", "missing_return")»)
+    lines.append(«    let string loc_mix ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(tb, ti32, tu32)»)
+    lines.append(«    expect_refused("mixed_cmp", wrap_llbc(fn_obj(0, "mc", "§,§"(ti32, tu32), tb, 2, loc_mix, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Lt", op_copy(1, ti32), op_copy(2, tu32))), st_ret()))), "fun:0", "incompatible_type")»)
+    lines.append(«    let string loc_bb ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§}»(tb, tb, tb)»)
+    lines.append(«    expect_refused("bool_ord", wrap_llbc(fn_obj(0, "bo", "§,§"(tb, tb), tb, 2, loc_bb, "§,§,§"(st_live(0), st_asgn(0, tb, rv_bin("Lt", op_copy(1, tb), op_copy(2, tb))), st_ret()))), "fun:0", "incompatible_type")»)
+    lines.append(«    expect_refused("int_not", wrap_llbc(fn_obj(0, "in", ti32, ti32, 1, loc_i, "§,§,§"(st_live(0), st_asgn(0, ti32, rv_not(op_copy(1, ti32))), st_ret()))), "fun:0", "unsupported_rvalue")»)
+    lines.append(«    expect_refused("bad_binop", wrap_llbc(fn_obj(0, "bb", ti32, ti32, 1, loc_i, "§,§,§"(st_live(0), st_asgn(0, ti32, rv_bin("Add", op_copy(1, ti32), op_copy(1, ti32))), st_ret()))), "fun:0", "unsupported_rvalue")»)
+    lines.append("    let value cal_root ← read_json(cal_path)")
+    lines.append(«    expect_refused("real_calendar_fun0_call", cal_root, "fun:0", "unsupported_statement")»)
+    lines.append(«    expect_refused("real_calendar_fun2_sub", cal_root, "fun:2", "unsupported_rvalue")»)
+    lines.append("}")
+    lines.append("")
+}
+
+fn harness_driver_footer(mut list<string> lines) → void {
+    lines.append("fn driver_footer() → string {")
+    lines.append("    mut list<string> d ← []")
+    lines.append(«    d.append("")»)
+    lines.append(«    d.append("main {")»)
+    lines.append(«    d.append("    assert clamp_u8(0, 10, 20) ≡ 10")»)
+    lines.append(«    d.append("    assert clamp_u8(9, 10, 20) ≡ 10")»)
+    lines.append(«    d.append("    assert clamp_u8(10, 10, 20) ≡ 10")»)
+    lines.append(«    d.append("    assert clamp_u8(15, 10, 20) ≡ 15")»)
+    lines.append(«    d.append("    assert clamp_u8(20, 10, 20) ≡ 20")»)
+    lines.append(«    d.append("    assert clamp_u8(255, 10, 20) ≡ 20")»)
+    lines.append(«    d.append("    assert nested_bool(true, true) ≡ 11")»)
+    lines.append(«    d.append("    assert nested_bool(true, false) ≡ 10")»)
+    lines.append(«    d.append("    assert nested_bool(false, true) ≡ 20")»)
+    lines.append(«    d.append("    assert nested_bool(false, false) ≡ 20")»)
+    lines.append(«    d.append("    assert rev_polarity(true) ≡ 1")»)
+    lines.append(«    d.append("    assert rev_polarity(false) ≡ 2")»)
+    lines.append(«    d.append("    assert rev_explicit_both(true) ≡ 100")»)
+    lines.append(«    d.append("    assert rev_explicit_both(false) ≡ 200")»)
+    lines.append(«    d.append("    assert switch_int_arr(true) ≡ 3")»)
+    lines.append(«    d.append("    assert switch_int_arr(false) ≡ 4")»)
+    lines.append(«    d.append("    assert switch_int_obj(true) ≡ 7")»)
+    lines.append(«    d.append("    assert switch_int_obj(false) ≡ 8")»)
+    lines.append(«    d.append("    assert empty_else_arm(true) ≡ 42")»)
+    lines.append(«    d.append("    assert empty_else_arm(false) ≡ 43")»)
+    lines.append(«    d.append("    assert empty_then_arm(true) ≡ 52")»)
+    lines.append(«    d.append("    assert empty_then_arm(false) ≡ 53")»)
+    lines.append(«    d.append("    assert both_empty_arm(true) ≡ 60")»)
+    lines.append(«    d.append("    assert both_empty_arm(false) ≡ 60")»)
+    lines.append(«    d.append("    assert early_ret_then(true, 11, 22) ≡ 11")»)
+    lines.append(«    d.append("    assert early_ret_then(false, 11, 22) ≡ 22")»)
+    lines.append(«    d.append("    assert early_ret_else(true, 11, 22) ≡ 11")»)
+    lines.append(«    d.append("    assert early_ret_else(false, 11, 22) ≡ 22")»)
+    lines.append(«    d.append("    assert join_two_arms(true, 33, 44) ≡ 33")»)
+    lines.append(«    d.append("    assert join_two_arms(false, 33, 44) ≡ 44")»)
+    lines.append(«    d.append("    assert not_bool(true) ≡ false")»)
+    lines.append(«    d.append("    assert not_bool(false) ≡ true")»)
+    lines.append(«    d.append("    assert eq_i64(-9223372036854775808, -9223372036854775808) ≡ true")»)
+    lines.append(«    d.append("    assert eq_i64(-9223372036854775808, 9223372036854775807) ≡ false")»)
+    lines.append(«    d.append("    assert ne_i64(-9223372036854775808, 9223372036854775807) ≡ true")»)
+    lines.append(«    d.append("    assert ne_i64(7, 7) ≡ false")»)
+    lines.append(«    d.append("    assert lt_i64(-9223372036854775808, 9223372036854775807) ≡ true")»)
+    lines.append(«    d.append("    assert lt_i64(9223372036854775807, -9223372036854775808) ≡ false")»)
+    lines.append(«    d.append("    assert le_i64(-9223372036854775808, -9223372036854775808) ≡ true")»)
+    lines.append(«    d.append("    assert le_i64(1, 0) ≡ false")»)
+    lines.append(«    d.append("    assert gt_i64(9223372036854775807, -9223372036854775808) ≡ true")»)
+    lines.append(«    d.append("    assert gt_i64(0, 0) ≡ false")»)
+    lines.append(«    d.append("    assert ge_i64(9223372036854775807, 9223372036854775807) ≡ true")»)
+    lines.append(«    d.append("    assert ge_i64(-1, 0) ≡ false")»)
+    lines.append(«    d.append("    assert lt_u64(9223372036854775808, 18446744073709551615) ≡ true")»)
+    lines.append(«    d.append("    assert lt_u64(18446744073709551615, 0) ≡ false")»)
+    lines.append(«    d.append("    assert ge_u64(18446744073709551615, 18446744073709551615) ≡ true")»)
+    lines.append(«    d.append("    assert ge_u64(0, 18446744073709551615) ≡ false")»)
+    lines.append(«    d.append("    assert eq_bool(true, true) ≡ true")»)
+    lines.append(«    d.append("    assert eq_bool(true, false) ≡ false")»)
+    lines.append(«    d.append("    assert ne_bool(true, false) ≡ true")»)
+    lines.append(«    d.append("    assert ne_bool(false, false) ≡ false")»)
+    lines.append(«    d.append("    assert mut_param_branch(true, 12) ≡ 77")»)
+    lines.append(«    d.append("    assert mut_param_branch(false, 12) ≡ 12")»)
+    lines.append(«    d.append("    assert cmp_inv_empty(5, 5) ≡ 4")»)
+    lines.append(«    d.append("    assert cmp_inv_empty(5, 6) ≡ 5")»)
+    lines.append(«    d.append("}")»)
+    lines.append(«    return d.join("\n") + "\n"»)
+    lines.append("}")
+    lines.append("")
+}
+
+fn harness_source() → string {
+    mut list<string> lines ← []
+    lines.append("+++ toml")
+    lines.append(«locale = "en"»)
+    lines.append("")
+    lines.append("+++ faber")
+    lines.append(«import from "norma:console"»)
+    lines.append(«import from "norma:fs"»)
+    lines.append(«import from "norma:json" let json_codec»)
+    lines.append(«import from "norma:process"»)
+    lines.append(«import from "norma:value"»)
+    lines.append(«import from "./diagnostic"»)
+    lines.append(«import from "./index"»)
+    lines.append(«import from "./naming"»)
+    lines.append(«import from "./lower_scalar"»)
+    lines.append(«import from "./lower_branch"»)
+    lines.append("")
+    harness_helpers(mut lines)
+    harness_positive_suite(mut lines)
+    harness_refusals(mut lines)
+    harness_driver_footer(mut lines)
+    lines.append("main {")
+    lines.append("    let list<string> args ← process.argv()")
+    lines.append("    do {")
+    lines.append("        let string work_dir ← args[0]")
+    lines.append("        let string scalar_path ← args[1]")
+    lines.append("        let string cal_path ← args[2]")
+    lines.append("        mut list<lower_branch.BranchFn> all_fns ← []")
+    lines.append("        let value scalar_root ← read_json(scalar_path)")
+    lines.append("        let index.DeclIndex s_idx ← index.build_index(scalar_root)")
+    lines.append(«        let naming.ItemNameTable s_names ← naming.allocate_item_names(s_idx, ["fun:1"], "en")»)
+    lines.append(«        let lower_branch.BranchLowerResult clamp_res ← lower_branch.lower_branch_function(scalar_root, s_idx, s_names, "fun:1", true)»)
+    lines.append("        assert clamp_res.ok")
+    lines.append("        assert clamp_res.error ⊨ none")
+    lines.append(«        assert clamp_res.faber_source.contains("if ¬ tmp_4 {")»)
+    lines.append(«        assert ¬ clamp_res.faber_source.contains("else {\n    }")»)
+    lines.append("        if clamp_res.func ≢ null {")
+    lines.append("            all_fns.append(clamp_res.func)")
+    lines.append("        }")
+    lines.append("        let value synth_root ← wrap_llbc(build_synth_fns())")
+    lines.append("        let index.DeclIndex idx ← index.build_index(synth_root)")
+    lines.append("        mut list<string> ids ← []")
+    lines.append("        mut int k ← 0")
+    lines.append("        for ∞ while k ≼ 23 {")
+    lines.append(«            ids.append("fun:§"(k))»)
+    lines.append("            k ↑")
+    lines.append("        }")
+    lines.append(«        let naming.ItemNameTable names ← naming.allocate_item_names(idx, ids, "en")»)
+    lines.append("        for from ids let fid {")
+    lines.append("            let lower_branch.BranchLowerResult res ← lower_branch.lower_branch_function(synth_root, idx, names, fid, true)")
+    lines.append("            if ¬ res.ok {")
+    lines.append(«                let string msg ← when res.error ≢ null then "§: §"(res.error.reason, res.error.message) else "unknown"»)
+    lines.append(«                panic "failed to lower §: §"(fid, msg)»)
+    lines.append("            }")
+    lines.append("            if res.func ≢ null {")
+    lines.append("                all_fns.append(res.func)")
+    lines.append("            }")
+    lines.append("        }")
+    lines.append("        let string gen_mod ← lower_branch.render_branch_module(all_fns)")
+    lines.append(«        assert gen_mod.contains("if flag {")»)
+    lines.append(«        assert gen_mod.contains("if ¬ flag {")»)
+    lines.append(«        assert gen_mod.contains("if ¬ tmp_3 {")»)
+    lines.append(«        assert gen_mod.contains("mut i32 mut_x ← x")»)
+    lines.append(«        assert ¬ gen_mod.contains("else {\n    }")»)
+    lines.append(«        assert ¬ gen_mod.contains("{\n    }\n    else")»)
+    lines.append(«        write_out(fs.join([work_dir, "gen_mod.fab"]), gen_mod)»)
+    lines.append(«        write_out(fs.join([work_dir, "gen_driver.fab"]), gen_mod + driver_footer())»)
+    lines.append("        test_refusals(cal_path)")
+    lines.append(«        console.write_line("ok: lower_branch harness")»)
+    lines.append("    }")
+    lines.append("    catch err {")
+    lines.append(«        console.warn_line("harness error: §"(err))»)
+    lines.append("        process.exit_process(1)")
+    lines.append("    }")
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}
+
+fn run_suite(string tmp_dir, string pkg_dir, string scalar_fixture, string calendar_fixture) → void ⇥ string {
+    let string fsh_bin ← find_binary("fsh")
+    let string faber_bin ← find_binary("faber")
+    make_dir(tmp_dir)
+    make_dir(pkg_dir)
+    copy_text_file(fs.resolve("tools/charon-import/src/diagnostic.fab"), fs.join([pkg_dir, "diagnostic.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/index.fab"), fs.join([pkg_dir, "index.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/naming.fab"), fs.join([pkg_dir, "naming.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_scalar.fab"), fs.join([pkg_dir, "lower_scalar.fab"]))
+    copy_text_file(fs.resolve("tools/charon-import/src/lower_branch.fab"), fs.join([pkg_dir, "lower_branch.fab"]))
+    write_text(fs.join([pkg_dir, "harness.fab"]), harness_source())
+    let RunResult h_res ← run_cmd([fsh_bin, fs.join([pkg_dir, "harness.fab"]), tmp_dir, scalar_fixture, calendar_fixture])
+
+    if h_res.status ≢ 0 {
+        throw "lower_branch harness failed:\n§\n§"(h_res.stdout, h_res.stderr)
+    }
+
+    let string mod_path ← fs.join([tmp_dir, "gen_mod.fab"])
+    let string drv_path ← fs.join([tmp_dir, "gen_driver.fab"])
+    let RunResult chk_mod ← run_cmd([faber_bin, "check", "--lower", mod_path])
+
+    if chk_mod.status ≢ 0 {
+        throw "generated module failed `faber check --lower`:\n§\n§"(chk_mod.stdout, chk_mod.stderr)
+    }
+
+    let RunResult fmt_mod ← run_cmd([faber_bin, "format", "--check", mod_path])
+
+    if fmt_mod.status ≢ 0 {
+        throw "generated module failed `faber format --check`:\n§\n§"(fmt_mod.stdout, fmt_mod.stderr)
+    }
+
+    let RunResult chk_drv ← run_cmd([faber_bin, "check", "--lower", drv_path])
+
+    if chk_drv.status ≢ 0 {
+        throw "generated driver failed `faber check --lower`:\n§\n§"(chk_drv.stdout, chk_drv.stderr)
+    }
+
+    let RunResult fmt_drv ← run_cmd([faber_bin, "format", "--check", drv_path])
+
+    if fmt_drv.status ≢ 0 {
+        throw "generated driver failed `faber format --check`:\n§\n§"(fmt_drv.stdout, fmt_drv.stderr)
+    }
+
+    let RunResult run_res ← run_cmd([faber_bin, "run", drv_path])
+
+    if run_res.status ≢ 0 {
+        throw "generated driver failed `faber run`:\n§\n§"(run_res.stdout, run_res.stderr)
+    }
+
+    let RunResult fsh_res ← run_cmd([fsh_bin, drv_path])
+
+    if fsh_res.status ≢ 0 {
+        throw "generated driver failed `fsh`:\n§\n§"(fsh_res.stdout, fsh_res.stderr)
+    }
+}
+
+main {
+    let string scalar_fixture ← fs.resolve("fixtures/charon/scalar/scalar.llbc.json")
+    let string calendar_fixture ← fs.resolve("fixtures/charon/calendar/expanded.llbc.json")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-lower-branch-§"(process.pid())])
+    let string pkg_dir ← fs.join([tmp_dir, "pkg"])
+    mut int exit_code ← 0
+
+    do {
+        run_suite(tmp_dir, pkg_dir, scalar_fixture, calendar_fixture)
+        console.write_line("ok: charon-import lower_branch tests passed (real clamp_u8, nested, reversed polarity, empty arms, early returns, joins, comparisons, check+format+run+fsh, refusals)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}
