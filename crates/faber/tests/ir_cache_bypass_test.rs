@@ -1,5 +1,5 @@
 //! End-to-end CLI verification that `--no-ir-cache` enforces complete bypass across every route
-//! even when `FABER_IR_CACHE=1` is set (#722).
+//! (#722).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
 const FRAG_DIR_ENV: &str = "FABER_WASM_FRAGMENT_CACHE_DIR";
 const FRAG_STATS_ENV: &str = "FABER_WASM_FRAGMENT_STATS_FILE";
@@ -147,8 +145,6 @@ fn run_faber(
     }
     cmd.args(args)
         .stdin(Stdio::null())
-        .env_remove(IR_CACHE_ENV)
-        .env_remove(IR_CACHE_BYPASS_ENV)
         .env_remove(PHASE_COUNTS_ENV)
         .env_remove(FRAG_DIR_ENV)
         .env_remove(FRAG_STATS_ENV);
@@ -213,7 +209,7 @@ fn clif_build_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     .expect("write wasm main.fab");
     let store = pkg.join(STORE_REL);
 
-    // 1. Fresh package with FABER_IR_CACHE=1 --no-ir-cache creates no store.
+    // 1. Fresh package with --no-ir-cache creates no store.
     let out_fresh = work.path().join("out_fresh");
     let fresh = run_faber(
         Some(&pkg),
@@ -225,7 +221,7 @@ fn clif_build_no_ir_cache_ignores_opt_in_and_preseeded_store() {
             "-o",
             out_fresh.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -239,7 +235,7 @@ fn clif_build_no_ir_cache_ignores_opt_in_and_preseeded_store() {
         store.display()
     );
 
-    // 2. Seed store with FABER_IR_CACHE=1.
+    // 2. Seed store with default caching.
     let out_seed = work.path().join("out_seed");
     let seed = run_faber(
         Some(&pkg),
@@ -250,7 +246,7 @@ fn clif_build_no_ir_cache_ignores_opt_in_and_preseeded_store() {
             "-o",
             out_seed.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -260,14 +256,14 @@ fn clif_build_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     );
     assert!(
         store.exists(),
-        "FABER_IR_CACHE=1 must seed {}",
+        "default invocation must seed {}",
         store.display()
     );
     corrupt_one_blob(&store);
     let before = snapshot_tree(&store);
     pause_for_mtime_granularity();
 
-    // 3. Pre-seeded store with FABER_IR_CACHE=1 --no-ir-cache leaves store untouched.
+    // 3. Pre-seeded store with --no-ir-cache leaves store untouched.
     let out_bypass = work.path().join("out_bypass");
     let bypass = run_faber(
         Some(&pkg),
@@ -279,7 +275,7 @@ fn clif_build_no_ir_cache_ignores_opt_in_and_preseeded_store() {
             "-o",
             out_bypass.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -346,7 +342,7 @@ fn kir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
             "--no-ir-cache",
             pkg.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -371,7 +367,7 @@ fn kir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
             "metal",
             pkg.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -381,7 +377,7 @@ fn kir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     );
     assert!(
         store.exists(),
-        "FABER_IR_CACHE=1 must seed {}",
+        "default invocation must seed {}",
         store.display()
     );
     corrupt_one_blob(&store);
@@ -400,7 +396,7 @@ fn kir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
             "--no-ir-cache",
             pkg.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -458,12 +454,7 @@ fn air_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
         let counts_path = work
             .path()
             .join(format!("{label}.json").replace([' ', '/'], "_"));
-        let out = run_faber(
-            Some(&pkg),
-            &args,
-            &[(IR_CACHE_ENV, "1")],
-            Some(&counts_path),
-        );
+        let out = run_faber(Some(&pkg), &args, &[], Some(&counts_path));
         assert!(
             out.status.success(),
             "{label} failed: {}",
@@ -481,7 +472,7 @@ fn air_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     let seed = run_faber(
         Some(&pkg),
         &["emit", "-t", "air", "--internal-standalone-air", entry_str],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -491,7 +482,7 @@ fn air_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     );
     assert!(
         store.exists(),
-        "FABER_IR_CACHE=1 must seed {}",
+        "default invocation must seed {}",
         store.display()
     );
     corrupt_one_blob(&store);
@@ -510,7 +501,7 @@ fn air_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
             "--no-ir-cache",
             entry_str,
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         Some(&counts_path),
     );
     assert!(
@@ -548,7 +539,7 @@ fn lir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     let fresh = run_faber(
         Some(&pkg),
         &["emit", "-t", "lir", "--no-ir-cache", entry_str],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -563,12 +554,7 @@ fn lir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     );
 
     // 2. Seed store.
-    let seed = run_faber(
-        Some(&pkg),
-        &["emit", "-t", "lir", entry_str],
-        &[(IR_CACHE_ENV, "1")],
-        None,
-    );
+    let seed = run_faber(Some(&pkg), &["emit", "-t", "lir", entry_str], &[], None);
     assert!(
         seed.status.success(),
         "lir seed failed: {}",
@@ -576,7 +562,7 @@ fn lir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     );
     assert!(
         store.exists(),
-        "FABER_IR_CACHE=1 must seed {}",
+        "default invocation must seed {}",
         store.display()
     );
     corrupt_one_blob(&store);
@@ -587,7 +573,7 @@ fn lir_emit_no_ir_cache_ignores_opt_in_and_preseeded_store() {
     let bypass = run_faber(
         Some(&pkg),
         &["emit", "-t", "lir", "--no-ir-cache", entry_str],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -650,12 +636,7 @@ fn check_test_run_no_ir_cache_ignore_opt_in_and_preseeded_store() {
     ] {
         // Fresh package: zero store created, zero cache activity.
         let fresh_counts = work.path().join(format!("{name}_fresh.json"));
-        let fresh = run_faber(
-            Some(cwd),
-            &args,
-            &[(IR_CACHE_ENV, "1")],
-            Some(&fresh_counts),
-        );
+        let fresh = run_faber(Some(cwd), &args, &[], Some(&fresh_counts));
         assert!(
             fresh.status.success(),
             "{name} fresh bypass failed: {}",
@@ -669,13 +650,13 @@ fn check_test_run_no_ir_cache_ignore_opt_in_and_preseeded_store() {
         assert_zero_cache_activity(&read_counts(&fresh_counts), &format!("{name} (fresh)"));
     }
 
-    // Seed check/run and test subtrees with FABER_IR_CACHE=1.
+    // Seed check/run and test subtrees with default caching.
     for (cwd, seed_args) in [
         (&pkg, vec!["check", pkg_str]),
         (&test_pkg, vec!["test", test_pkg_str]),
         (&pkg, vec!["run", pkg_str]),
     ] {
-        let out = run_faber(Some(cwd), &seed_args, &[(IR_CACHE_ENV, "1")], None);
+        let out = run_faber(Some(cwd), &seed_args, &[], None);
         assert!(
             out.status.success(),
             "seed {:?} failed: {}",
@@ -713,7 +694,7 @@ fn check_test_run_no_ir_cache_ignore_opt_in_and_preseeded_store() {
         ("run", &pkg, vec!["run", "--no-ir-cache", pkg_str]),
     ] {
         let counts_path = work.path().join(format!("{name}_preseeded.json"));
-        let out = run_faber(Some(cwd), &args, &[(IR_CACHE_ENV, "1")], Some(&counts_path));
+        let out = run_faber(Some(cwd), &args, &[], Some(&counts_path));
         assert!(
             out.status.success(),
             "{name} preseeded bypass failed: {}",
@@ -763,7 +744,7 @@ if [ "$1" = "capabilities" ]; then
   printf '{{"protocol_version":1,"target":"wasm","supports_package":true,"supports_build":true,"output_extension":"wasm","package_omit_local_providers":true,"package_compact_hir":true,"package_module_digests":true,"supports_rational":false,"input_tiers":[{{"tier":"hir","schema_version":{schema}}}]}}'
   exit 0
 fi
-printf 'verb=%s ir=%s bypass=%s frag=%s stats=%s\n' "$1" "${{FABER_IR_CACHE:-<unset>}}" "${{FABER_IR_CACHE_BYPASS:-<unset>}}" "${{FABER_WASM_FRAGMENT_CACHE_DIR:-<unset>}}" "${{FABER_WASM_FRAGMENT_STATS_FILE:-<unset>}}" >> "{log}"
+printf 'verb=%s frag=%s stats=%s\n' "$1" "${{FABER_WASM_FRAGMENT_CACHE_DIR:-<unset>}}" "${{FABER_WASM_FRAGMENT_STATS_FILE:-<unset>}}" >> "{log}"
 printf '\0asm\x01\x00\x00\x00'
 "#,
             log = child_env_log.display()
@@ -817,7 +798,6 @@ printf '\0asm\x01\x00\x00\x00'
             &[
                 ("HOME", fake_home_str),
                 ("PATH", &path_env),
-                (IR_CACHE_ENV, "1"),
                 (FRAG_DIR_ENV, inherited_frag.to_str().unwrap()),
                 (FRAG_STATS_ENV, inherited_stats.to_str().unwrap()),
             ],
@@ -848,13 +828,11 @@ printf '\0asm\x01\x00\x00\x00'
     let fresh_log = fs::read_to_string(&child_env_log).expect("read child env log");
     assert_eq!(fresh_log.lines().count(), 2, "{fresh_log}");
     for line in fresh_log.lines() {
-        assert!(line.contains("ir=<unset>"), "{line}");
-        assert!(line.contains("bypass=1"), "{line}");
         assert!(line.contains("frag=<unset>"), "{line}");
         assert!(line.contains("stats=<unset>"), "{line}");
     }
 
-    // 2. Seed store with FABER_IR_CACHE=1 (confirms child fragment cache dir IS passed when enabled).
+    // 2. Seed store with default caching (confirms child fragment cache dir IS passed when enabled).
     let seed = run_faber(
         Some(&pkg),
         &[
@@ -865,11 +843,7 @@ printf '\0asm\x01\x00\x00\x00'
             work.path().join("seed_build").to_str().unwrap(),
             pkg_str,
         ],
-        &[
-            ("HOME", fake_home_str),
-            ("PATH", &path_env),
-            (IR_CACHE_ENV, "1"),
-        ],
+        &[("HOME", fake_home_str), ("PATH", &path_env)],
         None,
     );
     assert!(
@@ -879,7 +853,7 @@ printf '\0asm\x01\x00\x00\x00'
     );
     assert!(
         store.exists(),
-        "FABER_IR_CACHE=1 must seed {}",
+        "default invocation must seed {}",
         store.display()
     );
     corrupt_one_blob(&store);
@@ -920,7 +894,6 @@ printf '\0asm\x01\x00\x00\x00'
             &[
                 ("HOME", fake_home_str),
                 ("PATH", &path_env),
-                (IR_CACHE_ENV, "1"),
                 (FRAG_DIR_ENV, inherited_frag.to_str().unwrap()),
                 (FRAG_STATS_ENV, inherited_stats.to_str().unwrap()),
             ],
@@ -951,8 +924,6 @@ printf '\0asm\x01\x00\x00\x00'
         lines[2]
     );
     for line in &lines[3..] {
-        assert!(line.contains("ir=<unset>"), "{line}");
-        assert!(line.contains("bypass=1"), "{line}");
         assert!(line.contains("frag=<unset>"), "{line}");
         assert!(line.contains("stats=<unset>"), "{line}");
     }
@@ -980,7 +951,7 @@ fn ir_export_commands_never_create_or_mutate_cache_under_opt_in() {
             "--reversal",
             rev.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(
@@ -1005,7 +976,7 @@ fn ir_export_commands_never_create_or_mutate_cache_under_opt_in() {
             "--reversal",
             rev.to_str().unwrap(),
         ],
-        &[(IR_CACHE_ENV, "1")],
+        &[],
         None,
     );
     assert!(

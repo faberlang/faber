@@ -516,14 +516,6 @@ pub struct MirLoweringOptions {
     pub imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
     /// Successfully bridged AIR bodies keyed by their concrete source definition.
     pub air_forward_bodies: Arc<FxHashMap<DefId, MirFunction>>,
-    /// Canonical integer range-edge guard contract for the default `numerus` carrier.
-    ///
-    /// [`RangeGuardI64Edges::Guard`] is the single canonical observable MIR contract: range walks
-    /// guard increments against the `i64` carrier edges so the final representable value never
-    /// traps. Sized integer walks use their own representable edges regardless of this option;
-    /// unbounded `inf` walks need no guard. [`RangeGuardI64Edges::Omit`] is legacy plumbing kept
-    /// temporarily until the emitter protocol and cache-stamp flags are retired in #778.
-    pub range_guard_i64_edges: RangeGuardI64Edges,
     /// Lower AIR-lane kernel declarations as host-callable functions.
     ///
     /// Used by backends whose host lane executes AIR tensor operations through a runtime. Other
@@ -531,17 +523,24 @@ pub struct MirLoweringOptions {
     pub air_lanes_as_host: bool,
 }
 
-/// Canonical integer range-edge guard mode for the default `numerus` (`i64`) carrier;
-/// see [`MirLoweringOptions::range_guard_i64_edges`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RangeGuardI64Edges {
-    /// Canonical contract: guard the default `numerus` walk at the `i64` carrier edges.
-    #[default]
-    Guard,
-    /// Legacy consumer-requested unguarded mode; retained temporarily until protocol and
-    /// cache-stamp retirement in #778. Consumers that cannot represent `i64` edge constants
-    /// adapt canonical guarded MIR downstream instead.
-    Omit,
+/// Canonical kernel-lowering mode shared across single-unit, merged-package,
+/// external-package, and precompiled-library MIR preparation.
+pub const CANONICAL_KERNEL_LOWERING: KernelLowering = KernelLowering::Device;
+
+/// Canonical helper-inference posture shared across single-unit, merged-package,
+/// external-package, and precompiled-library MIR preparation.
+pub const CANONICAL_INFER_KERNEL_HELPERS: bool = true;
+
+impl MirLoweringOptions {
+    /// Canonical MIR lowering posture independent of consumer or device mode.
+    #[must_use]
+    pub fn canonical() -> Self {
+        Self {
+            kernel_lowering: CANONICAL_KERNEL_LOWERING,
+            infer_kernel_helpers: CANONICAL_INFER_KERNEL_HELPERS,
+            ..Self::default()
+        }
+    }
 }
 
 /// One named CLI record initializer field, interpreted in the lowering arenas and function storage.
@@ -680,7 +679,7 @@ pub fn lower_analyzed_unit(
     ensure_runtime_scalar_parameter_indices(unit.hir, &mut types);
     ensure_applied_genus_self_types(unit.hir, &mut types);
     ensure_discerne_variant_member_types(unit.hir, &mut types);
-    if options.kernel_lowering == KernelLowering::Device {
+    if options.kernel_lowering == KernelLowering::Device && unit_may_need_device_word_type(unit, &options) {
         lane_form::ensure_lane_word_type(&mut types);
         control::ensure_carried_stop_flag_type(&mut types);
     }
@@ -935,6 +934,19 @@ pub fn lower_analyzed_unit(
     } else {
         Err(lowering_errors)
     }
+}
+
+/// Whether `unit` can reach device-only lowering paths that look up the pre-interned `u32`
+/// lane/grid word or carried-step stop flag.
+///
+/// Skipping pre-interning on plain-host modules keeps their lowered `TypeTable` and `TypeId`
+/// numbering identical under `KernelLowering::Device` and `KernelLowering::Host`.
+fn unit_may_need_device_word_type(unit: AnalyzedModuleApplicationView<'_>, options: &MirLoweringOptions) -> bool {
+    !unit.kernel_requirements.kernels.is_empty()
+        || !unit.kernel_requirements.regions.is_empty()
+        || !unit.kernel_eligibility.eligible_helpers().is_empty()
+        || !options.stage_bindings.is_empty()
+        || !radix_mir::device_roles_from_hir(unit.hir).is_empty()
 }
 
 /// Copy denied portable-backend reports into device metadata using each row's parent function.
@@ -2949,7 +2961,6 @@ impl<'a> MirLowerer<'a> {
             tensor_edges,
             cli,
             self.options.kernel_lowering,
-            self.options.range_guard_i64_edges,
         )
     }
 
@@ -3767,10 +3778,6 @@ pub struct FunctionBuilderContext<'a> {
     cli: CliLoweringContext,
     /// How kernels lower for this lowering call (see [`KernelLowering`]).
     kernel_lowering: KernelLowering,
-    /// Whether the range-walk increment guard may materialize the default
-    /// `numerus` carrier's `i64` edge constants (see
-    /// [`MirLoweringOptions::range_guard_i64_edges`]).
-    range_guard_i64_edges: RangeGuardI64Edges,
 }
 
 impl<'a> FunctionBuilderContext<'a> {
@@ -3783,11 +3790,6 @@ impl<'a> FunctionBuilderContext<'a> {
                 .map(|param| CallableParamLowerMeta { ty: param.ty, optional: param.optional, default: param.default })
                 .collect()
         })
-    }
-
-    /// Whether the range-walk increment guard materializes default `i64` edge constants.
-    fn uses_range_guard_i64_edges(&self) -> bool {
-        self.range_guard_i64_edges == RangeGuardI64Edges::Guard
     }
 
     #[cfg(test)]
@@ -3823,7 +3825,6 @@ impl<'a> FunctionBuilderContext<'a> {
             tensor_edges: TensorEdgeLoweringContext::default(),
             cli: CliLoweringContext::default(),
             kernel_lowering: KernelLowering::Device,
-            range_guard_i64_edges: RangeGuardI64Edges::Guard,
         }
     }
 }

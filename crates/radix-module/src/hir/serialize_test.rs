@@ -49,3 +49,68 @@ fn a_size_generic_application_under_a_union_gets_its_size_child() {
     };
     assert_eq!(child.args, vec![HirTypeFormArg::Size(three)]);
 }
+
+#[test]
+fn wire_digest_from_artifact_matches_unit_digest_and_restores_fields() {
+    use super::{
+        from_analyzed_with_omitted_providers, own_module_wire_digest, own_module_wire_digest_from_artifact,
+        provider_closure_wire_digest, provider_closure_wire_digest_from_wire,
+    };
+    use crate::driver::{AnalyzeRequest, CarriedProviderUnit, ProviderUnit, ProviderUnitView, Session, analyze_source};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::{Arc, Mutex};
+
+    let session = Session::new(crate::Config::default());
+    let unit = analyze_source(
+        &session,
+        "main.fab",
+        "fn f(int x) → int { return x + 1 }\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("analyze unit");
+    let mut nested = ProviderUnitView::default();
+    nested.insert("./broken", CarriedProviderUnit::Failed { message: "boom".to_owned() });
+    let mut unit_with_providers = unit.clone();
+    unit_with_providers.provider_units.insert(
+        "./leaf",
+        CarriedProviderUnit::Unit(Arc::new(Mutex::new(ProviderUnit {
+            hir: unit.hir.clone(),
+            types: unit.types.clone(),
+            interner: unit.interner.clone(),
+            resolver: unit.resolver.clone(),
+            tensor_edge_policies: unit.tensor_edge_policies.clone(),
+            radix_lanes: unit.radix_lanes.clone(),
+            kernel_eligibility: unit.kernel_eligibility.clone(),
+            shape_obligations: unit.shape_obligations.clone(),
+            diagnostics: Vec::new(),
+            nested,
+            local_constant_facts: unit.local_constant_facts.clone(),
+        }))),
+    );
+    unit_with_providers
+        .provider_units
+        .insert("./omitted", CarriedProviderUnit::Failed { message: "retain".to_owned() });
+
+    let omitted = BTreeSet::new();
+    let expected_own = own_module_wire_digest(&unit_with_providers, "", "main.fab").expect("own digest");
+    let mut memo = BTreeMap::new();
+    let expected_closure = provider_closure_wire_digest(&unit_with_providers.provider_units, Some(&omitted), &mut memo)
+        .expect("closure digest");
+
+    let mut artifact = from_analyzed_with_omitted_providers(&unit_with_providers, "abc123", "main.fab", &omitted);
+    artifact.analysis_stamp = 42;
+    let provider_keys_before: Vec<String> = artifact.provider_units.keys().cloned().collect();
+
+    let actual_own = own_module_wire_digest_from_artifact(&mut artifact).expect("artifact own digest");
+    let actual_closure =
+        provider_closure_wire_digest_from_wire(&mut artifact.provider_units).expect("wire closure digest");
+
+    assert_eq!(actual_own, expected_own);
+    assert_eq!(actual_closure, expected_closure);
+    assert_eq!(artifact.analysis_stamp, 42);
+    assert_eq!(artifact.source_identity.content_hash, "abc123");
+    assert_eq!(
+        artifact.provider_units.keys().cloned().collect::<Vec<_>>(),
+        provider_keys_before
+    );
+}

@@ -83,7 +83,6 @@ impl FaberIrViewProvider {
             request.source,
             config,
             false,
-            false,
         )
         .map_err(|messages| messages.join("\n"))
     }

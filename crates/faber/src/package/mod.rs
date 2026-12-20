@@ -89,7 +89,7 @@ pub(crate) mod embedded_runtime;
 mod fhir;
 /// GitHub source package downloads.
 pub mod github_install;
-/// Single-dispatch CLI control mode resolution for the opt-in local IR cache.
+/// Single-dispatch CLI control mode resolution for the local IR cache.
 pub mod ir_cache_control;
 #[cfg(all(feature = "run", feature = "kir"))]
 /// Compile-only KIR emission for built-in target profiles.

@@ -2,9 +2,9 @@
 """L4 benchmark & parity harness for Wasm output caching (L1 #606) and fragments (L3 #608) (#609).
 
 Measures across `m8`, `m12`, `m36`, and `m80` shared-import diamond packages:
-  1. `clean`          — default build (`FABER_IR_CACHE` unset; zero cache store I/O)
-  2. `cold`           — `FABER_IR_CACHE=1` on empty store (populates L1 outputs, L2 HIR, L3 fragments)
-  3. `warm_noop`      — `FABER_IR_CACHE=1` immediately after `cold` (L1 hit: 0 plugin launches)
+  1. `clean`          — bypass build (`--no-ir-cache`; zero cache store I/O)
+  2. `cold`           — default-on build on empty store (populates L1 outputs, L2 HIR, L3 fragments)
+  3. `warm_noop`      — default-on build immediately after `cold` (L1 hit: 0 plugin launches)
   4. `leaf_body_edit` — body-only edit in `src/core/leaf.fab` (L3 fragment lowering reuse)
   5. `mid_body_edit`  — cumulative body-only edit in `src/mid/branch_<mid>/helper.fab` (L3 reuse)
   6. `root_body_edit` — cumulative body-only edit in `src/main.fab` (L3 reuse)
@@ -350,11 +350,7 @@ def _run_build_with_stats(
 ) -> dict[str, Any]:
     d5._clear_dir(out_dir)
     run_env = dict(base_env)
-    run_env.pop(d5.IR_CACHE_ENV, None)
-    run_env.pop(d5.IR_CACHE_BYPASS_ENV, None)
     run_env.pop(FRAGMENT_STATS_ENV, None)
-    if ir_cache:
-        run_env[d5.IR_CACHE_ENV] = "1"
 
     with tempfile.TemporaryDirectory(prefix="faber-l4-stats-") as tmp:
         tmp_root = pathlib.Path(tmp)
@@ -370,6 +366,7 @@ def _run_build_with_stats(
             "--target",
             "wasm",
             "--package",
+            *([] if ir_cache else ["--no-ir-cache"]),
             "--library-home",
             str(vendor_home),
             "-o",

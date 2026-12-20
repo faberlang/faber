@@ -695,7 +695,6 @@ fn mir_output_self_contained_arena_roundtrip() {
         "main.fab",
         &source,
         crate::driver::Config::default().with_dev_locale_root(),
-        false,
         true,
     )
     .expect("MIR output");
@@ -722,7 +721,6 @@ main { mut C c ← C {} c.set_five() ordinary(own C {}) }
         "main.fab",
         source,
         crate::driver::Config::default().with_dev_locale_root(),
-        false,
         true,
     )
     .expect("MIR output");
@@ -754,23 +752,29 @@ main { mut C c ← C {} c.set_five() ordinary(own C {}) }
 
 #[test]
 fn mir_document_guards_default_integer_range_edges() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { for range 0 ‥ 4 let i { print i } }\n";
+    let source =
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { mut int s ← 0\nfor range 0 … 4 let i { s ← s + i } }\n";
     let output = mir_output_for_source("main.fab", source).expect("MIR output");
     let split = crate::driver::split_frontmatter(&output).unwrap();
     let program = radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content).unwrap();
     let dump = crate::mir::dump_program(&program);
     assert!(dump.contains("9223372036854775807"), "missing range edge guard: {dump}");
-    let unguarded = mir_output_for_source_with_options(
+    let arena = mir_output_for_source_with_arena(
         "main.fab",
         source,
         crate::driver::Config::default().with_dev_locale_root(),
         true,
     )
-    .expect("MIR without edge guard");
-    let split = crate::driver::split_frontmatter(&unguarded).unwrap();
-    let program = radix_mir::sexp::serde_codec::decode_document(split.mir_section().unwrap().content).unwrap();
-    let dump = crate::mir::dump_program(&program);
-    assert!(!dump.contains("9223372036854775807"), "unexpected range edge guard: {dump}");
+    .expect("arena MIR output");
+    let split = crate::driver::split_frontmatter(&arena).unwrap();
+    let arena_program =
+        radix_mir::sexp::serde_codec::decode_self_contained(split.mir_section().unwrap().content).unwrap();
+    let arena_dump = crate::mir::dump_program(arena_program.program());
+    assert!(
+        arena_dump.contains("9223372036854775807"),
+        "missing arena range edge guard: {arena_dump}"
+    );
+    assert_eq!(dump, arena_dump, "canonical MIR and arena MIR must agree");
 }
 
 #[test]

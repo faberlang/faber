@@ -1,4 +1,4 @@
-//! End-to-end tests for opt-in v1 IR cache exact-hit serving before preflight (D4, #331).
+//! End-to-end tests for default-on IR cache exact-hit serving before preflight (D4, #331).
 #![cfg(all(unix, feature = "hir-fhir"))]
 
 use std::collections::BTreeMap;
@@ -8,8 +8,6 @@ use std::path::Path;
 use std::process::Command;
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 
 struct MockPluginOpts<'a> {
     omit_local: bool,
@@ -100,8 +98,6 @@ fn faber_cmd(plugin_dir: &Path) -> Command {
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd
 }
 
@@ -214,7 +210,7 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     let warm_dump = dir.path().join("dump-warm");
     let sentinel = dir.path().join("launches");
 
-    // 1. Default (opt-in disabled): unchanged behavior, no cache directory created.
+    // 1. Bypass (--no-ir-cache): unchanged behavior, no cache directory created.
     write_wasm_plugin(
         &plugin_dir,
         &MockPluginOpts {
@@ -226,7 +222,7 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     let baseline_counts_path = dir.path().join("baseline.json");
     let baseline_out = faber_cmd(&plugin_dir)
         .env(PHASE_COUNTS_ENV, &baseline_counts_path)
-        .args(["emit", "--target", "wasm", "--package"])
+        .args(["emit", "--target", "wasm", "--package", "--no-ir-cache"])
         .arg(&pkg)
         .output()
         .unwrap();
@@ -242,7 +238,7 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     );
     assert!(
         !cache_root(&pkg).exists(),
-        "cache must stay disabled by default"
+        "--no-ir-cache must not create cache store"
     );
     let baseline_counts = read_counts(&baseline_counts_path);
     assert_eq!(baseline_counts["ir_cache"]["enabled"], false);
@@ -252,7 +248,7 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     assert_eq!(baseline_counts["prepare"]["analyses"], 0);
     assert_eq!(baseline_counts["prepare"]["hir_snapshots_encoded"], 4);
 
-    // 2. Cold opt-in run: populates cache.
+    // 2. Cold default run: populates cache.
     write_wasm_plugin(
         &plugin_dir,
         &MockPluginOpts {
@@ -263,7 +259,6 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     );
     let cold_counts_path = dir.path().join("cold.json");
     let cold_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &cold_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -298,10 +293,9 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     );
     assert_eq!(cold_counts["plugin"]["launches"], 1);
 
-    // 2b. Warm opt-in run with unchanged emitter binary: L1 zero-spawn hit.
+    // 2b. Warm default run with unchanged emitter binary: L1 zero-spawn hit.
     let emit_l1_counts_path = dir.path().join("emit-l1.json");
     let emit_l1_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &emit_l1_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -335,7 +329,7 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     assert_eq!(emit_l1_counts["plugin"]["launches"], 0);
     assert_eq!(count_lines(&sentinel), 2);
 
-    // 3. Warm opt-in run with updated emitter script (changes emitter_sha256, invalidating L1
+    // 3. Warm default run with updated emitter script (changes emitter_sha256, invalidating L1
     // `outputs/`): falls back to L2 transport staging, skips BOTH preflight AND prepare/HIR encode,
     // and invokes plugin once with transport directory parity.
     write_wasm_plugin(
@@ -348,7 +342,6 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     );
     let warm_counts_path = dir.path().join("warm.json");
     let warm_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -403,7 +396,6 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     fs::create_dir_all(&out_dir).unwrap();
     let build_cold_counts = dir.path().join("build-cold.json");
     let build_cold = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &build_cold_counts)
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&out_dir)
@@ -425,7 +417,6 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     fs::create_dir_all(&build_warm_dir).unwrap();
     let build_warm_counts = dir.path().join("build-warm.json");
     let build_warm = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &build_warm_counts)
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&build_warm_dir)
@@ -460,7 +451,6 @@ fn reduced_wasm_diamond_cold_vs_warm_hit_and_directory_parity() {
     fs::create_dir_all(&build_l2_dir).unwrap();
     let build_l2_counts = dir.path().join("build-l2.json");
     let build_l2 = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &build_l2_counts)
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&build_l2_dir)
@@ -504,7 +494,6 @@ fn capability_and_schema_changes_force_miss_or_refusal() {
     // Populate with pretty, reduced HIR.
     write_wasm_plugin(&plugin_dir, &MockPluginOpts::default());
     let cold_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -523,7 +512,6 @@ fn capability_and_schema_changes_force_miss_or_refusal() {
     );
     let compact_counts_path = dir.path().join("compact.json");
     let compact_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &compact_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -546,7 +534,6 @@ fn capability_and_schema_changes_force_miss_or_refusal() {
     );
     let full_counts_path = dir.path().join("full.json");
     let full_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &full_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -580,7 +567,6 @@ fn capability_and_schema_changes_force_miss_or_refusal() {
     );
     let schema_counts_path = dir.path().join("schema.json");
     let schema_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &schema_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -614,7 +600,6 @@ fn output_collision_rejected_before_plugin_on_cold_and_warm() {
     fs::create_dir_all(&collide_dir).unwrap();
     symlink(pkg.join("src/shared.fab"), collide_dir.join("pkg.wasm")).unwrap();
     let cold_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&collide_dir)
         .arg(&pkg)
@@ -632,7 +617,6 @@ fn output_collision_rejected_before_plugin_on_cold_and_warm() {
     let clean_dir = dir.path().join("clean");
     fs::create_dir_all(&clean_dir).unwrap();
     let ok_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&clean_dir)
         .arg(&pkg)
@@ -648,7 +632,6 @@ fn output_collision_rejected_before_plugin_on_cold_and_warm() {
     // Warm collision against src/shared.fab: rejected BEFORE plugin launch!
     let warm_counts_path = dir.path().join("warm-collide.json");
     let warm_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&collide_dir)
@@ -688,7 +671,6 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
     );
 
     let cold_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -717,7 +699,6 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
     // directly with zero plugin launch and byte-exact parity.
     let l1_counts_path = dir.path().join("l1-with-corrupt-hir.json");
     let l1_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &l1_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -740,7 +721,6 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
     fs::remove_dir_all(cache_root(&pkg).join("outputs")).unwrap();
     let heal_counts_path = dir.path().join("heal.json");
     let heal_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &heal_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -773,7 +753,6 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
     // Subsequent run: L1 zero-spawn hit again!
     let warm_counts_path = dir.path().join("warm-after-heal.json");
     let warm_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -801,7 +780,6 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
 
     let out_blob_counts_path = dir.path().join("corrupt-output-blob.json");
     let out_blob_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &out_blob_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -837,7 +815,6 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
 
     let out_index_counts_path = dir.path().join("corrupt-output-index.json");
     let out_index_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &out_index_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -862,7 +839,6 @@ fn tampered_cached_blob_falls_back_safely_and_heals() {
 
     let final_l1_counts_path = dir.path().join("final-l1.json");
     let final_l1_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &final_l1_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -896,7 +872,6 @@ fn plugin_refusal_prevents_premature_publication_and_no_stale_success() {
     );
     let refuse_counts_path = dir.path().join("refuse-cold.json");
     let refuse_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &refuse_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -919,7 +894,6 @@ fn plugin_refusal_prevents_premature_publication_and_no_stale_success() {
     // Clean cold run publishes generation.
     write_wasm_plugin(&plugin_dir, &MockPluginOpts::default());
     let clean_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -939,7 +913,6 @@ fn plugin_refusal_prevents_premature_publication_and_no_stale_success() {
     );
     let warm_refuse_counts_path = dir.path().join("refuse-warm.json");
     let warm_refuse_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_refuse_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -972,10 +945,8 @@ fn bypass_env_neither_consumes_nor_populates_cache() {
     // Cold with bypass: must not create cache.
     let bypass1_counts_path = dir.path().join("bypass1.json");
     let bypass1 = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
-        .env(IR_CACHE_BYPASS_ENV, "1")
         .env(PHASE_COUNTS_ENV, &bypass1_counts_path)
-        .args(["emit", "--target", "wasm", "--package"])
+        .args(["emit", "--target", "wasm", "--package", "--no-ir-cache"])
         .arg(&pkg)
         .output()
         .unwrap();
@@ -991,7 +962,6 @@ fn bypass_env_neither_consumes_nor_populates_cache() {
 
     // Populate warm cache.
     let cold = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -1002,10 +972,8 @@ fn bypass_env_neither_consumes_nor_populates_cache() {
     // Warm with bypass: must not consume cache.
     let bypass2_counts_path = dir.path().join("bypass2.json");
     let bypass2 = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
-        .env(IR_CACHE_BYPASS_ENV, "1")
         .env(PHASE_COUNTS_ENV, &bypass2_counts_path)
-        .args(["emit", "--target", "wasm", "--package"])
+        .args(["emit", "--target", "wasm", "--package", "--no-ir-cache"])
         .arg(&pkg)
         .output()
         .unwrap();
@@ -1035,7 +1003,6 @@ fn source_edit_invalidates_warm_cache_and_serves_updated_document() {
         },
     );
     let cold = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -1054,7 +1021,6 @@ fn source_edit_invalidates_warm_cache_and_serves_updated_document() {
     );
     let miss_counts_path = dir.path().join("edit-miss.json");
     let miss = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &miss_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1080,7 +1046,6 @@ fn source_edit_invalidates_warm_cache_and_serves_updated_document() {
     );
     let warm_counts_path = dir.path().join("edit-warm.json");
     let warm = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1116,9 +1081,7 @@ fn warning_bearing_build_publishes_and_replays_exact_warnings() {
     write_wasm_plugin(&plugin_dir, &MockPluginOpts::default());
 
     let bypass_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
-        .env(IR_CACHE_BYPASS_ENV, "1")
-        .args(["emit", "--target", "wasm", "--package"])
+        .args(["emit", "--target", "wasm", "--package", "--no-ir-cache"])
         .arg(&pkg)
         .output()
         .unwrap();
@@ -1128,7 +1091,6 @@ fn warning_bearing_build_publishes_and_replays_exact_warnings() {
 
     let cold_counts = dir.path().join("warn-cold.json");
     let cold_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &cold_counts)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1145,7 +1107,6 @@ fn warning_bearing_build_publishes_and_replays_exact_warnings() {
 
     let warm_counts = dir.path().join("warn-warm.json");
     let warm_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1185,9 +1146,7 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
     write_wasm_plugin(&plugin_dir, &MockPluginOpts::default());
 
     let clean_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
-        .env(IR_CACHE_BYPASS_ENV, "1")
-        .args(["emit", "--target", "wasm", "--package"])
+        .args(["emit", "--target", "wasm", "--package", "--no-ir-cache"])
         .arg(&pkg)
         .output()
         .unwrap();
@@ -1197,7 +1156,6 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
     // Cold populate publishes warning-bearing generation with replay blob.
     let cold_counts = dir.path().join("w0046-cold.json");
     let cold_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &cold_counts)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1212,7 +1170,6 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
     // Warm exact hit replays W0046 identically with zero analyses.
     let warm_counts = dir.path().join("w0046-warm.json");
     let warm_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1248,7 +1205,6 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
 
     let recover_counts = dir.path().join("w0046-recover.json");
     let recover_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &recover_counts)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1270,9 +1226,7 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
     )
     .unwrap();
     let clean_inc = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
-        .env(IR_CACHE_BYPASS_ENV, "1")
-        .args(["emit", "--target", "wasm", "--package"])
+        .args(["emit", "--target", "wasm", "--package", "--no-ir-cache"])
         .arg(&pkg)
         .output()
         .unwrap();
@@ -1281,7 +1235,6 @@ fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery(
 
     let inc_counts = dir.path().join("w0046-inc.json");
     let inc_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &inc_counts)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1311,7 +1264,6 @@ fn preflight_error_never_invokes_plugin_and_never_serves_stale_cache() {
 
     // Populate a valid warm cache first.
     let ok = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -1328,7 +1280,6 @@ fn preflight_error_never_invokes_plugin_and_never_serves_stale_cache() {
     .unwrap();
     let err_counts_path = dir.path().join("err.json");
     let err_out = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &err_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1370,7 +1321,6 @@ fn same_mtime_same_length_source_edit_invalidates_warm_cache() {
         },
     );
     let cold = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -1408,7 +1358,6 @@ fn same_mtime_same_length_source_edit_invalidates_warm_cache() {
     );
     let miss_counts_path = dir.path().join("same-mtime-miss.json");
     let miss = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &miss_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1434,7 +1383,6 @@ fn same_mtime_same_length_source_edit_invalidates_warm_cache() {
     );
     let warm_counts_path = dir.path().join("same-mtime-warm.json");
     let warm = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1478,7 +1426,6 @@ fn interrupted_publication_dangling_tmp_files_do_not_break_cold_or_warm() {
     );
     let cold_counts_path = dir.path().join("tmp-cold.json");
     let cold = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &cold_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1504,7 +1451,6 @@ fn interrupted_publication_dangling_tmp_files_do_not_break_cold_or_warm() {
     );
     let warm_counts_path = dir.path().join("tmp-warm.json");
     let warm = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1555,7 +1501,6 @@ fn concurrent_cold_writers_converge_without_error_or_mixed_transport() {
         handles.push(std::thread::spawn(move || {
             barrier.wait();
             let out = faber_cmd(&plugin_dir)
-                .env(IR_CACHE_ENV, "1")
                 .env(PHASE_COUNTS_ENV, &counts_path)
                 .args(["emit", "--target", "wasm", "--package"])
                 .arg(&pkg)
@@ -1596,7 +1541,6 @@ fn concurrent_cold_writers_converge_without_error_or_mixed_transport() {
     // Subsequent sequential run must hit warm with zero analyses/encodes/blob writes.
     let warm_counts_path = dir.path().join("concurrent-warm.json");
     let warm = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
@@ -1629,7 +1573,6 @@ fn clean_during_active_reader_preserves_pinned_generation_until_exit() {
         },
     );
     let cold = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
@@ -1660,7 +1603,6 @@ fn clean_during_active_reader_preserves_pinned_generation_until_exit() {
     let counts_clone = warm_counts_path.clone();
     let reader = std::thread::spawn(move || {
         faber_cmd(&plugin_dir_clone)
-            .env(IR_CACHE_ENV, "1")
             .env(PHASE_COUNTS_ENV, &counts_clone)
             .args(["emit", "--target", "wasm", "--package"])
             .arg(&pkg_clone)

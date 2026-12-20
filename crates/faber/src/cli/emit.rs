@@ -92,13 +92,14 @@ pub struct EmitArgs {
     #[arg(long = "library")]
     pub emit_library: bool,
 
+    /// Include co-located `+++ faber test` sections and standalone `*.proba` suites when the
+    /// selected external emitter plugin advertises `test_emission` support.
+    #[arg(long = "with-tests")]
+    pub with_tests: bool,
+
     /// Internal transport for plugins requiring an AIR-only module with positional tuples.
     #[arg(long, hide = true)]
     pub internal_standalone_air: bool,
-
-    /// Internal transport for a negotiated external MIR lowering profile.
-    #[arg(long, hide = true)]
-    pub internal_mir_omit_i64_edge_guard: bool,
 
     /// Internal transport for self-contained MIR.
     #[arg(long, hide = true)]
@@ -134,7 +135,7 @@ pub struct EmitArgs {
     #[arg(long)]
     pub linter: bool,
 
-    /// Disable reading from or writing to the opt-in local IR/output cache for this invocation.
+    /// Disable reading from or writing to the local IR/output cache for this invocation.
     #[arg(long = "no-ir-cache")]
     pub no_ir_cache: bool,
 
@@ -151,9 +152,15 @@ pub struct EmitArgs {
     pub threads: Option<u32>,
 
     /// Optional artifact destination. `Some` requests a file instead of stdout, for both ordinary
-    /// output and reflection JSON; `None` leaves the selected output on stdout.
+    /// output and reflection JSON; `None` leaves the selected output on stdout. Conflicts with
+    /// `--out-dir`.
     #[arg(short = 'o', long = "output")]
     pub output: Option<PathBuf>,
+
+    /// Optional bundle output directory for multi-file external target emission (required for
+    /// companion `--with-tests` layouts). Conflicts with `-o` / `--output`.
+    #[arg(long = "out-dir", value_name = "DIR")]
+    pub out_dir: Option<PathBuf>,
 
     /// Input file or package path, or `-` to read one source document from stdin.
     /// Consumers use the first element, not a batch of sources.

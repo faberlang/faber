@@ -69,10 +69,7 @@ pub use inspect::{
 };
 /// Analyzed, validated MIR documents from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]
-pub use inspect::{
-    mir_output_for_source, mir_output_for_source_with_arena, mir_output_for_source_with_config,
-    mir_output_for_source_with_options,
-};
+pub use inspect::{mir_output_for_source, mir_output_for_source_with_arena, mir_output_for_source_with_config};
 /// Unified two-tier migration runner (`TextEdit` + HIR normalizers) from `migrate`.
 pub use migrate::{
     MigrateOptions, MigrateResult, MigrationEntry, MigrationPassFn, MigrationSectionContext, MigrationSelection,
@@ -93,15 +90,16 @@ pub use portable_air::{
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir::{
     PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirBfabDocument, PreparedPortableHirPackageDocument,
-    adapt_decoded_hir_host_floats, adapt_portable_hir_document_host_floats, debug_portable_hir_payload,
-    emit_executable_canonical_hir_document, emit_executable_hir_document, emit_portable_hir_document,
-    emit_portable_hir_document_with_host_float_widen, encode_canonical_hir_package_document,
-    encode_portable_hir_document, encode_portable_hir_package_document, encode_portable_hir_package_document_compact,
-    encode_portable_hir_package_document_with_omitted_providers,
+    PreparedPortableHirPackageWithWireDigests, adapt_decoded_hir_host_floats, adapt_portable_hir_document_host_floats,
+    debug_portable_hir_payload, emit_executable_canonical_hir_document, emit_executable_hir_document,
+    emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
+    encode_canonical_hir_package_document, encode_portable_hir_document, encode_portable_hir_package_document,
+    encode_portable_hir_package_document_compact, encode_portable_hir_package_document_with_omitted_providers,
     encode_portable_hir_package_document_with_omitted_providers_compact, prepare_canonical_hir_package_bfab,
     prepare_canonical_hir_package_document, prepare_portable_hir_package_bfab, prepare_portable_hir_package_document,
     prepare_portable_hir_package_document_compact, prepare_portable_hir_package_document_with_omitted_providers,
-    prepare_portable_hir_package_document_with_omitted_providers_compact, refresh_portable_hir_cache,
+    prepare_portable_hir_package_document_with_omitted_providers_compact,
+    prepare_portable_hir_package_document_with_wire_digests, refresh_portable_hir_cache,
     try_emit_executable_canonical_hir_document, try_emit_executable_hir_document, validate_analyzed_for_portable_hir,
     verify_portable_hir_cache,
 };

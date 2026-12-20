@@ -13,8 +13,6 @@ use radix::program::ir_cache::{
     inspect_signature_trailer, merge_cached_sections,
 };
 
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
 const SAMPLE_SIG_PAYLOAD: &str = "version = 1\nkey = \"faberlang-release-2026-12\"\nrole = \"publisher\"\ncreated = \"2026-12-13T17:00:00Z\"\nsignature = \"AAAA\"\n";
 
@@ -47,8 +45,6 @@ fn faber_cmd(plugin_dir: &Path) -> Command {
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd
 }
 
@@ -99,10 +95,17 @@ fn signed_package_wasm_build_matches_clean_and_preserves_exact_bytes() {
     let main_sha_before = handroll::sha256_hex(&fs::read(&main_path).unwrap());
     let store_root = pkg.join(STORE_V2_RELATIVE_ROOT);
 
-    // 1. Default opt-out build: succeeds, creates no cache store, preserves exact signed bytes.
+    // 1. Bypass build (--no-ir-cache): succeeds, creates no cache store, preserves exact signed bytes.
     fs::create_dir_all(&out_clean).unwrap();
     let clean = faber_cmd(&plugin_dir)
-        .args(["build", "--target", "wasm", "--package", "-o"])
+        .args([
+            "build",
+            "--target",
+            "wasm",
+            "--package",
+            "--no-ir-cache",
+            "-o",
+        ])
         .arg(&out_clean)
         .arg(&pkg)
         .output()
@@ -118,7 +121,7 @@ fn signed_package_wasm_build_matches_clean_and_preserves_exact_bytes() {
         !clean_outputs.is_empty(),
         "expected emitted output in out_clean"
     );
-    assert!(!store_root.exists(), "IR cache must stay opt-in");
+    assert!(!store_root.exists(), "--no-ir-cache must not create store");
     assert_eq!(
         handroll::sha256_hex(&fs::read(&helper_path).unwrap()),
         helper_sha_before
@@ -128,11 +131,10 @@ fn signed_package_wasm_build_matches_clean_and_preserves_exact_bytes() {
         main_sha_before
     );
 
-    // 2. Opt-in cold build (FABER_IR_CACHE=1): identical output/stderr/exit, exact bytes preserved.
+    // 2. Default cold build: identical output/stderr/exit, exact bytes preserved.
     fs::create_dir_all(&out_cached).unwrap();
     let cold_counts_path = tmp.path().join("cold-counts.json");
     let cached = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &cold_counts_path)
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&out_cached)
@@ -155,11 +157,10 @@ fn signed_package_wasm_build_matches_clean_and_preserves_exact_bytes() {
         main_sha_before
     );
 
-    // 3. Opt-in warm build: exact hit, identical output, exact bytes preserved.
+    // 3. Default warm build: exact hit, identical output, exact bytes preserved.
     fs::create_dir_all(&out_warm).unwrap();
     let warm_counts_path = tmp.path().join("warm-counts.json");
     let warm = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .env(PHASE_COUNTS_ENV, &warm_counts_path)
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&out_warm)
@@ -183,12 +184,17 @@ fn signed_package_wasm_build_matches_clean_and_preserves_exact_bytes() {
         main_sha_before
     );
 
-    // 4. Bypass build: identical output, exact bytes preserved.
+    // 4. Bypass build against seeded store: identical output, exact bytes preserved.
     fs::create_dir_all(&out_bypass).unwrap();
     let bypass = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
-        .env(IR_CACHE_BYPASS_ENV, "1")
-        .args(["build", "--target", "wasm", "--package", "-o"])
+        .args([
+            "build",
+            "--target",
+            "wasm",
+            "--package",
+            "--no-ir-cache",
+            "-o",
+        ])
         .arg(&out_bypass)
         .arg(&pkg)
         .output()
@@ -259,7 +265,14 @@ fn misplaced_section_after_signature_fails_with_e1977() {
     let sha_before = handroll::sha256_hex(&fs::read(&main_path).unwrap());
 
     let clean = faber_cmd(&plugin_dir)
-        .args(["build", "--target", "wasm", "--package", "-o"])
+        .args([
+            "build",
+            "--target",
+            "wasm",
+            "--package",
+            "--no-ir-cache",
+            "-o",
+        ])
         .arg(&out_dir)
         .arg(&pkg)
         .output()
@@ -269,7 +282,6 @@ fn misplaced_section_after_signature_fails_with_e1977() {
     assert!(stderr_clean.contains("E1977"), "stderr={stderr_clean}");
 
     let cached = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["build", "--target", "wasm", "--package", "-o"])
         .arg(&out_dir)
         .arg(&pkg)

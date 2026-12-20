@@ -24,6 +24,7 @@ fn base_options() -> OutputTargetOptions {
         browser_glue: false,
         entry_file_name: Some("sample.wasm".to_owned()),
         experimental_bfab: false,
+        with_tests: false,
     }
 }
 
@@ -101,6 +102,10 @@ fn output_key_binds_exact_key_emitter_sha_and_all_target_options() {
         },
         OutputTargetOptions {
             experimental_bfab: true,
+            ..base_options()
+        },
+        OutputTargetOptions {
+            with_tests: true,
             ..base_options()
         },
     ];
@@ -474,8 +479,6 @@ fn find_blob_files(root: &Path) -> Vec<PathBuf> {
 struct EnvRestore {
     prev_path: Option<std::ffi::OsString>,
     prev_home: Option<std::ffi::OsString>,
-    prev_cache: Option<std::ffi::OsString>,
-    prev_bypass: Option<std::ffi::OsString>,
 }
 
 #[cfg(unix)]
@@ -488,18 +491,6 @@ impl Drop for EnvRestore {
         match self.prev_home.take() {
             Some(v) => unsafe { std::env::set_var("HOME", v) },
             None => unsafe { std::env::remove_var("HOME") },
-        }
-        match self.prev_cache.take() {
-            Some(v) => unsafe { std::env::set_var(ir_cache_driver::IR_CACHE_ENV_VAR, v) },
-            None => unsafe { std::env::remove_var(ir_cache_driver::IR_CACHE_ENV_VAR) },
-        }
-        match self.prev_bypass.take() {
-            Some(v) => unsafe {
-                std::env::set_var(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR, v)
-            },
-            None => unsafe {
-                std::env::remove_var(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR)
-            },
         }
     }
 }
@@ -529,8 +520,6 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     let _restore = EnvRestore {
         prev_path: std::env::var_os("PATH"),
         prev_home: std::env::var_os("HOME"),
-        prev_cache: std::env::var_os(ir_cache_driver::IR_CACHE_ENV_VAR),
-        prev_bypass: std::env::var_os(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR),
     };
     let mut dirs = vec![bin_dir.clone()];
     if let Some(prev) = std::env::var_os("PATH") {
@@ -539,24 +528,27 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     unsafe {
         std::env::set_var("HOME", &home_dir);
         std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
-        std::env::remove_var(ir_cache_driver::IR_CACHE_ENV_VAR);
-        std::env::remove_var(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR);
     }
 
     let pkg_str = pkg.to_str().unwrap();
     let store_root = ir_cache_driver::cache_store_root(&pkg);
 
-    // Default (FABER_IR_CACHE unset): must not create cache store.
+    // Bypass (--no-ir-cache): must not create cache store.
     let out0 = dir.path().join("out0");
     let (res0, _) = phase_counts::capture("build", "wasm", || {
-        emitter_plugin::external_build("wasm", pkg_str, &out0, true, None, false, None)
+        emitter_plugin::external_build(
+            "wasm",
+            pkg_str,
+            &out0,
+            true,
+            None,
+            false,
+            Some(CacheControlMode::Bypass),
+        )
     });
-    let wasm0 = std::fs::read(res0.expect("default build")).unwrap();
+    let wasm0 = std::fs::read(res0.expect("bypass build")).unwrap();
     assert!(!store_root.exists());
     assert_eq!(read_launch_lines(&launch_log).len(), 1);
-
-    // Enable opt-in cache.
-    unsafe { std::env::set_var(ir_cache_driver::IR_CACHE_ENV_VAR, "1") };
 
     // Run 1: cold cache miss -> analyzes, launches emitter once, publishes IR + output cache.
     let out1 = dir.path().join("out1");
@@ -604,7 +596,7 @@ fn end_to_end_warm_hit_spawns_zero_emitters_and_invalidates_cleanly() {
     assert_eq!(rep2.ir_cache.exact_hits, 1);
     assert_eq!(read_launch_lines(&launch_log).len(), 2);
 
-    // Run 3: --no-ir-cache bypasses cache completely even with FABER_IR_CACHE=1.
+    // Run 3: --no-ir-cache bypasses cache completely.
     let out3 = dir.path().join("out3");
     let (res3, rep3) = phase_counts::capture("build", "wasm", || {
         emitter_plugin::external_build(

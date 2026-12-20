@@ -333,7 +333,6 @@ impl<'a> LoweringContextMaps<'a> {
         tensor_edges: super::TensorEdgeLoweringContext,
         cli: super::CliLoweringContext,
         kernel_lowering: KernelLowering,
-        range_guard_i64_edges: RangeGuardI64Edges,
     ) -> FunctionBuilderContext<'a> {
         FunctionBuilderContext {
             interner: Some(interner),
@@ -346,7 +345,6 @@ impl<'a> LoweringContextMaps<'a> {
             tensor_edges,
             cli,
             kernel_lowering,
-            range_guard_i64_edges,
         }
     }
 }

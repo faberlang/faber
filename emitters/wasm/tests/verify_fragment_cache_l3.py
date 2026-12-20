@@ -2,7 +2,7 @@
 """End-to-end verification for IR cache L3 per-module Wasm fragment caching (#608).
 
 Verifies:
-1. Default builds without FABER_IR_CACHE=1 perform zero fragment cache I/O.
+1. Bypass builds with --no-ir-cache perform zero fragment cache I/O.
 2. Cold L3 build populates `<package>/target/faber/ir/v1/wasm-fragments/<emitter_sha256>/<digest>.fwlf`
    and emits `.wasm` byte-identical to clean build.
 3. Leaf body edit (changing computation AND string literal length) skips HIR-to-Wasm body
@@ -20,7 +20,7 @@ Verifies:
 8. Cross-module constant value change and added helper function (shifting `wasm_fn_idx`) both
    invalidate `sym_ctx_digest` cleanly with zero false hits.
 9. Missing/empty `module_digest` in `package.json` fails closed (never reads/writes fragments).
-10. `FABER_IR_CACHE_BYPASS=1` bypasses L3 fragment caching completely.
+10. `--no-ir-cache` bypasses L3 fragment caching completely.
 """
 
 from __future__ import annotations
@@ -188,32 +188,30 @@ def make_isolated_home(home_dir: pathlib.Path, plugin_bin: pathlib.Path) -> path
     return home_dir
 
 
-def build_env(home_dir: pathlib.Path, *, ir_cache: bool, bypass: bool = False, stats_file: pathlib.Path | None = None) -> dict[str, str]:
+def build_env(home_dir: pathlib.Path, *, stats_file: pathlib.Path | None = None) -> dict[str, str]:
     env = os.environ.copy()
     env["HOME"] = str(home_dir)
     env["PATH"] = str(home_dir / ".faber" / "emitters") + os.pathsep + env.get("PATH", "")
-    env.pop("FABER_IR_CACHE", None)
-    env.pop("FABER_IR_CACHE_BYPASS", None)
     env.pop("FABER_WASM_FRAGMENT_CACHE_DIR", None)
     env.pop("FABER_WASM_FRAGMENT_STAGE_DIR", None)
     env.pop("FABER_WASM_FRAGMENT_MAX_STAGE_BYTES", None)
     env.pop("FABER_WASM_FRAGMENT_STATS_FILE", None)
-    if ir_cache:
-        env["FABER_IR_CACHE"] = "1"
-    if bypass:
-        env["FABER_IR_CACHE_BYPASS"] = "1"
     if stats_file is not None:
         env["FABER_WASM_FRAGMENT_STATS_FILE"] = str(stats_file)
     return env
 
 
-def faber_build_wasm(pkg_dir: pathlib.Path, out_wasm: pathlib.Path, env: dict[str, str]) -> bytes:
+def faber_build_wasm(pkg_dir: pathlib.Path, out_wasm: pathlib.Path, env: dict[str, str], *, no_ir_cache: bool = False) -> bytes:
     out_dir = out_wasm.parent / (out_wasm.stem + "_out")
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [FABER, "build", "--target", "wasm", "--out-dir", str(out_dir)]
+    if no_ir_cache:
+        cmd.append("--no-ir-cache")
+    cmd.append(str(pkg_dir))
     r = subprocess.run(
-        [FABER, "build", "--target", "wasm", "--out-dir", str(out_dir), str(pkg_dir)],
+        cmd,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -271,7 +269,7 @@ def stage_package_dir_with_digests(pkg_dir: pathlib.Path, stage_dir: pathlib.Pat
     )
     wrapper.chmod(0o755)
     wrapper_home = make_isolated_home(stage_dir / "wrapper_home", wrapper)
-    env = build_env(wrapper_home, ir_cache=True)
+    env = build_env(wrapper_home)
     faber_build_wasm(pkg_dir, stage_dir / "stage.wasm", env)
     assert (captured / "package.json").is_file(), f"wrapper did not capture package dir: {captured}"
     return captured
@@ -321,20 +319,20 @@ def main() -> None:
         write_m8_package(pkg_dir)
         write_m8_package(clean_dir)
 
-        # 1. Default build WITHOUT FABER_IR_CACHE=1: zero fragment cache I/O
+        # 1. Bypass build WITH --no-ir-cache: zero fragment cache I/O
         base_clean_wasm = root / "base_clean.wasm"
-        base_clean_bytes = faber_build_wasm(clean_dir, base_clean_wasm, build_env(home_dir, ir_cache=False))
+        base_clean_bytes = faber_build_wasm(clean_dir, base_clean_wasm, build_env(home_dir), no_ir_cache=True)
         assert not (clean_dir / "target" / "faber" / "ir" / "v2" / "wasm-fragments").exists(), (
-            "default build without FABER_IR_CACHE=1 must not create wasm-fragments/"
+            "--no-ir-cache build must not create wasm-fragments/"
         )
         base_out = run_node_wasm(base_clean_wasm)
         assert base_out == "val=50 tag=root:m1:m2:mid:m4:m5:m6:leaf\n", base_out
         print(f"[PASS] 1. default build untouched (no wasm-fragments/, {len(base_clean_bytes)}B)")
 
-        # 2. Cold L3 build WITH FABER_IR_CACHE=1
+        # 2. Cold L3 build (default-on)
         stats = root / "stats.json"
         cold_wasm = root / "cold.wasm"
-        cold_bytes = faber_build_wasm(pkg_dir, cold_wasm, build_env(home_dir, ir_cache=True, stats_file=stats))
+        cold_bytes = faber_build_wasm(pkg_dir, cold_wasm, build_env(home_dir, stats_file=stats))
         cold_stats = read_stats(stats)
         frag_dir = find_frag_dir(pkg_dir)
         frag_files = sorted(frag_dir.glob("*.fwlf"))
@@ -352,10 +350,10 @@ def main() -> None:
         write_m8_package(pkg_dir, leaf_val=17, leaf_tag="leaf-edited-much-longer")
         write_m8_package(clean_dir, leaf_val=17, leaf_tag="leaf-edited-much-longer")
         leaf_clean_wasm = root / "leaf_clean.wasm"
-        leaf_clean_bytes = faber_build_wasm(clean_dir, leaf_clean_wasm, build_env(home_dir, ir_cache=False))
+        leaf_clean_bytes = faber_build_wasm(clean_dir, leaf_clean_wasm, build_env(home_dir), no_ir_cache=True)
         stats.unlink()
         leaf_warm_wasm = root / "leaf_warm.wasm"
-        leaf_warm_bytes = faber_build_wasm(pkg_dir, leaf_warm_wasm, build_env(home_dir, ir_cache=True, stats_file=stats))
+        leaf_warm_bytes = faber_build_wasm(pkg_dir, leaf_warm_wasm, build_env(home_dir, stats_file=stats))
         leaf_stats = read_stats(stats)
         assert leaf_stats["hits"] == 7, leaf_stats
         assert leaf_stats["misses"] == 1, leaf_stats
@@ -371,10 +369,10 @@ def main() -> None:
         write_m8_package(pkg_dir, leaf_val=17, leaf_tag="leaf-edited-much-longer", mid_val=13, mid_tag="mid-shifted-longer")
         write_m8_package(clean_dir, leaf_val=17, leaf_tag="leaf-edited-much-longer", mid_val=13, mid_tag="mid-shifted-longer")
         mid_clean_wasm = root / "mid_clean.wasm"
-        mid_clean_bytes = faber_build_wasm(clean_dir, mid_clean_wasm, build_env(home_dir, ir_cache=False))
+        mid_clean_bytes = faber_build_wasm(clean_dir, mid_clean_wasm, build_env(home_dir), no_ir_cache=True)
         stats.unlink()
         mid_warm_wasm = root / "mid_warm.wasm"
-        mid_warm_bytes = faber_build_wasm(pkg_dir, mid_warm_wasm, build_env(home_dir, ir_cache=True, stats_file=stats))
+        mid_warm_bytes = faber_build_wasm(pkg_dir, mid_warm_wasm, build_env(home_dir, stats_file=stats))
         mid_stats = read_stats(stats)
         assert mid_stats["hits"] == 7, mid_stats
         assert mid_stats["misses"] == 1, mid_stats
@@ -388,10 +386,10 @@ def main() -> None:
         write_m8_package(pkg_dir, leaf_val=17, leaf_tag="leaf-edited-much-longer", mid_val=13, mid_tag="mid-shifted-longer", root_val=11, root_tag="root-longer-header")
         write_m8_package(clean_dir, leaf_val=17, leaf_tag="leaf-edited-much-longer", mid_val=13, mid_tag="mid-shifted-longer", root_val=11, root_tag="root-longer-header")
         root_clean_wasm = root / "root_clean.wasm"
-        root_clean_bytes = faber_build_wasm(clean_dir, root_clean_wasm, build_env(home_dir, ir_cache=False))
+        root_clean_bytes = faber_build_wasm(clean_dir, root_clean_wasm, build_env(home_dir))
         stats.unlink()
         root_warm_wasm = root / "root_warm.wasm"
-        root_warm_bytes = faber_build_wasm(pkg_dir, root_warm_wasm, build_env(home_dir, ir_cache=True, stats_file=stats))
+        root_warm_bytes = faber_build_wasm(pkg_dir, root_warm_wasm, build_env(home_dir, stats_file=stats))
         root_stats = read_stats(stats)
         assert root_stats["hits"] == 7, root_stats
         assert root_stats["misses"] == 1, root_stats
@@ -452,10 +450,10 @@ def main() -> None:
         # 8. Cross-module const change AND added helper function shift sym_ctx_digest (0 false hits)
         write_m8_package(pkg_dir, m5_const=20)
         write_m8_package(clean_dir, m5_const=20)
-        c20_clean = faber_build_wasm(clean_dir, root / "c20_clean.wasm", build_env(home_dir, ir_cache=False))
+        c20_clean = faber_build_wasm(clean_dir, root / "c20_clean.wasm", build_env(home_dir))
         stats.unlink()
         c20_warm_path = root / "c20_warm.wasm"
-        c20_warm = faber_build_wasm(pkg_dir, c20_warm_path, build_env(home_dir, ir_cache=True, stats_file=stats))
+        c20_warm = faber_build_wasm(pkg_dir, c20_warm_path, build_env(home_dir, stats_file=stats))
         c20_stats = read_stats(stats)
         assert c20_stats["hits"] == 0, c20_stats
         assert c20_stats["misses"] == 8, c20_stats
@@ -465,10 +463,10 @@ def main() -> None:
 
         write_m8_package(pkg_dir, m5_const=20, m5_extra_fn=True)
         write_m8_package(clean_dir, m5_const=20, m5_extra_fn=True)
-        ef_clean = faber_build_wasm(clean_dir, root / "ef_clean.wasm", build_env(home_dir, ir_cache=False))
+        ef_clean = faber_build_wasm(clean_dir, root / "ef_clean.wasm", build_env(home_dir))
         stats.unlink()
         ef_warm_path = root / "ef_warm.wasm"
-        ef_warm = faber_build_wasm(pkg_dir, ef_warm_path, build_env(home_dir, ir_cache=True, stats_file=stats))
+        ef_warm = faber_build_wasm(pkg_dir, ef_warm_path, build_env(home_dir, stats_file=stats))
         ef_stats = read_stats(stats)
         assert ef_stats["hits"] == 0, ef_stats
         assert ef_stats["corrupt_fallbacks"] == 0, ef_stats
@@ -499,7 +497,7 @@ def main() -> None:
         assert len(list(nd_stage_dir.glob("*.fwlf"))) == 7
         print("[PASS] 9. absent module_digest fails closed (7 staged, unkeyed module skipped, cache_dir untouched)")
 
-        # 10. FABER_IR_CACHE_BYPASS=1 bypasses L3 cleanly
+        # 10. --no-ir-cache bypasses L3 cleanly
         if stats.exists():
             stats.unlink()
         bypass_pkg = root / "bypass_app"
@@ -507,12 +505,13 @@ def main() -> None:
         bypass_bytes = faber_build_wasm(
             bypass_pkg,
             root / "bypass.wasm",
-            build_env(home_dir, ir_cache=True, bypass=True, stats_file=stats),
+            build_env(home_dir, stats_file=stats),
+            no_ir_cache=True,
         )
         assert bypass_bytes == base_clean_bytes
-        assert not stats.exists(), "FABER_IR_CACHE_BYPASS=1 must bypass L3 fragment cache"
+        assert not stats.exists(), "--no-ir-cache must bypass L3 fragment cache"
         assert not (bypass_pkg / "target" / "faber" / "ir" / "v2" / "wasm-fragments").exists()
-        print("[PASS] 10. FABER_IR_CACHE_BYPASS=1 bypasses L3 cleanly")
+        print("[PASS] 10. --no-ir-cache bypasses L3 cleanly")
 
     print("ALL IR CACHE L3 WASM FRAGMENT VERIFICATION TESTS PASSED!")
 

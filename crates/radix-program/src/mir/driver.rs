@@ -899,15 +899,6 @@ fn prepare_package_mir<R>(
         .values()
         .map(|unit| unit.path.clone())
         .collect();
-    let effective_kernel_lowering = if cli_mode == CliPlanningMode::NativeProcess
-        && host_mir_cache.is_some()
-        && config.kernel_lowering == radix_types::KernelLowering::Device
-        && package_is_strictly_plain_host(&package)
-    {
-        radix_types::KernelLowering::Host
-    } else {
-        config.kernel_lowering
-    };
     let super::lower::PackageUnitOutput::Merged(mut lowered) =
         super::lower::lower_package_units_with_host_mir_cache(
             &mut package,
@@ -917,9 +908,9 @@ fn prepare_package_mir<R>(
             &mut library_cache,
             &cli_plan,
             config.no_fuse,
-            effective_kernel_lowering,
+            config.kernel_lowering,
             config.device_mode.infers_local_kernel_helpers(),
-            None,
+            false,
             host_mir_cache,
         )?
     else {
@@ -994,10 +985,8 @@ pub fn prepare_external_mir_package(
     mut package: AnalyzedProgram,
     config: &Config,
     mut library_cache: LibraryInterfaceCache,
-    omit_i64_edge_guard: bool,
 ) -> Result<super::ExternalMirPackage, Vec<Diagnostic>> {
     use super::lower::{PackageUnitOutput, lower_package_units_with_mode};
-    use radix_mir_lower::lower::RangeGuardI64Edges;
     if package.diagnostics.iter().any(Diagnostic::is_error) {
         return Err(package.diagnostics);
     }
@@ -1022,11 +1011,6 @@ pub fn prepare_external_mir_package(
             &mut library_cache,
             true,
         )?;
-        let guard = if omit_i64_edge_guard {
-            RangeGuardI64Edges::Omit
-        } else {
-            RangeGuardI64Edges::Guard
-        };
         let PackageUnitOutput::Portable(portable) = lower_package_units_with_mode(
             &mut package,
             &entry,
@@ -1035,9 +1019,9 @@ pub fn prepare_external_mir_package(
             &mut library_cache,
             &cli_plan,
             config.no_fuse,
-            radix_types::KernelLowering::Host,
-            false,
-            Some(guard),
+            radix_mir_lower::lower::CANONICAL_KERNEL_LOWERING,
+            radix_mir_lower::lower::CANONICAL_INFER_KERNEL_HELPERS,
+            true,
         )?
         else {
             return Err(vec![crate::package_diagnostic_error(
@@ -1336,54 +1320,4 @@ pub(super) fn select_entry_node(package: &AnalyzedProgram) -> Result<ModuleId, V
             }
         }
     }
-}
-
-/// Whether every local unit in `package` is strictly plain-host with respect to
-/// `KernelLowering::Device` vs `KernelLowering::Host`, so plain-host `HostMirCache`
-/// reuse on CLIF object builds preserves identical semantics and never bypasses
-/// kernel/device refusals (`#197` guardrails).
-fn package_is_strictly_plain_host(package: &AnalyzedProgram) -> bool {
-    package.nodes.values().all(|node| {
-        let analysis = &node.analysis;
-        analysis.kernel_requirements.kernels.is_empty()
-            && analysis.kernel_requirements.regions.is_empty()
-            && analysis.kernel_eligibility.eligible_helpers().is_empty()
-            && analysis.tensor_edge_policies.provider_impls.is_empty()
-            && analysis
-                .package_import_identities
-                .as_ref()
-                .is_none_or(|identities| identities.device_interfaces.is_empty())
-            && radix_mir::device_roles_from_hir(&analysis.hir).is_empty()
-            && !hir_uses_kernel_lowering_sensitive_expr(&analysis.hir)
-    })
-}
-
-fn hir_uses_kernel_lowering_sensitive_expr(hir: &radix_module::hir::HirModule) -> bool {
-    use radix_module::hir::visit::{HirVisitor, walk_expr, walk_program};
-
-    struct SensitivityVisitor {
-        sensitive: bool,
-    }
-
-    impl HirVisitor for SensitivityVisitor {
-        fn visit_expr(&mut self, expr: &radix_module::hir::HirExpression) {
-            if self.sensitive {
-                return;
-            }
-            if matches!(
-                expr.kind,
-                radix_module::hir::HirExpressionKind::Scan { .. }
-                    | radix_module::hir::HirExpressionKind::Reduction { .. }
-                    | radix_module::hir::HirExpressionKind::CarriedReduce { .. }
-            ) {
-                self.sensitive = true;
-                return;
-            }
-            walk_expr(self, expr);
-        }
-    }
-
-    let mut visitor = SensitivityVisitor { sensitive: false };
-    walk_program(&mut visitor, hir);
-    visitor.sensitive
 }

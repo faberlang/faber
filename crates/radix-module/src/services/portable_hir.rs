@@ -39,6 +39,18 @@ pub struct PreparedPortableHirPackageDocument {
     pub artifact: radix_hir_fhir::HirArtifact,
 }
 
+/// Encoded package HIR `.fab` document paired with pre-widening transport-reuse wire digests
+/// computed directly from the constructed [`radix_hir_fhir::HirArtifact`] without re-cloning.
+#[derive(Debug, Clone)]
+pub struct PreparedPortableHirPackageWithWireDigests {
+    /// Encoded document and post-adaptation artifact.
+    pub document: PreparedPortableHirPackageDocument,
+    /// Pre-widening SHA-256 hex digest matching `hir::serialize::own_module_wire_digest`.
+    pub own_unit_digest: String,
+    /// Pre-widening SHA-256 hex digest matching `hir::serialize::provider_closure_wire_digest`.
+    pub retained_provider_closure_digest: String,
+}
+
 /// Encoded experimental BFAB v1 package HIR container paired with the
 /// [`radix_hir_fhir::HirArtifact`] serialized into it.
 #[derive(Debug, Clone)]
@@ -510,6 +522,66 @@ fn prepare_portable_hir_package_document_with_layout(
     Ok(PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact })
 }
 
+/// Encode a package-analyzed module while also computing pre-widening transport-reuse wire digests
+/// from the single constructed [`radix_hir_fhir::HirArtifact`].
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module or a carried provider is invalid, or if wire digest
+/// hashing fails.
+pub fn prepare_portable_hir_package_document_with_wire_digests(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: Option<&BTreeSet<String>>,
+    compact: bool,
+) -> Result<PreparedPortableHirPackageWithWireDigests, Vec<Diagnostic>> {
+    let layout = if compact {
+        SexpLayout::Compact
+    } else {
+        SexpLayout::Pretty
+    };
+    if unit.diagnostics.iter().any(Diagnostic::is_error) {
+        return Err(unit.diagnostics.clone());
+    }
+    check_provider_units_healthy_filtered(name, &unit.provider_units, omitted_providers)?;
+    let relative_path = portable_relative_path(name);
+    let mut artifact = match omitted_providers {
+        Some(omitted) if !omitted.is_empty() => {
+            crate::hir::serialize::from_analyzed_with_omitted_providers(unit, "", &relative_path, omitted)
+        }
+        Some(_) | None => crate::hir::serialize::from_analyzed(unit, "", &relative_path),
+    };
+    artifact.analysis_stamp = 0;
+    let own_unit_digest =
+        crate::hir::serialize::own_module_wire_digest_from_artifact(&mut artifact).map_err(|detail| {
+            vec![
+                Diagnostic::error(detail)
+                    .with_phase(DiagnosticPhase::Tool)
+                    .with_file(name.to_owned()),
+            ]
+        })?;
+    let retained_provider_closure_digest = crate::hir::serialize::provider_closure_wire_digest_from_wire(
+        &mut artifact.provider_units,
+    )
+    .map_err(|detail| {
+        vec![
+            Diagnostic::error(detail)
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    if host_float_widen {
+        artifact = adapt_validated_hir_host_floats_with_roots(artifact, config, &unit.graphics_stage_roots)?;
+    }
+    let payload = encode_hir_artifact_payload(name, &artifact, layout)?;
+    Ok(PreparedPortableHirPackageWithWireDigests {
+        document: PreparedPortableHirPackageDocument { text: format_ir_only_document(None, &payload), artifact },
+        own_unit_digest,
+        retained_provider_closure_digest,
+    })
+}
+
 /// Encode a package-analyzed module while omitting proved top-level local
 /// provider entries before validation, host-float cloning, or wire snapshotting.
 ///
@@ -619,14 +691,17 @@ fn prepare_portable_hir_package_document_with_omitted_providers_and_layout(
     omitted_providers: &BTreeSet<String>,
     layout: SexpLayout,
 ) -> Result<PreparedPortableHirPackageDocument, Vec<Diagnostic>> {
-    let mut unit = unit.clone();
-    if !omitted_providers.is_empty() {
-        unit.provider_units = retain_non_omitted_top_level_providers(&unit.provider_units, omitted_providers);
+    if unit.diagnostics.iter().any(Diagnostic::is_error) {
+        return Err(unit.diagnostics.clone());
     }
-    validate_analyzed_for_portable_hir(name, &unit)?;
+    let filter = (!omitted_providers.is_empty()).then_some(omitted_providers);
+    check_provider_units_healthy_filtered(name, &unit.provider_units, filter)?;
     let relative_path = portable_relative_path(name);
-    let mut artifact =
-        crate::hir::serialize::from_analyzed_with_omitted_providers(&unit, "", &relative_path, omitted_providers);
+    let mut artifact = if filter.is_some() {
+        crate::hir::serialize::from_analyzed_with_omitted_providers(unit, "", &relative_path, omitted_providers)
+    } else {
+        crate::hir::serialize::from_analyzed(unit, "", &relative_path)
+    };
     artifact.analysis_stamp = 0;
     if host_float_widen {
         artifact = adapt_validated_hir_host_floats_with_roots(artifact, config, &unit.graphics_stage_roots)?;
@@ -897,10 +972,14 @@ pub fn validate_analyzed_for_portable_hir(name: &str, unit: &AnalyzedModule) -> 
     if unit.diagnostics.iter().any(Diagnostic::is_error) {
         return Err(unit.diagnostics.clone());
     }
-    check_provider_units_healthy(name, &unit.provider_units)
+    check_provider_units_healthy_filtered(name, &unit.provider_units, None)
 }
 
-fn check_provider_units_healthy(name: &str, providers: &ProviderUnitView) -> Result<(), Vec<Diagnostic>> {
+fn check_provider_units_healthy_filtered(
+    name: &str,
+    providers: &ProviderUnitView,
+    omitted_top_level: Option<&BTreeSet<String>>,
+) -> Result<(), Vec<Diagnostic>> {
     for (import_path, carried) in &providers.units {
         match carried {
             CarriedProviderUnit::Failed { message } => {
@@ -911,11 +990,14 @@ fn check_provider_units_healthy(name: &str, providers: &ProviderUnitView) -> Res
                 ]);
             }
             CarriedProviderUnit::Unit(_) => {
+                if omitted_top_level.is_some_and(|omitted| omitted.contains(import_path)) {
+                    continue;
+                }
                 if let Some(provider) = carried.lock_unit() {
                     if provider.diagnostics.iter().any(Diagnostic::is_error) {
                         return Err(provider.diagnostics.clone());
                     }
-                    check_provider_units_healthy(import_path, &provider.nested)?;
+                    check_provider_units_healthy_filtered(import_path, &provider.nested, None)?;
                 }
             }
         }

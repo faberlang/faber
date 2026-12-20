@@ -142,9 +142,7 @@ fn int_literal(magnitude: u64, ty: TypeId, id: HirId) -> HirExpression {
 /// axis, mode `Ab`) in a fresh builder and return the builder with the walk
 /// lowered from one open entry block. `binder_ty` types the binder the way
 /// an inferred kernel coordinate is typed; `None` leaves the body empty and
-/// the walk on the default carrier. `i64_edges` is the lowering's
-/// [`RangeGuardI64Edges`](super::super::RangeGuardI64Edges) setting for the
-/// default carrier's guard.
+/// the walk on the default carrier.
 fn lower_range_walk(
     types: &TypeTable,
     start: u64,
@@ -152,9 +150,8 @@ fn lower_range_walk(
     step: Option<u64>,
     kind: HirRangeKind,
     binder_ty: Option<TypeId>,
-    i64_edges: bool,
 ) -> FunctionBuilder<'_> {
-    lower_range_walk_for_role(types, start, end, step, kind, binder_ty, i64_edges, Some(MirDeviceRole::Kernel))
+    lower_range_walk_for_role(types, start, end, step, kind, binder_ty, Some(MirDeviceRole::Kernel))
 }
 
 fn lower_range_walk_for_role(
@@ -164,7 +161,6 @@ fn lower_range_walk_for_role(
     step: Option<u64>,
     kind: HirRangeKind,
     binder_ty: Option<TypeId>,
-    i64_edges: bool,
     device_role: Option<MirDeviceRole>,
 ) -> FunctionBuilder<'_> {
     let numerus = types.primitive(Primitive::Int);
@@ -172,11 +168,6 @@ fn lower_range_walk_for_role(
 
     let mut builder = FunctionBuilder::new(types);
     builder.device.role = device_role;
-    builder.context.range_guard_i64_edges = if i64_edges {
-        RangeGuardI64Edges::Guard
-    } else {
-        RangeGuardI64Edges::Omit
-    };
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
 
@@ -914,32 +905,23 @@ fn range_increment_stops_before_out_of_bound() {
         None,
         HirRangeKind::Inclusive,
         None,
-        true,
     );
     assert_ascending_guard_at(&edge, i64::MAX);
 
     // A written stride overshooting the endpoint needs the same guard, for
     // inclusive and exclusive bounds alike.
-    let stride = lower_range_walk(
-        &types,
-        0,
-        9_223_372_036_854_775_807,
-        Some(4),
-        HirRangeKind::Exclusive,
-        None,
-        true,
-    );
+    let stride = lower_range_walk(&types, 0, 9_223_372_036_854_775_807, Some(4), HirRangeKind::Exclusive, None);
     assert_ascending_guard_at(&stride, i64::MAX);
 
     // An inverted head is empty but retains the ascending carrier guard.
-    let inverted = lower_range_walk(&types, 8, 0, None, HirRangeKind::Inclusive, None, true);
+    let inverted = lower_range_walk(&types, 8, 0, None, HirRangeKind::Inclusive, None);
     assert_ascending_guard_at(&inverted, i64::MAX);
 }
 
 #[test]
 fn ordinary_host_ranges_use_ascending_stride_walk() {
     let types = TypeTable::new();
-    let walk = lower_range_walk_for_role(&types, 0, 4, None, HirRangeKind::Exclusive, None, true, None);
+    let walk = lower_range_walk_for_role(&types, 0, 4, None, HirRangeKind::Exclusive, None, None);
     let (_, _, stride) = advance_block(&walk);
     assert!(!tests_stride_sign(&walk, stride), "ordinary ranges do not split on stride sign");
 }
@@ -951,7 +933,7 @@ fn ordinary_host_ranges_use_ascending_stride_walk() {
 fn an_exclusive_ascending_unit_walk_is_unguarded() {
     let types = TypeTable::new();
     for step in [None, Some(1)] {
-        let walk = lower_range_walk(&types, 0, 4, step, HirRangeKind::Exclusive, None, true);
+        let walk = lower_range_walk(&types, 0, 4, step, HirRangeKind::Exclusive, None);
         assert_unguarded_walk(&walk);
         let (_, _, stride) = advance_block(&walk);
         assert!(
@@ -969,9 +951,9 @@ fn an_exclusive_ascending_unit_walk_is_unguarded() {
 fn range_increment_guards_at_the_counter_s_own_carrier_width() {
     let mut types = TypeTable::new();
     let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
-    let ascending = lower_range_walk(&types, 0, 3, None, HirRangeKind::Inclusive, Some(i32_ty), true);
+    let ascending = lower_range_walk(&types, 0, 3, None, HirRangeKind::Inclusive, Some(i32_ty));
     assert_ascending_guard_at(&ascending, i64::from(i32::MAX));
-    let inverted = lower_range_walk(&types, 3, 0, None, HirRangeKind::Exclusive, Some(i32_ty), true);
+    let inverted = lower_range_walk(&types, 3, 0, None, HirRangeKind::Exclusive, Some(i32_ty));
     assert_unguarded_walk(&inverted);
 }
 
@@ -980,15 +962,7 @@ fn range_increment_guards_at_the_unsigned_u64_edge() {
     let mut types = TypeTable::new();
     let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
     for step in [None, Some(2)] {
-        let walk = lower_range_walk(
-            &types,
-            u64::MAX - 1,
-            u64::MAX,
-            step,
-            HirRangeKind::Inclusive,
-            Some(u64_ty),
-            true,
-        );
+        let walk = lower_range_walk(&types, u64::MAX - 1, u64::MAX, step, HirRangeKind::Inclusive, Some(u64_ty));
         let (advance, counter, stride) = advance_block(&walk);
         assert_ne!(counter, stride);
         let (guards, brink) = guards_of(&walk, advance, counter);
@@ -1066,7 +1040,7 @@ fn assert_unguarded_walk(builder: &FunctionBuilder<'_>) {
 fn range_increment_on_an_inf_binder_is_a_plain_add() {
     let mut types = TypeTable::new();
     let inf_ty = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
-    let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(inf_ty), true);
+    let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(inf_ty));
     assert_unguarded_walk(&walk);
 }
 
@@ -1450,30 +1424,13 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
     }
 }
 
-/// `MirLoweringOptions::default()` and `FunctionBuilder::new` pin
-/// `RangeGuardI64Edges::Guard` as the single canonical observable MIR contract
-/// for default `numerus` range walks.
+/// Canonical MIR lowering always guards default `numerus` range walks at the
+/// `i64` carrier edges; there is no option to omit the guard.
 #[test]
 fn canonical_default_range_walk_guards_i64_edges() {
-    assert_eq!(MirLoweringOptions::default().range_guard_i64_edges, RangeGuardI64Edges::Guard);
-    assert!(FunctionBuilderContext::empty().uses_range_guard_i64_edges());
-
     let types = TypeTable::new();
-    let walk = lower_range_walk(&types, 0, 4, None, HirRangeKind::Inclusive, None, true);
+    let walk = lower_range_walk(&types, 0, 4, None, HirRangeKind::Inclusive, None);
     assert_ascending_guard_at(&walk, i64::MAX);
-}
-
-/// Legacy `RangeGuardI64Edges::Omit` lowering (retained temporarily for #778
-/// while protocol and cache-stamp flags are retired) leaves the default
-/// `numerus` walk unguarded.
-#[test]
-fn range_increment_without_i64_edge_constants_walks_unguarded() {
-    let types = TypeTable::new();
-    // Small bounds, so the only possible `i64` edge constant in the walk is
-    // the omitted guard's headroom operand (the end literal itself would be
-    // one at the i64 edge).
-    let walk = lower_range_walk(&types, 0, 4, None, HirRangeKind::Exclusive, None, false);
-    assert_unguarded_walk(&walk);
 }
 
 /// Bodyless floating-point matrix reductions use the portable sequential fold:
@@ -2049,7 +2006,7 @@ fn inverted_explicit_walks_admit_only_ascending_and_validate_steps() {
     let types = TypeTable::new();
     for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
         for step in [None, Some(2), Some(0)] {
-            let walk = lower_range_walk_for_role(&types, 8, 0, step, kind, None, true, None);
+            let walk = lower_range_walk_for_role(&types, 8, 0, step, kind, None, None);
             let (advance, counter, stride) = advance_block(&walk);
             assert_ascending_admission(&walk, counter, kind, advance);
             if step != Some(0) {

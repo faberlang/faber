@@ -347,13 +347,14 @@ fn check_index_owner(envelope.OwnerId expected, IndexId id) → void ⇥ envelop
 @ public
 fn decode(envelope.Envelope artifact) → Tables ⇥ envelope.HirError {
     let sexp.Tree tree ← artifact.tree
+    let int off ← envelope.payload_offset(artifact)
 
     mut int interner ← 0
     mut int table ← 0
 
     do {
-        interner ← wire.child(tree, tree.root, 3)
-        table ← wire.child(tree, tree.root, 4)
+        interner ← wire.child(tree, tree.root, 3 + off)
+        table ← wire.child(tree, tree.root, 4 + off)
     }
     catch err {
         match err {

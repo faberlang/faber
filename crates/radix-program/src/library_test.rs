@@ -1159,7 +1159,7 @@ main {
         &crate::test_support::test_analysis_seams(),
     )
     .unwrap_or_else(|diagnostics| panic!("analysis failed: {diagnostics:#?}"));
-    crate::mir::prepare_external_mir_package(package, &config, cache, false)
+    crate::mir::prepare_external_mir_package(package, &config, cache)
         .unwrap_or_else(|diagnostics| panic!("MIR lowering failed: {diagnostics:#?}"));
 
     let _ = fs::remove_dir_all(&root);

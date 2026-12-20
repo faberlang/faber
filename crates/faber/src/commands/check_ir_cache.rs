@@ -1,15 +1,14 @@
-//! Opt-in v1 IR cache exact-hit, summary-skip (F2), lazy-reload (F6), and diagnostic-replay
+//! Default-on IR cache exact-hit, summary-skip (F2), lazy-reload (F6), and diagnostic-replay
 //! (G4) driver for package `faber check` (`#604`).
 //!
 //! Runs strictly without spawning, probing, or requiring any external emitter plugin:
 //!
-//! - **Isolated subtree:** Stores generations under `<package_root>/target/faber/ir/v1/check/`
-//!   so `faber check` and `faber build`/`emit --target wasm` never clobber each other's head
-//!   pointer.
-//! - **Opt-in & bypass:** Active only when `FABER_IR_CACHE` is truthy (`1`/`true`/`yes`/`on`) and
-//!   neither `--no-ir-cache` nor `FABER_IR_CACHE_BYPASS` is set. Default `faber check`,
-//!   standalone files, stdin, `--no-package`, `--lower`, `--air`, `--verify-hir`, `--device`,
-//!   `--permissive`, and `faber library check` remain completely untouched and uncached.
+//! - **Isolated subtree:** Stores generations under `<package_root>/target/faber/ir/v2/`
+//!   (head `heads/check.json`) so `faber check` and `faber build`/`emit --target wasm` never
+//!   clobber each other's head pointer.
+//! - **Default-on & bypass:** Active by default on eligible package checks and disabled when
+//!   `--no-ir-cache` is passed. Standalone files, stdin, `--no-package`, `--lower`, `--air`,
+//!   `--verify-hir`, `--device`, `--permissive`, and `faber library check` remain uncached.
 //! - **Fail-closed safety:** Any missing, ineligible, corrupt, drifted, or policy-mismatched cache
 //!   state drops the reader pin immediately and falls back to normal full checking. Error-bearing
 //!   runs (including `--deny-warnings` promotions) and warning-bearing runs without a complete
@@ -59,7 +58,7 @@ use super::ir_cache_driver::{
 use super::phase_counts;
 use faber_cli::package::{self, CheckTargetRefusalStep, KernelPolicy};
 
-/// Resolve whether this `faber check` invocation should enter the opt-in IR cache seam.
+/// Resolve whether this `faber check` invocation should enter the IR cache seam.
 ///
 /// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
 /// invocation uses an excluded mode (single file, stdin, `--no-package`, `--lower`, `--air`,
@@ -86,7 +85,7 @@ pub(super) fn check_cache_mode(
     Some(mode)
 }
 
-/// Execute package `faber check` through the opt-in IR cache seam.
+/// Execute package `faber check` through the IR cache seam.
 ///
 /// Returns `true` when this handler fully executed and rendered the check (including exiting on
 /// fatal errors). Returns `false` if the input is ineligible (for example test-only manifestless
@@ -330,7 +329,7 @@ pub(super) fn try_cmd_check_package_cached(
     true
 }
 
-/// Resolve whether package `faber run` should enter the opt-in IR cache preflight seam.
+/// Resolve whether package `faber run` should enter the IR cache preflight seam.
 ///
 /// Consumes the dispatch-resolved `cache_mode` and returns `None` when disabled or when the
 /// invocation is ineligible (`--no-package`, zip archive, external emitter target, cluster
@@ -698,7 +697,6 @@ pub(super) fn build_check_effective_policy(
     let tier_lowering = TierLoweringPolicy {
         profile,
         wire_shape_digest,
-        omit_mir_edge_guard: false,
         deny_kernel_tiers: config.deny_kernel_tiers,
         deterministic_kernels: config.deterministic_kernels,
         providers_none: config.providers_none,

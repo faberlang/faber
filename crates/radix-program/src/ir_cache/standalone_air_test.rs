@@ -66,7 +66,6 @@ fn policy_for_profile(profile: &StandaloneAirTransformProfile) -> EffectivePolic
         tier_lowering: TierLoweringPolicy {
             profile: profile.to_tier_profile().expect("tier profile"),
             wire_shape_digest: Sha256Hex::of_bytes(b"air-sexp-schema-1"),
-            omit_mir_edge_guard: false,
             deny_kernel_tiers: profile.deny_kernel_tiers,
             deterministic_kernels: profile.deterministic_kernels,
             providers_none: false,

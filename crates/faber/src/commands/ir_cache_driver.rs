@@ -1,13 +1,11 @@
-//! Opt-in v1 IR cache exact-hit driver for reduced HIR-only Wasm package routes.
+//! Default-on v2 IR cache exact-hit driver for reduced HIR-only Wasm package routes.
 //!
 //! Integrates the existing verified cache primitives (`ir_cache::package_record`,
 //! `ir_cache::exact_hit`, `ir_cache::maintenance`, and `commands::ir_cache_transport`)
 //! into the external emitter CLI pipeline (`faber build` / `faber emit`):
 //!
-//! - **Opt-in & bypass:** Enabled only when `FABER_IR_CACHE` is set to a truthy value
-//!   (`"1"`, `"true"`, `"yes"`, `"on"`), and bypassed for both reads and writes when
-//!   `FABER_IR_CACHE_BYPASS` selects [`CacheControlMode::Bypass`]. When disabled or
-//!   bypassed, existing CLI behavior is untouched.
+//! - **Default-on & bypass:** Enabled by default on eligible routes and bypassed for both
+//!   reads and writes when `--no-ir-cache` selects [`CacheControlMode::Bypass`].
 //! - **Pre-preflight exact hit:** Runs after plugin discovery, capability/schema
 //!   negotiation, and initial output collision checks, and before `preflight_external_input`.
 //!   A verified hit stages a private [`PinnedTransportView`] (keeping the generation
@@ -18,7 +16,7 @@
 //!   `phase_counts`, and falls back to the ordinary cold path. Output collisions against
 //!   cached module or library interface paths are returned directly without invoking the
 //!   plugin.
-//! - **Fail-open publication:** After a cold opt-in eligible build/emit completes with
+//! - **Fail-open publication:** After a cold eligible build/emit completes with
 //!   exit status 0, zero errors, zero warnings, valid admission facts, and no mid-build
 //!   drift, the prepared module documents are published atomically. Read-only storage,
 //!   budget exhaustion, or other cache I/O failures never fail a valid build.
@@ -75,9 +73,6 @@ use super::ir_cache_transport::{
 #[cfg(feature = "hir-fhir")]
 use super::phase_counts;
 
-#[cfg(test)]
-pub(super) use faber_cli::package::ir_cache_control::IR_CACHE_ENV_VAR;
-
 /// Default package version used when a package has no `faber.toml` manifest.
 pub(super) const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 
@@ -85,15 +80,21 @@ pub(super) const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 pub(super) const DEFAULT_PACKAGE_EDITION: &str = "balbus";
 
 /// Whether request-level CLI flags match the v1 exact-hit route candidate
-/// (Wasm whole-package `build` or `emit`, without stdin, `--library`, or `--cache`).
+/// (Wasm whole-package `build` or `emit`, without stdin, `--library`, `--cache`, or `--with-tests`).
 pub(super) fn is_v1_route_candidate(
     target: &str,
     package: bool,
     emit_library: bool,
     cache: bool,
     stdin_present: bool,
+    with_tests: bool,
 ) -> bool {
-    target == WASM_TARGET_NAME && package && !emit_library && !cache && !stdin_present
+    target == WASM_TARGET_NAME
+        && package
+        && !emit_library
+        && !cache
+        && !stdin_present
+        && !with_tests
 }
 
 /// Whether a plugin capability descriptor requests exclusively the HIR tier.
@@ -314,7 +315,7 @@ impl TransportReuseSession {
         caps: &Capabilities,
         library_home: Option<&Path>,
     ) -> Option<Self> {
-        if !is_v1_route_candidate(WASM_TARGET_NAME, true, false, false, false)
+        if !is_v1_route_candidate(WASM_TARGET_NAME, true, false, false, false, false)
             || !caps.package_omit_local_providers
             || !is_hir_only_capabilities(caps)
         {
@@ -497,6 +498,57 @@ impl TransportReuseSession {
             relative_source,
         );
         self.comptime_plan = Some(plan);
+    }
+
+    /// Whether attempting per-module L2 transport reuse before encoding can pay off for this
+    /// package.
+    ///
+    /// Returns `false` when no baseline generation is pinned or when the package has at most one
+    /// module (where an exact-hit miss already showed the sole module cannot match unmodified).
+    #[must_use]
+    pub(super) const fn can_attempt_reuse_for_package(&self, module_count: usize) -> bool {
+        self.baseline.is_some() && module_count > 1
+    }
+
+    /// Build [`TransportReuseEvidence`] directly from pre-widening wire digests computed while
+    /// preparing the module's single [`radix::module::hir::HirArtifact`].
+    pub(super) fn build_module_evidence_from_wire_digests(
+        &self,
+        source_path: &str,
+        omitted_providers: &BTreeSet<String>,
+        local_edges: BTreeMap<String, String>,
+        external_providers: Vec<PersistedProviderBinding>,
+        own_unit_hex: &str,
+        retained_provider_closure_hex: &str,
+    ) -> Option<TransportReuseEvidence> {
+        let relative_path = portable_relative_path(source_path);
+        let own_unit_digest =
+            Sha256Hex::parse("transport_reuse.own_unit_digest", own_unit_hex).ok()?;
+        let retained_provider_closure_digest = Sha256Hex::parse(
+            "transport_reuse.retained_provider_closure_digest",
+            retained_provider_closure_hex,
+        )
+        .ok()?;
+        let key = TransportReuseKey {
+            schema_version: radix::program::ir_cache::TRANSPORT_REUSE_SCHEMA_VERSION,
+            encoding: self.encoding,
+            tier: ArtifactTier::Hir,
+            hir_schema_version: self.hir_schema_version,
+            wire_shape_hash: self.wire_shape_hash,
+            host_float_widen: self.host_float_widen,
+            init_mode: self.init_mode,
+            supports_rational: self.supports_rational,
+            policy_digest: self.policy_digest.clone(),
+            carriage_mode: self.carriage_mode,
+            omitted_providers: omitted_providers.clone(),
+            source_path: source_path.to_owned(),
+            relative_path,
+            local_edges,
+            external_providers,
+            own_unit_digest,
+            retained_provider_closure_digest,
+        };
+        TransportReuseEvidence::build(key).ok()
     }
 
     /// Compute complete [`TransportReuseEvidence`] for one freshly analyzed module.
@@ -1227,7 +1279,7 @@ fn evaluate_exact_hit_candidate(
     config: &radix::Config,
     locale_pack: Option<&radix::module::locale::LocalePack>,
 ) -> ExactHitCandidate {
-    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false) {
+    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false, false) {
         return ExactHitCandidate::Miss {
             reason: "unsupported v1 target or route".to_owned(),
         };
@@ -2234,7 +2286,6 @@ fn build_negotiated_capabilities(target: &str, caps: &Capabilities) -> Negotiate
         "cache_section".to_owned(),
         format!("{:?}", caps.cache_section),
     );
-    extra_facts.insert("mir_options".to_owned(), format!("{:?}", caps.mir_options));
 
     NegotiatedCapabilities {
         protocol_version: caps.protocol_version,
@@ -2380,7 +2431,6 @@ fn build_effective_policy(
     let tier_lowering = TierLoweringPolicy {
         profile,
         wire_shape_digest,
-        omit_mir_edge_guard: caps.omit_mir_edge_guard(),
         deny_kernel_tiers: config.deny_kernel_tiers,
         deterministic_kernels: config.deterministic_kernels,
         providers_none: config.providers_none,
@@ -2749,10 +2799,30 @@ pub(super) fn package_instance_id_for_input(input: &Path) -> Option<PackageInsta
 /// Output collisions are checked for ALL nodes (fresh and skipped). Any missing evidence, policy
 /// mismatch, unsupported construct, warning, or fallback forces clean full analysis.
 #[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn try_analyze_with_frontend_skip(
     ctx: &ExactHitContext<'_>,
 ) -> Result<FrontendSkipLookup, Failure> {
-    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false)
+    try_analyze_with_frontend_skip_inner(ctx, true)
+}
+
+/// Variant called immediately after [`try_serve_exact_hit_or_output`] returned `Miss`.
+///
+/// A single-module baseline cannot skip its sole module after an exact-hit miss, so return
+/// `Fallback` before loading replay/template/device records or parsing/analyzing the file.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn try_analyze_with_frontend_skip_after_exact_miss(
+    ctx: &ExactHitContext<'_>,
+) -> Result<FrontendSkipLookup, Failure> {
+    try_analyze_with_frontend_skip_inner(ctx, false)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn try_analyze_with_frontend_skip_inner(
+    ctx: &ExactHitContext<'_>,
+    allow_single_module: bool,
+) -> Result<FrontendSkipLookup, Failure> {
+    if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false, false)
         || !ctx.caps.package_omit_local_providers
         || !is_hir_only_capabilities(ctx.caps)
     {
@@ -2830,6 +2900,19 @@ pub(super) fn try_analyze_with_frontend_skip(
             reason: "no compatible pinned baseline generation".to_owned(),
         });
     };
+    if !allow_single_module
+        && baseline_meta
+            .admission_record
+            .manifest_metadata
+            .modules
+            .len()
+            <= 1
+    {
+        drop(baseline_meta);
+        return Ok(FrontendSkipLookup::Fallback {
+            reason: "single-module package cannot skip on exact miss".to_owned(),
+        });
+    }
     let record = &baseline_meta.admission_record;
     let baseline_replay = match load_diagnostic_replay_record(&baseline_meta.pinned, record) {
         Ok(replay) => replay,

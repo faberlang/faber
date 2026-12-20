@@ -840,7 +840,7 @@ pub struct StandaloneAirCacheRequest<'a> {
     pub dependency_evidence: StandaloneAirDependencyEvidence,
     /// Complete effective policy fingerprint for the invocation.
     pub policy_fingerprint: &'a EffectivePolicyFingerprint,
-    /// Operator cache bypass mode (`FABER_IR_CACHE_BYPASS`).
+    /// Operator cache bypass mode (`--no-ir-cache`).
     pub control_mode: CacheControlMode,
     /// Fault-handling policy (`FailOpen` degrades to fresh lowering; `Strict` errors).
     pub fault_policy: StoreFaultPolicy,

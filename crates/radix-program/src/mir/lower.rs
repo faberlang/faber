@@ -82,7 +82,7 @@ use library_prune::{
 };
 #[cfg(test)]
 pub(crate) use package::build_local_unit_host_mir_key_inputs_for_test;
-pub(crate) use package::plain_host_library_lowering;
+pub(crate) use package::is_cacheable_plain_host_library_mir;
 use package::remap_symbol;
 pub use package::take_local_host_mir_cache_hits;
 pub use package::take_local_host_mir_lowering_calls;
@@ -2965,7 +2965,6 @@ pub(super) fn lower_unit<'a>(
         imported_function_params,
         &[],
         &Default::default(),
-        Default::default(),
         None,
         &HashMap::new(),
         false,
@@ -2983,7 +2982,6 @@ pub(super) fn lower_unit_with_air_imports<'a>(
     >,
     imported_air: &[super::air_backward::ImportedAirFunction],
     air_forward_roots: &handroll::FxHashSet<DefId>,
-    range_guard_i64_edges: radix_mir_lower::lower::RangeGuardI64Edges,
     native_cli_record: Option<(TypeId, Symbol, Symbol)>,
     native_cli_records: &HashMap<Symbol, (TypeId, Symbol, Symbol)>,
     neutral_cli: bool,
@@ -3002,7 +3000,6 @@ pub(super) fn lower_unit_with_air_imports<'a>(
         infer_kernel_helpers,
         imported_function_params,
         bundle,
-        range_guard_i64_edges,
         native_cli_record,
         native_cli_records,
         neutral_cli,
@@ -3020,7 +3017,6 @@ pub(super) fn lower_unit_with_prepared_bundle<'a>(
         HashMap<DefId, Vec<radix_mir_lower::lower::ImportedCallableParam>>,
     >,
     bundle: Option<super::air_backward::AirBundle>,
-    range_guard_i64_edges: radix_mir_lower::lower::RangeGuardI64Edges,
     native_cli_record: Option<(TypeId, Symbol, Symbol)>,
     native_cli_records: &HashMap<Symbol, (TypeId, Symbol, Symbol)>,
     neutral_cli: bool,
@@ -3028,7 +3024,6 @@ pub(super) fn lower_unit_with_prepared_bundle<'a>(
     let mut options = radix_mir_lower::lower::MirLoweringOptions {
         kernel_lowering,
         infer_kernel_helpers,
-        range_guard_i64_edges,
         native_cli_record,
         native_cli_records: std::sync::Arc::new(
             native_cli_records

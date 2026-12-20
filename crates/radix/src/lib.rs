@@ -237,12 +237,12 @@ pub mod services {
     #[cfg(feature = "hir-fhir")]
     pub use radix_module::services::{
         PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirBfabDocument,
-        PreparedPortableHirPackageDocument, adapt_decoded_hir_host_floats,
-        adapt_portable_hir_document_host_floats, debug_portable_hir_payload,
-        emit_executable_canonical_hir_document, emit_executable_hir_document,
-        emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
-        encode_canonical_hir_package_document, encode_portable_hir_package_document,
-        encode_portable_hir_package_document_compact,
+        PreparedPortableHirPackageDocument, PreparedPortableHirPackageWithWireDigests,
+        adapt_decoded_hir_host_floats, adapt_portable_hir_document_host_floats,
+        debug_portable_hir_payload, emit_executable_canonical_hir_document,
+        emit_executable_hir_document, emit_portable_hir_document,
+        emit_portable_hir_document_with_host_float_widen, encode_canonical_hir_package_document,
+        encode_portable_hir_package_document, encode_portable_hir_package_document_compact,
         encode_portable_hir_package_document_with_omitted_providers,
         encode_portable_hir_package_document_with_omitted_providers_compact,
         prepare_canonical_hir_package_bfab, prepare_canonical_hir_package_document,
@@ -250,8 +250,9 @@ pub mod services {
         prepare_portable_hir_package_document_compact,
         prepare_portable_hir_package_document_with_omitted_providers,
         prepare_portable_hir_package_document_with_omitted_providers_compact,
-        refresh_portable_hir_cache, try_emit_executable_canonical_hir_document,
-        try_emit_executable_hir_document, verify_portable_hir_cache,
+        prepare_portable_hir_package_document_with_wire_digests, refresh_portable_hir_cache,
+        try_emit_executable_canonical_hir_document, try_emit_executable_hir_document,
+        verify_portable_hir_cache,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or
@@ -260,7 +261,7 @@ pub mod services {
     #[cfg(feature = "mir-core")]
     pub use radix_module::services::{
         mir_output_for_source, mir_output_for_source_with_arena, mir_output_for_source_with_config,
-        mir_output_for_source_with_options, output_reflection_json,
+        output_reflection_json,
     };
 }
 

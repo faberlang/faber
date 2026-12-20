@@ -31,8 +31,6 @@ const SAMPLE_SIG_PAYLOAD: &str = "version = 1\nkey = \"faber-test-key\"\nrole = 
 fn run_faber(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(args)
-        .env_remove("FABER_IR_CACHE")
-        .env_remove("FABER_IR_CACHE_BYPASS")
         .stdin(Stdio::null())
         .output()
         .expect("spawn faber binary")
@@ -224,7 +222,6 @@ fn publish_reduced_nested_package(pkg_root: &Path, smuggle_local_provider: bool)
                 },
             },
             wire_shape_digest: Sha256Hex::of_bytes(b"hir-wire"),
-            omit_mir_edge_guard: false,
             deny_kernel_tiers: false,
             deterministic_kernels: false,
             providers_none: false,

@@ -38,7 +38,7 @@ fn sample_inputs() -> HostMirCacheKeyInputs {
         producer_version: "1.40.0".to_owned(),
         producer_build_identity: Some("commit-deadbeef".to_owned()),
         edition: "balbus".to_owned(),
-        policy: HostMirLoweringPolicy::plain_host(true, false),
+        policy: HostMirLoweringPolicy::plain_host(true),
     }
 }
 
@@ -137,10 +137,6 @@ fn host_mir_key_changes_independently_for_every_input_policy_import_and_profile_
         entry.synthetic_remap_digest = Some(Sha256Hex::of_bytes(b"remap-v2"));
     }
     cases.push(("resolved_imports.synthetic_remap_digest", resolved_remap));
-
-    let mut guard = base_inputs.clone();
-    guard.policy.omit_mir_edge_guard = true;
-    cases.push(("policy.omit_mir_edge_guard", guard));
 
     let mut helpers = base_inputs.clone();
     helpers.policy.infer_kernel_helpers = false;
@@ -270,13 +266,13 @@ fn host_mir_cache_hits_on_repeat_and_misses_on_guard_layout_and_source_mutations
     assert_eq!(second.bytes(), payload.as_slice());
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 
-    // Mutate guard policy -> separate TierProfile slot -> EntryNotFound miss.
-    let mut omit_guard = base.clone();
-    omit_guard.policy.omit_mir_edge_guard = true;
+    // Mutate helper inference policy -> separate TierProfile slot -> EntryNotFound miss.
+    let mut no_helpers = base.clone();
+    no_helpers.policy.infer_kernel_helpers = false;
     assert_eq!(
         cache
-            .lookup(&omit_guard, simple_validator)
-            .expect("guard lookup"),
+            .lookup(&no_helpers, simple_validator)
+            .expect("helpers lookup"),
         HostMirLookupOutcome::Miss(HostMirMissReason::EntryNotFound)
     );
 
@@ -411,8 +407,8 @@ fn host_mir_profiles_and_host_lir_coexist_in_shared_store() {
 
     let mir_a = sample_inputs();
     let mut mir_b = sample_inputs();
-    mir_b.policy.omit_mir_edge_guard = true;
-    mir_b.policy.profile_id = "plain-host-unguarded".to_owned();
+    mir_b.policy.infer_kernel_helpers = false;
+    mir_b.policy.profile_id = "plain-host-no-helpers".to_owned();
 
     let mir_payload_a = sample_payload();
     let mut mir_payload_b = sample_payload();
@@ -527,5 +523,40 @@ fn host_mir_read_artifact_io_error_honors_fault_policy() {
         )
         .is_err(),
         "unsafe path errors must never fail open"
+    );
+}
+
+#[test]
+fn host_mir_cache_stamps_omit_edge_guard_fields_and_reject_legacy_schema() {
+    let policy = HostMirLoweringPolicy::plain_host(true);
+    let json = serde_json::to_string(&policy).expect("serialize policy");
+    assert!(!json.contains("omit_mir_edge_guard"), "{json}");
+    assert!(!json.contains("range_guard_i64_edges"), "{json}");
+
+    let tier_profile = policy.to_tier_profile().expect("tier profile");
+    let tier_json = serde_json::to_string(&tier_profile).expect("serialize tier profile");
+    assert!(!tier_json.contains("omit_mir_edge_guard"), "{tier_json}");
+    assert!(!tier_json.contains("range_guard_i64_edges"), "{tier_json}");
+
+    let legacy_policy_json = r#"{"mir_schema_version":4,"device_kernels":false,"infer_kernel_helpers":true,"omit_mir_edge_guard":false,"air_lanes_as_host":false,"no_fuse":false,"profile_id":"plain-host"}"#;
+    assert!(
+        serde_json::from_str::<HostMirLoweringPolicy>(legacy_policy_json).is_err(),
+        "legacy HostMirLoweringPolicy carrying omit_mir_edge_guard must fail closed"
+    );
+
+    let legacy_tier_json = r#"{"schema_version":4,"provider_carriage":"not_applicable","policy":{"kind":"mir","device_kernels":false,"infer_kernel_helpers":true,"range_guard_i64_edges":true}}"#;
+    assert!(
+        serde_json::from_str::<TierProfile>(legacy_tier_json).is_err(),
+        "legacy TierProfile::Mir carrying range_guard_i64_edges must fail closed"
+    );
+
+    let mut legacy_schema = sample_inputs();
+    legacy_schema.cache_schema_version = 1;
+    assert_eq!(
+        HostMirCacheKey::derive(&legacy_schema),
+        Err(HostMirCacheKeyError::UnsupportedCacheSchema {
+            found: 1,
+            expected: HOST_MIR_CACHE_SCHEMA_VERSION,
+        })
     );
 }

@@ -217,8 +217,8 @@ pub use lazy_reload::{
 };
 pub use maintenance::{
     CacheControlMode, CacheDegradationReason, CacheOpOutcome, CleanHookReport, CleanReport,
-    DEFAULT_MAX_BYTES, DEFAULT_STALE_TMP_AGE, FaultInjection, GcReport, IR_CACHE_BYPASS_ENV_VAR,
-    MaintenanceError, ManagedCache, StorageBudget, StoreFaultPolicy, clean_store, clean_store_at,
+    DEFAULT_MAX_BYTES, DEFAULT_STALE_TMP_AGE, FaultInjection, GcReport, MaintenanceError,
+    ManagedCache, StorageBudget, StoreFaultPolicy, clean_store, clean_store_at,
     clean_store_at_with_hook, clean_store_with_hook, collect_garbage, collect_garbage_at,
     maybe_collect_garbage, measure_store_bytes_if_exists,
 };

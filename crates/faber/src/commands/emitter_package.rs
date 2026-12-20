@@ -715,7 +715,7 @@ pub(super) fn prepare(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -728,7 +728,7 @@ pub(super) fn prepare(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -746,7 +746,7 @@ pub(super) fn prepare_with_carriage(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -760,7 +760,7 @@ pub(super) fn prepare_with_carriage(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -793,6 +793,7 @@ pub(super) enum LocaleLoaderKind {
 pub(super) struct PreflightPackageConfigKey {
     input: PathBuf,
     forced_source: bool,
+    with_tests: bool,
     locale_loader: LocaleLoaderKind,
     has_locale_pack: bool,
     target: radix::module::codegen::Target,
@@ -848,9 +849,20 @@ impl PreflightPackageConfigKey {
         locale_loader: LocaleLoaderKind,
         forced_source: bool,
     ) -> Self {
+        Self::from_config_for_mode(input, config, locale_loader, forced_source, false)
+    }
+
+    pub(super) fn from_config_for_mode(
+        input: &Path,
+        config: &radix::module::Config,
+        locale_loader: LocaleLoaderKind,
+        forced_source: bool,
+        with_tests: bool,
+    ) -> Self {
         Self {
             input: input.to_path_buf(),
             forced_source,
+            with_tests,
             locale_loader,
             has_locale_pack: config.locale_pack.is_some(),
             target: config.target,
@@ -1073,7 +1085,7 @@ pub(super) fn prepare_with_options(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1088,7 +1100,7 @@ pub(super) fn prepare_with_options(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1115,7 +1127,7 @@ pub(super) fn prepare_with_options_and_preflight(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1131,7 +1143,7 @@ pub(super) fn prepare_with_options_and_preflight(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1155,7 +1167,7 @@ pub(super) fn prepare_with_options_and_cache(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1173,7 +1185,7 @@ pub(super) fn prepare_with_options_and_cache(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1203,9 +1215,10 @@ pub(super) struct TestEmissionPlanOptions {
 /// Stage a test-aware package transport directory and return the package-wide test plan.
 ///
 /// Unlike [`prepare`], this analyzes via `analyze_package_for_tests_retaining_library_cache`,
-/// bypasses preflight and IR-cache reuse (partitioning belongs to `#829`), emits `kind`,
-/// `owner`, safe `unit_id`, and `test_focus` in `package.json`, and keeps `::test` spellings
-/// strictly off all transport paths (retained in [`radix::program::test_plan::TestUnitPlan::diagnostic_path`]).
+/// partitions preflight reuse by `with_tests = true`, bypasses unproven IR-cache paths, emits
+/// `kind`, `owner`, safe `unit_id`, and `test_focus` in `package.json`, and keeps `::test`
+/// spellings strictly off all transport paths (retained in
+/// [`radix::program::test_plan::TestUnitPlan::diagnostic_path`]).
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prepare_for_tests(
@@ -1213,7 +1226,7 @@ pub(super) fn prepare_for_tests(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1230,9 +1243,54 @@ pub(super) fn prepare_for_tests(
     ),
     Failure,
 > {
+    prepare_for_tests_with_preflight(
+        input,
+        library_home,
+        hir,
+        host_float_widen,
+        mir,
+        kir,
+        build_output,
+        browser_output,
+        allow_entryless,
+        target,
+        supports_rational,
+        carriage,
+        hir_layout,
+        None,
+        test_options,
+    )
+}
+
+/// Like [`prepare_for_tests`], reusing an analyzed test-mode preflight package when its
+/// `with_tests`-partitioned [`PreflightPackageConfigKey`] matches.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_for_tests_with_preflight(
+    input: &str,
+    library_home: Option<&Path>,
+    hir: bool,
+    host_float_widen: bool,
+    mir: bool,
+    kir: Option<String>,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    carriage: PackageProviderCarriage,
+    hir_layout: PackageHirLayout,
+    preflight_package: Option<AnalyzedPreflightPackage>,
+    test_options: TestEmissionPlanOptions,
+) -> Result<
+    (
+        tempfile::TempDir,
+        radix::program::test_plan::PackageTestPlan,
+    ),
+    Failure,
+> {
     let stream_hir_only = cfg!(feature = "hir-fhir")
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
         && !internal_ablation_disabled("FABER_INTERNAL_DISABLE_STREAM_STAGING");
     let (temp, plan) = prepare_with_options_inner(
@@ -1240,7 +1298,7 @@ pub(super) fn prepare_for_tests(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1250,7 +1308,7 @@ pub(super) fn prepare_for_tests(
         carriage,
         hir_layout,
         stream_hir_only,
-        None,
+        preflight_package,
         Some(test_options),
         #[cfg(feature = "hir-fhir")]
         None,
@@ -1275,7 +1333,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1294,7 +1352,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
 ) -> Result<tempfile::TempDir, Failure> {
     let stream_hir_only = cfg!(feature = "hir-fhir")
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
         && !internal_ablation_disabled("FABER_INTERNAL_DISABLE_STREAM_STAGING");
     prepare_with_options_inner(
@@ -1302,7 +1360,7 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1333,7 +1391,7 @@ pub(super) fn prepare_with_strategy_and_writer(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1350,7 +1408,7 @@ pub(super) fn prepare_with_strategy_and_writer(
         library_home,
         hir,
         host_float_widen,
-        mir_omit_edge_guard,
+        mir,
         kir,
         build_output,
         browser_output,
@@ -1388,7 +1446,7 @@ fn prepare_with_options_inner(
     library_home: Option<&Path>,
     hir: bool,
     host_float_widen: bool,
-    mir_omit_edge_guard: Option<bool>,
+    mir: bool,
     kir: Option<String>,
     build_output: Option<&Path>,
     browser_output: Option<&Path>,
@@ -1429,11 +1487,12 @@ fn prepare_with_options_inner(
 > {
     let input = faber_cli::package::absolutize_path(Path::new(input));
     let config = package_analysis_config(&input, library_home);
-    let prepare_key = PreflightPackageConfigKey::from_config(
+    let prepare_key = PreflightPackageConfigKey::from_config_for_mode(
         &input,
         &config,
         LocaleLoaderKind::EmbeddedProduct,
         false,
+        test_options.is_some(),
     );
     faber_cli::package::discover_package(&input).map_err(|diagnostic| {
         let status = if diagnostic.issue() == Some("package_path_missing") {
@@ -1446,13 +1505,8 @@ fn prepare_with_options_inner(
             radix::module::diagnostics::render_plain(&diagnostic),
         )
     })?;
-    // Bypass preflight and IR cache reuse when test emission is enabled; cache partitioning
-    // is owned by #829.
-    let preflight_package = if test_options.is_some() {
-        None
-    } else {
-        preflight_package
-    };
+    // Partition preflight reuse strictly on `with_tests` via `PreflightPackageConfigKey`;
+    // explicitly bypass unproven IR-cache capture and transport reuse in test mode.
     #[cfg(feature = "hir-fhir")]
     let cache_capture = if test_options.is_some() {
         None
@@ -1473,16 +1527,23 @@ fn prepare_with_options_inner(
         captured_comptime_reads,
         mut captured_template_deps,
     ) = if test_options.is_some() {
-        let (pkg, cache) = phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
-                &config,
-                &input,
-                None,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(diagnostics)?;
-        (pkg, cache, None, BTreeMap::new(), None)
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => {
+                reusable.into_parts_with_captures()
+            }
+            Some(_) | None => {
+                let (pkg, cache) = phase_counts::measure_prepare(|| {
+                    radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+                        &config,
+                        &input,
+                        None,
+                        &faber_cli::package::faber_analysis_seams(),
+                    )
+                })
+                .map_err(diagnostics)?;
+                (pkg, cache, None, BTreeMap::new(), None)
+            }
+        }
     } else {
         match preflight_package {
             Some(reusable) if reusable.matches_key(&prepare_key) => {
@@ -1533,15 +1594,18 @@ fn prepare_with_options_inner(
     }
     #[cfg(not(feature = "hir-fhir"))]
     let (mut package, library_cache) = if test_options.is_some() {
-        phase_counts::measure_prepare(|| {
-            radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
-                &config,
-                &input,
-                None,
-                &faber_cli::package::faber_analysis_seams(),
-            )
-        })
-        .map_err(diagnostics)?
+        match preflight_package {
+            Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
+            Some(_) | None => phase_counts::measure_prepare(|| {
+                radix::program::analyze::analyze_package_for_tests_retaining_library_cache(
+                    &config,
+                    &input,
+                    None,
+                    &faber_cli::package::faber_analysis_seams(),
+                )
+            })
+            .map_err(diagnostics)?,
+        }
     } else {
         match preflight_package {
             Some(reusable) if reusable.matches_key(&prepare_key) => reusable.into_parts(),
@@ -1578,7 +1642,7 @@ fn prepare_with_options_inner(
         && error_count == 0
         && warning_count > 0
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
     {
         let root = &package.spec.package_root;
@@ -1592,7 +1656,7 @@ fn prepare_with_options_inner(
     let captured_device_demand = if (cache_capture.is_some() || transport_reuse.is_some())
         && error_count == 0
         && hir
-        && mir_omit_edge_guard.is_none()
+        && !mir
         && kir.is_none()
     {
         super::ir_cache_driver::capture_device_demand_if_applicable(&package, &config)
@@ -1707,7 +1771,7 @@ fn prepare_with_options_inner(
             hir_layout,
             PackageHirLayout::BfabV1 | PackageHirLayout::CanonicalBfabV1
         );
-    if bfab_mode && (mir_omit_edge_guard.is_some() || kir.is_some()) {
+    if bfab_mode && (mir || kir.is_some()) {
         return Err(Failure::new(
             faber_cli::exit_status::UNAVAILABLE,
             "experimental BFAB package HIR transport requires an HIR-only route",
@@ -1868,21 +1932,31 @@ fn prepare_with_options_inner(
             }
         } else if hir || !supports_rational {
             let mut reused_from_cache = false;
-            if hir
-                && warning_free
-                && !local_edges_ambiguous
+            let omitted_spellings: Option<BTreeSet<String>> =
+                if hir && warning_free && !local_edges_ambiguous && transport_reuse.is_some() {
+                    Some(
+                        local_selection
+                            .as_ref()
+                            .and_then(|sel| sel.omittable_spellings(&source))
+                            .map(|spellings| spellings.keys().cloned().collect())
+                            .unwrap_or_default(),
+                    )
+                } else {
+                    None
+                };
+            let attempt_pre_encode_reuse = omitted_spellings.is_some()
+                && transport_reuse.as_deref().is_some_and(|session| {
+                    session.can_attempt_reuse_for_package(package.nodes.len())
+                });
+            if attempt_pre_encode_reuse
+                && let Some(omitted_spellings) = omitted_spellings.as_ref()
                 && let Some(session) = transport_reuse.as_deref_mut()
             {
-                let omitted_spellings: BTreeSet<String> = local_selection
-                    .as_ref()
-                    .and_then(|sel| sel.omittable_spellings(&source))
-                    .map(|spellings| spellings.keys().cloned().collect())
-                    .unwrap_or_default();
                 let evidence = session.compute_module_evidence(
                     &source,
                     &node.analysis,
-                    &omitted_spellings,
-                    local_edges_map,
+                    omitted_spellings,
+                    local_edges_map.clone(),
                     persisted_providers.clone(),
                 );
                 if let Some(evidence) = evidence {
@@ -1913,14 +1987,58 @@ fn prepare_with_options_inner(
             }
             if !reused_from_cache {
                 let prepared_text = {
-                    let prepared = prepare_package_module_hir_with_layout(
-                        &source,
-                        &node.analysis,
-                        &config,
-                        host_float_widen,
-                        local_selection.as_ref(),
-                        hir_layout,
-                    )?;
+                    let needs_single_pass_digests = module_transport_reuse.is_none()
+                        && omitted_spellings.is_some()
+                        && matches!(
+                            hir_layout,
+                            PackageHirLayout::Pretty | PackageHirLayout::Compact
+                        );
+                    let prepared = if needs_single_pass_digests
+                        && let Some(omitted_ref) = omitted_spellings.as_ref()
+                    {
+                        if phase_counts::is_active() {
+                            let filter = (!omitted_ref.is_empty()).then_some(omitted_ref);
+                            let provider_snapshots = count_carried_provider_snapshots(
+                                &node.analysis.provider_units,
+                                filter,
+                            );
+                            phase_counts::record_hir_snapshot_encoded(
+                                provider_snapshots,
+                                omitted_ref.len() as u64,
+                            );
+                        }
+                        let with_digests =
+                            radix::services::prepare_portable_hir_package_document_with_wire_digests(
+                                &source,
+                                &node.analysis,
+                                &config,
+                                host_float_widen,
+                                (!omitted_ref.is_empty()).then_some(omitted_ref),
+                                matches!(hir_layout, PackageHirLayout::Compact),
+                            )
+                            .map_err(diagnostics)?;
+                        if let Some(session) = transport_reuse.as_deref() {
+                            module_transport_reuse = session
+                                .build_module_evidence_from_wire_digests(
+                                    &source,
+                                    omitted_ref,
+                                    local_edges_map,
+                                    persisted_providers.clone(),
+                                    &with_digests.own_unit_digest,
+                                    &with_digests.retained_provider_closure_digest,
+                                );
+                        }
+                        with_digests.document
+                    } else {
+                        prepare_package_module_hir_with_layout(
+                            &source,
+                            &node.analysis,
+                            &config,
+                            host_float_widen,
+                            local_selection.as_ref(),
+                            hir_layout,
+                        )?
+                    };
                     if hir_layout.is_canonical() && !supports_rational {
                         let reqs = radix_hir_fhir::compute_required_features(&prepared.artifact);
                         radix_codegen_shared::emitter_operation::check_required_features(
@@ -2091,16 +2209,12 @@ fn prepare_with_options_inner(
         None => tempfile::tempdir().map_err(|e| transport_error("create", e))?,
     };
     #[cfg(feature = "run")]
-    let mir_providers = mir_omit_edge_guard
-        .map(|omit| {
+    let mir_providers = mir
+        .then(|| {
             phase_counts::record_mir_package_prepared();
-            let mir = radix::program::mir::prepare_external_mir_package(
-                package,
-                &config,
-                library_cache,
-                omit,
-            )
-            .map_err(diagnostics)?;
+            let mir =
+                radix::program::mir::prepare_external_mir_package(package, &config, library_cache)
+                    .map_err(diagnostics)?;
             for diagnostic in &mir.diagnostics {
                 eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
             }
@@ -2117,7 +2231,7 @@ fn prepare_with_options_inner(
     #[cfg(not(feature = "run"))]
     let mir_providers: Option<Vec<serde_json::Value>> = {
         drop(library_cache);
-        if mir_omit_edge_guard.is_some() {
+        if mir {
             return Err(Failure::new(
                 faber_cli::exit_status::UNAVAILABLE,
                 "package MIR preparation is unavailable",

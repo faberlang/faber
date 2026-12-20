@@ -32,18 +32,13 @@ fn hir_profile(
     }
 }
 
-fn mir_profile(
-    device_kernels: bool,
-    infer_kernel_helpers: bool,
-    range_guard_i64_edges: bool,
-) -> TierProfile {
+fn mir_profile(device_kernels: bool, infer_kernel_helpers: bool) -> TierProfile {
     TierProfile {
         schema_version: 1,
         provider_carriage: ProviderCarriageMode::NotApplicable,
         policy: TierPolicy::Mir {
             device_kernels,
             infer_kernel_helpers,
-            range_guard_i64_edges,
         },
     }
 }
@@ -109,7 +104,7 @@ fn sample_manifest_inputs() -> (
     })
     .expect("main hir derivation");
 
-    let main_mir_prof = mir_profile(false, true, true);
+    let main_mir_prof = mir_profile(false, true);
     let main_mir_key = DerivationKey::derive(&DerivationInputs {
         store_schema_version: STORE_SCHEMA_VERSION,
         module: main_mod.clone(),
@@ -303,7 +298,7 @@ fn generation_manifest_round_trips_and_is_order_independent() {
 #[test]
 fn derivation_key_is_independent_of_map_insertion_order() {
     let module = LogicalModuleId::new(app_package(), "src/main.fab").expect("module");
-    let profile = mir_profile(true, true, false);
+    let profile = mir_profile(true, true);
     let source_digest = Sha256Hex::of_bytes(b"main {}");
 
     let mut opts_a = BTreeMap::new();
@@ -428,14 +423,12 @@ fn changing_profile_with_constant_content_changes_derivation_key() {
         }
     }
 
-    // MIR: device, helpers, range guard flags all produce distinct keys.
-    let mir_base = derive(mir_profile(false, false, false));
-    let mir_dev = derive(mir_profile(true, false, false));
-    let mir_helpers = derive(mir_profile(false, true, false));
-    let mir_guard = derive(mir_profile(false, false, true));
+    // MIR: device and helper flags produce distinct keys.
+    let mir_base = derive(mir_profile(false, false));
+    let mir_dev = derive(mir_profile(true, false));
+    let mir_helpers = derive(mir_profile(false, true));
     assert_ne!(mir_base, mir_dev);
     assert_ne!(mir_base, mir_helpers);
-    assert_ne!(mir_base, mir_guard);
     assert_ne!(mir_dev, mir_helpers);
 
     // IFACE, AIR, LIR, KIR profiles are all distinct from one another and across policy strings.
@@ -891,7 +884,7 @@ fn pinned_golden_canonical_json_and_derivation_key_fixture() {
     );
     const GOLDEN_MANIFEST_JSON: &str = concat!(
         r#"{"schema_version":1,"#,
-        r#""generation_id":"703369b1c8c4f26add6ed9b2f3eaa6111054948160eac92d3c9dbc8dede8a5f0","#,
+        r#""generation_id":"3ef4ace45eea8899d64f8ee57c1a974ca692f70e719cf8892fdd2e33323a5e36","#,
         r#""package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"#,
         r#""entry":{"entry_module":{"package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"source_path":"src/main.fab"},"edition":"balbus","package_kind":"bin"},"#,
         r#""derivation_inputs_digest":"e080504670d44a80cde89f35798632e2f14c679c66353f8816c7a4a55faddad6","#,
@@ -899,7 +892,7 @@ fn pinned_golden_canonical_json_and_derivation_key_fixture() {
         r#"{"module":{"package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"source_path":"src/a/util.fab"},"display_name":"util","tier":"hir","profile":{"schema_version":1,"provider_carriage":"omit_carried","policy":{"kind":"hir","host_float_widen":false,"init_mode":"deferred_imported_praefixum"}},"derivation_key":"723ff9bc5ea9f37d9dbe25f2b9cfd416b6994bab4176c4e30e1d7ec65e10fe94","payload_digest":{"sha256":"b7a7dbd0fcac253c9223b2e957478af0cfe41022e6b817578b22cbb9f4465701","byte_len":7,"encoding":"text"}},"#,
         r#"{"module":{"package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"source_path":"src/b/util.fab"},"display_name":"util","tier":"hir","profile":{"schema_version":1,"provider_carriage":"omit_carried","policy":{"kind":"hir","host_float_widen":true,"init_mode":"keep_authored_constants"}},"derivation_key":"8a0928e1323d5fe1deb79bafea105dc8d46882784116e5f35ec366ffa39ba1a9","payload_digest":{"sha256":"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81","byte_len":3,"encoding":"bfab"}},"#,
         r#"{"module":{"package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"source_path":"src/main.fab"},"display_name":"main","tier":"hir","profile":{"schema_version":1,"provider_carriage":"include_carried","policy":{"kind":"hir","host_float_widen":false,"init_mode":"eager"}},"derivation_key":"02fab06aa815d39704fa461df8dc0f7326417015693c383d8395ae2afcbe3b37","payload_digest":{"sha256":"4c25e2336a99ca2263e434f2b2d259c838fd6586452f9f57f22cdc84a9fd0fca","byte_len":10,"encoding":"text"},"metadata_digest":"52563f898870e6ce7817b3ffbd430df2104719a74fc408cbe24eb9f481078ce4"},"#,
-        r#"{"module":{"package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"source_path":"src/main.fab"},"display_name":"main","tier":"mir","profile":{"schema_version":1,"provider_carriage":"not_applicable","policy":{"kind":"mir","device_kernels":false,"infer_kernel_helpers":true,"range_guard_i64_edges":true}},"derivation_key":"cf52171026f031125b7948a440dc45d321cae5ce9ccade8ff346c5dc7ec1dedd","payload_digest":{"sha256":"f1805febffe29da23f13c2c13b852a2400611825c7e3fda2eb418cd609ff46ae","byte_len":10,"encoding":"compact-text"}}"#,
+        r#"{"module":{"package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"source_path":"src/main.fab"},"display_name":"main","tier":"mir","profile":{"schema_version":1,"provider_carriage":"not_applicable","policy":{"kind":"mir","device_kernels":false,"infer_kernel_helpers":true}},"derivation_key":"fa10f99caa24313bd1112f7e2be04a5bb84bda3448fe7a106cd056787cc4a9d6","payload_digest":{"sha256":"f1805febffe29da23f13c2c13b852a2400611825c7e3fda2eb418cd609ff46ae","byte_len":10,"encoding":"compact-text"}}"#,
         r#"],"#,
         r#""links":["#,
         r#"{"from_module":{"package":{"name":"sample_app","version":"0.1.0","source_id":"root"},"source_path":"src/main.fab"},"binding":"io","target_module":{"package":{"name":"norma","version":"1.0.0","source_id":"builtin:norma"},"source_path":"lib/norma/io.fab"},"kind":"library"},"#,

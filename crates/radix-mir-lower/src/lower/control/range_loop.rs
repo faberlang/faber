@@ -2426,9 +2426,9 @@ impl FunctionBuilder<'_> {
     ///
     /// Sized integer carriers use their own width, including unsigned `u64`: signed
     /// edges become `Int` constants and unsigned edges become `UInt`. Noninteger
-    /// widths or failed constant conversions return `None`. Bare `numerus` uses
-    /// the `i64` edges only when `context.range_guard_i64_edges` is enabled; other
-    /// carriers, including unbounded integers, have no edge constants here.
+    /// widths or failed constant conversions return `None`. Bare `numerus` always uses
+    /// the canonical `i64` carrier edges; other carriers, including unbounded integers,
+    /// have no edge constants here.
     pub(super) fn range_carrier_edges(&self, ty: MirType) -> Option<(MirConstant, MirConstant)> {
         let (_, carrier) = self.types.peel_access_marker(ty.semantic_id());
         match self.types.get(carrier) {
@@ -2446,9 +2446,7 @@ impl FunctionBuilder<'_> {
                     ))
                 }
             }
-            Type::Primitive(Primitive::Int) if self.context.uses_range_guard_i64_edges() => {
-                Some((MirConstant::Int(i64::MIN), MirConstant::Int(i64::MAX)))
-            }
+            Type::Primitive(Primitive::Int) => Some((MirConstant::Int(i64::MIN), MirConstant::Int(i64::MAX))),
             _ => None,
         }
     }

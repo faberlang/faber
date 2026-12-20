@@ -24,9 +24,9 @@ use super::{
 };
 
 /// Schema version of the effective policy fingerprint contract.
-pub const POLICY_FINGERPRINT_SCHEMA_VERSION: u32 = 1;
+pub const POLICY_FINGERPRINT_SCHEMA_VERSION: u32 = 2;
 
-const POLICY_FINGERPRINT_DOMAIN_V1: &[u8] = b"faber.ir-cache.policy-fingerprint.v1\0";
+const POLICY_FINGERPRINT_DOMAIN_V2: &[u8] = b"faber.ir-cache.policy-fingerprint.v2\0";
 
 const REQUIRED_TOP_LEVEL_FIELDS: [&str; 9] = [
     "schema_version",
@@ -609,13 +609,11 @@ impl ModeAndLintPolicy {
 #[serde(deny_unknown_fields)]
 pub struct TierLoweringPolicy {
     /// Tier schema version, provider carriage mode (`IncludeCarried`/`OmitCarried`/`NotApplicable`),
-    /// and tier-specific policy (HIR `host_float_widen`/`init_mode`, MIR kernel/helper/range-guard
-    /// switches, AIR transform profile, LIR host profile, KIR profile, IFACE locale flag).
+    /// and tier-specific policy (HIR `host_float_widen`/`init_mode`, MIR kernel/helper switches,
+    /// AIR transform profile, LIR host profile, KIR profile, IFACE locale flag).
     pub profile: TierProfile,
     /// SHA-256 digest representing the tier codec/wire-shape layout.
     pub wire_shape_digest: Sha256Hex,
-    /// Explicit MIR edge-guard omission switch (for example negotiated plugin or CLI flag).
-    pub omit_mir_edge_guard: bool,
     /// Kernel safe switch (`--safe`): forces default kernel tier.
     pub deny_kernel_tiers: bool,
     /// Kernel determinism switch (`--deterministic`).
@@ -687,7 +685,6 @@ impl TierLoweringPolicy {
         self.profile.hash_into(hasher);
         hash_len_prefixed_str(hasher, self.wire_shape_digest.as_str());
         hasher.update(&[
-            u8::from(self.omit_mir_edge_guard),
             u8::from(self.deny_kernel_tiers),
             u8::from(self.deterministic_kernels),
             u8::from(self.providers_none),
@@ -892,7 +889,7 @@ impl EffectivePolicyFingerprint {
         self.validate_structure()?;
 
         let mut hasher = handroll::Sha256::new();
-        hasher.update(POLICY_FINGERPRINT_DOMAIN_V1);
+        hasher.update(POLICY_FINGERPRINT_DOMAIN_V2);
         hasher.update(&self.schema_version.to_be_bytes());
         self.producer.hash_into(&mut hasher);
         self.reader.hash_into(&mut hasher);

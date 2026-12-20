@@ -139,7 +139,6 @@ fn baseline_policy() -> EffectivePolicyFingerprint {
                 },
             },
             wire_shape_digest: Sha256Hex::of_bytes(b"hir-wire-161"),
-            omit_mir_edge_guard: false,
             deny_kernel_tiers: false,
             deterministic_kernels: false,
             providers_none: false,
