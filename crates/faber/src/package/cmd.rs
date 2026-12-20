@@ -116,7 +116,8 @@ pub(super) mod build_layout {
 ///
 /// Returns a discovery diagnostic when a package layout cannot be read.
 #[cfg(feature = "mir-clif")]
-fn clif_link_destination(
+#[doc(hidden)]
+pub fn clif_link_destination(
     input_path: &Path,
     out_dir: &Path,
     out_dir_explicit: bool,
@@ -379,7 +380,7 @@ pub fn cmd_build(
     };
 
     match output_build_route(context.target) {
-        OutputBuildRoute::Clif => build_clif_output(&context, output),
+        OutputBuildRoute::Clif => build_clif_output(&context, output, &result.diagnostics),
         OutputBuildRoute::EmittedFile => write_emitted_output(&context, output),
     }
 }
@@ -728,9 +729,14 @@ fn build_metal_text_package(context: &BuildContext) {
 
 // Native `clif` builds: the compiler emits an object, Faber links it
 // against the runtime archive with the system C linker.
-fn build_clif_output(_context: &BuildContext, _output: radix::module::Output) {
+fn build_clif_output(
+    _context: &BuildContext,
+    _output: radix::module::Output,
+    _diagnostics: &[radix::module::Diagnostic],
+) {
     #[cfg(feature = "mir-clif")]
     {
+        super::clif_build::set_last_clif_build_output_summary(None);
         let radix::module::Output::ClifObject(object) = _output else {
             fail("clif compilation produced no object");
         };
@@ -758,7 +764,44 @@ fn build_clif_output(_context: &BuildContext, _output: radix::module::Output) {
             Err(diagnostic) => fail_with_diagnostic(&diagnostic),
         };
         match super::clif_build::link_executable(&object.bytes, &link_dir, &stem) {
-            Ok(path) => println!("{}", path.display()),
+            Ok(path) => {
+                let error_count = _diagnostics.iter().filter(|d| d.is_error()).count();
+                let warning_count = _diagnostics
+                    .iter()
+                    .filter(|d| d.severity == radix::module::diagnostics::Severity::Warning)
+                    .count();
+                let host_triple =
+                    super::host_target_triple(std::env::consts::ARCH, std::env::consts::OS)
+                        .unwrap_or_default();
+                let rendered_warnings = if error_count == 0
+                    && warning_count > 0
+                    && !radix::program::ir_cache::DiagnosticReplayPolicy::from_config(
+                        _context.config,
+                    )
+                    .may_suppress()
+                {
+                    crate::postprocess::render_warning_replay_text(
+                        _diagnostics,
+                        _context.command.diagnostic_mode,
+                        _context.locale_pack,
+                    )
+                } else {
+                    None
+                };
+                super::clif_build::set_last_clif_build_output_summary(Some(
+                    super::clif_build::ClifBuildOutputSummary {
+                        executable_path: path.clone(),
+                        stem,
+                        host_triple,
+                        warning_count,
+                        error_count,
+                        has_diagnostics: !_diagnostics.is_empty(),
+                        is_package: _context.is_package,
+                        rendered_warnings,
+                    },
+                ));
+                println!("{}", path.display());
+            }
             Err(diagnostic) => fail_with_diagnostic(&diagnostic),
         }
     }

@@ -36,9 +36,11 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(test)]
+use radix::program::ir_cache::{BLOB_EXTENSION, BLOBS_DIR_NAME};
 use radix::program::ir_cache::{
-    BLOB_EXTENSION, BLOBS_DIR_NAME, BlobReadOutcome, BlobStore, PackageRouteKind, PayloadDigest,
-    PayloadEncoding, Sha256Hex, V2HeadRoute, V2Store, encode_v2_envelope,
+    BlobReadOutcome, BlobStore, PackageRouteKind, PayloadDigest, PayloadEncoding, Sha256Hex,
+    V2HeadRoute, V2Store, encode_v2_envelope,
 };
 use serde::{Deserialize, Serialize};
 
@@ -234,17 +236,32 @@ pub(super) struct EmittedOutputRecord {
     /// Relative path in `files` returned as the primary build artifact path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) primary_rel_path: Option<String>,
+    /// Verified rendered stderr warning replay blob for warning-bearing L1 outputs (CLIF `#894`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) diagnostic_replay_stderr: Option<PayloadDigest>,
     /// Domain-separated SHA-256 digest over all fields above.
     pub(super) record_digest: Sha256Hex,
 }
 
 impl EmittedOutputRecord {
     /// Build and validate a new [`EmittedOutputRecord`] with its computed `record_digest`.
+    #[cfg(test)]
     pub(super) fn build(
         key: EmittedOutputKey,
         files: Vec<EmittedOutputFile>,
         bundle_stdout: Option<PayloadDigest>,
         primary_rel_path: Option<String>,
+    ) -> Result<Self, String> {
+        Self::build_with_warning_replay(key, files, bundle_stdout, primary_rel_path, None)
+    }
+
+    /// Build and validate a new [`EmittedOutputRecord`] with an optional stderr warning replay blob.
+    pub(super) fn build_with_warning_replay(
+        key: EmittedOutputKey,
+        files: Vec<EmittedOutputFile>,
+        bundle_stdout: Option<PayloadDigest>,
+        primary_rel_path: Option<String>,
+        diagnostic_replay_stderr: Option<PayloadDigest>,
     ) -> Result<Self, String> {
         let record_digest = compute_output_record_digest(
             EMITTED_OUTPUT_SCHEMA_VERSION,
@@ -252,6 +269,7 @@ impl EmittedOutputRecord {
             &files,
             bundle_stdout.as_ref(),
             primary_rel_path.as_deref(),
+            diagnostic_replay_stderr.as_ref(),
         )?;
         let record = Self {
             schema_version: EMITTED_OUTPUT_SCHEMA_VERSION,
@@ -259,6 +277,7 @@ impl EmittedOutputRecord {
             files,
             bundle_stdout,
             primary_rel_path,
+            diagnostic_replay_stderr,
             record_digest,
         };
         record.verify_integrity(&key)?;
@@ -292,6 +311,11 @@ impl EmittedOutputRecord {
                 .validate("emitted_output.bundle_stdout.sha256")
                 .map_err(|err| err.to_string())?;
         }
+        if let Some(replay) = &self.diagnostic_replay_stderr {
+            replay
+                .validate("emitted_output.diagnostic_replay_stderr.sha256")
+                .map_err(|err| err.to_string())?;
+        }
         if self.key.options.files_bundle {
             if self.bundle_stdout.is_none() {
                 return Err("build-files emitted output record missing bundle_stdout".to_owned());
@@ -316,6 +340,7 @@ impl EmittedOutputRecord {
             &self.files,
             self.bundle_stdout.as_ref(),
             self.primary_rel_path.as_deref(),
+            self.diagnostic_replay_stderr.as_ref(),
         )?;
         if self.record_digest != expected_digest {
             return Err(format!(
@@ -364,6 +389,8 @@ pub(super) struct VerifiedEmittedOutput {
     /// Verified source blob paths matching `files` 1:1 for independent CoW clone materialization.
     pub(super) source_blob_paths: Vec<PathBuf>,
     pub(super) bundle_stdout: Option<Vec<u8>>,
+    /// Verified rendered stderr warning replay bytes when present.
+    pub(super) diagnostic_replay_stderr: Option<Vec<u8>>,
 }
 
 /// One raw file payload ready to be persisted into the L1 output cache.
@@ -475,6 +502,19 @@ pub(super) fn validate_output_index_entry(
             }
         }
     }
+    if let Some(replay_digest) = &record.diagnostic_replay_stderr {
+        match blob_store
+            .read_verified(replay_digest)
+            .map_err(|err| err.to_string())?
+        {
+            BlobReadOutcome::Hit(_) => {}
+            BlobReadOutcome::Miss(reason) => {
+                return Err(format!(
+                    "emitted output diagnostic_replay_stderr blob unavailable: {reason}"
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -560,12 +600,27 @@ pub(super) fn try_load_verified_output(
         },
         None => None,
     };
+    let diagnostic_replay_stderr = match &record.diagnostic_replay_stderr {
+        Some(digest) => match blob_store
+            .read_verified(digest)
+            .map_err(|err| err.to_string())?
+        {
+            BlobReadOutcome::Hit(bytes) => Some(bytes),
+            BlobReadOutcome::Miss(reason) => {
+                return Err(format!(
+                    "emitted output diagnostic_replay_stderr blob unavailable: {reason}"
+                ));
+            }
+        },
+        None => None,
+    };
 
     Ok(Some(VerifiedEmittedOutput {
         record,
         files: verified_files,
         source_blob_paths,
         bundle_stdout,
+        diagnostic_replay_stderr,
     }))
 }
 
@@ -578,6 +633,26 @@ pub(super) fn publish_emitted_output(
     files: &[OutputFileInput<'_>],
     bundle_stdout: Option<&[u8]>,
     primary_rel_path: Option<&str>,
+) -> Result<EmittedOutputRecord, String> {
+    publish_emitted_output_with_warning_replay(
+        cache_root,
+        key,
+        files,
+        bundle_stdout,
+        primary_rel_path,
+        None,
+    )
+}
+
+/// Publish emitted output bytes, optional stderr warning replay bytes, and their
+/// [`EmittedOutputRecord`] atomically as immutable v2 blobs.
+pub(super) fn publish_emitted_output_with_warning_replay(
+    cache_root: &Path,
+    key: &EmittedOutputKey,
+    files: &[OutputFileInput<'_>],
+    bundle_stdout: Option<&[u8]>,
+    primary_rel_path: Option<&str>,
+    diagnostic_replay_stderr: Option<&[u8]>,
 ) -> Result<EmittedOutputRecord, String> {
     key.verify_integrity()?;
     let outputs_root = outputs_store_root(cache_root);
@@ -615,11 +690,24 @@ pub(super) fn publish_emitted_output(
         None => None,
     };
 
-    let record = EmittedOutputRecord::build(
+    let prepared_replay = match diagnostic_replay_stderr {
+        Some(bytes) => {
+            let digest = PayloadDigest::compute(bytes, PayloadEncoding::Text);
+            let prepared = encode_v2_envelope(bytes).map_err(|err| err.to_string())?;
+            if !matches!(blob_store.has_verified(&digest), Ok(true)) {
+                incoming_bytes = incoming_bytes.saturating_add(prepared.stored_len());
+            }
+            Some((digest, prepared))
+        }
+        None => None,
+    };
+
+    let record = EmittedOutputRecord::build_with_warning_replay(
         key.clone(),
         file_records,
         prepared_bundle.as_ref().map(|(digest, _)| digest.clone()),
         primary_rel_path.map(str::to_owned),
+        prepared_replay.as_ref().map(|(digest, _)| digest.clone()),
     )?;
     let record_json = serde_json::to_vec(&record)
         .map_err(|err| format!("cannot serialize emitted output record: {err}"))?;
@@ -630,11 +718,7 @@ pub(super) fn publish_emitted_output(
     }
 
     let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
-    let protected_route = match key.options.route {
-        PackageRouteKind::Build => V2HeadRoute::wasm_build(),
-        PackageRouteKind::Emit => V2HeadRoute::wasm_emit(),
-        PackageRouteKind::Other => V2HeadRoute::default_route(),
-    };
+    let protected_route = protected_route_for_output(&key.options);
     let v2_store = V2Store::new(cache_root);
     let reservation = v2_store
         .reserve_budget(budget, incoming_bytes, &[protected_route])
@@ -646,6 +730,11 @@ pub(super) fn publish_emitted_output(
             .map_err(|err| err.to_string())?;
     }
     if let Some((digest, prepared)) = &prepared_bundle {
+        blob_store
+            .publish_prepared_v2(digest, prepared)
+            .map_err(|err| err.to_string())?;
+    }
+    if let Some((digest, prepared)) = &prepared_replay {
         blob_store
             .publish_prepared_v2(digest, prepared)
             .map_err(|err| err.to_string())?;
@@ -848,6 +937,9 @@ fn collect_output_index_entries(
                 if let Some(bundle) = &record.bundle_stdout {
                     referenced_digests.insert(bundle.sha256.as_str().to_owned());
                 }
+                if let Some(replay) = &record.diagnostic_replay_stderr {
+                    referenced_digests.insert(replay.sha256.as_str().to_owned());
+                }
             }
         }
         entries.push(OutputIndexEntry {
@@ -972,8 +1064,18 @@ fn remove_output_regular_file(path: &Path) -> Result<bool, String> {
     }
 }
 
+fn protected_route_for_output(options: &OutputTargetOptions) -> V2HeadRoute {
+    if options.target == "clif" && options.route == PackageRouteKind::Build {
+        return V2HeadRoute::clif_build();
+    }
+    match options.route {
+        PackageRouteKind::Build => V2HeadRoute::wasm_build(),
+        PackageRouteKind::Emit => V2HeadRoute::wasm_emit(),
+        PackageRouteKind::Other => V2HeadRoute::default_route(),
+    }
+}
+
 /// Atomically materialize verified build outputs into `build_dir`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn materialize_build_output(
     verified: &VerifiedEmittedOutput,
     build_dir: &Path,
@@ -1711,6 +1813,7 @@ fn compute_output_record_digest(
     files: &[EmittedOutputFile],
     bundle_stdout: Option<&PayloadDigest>,
     primary_rel_path: Option<&str>,
+    diagnostic_replay_stderr: Option<&PayloadDigest>,
 ) -> Result<Sha256Hex, String> {
     let mut hasher = handroll::Sha256::new();
     hasher.update(OUTPUT_RECORD_DOMAIN_V1);
@@ -1733,6 +1836,11 @@ fn compute_output_record_digest(
             hash_len_prefixed_str(&mut hasher, primary);
         }
         None => hasher.update(&[0]),
+    }
+    // Preserve legacy digest stability when `diagnostic_replay_stderr` is absent.
+    if let Some(replay) = diagnostic_replay_stderr {
+        hasher.update(&[2]);
+        hash_payload_digest(&mut hasher, replay);
     }
     Sha256Hex::parse("emitted_output.record_digest", hasher.finalize_hex())
         .map_err(|err| err.to_string())
