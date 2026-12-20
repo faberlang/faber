@@ -555,8 +555,9 @@ pub fn mir_output_for_source_with_arena(
     };
 
     let options = crate::mir::MirLoweringOptions {
-        // Portable MIR consumers can negotiate this guard; do not let an unrelated
-        // change to the global lowering default silently alter that contract.
+        // Canonical MIR always uses `RangeGuardI64Edges::Guard`. `omit_i64_edge_guard`
+        // remains temporarily wired until emitter protocol and cache-stamp flags are
+        // retired in #778.
         range_guard_i64_edges: if omit_i64_edge_guard {
             crate::mir::RangeGuardI64Edges::Omit
         } else {

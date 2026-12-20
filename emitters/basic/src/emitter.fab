@@ -241,7 +241,7 @@ fn inlinable_atom(string text, int sc) → bool {
 
 @ public
 fn new_emitter(sexp.Tree htree, list<int> type_nodes, list<int> index_nodes, list<string> interner, string true_word, string false_word, sexp.Tree mtree) → BasicEmitter {
-    return BasicEmitter { htree = htree, type_nodes = type_nodes, index_nodes = index_nodes, interner = interner, true_word = true_word, false_word = false_word, mtree = mtree, functions = [], fn_by_id = {}, fn_by_def = {}, entry_id = -1, synth_list_tys = {}, namer = names.new_namer(), lst = listing.new_listing(), ex = exact.new_exact_runtime(), cur_fn_node = -1, cur_fid = -1, slot_types = {}, lists = {}, seed_temps = {}, captures = 0, list_uses = {}, list_arrays = {}, const_temps = {}, const_locals = {}, folded = {}, expressions = {}, exact_format_sources = {}, err_category = "", err_shape = "", err_msg = "" }
+    return BasicEmitter { htree = htree, type_nodes = type_nodes, index_nodes = index_nodes, interner = interner, true_word = true_word, false_word = false_word, mtree = mtree, functions = [], fn_by_id = {}, fn_by_def = {}, entry_id = -1, synth_list_tys = {}, namer = names.new_namer(), lst = listing.new_listing(), ex = exact.new_exact_runtime(), cur_fn_node = -1, cur_fid = -1, slot_types = {}, lists = {}, seed_temps = {}, captures = 0, list_uses = {}, list_arrays = {}, const_temps = {}, const_locals = {}, folded = {}, expressions = {}, exact_format_sources = {}, elided_guard_slots = {}, elided_guard_branches = {}, err_category = "", err_shape = "", err_msg = "" }
 }
 
 @ public
@@ -281,6 +281,8 @@ class BasicEmitter {
     # FormatString temporary. Keep the exact source attached to that temp so
     # the following Provider call can use EX_PRINT without a lossy float cast.
     mut map<string, int> exact_format_sources = {}
+    mut map<string, bool> elided_guard_slots = {}
+    mut map<string, bool> elided_guard_branches = {}
 
     mut string err_category = ""
     mut string err_shape = ""
@@ -1212,6 +1214,9 @@ class BasicEmitter {
         self.folded ← analysis.compute_foldable_temps(self.htree, self.type_nodes, self.index_nodes, self.mtree, fn_node, self.slot_types, self.const_temps)
         self.expressions ← {}
         self.exact_format_sources ← {}
+        let analysis.ElidedRangeGuards elided ← analysis.compute_elided_range_guards(self.htree, self.type_nodes, self.mtree, fn_node, self.slot_types)
+        self.elided_guard_slots ← elided.skip_slots
+        self.elided_guard_branches ← elided.skip_branches
 
         self.lst.label(listing.fn_label(self.cur_fid))
         self.lst.text("REM FUNCTION §"(self.fn_display_name(fn_node)))
@@ -1244,6 +1249,11 @@ class BasicEmitter {
             if ktag ≡ "Assign" {
                 let int place_id ← mir.field_val(self.mtree, body, "place")
                 let int val_id ← mir.field_val(self.mtree, body, "value")
+                let string pslot ← analysis.place_slot(self.mtree, place_id)
+
+                if pslot ≢ "" and (pslot ∈ self.elided_guard_slots or pslot ∈ self.elided_guard_branches) {
+                    continue
+                }
 
                 if self.inlined_constant_of_place(place_id) ≽ 0 {
                     continue
@@ -1939,6 +1949,15 @@ class BasicEmitter {
             let int cond ← mir.field_val(self.mtree, body, "condition")
             let int then_b ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, body, "then_block"))
             let int else_b ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, body, "else_block"))
+            let string cslot ← analysis.operand_slot(self.mtree, cond)
+
+            if cslot ≢ "" and cslot ∈ self.elided_guard_branches {
+                if else_b ≢ next_bid {
+                    self.lst.jump("GOTO ", listing.block_label(self.cur_fid, else_b))
+                }
+
+                return
+            }
 
             if then_b ≡ else_b {
                 if then_b ≢ next_bid {

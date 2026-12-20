@@ -1450,9 +1450,22 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
     }
 }
 
-/// A lowering without `i64` edge constants (the BASIC target: its floats
-/// carry a 32-bit mantissa and refuse `i64::MAX` at emit time) leaves the
-/// default `numerus` walk unguarded — a float add cannot trap.
+/// `MirLoweringOptions::default()` and `FunctionBuilder::new` pin
+/// `RangeGuardI64Edges::Guard` as the single canonical observable MIR contract
+/// for default `numerus` range walks.
+#[test]
+fn canonical_default_range_walk_guards_i64_edges() {
+    assert_eq!(MirLoweringOptions::default().range_guard_i64_edges, RangeGuardI64Edges::Guard);
+    assert!(FunctionBuilderContext::empty().uses_range_guard_i64_edges());
+
+    let types = TypeTable::new();
+    let walk = lower_range_walk(&types, 0, 4, None, HirRangeKind::Inclusive, None, true);
+    assert_ascending_guard_at(&walk, i64::MAX);
+}
+
+/// Legacy `RangeGuardI64Edges::Omit` lowering (retained temporarily for #778
+/// while protocol and cache-stamp flags are retired) leaves the default
+/// `numerus` walk unguarded.
 #[test]
 fn range_increment_without_i64_edge_constants_walks_unguarded() {
     let types = TypeTable::new();
