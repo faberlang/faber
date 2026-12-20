@@ -78,6 +78,7 @@ mod promote;
 pub mod rt_v1;
 pub mod rt_v1_collections;
 pub mod rt_v1_containers;
+pub mod rt_v1_numerics;
 pub mod rt_v1_provider;
 pub mod rt_v1_wide;
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an

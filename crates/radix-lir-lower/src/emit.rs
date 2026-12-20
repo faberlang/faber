@@ -591,6 +591,11 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<Term, LowerError> {
+        if let Some(term) =
+            self.try_lower_numeric_switch(value, cases, default, cursor, completed)?
+        {
+            return Ok(term);
+        }
         let (mut scrut, info) = self.lower_scalar_operand(value, cursor, completed, None)?;
         let default_bb = self.resolve_block(default)?;
         if info.ty.is_float() {
@@ -751,6 +756,14 @@ impl FnLowerer<'_> {
             MirIntrinsic::ShapedCompare(cmp) => {
                 self.lower_shaped_compare(destination, cmp, &call.args, cursor, completed)
             }
+            MirIntrinsic::Complex(op) => self.lower_complex_intrinsic(
+                destination,
+                *op,
+                call.return_ty,
+                &call.args,
+                cursor,
+                completed,
+            ),
             other => Err(refuse(intrinsic_family(other), &self.name)),
         }
     }
@@ -789,6 +802,9 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
         if self.try_lower_wide_convert(destination, conv, args, cursor, completed)? {
+            return Ok(());
+        }
+        if self.try_lower_numeric_convert(destination, conv, args, cursor, completed)? {
             return Ok(());
         }
         if self.try_lower_extended_convert(destination, conv, args, cursor, completed)? {
@@ -950,7 +966,7 @@ impl FnLowerer<'_> {
         self.emit_float_store_trap_branch(cursor, completed, failed, raw_val, raw_info, suffix);
     }
 
-    fn emit_scalar_convert(
+    pub(super) fn emit_scalar_convert(
         &mut self,
         insts: &mut Vec<Inst>,
         src: ValId,

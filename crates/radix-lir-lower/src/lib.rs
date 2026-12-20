@@ -269,10 +269,29 @@ pub(crate) fn classify_scalar_type(
         }
         Type::ModularWord(width) => classify_int_width(*width, true, false, context),
         Type::SaturatingWord(width) => classify_int_width(*width, false, true, context),
+        Type::RangedInt { policy, width, .. } => match policy {
+            radix_types::IntPolicy::Trapping => classify_int_width(*width, false, false, context),
+            radix_types::IntPolicy::Wrapping => classify_int_width(*width, true, false, context),
+            radix_types::IntPolicy::Saturating => classify_int_width(*width, false, true, context),
+        },
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         | Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32) => {
             Ok(scalar(Ty::F32, ScalarPolicy::Float, 32))
         }
+        Type::SizedNumeric(Primitive::Float, width)
+        | Type::PolicyFloat(_, width)
+        | Type::RangedFloat { width, .. } => match width.float_format() {
+            Some(radix_types::FloatFormat::F32) => Ok(scalar(Ty::F32, ScalarPolicy::Float, 32)),
+            Some(fmt) => Ok(scalar(
+                Ty::F64,
+                ScalarPolicy::Float,
+                u16::from(fmt.total_bits()),
+            )),
+            None => Err(LowerError::Unsupported {
+                feature: "non-native-float-width",
+                context: context.to_owned(),
+            }),
+        },
         Type::Bits(width) => classify_bits(*width, context),
         _ => Err(LowerError::Unsupported {
             feature: "non-scalar-type",
@@ -1266,8 +1285,37 @@ impl FnLowerer<'_> {
                             self.lower_typed_operand(op, cursor, completed_blocks, Some(&repr))?;
                         self.coerce_to_repr(val, &repr, cursor, completed_blocks)
                     }
+                    MirValueKind::Unary { op, operand } => {
+                        if let ValueRepr::Handle(kind) = repr
+                            && numerics::is_numeric_handle(kind)
+                        {
+                            self.lower_numeric_handle_unary(
+                                *op,
+                                operand,
+                                kind,
+                                cursor,
+                                completed_blocks,
+                            )
+                        } else {
+                            Err(refuse("non-scalar-value-op", &self.name))
+                        }
+                    }
                     MirValueKind::Binary { op, lhs, rhs } => {
-                        self.lower_handle_binary(*op, lhs, rhs, &repr, cursor, completed_blocks)
+                        if let ValueRepr::Handle(kind) = repr
+                            && numerics::is_numeric_handle(kind)
+                        {
+                            self.lower_numeric_handle_binary(
+                                *op,
+                                lhs,
+                                rhs,
+                                kind,
+                                value.ty,
+                                cursor,
+                                completed_blocks,
+                            )
+                        } else {
+                            self.lower_handle_binary(*op, lhs, rhs, &repr, cursor, completed_blocks)
+                        }
                     }
                     MirValueKind::Closure(_) => Err(refuse("closure-value", &self.name)),
                     MirValueKind::TensorExtent { .. } => Err(refuse("tensor-extent", &self.name)),
@@ -1506,7 +1554,9 @@ impl FnLowerer<'_> {
                     MirUnOp::Tanh => Err(refuse("unary-math-tanh", &self.name)),
                     MirUnOp::Exp => Err(refuse("unary-math-exp", &self.name)),
                     MirUnOp::Log => Err(refuse("unary-math-log", &self.name)),
-                    MirUnOp::F16Round => return Err(refuse("unary-f16-round", &self.name)),
+                    MirUnOp::F16Round => {
+                        Ok(self.lower_f16_round(src, src_info, dst_info, cursor, completed_blocks))
+                    }
                 }?
             }
             MirValueKind::Binary { op, lhs, rhs } => {
@@ -1565,6 +1615,16 @@ impl FnLowerer<'_> {
         if let Some(res) =
             self.try_lower_handle_eq(base_op, lhs_op, rhs_op, dst_info, cursor, completed_blocks)?
         {
+            return Ok(res);
+        }
+        if let Some(res) = self.try_lower_numeric_compare(
+            base_op,
+            lhs_op,
+            rhs_op,
+            dst_info,
+            cursor,
+            completed_blocks,
+        )? {
             return Ok(res);
         }
         let is_cmp = matches!(
@@ -2271,7 +2331,6 @@ fn lower_function(
                         | radix_mir::MirIntrinsic::Suspend
                         | radix_mir::MirIntrinsic::ThreadReduce(_)
                         | radix_mir::MirIntrinsic::Scan(_)
-                        | radix_mir::MirIntrinsic::Complex(_)
                 ) || matches!(
                     &call.intrinsic,
                     radix_mir::MirIntrinsic::ShapedCompare(cmp)
@@ -2477,6 +2536,14 @@ fn lower_function(
                     lowerer
                         .block_val_tys
                         .insert(value.id, value.ty.semantic_id());
+                    if lowerer.try_write_complex_part(
+                        place,
+                        &lowered,
+                        &mut cursor,
+                        &mut completed_blocks,
+                    )? {
+                        continue;
+                    }
                     let dest =
                         lowerer.resolve_place_typed(place, &mut cursor, &mut completed_blocks)?;
                     lowerer.write_resolved_place(
@@ -3435,6 +3502,7 @@ mod containers;
 mod emit;
 mod fusion;
 mod layout;
+mod numerics;
 mod option;
 mod provider;
 mod runtime;

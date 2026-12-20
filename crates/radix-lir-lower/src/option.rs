@@ -223,6 +223,20 @@ impl FnLowerer<'_> {
                     base_place: None,
                 })
             }
+            (ValueRepr::Handle(dst_kind), other)
+                if crate::numerics::is_numeric_handle(*dst_kind) =>
+            {
+                if let Some(ptr) =
+                    self.try_coerce_to_numeric_handle(&other, *dst_kind, &mut cursor.insts)?
+                {
+                    Ok(LoweredValue::Handle {
+                        ptr,
+                        kind: *dst_kind,
+                    })
+                } else {
+                    Err(refuse("value-repr-mismatch", &self.name))
+                }
+            }
             (ValueRepr::Physical(dst_layout), val)
                 if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) =>
             {

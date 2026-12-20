@@ -1,0 +1,1106 @@
+//! Unit & lowering validation tests for extended numeric families:
+//! `inf`, `decimal`, `rational`, `complex`, `f16`/`bf16`/parameterized floats, and `interval`.
+
+use crate::{LowerConfig, lower_program_with_config};
+use radix_lexer::{Interner, Span};
+use radix_lir::validate;
+use radix_mir::{
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock,
+    MirBlockId, MirComplexPart, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
+    MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
+    MirProgram, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase,
+    MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId,
+    MirValueKind, ValidatedMir,
+};
+use radix_types::{
+    BitsWidth, FloatFormat, FloatPolicy, IndexExpr, MirCollectionOp, MirComplexOp, NumericWidth,
+    Primitive, Type, TypeTable,
+};
+
+fn make_lir(types: TypeTable, interner: Interner, func: MirFunction) -> radix_lir::Program {
+    let program = MirProgram {
+        functions: vec![func],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+    let validated =
+        ValidatedMir::new(program, ctx).unwrap_or_else(|e| panic!("MIR validation failed: {e:?}"));
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical())
+        .unwrap_or_else(|e| panic!("LIR lowering failed: {e}"));
+    validate(&lir).unwrap_or_else(|errs| panic!("LIR validation failed: {errs:?}"));
+    lir
+}
+
+fn stmt(kind: MirStatementKind) -> MirStatement {
+    MirStatement {
+        kind,
+        span: Span::default(),
+    }
+}
+
+fn local(id: u32, ty: MirType, mutable: bool) -> MirLocal {
+    MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable,
+        span: Span::default(),
+    }
+}
+
+fn val(id: u32, ty: MirType, kind: MirValueKind) -> MirValue {
+    MirValue {
+        id: MirValueId(id),
+        kind,
+        ty,
+        span: Span::default(),
+    }
+}
+
+fn conv(source_ty: MirType, target_ty: MirType, flavor: MirConversionFlavor) -> MirConversion {
+    MirConversion {
+        source_ty,
+        target_ty,
+        flavor,
+        params: vec![],
+        store: None,
+        recovery: None,
+        recovery_block: None,
+        struct_defaults: vec![],
+    }
+}
+
+fn ret_fn(
+    locals: Vec<MirLocal>,
+    ret_ty: MirType,
+    stmts: Vec<MirStatement>,
+    ret_local: Option<u32>,
+) -> MirFunction {
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals,
+        temps: vec![],
+        return_ty: ret_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: stmts,
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(
+                    ret_local.map(|i| MirOperand::Place(MirPlace::local(MirLocalId(i)))),
+                ),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    }
+}
+
+fn has_import(lir: &radix_lir::Program, name: &str) -> bool {
+    lir.imports.iter().any(|imp| imp.name == name)
+}
+
+#[test]
+fn lowers_inf_literals_arithmetic_shifts_compare_and_format() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+    let str_id = types.intern(Type::Primitive(Primitive::String));
+    let inf_ty = MirType::semantic(inf_id);
+    let bool_ty = MirType::semantic(bool_id);
+    let str_ty = MirType::semantic(str_id);
+    let spec = interner.intern("");
+
+    let func = ret_fn(
+        vec![
+            local(0, inf_ty, true),
+            local(1, inf_ty, true),
+            local(2, inf_ty, true),
+            local(3, bool_ty, true),
+            local(4, str_ty, true),
+        ],
+        str_ty,
+        vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    inf_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                        "123456789012345678901234567890".into(),
+                    ))),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: val(
+                    1,
+                    inf_ty,
+                    MirValueKind::Unary {
+                        op: MirUnOp::Neg,
+                        operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(2)),
+                value: val(
+                    2,
+                    inf_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(3)),
+                value: val(
+                    3,
+                    bool_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Gt,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(4))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::FormatValue { spec },
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                    return_ty: str_ty,
+                },
+            }),
+        ],
+        Some(4),
+    );
+    let lir = make_lir(types, interner, func);
+    assert!(has_import(&lir, "__faber_rt_v1_inf_digits"));
+    assert!(has_import(&lir, "__faber_rt_v1_inf_neg"));
+    assert!(has_import(&lir, "__faber_rt_v1_inf_binary"));
+    assert!(has_import(&lir, "__faber_rt_v1_inf_compare"));
+    assert!(has_import(&lir, "__faber_rt_v1_inf_text"));
+}
+
+#[test]
+fn lowers_decimal_arithmetic_store_and_text() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let str_id = types.intern(Type::Primitive(Primitive::String));
+    let d64_ty = MirType::semantic(d64_id);
+    let str_ty = MirType::semantic(str_id);
+    let spec = interner.intern("");
+
+    let func = ret_fn(
+        vec![
+            local(0, d64_ty, true),
+            local(1, d64_ty, true),
+            local(2, d64_ty, true),
+            local(3, str_ty, true),
+        ],
+        str_ty,
+        vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    d64_ty,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                        carrier: 125_000_000,
+                        scale: 8,
+                        bits: 64,
+                    })),
+                ),
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: val(
+                    1,
+                    d64_ty,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conv(
+                        d64_ty,
+                        d64_ty,
+                        MirConversionFlavor::Runtime,
+                    )),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                    return_ty: d64_ty,
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(3))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::FormatValue { spec },
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                    return_ty: str_ty,
+                },
+            }),
+        ],
+        Some(3),
+    );
+    let lir = make_lir(types, interner, func);
+    assert!(has_import(&lir, "__faber_rt_v1_dec_stored_scaled"));
+    assert!(has_import(&lir, "__faber_rt_v1_dec_binary"));
+    assert!(has_import(&lir, "__faber_rt_v1_dec_store"));
+    assert!(has_import(&lir, "__faber_rt_v1_dec_text"));
+}
+
+#[test]
+fn lowers_rational_constants_and_switch() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let rat_id = types.intern(Type::Rational);
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    let rat_ty = MirType::semantic(rat_id);
+    let int_ty = MirType::semantic(int_id);
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(0, rat_ty, true), local(1, int_ty, true)],
+        temps: vec![],
+        return_ty: int_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        rat_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Rational {
+                            numerator: "1".into(),
+                            denominator: "2".into(),
+                        })),
+                    ),
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Switch {
+                        value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        cases: vec![MirSwitchCase {
+                            value: MirConstant::Rational {
+                                numerator: "1".into(),
+                                denominator: "2".into(),
+                            },
+                            target: MirBlockId(1),
+                        }],
+                        default: MirBlockId(2),
+                    },
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        1,
+                        int_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                    ),
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: val(
+                        2,
+                        int_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                    ),
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+        ],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let lir = make_lir(types, interner, func);
+    assert!(has_import(&lir, "__faber_rt_v1_rational_from_texts"));
+    assert!(has_import(&lir, "__faber_rt_v1_rational_compare"));
+}
+
+#[test]
+fn lowers_complex_construct_intrinsic_and_projection() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let f64_id = types.intern(Type::Primitive(Primitive::Float));
+    let cpx_id = types.intern(Type::Complex(f64_id));
+    let f64_ty = MirType::semantic(f64_id);
+    let cpx_ty = MirType::semantic(cpx_id);
+
+    let func = ret_fn(
+        vec![
+            local(0, cpx_ty, true),
+            local(1, cpx_ty, true),
+            local(2, f64_ty, true),
+        ],
+        f64_ty,
+        vec![
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Complex,
+                    ty: cpx_ty,
+                    fields: MirAggregateFields::Ordered(vec![
+                        MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(3.0))),
+                        MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(4.0))),
+                    ]),
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Complex(MirComplexOp::Conj),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: cpx_ty,
+                },
+            }),
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(2)),
+                value: val(
+                    0,
+                    f64_ty,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(1)),
+                        projections: vec![MirProjection::ComplexPart(MirComplexPart::Imag)],
+                    })),
+                ),
+            }),
+        ],
+        Some(2),
+    );
+    let lir = make_lir(types, interner, func);
+    assert!(has_import(&lir, "__faber_rt_v1_complex_new"));
+    assert!(has_import(&lir, "__faber_rt_v1_complex_unary"));
+    assert!(has_import(&lir, "__faber_rt_v1_complex_im"));
+}
+
+#[test]
+fn lowers_f16_bf16_round_and_bitcast() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let f64_id = types.intern(Type::Primitive(Primitive::Float));
+    let f16_id = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    let bf16_id = types.sized_numeric(Primitive::Float, NumericWidth::BF16);
+    let b16_id = types.intern(Type::Bits(BitsWidth::B16));
+    let f64_ty = MirType::semantic(f64_id);
+    let f16_ty = MirType::semantic(f16_id);
+    let bf16_ty = MirType::semantic(bf16_id);
+    let b16_ty = MirType::semantic(b16_id);
+
+    let func = ret_fn(
+        vec![
+            local(0, f64_ty, true),
+            local(1, f16_ty, true),
+            local(2, b16_ty, true),
+            local(3, bf16_ty, true),
+        ],
+        bf16_ty,
+        vec![
+            stmt(MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: val(
+                    0,
+                    f64_ty,
+                    MirValueKind::Unary {
+                        op: MirUnOp::F16Round,
+                        operand: MirOperand::Constant(MirConstant::Float(1.5)),
+                    },
+                ),
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conv(
+                        f64_ty,
+                        f16_ty,
+                        MirConversionFlavor::Cast,
+                    )),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: f16_ty,
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conv(
+                        f16_ty,
+                        b16_ty,
+                        MirConversionFlavor::Cast,
+                    )),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                    return_ty: b16_ty,
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(3))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(conv(
+                        b16_ty,
+                        bf16_ty,
+                        MirConversionFlavor::Cast,
+                    )),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                    return_ty: bf16_ty,
+                },
+            }),
+        ],
+        Some(3),
+    );
+    let lir = make_lir(types, interner, func);
+    assert!(has_import(&lir, "__faber_rt_v1_f16_to_bits"));
+    assert!(has_import(&lir, "__faber_rt_v1_f16_from_bits"));
+    assert!(has_import(&lir, "__faber_rt_v1_param_float_round"));
+    assert!(has_import(&lir, "__faber_rt_v1_param_float_from_bits"));
+    let _ = (FloatFormat::F16, FloatPolicy::Trapping);
+}
+
+#[test]
+fn lowers_interval_construct_query_and_materialize() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    let step_id = types.intern_index(IndexExpr::Literal(1));
+    let iv_id = types.intern(Type::Range(int_id, step_id));
+    let list_id = types.intern(Type::Array(int_id));
+    let int_ty = MirType::semantic(int_id);
+    let iv_ty = MirType::semantic(iv_id);
+    let list_ty = MirType::semantic(list_id);
+
+    let func = ret_fn(
+        vec![
+            local(0, iv_ty, true),
+            local(1, int_ty, true),
+            local(2, list_ty, true),
+        ],
+        list_ty,
+        vec![
+            stmt(MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(0)),
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Interval { inclusive: true },
+                    ty: iv_ty,
+                    fields: MirAggregateFields::Ordered(vec![
+                        MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                        MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(5))),
+                    ]),
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::IntervalLength),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: int_ty,
+                },
+            }),
+            stmt(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(2))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::IntervalMaterialize),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: list_ty,
+                },
+            }),
+        ],
+        Some(2),
+    );
+    let lir = make_lir(types, interner, func);
+    assert!(has_import(&lir, "__faber_rt_v1_interval_new"));
+    assert!(has_import(&lir, "__faber_rt_v1_interval_query"));
+    assert!(has_import(&lir, "__faber_rt_v1_interval_materialize_array"));
+}
+
+fn import_name(lir: &radix_lir::Program, id: radix_lir::ImportId) -> &str {
+    lir.imports
+        .iter()
+        .find(|imp| imp.id == id)
+        .map_or("", |imp| imp.name.as_str())
+}
+
+fn assert_status_trap_immediately_follows(
+    lir: &radix_lir::Program,
+    producer: &str,
+    expected_trap: radix_lir::TrapKind,
+) {
+    let func = &lir.functions[0];
+    let mut found = false;
+    for block in &func.blocks {
+        for (idx, inst) in block.insts.iter().enumerate() {
+            let radix_lir::Op::CallImport { import, .. } = &inst.op else {
+                continue;
+            };
+            if import_name(lir, *import) != producer {
+                continue;
+            }
+            found = true;
+            let next = block
+                .insts
+                .get(idx + 1)
+                .unwrap_or_else(|| panic!("expected parse_status call right after {producer}"));
+            let radix_lir::Op::CallImport {
+                import: status_imp, ..
+            } = &next.op
+            else {
+                panic!(
+                    "expected CallImport right after {producer}, got {:?}",
+                    next.op
+                );
+            };
+            assert_eq!(
+                import_name(lir, *status_imp),
+                "__faber_rt_v1_numeric_parse_status",
+                "expected numeric_parse_status immediately after {producer}"
+            );
+            let status_val = next.results[0].0;
+            let cmp_inst = block
+                .insts
+                .get(idx + 3)
+                .unwrap_or_else(|| panic!("expected status compare after {producer}"));
+            let radix_lir::Op::Cmp { op, lhs, .. } = &cmp_inst.op else {
+                panic!(
+                    "expected Cmp after status call for {producer}, got {:?}",
+                    cmp_inst.op
+                );
+            };
+            assert_eq!(*op, radix_lir::CmpOp::Ne);
+            assert_eq!(*lhs, status_val);
+            let cond_val = cmp_inst.results[0].0;
+            let radix_lir::Term::Branch { cond, then_bb, .. } = &block.term else {
+                panic!(
+                    "expected Branch terminator after {producer}, got {:?}",
+                    block.term
+                );
+            };
+            assert_eq!(*cond, cond_val);
+            let trap_block = func
+                .blocks
+                .iter()
+                .find(|b| b.id == *then_bb)
+                .unwrap_or_else(|| panic!("missing trap block {then_bb:?}"));
+            assert!(
+                matches!(
+                    trap_block.term,
+                    radix_lir::Term::Trap { kind, .. } if kind == expected_trap
+                ),
+                "expected trap {expected_trap:?} for {producer}, got {:?}",
+                trap_block.term
+            );
+        }
+    }
+    assert!(found, "did not find call to {producer}");
+}
+
+#[test]
+fn numeric_conversions_read_parse_status_immediately_and_trap() {
+    // 1. float -> inf
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let f64_id = types.intern(Type::Primitive(Primitive::Float));
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let f64_ty = MirType::semantic(f64_id);
+        let inf_ty = MirType::semantic(inf_id);
+        let func = ret_fn(
+            vec![local(0, f64_ty, true), local(1, inf_ty, true)],
+            inf_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        f64_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(f64::NAN))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            f64_ty,
+                            inf_ty,
+                            MirConversionFlavor::Cast,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: inf_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert_status_trap_immediately_follows(
+            &lir,
+            "__faber_rt_v1_inf_from_float",
+            radix_lir::TrapKind::ConversionFailed,
+        );
+    }
+
+    // 2. inf -> i64 and inf -> u64
+    for (unsigned, producer) in [
+        (false, "__faber_rt_v1_inf_to_int"),
+        (true, "__faber_rt_v1_inf_to_u64"),
+    ] {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let int_id = if unsigned {
+            types.sized_numeric(Primitive::Int, NumericWidth::U64)
+        } else {
+            types.intern(Type::Primitive(Primitive::Int))
+        };
+        let inf_ty = MirType::semantic(inf_id);
+        let int_ty = MirType::semantic(int_id);
+        let func = ret_fn(
+            vec![local(0, inf_ty, true), local(1, int_ty, true)],
+            int_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        inf_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                            "999999999999999999999999999".into(),
+                        ))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            inf_ty,
+                            int_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: int_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert_status_trap_immediately_follows(&lir, producer, radix_lir::TrapKind::StoreOverflow);
+    }
+
+    // 3. decimal -> i64 and text -> decimal
+    {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let bad_sym = interner.intern("bad");
+        let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let int_id = types.intern(Type::Primitive(Primitive::Int));
+        let str_id = types.intern(Type::Primitive(Primitive::String));
+        let d64_ty = MirType::semantic(d64_id);
+        let int_ty = MirType::semantic(int_id);
+        let str_ty = MirType::semantic(str_id);
+        let func = ret_fn(
+            vec![
+                local(0, str_ty, true),
+                local(1, d64_ty, true),
+                local(2, int_ty, true),
+            ],
+            int_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        str_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::String(bad_sym))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            str_ty,
+                            d64_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: d64_ty,
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            d64_ty,
+                            int_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        return_ty: int_ty,
+                    },
+                }),
+            ],
+            Some(2),
+        );
+        let lir = make_lir(types, interner, func);
+        assert_status_trap_immediately_follows(
+            &lir,
+            "__faber_rt_v1_dec_from_text",
+            radix_lir::TrapKind::ConversionFailed,
+        );
+        assert_status_trap_immediately_follows(
+            &lir,
+            "__faber_rt_v1_dec_to_int",
+            radix_lir::TrapKind::ConversionFailed,
+        );
+    }
+
+    // 4. bytes -> complex
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let bytes_id = types.intern(Type::Primitive(Primitive::Bytes));
+        let f64_id = types.intern(Type::Primitive(Primitive::Float));
+        let cpx_id = types.intern(Type::Complex(f64_id));
+        let bytes_ty = MirType::semantic(bytes_id);
+        let cpx_ty = MirType::semantic(cpx_id);
+        let func = ret_fn(
+            vec![local(0, bytes_ty, true), local(1, cpx_ty, true)],
+            cpx_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        bytes_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Bytes(vec![1]))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            bytes_ty,
+                            cpx_ty,
+                            MirConversionFlavor::Runtime,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: cpx_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert_status_trap_immediately_follows(
+            &lir,
+            "__faber_rt_v1_complex_from_bytes",
+            radix_lir::TrapKind::ConversionFailed,
+        );
+    }
+
+    // 5. bits -> decimal[32, 2] must NOT read stale PARSE_STATUS
+    {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let b32_id = types.intern(Type::Bits(BitsWidth::B32));
+        let fmt = radix_types::DecimalFormat::new(32, 2).unwrap_or(radix_types::DecimalFormat::D64);
+        let dec_id = types.sized_numeric(Primitive::Int, NumericWidth::DecimalBits(fmt));
+        let b32_ty = MirType::semantic(b32_id);
+        let dec_ty = MirType::semantic(dec_id);
+        let func = ret_fn(
+            vec![local(0, b32_ty, true), local(1, dec_ty, true)],
+            dec_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        b32_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(123))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(conv(
+                            b32_ty,
+                            dec_ty,
+                            MirConversionFlavor::Cast,
+                        )),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: dec_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        assert!(has_import(&lir, "__faber_rt_v1_dec_from_bits_ws"));
+        assert!(!has_import(&lir, "__faber_rt_v1_numeric_parse_status"));
+    }
+}
+
+fn call_i32_arg(lir: &radix_lir::Program, callee: &str, arg_index: usize) -> i32 {
+    let func = &lir.functions[0];
+    let mut consts = std::collections::HashMap::new();
+    for block in &func.blocks {
+        for inst in &block.insts {
+            if let radix_lir::Op::Const(radix_lir::Constant::I32(n)) = inst.op {
+                consts.insert(inst.results[0].0, n);
+            }
+            if let radix_lir::Op::CallImport { import, args } = &inst.op
+                && import_name(lir, *import) == callee
+            {
+                let arg_val = args[arg_index];
+                return *consts
+                    .get(&arg_val)
+                    .unwrap_or_else(|| panic!("expected constant I32 arg at {arg_index}"));
+            }
+        }
+    }
+    panic!("did not find call to {callee}");
+}
+
+#[test]
+fn numeric_conversions_honor_rounding_mode_and_radix_params() {
+    for (param, expected_dec, expected_flt) in [
+        (None, 2, 3),
+        (Some("floor"), 0, 0),
+        (Some("ceil"), 1, 1),
+        (Some("half_even"), 2, 2),
+        (Some("trunc"), 3, 3),
+    ] {
+        // decimal -> inf
+        {
+            let mut types = TypeTable::new();
+            let mut interner = Interner::new();
+            let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+            let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+            let d64_ty = MirType::semantic(d64_id);
+            let inf_ty = MirType::semantic(inf_id);
+            let mut c = conv(d64_ty, inf_ty, MirConversionFlavor::Runtime);
+            if let Some(p) = param {
+                c.params.push(interner.intern(p));
+            }
+            let func = ret_fn(
+                vec![local(0, d64_ty, true), local(1, inf_ty, true)],
+                inf_ty,
+                vec![
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            0,
+                            d64_ty,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                                carrier: 150_000_000,
+                                scale: 8,
+                                bits: 64,
+                            })),
+                        ),
+                    }),
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(c),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: inf_ty,
+                        },
+                    }),
+                ],
+                Some(1),
+            );
+            let lir = make_lir(types, interner, func);
+            // args = [arena, dec_ptr, mode]
+            assert_eq!(
+                call_i32_arg(&lir, "__faber_rt_v1_inf_from_dec", 2),
+                expected_dec
+            );
+            assert_status_trap_immediately_follows(
+                &lir,
+                "__faber_rt_v1_inf_from_dec",
+                radix_lir::TrapKind::ConversionFailed,
+            );
+        }
+
+        // decimal -> i64
+        {
+            let mut types = TypeTable::new();
+            let mut interner = Interner::new();
+            let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+            let int_id = types.intern(Type::Primitive(Primitive::Int));
+            let d64_ty = MirType::semantic(d64_id);
+            let int_ty = MirType::semantic(int_id);
+            let mut c = conv(d64_ty, int_ty, MirConversionFlavor::Runtime);
+            if let Some(p) = param {
+                c.params.push(interner.intern(p));
+            }
+            let func = ret_fn(
+                vec![local(0, d64_ty, true), local(1, int_ty, true)],
+                int_ty,
+                vec![
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            0,
+                            d64_ty,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Decimal {
+                                carrier: 150_000_000,
+                                scale: 8,
+                                bits: 64,
+                            })),
+                        ),
+                    }),
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(c),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: int_ty,
+                        },
+                    }),
+                ],
+                Some(1),
+            );
+            let lir = make_lir(types, interner, func);
+            // args = [arena, dec_ptr, mode, lo, hi]
+            assert_eq!(
+                call_i32_arg(&lir, "__faber_rt_v1_dec_to_int", 2),
+                expected_dec
+            );
+        }
+
+        // float -> inf
+        {
+            let mut types = TypeTable::new();
+            let mut interner = Interner::new();
+            let f64_id = types.intern(Type::Primitive(Primitive::Float));
+            let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+            let f64_ty = MirType::semantic(f64_id);
+            let inf_ty = MirType::semantic(inf_id);
+            let mut c = conv(f64_ty, inf_ty, MirConversionFlavor::Cast);
+            if let Some(p) = param {
+                c.params.push(interner.intern(p));
+            }
+            let func = ret_fn(
+                vec![local(0, f64_ty, true), local(1, inf_ty, true)],
+                inf_ty,
+                vec![
+                    stmt(MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            0,
+                            f64_ty,
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.5))),
+                        ),
+                    }),
+                    stmt(MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(c),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            return_ty: inf_ty,
+                        },
+                    }),
+                ],
+                Some(1),
+            );
+            let lir = make_lir(types, interner, func);
+            // args = [arena, f64_val, mode]
+            assert_eq!(
+                call_i32_arg(&lir, "__faber_rt_v1_inf_from_float", 2),
+                expected_flt
+            );
+        }
+    }
+
+    // text -> inf honors radix hint
+    for (param, expected_radix) in [
+        (None, 10),
+        (Some("hex"), 16),
+        (Some("bin"), 2),
+        (Some("oct"), 8),
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let str_id = types.intern(Type::Primitive(Primitive::String));
+        let inf_id = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+        let str_ty = MirType::semantic(str_id);
+        let inf_ty = MirType::semantic(inf_id);
+        let sym = interner.intern("10");
+        let mut c = conv(str_ty, inf_ty, MirConversionFlavor::Runtime);
+        if let Some(p) = param {
+            c.params.push(interner.intern(p));
+        }
+        let func = ret_fn(
+            vec![local(0, str_ty, true), local(1, inf_ty, true)],
+            inf_ty,
+            vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: val(
+                        0,
+                        str_ty,
+                        MirValueKind::Operand(MirOperand::Constant(MirConstant::String(sym))),
+                    ),
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(c),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: inf_ty,
+                    },
+                }),
+            ],
+            Some(1),
+        );
+        let lir = make_lir(types, interner, func);
+        // args = [arena, txt, radix]
+        assert_eq!(
+            call_i32_arg(&lir, "__faber_rt_v1_inf_parse", 2),
+            expected_radix
+        );
+    }
+}

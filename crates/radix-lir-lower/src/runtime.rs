@@ -572,6 +572,9 @@ impl FnLowerer<'_> {
         if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
             return Ok(txt);
         }
+        if let Some(ptr) = self.try_render_numeric_handle_to_text(&val, cursor) {
+            return Ok(ptr);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,
