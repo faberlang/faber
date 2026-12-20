@@ -1,0 +1,1667 @@
++++ toml
+locale = "en"
+
++++ faber
+# Declaration index, path resolution, anomaly detection, and deterministic inventory for `charon-import`.
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+@ public
+const string KIND_FUN = "fun"
+
+@ public
+const string KIND_TYPE = "type"
+
+@ public
+const string KIND_GLOBAL = "global"
+
+@ public
+class DeclSpan {
+    let string file
+    let int start_line
+    let int start_col
+    let int end_line
+    let int end_col
+}
+
+@ public
+class SignatureSummary {
+    let string kind
+    let list<string> inputs
+    let string ∪ none output
+    let string ∪ none abi
+    let bool ∪ none is_unsafe
+    let bool ∪ none is_variadic
+    let string ∪ none type_kind
+    let string ∪ none global_type
+    let int ∪ none global_init_fun_id
+    let string ∪ none global_kind
+    let int type_params
+    let int const_params
+    let int trait_clauses
+}
+
+@ public
+class DeclEntry {
+    let string typed_id
+    let string kind
+    let int id
+    let int slot_index
+    let string path
+    let list<string> name_segments
+    let list<string> alias_paths
+    let string origin
+    let string opacity
+    let string status
+    let string ∪ none error_reason
+    let string body_status
+    let SignatureSummary ∪ none signature
+    let DeclSpan ∪ none span
+    let list<string> referenced_ids
+}
+
+@ public
+class DanglingRef {
+    let string from_id
+    let string target_id
+    let string context
+    let string reason
+}
+
+@ public
+class DuplicateId {
+    let string typed_id
+    let int first_slot
+    let int duplicate_slot
+    let string first_path
+    let string duplicate_path
+}
+
+@ public
+class AmbiguousPath {
+    let string path
+    let list<string> typed_ids
+}
+
+@ public
+class DeclCounts {
+    let int fun_count
+    let int type_count
+    let int global_count
+    let int ok_count
+    let int skipped_count
+    let int error_count
+    let int missing_count
+    let int local_count
+    let int foreign_count
+}
+
+@ public
+class DeclIndex {
+    let list<DeclEntry> entries
+    let map<string, int> by_id
+    let map<string, list<string>> by_path
+    let list<DanglingRef> dangling_ids
+    let list<DuplicateId> duplicate_ids
+    let list<AmbiguousPath> ambiguous_paths
+    let DeclCounts counts
+}
+
+@ public
+class RootResolution {
+    let list<string> resolved_ids
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class RefEdge {
+    let string from_id
+    let string target_id
+    let string context
+}
+
+class FormattedName {
+    let string path
+    let list<string> segments
+    let list<string> alias_paths
+}
+
+class RawTables {
+    let map<string, string> files
+    let map<string, string> type_paths
+    let map<string, string> trait_paths
+    let map<string, string> type_short
+    let map<string, string> trait_short
+}
+
+class CountBuilder {
+    mut int fun_count = 0
+    mut int type_count = 0
+    mut int global_count = 0
+    mut int ok_count = 0
+    mut int skipped_count = 0
+    mut int error_count = 0
+    mut int missing_count = 0
+    mut int local_count = 0
+    mut int foreign_count = 0
+}
+
+@ public
+fn format_typed_id(string kind, int id) → string {
+    return "§:§"(kind, id)
+}
+
+fn kind_rank(string kind) → int {
+    if kind ≡ KIND_FUN then return 0
+
+    if kind ≡ KIND_TYPE then return 1
+
+    return 2
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn map_first_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn first_string_value(value node) → string ∪ none {
+    if node ⊨ string then return node ↦ string ⊥ ""
+
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    for from keys let key {
+        let value v ← m.get(key)
+
+        if v ⊨ string then return v ↦ string ⊥ ""
+    }
+
+    return null
+}
+
+fn list_len_of_field(value obj, string key) → int {
+    let value v ← value.get(obj, key)
+
+    if v ⊭ list<value> then return 0
+
+    let list<value> items ↤ v ⊥ []
+    return items.length()
+}
+
+fn extract_file_name(value file_obj) → string {
+    let value name_val ← value.get(file_obj, "name")
+
+    if name_val ⊨ string then return name_val ↦ string ⊥ ""
+
+    if name_val ⊨ map<string, value> {
+        let value local_val ← value.get(name_val, "Local")
+
+        if local_val ⊨ string then return local_val ↦ string ⊥ ""
+
+        let value virt_val ← value.get(name_val, "Virtual")
+
+        if virt_val ⊨ string then return virt_val ↦ string ⊥ ""
+
+        let string ∪ none fallback ← first_string_value(name_val)
+
+        if fallback ≢ null then return fallback
+    }
+
+    return ""
+}
+
+fn build_file_table(value translated) → map<string, string> {
+    mut map<string, string> files ← empty
+    let value files_val ← value.get(translated, "files")
+
+    if files_val ⊭ list<value> then return files
+
+    let list<value> items ↤ files_val ⊥ []
+    mut int idx ← 0
+
+    for from items let item {
+        if item ⊨ map<string, value> {
+            let value id_val ← value.get(item, "id")
+            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let string fname ← extract_file_name(item)
+
+            if fname.length() ≻ 0 {
+                files["§"(fid)] ← fname
+            }
+        }
+
+        idx ↑
+    }
+
+    return files
+}
+
+fn ascii_lower(string s) → string {
+    let list<b8> src ↤ s
+    mut list<b8> out ← []
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw_byte)
+        }
+    }
+
+    return out ↦ string ⊥ s
+}
+
+fn format_int_scalar(value int_val) → string {
+    let value signed_val ← value.get(int_val, "Signed")
+
+    if signed_val ⊨ string then return ascii_lower(signed_val ↦ string ⊥ "")
+
+    let value unsigned_val ← value.get(int_val, "Unsigned")
+
+    if unsigned_val ⊨ string then return ascii_lower(unsigned_val ↦ string ⊥ "")
+
+    return "integer"
+}
+
+fn format_scalar_type(value scalar_val) → string {
+    if scalar_val ⊨ string {
+        let string s ← scalar_val ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return "bool"
+
+        if s ≡ "Char" then return "char"
+
+        return s
+    }
+
+    let value int_val ← value.get(scalar_val, "Integer")
+
+    if int_val ⊨ map<string, value> then return format_int_scalar(int_val)
+
+    let value float_val ← value.get(scalar_val, "Float")
+
+    if float_val ⊨ string then return ascii_lower(float_val ↦ string ⊥ "")
+
+    let string ∪ none k ← map_first_key(scalar_val)
+    return when k ≢ null then k else "scalar"
+}
+
+fn format_adt_type(value adt_val, RawTables tables, bool short_names) → string {
+    let value builtin_val ← value.get(adt_val, "builtin")
+
+    if builtin_val ⊨ string {
+        let string bname ← builtin_val ↦ string ⊥ ""
+
+        if bname ≡ "Tuple" {
+            let value gen_types ← value.get(value.get(adt_val, "generics"), "types")
+
+            if gen_types ⊨ list<value> {
+                let list<value> ts ↤ gen_types ⊥ []
+                mut list<string> parts ← []
+
+                for from ts let t {
+                    parts.append(format_type_expr(t, tables, short_names))
+                }
+
+                return "(§)"(parts.join(", "))
+            }
+        }
+
+        return bname
+    }
+
+    let value id_val ← value.get(adt_val, "id")
+
+    if id_val ⊨ int {
+        let string key ← "§"(id_val ↦ int ⊥ -1)
+
+        if short_names {
+            let string ∪ none sn ← tables.type_short.get(key)
+
+            if sn ≢ null then return sn
+        }
+
+        let string ∪ none full ← tables.type_paths.get(key)
+        return when full ≢ null then full else "type:§"(key)
+    }
+
+    return "Adt"
+}
+
+fn format_ref_type(value ref_val, RawTables tables, bool short_names) → string ∪ none {
+    if ref_val ⊭ list<value> then return null
+
+    let list<value> parts ↤ ref_val ⊥ []
+
+    if parts.length() ≺ 2 then return null
+
+    let string inner ← format_type_expr(parts[1], tables, short_names)
+    let string mut_kw ← when parts.length() ≽ 3 and parts[2] ⊨ string and parts[2] ↦ string ⊥ "" ≡ "Mut" then "mut " else ""
+    return "&§§"(mut_kw, inner)
+}
+
+fn format_raw_ptr_type(value ptr_val, RawTables tables, bool short_names) → string ∪ none {
+    if ptr_val ⊭ list<value> then return null
+
+    let list<value> parts ↤ ptr_val ⊥ []
+
+    if parts.length() ≺ 2 then return null
+
+    let string inner ← format_type_expr(parts[0], tables, short_names)
+    let string mut_kw ← when parts[1] ⊨ string and parts[1] ↦ string ⊥ "" ≡ "Mut" then "mut " else "const "
+    return "*§§"(mut_kw, inner)
+}
+
+fn format_ref_or_ptr(value raw, RawTables tables, bool short_names) → string ∪ none {
+    let string ∪ none ref_str ← format_ref_type(value.get(raw, "Ref"), tables, short_names)
+
+    if ref_str ≢ null then return ref_str
+
+    return format_raw_ptr_type(value.get(raw, "RawPtr"), tables, short_names)
+}
+
+fn format_type_expr(value ty_val, RawTables tables, bool short_names) → string {
+    let value raw ← unwrap_untagged(ty_val)
+
+    if raw ⊨ string {
+        let string s ← raw ↦ string ⊥ ""
+        return when s ≡ "Never" then "!" else s
+    }
+
+    if raw ⊭ map<string, value> then return "unknown"
+
+    let value scalar_val ← value.get(raw, "Scalar")
+
+    if scalar_val ⊭ none then return format_scalar_type(scalar_val)
+
+    let value adt_val ← value.get(raw, "Adt")
+
+    if adt_val ⊨ map<string, value> then return format_adt_type(adt_val, tables, short_names)
+
+    let string ∪ none ptr ← format_ref_or_ptr(raw, tables, short_names)
+
+    if ptr ≢ null then return ptr
+
+    if value.get(raw, "TypeVar") ⊭ none then return "T"
+
+    let string ∪ none key ← map_first_key(raw)
+    return when key ≢ null then key else "unknown"
+}
+
+fn format_builtin_elem(value builtin_elem) → string {
+    if builtin_elem ⊨ string then return builtin_elem ↦ string ⊥ ""
+
+    if builtin_elem ⊨ map<string, value> {
+        let value tuple_val ← value.get(builtin_elem, "Tuple")
+
+        if tuple_val ⊨ int then return "Tuple(§)"(tuple_val ↦ int ⊥ 0)
+
+        let string ∪ none key ← map_first_key(builtin_elem)
+
+        if key ≢ null then return key
+    }
+
+    return "Builtin"
+}
+
+fn format_ident_pair(value ident_val) → string {
+    if ident_val ⊨ list<value> {
+        let list<value> parts ↤ ident_val ⊥ []
+
+        if parts.length() ≽ 1 and parts[0] ⊨ string {
+            let string base ← parts[0] ↦ string ⊥ ""
+
+            if parts.length() ≽ 2 and parts[1] ⊨ int {
+                let int disambig ← parts[1] ↦ int ⊥ 0
+
+                if disambig ≢ 0 {
+                    return "§#§"(base, disambig)
+                }
+            }
+
+            return base
+        }
+    }
+
+    if ident_val ⊨ string then return ident_val ↦ string ⊥ ""
+
+    return "unknown"
+}
+
+fn format_trait_impl_segment(value trait_val, RawTables tables) → string {
+    let value impl_trait ← unwrap_untagged(value.get(trait_val, "impl_trait"))
+    let value skip_binder ← value.get(impl_trait, "skip_binder")
+    let value target_ref ← when skip_binder ⊭ none then skip_binder else impl_trait
+    mut string trait_name ← "Trait"
+    let value trait_id_val ← value.get(target_ref, "id")
+
+    if trait_id_val ⊨ int {
+        let string tid ← "§"(trait_id_val ↦ int ⊥ -1)
+        let string ∪ none tn ← tables.trait_short.get(tid)
+
+        if tn ≢ null {
+            trait_name ← tn
+        }
+        else {
+            trait_name ← "trait:§"(tid)
+        }
+    }
+
+    let value types_val ← value.get(value.get(target_ref, "generics"), "types")
+
+    if types_val ⊨ list<value> {
+        let list<value> ts ↤ types_val ⊥ []
+
+        if ts.length() ≽ 1 {
+            let string self_ty ← format_type_expr(ts[0], tables, true)
+            return "<impl § for §>"(trait_name, self_ty)
+        }
+    }
+
+    return "<impl §>"(trait_name)
+}
+
+fn extract_name_nodes(value name_val) → list<value> {
+    mut list<value> reversed ← []
+    mut value current ← unwrap_untagged(name_val)
+    mut int guard_count ← 0
+
+    for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
+        let value elem ← value.get(current, "elem")
+
+        if elem ⊭ none {
+            reversed.append(elem)
+            current ← unwrap_untagged(value.get(current, "parent"))
+        }
+        else {
+            break
+        }
+
+        guard_count ↑
+    }
+
+    mut list<value> ordered ← []
+    mut int i ← reversed.length() - 1
+
+    for ∞ while i ≽ 0 {
+        ordered.append(reversed[i])
+        i ↓
+    }
+
+    return ordered
+}
+
+class NamePair {
+    let string canonical
+    let string simple
+    let bool is_inherent
+}
+
+fn format_impl_elem(value impl_val, RawTables tables) → NamePair ∪ none {
+    let value inherent_val ← value.get(impl_val, "Inherent")
+
+    if inherent_val ⊭ none {
+        let value ty_node ← when inherent_val ⊨ map<string, value> and value.get(inherent_val, "ty") ⊭ none then value.get(inherent_val, "ty") else inherent_val
+        let string full_ty ← format_type_expr(ty_node, tables, false)
+        let string short_ty ← format_type_expr(ty_node, tables, true)
+        return NamePair { canonical ← "<impl §>"(full_ty), simple ← short_ty, is_inherent ← true }
+    }
+
+    let value trait_val ← value.get(impl_val, "Trait")
+
+    if trait_val ⊨ map<string, value> {
+        let string seg ← format_trait_impl_segment(trait_val, tables)
+        return NamePair { canonical ← seg, simple ← seg, is_inherent ← false }
+    }
+
+    return null
+}
+
+fn format_builtin_path_pair(value builtin_val) → NamePair ∪ none {
+    if builtin_val ⊭ list<value> then return null
+
+    let list<value> parts ↤ builtin_val ⊥ []
+
+    if parts.length() ≺ 1 then return null
+
+    let string bname ← format_builtin_elem(parts[0])
+    let int dis ← when parts.length() ≽ 2 and parts[1] ⊨ int then parts[1] ↦ int ⊥ 0 else 0
+    let string seg ← when dis ≢ 0 then "§#§"(bname, dis) else bname
+    return NamePair { canonical ← seg, simple ← seg, is_inherent ← false }
+}
+
+fn format_simple_name_elem(value elem) → NamePair ∪ none {
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊭ none {
+        let string seg ← format_ident_pair(ident_val)
+        return NamePair { canonical ← seg, simple ← seg, is_inherent ← false }
+    }
+
+    let value crate_val ← value.get(elem, "Crate")
+
+    if crate_val ⊨ string {
+        let string cname ← crate_val ↦ string ⊥ ""
+        return NamePair { canonical ← cname, simple ← cname, is_inherent ← false }
+    }
+
+    let value dis_val ← value.get(elem, "Disambiguator")
+
+    if dis_val ⊨ int {
+        let string seg ← "#§"(dis_val ↦ int ⊥ 0)
+        return NamePair { canonical ← seg, simple ← seg, is_inherent ← false }
+    }
+
+    return format_builtin_path_pair(value.get(elem, "Builtin"))
+}
+
+fn format_single_name_elem(value elem, RawTables tables) → NamePair {
+    if elem ⊭ map<string, value> {
+        let string raw ← when elem ⊨ string then elem ↦ string ⊥ "" else "unknown"
+        return NamePair { canonical ← raw, simple ← raw, is_inherent ← false }
+    }
+
+    let NamePair ∪ none simple_pair ← format_simple_name_elem(elem)
+
+    if simple_pair ≢ null then return simple_pair
+
+    let value impl_val ← value.get(elem, "Impl")
+
+    if impl_val ⊨ map<string, value> {
+        let NamePair ∪ none ipair ← format_impl_elem(impl_val, tables)
+
+        if ipair ≢ null then return ipair
+    }
+
+    let value type_elem ← value.get(elem, "Type")
+
+    if type_elem ⊭ none {
+        let string full_ty ← format_type_expr(type_elem, tables, false)
+        let string short_ty ← format_type_expr(type_elem, tables, true)
+        return NamePair { canonical ← "<impl §>"(full_ty), simple ← short_ty, is_inherent ← true }
+    }
+
+    let string ∪ none key ← map_first_key(elem)
+    let string fallback ← when key ≢ null then key else "unknown"
+    return NamePair { canonical ← fallback, simple ← fallback, is_inherent ← false }
+}
+
+fn format_name_segments(value name_val, RawTables tables) → FormattedName {
+    let list<value> nodes ← extract_name_nodes(name_val)
+    mut list<string> segments ← []
+    mut list<string> simple_segments ← []
+    mut bool saw_inherent ← false
+
+    for from nodes let elem {
+        let NamePair pair ← format_single_name_elem(elem, tables)
+        segments.append(pair.canonical)
+        simple_segments.append(pair.simple)
+
+        if pair.is_inherent {
+            saw_inherent ← true
+        }
+    }
+
+    let string canonical ← segments.join("::")
+    mut list<string> aliases ← []
+
+    if saw_inherent {
+        let string simple_path ← simple_segments.join("::")
+
+        if simple_path ≢ canonical and simple_path.length() ≻ 0 {
+            aliases.append(simple_path)
+        }
+    }
+
+    return FormattedName { path ← canonical, segments ← segments, alias_paths ← aliases }
+}
+
+fn leaf_segment(list<string> segments, string fallback) → string {
+    if segments.length() ≡ 0 then return fallback
+
+    return segments[segments.length() - 1]
+}
+
+fn build_name_table(value translated, string field_name, RawTables empty_tables, bool short_only) → map<string, string> {
+    mut map<string, string> out ← empty
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return out
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int idx ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
+            let FormattedName fname ← format_name_segments(name_val, empty_tables)
+
+            if fname.path.length() ≻ 0 {
+                let string rendered ← when short_only then leaf_segment(fname.segments, fname.path) else fname.path
+                out["§"(did)] ← rendered
+            }
+        }
+
+        idx ↑
+    }
+
+    return out
+}
+
+fn build_raw_tables(value translated) → RawTables {
+    let RawTables empty_tables ← RawTables { files ← empty, type_paths ← empty, trait_paths ← empty, type_short ← empty, trait_short ← empty }
+    return RawTables { files ← build_file_table(translated), type_paths ← build_name_table(translated, "type_decls", empty_tables, false), trait_paths ← build_name_table(translated, "trait_decls", empty_tables, false), type_short ← build_name_table(translated, "type_decls", empty_tables, true), trait_short ← build_name_table(translated, "trait_decls", empty_tables, true) }
+}
+
+fn extract_origin(value item_meta) → string {
+    let value is_local ← value.get(item_meta, "is_local")
+
+    if is_local ⊨ bool {
+        return when is_local ↦ bool ⊥ false then "local" else "foreign"
+    }
+
+    return "unknown"
+}
+
+fn extract_opacity(value item_meta) → string {
+    let value op ← value.get(item_meta, "opacity")
+
+    if op ⊨ string then return op ↦ string ⊥ "unknown"
+
+    let string ∪ none k ← map_first_key(op)
+
+    if k ≢ null then return k
+
+    return "unknown"
+}
+
+fn extract_span(value item_meta, RawTables tables) → DeclSpan ∪ none {
+    let value span_val ← unwrap_untagged(value.get(item_meta, "span"))
+    let value data_val ← value.get(span_val, "data")
+
+    if data_val ⊭ map<string, value> then return null
+
+    let value beg_val ← value.get(data_val, "beg")
+    let value end_val ← value.get(data_val, "end")
+    let value file_id_val ← value.get(data_val, "file_id")
+
+    if beg_val ⊭ map<string, value> or end_val ⊭ map<string, value> then return null
+
+    let int start_line ← value.get(beg_val, "line") ↦ int ⊥ 0
+    let int start_col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let int end_line ← value.get(end_val, "line") ↦ int ⊥ 0
+    let int end_col ← value.get(end_val, "col") ↦ int ⊥ 0
+    mut string file_name ← ""
+
+    if file_id_val ⊨ int {
+        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+        let string ∪ none resolved ← tables.files.get(fid)
+        file_name ← when resolved ≢ null then resolved else "file:§"(fid)
+    }
+
+    return DeclSpan { file ← file_name, start_line ← start_line, start_col ← start_col, end_line ← end_line, end_col ← end_col }
+}
+
+fn classify_body_map(value body_val) → string {
+    if value.get(body_val, "Structured") ⊭ none then return "structured"
+
+    if value.get(body_val, "Intrinsic") ⊭ none then return "intrinsic"
+
+    if value.get(body_val, "Opaque") ⊭ none then return "opaque"
+
+    if value.get(body_val, "Missing") ⊭ none then return "missing"
+
+    return "none"
+}
+
+fn classify_body_string(string s) → string {
+    if s ≡ "Opaque" then return "opaque"
+
+    if s ≡ "Missing" then return "missing"
+
+    if s ≡ "Intrinsic" then return "intrinsic"
+
+    return ascii_lower(s)
+}
+
+fn extract_fun_body_status(value ok_val, string decl_status) → string {
+    if decl_status ≡ "error" then return "error"
+
+    if decl_status ≡ "missing" or decl_status ≡ "skipped" then return "none"
+
+    let value body_val ← value.get(ok_val, "body")
+
+    if body_val ⊨ string then return classify_body_string(body_val ↦ string ⊥ "")
+
+    if body_val ⊨ map<string, value> then return classify_body_map(body_val)
+
+    return "none"
+}
+
+fn is_structured_type_kind(value kind_val) → bool {
+    if value.get(kind_val, "Struct") ⊭ none then return true
+
+    if value.get(kind_val, "Enum") ⊭ none then return true
+
+    if value.get(kind_val, "Union") ⊭ none then return true
+
+    return value.get(kind_val, "Alias") ⊭ none
+}
+
+fn extract_type_body_status(value ok_val, string decl_status) → string {
+    if decl_status ≡ "error" then return "error"
+
+    if decl_status ≡ "missing" or decl_status ≡ "skipped" then return "none"
+
+    let value kind_val ← value.get(ok_val, "kind")
+
+    if kind_val ⊨ string then return when kind_val ↦ string ⊥ "" ≡ "Opaque" then "opaque" else "none"
+
+    if kind_val ⊨ map<string, value> {
+        if value.get(kind_val, "Opaque") ⊭ none then return "opaque"
+
+        if is_structured_type_kind(kind_val) then return "structured"
+    }
+
+    return "none"
+}
+
+fn extract_global_body_status(value ok_val, string opacity, string decl_status) → string {
+    if decl_status ≡ "error" then return "error"
+
+    if decl_status ≡ "missing" or decl_status ≡ "skipped" then return "none"
+
+    let value init_val ← value.get(ok_val, "init")
+    let value body_val ← value.get(ok_val, "body")
+
+    if init_val ⊨ int or body_val ⊨ int then return "structured"
+
+    if body_val ⊨ string and body_val ↦ string ⊥ "" ≡ "Opaque" then return "opaque"
+
+    if opacity ≡ "Opaque" or opacity ≡ "Foreign" then return "opaque"
+
+    return "none"
+}
+
+fn extract_fun_signature(value ok_val, RawTables tables) → SignatureSummary {
+    let value sig_val ← value.get(ok_val, "signature")
+    let value gen_val ← value.get(ok_val, "generics")
+    mut list<string> inputs ← []
+    let value inputs_val ← value.get(sig_val, "inputs")
+
+    if inputs_val ⊨ list<value> {
+        let list<value> items ↤ inputs_val ⊥ []
+
+        for from items let inp {
+            inputs.append(format_type_expr(inp, tables, false))
+        }
+    }
+
+    let value out_val ← value.get(sig_val, "output")
+    let string ∪ none output ← when out_val ⊭ none then format_type_expr(out_val, tables, false) else null
+    let value abi_val ← value.get(sig_val, "abi")
+    let string ∪ none abi ← when abi_val ⊨ string then abi_val ↦ string ⊥ "" else null
+    let value unsafe_val ← value.get(sig_val, "is_unsafe")
+    let bool ∪ none is_unsafe ← when unsafe_val ⊨ bool then unsafe_val ↦ bool ⊥ false else null
+    let value var_val ← value.get(sig_val, "is_variadic")
+    let bool ∪ none is_variadic ← when var_val ⊨ bool then var_val ↦ bool ⊥ false else null
+    return SignatureSummary { kind ← KIND_FUN, inputs ← inputs, output ← output, abi ← abi, is_unsafe ← is_unsafe, is_variadic ← is_variadic, type_kind ← null, global_type ← null, global_init_fun_id ← null, global_kind ← null, type_params ← list_len_of_field(gen_val, "types"), const_params ← list_len_of_field(gen_val, "const_generics"), trait_clauses ← list_len_of_field(gen_val, "trait_clauses") }
+}
+
+fn extract_type_signature(value ok_val) → SignatureSummary {
+    let value kind_val ← value.get(ok_val, "kind")
+    let value gen_val ← value.get(ok_val, "generics")
+    mut string ∪ none type_kind ← null
+
+    if kind_val ⊨ string {
+        type_kind ← kind_val ↦ string ⊥ ""
+    }
+    else {
+        type_kind ← map_first_key(kind_val)
+    }
+
+    return SignatureSummary { kind ← KIND_TYPE, inputs ← [], output ← null, abi ← null, is_unsafe ← null, is_variadic ← null, type_kind ← type_kind, global_type ← null, global_init_fun_id ← null, global_kind ← null, type_params ← list_len_of_field(gen_val, "types"), const_params ← list_len_of_field(gen_val, "const_generics"), trait_clauses ← list_len_of_field(gen_val, "trait_clauses") }
+}
+
+fn extract_global_signature(value ok_val, RawTables tables) → SignatureSummary {
+    let value ty_val ← value.get(ok_val, "ty")
+    let value gen_val ← value.get(ok_val, "generics")
+    let string ∪ none gtype ← when ty_val ⊭ none then format_type_expr(ty_val, tables, false) else null
+    let value init_val ← value.get(ok_val, "init")
+    let value body_val ← value.get(ok_val, "body")
+    mut int ∪ none init_fun_id ← null
+
+    if init_val ⊨ int {
+        init_fun_id ← init_val ↦ int ⊥ 0
+    }
+    elif body_val ⊨ int {
+        init_fun_id ← body_val ↦ int ⊥ 0
+    }
+
+    let value gkind_val ← value.get(ok_val, "global_kind")
+    let string ∪ none gkind ← when gkind_val ⊨ string then gkind_val ↦ string ⊥ "" else map_first_key(gkind_val)
+    return SignatureSummary { kind ← KIND_GLOBAL, inputs ← [], output ← null, abi ← null, is_unsafe ← null, is_variadic ← null, type_kind ← null, global_type ← gtype, global_init_fun_id ← init_fun_id, global_kind ← gkind, type_params ← list_len_of_field(gen_val, "types"), const_params ← list_len_of_field(gen_val, "const_generics"), trait_clauses ← list_len_of_field(gen_val, "trait_clauses") }
+}
+
+fn should_skip_ref_key(string key) → bool {
+    return key ≡ "span" or key ≡ "attr_info" or key ≡ "comments" or key ≡ "comments_before" or key ≡ "source_text" or key ≡ "name" or key ≡ "item_meta"
+}
+
+fn ref_target_id(string kind, value v) → string ∪ none {
+    if v ⊨ int then return format_typed_id(kind, v ↦ int ⊥ -1)
+
+    if v ⊨ map<string, value> {
+        let value id_val ← value.get(v, "id")
+
+        if id_val ⊨ int then return format_typed_id(kind, id_val ↦ int ⊥ -1)
+    }
+
+    return null
+}
+
+fn record_ref_edge(string key, value v, string from_id, string context, mut list<RefEdge> edges) → void {
+    mut string ∪ none target ← null
+
+    if key ≡ "Adt" and v ⊨ map<string, value> {
+        let value id_val ← value.get(v, "id")
+
+        if id_val ⊨ int {
+            target ← format_typed_id(KIND_TYPE, id_val ↦ int ⊥ -1)
+        }
+    }
+    elif key ≡ "Fun" {
+        target ← ref_target_id(KIND_FUN, v)
+    }
+    elif key ≡ "Global" {
+        target ← ref_target_id(KIND_GLOBAL, v)
+    }
+
+    if target ≢ null {
+        edges.append(RefEdge { from_id ← from_id, target_id ← target, context ← context })
+    }
+}
+
+fn collect_refs(value node, string from_id, string context, mut list<RefEdge> edges) → void {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            collect_refs(item, from_id, context, mut edges)
+        }
+
+        return
+    }
+
+    if node ⊭ map<string, value> then return
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    for from keys let key {
+        if should_skip_ref_key(key) then continue
+
+        let value v ← m.get(key)
+        record_ref_edge(key, v, from_id, context, mut edges)
+        collect_refs(v, from_id, context, mut edges)
+    }
+}
+
+fn unique_sorted_targets(list<RefEdge> edges) → list<string> {
+    mut map<string, bool> seen ← empty
+    mut list<string> out ← []
+
+    for from edges let edge {
+        if ¬ seen.has(edge.target_id) {
+            seen[edge.target_id] ← true
+            out.append(edge.target_id)
+        }
+    }
+
+    return sort via asc from out
+}
+
+fn extract_err_reason(value err_val) → string {
+    if err_val ⊨ string then return err_val ↦ string ⊥ "error"
+
+    if err_val ⊨ map<string, value> {
+        let value reason_val ← value.get(err_val, "reason")
+
+        if reason_val ⊨ string then return reason_val ↦ string ⊥ "error"
+
+        let value msg_val ← value.get(err_val, "message")
+
+        if msg_val ⊨ string then return msg_val ↦ string ⊥ "error"
+
+        let string ∪ none k ← map_first_key(reason_val)
+
+        if k ≢ null then return k
+    }
+
+    return "extraction_error"
+}
+
+fn is_skipped_reason(string reason) → bool {
+    return reason ≡ "NotUsed" or reason ≡ "Skipped" or reason.starts_with("Skipped")
+}
+
+fn extract_err_entry(string kind, value err_val, int slot_index, RawTables tables) → DeclEntry {
+    let string reason ← extract_err_reason(err_val)
+    let bool skipped ← is_skipped_reason(reason)
+    let string status ← when skipped then "skipped" else "error"
+    let string body_status ← when skipped then "none" else "error"
+    let value err_id_val ← value.get(err_val, "def_id")
+    let int eid ← when err_id_val ⊨ int then err_id_val ↦ int ⊥ slot_index else slot_index
+    let FormattedName fname ← format_name_segments(value.get(err_val, "name"), tables)
+    let string tid ← format_typed_id(kind, eid)
+    return DeclEntry { typed_id ← tid, kind ← kind, id ← eid, slot_index ← slot_index, path ← fname.path, name_segments ← fname.segments, alias_paths ← fname.alias_paths, origin ← "unknown", opacity ← "unknown", status ← status, error_reason ← reason, body_status ← body_status, signature ← null, span ← null, referenced_ids ← [] }
+}
+
+fn extract_ok_details(string kind, value ok_val, string tid, string opacity, string status, RawTables tables, mut list<RefEdge> entry_edges) → SignatureSummary {
+    if kind ≡ KIND_FUN {
+        collect_refs(value.get(ok_val, "signature"), tid, "signature", mut entry_edges)
+        collect_refs(value.get(ok_val, "generics"), tid, "generics", mut entry_edges)
+        collect_refs(value.get(ok_val, "body"), tid, "body", mut entry_edges)
+        return extract_fun_signature(ok_val, tables)
+    }
+
+    if kind ≡ KIND_TYPE {
+        collect_refs(value.get(ok_val, "generics"), tid, "generics", mut entry_edges)
+        collect_refs(value.get(ok_val, "kind"), tid, "type", mut entry_edges)
+        return extract_type_signature(ok_val)
+    }
+
+    let SignatureSummary gsig ← extract_global_signature(ok_val, tables)
+    collect_refs(value.get(ok_val, "ty"), tid, "type", mut entry_edges)
+    collect_refs(value.get(ok_val, "generics"), tid, "generics", mut entry_edges)
+    let int ∪ none init_fid ← gsig.global_init_fun_id
+
+    if init_fid ≢ null and opacity ≢ "missing" and status ≢ "missing" {
+        entry_edges.append(RefEdge { from_id ← tid, target_id ← format_typed_id(KIND_FUN, init_fid), context ← "init" })
+    }
+
+    return gsig
+}
+
+fn extract_body_status(string kind, value ok_val, string opacity, string status) → string {
+    if kind ≡ KIND_FUN then return extract_fun_body_status(ok_val, status)
+
+    if kind ≡ KIND_TYPE then return extract_type_body_status(ok_val, status)
+
+    return extract_global_body_status(ok_val, opacity, status)
+}
+
+fn extract_entry(string kind, value raw_entry, int slot_index, RawTables tables, mut list<RefEdge> all_edges) → DeclEntry {
+    if raw_entry ⊨ none {
+        let string tid ← format_typed_id(kind, slot_index)
+        return DeclEntry { typed_id ← tid, kind ← kind, id ← slot_index, slot_index ← slot_index, path ← "", name_segments ← [], alias_paths ← [], origin ← "unknown", opacity ← "unknown", status ← "missing", error_reason ← "missing_slot", body_status ← "none", signature ← null, span ← null, referenced_ids ← [] }
+    }
+
+    let value err_val ← value.get(raw_entry, "Err")
+
+    if err_val ⊭ none then return extract_err_entry(kind, err_val, slot_index, tables)
+
+    let value ok_val ← value.get(raw_entry, "Ok")
+
+    if ok_val ⊭ map<string, value> {
+        let string tid ← format_typed_id(kind, slot_index)
+        return DeclEntry { typed_id ← tid, kind ← kind, id ← slot_index, slot_index ← slot_index, path ← "", name_segments ← [], alias_paths ← [], origin ← "unknown", opacity ← "unknown", status ← "error", error_reason ← "invalid_decl_entry", body_status ← "error", signature ← null, span ← null, referenced_ids ← [] }
+    }
+
+    let value id_val ← value.get(ok_val, "def_id")
+    let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot_index else slot_index
+    let string tid ← format_typed_id(kind, did)
+    let value item_meta ← value.get(ok_val, "item_meta")
+    let FormattedName fname ← format_name_segments(value.get(item_meta, "name"), tables)
+    let string origin ← extract_origin(item_meta)
+    let string opacity ← extract_opacity(item_meta)
+    let value meta_err_val ← value.get(item_meta, "has_errors")
+    let bool has_err ← meta_err_val ⊨ bool and meta_err_val ↦ bool ⊥ false
+    let string status ← when has_err then "error" else "ok"
+    let string ∪ none err_reason ← when has_err then "item_has_errors" else null
+    mut list<RefEdge> entry_edges ← []
+    let SignatureSummary sig ← extract_ok_details(kind, ok_val, tid, opacity, status, tables, mut entry_edges)
+    let string body_status ← extract_body_status(kind, ok_val, opacity, status)
+
+    for from entry_edges let edge {
+        all_edges.append(edge)
+    }
+
+    return DeclEntry { typed_id ← tid, kind ← kind, id ← did, slot_index ← slot_index, path ← fname.path, name_segments ← fname.segments, alias_paths ← fname.alias_paths, origin ← origin, opacity ← opacity, status ← status, error_reason ← err_reason, body_status ← body_status, signature ← sig, span ← extract_span(item_meta, tables), referenced_ids ← unique_sorted_targets(entry_edges) }
+}
+
+fn collect_decl_section(value translated, string field_name, string kind, RawTables tables, mut list<DeclEntry> entries, mut list<RefEdge> all_edges) → void {
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int idx ← 0
+
+    for from items let raw_entry {
+        entries.append(extract_entry(kind, raw_entry, idx, tables, mut all_edges))
+        idx ↑
+    }
+}
+
+fn register_path_key(mut map<string, list<string>> by_path, string key, string typed_id) → void {
+    if key.length() ≡ 0 then return
+
+    if by_path.has(key) {
+        mut list<string> existing ← by_path[key]
+        existing.append(typed_id)
+        by_path[key] ← existing
+    }
+    else {
+        by_path[key] ← [typed_id]
+    }
+}
+
+fn tally_entry(mut CountBuilder counts, DeclEntry entry) → void {
+    if entry.kind ≡ KIND_FUN {
+        counts.fun_count ↑
+    }
+    elif entry.kind ≡ KIND_TYPE {
+        counts.type_count ↑
+    }
+    else {
+        counts.global_count ↑
+    }
+
+    if entry.status ≡ "ok" {
+        counts.ok_count ↑
+    }
+    elif entry.status ≡ "skipped" {
+        counts.skipped_count ↑
+    }
+    elif entry.status ≡ "error" {
+        counts.error_count ↑
+    }
+    else {
+        counts.missing_count ↑
+    }
+
+    if entry.origin ≡ "local" {
+        counts.local_count ↑
+    }
+    elif entry.origin ≡ "foreign" {
+        counts.foreign_count ↑
+    }
+}
+
+fn pad_sort_num(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 20 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    if n ≺ 0 {
+        return "0§§"(zeros, digits)
+    }
+
+    return "1§§"(zeros, digits)
+}
+
+fn detect_dangling_refs(list<DeclEntry> entries, map<string, int> by_id, list<RefEdge> all_edges) → list<DanglingRef> {
+    mut map<string, bool> seen ← empty
+    mut list<DanglingRef> out ← []
+
+    for from all_edges let edge {
+        let string dedup_key ← "§|§|§"(edge.from_id, edge.target_id, edge.context)
+
+        if seen.has(dedup_key) then continue
+
+        if ¬ by_id.has(edge.target_id) {
+            seen[dedup_key] ← true
+            out.append(DanglingRef { from_id ← edge.from_id, target_id ← edge.target_id, context ← edge.context, reason ← "unknown_id" })
+            continue
+        }
+
+        let int target_idx ← by_id[edge.target_id]
+        let DeclEntry target_entry ← entries[target_idx]
+
+        if target_entry.status ≡ "missing" {
+            seen[dedup_key] ← true
+            out.append(DanglingRef { from_id ← edge.from_id, target_id ← edge.target_id, context ← edge.context, reason ← "missing_slot" })
+        }
+    }
+
+    return sort via asc from out let r {
+        return "§\t§\t§"(r.from_id, r.target_id, r.context)
+    }
+}
+
+fn detect_ambiguous_paths(map<string, list<string>> by_path) → list<AmbiguousPath> {
+    mut list<AmbiguousPath> out ← []
+    let list<string> keys ← sort via asc from by_path.keys()
+
+    for from keys let p {
+        let list<string> ids ← sort via asc from by_path[p]
+
+        if ids.length() ≻ 1 {
+            out.append(AmbiguousPath { path ← p, typed_ids ← ids })
+        }
+    }
+
+    return out
+}
+
+@ public
+fn build_index(value llbc_root) → DeclIndex {
+    let value translated ← value.get(llbc_root, "translated")
+    let RawTables tables ← build_raw_tables(translated)
+    mut list<DeclEntry> raw_entries ← []
+    mut list<RefEdge> all_edges ← []
+    collect_decl_section(translated, "fun_decls", KIND_FUN, tables, mut raw_entries, mut all_edges)
+    collect_decl_section(translated, "type_decls", KIND_TYPE, tables, mut raw_entries, mut all_edges)
+    collect_decl_section(translated, "global_decls", KIND_GLOBAL, tables, mut raw_entries, mut all_edges)
+    let list<DeclEntry> entries ← sort via asc from raw_entries let r {
+        return "§|§|§"(kind_rank(r.kind), pad_sort_num(r.id), pad_sort_num(r.slot_index))
+    }
+    mut map<string, int> by_id ← empty
+    mut map<string, list<string>> by_path ← empty
+    mut list<DuplicateId> raw_dups ← []
+    mut CountBuilder cb ← CountBuilder {}
+    mut int idx ← 0
+
+    for from entries let entry {
+        tally_entry(mut cb, entry)
+
+        if by_id.has(entry.typed_id) {
+            let int first_idx ← by_id[entry.typed_id]
+            let DeclEntry first_entry ← entries[first_idx]
+            raw_dups.append(DuplicateId { typed_id ← entry.typed_id, first_slot ← first_entry.slot_index, duplicate_slot ← entry.slot_index, first_path ← first_entry.path, duplicate_path ← entry.path })
+        }
+        else {
+            by_id[entry.typed_id] ← idx
+        }
+
+        if entry.path.length() ≻ 0 {
+            register_path_key(mut by_path, entry.path, entry.typed_id)
+        }
+
+        for from entry.alias_paths let alias_p {
+            if alias_p ≢ entry.path {
+                register_path_key(mut by_path, alias_p, entry.typed_id)
+            }
+        }
+
+        idx ↑
+    }
+
+    let list<DuplicateId> duplicate_ids ← sort via asc from raw_dups let r {
+        return "§\t§\t§"(r.typed_id, pad_sort_num(r.first_slot), pad_sort_num(r.duplicate_slot))
+    }
+    let list<DanglingRef> dangling_ids ← detect_dangling_refs(entries, by_id, all_edges)
+    let list<AmbiguousPath> ambiguous_paths ← detect_ambiguous_paths(by_path)
+    let DeclCounts counts ← DeclCounts { fun_count ← cb.fun_count, type_count ← cb.type_count, global_count ← cb.global_count, ok_count ← cb.ok_count, skipped_count ← cb.skipped_count, error_count ← cb.error_count, missing_count ← cb.missing_count, local_count ← cb.local_count, foreign_count ← cb.foreign_count }
+    return DeclIndex { entries ← entries, by_id ← by_id, by_path ← by_path, dangling_ids ← dangling_ids, duplicate_ids ← duplicate_ids, ambiguous_paths ← ambiguous_paths, counts ← counts }
+}
+
+@ public
+fn lookup_entry(DeclIndex idx, string typed_id) → DeclEntry ∪ none {
+    if ¬ idx.by_id.has(typed_id) then return null
+
+    let int pos ← idx.by_id[typed_id]
+    return idx.entries[pos]
+}
+
+fn is_typed_id_selector(string selector) → bool {
+    return selector.starts_with("fun:") or selector.starts_with("type:") or selector.starts_with("global:")
+}
+
+fn root_fail(string reason, string ∪ none item, string message) → RootResolution {
+    return RootResolution { resolved_ids ← [], error ← diagnostic.make_diagnostic("index", reason, item, null, message) }
+}
+
+fn validate_selected_entry(string selector, DeclEntry ∪ none found, string target_label) → diagnostic.Diagnostic ∪ none {
+    if found ≡ null {
+        return diagnostic.make_diagnostic("index", "dangling_id", selector, null, "requested root `§` resolved to missing identity `§`"(selector, target_label))
+    }
+
+    if found.status ≡ "missing" {
+        return diagnostic.make_diagnostic("index", "dangling_id", selector, null, "requested root `§` resolved to missing (null) slot `§`"(selector, target_label))
+    }
+
+    if found.status ≢ "ok" {
+        let string why ← when found.error_reason ≢ null then found.error_reason else found.status
+        return diagnostic.make_diagnostic("index", "unknown_root", selector, null, "requested root `§` (`§`) is unavailable (status: §, reason: §)"(selector, target_label, found.status, why))
+    }
+
+    return null
+}
+
+class OneRootResult {
+    let string ∪ none typed_id
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn one_root_ok(string typed_id) → OneRootResult {
+    return OneRootResult { typed_id ← typed_id, error ← null }
+}
+
+fn one_root_err(string reason, string selector, string message) → OneRootResult {
+    return OneRootResult { typed_id ← null, error ← diagnostic.make_diagnostic("index", reason, selector, null, message) }
+}
+
+fn resolve_one_root(DeclIndex idx, string selector) → OneRootResult {
+    if is_typed_id_selector(selector) {
+        let DeclEntry ∪ none found ← lookup_entry(idx, selector)
+
+        if found ≡ null {
+            return one_root_err("unknown_root", selector, "requested root `§` does not exist in declaration index"(selector))
+        }
+
+        let diagnostic.Diagnostic ∪ none err ← validate_selected_entry(selector, found, selector)
+
+        if err ≢ null then return OneRootResult { typed_id ← null, error ← err }
+
+        return one_root_ok(found.typed_id)
+    }
+
+    if ¬ idx.by_path.has(selector) {
+        return one_root_err("unknown_root", selector, "requested root `§` was not found in declaration index"(selector))
+    }
+
+    let list<string> matches ← sort via asc from idx.by_path[selector]
+
+    if matches.length() ≻ 1 {
+        return one_root_err("ambiguous_root", selector, "requested root `§` is ambiguous; matches distinct identities: §"(selector, matches.join(", ")))
+    }
+
+    let string target_id ← matches[0]
+    let DeclEntry ∪ none found ← lookup_entry(idx, target_id)
+    let diagnostic.Diagnostic ∪ none err ← validate_selected_entry(selector, found, target_id)
+
+    if err ≢ null then return OneRootResult { typed_id ← null, error ← err }
+
+    return one_root_ok(target_id)
+}
+
+@ public
+fn resolve_roots(DeclIndex idx, list<string> requested_roots) → RootResolution {
+    if idx.duplicate_ids.length() ≻ 0 {
+        let DuplicateId dup ← idx.duplicate_ids[0]
+        return root_fail("duplicate_identity", dup.typed_id, "duplicate declaration identity `§` at slots § and §"(dup.typed_id, dup.first_slot, dup.duplicate_slot))
+    }
+
+    mut list<string> resolved ← []
+
+    for from requested_roots let selector {
+        let OneRootResult result ← resolve_one_root(idx, selector)
+        let diagnostic.Diagnostic ∪ none err ← result.error
+
+        if err ≢ null {
+            return RootResolution { resolved_ids ← [], error ← err }
+        }
+
+        let string ∪ none tid ← result.typed_id
+
+        if tid ≢ null {
+            resolved.append(tid)
+        }
+    }
+
+    if idx.dangling_ids.length() ≻ 0 {
+        let DanglingRef dangling ← idx.dangling_ids[0]
+        return root_fail("dangling_id", dangling.target_id, "declaration `§` references dangling id `§` in § (reason: §)"(dangling.from_id, dangling.target_id, dangling.context, dangling.reason))
+    }
+
+    return RootResolution { resolved_ids ← resolved, error ← null }
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn opt_bool_value(bool ∪ none b) → value {
+    if b ≢ null then return b ↦ value
+
+    return null
+}
+
+fn opt_int_value(int ∪ none n) → value {
+    if n ≢ null then return n ↦ value
+
+    return null
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn span_to_value(DeclSpan ∪ none span) → value {
+    if span ≡ null then return null
+
+    mut map<string, value> obj ← empty
+    obj["file"] ← span.file ↦ value
+    obj["start_line"] ← span.start_line ↦ value
+    obj["start_col"] ← span.start_col ↦ value
+    obj["end_line"] ← span.end_line ↦ value
+    obj["end_col"] ← span.end_col ↦ value
+    return obj ↦ value
+}
+
+fn sig_to_value(SignatureSummary ∪ none sig) → value {
+    if sig ≡ null then return null
+
+    mut map<string, value> obj ← empty
+    obj["type_params"] ← sig.type_params ↦ value
+    obj["const_params"] ← sig.const_params ↦ value
+    obj["trait_clauses"] ← sig.trait_clauses ↦ value
+
+    if sig.kind ≡ KIND_FUN {
+        obj["inputs"] ← str_list_to_value(sig.inputs)
+        obj["output"] ← opt_str_value(sig.output)
+        obj["abi"] ← opt_str_value(sig.abi)
+        obj["is_unsafe"] ← opt_bool_value(sig.is_unsafe)
+        obj["is_variadic"] ← opt_bool_value(sig.is_variadic)
+    }
+    elif sig.kind ≡ KIND_TYPE {
+        obj["kind"] ← opt_str_value(sig.type_kind)
+    }
+    else {
+        obj["ty"] ← opt_str_value(sig.global_type)
+        obj["init_fun_id"] ← opt_int_value(sig.global_init_fun_id)
+        obj["global_kind"] ← opt_str_value(sig.global_kind)
+    }
+
+    return obj ↦ value
+}
+
+fn entry_to_value(DeclEntry entry) → value {
+    mut map<string, value> obj ← empty
+    obj["typed_id"] ← entry.typed_id ↦ value
+    obj["kind"] ← entry.kind ↦ value
+    obj["id"] ← entry.id ↦ value
+    obj["slot_index"] ← entry.slot_index ↦ value
+    obj["path"] ← entry.path ↦ value
+    obj["name_segments"] ← str_list_to_value(entry.name_segments)
+    obj["origin"] ← entry.origin ↦ value
+    obj["opacity"] ← entry.opacity ↦ value
+    obj["status"] ← entry.status ↦ value
+    obj["error_reason"] ← opt_str_value(entry.error_reason)
+    obj["body_status"] ← entry.body_status ↦ value
+    obj["signature"] ← sig_to_value(entry.signature)
+    obj["span"] ← span_to_value(entry.span)
+    obj["referenced_ids"] ← str_list_to_value(entry.referenced_ids)
+    return obj ↦ value
+}
+
+@ public
+fn inventory_to_value(DeclIndex idx) → value {
+    mut list<value> decl_values ← []
+
+    for from idx.entries let entry {
+        decl_values.append(entry_to_value(entry))
+    }
+
+    mut map<string, value> counts ← empty
+    counts["fun"] ← idx.counts.fun_count ↦ value
+    counts["type"] ← idx.counts.type_count ↦ value
+    counts["global"] ← idx.counts.global_count ↦ value
+    counts["ok"] ← idx.counts.ok_count ↦ value
+    counts["skipped"] ← idx.counts.skipped_count ↦ value
+    counts["error"] ← idx.counts.error_count ↦ value
+    counts["missing"] ← idx.counts.missing_count ↦ value
+    counts["local"] ← idx.counts.local_count ↦ value
+    counts["foreign"] ← idx.counts.foreign_count ↦ value
+    mut list<value> dangling_vals ← []
+
+    for from idx.dangling_ids let d {
+        mut map<string, value> dobj ← empty
+        dobj["from"] ← d.from_id ↦ value
+        dobj["target"] ← d.target_id ↦ value
+        dobj["context"] ← d.context ↦ value
+        dobj["reason"] ← d.reason ↦ value
+        dangling_vals.append(dobj ↦ value)
+    }
+
+    mut list<value> dup_vals ← []
+
+    for from idx.duplicate_ids let dup {
+        mut map<string, value> dobj ← empty
+        dobj["typed_id"] ← dup.typed_id ↦ value
+        dobj["first_slot"] ← dup.first_slot ↦ value
+        dobj["duplicate_slot"] ← dup.duplicate_slot ↦ value
+        dobj["first_path"] ← dup.first_path ↦ value
+        dobj["duplicate_path"] ← dup.duplicate_path ↦ value
+        dup_vals.append(dobj ↦ value)
+    }
+
+    mut map<string, value> anomalies ← empty
+    anomalies["dangling_ids"] ← dangling_vals ↦ value
+    anomalies["duplicate_ids"] ← dup_vals ↦ value
+    mut list<value> ambig_vals ← []
+
+    for from idx.ambiguous_paths let amb {
+        mut map<string, value> aobj ← empty
+        aobj["path"] ← amb.path ↦ value
+        aobj["typed_ids"] ← str_list_to_value(amb.typed_ids)
+        ambig_vals.append(aobj ↦ value)
+    }
+
+    mut map<string, value> root ← empty
+    root["declarations"] ← decl_values ↦ value
+    root["counts"] ← counts ↦ value
+    root["anomalies"] ← anomalies ↦ value
+    root["ambiguous_paths"] ← ambig_vals ↦ value
+    return root ↦ value
+}
+
+@ public
+fn inventory_to_json(DeclIndex idx) → string {
+    do {
+        let json doc ↤ inventory_to_value(idx)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize declaration inventory JSON: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./diagnostic"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+describe "declaration index" {
+    test "indexes nested paths, inherent methods, sparse IDs, and keeps same-spelled items distinct" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "files": [{"id": 0, "name": {"Local": "src/lib.rs"}}],
+    "trait_decls": [],
+    "target_information": [{"key": "aarch64-apple-darwin", "value": {"target_pointer_size": 8}}],
+    "runtime_checks": {"overflow_checks": true},
+    "type_decls": [
+      {"Ok": {"def_id": 10, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["Vec2", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 1, "col": 0}, "end": {"line": 4, "col": 1}}}}}, "kind": {"Struct": []}, "generics": {"types": [], "const_generics": [], "trait_clauses": []}}}
+    ],
+    "fun_decls": [
+      {"Ok": {"def_id": 2, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["norm", 0]}, "parent": {"Untagged": {"elem": {"Impl": {"Inherent": {"ty": {"Untagged": {"Adt": {"id": 10, "builtin": null}}}}}}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}}}}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 6, "col": 4}, "end": {"line": 8, "col": 5}}}}}, "signature": {"abi": "Rust", "inputs": [{"Untagged": {"Adt": {"id": 10, "builtin": null}}}], "output": {"Untagged": {"Scalar": {"Float": "F64"}}}, "is_unsafe": false, "is_variadic": false}, "generics": {"types": [], "const_generics": [], "trait_clauses": []}, "body": {"Structured": {"locals": {}, "body": {}}}}},
+      null,
+      {"Ok": {"def_id": 9, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["norm", 0]}, "parent": {"Untagged": {"elem": {"Impl": {"Inherent": {"ty": {"Untagged": {"Adt": {"id": 10, "builtin": null}}}}}}, "parent": {"Untagged": {"elem": {"Ident": ["math", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}}}}}, "span": {"Untagged": {"data": {"file_id": 0, "beg": {"line": 11, "col": 4}, "end": {"line": 13, "col": 5}}}}}, "signature": {"abi": "Rust", "inputs": [{"Untagged": {"Adt": {"id": 10, "builtin": null}}}], "output": {"Untagged": {"Scalar": {"Float": "F32"}}}, "is_unsafe": false, "is_variadic": false}, "generics": {"types": [], "const_generics": [], "trait_clauses": []}, "body": "Opaque"}}
+    ],
+    "global_decls": [
+      {"Ok": {"def_id": 5, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["SCALE", 0]}, "parent": {"Untagged": {"elem": {"Ident": ["demo", 0]}, "parent": null}}}}, "span": null}, "ty": {"Untagged": {"Scalar": {"Float": "F64"}}}, "init": 2, "generics": {"types": [], "const_generics": [], "trait_clauses": []}}}
+    ]
+  }
+}»
+        let DeclIndex idx ← build_index(parse_doc(raw))
+        assert idx.counts.fun_count ≡ 3
+        assert idx.counts.type_count ≡ 1
+        assert idx.counts.global_count ≡ 1
+        assert idx.counts.missing_count ≡ 1
+        assert idx.dangling_ids.length() ≡ 0
+        assert idx.duplicate_ids.length() ≡ 0
+        assert idx.ambiguous_paths.length() ≡ 2
+        let DeclEntry ∪ none f2 ← lookup_entry(idx, "fun:2")
+        assert f2 ≢ null
+
+        if f2 ≢ null {
+            assert f2.path ≡ "demo::math::<impl demo::math::Vec2>::norm"
+            assert f2.body_status ≡ "structured"
+            assert f2.origin ≡ "local"
+            assert f2.referenced_ids.length() ≡ 1
+            assert f2.referenced_ids[0] ≡ "type:10"
+        }
+
+        let DeclEntry ∪ none f9 ← lookup_entry(idx, "fun:9")
+        assert f9 ≢ null
+
+        if f9 ≢ null {
+            assert f9.body_status ≡ "opaque"
+        }
+
+        let RootResolution ambig ← resolve_roots(idx, ["demo::math::Vec2::norm"])
+        let diagnostic.Diagnostic ∪ none aerr ← ambig.error
+        assert aerr ≢ null
+
+        if aerr ≢ null {
+            assert aerr.reason ≡ "ambiguous_root"
+            assert (aerr.item ⁇ "") ≡ "demo::math::Vec2::norm"
+        }
+
+        let RootResolution exact ← resolve_roots(idx, ["fun:2"])
+        assert exact.error ⊨ none
+        assert exact.resolved_ids.length() ≡ 1
+        assert exact.resolved_ids[0] ≡ "fun:2"
+    }
+
+    test "detects dangling references and duplicate identities" {
+        let string dangling_raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["bad", 0]}, "parent": null}}}, "signature": {"inputs": [{"Untagged": {"Adt": {"id": 99, "builtin": null}}}], "output": null}, "generics": {}, "body": "Opaque"}}
+    ]
+  }
+}»
+        let DeclIndex d_idx ← build_index(parse_doc(dangling_raw))
+        assert d_idx.dangling_ids.length() ≡ 1
+        assert d_idx.dangling_ids[0].from_id ≡ "fun:0"
+        assert d_idx.dangling_ids[0].target_id ≡ "type:99"
+        let RootResolution d_res ← resolve_roots(d_idx, ["bad"])
+        let diagnostic.Diagnostic ∪ none d_err ← d_res.error
+        assert d_err ≢ null
+
+        if d_err ≢ null {
+            assert d_err.reason ≡ "dangling_id"
+        }
+
+        let string dup_raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 7, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["a", 0]}, "parent": null}}}, "signature": {}, "generics": {}, "body": "Opaque"}},
+      {"Ok": {"def_id": 7, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["b", 0]}, "parent": null}}}, "signature": {}, "generics": {}, "body": "Opaque"}}
+    ]
+  }
+}»
+        let DeclIndex dup_idx ← build_index(parse_doc(dup_raw))
+        assert dup_idx.duplicate_ids.length() ≡ 1
+        assert dup_idx.duplicate_ids[0].typed_id ≡ "fun:7"
+        let RootResolution dup_res ← resolve_roots(dup_idx, ["a"])
+        let diagnostic.Diagnostic ∪ none dup_err ← dup_res.error
+        assert dup_err ≢ null
+
+        if dup_err ≢ null {
+            assert dup_err.reason ≡ "duplicate_identity"
+        }
+    }
+
+    test "keeps unused skipped and error entries visible without poisoning valid roots" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["good", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": {"Untagged": {"Scalar": {"Integer": {"Signed": "I32"}}}}}, "generics": {}, "body": {"Structured": {}}}},
+      {"Err": {"name": {"Untagged": {"elem": {"Ident": ["unused_skip", 0]}, "parent": null}}, "reason": "NotUsed"}},
+      {"Err": {"name": {"Untagged": {"elem": {"Ident": ["unused_err", 0]}, "parent": null}}, "reason": "InternalError"}}
+    ]
+  }
+}»
+        let DeclIndex idx ← build_index(parse_doc(raw))
+        assert idx.counts.ok_count ≡ 1
+        assert idx.counts.skipped_count ≡ 1
+        assert idx.counts.error_count ≡ 1
+        let DeclEntry ∪ none e1 ← lookup_entry(idx, "fun:1")
+        assert e1 ≢ null
+
+        if e1 ≢ null {
+            assert e1.status ≡ "skipped"
+            assert (e1.error_reason ⁇ "") ≡ "NotUsed"
+        }
+
+        let DeclEntry ∪ none e2 ← lookup_entry(idx, "fun:2")
+        assert e2 ≢ null
+
+        if e2 ≢ null {
+            assert e2.status ≡ "error"
+            assert (e2.error_reason ⁇ "") ≡ "InternalError"
+            assert e2.body_status ≡ "error"
+        }
+
+        let RootResolution res ← resolve_roots(idx, ["good"])
+        assert res.error ⊨ none
+        assert res.resolved_ids.length() ≡ 1
+        assert res.resolved_ids[0] ≡ "fun:0"
+    }
+}

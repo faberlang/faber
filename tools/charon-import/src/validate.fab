@@ -58,6 +58,7 @@ class ValidatedInput {
 @ public
 class ValidationResult {
     let ValidatedInput ∪ none summary
+    let value ∪ none llbc_tree
     let diagnostic.Diagnostic ∪ none error
     let int exit_code
 }
@@ -115,7 +116,7 @@ class RecordCheck {
 
 fn fail_result(string stage, string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → ValidationResult {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, item, source, message)
-    return ValidationResult { summary ← null, error ← diag, exit_code ← exit_code }
+    return ValidationResult { summary ← null, llbc_tree ← null, error ← diag, exit_code ← exit_code }
 }
 
 fn load_fail(string stage, string reason, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → LoadedJson {
@@ -970,7 +971,7 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
     let LoadedJson llbc ← read_bounded_json(input_path, max_bytes, max_depth, "LLBC input", true)
 
     if llbc.error ⊭ none {
-        return ValidationResult { summary ← null, error ← llbc.error, exit_code ← llbc.exit_code }
+        return ValidationResult { summary ← null, llbc_tree ← null, error ← llbc.error, exit_code ← llbc.exit_code }
     }
 
     let value ∪ none llbc_tree ← llbc.tree
@@ -982,7 +983,7 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
     let LlbcFacts facts ← validate_llbc_document(llbc_tree)
 
     if facts.error ⊭ none {
-        return ValidationResult { summary ← null, error ← facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+        return ValidationResult { summary ← null, llbc_tree ← null, error ← facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
     }
 
     mut string ∪ none schema_ver ← null
@@ -992,7 +993,7 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
         let LoadedJson rec ← read_bounded_json(record_path, max_bytes, max_depth, "provenance record", false)
 
         if rec.error ⊭ none {
-            return ValidationResult { summary ← null, error ← rec.error, exit_code ← rec.exit_code }
+            return ValidationResult { summary ← null, llbc_tree ← null, error ← rec.error, exit_code ← rec.exit_code }
         }
 
         let value ∪ none rec_tree ← rec.tree
@@ -1004,7 +1005,7 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
         let RecordCheck rec_check ← validate_against_record(rec_tree, facts, llbc.byte_length, llbc.sha256, roots)
 
         if rec_check.error ⊭ none {
-            return ValidationResult { summary ← null, error ← rec_check.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+            return ValidationResult { summary ← null, llbc_tree ← null, error ← rec_check.error, exit_code ← diagnostic.EXIT_DATA_ERR }
         }
 
         schema_ver ← rec_check.schema_version
@@ -1012,7 +1013,7 @@ fn validate_inputs(string input_path, string ∪ none record_path, list<string> 
     }
 
     let ValidatedInput summary ← ValidatedInput { input_kind ← "object", charon_version ← facts.charon_version, schema_version ← schema_ver, target ← facts.target, pointer_width ← facts.pointer_width, overflow_checks ← facts.overflow_checks, fun_decl_count ← facts.fun_decl_count, type_decl_count ← facts.type_decl_count, byte_length ← llbc.byte_length, max_depth_seen ← llbc.max_depth_seen, sha256 ← llbc.sha256, digest_verified ← digest_verified }
-    return ValidationResult { summary ← summary, error ← null, exit_code ← diagnostic.EXIT_OK }
+    return ValidationResult { summary ← summary, llbc_tree ← llbc_tree, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
 +++ faber test
