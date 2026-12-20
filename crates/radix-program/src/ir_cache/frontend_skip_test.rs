@@ -36,6 +36,7 @@ fn sample_scalar_interface(name: &str, with_device_kernel: bool) -> FileInterfac
             optional: false,
             sponte: false,
             axis: false,
+            has_default: false,
         }],
         ret: Box::new(InterfaceTypeSnapshot::SizedNumeric(
             Primitive::Int,
@@ -237,7 +238,10 @@ fn device_source_bodies_has_kernels_distinguishes_empty_and_real_kernels() {
 fn library_facts_digest_detects_tampering() {
     let mut has_kernels = BTreeMap::new();
     has_kernels.insert("/vendor/extlib/src/badge.fab".to_owned(), false);
-    let mut facts = FrontendSkipLibraryFacts::build(Vec::new(), Vec::new(), has_kernels).unwrap();
+    let mut has_comptime = BTreeMap::new();
+    has_comptime.insert("/vendor/extlib/src/badge.fab".to_owned(), false);
+    let mut facts =
+        FrontendSkipLibraryFacts::build(Vec::new(), Vec::new(), has_kernels, has_comptime).unwrap();
     assert!(facts.verify_digest().is_ok());
 
     facts
@@ -247,6 +251,92 @@ fn library_facts_digest_detects_tampering() {
         facts.verify_digest(),
         Err(FrontendSkipMissReason::LibraryFactsDigestMismatch { .. })
     ));
+
+    facts
+        .library_has_device_kernels
+        .insert("/vendor/extlib/src/badge.fab".to_owned(), false);
+    facts
+        .library_has_comptime
+        .insert("/vendor/extlib/src/badge.fab".to_owned(), true);
+    assert!(matches!(
+        facts.verify_digest(),
+        Err(FrontendSkipMissReason::LibraryFactsDigestMismatch { .. })
+    ));
+}
+
+#[test]
+fn defaulted_callable_params_are_excluded_from_frontend_skip() {
+    let pkg = sample_pkg();
+    let mod_id = LogicalModuleId::new(pkg, "src/core/leaf.fab").unwrap();
+
+    // Explicit `has_default = true` (even alongside `sponte = true`) must be rejected.
+    let mut iface_sponte_default = sample_scalar_interface("leaf_sel", false);
+    if let Some(FileExport {
+        kind: FileExportKind::Function(callable),
+        ..
+    }) = iface_sponte_default.exports.get_mut("leaf_sel")
+    {
+        callable.params[0].optional = true;
+        callable.params[0].sponte = true;
+        callable.params[0].has_default = true;
+    }
+    let summary_sponte_default =
+        DeclarationSummary::from_file_interface(mod_id.clone(), &iface_sponte_default).unwrap();
+    assert!(
+        summary_has_generic_or_default(&summary_sponte_default),
+        "sponte + default param must be excluded from F2 skip"
+    );
+
+    // Defensive check: `optional && !sponte` must still be rejected even when `has_default == false`.
+    let mut iface_legacy_default = sample_scalar_interface("leaf_sel", false);
+    if let Some(FileExport {
+        kind: FileExportKind::Function(callable),
+        ..
+    }) = iface_legacy_default.exports.get_mut("leaf_sel")
+    {
+        callable.params[0].optional = true;
+        callable.params[0].sponte = false;
+        callable.params[0].has_default = false;
+    }
+    let summary_legacy_default =
+        DeclarationSummary::from_file_interface(mod_id, &iface_legacy_default).unwrap();
+    assert!(
+        summary_has_generic_or_default(&summary_legacy_default),
+        "optional && !sponte param must be excluded from F2 skip"
+    );
+}
+
+#[test]
+fn library_facts_digest_includes_comptime_and_summary() {
+    let lib_pkg = PackageInstanceId::new("extlib", "0.2.0", "library").unwrap();
+    let lib_mod = LogicalModuleId::new(lib_pkg, "sub/helper.fab").unwrap();
+    let lib_iface = sample_scalar_interface("help", false);
+    let lib_summary = DeclarationSummary::from_file_interface(lib_mod, &lib_iface).unwrap();
+
+    let mut has_kernels = BTreeMap::new();
+    has_kernels.insert("/vendor/extlib/src/sub/helper.fab".to_owned(), false);
+    let mut has_comptime = BTreeMap::new();
+    has_comptime.insert("/vendor/extlib/src/sub/helper.fab".to_owned(), true);
+
+    let facts = FrontendSkipLibraryFacts::build(
+        Vec::new(),
+        vec![lib_summary.clone()],
+        has_kernels.clone(),
+        has_comptime,
+    )
+    .unwrap();
+    assert!(facts.verify_digest().is_ok());
+    assert!(facts.compute_digest().is_ok());
+
+    let mut no_comptime = BTreeMap::new();
+    no_comptime.insert("/vendor/extlib/src/sub/helper.fab".to_owned(), false);
+    let facts_clean =
+        FrontendSkipLibraryFacts::build(Vec::new(), vec![lib_summary], has_kernels, no_comptime)
+            .unwrap();
+    assert_ne!(
+        facts.facts_digest, facts_clean.facts_digest,
+        "library_has_comptime must affect facts_digest"
+    );
 }
 
 #[test]

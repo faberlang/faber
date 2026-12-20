@@ -90,6 +90,7 @@ fn ordinary_imports_without_linked_bodies_are_declined_in_lane_calls() {
                 optional: false,
                 sponte: false,
                 axis: false,
+                has_default: false,
             }],
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,

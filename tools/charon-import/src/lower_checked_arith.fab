@@ -672,6 +672,20 @@ fn invalidate_slot_facts(mut CheckedContext ctx, int lid) → void {
 
         ctx.verified_tuples ← next
     }
+
+    if ctx.pending_zero.keys().length() ≻ 0 {
+        mut map<string, PendingZeroCheck> next_zero ← empty
+
+        for from ctx.pending_zero.keys() let k {
+            let PendingZeroCheck pz ← ctx.pending_zero[k]
+
+            if pz.flag_slot_id ≢ lid and pz.rhs_local_id ≢ lid {
+                next_zero[k] ← pz
+            }
+        }
+
+        ctx.pending_zero ← next_zero
+    }
 }
 
 fn is_trivial_unwind_kind(string s) → bool {
@@ -2067,6 +2081,41 @@ describe "checked arithmetic negative refusals" {
         if res.error ≢ null {
             assert res.error.stage ≡ lower_scalar.STAGE_LOWER
             assert res.error.reason ≡ "mixed_width_arithmetic"
+        }
+    }
+
+    test "refuses stale pending_zero after divisor is overwritten" {
+        let string t_u32 ← ty_int("Unsigned", "U32")
+        let string t_bool ← «{"Untagged":{"Scalar":"Bool"}}»
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"name":null,"ty":§}»(t_u32, t_u32, t_u32, t_bool)
+        let string zero ← «{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U32","0"]}},"ty":§}}}»(t_u32)
+        let string stmts ← «{"id":1,"kind":{"Assign":[{"kind":{"Local":3},"ty":§},{"BinaryOp":["Eq",{"Copy":{"kind":{"Local":2},"ty":§}},§]}]}},{"id":2,"kind":{"Assign":[{"kind":{"Local":2},"ty":§},{"Use":§}]}},{"id":3,"kind":{"Assert":{"assert":{"cond":{"Move":{"kind":{"Local":3},"ty":§}},"expected":false,"check_kind":{"RemainderByZero":"U32"}},"on_failure":"Panic","on_unwind":{"statements":[{"kind":"UnwindResume"}]}}}},{"id":4,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":[{"Rem":"UB"},{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":5,"kind":"Return"}»(t_bool, t_u32, zero, t_u32, zero, t_bool, t_u32, t_u32, t_u32)
+        let string doc ← mk_fun_wrap("stale_divisor", "§,§"(t_u32, t_u32), t_u32, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "unsupported_assert"
+        }
+    }
+
+    test "refuses stale pending_zero after flag slot is overwritten" {
+        let string t_u32 ← ty_int("Unsigned", "U32")
+        let string t_bool ← «{"Untagged":{"Scalar":"Bool"}}»
+        let string locals ← «{"index":0,"name":null,"ty":§},{"index":1,"name":"a","ty":§},{"index":2,"name":"b","ty":§},{"index":3,"name":null,"ty":§}»(t_u32, t_u32, t_u32, t_bool)
+        let string zero ← «{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U32","0"]}},"ty":§}}}»(t_u32)
+        let string false_val ← «{"Const":{"Untagged":{"kind":{"Bool":false},"ty":§}}}»(t_bool)
+        let string stmts ← «{"id":1,"kind":{"Assign":[{"kind":{"Local":3},"ty":§},{"BinaryOp":["Eq",{"Copy":{"kind":{"Local":2},"ty":§}},§]}]}},{"id":2,"kind":{"Assign":[{"kind":{"Local":3},"ty":§},{"Use":§}]}},{"id":3,"kind":{"Assert":{"assert":{"cond":{"Move":{"kind":{"Local":3},"ty":§}},"expected":false,"check_kind":{"RemainderByZero":"U32"}},"on_failure":"Panic","on_unwind":{"statements":[{"kind":"UnwindResume"}]}}}},{"id":4,"kind":{"Assign":[{"kind":{"Local":0},"ty":§},{"BinaryOp":[{"Rem":"UB"},{"Copy":{"kind":{"Local":1},"ty":§}},{"Copy":{"kind":{"Local":2},"ty":§}}]}]}},{"id":5,"kind":"Return"}»(t_bool, t_u32, zero, t_bool, false_val, t_bool, t_u32, t_u32, t_u32)
+        let string doc ← mk_fun_wrap("stale_flag", "§,§"(t_u32, t_u32), t_u32, locals, 2, stmts, "")
+        let CheckedLowerResult res ← lower_one(doc, "fun:0")
+        assert ¬ res.ok
+        assert res.error ≢ null
+
+        if res.error ≢ null {
+            assert res.error.stage ≡ lower_scalar.STAGE_LOWER
+            assert res.error.reason ≡ "unsupported_assert"
         }
     }
 }

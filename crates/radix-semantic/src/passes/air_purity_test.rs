@@ -1405,6 +1405,7 @@ fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInt
                 optional: false,
                 sponte: false,
                 axis: false,
+                has_default: false,
             }],
             ret: Box::new(f32_snap.clone()),
             err: None,
@@ -1431,6 +1432,7 @@ fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInt
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
                 InterfaceParam {
                     ty: f32_snap.clone(),
@@ -1438,6 +1440,7 @@ fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInt
                     optional: false,
                     sponte: false,
                     axis: false,
+                    has_default: false,
                 },
             ],
             ret: Box::new(f32_snap),
