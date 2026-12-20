@@ -499,6 +499,10 @@ pub struct CheckArgs {
     #[command(flatten)]
     pub routing: PackageRoutingArgs,
 
+    /// Disable reading from or writing to the opt-in local IR cache for this invocation.
+    #[arg(long = "no-ir-cache")]
+    pub no_ir_cache: bool,
+
     /// Compilation target to check against: reports the refusals a build or
     /// emit for this target would give, writing nothing. Without it, a
     /// package manifest's declared `[build] target` is checked when present.

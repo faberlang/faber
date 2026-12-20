@@ -23,6 +23,8 @@ mod check_air;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "check_air_test.rs"]
 mod check_air_test;
+#[cfg(feature = "hir-fhir")]
+mod check_ir_cache;
 mod check_library;
 #[cfg(test)]
 #[path = "check_library_test.rs"]
@@ -1436,19 +1438,36 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         } else {
             check_target_refusals
         };
+        #[cfg(feature = "hir-fhir")]
+        let check_cache_mode = check_ir_cache::check_cache_mode(package_shaped, &args, stdin_input);
+        let check_command = CheckCommand {
+            device_mode: kernel.device_mode,
+            input: args.input,
+            package: args.routing.package,
+            permissive: args.permissive,
+            diagnostic_policy,
+            diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
+            diagnostics_locale_pack: None,
+            locale: args.source.locale,
+            diagnostics_locale: args.diagnostics.diagnostics_locale,
+            edition: cli_edition,
+        };
+        #[cfg(feature = "hir-fhir")]
+        if let Some(cache_mode) = check_cache_mode
+            && check_ir_cache::try_cmd_check_package_cached(
+                cache_mode,
+                &check_command,
+                args.complexity_budget,
+                args.kernel_complexity_budget,
+                check_target,
+                Some(refusal_step),
+                kernel,
+            )
+        {
+            return;
+        }
         package::cmd_check_package_with_routing(
-            &CheckCommand {
-                device_mode: kernel.device_mode,
-                input: args.input,
-                package: args.routing.package,
-                permissive: args.permissive,
-                diagnostic_policy,
-                diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
-                diagnostics_locale_pack: None,
-                locale: args.source.locale,
-                diagnostics_locale: args.diagnostics.diagnostics_locale,
-                edition: cli_edition,
-            },
+            &check_command,
             args.complexity_budget,
             args.kernel_complexity_budget,
             args.lower,

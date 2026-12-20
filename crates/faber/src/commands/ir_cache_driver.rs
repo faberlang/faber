@@ -74,10 +74,10 @@ use super::phase_counts;
 pub(super) const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
 
 /// Default package version used when a package has no `faber.toml` manifest.
-const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
+pub(super) const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
 
 /// Default Faber source edition used when a package has no `faber.toml` manifest.
-const DEFAULT_PACKAGE_EDITION: &str = "balbus";
+pub(super) const DEFAULT_PACKAGE_EDITION: &str = "balbus";
 
 /// Parse an optional raw `FABER_IR_CACHE` value using the same truthy set as
 /// [`CacheControlMode::from_env_value`].
@@ -250,11 +250,20 @@ pub(super) fn producer_build_identity() -> Option<String> {
         .map(|sha| format!("git:{sha}"))
 }
 
+/// Package-local v1 IR cache subtree isolated for `faber check` (`<package_root>/target/faber/ir/v1/check`).
+///
+/// Keeping `check` in its own subtree beside `generations/` and `outputs/` prevents `faber check`
+/// and `faber build`/`emit --target wasm` from clobbering each other's generation head pointer.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn check_cache_store_root(package_root: &Path) -> PathBuf {
+    cache_store_root(package_root).join("check")
+}
+
 /// Pinned baseline generation metadata backing per-module transport reuse (`#338`).
 #[cfg(feature = "hir-fhir")]
 pub(super) struct PinnedTransportReuseBaseline {
-    pinned: radix::program::ir_cache::PinnedGeneration,
-    admission_record: radix::program::ir_cache::PersistedPackageAdmissionRecord,
+    pub(super) pinned: radix::program::ir_cache::PinnedGeneration,
+    pub(super) admission_record: radix::program::ir_cache::PersistedPackageAdmissionRecord,
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -368,6 +377,30 @@ impl TransportReuseSession {
         self.expose_module_digests
     }
 
+    /// Construct a transport reuse session with an explicit baseline and parameters (used by `faber check`).
+    pub(super) fn new_with_baseline(
+        baseline: Option<PinnedTransportReuseBaseline>,
+        policy_digest: Sha256Hex,
+        encoding: PayloadEncoding,
+        hir_schema_version: u32,
+        host_float_widen: bool,
+        supports_rational: bool,
+    ) -> Self {
+        Self {
+            baseline,
+            policy_digest,
+            encoding,
+            hir_schema_version,
+            wire_shape_hash: radix_hir_fhir::wire_shape_hash(),
+            host_float_widen,
+            init_mode: HirInitMode::Eager,
+            supports_rational,
+            carriage_mode: ProviderCarriageMode::OmitCarried,
+            expose_module_digests: false,
+            provider_digest_memo: BTreeMap::new(),
+        }
+    }
+
     /// Compute complete [`TransportReuseEvidence`] for one freshly analyzed module.
     pub(super) fn compute_module_evidence(
         &mut self,
@@ -452,7 +485,26 @@ fn open_baseline_metadata(
     supports_rational: bool,
     allow_warning_bearing: bool,
 ) -> Option<PinnedTransportReuseBaseline> {
-    let store = GenerationStore::new(cache_store_root(package_root));
+    open_baseline_metadata_at(
+        &cache_store_root(package_root),
+        package_id,
+        route,
+        policy_digest,
+        supports_rational,
+        allow_warning_bearing,
+    )
+}
+
+#[cfg(feature = "hir-fhir")]
+pub(super) fn open_baseline_metadata_at(
+    store_root: &Path,
+    package_id: &PackageInstanceId,
+    route: PackageRouteKind,
+    policy_digest: &Sha256Hex,
+    supports_rational: bool,
+    allow_warning_bearing: bool,
+) -> Option<PinnedTransportReuseBaseline> {
+    let store = GenerationStore::new(store_root.to_path_buf());
     let managed = ManagedCache::new(
         store,
         CacheControlMode::Enabled,
@@ -724,6 +776,61 @@ pub(super) struct ReplayedDiagnosticsBundle {
     pub(super) error_count: usize,
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) warning_count: usize,
+}
+
+/// Reconstruct raw [`radix::module::diagnostics::Diagnostic`] values from a pinned generation's
+/// verified [`DiagnosticReplayRecord`], returning `(diagnostics, has_errors)`.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn replay_diagnostic_list_from_pinned(
+    pinned: &radix::program::ir_cache::PinnedGeneration,
+    admission_record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+    package_root: &Path,
+    config: &radix::Config,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+    require_fix_preservation: bool,
+) -> Result<Option<(Vec<radix::module::diagnostics::Diagnostic>, bool)>, String> {
+    let record = match load_diagnostic_replay_record(pinned, admission_record) {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            if !admission_record.admission.warning_free
+                || admission_record.admission.warning_count > 0
+            {
+                return Err(
+                    "warning-bearing cached generation is missing its diagnostic replay record"
+                        .to_owned(),
+                );
+            }
+            return Ok(None);
+        }
+        Err(reason) => return Err(reason.to_string()),
+    };
+    let mut live_sources = BTreeMap::new();
+    for source_path in record.modules.keys() {
+        let full_path = package_root.join(source_path);
+        let text = std::fs::read_to_string(&full_path)
+            .map_err(|err| format!("cannot read `{source_path}` for diagnostic replay: {err}"))?;
+        live_sources.insert(source_path.clone(), text);
+    }
+    let live_policy = DiagnosticReplayPolicy::from_config(config);
+    let clean_failures = ProviderFailureState::clean();
+    let request = DiagnosticReplayRequest {
+        live_policy: &live_policy,
+        live_sources: &live_sources,
+        live_provider_failures: &clean_failures,
+        live_deprecation_states: None,
+        live_scoped_policies: None,
+        require_fix_preservation,
+    };
+    match replay_diagnostics_for_hit(&record, &request, locale_pack) {
+        DiagnosticReplayOutcome::Hit(hit) => Ok(Some((hit.diagnostics, hit.has_errors))),
+        DiagnosticReplayOutcome::Miss(reasons) => {
+            let reason = reasons.first().map_or_else(
+                || "diagnostic replay mismatch".to_owned(),
+                ToString::to_string,
+            );
+            Err(reason)
+        }
+    }
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -1226,7 +1333,7 @@ pub(super) fn prescan_library_imports(
 }
 
 #[cfg(feature = "hir-fhir")]
-fn pre_prepare_inputs_match(
+pub(super) fn pre_prepare_inputs_match(
     pre: &PackageInputFingerprint,
     initial: &PackageInputFingerprint,
 ) -> bool {
@@ -1533,7 +1640,7 @@ fn publish_after_cold_prepare_inner(
 /// from sibling cache subtrees such as `outputs/`), deduplicating already-present verified blobs
 /// and invoking [`collect_garbage`] once before refusing publication.
 #[cfg(feature = "hir-fhir")]
-fn ensure_publish_budget<'a>(
+pub(super) fn ensure_publish_budget<'a>(
     store: &GenerationStore,
     budget: StorageBudget,
     extra_bytes: u64,
@@ -1843,7 +1950,7 @@ fn map_tier(tier: Tier) -> ArtifactTier {
 }
 
 #[cfg(feature = "hir-fhir")]
-fn build_reuse_request(
+pub(super) fn build_reuse_request(
     cache_enabled: bool,
     target: &str,
     route: PackageRouteKind,
@@ -2012,7 +2119,7 @@ fn build_effective_policy(
 }
 
 #[cfg(feature = "hir-fhir")]
-fn observed_imports_from_fingerprint(
+pub(super) fn observed_imports_from_fingerprint(
     package_root: &Path,
     fingerprint: &PackageInputFingerprint,
 ) -> Vec<ObservedImport> {
@@ -2413,9 +2520,177 @@ pub(super) fn try_analyze_with_frontend_skip(
 }
 
 #[cfg(feature = "hir-fhir")]
-enum SkippedReplayError {
+pub(super) enum SkippedReplayError {
     Fallback(String),
     PromotedError(Failure),
+}
+
+/// Replay raw [`radix::module::diagnostics::Diagnostic`] values for skipped/reloaded modules
+/// during an incremental `faber check` run, returning `(diagnostics, updated_replay_record)`.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn replay_diagnostic_list_for_skipped_units(
+    baseline_replay: Option<&DiagnosticReplayRecord>,
+    incremental: &radix::program::analyze::IncrementalPackageProgram,
+    config: &radix::Config,
+    locale_pack: Option<&radix::module::locale::LocalePack>,
+) -> Result<
+    (
+        Vec<radix::module::diagnostics::Diagnostic>,
+        Option<DiagnosticReplayRecord>,
+    ),
+    String,
+> {
+    use radix::program::analyze::IncrementalPackageNode;
+
+    let Some(baseline_record) = baseline_replay else {
+        return Ok((Vec::new(), None));
+    };
+    if !baseline_record.suppressed_facts_complete
+        || baseline_record.provider_failures.has_failures()
+        || baseline_record
+            .provider_failures
+            .untracked_dependencies_observed
+        || baseline_record.error_count() > 0
+    {
+        return Err("baseline diagnostic replay record is incomplete".to_owned());
+    }
+    let live_policy = DiagnosticReplayPolicy::from_config(config);
+    if live_policy.may_suppress() {
+        return Err("live diagnostic policy may suppress warnings".to_owned());
+    }
+    if baseline_record.producer_policy.edition != live_policy.edition
+        || !baseline_record
+            .producer_policy
+            .lint_budgets_match(&live_policy)
+    {
+        return Err("baseline diagnostic replay policy mismatch".to_owned());
+    }
+
+    let root = &incremental.spec.package_root;
+    let mut skipped_sources = BTreeSet::new();
+    let mut skipped_live_sources = BTreeMap::new();
+    let mut all_modules = BTreeMap::new();
+
+    for node in incremental.nodes.values() {
+        let (path, is_skipped, scoped_policies) = match node {
+            IncrementalPackageNode::Skipped(skipped)
+            | IncrementalPackageNode::ReloadedLazy(skipped) => (&skipped.path, true, None),
+            IncrementalPackageNode::Analyzed(analyzed) => (
+                &analyzed.path,
+                false,
+                Some(&analyzed.analysis.scoped_policies),
+            ),
+        };
+        let Ok(rel_path) = path.strip_prefix(root) else {
+            return Err("incremental module path escapes package root".to_owned());
+        };
+        let rel = rel_path.to_string_lossy().replace('\\', "/");
+        let source_text = std::fs::read_to_string(path)
+            .map_err(|err| format!("cannot read `{rel}` for diagnostic replay: {err}"))?;
+        if is_skipped {
+            let Some(base_state) = baseline_record.modules.get(&rel) else {
+                return Err(format!(
+                    "baseline diagnostic replay missing skipped module `{rel}`"
+                ));
+            };
+            skipped_sources.insert(rel.clone());
+            skipped_live_sources.insert(rel.clone(), source_text);
+            all_modules.insert(rel, base_state.clone());
+        } else {
+            let recorded_scopes: Vec<RecordedScopedPolicy> = scoped_policies
+                .into_iter()
+                .flatten()
+                .map(RecordedScopedPolicy::from_semantic)
+                .collect();
+            if recorded_scopes
+                .iter()
+                .any(|scope| scope.level == RecordedDirectiveLevel::Allow)
+            {
+                return Err(format!(
+                    "fresh module `{rel}` introduces scoped allow directive"
+                ));
+            }
+            let has_deprecated_decls = source_text.contains("@ faber deprecated");
+            let deprecation = RecordedDeprecationState::build(
+                &live_policy.edition,
+                Vec::new(),
+                has_deprecated_decls,
+            );
+            all_modules.insert(
+                rel.clone(),
+                ModuleDiagnosticState {
+                    source_path: rel,
+                    source_sha256: Sha256Hex::of_bytes(source_text.as_bytes()),
+                    scoped_policies: recorded_scopes,
+                    deprecation,
+                },
+            );
+        }
+    }
+
+    let mut skipped_facts = Vec::new();
+    let mut skipped_modules_map = BTreeMap::new();
+    for rel in &skipped_sources {
+        if let Some(state) = all_modules.get(rel) {
+            skipped_modules_map.insert(rel.clone(), state.clone());
+        }
+    }
+    for fact in &baseline_record.diagnostics {
+        let Some(source_path) = &fact.source_path else {
+            return Err("baseline diagnostic lacks module attribution".to_owned());
+        };
+        if skipped_sources.contains(source_path) {
+            let mut reindexed = fact.clone();
+            reindexed.order_index = u32::try_from(skipped_facts.len())
+                .map_err(|_| "diagnostic replay index overflow".to_owned())?;
+            skipped_facts.push(reindexed);
+        }
+    }
+    if skipped_facts.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+
+    let skipped_record = DiagnosticReplayRecord::build(
+        baseline_record.producer_policy.clone(),
+        baseline_record.policy_scope_mode,
+        true,
+        0,
+        skipped_modules_map,
+        ProviderFailureState::clean(),
+        skipped_facts.clone(),
+    )
+    .map_err(|err| err.to_string())?;
+
+    let clean_failures = ProviderFailureState::clean();
+    let request = DiagnosticReplayRequest {
+        live_policy: &live_policy,
+        live_sources: &skipped_live_sources,
+        live_provider_failures: &clean_failures,
+        live_deprecation_states: None,
+        live_scoped_policies: None,
+        require_fix_preservation: true,
+    };
+    let diagnostics = match replay_diagnostics_for_hit(&skipped_record, &request, locale_pack) {
+        DiagnosticReplayOutcome::Hit(hit) => hit.diagnostics,
+        DiagnosticReplayOutcome::Miss(reasons) => {
+            let reason = reasons.first().map_or_else(
+                || "diagnostic replay mismatch".to_owned(),
+                ToString::to_string,
+            );
+            return Err(reason);
+        }
+    };
+    let updated_record = DiagnosticReplayRecord::build(
+        live_policy,
+        baseline_record.policy_scope_mode,
+        true,
+        0,
+        all_modules,
+        ProviderFailureState::clean(),
+        skipped_facts,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok((diagnostics, Some(updated_record)))
 }
 
 #[cfg(feature = "hir-fhir")]
