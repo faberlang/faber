@@ -64,6 +64,7 @@ mod ir_cache_frontend_skip_test;
 mod ir_cache_lazy_reload_test;
 mod ir_cache_maintenance_test;
 mod ir_cache_transport_reuse_test;
+mod ir_export_cli_test;
 mod kernel_complexity_test;
 mod kernel_head_equivalence_test;
 #[cfg(feature = "hir-faber")]
