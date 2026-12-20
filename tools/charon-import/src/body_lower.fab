@@ -122,7 +122,6 @@ class LocalSlot {
     mut list<string> tuple_elem_exprs
     mut bool has_array_elems
     mut list<int> array_elem_locals
-    mut string result_err_ty
 }
 
 @ public
@@ -2290,7 +2289,7 @@ fn ensure_fun_lowered(mut CoreLowerEnv cenv, int def_id) → FnLowerResult {
         let bool is_param ← loc.index ≻ 0 and loc.index ≼ fd.arg_count
         let string lname ← alloc_local_name(mut ctx, loc.rust_name, loc.index, is_param)
         let bool init_mut ← is_param and loc.ty.kind ≡ "ref" and loc.ty.is_mut
-        ctx.locals["§"(loc.index)] ← LocalSlot { local_id ← loc.index, faber_name ← lname, ty ← lty, is_param ← is_param, is_mut ← init_mut, is_declared ← is_param, expr_alias ← "", has_alias ← false, ref_local_id ← -1, ref_projs ← [], is_ref_alias ← false, global_ref_id ← -1, is_global_ref ← false, disc_local_id ← -1, disc_enum_id ← -1, is_disc ← false, is_box_deref ← false, box_src_local ← -1, is_fmt_arg ← false, fmt_state ← null, is_fmt_args ← false, has_const_bytes ← false, const_bytes ← [], has_tuple_elems ← false, tuple_elem_locals ← [], tuple_elem_exprs ← [], has_array_elems ← false, array_elem_locals ← [], result_err_ty ← "" }
+        ctx.locals["§"(loc.index)] ← LocalSlot { local_id ← loc.index, faber_name ← lname, ty ← lty, is_param ← is_param, is_mut ← init_mut, is_declared ← is_param, expr_alias ← "", has_alias ← false, ref_local_id ← -1, ref_projs ← [], is_ref_alias ← false, global_ref_id ← -1, is_global_ref ← false, disc_local_id ← -1, disc_enum_id ← -1, is_disc ← false, is_box_deref ← false, box_src_local ← -1, is_fmt_arg ← false, fmt_state ← null, is_fmt_args ← false, has_const_bytes ← false, const_bytes ← [], has_tuple_elems ← false, tuple_elem_locals ← [], tuple_elem_exprs ← [], has_array_elems ← false, array_elem_locals ← [] }
         ctx.local_order.append(loc.index)
 
         if lty.def_id ≽ 0 {

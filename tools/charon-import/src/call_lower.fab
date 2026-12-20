@@ -487,13 +487,16 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
             sym ← "*"
         }
 
-        if req.dest_ty ≢ null and req.dest_ty.tuple_elems.length() ≽ 1 {
-            let string ov_name ← "ov§"(req.dest_local_id)
+        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+
+        if req.dest_ty ≢ null and req.dest_ty.tuple_elems.length() ≽ 2 {
+            let string ov_name ← "ov§"(sid)
             let string qtuple ← when req.type_qual_prefix.length() ≻ 0 then "§.§"(req.type_qual_prefix, req.dest_ty.faber_type) else req.dest_ty.faber_type
             return ok_lines_outcome(["§let trapping<§> § ← (§) § (§)"(sp, ety, ov_name, args[0], sym, args[1]), "§§ ← § { f0 ← §, f1 ← false }"(sp, req.dest_expr, qtuple, ov_name)], [], true)
         }
 
-        return CallOutcome { handled ← true, ok ← true, lines ← ["§let trapping<§> ov§ ← (§) § (§)"(sp, ety, req.dest_local_id, args[0], sym, args[1])], helpers_needed ← [], set_alias ← true, alias_expr ← "ov§"(req.dest_local_id), set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← true, error ← null }
+        let string ov_name ← "ov§"(sid)
+        return CallOutcome { handled ← true, ok ← true, lines ← ["§let trapping<§> § ← (§) § (§)"(sp, ety, ov_name, args[0], sym, args[1])], helpers_needed ← [], set_alias ← true, alias_expr ← ov_name, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← true, error ← null }
     }
 
     if args.length() ≽ 1 {
@@ -679,7 +682,8 @@ fn lower_mem_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "swap" and args.length() ≽ 2 {
-        let string tmp ← "swp§"(req.dest_local_id)
+        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let string tmp ← "swp§"(sid)
         return ok_lines_outcome(["§let _ § ← §"(sp, tmp, args[0]), "§§ ← §"(sp, args[0], args[1]), "§§ ← §"(sp, args[1], tmp)], [], false)
     }
 
@@ -776,7 +780,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "resize" and args.length() ≽ 3 {
-        return ok_lines_outcome(["§for ∞ while §.length() ≻ ((§) ↦ int) { let _ ? ← §.pop() }"(sp, args[0], args[1], args[0]), "§for ∞ while §.length() ≺ ((§) ↦ int) { §.append(§) }"(sp, args[0], args[1], args[0], args[2])], [], false)
+        return ok_lines_outcome(["§for ∞ while §.length() ≻ ((§) ↦ int) and §.length() ≻ 0 { let _ ? ← §.pop() }"(sp, args[0], args[1], args[0], args[0]), "§for ∞ while §.length() ≺ ((§) ↦ int) { §.append(§) }"(sp, args[0], args[1], args[0], args[2])], [], false)
     }
 
     if op ≡ "len" and args.length() ≽ 1 {
@@ -848,18 +852,20 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
         return assign_or_ignore(req, "§.has(§)"(args[0], args[1]), [], false)
     }
 
+    let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+
     if op ≡ "insert" and args.length() ≽ 3 {
         if req.dest_expr ≢ null {
-            let string prev ← "prev§"(req.dest_local_id)
-            return ok_lines_outcome(["§let _ § ← §.get(§)"(sp, prev, args[0], args[1]), "§§[§] ← §"(sp, args[0], args[1], args[2]), "§§ ← §"(sp, req.dest_expr, prev)], [], false)
+            let string prev ← "prev§"(sid)
+            return ok_lines_outcome(["§let _ § ← §.get(§)"(sp, prev, args[0], args[1]), "§§.put(§, §)"(sp, args[0], args[1], args[2]), "§§ ← §"(sp, req.dest_expr, prev)], [], false)
         }
 
-        return ok_lines_outcome(["§§[§] ← §"(sp, args[0], args[1], args[2])], [], false)
+        return ok_lines_outcome(["§§.put(§, §)"(sp, args[0], args[1], args[2])], [], false)
     }
 
     if op ≡ "remove" and args.length() ≽ 2 {
         if req.dest_expr ≢ null {
-            let string prev ← "rem§"(req.dest_local_id)
+            let string prev ← "rem§"(sid)
             return ok_lines_outcome(["§let _ § ← §.get(§)"(sp, prev, args[0], args[1]), "§§.delete(§)"(sp, args[0], args[1]), "§§ ← §"(sp, req.dest_expr, prev)], [], false)
         }
 
@@ -884,15 +890,20 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
 
     if is_btree {
         if op ≡ "keys" and args.length() ≽ 1 {
-            return ok_alias_outcome("sort via asc from §.keys()"(args[0]))
+            let string kname ← "bm_keys_§"(sid)
+            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
+            return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0])], helpers_needed ← [], set_alias ← true, alias_expr ← kname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
         }
 
         if op ≡ "values" and args.length() ≽ 1 {
-            return ok_alias_outcome("sort via asc from §.keys()"(args[0]))
-        }
-
-        if (op ≡ "iter" or op ≡ "into_iter") and args.length() ≽ 1 {
-            return ok_alias_outcome("sort via asc from §.keys()"(args[0]))
+            let string kname ← "bm_keys_§"(sid)
+            let string vname ← "bm_vals_§"(sid)
+            let string vkname ← "bm_k_§"(sid)
+            let string vvname ← "bm_v_§"(sid)
+            let string kty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
+            let string vty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 2 then req.arg_tys[0].tuple_elems[1].faber_type else ""
+            let string vdecl ← when vty.length() ≻ 0 then "mut list<§> § ← []"(vty, vname) else "mut list<_> § ← []"(vname)
+            return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §.keys()"(sp, kty, kname, args[0]), "§§"(sp, vdecl), "§for from § let § {"(sp, kname, vkname), "§    let _ § ← §.get(§)"(sp, vvname, args[0], vkname), "§    if § ≢ null { §.append(§) }"(sp, vvname, vname, vvname), "§}"(sp)], helpers_needed ← [], set_alias ← true, alias_expr ← vname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
         }
     }
 
@@ -909,9 +920,11 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
         return assign_or_ignore(req, "§.has(§)"(args[0], args[1]), [], false)
     }
 
+    let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+
     if op ≡ "insert" and args.length() ≽ 2 {
         if req.dest_expr ≢ null {
-            let string had ← "had§"(req.dest_local_id)
+            let string had ← "had§"(sid)
             return ok_lines_outcome(["§let bool § ← §.has(§)"(sp, had, args[0], args[1]), "§§.add(§)"(sp, args[0], args[1]), "§§ ← ¬ §"(sp, req.dest_expr, had)], [], false)
         }
 
@@ -920,7 +933,7 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
 
     if op ≡ "remove" and args.length() ≽ 2 {
         if req.dest_expr ≢ null {
-            let string had ← "had§"(req.dest_local_id)
+            let string had ← "had§"(sid)
             return ok_lines_outcome(["§let bool § ← §.has(§)"(sp, had, args[0], args[1]), "§§.delete(§)"(sp, args[0], args[1]), "§§ ← §"(sp, req.dest_expr, had)], [], false)
         }
 
@@ -944,7 +957,9 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     }
 
     if is_btree and (op ≡ "iter" or op ≡ "into_iter") and args.length() ≽ 1 {
-        return ok_alias_outcome("sort via asc from §.values()"(args[0]))
+        let string sname ← "bs_items_§"(sid)
+        let string sty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
+        return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §"(sp, sty, sname, args[0])], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null }
     }
 
     return unhandled_outcome()
@@ -1240,28 +1255,41 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
         out.append("    if v ≡ 0 then return bits ↦ u32")
         out.append("    mut u64 n ← v")
         out.append("    mut int cnt ← 0")
-        out.append("    for ∞ while n ≻ 0 { cnt ↑; n ← n / 2 }")
+        out.append("    for ∞ while n ≻ 0 {")
+        out.append("        cnt ↑")
+        out.append("        n ← n / 2")
+        out.append("    }")
         out.append("    return (bits - cnt) ↦ u32")
         out.append("}")
         out.append("fn ci_trailing_zeros(u64 v, int bits) → u32 {")
         out.append("    if v ≡ 0 then return bits ↦ u32")
         out.append("    mut u64 n ← v")
         out.append("    mut int tz ← 0")
-        out.append("    for ∞ while (n % 2) ≡ 0 { tz ↑; n ← n / 2 }")
+        out.append("    for ∞ while (n % 2) ≡ 0 {")
+        out.append("        tz ↑")
+        out.append("        n ← n / 2")
+        out.append("    }")
         out.append("    return tz ↦ u32")
         out.append("}")
         out.append("fn ci_count_ones(u64 v, int bits) → u32 {")
         out.append("    mut u64 n ← v")
         out.append("    mut int ones ← 0")
         out.append("    mut int i ← 0")
-        out.append("    for ∞ while i ≺ bits and n ≻ 0 { if (n % 2) ≡ 1 { ones ↑ }; n ← n / 2; i ↑ }")
+        out.append("    for ∞ while i ≺ bits and n ≻ 0 {")
+        out.append("        if (n % 2) ≡ 1 { ones ↑ }")
+        out.append("        n ← n / 2")
+        out.append("        i ↑")
+        out.append("    }")
         out.append("    return ones ↦ u32")
         out.append("}")
         out.append("fn ci_swap_bytes(u64 v, int bits) → u64 {")
         out.append("    let int nbytes ← bits / 8")
         out.append("    mut u64 res ← 0")
         out.append("    mut u64 src ← v")
-        out.append("    for exclusive nbytes { res ← (res * 256) + (src % 256); src ← src / 256 }")
+        out.append("    for exclusive nbytes {")
+        out.append("        res ← (res * 256) + (src % 256)")
+        out.append("        src ← src / 256")
+        out.append("    }")
         out.append("    return res")
         out.append("}")
     }
@@ -1278,7 +1306,10 @@ fn emit_needed_runtime_helpers(map<string, bool> needed) → list<string> {
         out.append("fn ci_f64_to_le_bytes(f64 x) → list<u8> {")
         out.append("    mut u64 bits ← (x ↦ b64) ↦ u64")
         out.append("    mut list<u8> out ← []")
-        out.append("    for exclusive 8 { out.append((bits % 256) ↦ u8); bits ← bits / 256 }")
+        out.append("    for exclusive 8 {")
+        out.append("        out.append((bits % 256) ↦ u8)")
+        out.append("        bits ← bits / 256")
+        out.append("    }")
         out.append("    return out")
         out.append("}")
         out.append("fn ci_f64_to_be_bytes(f64 x) → list<u8> {")
