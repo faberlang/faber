@@ -35,6 +35,8 @@ mod relocation;
 mod semantic_digest;
 mod standalone_air;
 #[cfg(feature = "hir-fhir")]
+mod standalone_export;
+#[cfg(feature = "hir-fhir")]
 mod unit_reconstruct;
 
 pub use blob_store::{
@@ -189,6 +191,12 @@ pub use standalone_air::{
     StandaloneAirDependencyEvidence, StandaloneAirMissReason, StandaloneAirMode,
     StandaloneAirRoute, StandaloneAirTransformProfile, derive_standalone_air_key,
     emit_or_load_standalone_air, validate_standalone_air_section,
+};
+#[cfg(feature = "hir-fhir")]
+pub use standalone_export::{
+    StandaloneExportError, StandaloneExportRequest, StandaloneExportRoute, StandaloneExportSupport,
+    StandaloneExportedDocument, StandaloneModuleSpec, StandaloneProviderTarget,
+    export_standalone_hir_document, export_standalone_hir_to_path, standalone_export_support,
 };
 #[cfg(feature = "hir-fhir")]
 pub use unit_reconstruct::{
