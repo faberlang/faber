@@ -110,6 +110,7 @@ class AdmissionPolicy {
     let bool allow_scoped_iterator_borrows
     let bool allow_noncapturing_closures
     let list<string> admitted_adapter_ids
+    let bool allow_intrinsic_ub_unwind
 }
 
 @ public
@@ -151,7 +152,7 @@ class ItemContext {
 
 @ public
 fn default_scalar_policy() → AdmissionPolicy {
-    return AdmissionPolicy { name ← "scalar-only", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← [] }
+    return AdmissionPolicy { name ← "scalar-only", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← [], allow_intrinsic_ub_unwind ← false }
 }
 
 fn unwrap_untagged(value node) → value {
@@ -1352,7 +1353,36 @@ fn check_drop_stmt(value drop_val, mut ItemContext ctx, diagnostic.SourceLocatio
     record_refusal(mut ctx, "stmt:Drop", REASON_NONTRIVIAL_DROP, "nontrivial destructor (`Drop`) on non-scalar type is not admitted", source)
 }
 
-fn check_unwind_block(value unwind_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none fallback_source) → void {
+fn is_overflow_intrinsic_path(string path) → bool {
+    return path ≡ "core::intrinsics::add_with_overflow" or path ≡ "core::intrinsics::sub_with_overflow" or path ≡ "core::intrinsics::mul_with_overflow" or path.starts_with("core::intrinsics::add_with_overflow::") or path.starts_with("core::intrinsics::sub_with_overflow::") or path.starts_with("core::intrinsics::mul_with_overflow::")
+}
+
+fn is_overflow_intrinsic_call(value call_obj, ItemContext ctx) → bool {
+    let value func ← unwrap_untagged(value.get(call_obj, "func"))
+
+    if func ⊭ map<string, value> then return false
+
+    let value reg_val ← value.get(func, "Regular")
+
+    if reg_val ⊭ map<string, value> then return false
+
+    let value kind_val ← value.get(reg_val, "kind")
+
+    if kind_val ⊭ map<string, value> then return false
+
+    let value fun_id_val ← value.get(kind_val, "Fun")
+
+    if fun_id_val ⊭ int then return false
+
+    let string callee_tid ← index.format_typed_id(index.KIND_FUN, fun_id_val ↦ int ⊥ -1)
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(ctx.decl_index, callee_tid)
+
+    if entry ≡ null then return false
+
+    return is_overflow_intrinsic_path(entry.path)
+}
+
+fn check_unwind_block(value unwind_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none fallback_source, bool allow_ub_unwind) → void {
     if unwind_val ⊨ none then return
 
     if unwind_val ⊭ map<string, value> {
@@ -1377,6 +1407,8 @@ fn check_unwind_block(value unwind_val, mut ItemContext ctx, string context_op, 
             let string sk ← kind_val ↦ string ⊥ ""
 
             if sk ≡ "UnwindResume" or sk ≡ "Nop" then continue
+
+            if sk ≡ "UndefinedBehavior" and allow_ub_unwind then continue
 
             if sk ≡ "Abort" {
                 record_refusal(mut ctx, "on_unwind:Abort", REASON_ABORT_TERMINATOR, "abort terminator inside `on_unwind` cleanup block in § is not admitted"(context_op), stmt_src)
@@ -1625,7 +1657,8 @@ fn check_call_stmt(value call_payload, mut ItemContext ctx, diagnostic.SourceLoc
     }
 
     check_place(value.get(call_payload, "dest"), mut ctx, "call.dest", source)
-    check_unwind_block(value.get(call_payload, "on_unwind"), mut ctx, "call", source)
+    let bool allow_ub ← ctx.policy.allow_intrinsic_ub_unwind and is_overflow_intrinsic_call(call_obj, ctx)
+    check_unwind_block(value.get(call_payload, "on_unwind"), mut ctx, "call", source, allow_ub)
 }
 
 fn check_assert_stmt(value assert_payload, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
@@ -1643,7 +1676,7 @@ fn check_assert_stmt(value assert_payload, mut ItemContext ctx, diagnostic.Sourc
         check_call_stmt(call_obj, mut ctx, source)
     }
 
-    check_unwind_block(value.get(assert_payload, "on_unwind"), mut ctx, "assert", source)
+    check_unwind_block(value.get(assert_payload, "on_unwind"), mut ctx, "assert", source, false)
 }
 
 fn check_switch_stmt(value switch_payload, mut ItemContext ctx, diagnostic.SourceLocation ∪ none source) → void {
@@ -2057,6 +2090,31 @@ fn check_type_fields(value fields_val, mut ItemContext ctx, string op_prefix) �
     }
 }
 
+fn is_builtin_generic_pair_decl(value ok_val, string item_path) → bool {
+    if item_path ≢ "Tuple(2)" then return false
+
+    let value meta ← value.get(ok_val, "item_meta")
+
+    if meta ⊭ map<string, value> or value.get(meta, "is_local") ↦ bool ⊥ true then return false
+
+    let value kind ← unwrap_untagged(value.get(ok_val, "kind"))
+    let value fields_val ← value.get(kind, "Struct")
+
+    if fields_val ⊭ list<value> then return false
+
+    let list<value> fields ↤ fields_val ⊥ []
+
+    if fields.length() ≢ 2 then return false
+
+    for from fields let f {
+        let value fty ← unwrap_untagged(value.get(f, "ty"))
+
+        if fty ⊭ map<string, value> or value.get(fty, "TypeVar") ⊨ none then return false
+    }
+
+    return true
+}
+
 fn check_type_decl(value ok_val, mut ItemContext ctx) → void {
     let string path ← ctx.item_path
 
@@ -2187,6 +2245,9 @@ fn check_reach_node_category(reach.ReachNode node, mut ItemContext ctx) → bool
 
     if node.category ≡ reach.CATEGORY_MISSING_DEFINITION {
         let string detail ← node.blocker_reason ⁇ "missing_definition"
+
+        if ctx.policy.allow_noncapturing_closures and detail ≡ "NotUsed" and node.path ≡ "Tuple(0)" and policy_admits_adapter(ctx.policy, node.typed_id, node.path) then return true
+
         record_refusal(mut ctx, "decl:§"(detail), REASON_MISSING_DEFINITION, "reachable item `§` is missing its definition (§)"(node.typed_id, detail), null)
         return false
     }
@@ -2249,10 +2310,14 @@ fn admit_reachable(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph
             let value ok_val ← raw_by_id[node.typed_id]
 
             if node.kind ≡ index.KIND_FUN {
-                check_fun_decl(ok_val, mut ctx)
+                if ¬ (ctx.policy.allow_intrinsic_ub_unwind and node.category ≡ reach.CATEGORY_INTRINSIC and is_overflow_intrinsic_path(item_path)) {
+                    check_fun_decl(ok_val, mut ctx)
+                }
             }
             elif node.kind ≡ index.KIND_TYPE {
-                check_type_decl(ok_val, mut ctx)
+                if ¬ (ctx.policy.allow_intrinsic_ub_unwind and is_builtin_generic_pair_decl(ok_val, item_path)) {
+                    check_type_decl(ok_val, mut ctx)
+                }
             }
             elif node.kind ≡ index.KIND_GLOBAL {
                 check_global_decl(ok_val, mut ctx)
