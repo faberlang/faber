@@ -734,3 +734,153 @@ fn compute_imported_function_params_digest_tracks_mode_type_default_order_and_fa
     )]);
     assert!(compute_imported_function_params_digest(&types, &nan_default).is_err());
 }
+
+fn sample_inputs_for_module(path: &str, source_tag: &[u8]) -> HostMirCacheKeyInputs {
+    let mut inputs = sample_inputs();
+    inputs.module =
+        LogicalModuleId::new(inputs.module.package.clone(), path).expect("sibling module id");
+    inputs.source_digest = Sha256Hex::of_bytes(source_tag);
+    inputs
+}
+
+#[test]
+fn host_mir_lookup_session_reuses_single_v2_snapshot_and_batches_publishes() {
+    use crate::ir_cache::{V2HeadRoute, V2LockContentionStatus, V2Store};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let route = V2HeadRoute::clif_mir();
+    let v2 = V2Store::new(dir.path());
+    let cache = HostMirCache::new(ManagedCache::new(
+        GenerationStore::for_v2_route(dir.path(), route.clone()),
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    ));
+
+    let mod_a = sample_inputs_for_module("src/a.fab", b"src-a-v1");
+    let mod_b = sample_inputs_for_module("src/b.fab", b"src-b-v1");
+    let mod_c = sample_inputs_for_module("src/c.fab", b"src-c-v1");
+    let payload_a = sample_payload();
+    let payload_b =
+        b"(mir (schema 4) (program (b)) (types ()) (layouts ()) (metadata ()) (symbols ()))\n"
+            .to_vec();
+    let payload_c =
+        b"(mir (schema 4) (program (c)) (types ()) (layouts ()) (metadata ()) (symbols ()))\n"
+            .to_vec();
+
+    // Empty batch performs zero commits.
+    assert_eq!(
+        cache
+            .publish_prevalidated_batch(&[], PayloadEncoding::Text)
+            .expect("empty batch"),
+        HostMirBatchPublishOutcome::Empty
+    );
+
+    // Batch-publish three sibling units in a single generation commit (sequence == 1).
+    let batch_outcome = cache
+        .publish_prevalidated_batch(
+            &[
+                (mod_a.clone(), payload_a.clone()),
+                (mod_b.clone(), payload_b.clone()),
+                (mod_c.clone(), payload_c.clone()),
+            ],
+            PayloadEncoding::Text,
+        )
+        .expect("batch publish");
+    assert_eq!(
+        batch_outcome,
+        HostMirBatchPublishOutcome::Published {
+            published_count: 3,
+            commit_outcomes: vec![CommitOutcome::Committed],
+        }
+    );
+    let snap_after_first = v2
+        .open_snapshot_metadata_for(&route)
+        .expect("open metadata")
+        .into_option()
+        .expect("snapshot present");
+    assert_eq!(snap_after_first.sequence(), 1);
+    drop(snap_after_first);
+
+    // Open one session: it holds the shared lifetime lock while alive.
+    let session = cache.open_lookup_session().expect("open session");
+    assert!(session.is_open());
+    assert_eq!(v2.probe_locks().lifetime, V2LockContentionStatus::Contended);
+
+    // All three siblings hit from the single pinned snapshot.
+    for (inputs, expected) in [
+        (&mod_a, &payload_a),
+        (&mod_b, &payload_b),
+        (&mod_c, &payload_c),
+    ] {
+        let hit = session
+            .lookup_decoded(inputs, |bytes| {
+                simple_validator(bytes)?;
+                Ok(bytes.to_vec())
+            })
+            .expect("session lookup");
+        match hit {
+            HostMirDecodedLookupOutcome::Hit { value, .. } => assert_eq!(&value, expected),
+            HostMirDecodedLookupOutcome::Miss(reason) => {
+                panic!("expected session hit, got miss: {reason}")
+            }
+        }
+    }
+
+    // Mutated sibling misses cleanly on key mismatch.
+    let mut mod_b_changed = mod_b.clone();
+    mod_b_changed.source_digest = Sha256Hex::of_bytes(b"src-b-v2");
+    assert!(matches!(
+        session
+            .lookup_decoded(&mod_b_changed, |bytes| Ok(bytes.to_vec()))
+            .expect("changed lookup"),
+        HostMirDecodedLookupOutcome::Miss(HostMirMissReason::KeyMismatch { .. })
+    ));
+
+    // A concurrent commit published by another handle is invisible to the open session, proving
+    // lookups do not reopen heads/clif-mir.json or reparse newer manifests.
+    let mod_d = sample_inputs_for_module("src/d.fab", b"src-d-v1");
+    let payload_d =
+        b"(mir (schema 4) (program (d)) (types ()) (layouts ()) (metadata ()) (symbols ()))\n"
+            .to_vec();
+    cache
+        .publish_prevalidated_batch(&[(mod_d.clone(), payload_d.clone())], PayloadEncoding::Text)
+        .expect("concurrent publish");
+    assert!(matches!(
+        session
+            .lookup_decoded(&mod_d, |bytes| Ok(bytes.to_vec()))
+            .expect("session isolation lookup"),
+        HostMirDecodedLookupOutcome::Miss(HostMirMissReason::EntryNotFound)
+    ));
+
+    // Dropping the session releases the shared lifetime lock cleanly before subsequent writes.
+    drop(session);
+    assert_eq!(v2.probe_locks().lifetime, V2LockContentionStatus::Available);
+
+    // A fresh session sees the newly committed generation and hits all four siblings.
+    let refreshed = cache.open_lookup_session().expect("reopen session");
+    for (inputs, expected) in [
+        (&mod_a, &payload_a),
+        (&mod_b, &payload_b),
+        (&mod_c, &payload_c),
+        (&mod_d, &payload_d),
+    ] {
+        let hit = refreshed
+            .lookup(inputs, simple_validator)
+            .expect("refreshed lookup");
+        match hit {
+            HostMirLookupOutcome::Hit(artifact) => assert_eq!(&artifact.bytes, expected),
+            HostMirLookupOutcome::Miss(reason) => {
+                panic!("expected refreshed hit, got miss: {reason}")
+            }
+        }
+    }
+    drop(refreshed);
+
+    let snap_after_second = v2
+        .open_snapshot_metadata_for(&route)
+        .expect("open metadata 2")
+        .into_option()
+        .expect("snapshot 2 present");
+    assert_eq!(snap_after_second.sequence(), 2);
+}

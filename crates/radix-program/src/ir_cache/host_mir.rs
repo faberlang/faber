@@ -41,7 +41,7 @@ use super::{
     CacheOpOutcome, CommitOutcome, DerivationInputs, DerivationKey, EntryMetadata,
     GenerationManifest, GenerationMissReason, GenerationOpenOutcome, GenerationStoreError,
     LogicalModuleId, MaintenanceError, ManagedCache, MergeConflictPolicy, ModuleArtifactRecord,
-    PackageDerivationInputs, PackageInstanceId, PayloadDigest, PayloadEncoding,
+    PackageDerivationInputs, PackageInstanceId, PayloadDigest, PayloadEncoding, PinnedGeneration,
     ProviderCarriageMode, STORE_SCHEMA_VERSION, Sha256Hex, StoreContractError, StoreFaultPolicy,
     TierPolicy, TierProfile, compute_package_derivation_inputs_digest, hash_len_prefixed_str,
     validate_non_empty_field,
@@ -987,6 +987,167 @@ pub struct HostMirCacheContext<'a> {
     pub air_lanes_as_host: bool,
 }
 
+/// Outcome of [`HostMirCache::publish_prevalidated_batch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostMirBatchPublishOutcome {
+    /// No eligible items were supplied; no blobs or generation commits were written.
+    Empty,
+    /// All payloads were published to [`super::BlobStore`] and committed in one generation per
+    /// distinct `(package, producer_version, edition)` group.
+    Published {
+        /// Number of artifact records committed across the batch.
+        published_count: usize,
+        /// Final commit outcome(s), one per distinct package/producer/edition group.
+        commit_outcomes: Vec<CommitOutcome>,
+    },
+    /// Cache write bypassed or failed open without aborting compilation.
+    Skipped {
+        /// Storage degradation or bypass reason.
+        reason: CacheDegradationReason,
+    },
+}
+
+/// Reusable read session pinning one generation snapshot across multiple sibling lookups.
+///
+/// Opens at most one metadata-first generation snapshot (one `LifetimeSharedLease` on v2 stores
+/// or one reader pin on v1 stores), parses and validates the generation manifest once, and indexes
+/// all [`ArtifactTier::Mir`] entries by `(LogicalModuleId, TierProfile)`.
+///
+/// Drop this session before publishing newly lowered units so `V2Store` two-lock rules are
+/// strictly respected.
+#[derive(Debug)]
+pub struct HostMirLookupSession {
+    fault_policy: StoreFaultPolicy,
+    state: HostMirLookupSessionState,
+}
+
+#[derive(Debug)]
+enum HostMirLookupSessionState {
+    Open {
+        pinned: PinnedGeneration,
+        index: BTreeMap<(LogicalModuleId, TierProfile), usize>,
+    },
+    Closed(HostMirMissReason),
+}
+
+impl HostMirLookupSession {
+    /// Return `true` when this session currently holds an open pinned generation snapshot.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        matches!(self.state, HostMirLookupSessionState::Open { .. })
+    }
+
+    /// Look up and revalidate a cached plain-host MIR payload for `inputs` against the session's
+    /// pinned snapshot without reopening the head or manifest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostMirCacheError::InvalidKey`] if `inputs` fail validation or
+    /// [`HostMirCacheError::Maintenance`] on strict-mode/unrecoverable storage errors.
+    pub fn lookup(
+        &self,
+        inputs: &HostMirCacheKeyInputs,
+        validator: impl FnOnce(&[u8]) -> Result<(), String>,
+    ) -> Result<HostMirLookupOutcome, HostMirCacheError> {
+        let key = HostMirCacheKey::derive(inputs)?;
+        self.lookup_with_key(&key, validator)
+    }
+
+    /// Look up, verify, and decode a cached plain-host MIR payload in a single pass against the
+    /// session's pinned snapshot without reopening the head or manifest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostMirCacheError::InvalidKey`] if `inputs` fail validation or
+    /// [`HostMirCacheError::Maintenance`] on strict-mode/unrecoverable storage errors.
+    pub fn lookup_decoded<T>(
+        &self,
+        inputs: &HostMirCacheKeyInputs,
+        decode: impl FnOnce(&[u8]) -> Result<T, String>,
+    ) -> Result<HostMirDecodedLookupOutcome<T>, HostMirCacheError> {
+        let key = HostMirCacheKey::derive(inputs)?;
+        match self.read_matching_artifact(&key)? {
+            Ok((payload_digest, bytes)) => match decode(&bytes) {
+                Ok(value) => Ok(HostMirDecodedLookupOutcome::Hit {
+                    key,
+                    payload_digest,
+                    value,
+                }),
+                Err(detail) => Ok(HostMirDecodedLookupOutcome::Miss(
+                    HostMirMissReason::InvalidPayload { detail },
+                )),
+            },
+            Err(reason) => Ok(HostMirDecodedLookupOutcome::Miss(reason)),
+        }
+    }
+
+    fn lookup_with_key(
+        &self,
+        key: &HostMirCacheKey,
+        validator: impl FnOnce(&[u8]) -> Result<(), String>,
+    ) -> Result<HostMirLookupOutcome, HostMirCacheError> {
+        let (payload_digest, bytes) = match self.read_matching_artifact(key)? {
+            Ok(pair) => pair,
+            Err(reason) => return Ok(HostMirLookupOutcome::Miss(reason)),
+        };
+
+        if let Err(detail) = validator(&bytes) {
+            return Ok(HostMirLookupOutcome::Miss(
+                HostMirMissReason::InvalidPayload { detail },
+            ));
+        }
+
+        Ok(HostMirLookupOutcome::Hit(HostMirCachedArtifact {
+            key: key.clone(),
+            payload_digest,
+            bytes,
+        }))
+    }
+
+    fn read_matching_artifact(
+        &self,
+        key: &HostMirCacheKey,
+    ) -> Result<Result<(PayloadDigest, Vec<u8>), HostMirMissReason>, HostMirCacheError> {
+        let (pinned, index) = match &self.state {
+            HostMirLookupSessionState::Open { pinned, index } => (pinned, index),
+            HostMirLookupSessionState::Closed(reason) => return Ok(Err(reason.clone())),
+        };
+
+        let Some(&record_idx) = index.get(&(key.module.clone(), key.tier_profile.clone())) else {
+            return Ok(Err(HostMirMissReason::EntryNotFound));
+        };
+        let record = &pinned.manifest().artifacts[record_idx];
+
+        if record.derivation_key != key.derivation_key
+            || record.metadata_digest.as_ref() != Some(&key.cache_key)
+        {
+            return Ok(Err(HostMirMissReason::KeyMismatch {
+                expected: key.cache_key.clone(),
+                found_derivation: record.derivation_key.clone(),
+            }));
+        }
+
+        let bytes = match pinned.read_artifact(record) {
+            Ok(BlobReadOutcome::Hit(bytes)) => bytes,
+            Ok(BlobReadOutcome::Miss(reason)) => {
+                return Ok(Err(HostMirMissReason::InvalidBlob { reason }));
+            }
+            Err(error) => match classify_read_artifact_error(
+                self.fault_policy,
+                "read host MIR artifact",
+                error,
+            ) {
+                Ok(reason) => {
+                    return Ok(Err(HostMirMissReason::Degraded { reason }));
+                }
+                Err(maintenance) => return Err(HostMirCacheError::Maintenance(maintenance)),
+            },
+        };
+
+        Ok(Ok((record.payload_digest.clone(), bytes)))
+    }
+}
+
 /// Fail-closed plain-host local MIR cache backed by [`ManagedCache`].
 #[derive(Debug, Clone)]
 pub struct HostMirCache {
@@ -1004,6 +1165,53 @@ impl HostMirCache {
     #[must_use]
     pub const fn managed_cache(&self) -> &ManagedCache {
         &self.cache
+    }
+
+    /// Open a reusable metadata-first lookup session holding one pinned generation snapshot for
+    /// multiple sibling lookups.
+    ///
+    /// Every requested blob is still verified (path safety, symlink refusal, exact byte length,
+    /// and SHA-256 digest) on read. Drop the returned session before publishing new entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostMirCacheError::Maintenance`] on strict-mode/unrecoverable storage errors.
+    pub fn open_lookup_session(&self) -> Result<HostMirLookupSession, HostMirCacheError> {
+        let state = match self.cache.open_pinned_generation_metadata_outcome()? {
+            CacheOpOutcome::Degraded(CacheDegradationReason::Bypassed) => {
+                HostMirLookupSessionState::Closed(HostMirMissReason::Bypassed)
+            }
+            CacheOpOutcome::Degraded(reason) => {
+                HostMirLookupSessionState::Closed(HostMirMissReason::Degraded { reason })
+            }
+            CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(
+                GenerationMissReason::NoHead,
+            )) => HostMirLookupSessionState::Closed(HostMirMissReason::NoGeneration),
+            CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(
+                GenerationMissReason::InvalidBlob { reason, .. },
+            )) => HostMirLookupSessionState::Closed(HostMirMissReason::InvalidBlob { reason }),
+            CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(reason)) => {
+                HostMirLookupSessionState::Closed(HostMirMissReason::InvalidPayload {
+                    detail: reason.to_string(),
+                })
+            }
+            CacheOpOutcome::Completed(GenerationOpenOutcome::Pinned(pinned)) => {
+                let mut index = BTreeMap::new();
+                for (idx, record) in pinned.manifest().artifacts.iter().enumerate() {
+                    if record.tier == ArtifactTier::Mir {
+                        index
+                            .entry((record.module.clone(), record.profile.clone()))
+                            .or_insert(idx);
+                    }
+                }
+                HostMirLookupSessionState::Open { pinned, index }
+            }
+        };
+
+        Ok(HostMirLookupSession {
+            fault_policy: self.cache.fault_policy(),
+            state,
+        })
     }
 
     /// Look up and revalidate a cached plain-host MIR payload for `inputs`.
@@ -1039,20 +1247,8 @@ impl HostMirCache {
         inputs: &HostMirCacheKeyInputs,
         decode: impl FnOnce(&[u8]) -> Result<T, String>,
     ) -> Result<HostMirDecodedLookupOutcome<T>, HostMirCacheError> {
-        let key = HostMirCacheKey::derive(inputs)?;
-        match self.read_matching_artifact(&key)? {
-            Ok((payload_digest, bytes)) => match decode(&bytes) {
-                Ok(value) => Ok(HostMirDecodedLookupOutcome::Hit {
-                    key,
-                    payload_digest,
-                    value,
-                }),
-                Err(detail) => Ok(HostMirDecodedLookupOutcome::Miss(
-                    HostMirMissReason::InvalidPayload { detail },
-                )),
-            },
-            Err(reason) => Ok(HostMirDecodedLookupOutcome::Miss(reason)),
-        }
+        let session = self.open_lookup_session()?;
+        session.lookup_decoded(inputs, decode)
     }
 
     /// Validate `payload` and atomically publish it under the derived host MIR key.
@@ -1079,6 +1275,7 @@ impl HostMirCache {
     /// # Errors
     ///
     /// Returns [`HostMirCacheError`] if `inputs` are invalid or strict-mode storage fails.
+    #[cfg(test)]
     pub(crate) fn publish_prevalidated(
         &self,
         inputs: &HostMirCacheKeyInputs,
@@ -1087,6 +1284,79 @@ impl HostMirCache {
     ) -> Result<HostMirPublishOutcome, HostMirCacheError> {
         let key = HostMirCacheKey::derive(inputs)?;
         self.publish_validated_with_key(&key, payload, encoding)
+    }
+
+    /// Publish a batch of already-validated payloads and commit one generation per distinct
+    /// `(package, producer_version, edition)` group.
+    ///
+    /// Callers must drop any active [`HostMirLookupSession`] before invoking this method so
+    /// `V2Store` two-lock rules are strictly respected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostMirCacheError`] if any key is invalid or strict-mode storage fails.
+    pub(crate) fn publish_prevalidated_batch(
+        &self,
+        entries: &[(HostMirCacheKeyInputs, Vec<u8>)],
+        encoding: PayloadEncoding,
+    ) -> Result<HostMirBatchPublishOutcome, HostMirCacheError> {
+        if entries.is_empty() {
+            return Ok(HostMirBatchPublishOutcome::Empty);
+        }
+
+        let mut keyed = Vec::with_capacity(entries.len());
+        for (inputs, payload) in entries {
+            keyed.push((HostMirCacheKey::derive(inputs)?, payload.as_slice()));
+        }
+
+        type GroupKey = (PackageInstanceId, String, String);
+        let mut groups: BTreeMap<
+            GroupKey,
+            BTreeMap<(LogicalModuleId, TierProfile), ModuleArtifactRecord>,
+        > = BTreeMap::new();
+        for (key, payload) in keyed {
+            let payload_digest = match self.cache.publish_blob_bytes(payload, encoding)? {
+                CacheOpOutcome::Degraded(reason) => {
+                    return Ok(HostMirBatchPublishOutcome::Skipped { reason });
+                }
+                CacheOpOutcome::Completed((digest, _)) => digest,
+            };
+            let record = make_host_mir_artifact_record(&key, payload_digest);
+            let group_key = (
+                key.module.package.clone(),
+                key.producer_version.clone(),
+                key.edition.clone(),
+            );
+            groups
+                .entry(group_key)
+                .or_default()
+                .insert((key.module, key.tier_profile), record);
+        }
+
+        let mut published_count = 0usize;
+        let mut commit_outcomes = Vec::with_capacity(groups.len());
+        for ((package, producer_version, edition), records_map) in groups {
+            let records: Vec<ModuleArtifactRecord> = records_map.into_values().collect();
+            let count = records.len();
+            let manifest = build_host_mir_manifest(package, producer_version, edition, records)?;
+            match self
+                .cache
+                .update_generation(&manifest, MergeConflictPolicy::PreferIncoming)?
+            {
+                CacheOpOutcome::Degraded(reason) => {
+                    return Ok(HostMirBatchPublishOutcome::Skipped { reason });
+                }
+                CacheOpOutcome::Completed(result) => {
+                    published_count += count;
+                    commit_outcomes.push(result.outcome);
+                }
+            }
+        }
+
+        Ok(HostMirBatchPublishOutcome::Published {
+            published_count,
+            commit_outcomes,
+        })
     }
 
     /// Look up a validated host MIR entry or cleanly recompute, validate, and publish on miss.
@@ -1158,93 +1428,13 @@ impl HostMirCache {
         self.lookup_or_compute(inputs, encoding, validator, compute)
     }
 
-    fn read_matching_artifact(
-        &self,
-        key: &HostMirCacheKey,
-    ) -> Result<Result<(PayloadDigest, Vec<u8>), HostMirMissReason>, HostMirCacheError> {
-        let pinned = match self.cache.open_pinned_generation_outcome()? {
-            CacheOpOutcome::Degraded(CacheDegradationReason::Bypassed) => {
-                return Ok(Err(HostMirMissReason::Bypassed));
-            }
-            CacheOpOutcome::Degraded(reason) => {
-                return Ok(Err(HostMirMissReason::Degraded { reason }));
-            }
-            CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(
-                GenerationMissReason::NoHead,
-            )) => {
-                return Ok(Err(HostMirMissReason::NoGeneration));
-            }
-            CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(
-                GenerationMissReason::InvalidBlob { reason, .. },
-            )) => {
-                return Ok(Err(HostMirMissReason::InvalidBlob { reason }));
-            }
-            CacheOpOutcome::Completed(GenerationOpenOutcome::Miss(reason)) => {
-                return Ok(Err(HostMirMissReason::InvalidPayload {
-                    detail: reason.to_string(),
-                }));
-            }
-            CacheOpOutcome::Completed(GenerationOpenOutcome::Pinned(pinned)) => pinned,
-        };
-
-        let Some(record) = pinned.manifest().artifacts.iter().find(|record| {
-            record.module == key.module
-                && record.tier == ArtifactTier::Mir
-                && record.profile == key.tier_profile
-        }) else {
-            return Ok(Err(HostMirMissReason::EntryNotFound));
-        };
-
-        if record.derivation_key != key.derivation_key
-            || record.metadata_digest.as_ref() != Some(&key.cache_key)
-        {
-            return Ok(Err(HostMirMissReason::KeyMismatch {
-                expected: key.cache_key.clone(),
-                found_derivation: record.derivation_key.clone(),
-            }));
-        }
-
-        let bytes = match pinned.read_artifact(record) {
-            Ok(BlobReadOutcome::Hit(bytes)) => bytes,
-            Ok(BlobReadOutcome::Miss(reason)) => {
-                return Ok(Err(HostMirMissReason::InvalidBlob { reason }));
-            }
-            Err(error) => match classify_read_artifact_error(
-                self.cache.fault_policy(),
-                "read host MIR artifact",
-                error,
-            ) {
-                Ok(reason) => {
-                    return Ok(Err(HostMirMissReason::Degraded { reason }));
-                }
-                Err(maintenance) => return Err(HostMirCacheError::Maintenance(maintenance)),
-            },
-        };
-
-        Ok(Ok((record.payload_digest.clone(), bytes)))
-    }
-
     fn lookup_with_key(
         &self,
         key: &HostMirCacheKey,
         validator: impl FnOnce(&[u8]) -> Result<(), String>,
     ) -> Result<HostMirLookupOutcome, HostMirCacheError> {
-        let (payload_digest, bytes) = match self.read_matching_artifact(key)? {
-            Ok(pair) => pair,
-            Err(reason) => return Ok(HostMirLookupOutcome::Miss(reason)),
-        };
-
-        if let Err(detail) = validator(&bytes) {
-            return Ok(HostMirLookupOutcome::Miss(
-                HostMirMissReason::InvalidPayload { detail },
-            ));
-        }
-
-        Ok(HostMirLookupOutcome::Hit(HostMirCachedArtifact {
-            key: key.clone(),
-            payload_digest,
-            bytes,
-        }))
+        let session = self.open_lookup_session()?;
+        session.lookup_with_key(key, validator)
     }
 
     fn publish_validated_with_key(
@@ -1260,40 +1450,12 @@ impl HostMirCache {
             CacheOpOutcome::Completed((digest, _)) => digest,
         };
 
-        // Keep package-level inputs tier-, module-, and profile-independent so sibling tiers,
-        // modules, and MIR profiles merge cleanly into one generation manifest when sharing a
-        // store root. Individual slot staleness is enforced via per-artifact derivation keys.
-        let derivation_inputs_digest =
-            compute_package_derivation_inputs_digest(&PackageDerivationInputs {
-                store_schema_version: STORE_SCHEMA_VERSION,
-                package: key.module.package.clone(),
-                producer_version: key.producer_version.clone(),
-                edition: key.edition.clone(),
-                manifest_digest: None,
-                lockfile_digest: None,
-                semantic_options: BTreeMap::new(),
-                dependency_digests: BTreeMap::new(),
-            })?;
-
-        let record = ModuleArtifactRecord {
-            module: key.module.clone(),
-            display_name: Some(HOST_MIR_DISPLAY_NAME.to_owned()),
-            tier: ArtifactTier::Mir,
-            profile: key.tier_profile.clone(),
-            derivation_key: key.derivation_key.clone(),
-            payload_digest: payload_digest.clone(),
-            metadata_digest: Some(key.cache_key.clone()),
-        };
-        let manifest = GenerationManifest::build(
+        let record = make_host_mir_artifact_record(key, payload_digest.clone());
+        let manifest = build_host_mir_manifest(
             key.module.package.clone(),
-            EntryMetadata {
-                entry_module: None,
-                edition: key.edition.clone(),
-                package_kind: Some("ir-cache".to_owned()),
-            },
-            derivation_inputs_digest,
+            key.producer_version.clone(),
+            key.edition.clone(),
             vec![record],
-            Vec::new(),
         )?;
 
         match self
@@ -1308,6 +1470,54 @@ impl HostMirCache {
             }),
         }
     }
+}
+
+fn make_host_mir_artifact_record(
+    key: &HostMirCacheKey,
+    payload_digest: PayloadDigest,
+) -> ModuleArtifactRecord {
+    ModuleArtifactRecord {
+        module: key.module.clone(),
+        display_name: Some(HOST_MIR_DISPLAY_NAME.to_owned()),
+        tier: ArtifactTier::Mir,
+        profile: key.tier_profile.clone(),
+        derivation_key: key.derivation_key.clone(),
+        payload_digest,
+        metadata_digest: Some(key.cache_key.clone()),
+    }
+}
+
+fn build_host_mir_manifest(
+    package: PackageInstanceId,
+    producer_version: String,
+    edition: String,
+    records: Vec<ModuleArtifactRecord>,
+) -> Result<GenerationManifest, HostMirCacheError> {
+    // Keep package-level inputs tier-, module-, and profile-independent so sibling tiers,
+    // modules, and MIR profiles merge cleanly into one generation manifest when sharing a
+    // store root. Individual slot staleness is enforced via per-artifact derivation keys.
+    let derivation_inputs_digest =
+        compute_package_derivation_inputs_digest(&PackageDerivationInputs {
+            store_schema_version: STORE_SCHEMA_VERSION,
+            package: package.clone(),
+            producer_version,
+            edition: edition.clone(),
+            manifest_digest: None,
+            lockfile_digest: None,
+            semantic_options: BTreeMap::new(),
+            dependency_digests: BTreeMap::new(),
+        })?;
+    Ok(GenerationManifest::build(
+        package,
+        EntryMetadata {
+            entry_module: None,
+            edition,
+            package_kind: Some("ir-cache".to_owned()),
+        },
+        derivation_inputs_digest,
+        records,
+        Vec::new(),
+    )?)
 }
 
 fn compute_resolved_imports_digest(
