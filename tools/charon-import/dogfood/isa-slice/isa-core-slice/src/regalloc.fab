@@ -19,7 +19,7 @@ fn cl_170_p0_fn576(local_types.Tuple1_Tuple2_int_u32 tupled_args) → local_type
     mut int s ← 0
     mut u32 off ← 0
     mut int t6 ← 0
-    mut local_types.SlotLoc t7
+    mut local_types.SlotLoc t7 ← variant local_types.SlotLoc.PromotedReg { f0 ← 0 }
     mut u32 t8 ← 0
     t3 ← tupled_args.f0
     s ← t3.f0
@@ -38,7 +38,7 @@ fn cl_171_p0_fn577(local_types.Tuple1_Tuple2_int_u32 tupled_args) → local_type
     mut int v ← 0
     mut u32 off ← 0
     mut int t6 ← 0
-    mut local_types.ValLoc t7
+    mut local_types.ValLoc t7 ← variant local_types.ValLoc.Reg { f0 ← 0 }
     mut u32 t8 ← 0
     t3 ← tupled_args.f0
     v ← t3.f0
@@ -52,8 +52,8 @@ fn cl_171_p0_fn577(local_types.Tuple1_Tuple2_int_u32 tupled_args) → local_type
 
 @ public
 fn baseline(program.Function func) → local_types.AllocPlan {
-    mut local_types.AllocPlan t0
-    mut local_types.FrameLayout layout
+    mut local_types.AllocPlan t0 ← local_types.AllocPlan { slot_locs ← empty, val_locs ← empty, val_types ← empty, promoted_addr_of ← empty, slot_load_alias ← empty, used_callee_saved ← [], val_use_counts ← empty, slots_region_bytes ← 0, frame_size ← 0 }
+    mut local_types.FrameLayout layout ← local_types.FrameLayout { slot_offsets ← empty, val_offsets ← empty, val_types ← empty, slots_region_bytes ← 0, frame_size ← 0 }
     mut map<int, local_types.SlotLoc> slot_locs ← empty
     mut map<int, u32> t7 ← empty
     mut map<int, local_types.ValLoc> val_locs ← empty
@@ -844,11 +844,12 @@ fn term_used_vals(ir.Term term) → list<int> {
                     y ← x
                     v_2 ← y
                     t37 ← cases
+                    let list<ir.SwitchCase> __its_1 ← copy t37
                     mut int __it_idx_1 ← 0
 
                     for ∞ {
-                        if __it_idx_1 ≺ (t37).length() {
-                            t39 ← (t37)[__it_idx_1]
+                        if __it_idx_1 ≺ (__its_1).length() {
+                            t39 ← (__its_1)[__it_idx_1]
                             __it_idx_1 ↑
                         } else {
                             t39 ← null
@@ -959,10 +960,11 @@ fn cl_174_p0_fn580(local_types.Tuple1_ir_Block tupled_args) → bool {
     mut bool t0 ← false
     mut ir.Block b
     b ← tupled_args.f0
+    let list<ir.Inst> __its_1 ← copy b.insts
     mut int __it_idx_1 ← 0
     mut bool __pred_res_2 ← false
 
-    for from b.insts let __pred_el_2 {
+    for from __its_1 let __pred_el_2 {
         let bool __pred_ok_2 ← cl_223_p0_fn744(local_types.Tuple1_ir_Inst { f0 ← __pred_el_2 })
 
         if __pred_ok_2 {
@@ -1137,10 +1139,11 @@ fn cl_181_p0_fn587(u64 cb0_c0, u64 cb0_c1, local_types.Tuple1_list_u64_ tupled_a
     mut bool t0 ← false
     mut list<u64> stores ← []
     stores ← tupled_args.f0
+    let list<u64> __its_1 ← copy stores
     mut int __it_idx_1 ← 0
     mut bool __pred_res_2 ← false
 
-    for from stores let __pred_el_2 {
+    for from __its_1 let __pred_el_2 {
         let bool __pred_ok_2 ← cl_225_p0_fn746(cb0_c0, cb0_c1, local_types.Tuple1_u64 { f0 ← __pred_el_2 })
 
         if __pred_ok_2 {
@@ -1292,10 +1295,11 @@ fn term_targets(ir.Term term) → list<int> {
                 case ir.Term.Switch let v3_2_0, v3_2_1, v3_2_2, v3_2_3 {
                     cases ← v3_2_1
                     default_bb ← v3_2_2
+                    let list<ir.SwitchCase> __its_1 ← copy cases
                     mut int __it_idx_1 ← 0
                     mut list<int> __col_2 ← []
 
-                    for from cases let __itv_2 {
+                    for from __its_1 let __itv_2 {
                         let _ __cv_2 ← cl_139_p0_fn539(local_types.Tuple1_ir_SwitchCase { f0 ← __itv_2 })
                         __col_2.append(__cv_2)
                     }
@@ -1485,7 +1489,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
     mut int __cf_lvl ← 0
-    mut local_types.AllocPlan t0
+    mut local_types.AllocPlan t0 ← local_types.AllocPlan { slot_locs ← empty, val_locs ← empty, val_types ← empty, promoted_addr_of ← empty, slot_load_alias ← empty, used_callee_saved ← [], val_use_counts ← empty, slots_region_bytes ← 0, frame_size ← 0 }
     mut map<int, types.Ty> val_types ← empty
     mut ir.Block ∪ none t8 ← null
     mut ir.Block l_block
@@ -1594,7 +1598,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
     mut u8 reg ← 0
     mut local_types.SlotLoc ∪ none t251 ← null
     mut int t253 ← 0
-    mut local_types.SlotLoc t254
+    mut local_types.SlotLoc t254 ← variant local_types.SlotLoc.PromotedReg { f0 ← 0 }
     mut u8 t255 ← 0
     mut bool t256 ← false
     mut u8 t258 ← 0
@@ -1611,7 +1615,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
     mut u32 t278 ← 0
     mut local_types.SlotLoc ∪ none t279 ← null
     mut int t281 ← 0
-    mut local_types.SlotLoc t282
+    mut local_types.SlotLoc t282 ← variant local_types.SlotLoc.PromotedReg { f0 ← 0 }
     mut u32 t283 ← 0
     mut u32 t284 ← 0
     mut u32 t285 ← 0
@@ -1834,7 +1838,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
     mut u8 t791 ← 0
     mut local_types.ValLoc ∪ none t792 ← null
     mut int t794 ← 0
-    mut local_types.ValLoc t795
+    mut local_types.ValLoc t795 ← variant local_types.ValLoc.Reg { f0 ← 0 }
     mut u8 t796 ← 0
     mut local_types.Tuple3_u64_u8_int t799
     mut u64 t800 ← 0
@@ -1852,7 +1856,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
     mut u32 t815 ← 0
     mut local_types.ValLoc ∪ none t816 ← null
     mut int t818 ← 0
-    mut local_types.ValLoc t819
+    mut local_types.ValLoc t819 ← variant local_types.ValLoc.Reg { f0 ← 0 }
     mut u32 t820 ← 0
     mut u32 t821 ← 0
     mut u32 t822 ← 0
@@ -1893,11 +1897,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
     t840 ← false
     t850 ← true
     val_types ← empty
+    let list<ir.Block> __its_1 ← copy func.blocks
     mut int __it_idx_1 ← 0
 
     for ∞ {
-        if __it_idx_1 ≺ (func.blocks).length() {
-            t8 ← (func.blocks)[__it_idx_1]
+        if __it_idx_1 ≺ (__its_1).length() {
+            t8 ← (__its_1)[__it_idx_1]
             __it_idx_1 ↑
         } else {
             t8 ← null
@@ -1908,11 +1913,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
         }
 
         l_block ← t8
+        let list<ir.ValBinding> __its_3 ← copy l_block.params
         mut int __it_idx_3 ← 0
 
         for ∞ {
-            if __it_idx_3 ≺ (l_block.params).length() {
-                t15 ← (l_block.params)[__it_idx_3]
+            if __it_idx_3 ≺ (__its_3).length() {
+                t15 ← (__its_3)[__it_idx_3]
                 __it_idx_3 ↑
             } else {
                 t15 ← null
@@ -1932,11 +1938,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
             continue
         }
 
+        let list<ir.Inst> __its_5 ← copy l_block.insts
         mut int __it_idx_5 ← 0
 
         for ∞ {
-            if __it_idx_5 ≺ (l_block.insts).length() {
-                t27 ← (l_block.insts)[__it_idx_5]
+            if __it_idx_5 ≺ (__its_5).length() {
+                t27 ← (__its_5)[__it_idx_5]
                 __it_idx_5 ↑
             } else {
                 t27 ← null
@@ -1947,11 +1954,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
             }
 
             inst ← t27
+            let list<ir.ValBinding> __its_7 ← copy inst.results
             mut int __it_idx_7 ← 0
 
             for ∞ {
-                if __it_idx_7 ≺ (inst.results).length() {
-                    t34 ← (inst.results)[__it_idx_7]
+                if __it_idx_7 ≺ (__its_7).length() {
+                    t34 ← (__its_7)[__it_idx_7]
                     __it_idx_7 ↑
                 } else {
                     t34 ← null
@@ -1979,11 +1987,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
 
     stack_addr_vals ← empty
     t849 ← true
+    let list<ir.Block> __its_9 ← copy func.blocks
     mut int __it_idx_9 ← 0
 
     for ∞ {
-        if __it_idx_9 ≺ (func.blocks).length() {
-            t47 ← (func.blocks)[__it_idx_9]
+        if __it_idx_9 ≺ (__its_9).length() {
+            t47 ← (__its_9)[__it_idx_9]
             __it_idx_9 ↑
         } else {
             t47 ← null
@@ -1994,11 +2003,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
         }
 
         l_block_2 ← t47
+        let list<ir.Inst> __its_11 ← copy l_block_2.insts
         mut int __it_idx_11 ← 0
 
         for ∞ {
-            if __it_idx_11 ≺ (l_block_2.insts).length() {
-                t54 ← (l_block_2.insts)[__it_idx_11]
+            if __it_idx_11 ≺ (__its_11).length() {
+                t54 ← (__its_11)[__it_idx_11]
                 __it_idx_11 ↑
             } else {
                 t54 ← null
@@ -2030,10 +2040,11 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
         continue
     }
 
+    let list<program.StackSlot> __its_13 ← copy func.slots
     mut int __it_idx_13 ← 0
     mut list<_> iter_flt_67 ← []
 
-    for from func.slots let iter_el_67 {
+    for from __its_13 let iter_el_67 {
         if cl_172_p0_fn578(local_types.Tuple1_program_StackSlot { f0 ← iter_el_67 }) { iter_flt_67.append(iter_el_67) }
     }
 
@@ -2050,11 +2061,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
     slot_access_count ← empty
 
     for ∞ {
+        let list<ir.Block> __its_15 ← copy func.blocks
         mut int __it_idx_15 ← 0
 
         for ∞ {
-            if __it_idx_15 ≺ (func.blocks).length() {
-                t79 ← (func.blocks)[__it_idx_15]
+            if __it_idx_15 ≺ (__its_15).length() {
+                t79 ← (__its_15)[__it_idx_15]
                 __it_idx_15 ↑
             } else {
                 t79 ← null
@@ -2065,11 +2077,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
             }
 
             l_block_3 ← t79
+            let list<ir.Inst> __its_17 ← copy l_block_3.insts
             mut int __it_idx_17 ← 0
 
             for ∞ {
-                if __it_idx_17 ≺ (l_block_3.insts).length() {
-                    t86 ← (l_block_3.insts)[__it_idx_17]
+                if __it_idx_17 ≺ (__its_17).length() {
+                    t86 ← (__its_17)[__it_idx_17]
                     __it_idx_17 ↑
                 } else {
                     t86 ← null
@@ -2215,11 +2228,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                     default {
                         other ← inst_3.op
                         t166 ← op_used_vals(other)
+                        let list<int> __its_19 ← copy t166
                         mut int __it_idx_19 ← 0
 
                         for ∞ {
-                            if __it_idx_19 ≺ (t166).length() {
-                                t169 ← (t166)[__it_idx_19]
+                            if __it_idx_19 ≺ (__its_19).length() {
+                                t169 ← (__its_19)[__it_idx_19]
                                 __it_idx_19 ↑
                             } else {
                                 t169 ← null
@@ -2294,11 +2308,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
             }
 
             t183 ← term_used_vals(l_block_3.term)
+            let list<int> __its_21 ← copy t183
             mut int __it_idx_21 ← 0
 
             for ∞ {
-                if __it_idx_21 ≺ (t183).length() {
-                    t187 ← (t183)[__it_idx_21]
+                if __it_idx_21 ≺ (__its_21).length() {
+                    t187 ← (__its_21)[__it_idx_21]
                     __it_idx_21 ↑
                 } else {
                     t187 ← null
@@ -2370,10 +2385,11 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
             break
         }
 
+        let list<ir.Block> __its_23 ← copy func.blocks
         mut int __it_idx_23 ← 0
         mut bool __pred_res_24 ← false
 
-        for from func.blocks let __pred_el_24 {
+        for from __its_23 let __pred_el_24 {
             let bool __pred_ok_24 ← cl_174_p0_fn580(local_types.Tuple1_ir_Block { f0 ← __pred_el_24 })
 
             if __pred_ok_24 {
@@ -2383,10 +2399,11 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
         }
 
         func_has_call ← __pred_res_24
+        let list<u8> __its_25 ← copy config.reg_pool
         mut int __it_idx_25 ← 0
         mut list<_> iter_flt_208 ← []
 
-        for from config.reg_pool let iter_el_208 {
+        for from __its_25 let iter_el_208 {
             if cl_175_p0_fn581(func_has_call, config, local_types.Tuple1_u8 { f0 ← iter_el_208 }) { iter_flt_208.append(iter_el_208) }
         }
 
@@ -2398,7 +2415,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
         t218 ← ((t219) - (t221)) ↦ saturating<u64>
         t222 ← eligible_slot_regs.length() ↦ wrapping<u64>
         max_promoted ← when (t218) ≼ (t222) then (t218) else (t222)
-        let list<int> bs_items_226 ← sort via asc from candidate_slots
+        let _ bs_items_226 ← sort via asc from candidate_slots
         mut int bs_idx_226 ← 0
         mut list<local_types.Tuple2_u64_int> __col_26 ← []
 
@@ -2433,14 +2450,15 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
         for ∞ {
             t847 ← false
             t242 ← ranked_slots
+            let list<local_types.Tuple2_u64_int> __its_28 ← copy t242
             mut int __it_idx_28 ← 0
             t243 ← max_promoted
             t848 ← false
             t244 ← eligible_slot_regs
 
             for ∞ {
-                if __it_idx_28 ≺ (t242).length() and __it_idx_28 ≺ (t244).length() and __it_idx_28 ≺ ((t243) ↦ int ⊥ 0) {
-                    let _ __it_el_29 ← (t242)[__it_idx_28]
+                if __it_idx_28 ≺ (__its_28).length() and __it_idx_28 ≺ (t244).length() and __it_idx_28 ≺ ((t243) ↦ int ⊥ 0) {
+                    let _ __it_el_29 ← (__its_28)[__it_idx_28]
                     let _ __it_zel_29 ← (t244)[__it_idx_28]
                     t246 ← local_types.Tuple2_Tuple2_u64_int_u8 { f0 ← __it_el_29, f1 ← __it_zel_29 }
                     __it_idx_28 ↑
@@ -2496,11 +2514,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
             }
 
             l_cursor ← 0
+            let list<program.StackSlot> __its_30 ← copy func.slots
             mut int __it_idx_30 ← 0
 
             for ∞ {
-                if __it_idx_30 ≺ (func.slots).length() {
-                    t266 ← (func.slots)[__it_idx_30]
+                if __it_idx_30 ≺ (__its_30).length() {
+                    t266 ← (__its_30)[__it_idx_30]
                     __it_idx_30 ↑
                 } else {
                     t266 ← null
@@ -2585,11 +2604,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                             val_use_blocks ← empty
 
                             for ∞ {
+                                let list<ir.Block> __its_33 ← copy func.blocks
                                 mut int __it_idx_33 ← 0
 
                                 for ∞ {
-                                    if __it_idx_33 ≺ (func.blocks).length() {
-                                        t305 ← (func.blocks)[__it_idx_33]
+                                    if __it_idx_33 ≺ (__its_33).length() {
+                                        t305 ← (__its_33)[__it_idx_33]
                                         __it_idx_33 ↑
                                     } else {
                                         t305 ← null
@@ -2600,11 +2620,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                     }
 
                                     l_block_4 ← t305
+                                    let list<ir.Inst> __its_35 ← copy l_block_4.insts
                                     mut int __it_idx_35 ← 0
 
                                     for ∞ {
-                                        if __it_idx_35 ≺ (l_block_4.insts).length() {
-                                            t312 ← (l_block_4.insts)[__it_idx_35]
+                                        if __it_idx_35 ≺ (__its_35).length() {
+                                            t312 ← (__its_35)[__it_idx_35]
                                             __it_idx_35 ↑
                                         } else {
                                             t312 ← null
@@ -2657,11 +2678,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                         }
 
                                         t340 ← op_used_vals(inst_4.op)
+                                        let list<int> __its_37 ← copy t340
                                         mut int __it_idx_37 ← 0
 
                                         for ∞ {
-                                            if __it_idx_37 ≺ (t340).length() {
-                                                t344 ← (t340)[__it_idx_37]
+                                            if __it_idx_37 ≺ (__its_37).length() {
+                                                t344 ← (__its_37)[__it_idx_37]
                                                 __it_idx_37 ↑
                                             } else {
                                                 t344 ← null
@@ -2733,11 +2755,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                     }
 
                                     t356 ← term_used_vals(l_block_4.term)
+                                    let list<int> __its_39 ← copy t356
                                     mut int __it_idx_39 ← 0
 
                                     for ∞ {
-                                        if __it_idx_39 ≺ (t356).length() {
-                                            t360 ← (t356)[__it_idx_39]
+                                        if __it_idx_39 ≺ (__its_39).length() {
+                                            t360 ← (__its_39)[__it_idx_39]
                                             __it_idx_39 ↑
                                         } else {
                                             t360 ← null
@@ -2808,11 +2831,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                     break
                                 }
 
+                                let list<ir.Block> __its_41 ← copy func.blocks
                                 mut int __it_idx_41 ← 0
 
                                 for ∞ {
-                                    if __it_idx_41 ≺ (func.blocks).length() {
-                                        t374 ← (func.blocks)[__it_idx_41]
+                                    if __it_idx_41 ≺ (__its_41).length() {
+                                        t374 ← (__its_41)[__it_idx_41]
                                         __it_idx_41 ↑
                                     } else {
                                         t374 ← null
@@ -2828,11 +2852,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
 
                                     for ∞ {
                                         term_idx ← l_block_5.insts.length() ↦ wrapping<u64>
+                                        let list<ir.Inst> __its_43 ← copy l_block_5.insts
                                         mut int __it_idx_43 ← 0
 
                                         for ∞ {
-                                            if __it_idx_43 ≺ (l_block_5.insts).length() {
-                                                let _ __it_el_44 ← (l_block_5.insts)[__it_idx_43]
+                                            if __it_idx_43 ≺ (__its_43).length() {
+                                                let _ __it_el_44 ← (__its_43)[__it_idx_43]
                                                 t389 ← local_types.Tuple2_u64_ir_Inst { f0 ← __it_idx_43 ↦ u64 ⊥ 0, f1 ← __it_el_44 }
                                                 __it_idx_43 ↑
                                             } else {
@@ -2873,11 +2898,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                             }
 
                                             t408 ← op_used_vals(inst_5.op)
+                                            let list<int> __its_45 ← copy t408
                                             mut int __it_idx_45 ← 0
 
                                             for ∞ {
-                                                if __it_idx_45 ≺ (t408).length() {
-                                                    t412 ← (t408)[__it_idx_45]
+                                                if __it_idx_45 ≺ (__its_45).length() {
+                                                    t412 ← (__its_45)[__it_idx_45]
                                                     __it_idx_45 ↑
                                                 } else {
                                                     t412 ← null
@@ -2953,11 +2979,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                         }
 
                                         t425 ← term_used_vals(l_block_5.term)
+                                        let list<int> __its_48 ← copy t425
                                         mut int __it_idx_48 ← 0
 
                                         for ∞ {
-                                            if __it_idx_48 ≺ (t425).length() {
-                                                t429 ← (t425)[__it_idx_48]
+                                            if __it_idx_48 ≺ (__its_48).length() {
+                                                t429 ← (__its_48)[__it_idx_48]
                                                 __it_idx_48 ↑
                                             } else {
                                                 t429 ← null
@@ -3000,11 +3027,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                             break
                                         }
 
+                                        let list<ir.Inst> __its_50 ← copy l_block_5.insts
                                         mut int __it_idx_50 ← 0
 
                                         for ∞ {
-                                            if __it_idx_50 ≺ (l_block_5.insts).length() {
-                                                let _ __it_el_51 ← (l_block_5.insts)[__it_idx_50]
+                                            if __it_idx_50 ≺ (__its_50).length() {
+                                                let _ __it_el_51 ← (__its_50)[__it_idx_50]
                                                 t444 ← local_types.Tuple2_u64_ir_Inst { f0 ← __it_idx_50 ↦ u64 ⊥ 0, f1 ← __it_el_51 }
                                                 __it_idx_50 ↑
                                             } else {
@@ -3160,7 +3188,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                                                                         __cf_lvl ← 0
                                                                                         break
                                                                                     }
-                                                                                    default {
+                                                                                    case local_types.SlotLoc.Stack let v20_1_0 {
                                                                                     }
                                                                                 }
                                                                             }
@@ -3342,11 +3370,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                 for ∞ {
                     pos ← 0
                     t513 ← block_order
+                    let list<int> __its_54 ← copy t513
                     mut int __it_idx_54 ← 0
 
                     for ∞ {
-                        if __it_idx_54 ≺ (t513).length() {
-                            t515 ← (t513)[__it_idx_54]
+                        if __it_idx_54 ≺ (__its_54).length() {
+                            t515 ← (__its_54)[__it_idx_54]
                             __it_idx_54 ↑
                         } else {
                             t515 ← null
@@ -3367,11 +3396,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
 
                         if (t524) ≡ null { panic "block exists" } else { l_block_6 ← t524 }
 
+                        let list<ir.ValBinding> __its_56 ← copy l_block_6.params
                         mut int __it_idx_56 ← 0
 
                         for ∞ {
-                            if __it_idx_56 ≺ (l_block_6.params).length() {
-                                t532 ← (l_block_6.params)[__it_idx_56]
+                            if __it_idx_56 ≺ (__its_56).length() {
+                                t532 ← (__its_56)[__it_idx_56]
                                 __it_idx_56 ↑
                             } else {
                                 t532 ← null
@@ -3391,11 +3421,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
 
                         t545 ← ((pos) + (1))
                         pos ← t545
+                        let list<ir.Inst> __its_58 ← copy l_block_6.insts
                         mut int __it_idx_58 ← 0
 
                         for ∞ {
-                            if __it_idx_58 ≺ (l_block_6.insts).length() {
-                                t549 ← (l_block_6.insts)[__it_idx_58]
+                            if __it_idx_58 ≺ (__its_58).length() {
+                                t549 ← (__its_58)[__it_idx_58]
                                 __it_idx_58 ↑
                             } else {
                                 t549 ← null
@@ -3445,11 +3476,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                             }
 
                             t564 ← op_used_vals(inst_7.op)
+                            let list<int> __its_60 ← copy t564
                             mut int __it_idx_60 ← 0
 
                             for ∞ {
-                                if __it_idx_60 ≺ (t564).length() {
-                                    t568 ← (t564)[__it_idx_60]
+                                if __it_idx_60 ≺ (__its_60).length() {
+                                    t568 ← (__its_60)[__it_idx_60]
                                     __it_idx_60 ↑
                                 } else {
                                     t568 ← null
@@ -3518,11 +3550,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                 break
                             }
 
+                            let list<ir.ValBinding> __its_62 ← copy inst_7.results
                             mut int __it_idx_62 ← 0
 
                             for ∞ {
-                                if __it_idx_62 ≺ (inst_7.results).length() {
-                                    t601 ← (inst_7.results)[__it_idx_62]
+                                if __it_idx_62 ≺ (__its_62).length() {
+                                    t601 ← (__its_62)[__it_idx_62]
                                     __it_idx_62 ↑
                                 } else {
                                     t601 ← null
@@ -3579,11 +3612,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                         }
 
                         t624 ← term_used_vals(l_block_6.term)
+                        let list<int> __its_64 ← copy t624
                         mut int __it_idx_64 ← 0
 
                         for ∞ {
-                            if __it_idx_64 ≺ (t624).length() {
-                                t628 ← (t624)[__it_idx_64]
+                            if __it_idx_64 ≺ (__its_64).length() {
+                                t628 ← (__its_64)[__it_idx_64]
                                 __it_idx_64 ↑
                             } else {
                                 t628 ← null
@@ -3653,11 +3687,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                         }
 
                         t659 ← term_targets(l_block_6.term)
+                        let list<int> __its_66 ← copy t659
                         mut int __it_idx_66 ← 0
 
                         for ∞ {
-                            if __it_idx_66 ≺ (t659).length() {
-                                t663 ← (t659)[__it_idx_66]
+                            if __it_idx_66 ≺ (__its_66).length() {
+                                t663 ← (__its_66)[__it_idx_66]
                                 __it_idx_66 ↑
                             } else {
                                 t663 ← null
@@ -3734,11 +3769,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                         }
 
                         changed ← false
+                        let list<local_types.Tuple2_u64_int> __its_68 ← copy edges
                         mut int __it_idx_68 ← 0
 
                         for ∞ {
-                            if __it_idx_68 ≺ (edges).length() {
-                                t678 ← (edges)[__it_idx_68]
+                            if __it_idx_68 ≺ (__its_68).length() {
+                                t678 ← (__its_68)[__it_idx_68]
                                 __it_idx_68 ↑
                             } else {
                                 t678 ← null
@@ -3828,10 +3864,11 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                         continue
                     }
 
+                    let list<u8> __its_71 ← copy config.reg_pool
                     mut int __it_idx_71 ← 0
                     mut list<_> iter_flt_717 ← []
 
-                    for from config.reg_pool let iter_el_717 {
+                    for from __its_71 let iter_el_717 {
                         if cl_183_p0_fn588(used_regs, local_types.Tuple1_u8 { f0 ← iter_el_717 }) { iter_flt_717.append(iter_el_717) }
                     }
 
@@ -3887,11 +3924,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                     for ∞ {
                         t840 ← false
                         t740 ← intervals
+                        let list<local_types.Tuple3_u64_u64_int> __its_74 ← copy t740
                         mut int __it_idx_74 ← 0
 
                         for ∞ {
-                            if __it_idx_74 ≺ (t740).length() {
-                                t742 ← (t740)[__it_idx_74]
+                            if __it_idx_74 ≺ (__its_74).length() {
+                                t742 ← (__its_74)[__it_idx_74]
                                 __it_idx_74 ↑
                             } else {
                                 t742 ← null
@@ -3946,10 +3984,11 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                                 continue
                             }
 
+                            let list<u64> __its_76 ← copy call_positions
                             mut int __it_idx_76 ← 0
                             mut bool __pred_res_77 ← false
 
-                            for from call_positions let __pred_el_77 {
+                            for from __its_76 let __pred_el_77 {
                                 let bool __pred_ok_77 ← cl_186_p0_fn591(start, end, local_types.Tuple1_u64 { f0 ← __pred_el_77 })
 
                                 if __pred_ok_77 {
@@ -3959,11 +3998,12 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                             }
 
                             spans_call ← __pred_res_77
+                            let list<u8> __its_78 ← copy free_regs
                             mut int __it_idx_78 ← 0
                             mut u64 ∪ none __pos_res_79 ← null
                             mut int __pos_idx_79 ← 0
 
-                            for from free_regs let __pos_el_79 {
+                            for from __its_78 let __pos_el_79 {
                                 if __pos_res_79 ≡ null and cl_187_p0_fn592(spans_call, config, local_types.Tuple1_u8 { f0 ← __pos_el_79 }) { __pos_res_79 ← __pos_idx_79 ↦ wrapping<u64> }
 
                                 __pos_idx_79 ↑
@@ -4055,7 +4095,7 @@ fn optimized_with_config(program.Function func, list<int> block_order, local_typ
                         frame_size ← lib.align_up(t824, 16)
                         t845 ← false
                         t828 ← used_regs
-                        let list<u8> bs_items_827 ← sort via asc from t828
+                        let _ bs_items_827 ← sort via asc from t828
                         mut int bs_idx_827 ← 0
                         mut list<u8> iter_flt_826 ← []
 

@@ -161,13 +161,13 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
     mut u32 dst ← 0
     mut local_types.Tuple2_u32_u32 t33
     mut u64 t35 ← 0
-    mut local_types.CopyStep t38
+    mut local_types.CopyStep t38 ← variant local_types.CopyStep.Move { src ← 0, dst ← 0 }
     mut u32 t39 ← 0
     mut u32 t40 ← 0
     mut u32 cycle_src ← 0
     mut u32 cycle_dst ← 0
     mut local_types.Tuple2_u32_u32 t43
-    mut local_types.CopyStep t47
+    mut local_types.CopyStep t47 ← variant local_types.CopyStep.Move { src ← 0, dst ← 0 }
     mut u32 t48 ← 0
     mut u32 cur_dst ← 0
     mut bool t50 ← false
@@ -179,16 +179,17 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
     mut u32 dst_2 ← 0
     mut local_types.Tuple2_u32_u32 t66
     mut u64 t68 ← 0
-    mut local_types.CopyStep t71
+    mut local_types.CopyStep t71 ← variant local_types.CopyStep.Move { src ← 0, dst ← 0 }
     mut u32 t72 ← 0
     mut u32 t73 ← 0
     mut u32 t74 ← 0
-    mut local_types.CopyStep t77
+    mut local_types.CopyStep t77 ← variant local_types.CopyStep.Move { src ← 0, dst ← 0 }
     mut u32 t78 ← 0
+    let list<local_types.Tuple2_u32_u32> __its_1 ← copy moves
     mut int __it_idx_1 ← 0
     mut list<_> iter_flt_3 ← []
 
-    for from moves let iter_el_3 {
+    for from __its_1 let iter_el_3 {
         if cl_30_p0_fn275(local_types.Tuple1_Tuple2_u32_u32 { f0 ← iter_el_3 }) { iter_flt_3.append(iter_el_3) }
     }
 
@@ -208,20 +209,22 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
                 break
             }
 
+            let list<local_types.Tuple2_u32_u32> __its_2 ← copy pending
             mut int __it_idx_2 ← 0
             mut set<u32> __col_3 ← empty
 
-            for from pending let __itv_3 {
+            for from __its_2 let __itv_3 {
                 let _ __cv_3 ← cl_33_p0_fn276(local_types.Tuple1_Tuple2_u32_u32 { f0 ← __itv_3 })
                 __col_3.add(__cv_3)
             }
 
             srcs ← __col_3
+            let list<local_types.Tuple2_u32_u32> __its_4 ← copy pending
             mut int __it_idx_4 ← 0
             mut u64 ∪ none __pos_res_5 ← null
             mut int __pos_idx_5 ← 0
 
-            for from pending let __pos_el_5 {
+            for from __its_4 let __pos_el_5 {
                 if __pos_res_5 ≡ null and cl_34_p0_fn277(srcs, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_5 }) { __pos_res_5 ← __pos_idx_5 ↦ wrapping<u64> }
 
                 __pos_idx_5 ↑
@@ -257,11 +260,12 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
                         break
                     }
 
+                    let list<local_types.Tuple2_u32_u32> __its_6 ← copy pending
                     mut int __it_idx_6 ← 0
                     mut u64 ∪ none __pos_res_7 ← null
                     mut int __pos_idx_7 ← 0
 
-                    for from pending let __pos_el_7 {
+                    for from __its_6 let __pos_el_7 {
                         if __pos_res_7 ≡ null and cl_35_p0_fn278(cur_dst, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_7 }) { __pos_res_7 ← __pos_idx_7 ↦ wrapping<u64> }
 
                         __pos_idx_7 ↑
@@ -377,11 +381,12 @@ fn order_blocks(program.Function func) → list<int> {
     normal ← []
     cold ← []
     t33 ← true
+    let list<ir.Block> __its_1 ← copy func.blocks
     mut int __it_idx_1 ← 0
 
     for ∞ {
-        if __it_idx_1 ≺ (func.blocks).length() {
-            t9 ← (func.blocks)[__it_idx_1]
+        if __it_idx_1 ≺ (__its_1).length() {
+            t9 ← (__its_1)[__it_idx_1]
             __it_idx_1 ↑
         } else {
             t9 ← null
@@ -419,8 +424,8 @@ fn order_blocks(program.Function func) → list<int> {
     t33 ← false
     t30 ← cold
 
-    for from t30 let xe {
-        normal.append(xe)
+    for from t30 let __exv_3 {
+        (normal).append(__exv_3)
     }
 
     t0 ← normal
@@ -437,7 +442,7 @@ fn order_blocks(program.Function func) → list<int> {
 
 @ public
 fn compute(program.Function func) → local_types.FrameLayout {
-    mut local_types.FrameLayout t0
+    mut local_types.FrameLayout t0 ← local_types.FrameLayout { slot_offsets ← empty, val_offsets ← empty, val_types ← empty, slots_region_bytes ← 0, frame_size ← 0 }
     mut u32 l_cursor ← 0
     mut map<int, u32> slot_offsets ← empty
     mut program.StackSlot ∪ none t7 ← null
@@ -499,11 +504,12 @@ fn compute(program.Function func) → local_types.FrameLayout {
     mut u32 t94 ← 0
     l_cursor ← 0
     slot_offsets ← empty
+    let list<program.StackSlot> __its_1 ← copy func.slots
     mut int __it_idx_1 ← 0
 
     for ∞ {
-        if __it_idx_1 ≺ (func.slots).length() {
-            t7 ← (func.slots)[__it_idx_1]
+        if __it_idx_1 ≺ (__its_1).length() {
+            t7 ← (__its_1)[__it_idx_1]
             __it_idx_1 ↑
         } else {
             t7 ← null
@@ -537,11 +543,12 @@ fn compute(program.Function func) → local_types.FrameLayout {
     t25 ← slots_region_bytes
     l_cursor ← t25
     val_types ← empty
+    let list<ir.Block> __its_3 ← copy func.blocks
     mut int __it_idx_3 ← 0
 
     for ∞ {
-        if __it_idx_3 ≺ (func.blocks).length() {
-            t30 ← (func.blocks)[__it_idx_3]
+        if __it_idx_3 ≺ (__its_3).length() {
+            t30 ← (__its_3)[__it_idx_3]
             __it_idx_3 ↑
         } else {
             t30 ← null
@@ -552,11 +559,12 @@ fn compute(program.Function func) → local_types.FrameLayout {
         }
 
         block ← t30
+        let list<ir.ValBinding> __its_5 ← copy block.params
         mut int __it_idx_5 ← 0
 
         for ∞ {
-            if __it_idx_5 ≺ (block.params).length() {
-                t37 ← (block.params)[__it_idx_5]
+            if __it_idx_5 ≺ (__its_5).length() {
+                t37 ← (__its_5)[__it_idx_5]
                 __it_idx_5 ↑
             } else {
                 t37 ← null
@@ -576,11 +584,12 @@ fn compute(program.Function func) → local_types.FrameLayout {
             continue
         }
 
+        let list<ir.Inst> __its_7 ← copy block.insts
         mut int __it_idx_7 ← 0
 
         for ∞ {
-            if __it_idx_7 ≺ (block.insts).length() {
-                t49 ← (block.insts)[__it_idx_7]
+            if __it_idx_7 ≺ (__its_7).length() {
+                t49 ← (__its_7)[__it_idx_7]
                 __it_idx_7 ↑
             } else {
                 t49 ← null
@@ -591,11 +600,12 @@ fn compute(program.Function func) → local_types.FrameLayout {
             }
 
             inst ← t49
+            let list<ir.ValBinding> __its_9 ← copy inst.results
             mut int __it_idx_9 ← 0
 
             for ∞ {
-                if __it_idx_9 ≺ (inst.results).length() {
-                    t56 ← (inst.results)[__it_idx_9]
+                if __it_idx_9 ≺ (__its_9).length() {
+                    t56 ← (__its_9)[__it_idx_9]
                     __it_idx_9 ↑
                 } else {
                     t56 ← null

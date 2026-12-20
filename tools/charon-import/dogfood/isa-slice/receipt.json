@@ -52,13 +52,13 @@
       "boundaries": [
         "tools/charon-import/boundaries/lir.json"
       ],
-      "report_sha256": "0c6d7653885ab68625387a7b91e83e151e985986c7bd3ed492392cf6d6437acf",
+      "report_sha256": "c608801cf302a2c6722574ee490fb9e8ea1f648c3cb91cbbb3ec779a3a73b918",
       "peak_rss_bytes": 2230239232,
       "peak_rss_mib": 2126.9,
       "wall_time_seconds": 6.65,
       "generated_module_count": 3,
-      "generated_fab_bytes": 174661,
-      "note": "peak_rss_bytes includes the child `faber check --lower` verification subprocess compiling the 152,173-byte src/regalloc.fab."
+      "generated_fab_bytes": 179255,
+      "note": "peak_rss_bytes includes the child `faber check --lower` verification subprocess compiling the 155,767-byte src/regalloc.fab."
     }
   ],
   "also_verified_translate_and_check": [

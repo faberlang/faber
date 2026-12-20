@@ -2177,6 +2177,7 @@ fn lower_assign_stmt(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace lhs
             }
 
             add_unique_int(mut ctx.used_type_ids, eff_adt_def_id)
+
             if cenv.types.foreign_transparent_newtypes.has(akey) and rhs.agg_ops.length() ≽ 1 {
                 let type_lower.FaberType nt_ty ← cenv.types.foreign_transparent_newtypes[akey]
                 let string ∪ none nt_e ← lower_operand_expr(mut cenv, mut ctx, rhs.agg_ops[0], nt_ty)
@@ -6341,7 +6342,7 @@ fn default_adt_expr(CoreLowerEnv cenv, FnCtx ctx, type_lower.FaberType ty, int d
 
     if depth ≻ 3 then return ""
 
-    if (ty.kind ≡ "enum" or ty.kind ≡ "result") and (ty.def_id ≽ 0 or cenv.types.by_faber_name.has(ty.faber_type)) {
+    if (ty.kind ≡ "enum" or ty.kind ≡ "result") and (ty.def_id ≽ 0 or cenv.types.by_faber_name.has(ty.faber_type)) and (ty.def_id ≺ 0 or foreign_alias_for(cenv, ty.def_id).length() ≡ 0) {
         mut type_lower.LoweredAdt ∪ none adt_opt ← when ty.def_id ≽ 0 then lookup_adt_def(cenv, ty.def_id) else null
 
         if cenv.types.by_faber_name.has(ty.faber_type) {
@@ -6385,7 +6386,7 @@ fn default_adt_expr(CoreLowerEnv cenv, FnCtx ctx, type_lower.FaberType ty, int d
         }
     }
 
-    if ty.kind ≡ "struct" and ty.def_id ≽ 0 {
+    if ty.kind ≡ "struct" and ty.def_id ≽ 0 and foreign_alias_for(cenv, ty.def_id).length() ≡ 0 {
         let type_lower.LoweredAdt ∪ none adt_opt ← lookup_adt_def(cenv, ty.def_id)
 
         if adt_opt ≢ null {

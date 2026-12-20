@@ -187,6 +187,7 @@ main {
     catch err {
         panic "failed to write driver: §"(err)
     }
+
     let string lib_home ← "lib"
     must_cmd(["faber", "build", "--library-home", lib_home, "--target", "clif", "--out-dir", bin_dir, driver_path])
     let RunResult run_out ← run_cmd([bin_dir + "/isa-core-slice"])
