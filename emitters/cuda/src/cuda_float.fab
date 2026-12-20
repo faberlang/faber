@@ -1,0 +1,312 @@
++++ toml
+locale = "en"
+
++++ faber
+# Exact IEEE-754 bit manipulation and PTX hexadecimal literal formatting.
+#
+# Public import: import from "./cuda_float" let cuda_float
+# Depends on: none
+#
+# Avoids host float rounding discrepancies by representing 64-bit IEEE patterns
+# as split (hi, lo) unsigned 32-bit halves and rounding f64 -> f32 -> f16 with
+# exact round-to-nearest-even semantics matching `radix_kir::semantics`.
+
+@ public {}
+class SplitU64 {
+    let int hi
+    let int lo
+}
+
+const int U32_BASE = 4294967296
+
+@ public {}
+const string F32_LOG2_E = "0f3FB8AA3B"
+
+@ public {}
+const string F32_LN_2 = "0f3F317218"
+
+fn hex_upper(int v) → string {
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+    return digits[v]
+}
+
+fn pow2_int(int n) → int {
+    mut int p ← 1
+
+    for range 0 ‥ n {
+        p ← p * 2
+    }
+
+    return p
+}
+
+@ public {}
+fn u32_hex_upper(int val) → string {
+    mut int v ← val % U32_BASE
+
+    if v ≺ 0 {
+        v ← v + U32_BASE
+    }
+
+    mut list<string> out ← empty
+    mut int shift ← 28
+
+    for ∞ while shift ≽ 0 {
+        let int d ← (v / pow2_int(shift)) % 16
+        out.append(hex_upper(d))
+        shift ← shift - 4
+    }
+
+    return out.join("")
+}
+
+@ public {}
+fn u16_hex_upper(int val) → string {
+    mut int v ← val % 65536
+
+    if v ≺ 0 {
+        v ← v + 65536
+    }
+
+    mut list<string> out ← empty
+    mut int shift ← 12
+
+    for ∞ while shift ≽ 0 {
+        let int d ← (v / pow2_int(shift)) % 16
+        out.append(hex_upper(d))
+        shift ← shift - 4
+    }
+
+    return out.join("")
+}
+
+@ public {}
+fn parse_u64_split(string digits) → SplitU64 {
+    let list<b8> bytes ↤ digits
+    mut int hi ← 0
+    mut int lo ← 0
+
+    for from bytes let raw {
+        let int b ↤ raw ↦ u8
+
+        if b ≽ 48 and b ≼ 57 {
+            let int d ← b - 48
+            let int next_lo ← lo * 10 + d
+            let int carry ← next_lo / U32_BASE
+            lo ← next_lo % U32_BASE
+            hi ← (hi * 10 + carry) % U32_BASE
+        }
+    }
+
+    return SplitU64 { hi ← hi, lo ← lo }
+}
+
+@ public {}
+fn f32_literal_bits(int f32_bits) → string {
+    return "0f§"(u32_hex_upper(f32_bits))
+}
+
+@ public {}
+fn f64_literal_split(SplitU64 bits) → string {
+    return "0d§§"(u32_hex_upper(bits.hi), u32_hex_upper(bits.lo))
+}
+
+@ public {}
+fn f64_literal_dec(string dec_bits) → string {
+    return f64_literal_split(parse_u64_split(dec_bits))
+}
+
+@ public {}
+fn f32_literal_from_f64_dec(string dec_bits) → string {
+    let SplitU64 bits ← parse_u64_split(dec_bits)
+    return f32_literal_bits(f64_bits_to_f32_bits(bits))
+}
+
+fn f64_subnormal_to_f32(int sign, int biased, int frac) → int {
+    let int shift ← 1 - biased
+
+    if shift ≻ 24 {
+        return sign
+    }
+
+    let int sig ← 4503599627370496 + frac
+    let int div ← pow2_int(29 + shift)
+    let int half ← div / 2
+    let int rem ← sig % div
+    mut int mant ← sig / div
+
+    if rem ≻ half or (rem ≡ half and mant % 2 ≡ 1) {
+        mant ← mant + 1
+    }
+
+    return sign + mant
+}
+
+fn f64_normal_to_f32(int sign, int biased, int frac) → int {
+    let int rem ← frac % 536870912
+    mut int mant ← frac / 536870912
+    mut int out_exp ← biased
+
+    if rem ≻ 268435456 or (rem ≡ 268435456 and mant % 2 ≡ 1) {
+        mant ← mant + 1
+
+        if mant ≡ 8388608 {
+            mant ← 0
+            out_exp ← out_exp + 1
+        }
+    }
+
+    if out_exp ≽ 255 {
+        return sign + 2139095040
+    }
+
+    return sign + out_exp * 8388608 + mant
+}
+
+@ public {}
+fn f64_bits_to_f32_bits(SplitU64 bits) → int {
+    let int sign ← bits.hi / 2147483648 * 2147483648
+    let int raw_exp ← (bits.hi / 1048576) % 2048
+    let int frac ← (bits.hi % 1048576) * U32_BASE + bits.lo
+
+    if raw_exp ≡ 2047 {
+        if frac ≡ 0 {
+            return sign + 2139095040
+        }
+
+        let int raw_payload ← frac / 536870912
+        let int quiet_payload ← when raw_payload ≽ 4194304 then raw_payload else raw_payload + 4194304
+        return sign + 2139095040 + quiet_payload
+    }
+
+    if raw_exp ≡ 0 {
+        return sign
+    }
+
+    let int biased ← raw_exp - 1023 + 127
+
+    if biased ≽ 255 {
+        return sign + 2139095040
+    }
+
+    if biased ≼ 0 {
+        return f64_subnormal_to_f32(sign, biased, frac)
+    }
+
+    return f64_normal_to_f32(sign, biased, frac)
+}
+
+@ public {}
+fn f32_bits_to_f16_bits(int f32_bits) → int {
+    let int u ← f32_bits % U32_BASE
+    let int sign ← ((u / 2147483648) % 2) * 32768
+    let int exp ← (u / 8388608) % 256
+    let int frac ← u % 8388608
+
+    if exp ≡ 255 {
+        if frac ≡ 0 {
+            return sign + 31744
+        }
+
+        let int payload ← frac / 8192
+        let int quiet ← when payload ≽ 512 then payload else payload + 512
+        return sign + 31744 + quiet
+    }
+
+    let int h_exp ← exp - 127 + 15
+
+    if h_exp ≽ 31 {
+        return sign + 31744
+    }
+
+    if h_exp ≼ 0 {
+        if h_exp ≺ -10 {
+            return sign
+        }
+
+        let int sig ← frac + 8388608
+        let int shift ← 14 - h_exp
+        let int div ← pow2_int(shift)
+        let int half ← div / 2
+        let int rem ← sig % div
+        mut int mant ← sig / div
+
+        if rem ≻ half or (rem ≡ half and mant % 2 ≡ 1) {
+            mant ← mant + 1
+        }
+
+        return sign + mant
+    }
+
+    let int rem ← frac % 8192
+    mut int mant ← frac / 8192
+    mut int out_exp ← h_exp
+
+    if rem ≻ 4096 or (rem ≡ 4096 and mant % 2 ≡ 1) {
+        mant ← mant + 1
+
+        if mant ≡ 1024 {
+            mant ← 0
+            out_exp ← out_exp + 1
+        }
+    }
+
+    if out_exp ≽ 31 {
+        return sign + 31744
+    }
+
+    return sign + out_exp * 1024 + mant
+}
+
+@ public {}
+fn f16_hex_from_f64_dec(string dec_bits) → string {
+    let int f32_bits ← f64_bits_to_f32_bits(parse_u64_split(dec_bits))
+    let int f16_bits ← f32_bits_to_f16_bits(f32_bits)
+    return "0x§"(u16_hex_upper(f16_bits))
+}
+
+@ public {}
+fn format_u64_split(SplitU64 v) → string {
+    if v.hi ≡ 0 {
+        return "§"(v.lo)
+    }
+
+    # Exact decimal conversion of (hi * 2^32 + lo) via base-10^9 limbs.
+    # 2^32 = 4 * 10^9 + 294967296.
+    let int rem_lo ← v.lo
+    let int chunk_mul ← 294967296
+    let int base9 ← 1000000000
+    let int h_lo ← v.hi * chunk_mul + rem_lo
+    let int carry1 ← h_lo / base9
+    let int d0 ← h_lo % base9
+    let int h_mid ← v.hi * 4 + carry1
+    let int d2 ← h_mid / base9
+    let int d1 ← h_mid % base9
+
+    if d2 ≻ 0 {
+        return "§§§"(d2, pad9(d1), pad9(d0))
+    }
+
+    if d1 ≻ 0 {
+        return "§§"(d1, pad9(d0))
+    }
+
+    return "§"(d0)
+}
+
+fn pad9(int n) → string {
+    let string s ← "§"(n)
+    mut list<string> parts ← empty
+
+    for range 0 ‥ 9 - s.length() {
+        parts.append("0")
+    }
+
+    parts.append(s)
+    return parts.join("")
+}
+
+@ public {}
+fn split_u64_from_dec(string dec_bits) → SplitU64 {
+    return parse_u64_split(dec_bits)
+}

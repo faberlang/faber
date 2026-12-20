@@ -1,0 +1,157 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Pure-Faber external emitter plugin targeting NVIDIA CUDA PTX 7.8 (`sm_80`)
+# over schema-1 `+++ sexp kir` documents (`faber-emit-cuda`).
+#
+# Public CLI:
+#   faber-emit-cuda capabilities | --capabilities
+#   faber-emit-cuda emit [path|-] [-o|--output path] [--kir] [--json]
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "./protocol"
+import from "./document"
+
+const string USAGE = "usage: faber-emit-cuda <capabilities | emit [path|-] [-o path] [--kir] [--json]>"
+
+class EmitArgs {
+    mut string input_path
+    mut string output_path
+    mut bool include_kir
+    mut bool as_json
+}
+
+fn parse_emit_args(list<string> args) → EmitArgs ⇥ protocol.EmitError {
+    mut EmitArgs opts ← EmitArgs { input_path ← "", output_path ← "", include_kir ← false, as_json ← false }
+    mut int i ← 1
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "-o" or arg ≡ "--output" {
+            i ← i + 1
+
+            if i ≽ args.length() {
+                throw protocol.usage_error("missing path after `-o` / `--output`")
+            }
+
+            opts.output_path ← args[i]
+        }
+        elif arg.starts_with("--output=") {
+            opts.output_path ← arg.slice(9, arg.length()) ⊥ ""
+        }
+        elif arg ≡ "--kir" {
+            opts.include_kir ← true
+        }
+        elif arg ≡ "--json" {
+            opts.as_json ← true
+        }
+        elif arg.starts_with("-") and arg ≢ "-" {
+            throw protocol.usage_error("unknown flag `§`"(arg))
+        }
+        else {
+            if opts.input_path ≢ "" {
+                throw protocol.usage_error("unexpected argument `§`"(arg))
+            }
+
+            opts.input_path ← arg
+        }
+
+        i ← i + 1
+    }
+
+    return opts
+}
+
+fn read_input(string path) → string ⇥ protocol.EmitError {
+    if path ≡ "" or path ≡ "-" {
+        return protocol.read_all_stdin()
+    }
+
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw protocol.io_error("failed to read `§`"(path))
+    }
+}
+
+fn run_emit(EmitArgs opts) → void {
+    mut string doc ← ""
+
+    do {
+        doc ← read_input(opts.input_path)
+    }
+    catch err {
+        protocol.write_refusal(err)
+        process.exit_process(err.exit_code)
+    }
+
+    mut string rendered ← ""
+
+    do {
+        if opts.as_json {
+            rendered ← document.emit_cuda_document(doc)
+        }
+        else {
+            rendered ← document.emit_ptx_module(doc, opts.include_kir)
+        }
+    }
+    catch err {
+        protocol.write_refusal(err)
+        process.exit_process(err.exit_code)
+    }
+
+    do {
+        protocol.write_output(opts.output_path, rendered)
+    }
+    catch err {
+        protocol.write_refusal(err)
+        process.exit_process(err.exit_code)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        protocol.write_refusal(protocol.usage_error(USAGE))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(protocol.EXIT_IO_ERROR)
+        }
+
+        process.exit_process(protocol.EXIT_OK)
+    }
+
+    if cmd ≢ "emit" {
+        protocol.write_refusal(protocol.usage_error("unknown subcommand `§`; expected `capabilities` or `emit`"(cmd)))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    mut EmitArgs opts ← EmitArgs { input_path ← "", output_path ← "", include_kir ← false, as_json ← false }
+
+    do {
+        opts ← parse_emit_args(args)
+    }
+    catch err {
+        protocol.write_refusal(err)
+        process.exit_process(err.exit_code)
+    }
+
+    run_emit(opts)
+}

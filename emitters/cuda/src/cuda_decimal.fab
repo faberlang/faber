@@ -1,0 +1,344 @@
++++ toml
+locale = "en"
+
++++ faber
+# `d64` decimal128 arithmetic lowering for `faber-emit-cuda`.
+#
+# Public import: import from "./cuda_decimal" let cuda_decimal
+# Depends on: ./protocol, ./cuda_types, ./cuda_context,
+#             ./cuda_decimal_lib_a, ./cuda_decimal_lib_b
+
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_context"
+import from "./cuda_decimal_lib_a"
+import from "./cuda_decimal_lib_b"
+
+@ public {}
+fn library() → string {
+    return cuda_decimal_lib_a.part_a() + cuda_decimal_lib_b.part_b()
+}
+
+@ public {}
+fn new_decimal(mut cuda_context.KernelPrinter kp) → cuda_types.RegValue {
+    let cuda_types.RegValue lo ← kp.fresh("decimal128")
+    let string hi ← kp.reg(cuda_types.REG_DOUBLE)
+    let string scale ← kp.reg(cuda_types.REG_WORD)
+    let string bad ← kp.reg(cuda_types.REG_WORD)
+    kp.decimals.put(lo.reg, [hi, scale, bad])
+    return lo
+}
+
+@ public {}
+fn decimal_parts(cuda_context.KernelPrinter kp, cuda_types.RegValue v) → list<string> ⇥ protocol.EmitError {
+    if ¬ kp.decimals.has(v.reg) {
+        throw protocol.internal("a decimal value with no registers")
+    }
+
+    let list<string> ∪ none maybe_d ← kp.decimals.get(v.reg)
+    let list<string> no_parts ← empty
+    return when maybe_d ≡ null then no_parts else maybe_d
+}
+
+@ public {}
+fn assign_decimal(mut cuda_context.KernelPrinter kp, cuda_types.RegValue into, cuda_types.RegValue v) → void ⇥ protocol.EmitError {
+    let list<string> to ← decimal_parts(kp, into)
+    let list<string> from_p ← decimal_parts(kp, v)
+    kp.line("mov.u64 §, §;"(into.reg, v.reg))
+    kp.line("mov.u64 §, §;"(to[0], from_p[0]))
+    kp.line("mov.u32 §, §;"(to[1], from_p[1]))
+    kp.line("mov.u32 §, §;"(to[2], from_p[2]))
+}
+
+@ public {}
+fn copy_decimal(mut cuda_context.KernelPrinter kp, cuda_types.RegValue v) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let cuda_types.RegValue cp ← new_decimal(mut kp)
+    assign_decimal(mut kp, cp, v)
+    return cp
+}
+
+fn store_decimal_param(mut cuda_context.KernelPrinter kp, string name, cuda_types.RegValue v) → void ⇥ protocol.EmitError {
+    let list<string> parts ← decimal_parts(kp, v)
+    kp.line("st.param.b64 [§], §;"(name, v.reg))
+    kp.line("st.param.b64 [§+8], §;"(name, parts[0]))
+    kp.line("st.param.b32 [§+16], §;"(name, parts[1]))
+    kp.line("st.param.b32 [§+20], §;"(name, parts[2]))
+}
+
+fn call_decimal(mut cuda_context.KernelPrinter kp, string func, list<cuda_types.RegValue> args, list<int> words) → cuda_types.RegValue ⇥ protocol.EmitError {
+    kp.module.uses_decimal ← true
+    let cuda_types.RegValue out ← new_decimal(mut kp)
+    let list<string> parts ← decimal_parts(kp, out)
+    kp.line("{")
+
+    for range 0 ‥ args.length() let idx {
+        kp.line(".param .align 8 .b8 kir_a§[24];"(idx))
+    }
+
+    for range 0 ‥ words.length() let idx {
+        kp.line(".param .b32 kir_w§;"(idx))
+    }
+
+    kp.line(".param .align 8 .b8 kir_r[24];")
+
+    for range 0 ‥ args.length() let idx {
+        store_decimal_param(mut kp, "kir_a§"(idx), args[idx])
+    }
+
+    for range 0 ‥ words.length() let idx {
+        let string r ← kp.reg(cuda_types.REG_WORD)
+        kp.line("mov.u32 §, §;"(r, words[idx]))
+        kp.line("st.param.b32 [kir_w§], §;"(idx, r))
+    }
+
+    mut list<string> ops ← empty
+
+    for range 0 ‥ args.length() let idx {
+        ops.append("kir_a§"(idx))
+    }
+
+    for range 0 ‥ words.length() let idx {
+        ops.append("kir_w§"(idx))
+    }
+
+    kp.line("call.uni (kir_r), §, (§);"(func, ops.join(", ")))
+    kp.line("ld.param.b64 §, [kir_r];"(out.reg))
+    kp.line("ld.param.b64 §, [kir_r+8];"(parts[0]))
+    kp.line("ld.param.b32 §, [kir_r+16];"(parts[1]))
+    kp.line("ld.param.b32 §, [kir_r+20];"(parts[2]))
+    kp.line("}")
+    return out
+}
+
+@ public {}
+fn decimal_select(mut cuda_context.KernelPrinter kp, cuda_types.RegValue cond, cuda_types.RegValue then_v, cuda_types.RegValue else_v) → cuda_types.RegValue ⇥ protocol.EmitError {
+    let cuda_types.RegValue out ← new_decimal(mut kp)
+    let list<string> to ← decimal_parts(kp, out)
+    let list<string> a ← decimal_parts(kp, then_v)
+    let list<string> b ← decimal_parts(kp, else_v)
+    kp.line("selp.b64 §, §, §, §;"(out.reg, then_v.reg, else_v.reg, cond.reg))
+    kp.line("selp.b64 §, §, §, §;"(to[0], a[0], b[0], cond.reg))
+    kp.line("selp.b32 §, §, §, §;"(to[1], a[1], b[1], cond.reg))
+    kp.line("selp.b32 §, §, §, §;"(to[2], a[2], b[2], cond.reg))
+    return out
+}
+
+fn emit_kernel_negate(mut cuda_context.KernelPrinter kp, string lo, string hi, string scale, string bad) → cuda_types.RegValue {
+    let string min_hi ← kp.reg(cuda_types.REG_DOUBLE)
+    let string is_min_hi ← kp.reg(cuda_types.REG_PRED)
+    let string is_min_lo ← kp.reg(cuda_types.REG_PRED)
+    let string is_min ← kp.reg(cuda_types.REG_PRED)
+    kp.line("mov.u64 §, 0x8000000000000000;"(min_hi))
+    kp.line("setp.eq.u64 §, §, §;"(is_min_hi, hi, min_hi))
+    kp.line("setp.eq.u64 §, §, 0;"(is_min_lo, lo))
+    kp.line("and.pred §, §, §;"(is_min, is_min_hi, is_min_lo))
+    let string flag ← kp.reg(cuda_types.REG_WORD)
+    kp.line("selp.u32 §, 1, 0, §;"(flag, is_min))
+    let string out_bad ← kp.reg(cuda_types.REG_WORD)
+    kp.line("or.b32 §, §, §;"(out_bad, bad, flag))
+    let string out_lo ← kp.reg(cuda_types.REG_DOUBLE)
+    let string out_hi ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("sub.cc.u64 §, 0, §;"(out_lo, lo))
+    kp.line("subc.u64 §, 0, §;"(out_hi, hi))
+    kp.decimals.put(out_lo, [out_hi, scale, out_bad])
+    return cuda_types.val(out_lo, "decimal128")
+}
+
+fn emit_kernel_from_int(mut cuda_context.KernelPrinter kp, string lo, string hi) → cuda_types.RegValue {
+    let string factor_lo ← kp.reg(cuda_types.REG_DOUBLE)
+    let string factor_hi ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("mov.u64 §, 100000000;"(factor_lo))
+    kp.line("mov.u64 §, 0;"(factor_hi))
+    let string out_lo ← kp.reg(cuda_types.REG_DOUBLE)
+    let string out_hi ← kp.reg(cuda_types.REG_DOUBLE)
+    let string temp ← kp.reg(cuda_types.REG_DOUBLE)
+    kp.line("mul.lo.u64 §, §, §;"(out_lo, lo, factor_lo))
+    kp.line("mul.hi.u64 §, §, §;"(out_hi, lo, factor_lo))
+    kp.line("mul.lo.u64 §, §, §;"(temp, lo, factor_hi))
+    kp.line("add.u64 §, §, §;"(out_hi, out_hi, temp))
+    kp.line("mul.lo.u64 §, §, §;"(temp, hi, factor_lo))
+    kp.line("add.u64 §, §, §;"(out_hi, out_hi, temp))
+    let string scale ← kp.reg(cuda_types.REG_WORD)
+    let string bad ← kp.reg(cuda_types.REG_WORD)
+    kp.line("mov.u32 §, 8;"(scale))
+    kp.line("mov.u32 §, 0;"(bad))
+    kp.decimals.put(out_lo, [out_hi, scale, bad])
+    return cuda_types.val(out_lo, "decimal128")
+}
+
+fn require_decimal(cuda_types.RegValue v) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if v.ty ≢ "decimal128" {
+        throw protocol.internal("a decimal operation on a value that is not decimal")
+    }
+
+    return v
+}
+
+fn rounding_code(string mode) → int {
+    switch mode {
+        case "Trunc" {
+            return 0
+        }
+        case "Floor" {
+            return 1
+        }
+        case "Ceil" {
+            return 2
+        }
+        default {
+            return 3
+        }
+    }
+}
+
+fn cmp_ptx_name(string cmp) → string {
+    switch cmp {
+        case "Eq" {
+            return "eq"
+        }
+        case "Ne" {
+            return "ne"
+        }
+        case "Lt" {
+            return "lt"
+        }
+        case "Le" {
+            return "le"
+        }
+        case "Gt" {
+            return "gt"
+        }
+        default {
+            return "ge"
+        }
+    }
+}
+
+@ public {}
+fn emit_decimal(mut cuda_context.KernelPrinter kp, string op, string cmp_name, string mode, string to_ty, list<cuda_types.RegValue> operands) → cuda_types.RegValue ⇥ protocol.EmitError {
+    switch op {
+        case "Widen" {
+            if operands.length() ≢ 1 {
+                throw protocol.internal("widen takes one operand")
+            }
+
+            let cuda_types.RegValue v ← operands[0]
+
+            if v.ty ≢ "i64" {
+                throw protocol.internal("widening a value that is not an i64")
+            }
+
+            let cuda_types.RegValue out ← new_decimal(mut kp)
+            let list<string> parts ← decimal_parts(kp, out)
+            kp.line("mov.u64 §, §;"(out.reg, v.reg))
+            kp.line("shr.s64 §, §, 63;"(parts[0], v.reg))
+            kp.line("mov.u32 §, 8;"(parts[1]))
+            kp.line("mov.u32 §, 0;"(parts[2]))
+            return out
+        }
+        case "FromInt" {
+            if operands.length() ≢ 1 {
+                throw protocol.internal("from_int takes one operand")
+            }
+
+            let cuda_types.RegValue v ← operands[0]
+
+            if v.ty ≢ "i64" and v.ty ≢ "u64" {
+                throw protocol.internal("a decimal from a value that is not an i64 or u64")
+            }
+
+            let string hi ← kp.reg(cuda_types.REG_DOUBLE)
+
+            if v.ty ≡ "i64" {
+                kp.line("shr.s64 §, §, 63;"(hi, v.reg))
+            }
+            else {
+                kp.line("mov.u64 §, 0;"(hi))
+            }
+
+            return emit_kernel_from_int(mut kp, v.reg, hi)
+        }
+        case "Add" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let cuda_types.RegValue b ← require_decimal(operands[1])
+            return call_decimal(mut kp, "kir_dec_add", [a, b], empty)
+        }
+        case "Sub" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let cuda_types.RegValue b ← require_decimal(operands[1])
+            return call_decimal(mut kp, "kir_dec_sub", [a, b], empty)
+        }
+        case "Mul" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let cuda_types.RegValue b ← require_decimal(operands[1])
+            return call_decimal(mut kp, "kir_dec_mul", [a, b], empty)
+        }
+        case "Div" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let cuda_types.RegValue b ← require_decimal(operands[1])
+            return call_decimal(mut kp, "kir_dec_div", [a, b], empty)
+        }
+        case "Sqrt" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            return call_decimal(mut kp, "kir_dec_sqrt", [a], empty)
+        }
+        case "Neg" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let list<string> parts ← decimal_parts(kp, a)
+            return emit_kernel_negate(mut kp, a.reg, parts[0], parts[1], parts[2])
+        }
+        case "Store" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            return call_decimal(mut kp, "kir_dec_store", [a], empty)
+        }
+        case "Compare" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let cuda_types.RegValue b ← require_decimal(operands[1])
+            kp.module.uses_decimal ← true
+            let string order ← kp.reg(cuda_types.REG_WORD)
+            kp.line("{")
+            kp.line(".param .align 8 .b8 kir_a0[24];")
+            kp.line(".param .align 8 .b8 kir_a1[24];")
+            kp.line(".param .b32 kir_r;")
+            store_decimal_param(mut kp, "kir_a0", a)
+            store_decimal_param(mut kp, "kir_a1", b)
+            kp.line("call.uni (kir_r), kir_dec_cmp, (kir_a0, kir_a1);")
+            kp.line("ld.param.b32 §, [kir_r];"(order))
+            kp.line("}")
+            let cuda_types.RegValue out ← kp.fresh("bool")
+            kp.line("setp.§.s32 §, §, 0;"(cmp_ptx_name(cmp_name), out.reg, order))
+            return out
+        }
+        case "IsBad" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let list<string> parts ← decimal_parts(kp, a)
+            let cuda_types.RegValue out ← kp.fresh("bool")
+            kp.line("setp.ne.u32 §, §, 0;"(out.reg, parts[2]))
+            return out
+        }
+        case "ToInt" {
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+
+            if to_ty ≢ "I64" and to_ty ≢ "U64" {
+                throw protocol.not_yet("a decimal to an integer that is not i64 or u64")
+            }
+
+            let int unsigned ← when to_ty ≡ "U64" then 1 else 0
+            return call_decimal(mut kp, "kir_dec_to_int", [a], [rounding_code(mode), unsigned])
+        }
+        case "Mantissa" {
+            if to_ty ≢ "I64" and to_ty ≢ "U64" {
+                throw protocol.not_yet("a decimal mantissa that is not an i64 or u64")
+            }
+
+            let cuda_types.RegValue a ← require_decimal(operands[0])
+            let string ty ← when to_ty ≡ "I64" then "i64" else "u64"
+            let cuda_types.RegValue out ← kp.fresh(ty)
+            kp.line("mov.u64 §, §;"(out.reg, a.reg))
+            return out
+        }
+        default {
+            throw protocol.internal("unknown decimal op §"(op))
+        }
+    }
+}

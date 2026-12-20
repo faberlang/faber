@@ -1,0 +1,633 @@
++++ toml
+locale = "en"
+
++++ faber
+# Value types, register classes, PTX identifiers, and integer bounds.
+#
+# Public import: import from "./cuda_types" let cuda_types
+# Depends on: ./protocol
+
+import from "./protocol"
+
+@ public {}
+const int REG_PRED = 0
+
+@ public {}
+const int REG_HALF = 1
+
+@ public {}
+const int REG_WORD = 2
+
+@ public {}
+const int REG_FLOAT = 3
+
+@ public {}
+const int REG_DOUBLE = 4
+
+@ public {}
+const int REG_WIDE = 5
+
+@ public {}
+class RegValue {
+    let string reg
+    let string ty
+}
+
+@ public {}
+class IntBounds {
+    let bool is_u64
+    let int low
+    let int high
+}
+
+@ public {}
+fn val(string reg, string ty) → RegValue {
+    return RegValue { reg ← reg, ty ← ty }
+}
+
+@ public {}
+fn class_prefix(int cls) → string {
+    switch cls {
+        case 0 {
+            return "%p"
+        }
+        case 1 {
+            return "%h"
+        }
+        case 2 {
+            return "%r"
+        }
+        case 3 {
+            return "%f"
+        }
+        case 4 {
+            return "%rd"
+        }
+        default {
+            return "%fd"
+        }
+    }
+}
+
+@ public {}
+fn class_declared(int cls) → string {
+    switch cls {
+        case 0 {
+            return ".pred"
+        }
+        case 1 {
+            return ".b16"
+        }
+        case 2 {
+            return ".b32"
+        }
+        case 3 {
+            return ".f32"
+        }
+        case 4 {
+            return ".b64"
+        }
+        default {
+            return ".f64"
+        }
+    }
+}
+
+@ public {}
+fn ty_of_scalar(string sc) → string ⇥ protocol.EmitError {
+    switch sc {
+        case "F32" {
+            return "f32"
+        }
+        case "F64" {
+            return "f64"
+        }
+        case "F16" {
+            return "f16"
+        }
+        case "Bf16" {
+            return "bf16"
+        }
+        case "I8" {
+            return "i8"
+        }
+        case "U8" {
+            return "u8"
+        }
+        case "I16" {
+            return "i16"
+        }
+        case "U16" {
+            return "u16"
+        }
+        case "I32" {
+            return "i32"
+        }
+        case "U32" {
+            return "u32"
+        }
+        case "I64" {
+            return "i64"
+        }
+        case "U64" {
+            return "u64"
+        }
+        case "Bool" {
+            return "bool"
+        }
+        case "Decimal128" {
+            return "decimal128"
+        }
+        default {
+            throw protocol.not_yet("type §"(sc.lowercase()))
+        }
+    }
+}
+
+@ public {}
+fn ty_of_kind(string type_kind, string scalar) → string ⇥ protocol.EmitError {
+    if type_kind ≡ "Decimal128" {
+        return "decimal128"
+    }
+
+    if type_kind ≡ "Scalar" {
+        return ty_of_scalar(scalar)
+    }
+
+    throw protocol.not_yet("type §"(type_kind))
+}
+
+@ public {}
+fn value_ty(string ty) → string ⇥ protocol.EmitError {
+    switch ty {
+        case "f16" {
+            throw protocol.impossible("an f16 value (f16 is storage only)")
+        }
+        case "bf16" {
+            throw protocol.impossible("a bf16 value (bf16 is storage only)")
+        }
+        case "i8" {
+            return "i32"
+        }
+        case "i16" {
+            return "i32"
+        }
+        case "u8" {
+            return "u32"
+        }
+        case "u16" {
+            return "u32"
+        }
+        default {
+            return ty
+        }
+    }
+}
+
+@ public {}
+fn is_narrow(string ty) → bool {
+    return ty ≡ "i8" or ty ≡ "u8" or ty ≡ "i16" or ty ≡ "u16"
+}
+
+@ public {}
+fn ty_class(string ty) → int {
+    switch ty {
+        case "f32" {
+            return REG_FLOAT
+        }
+        case "f64" {
+            return REG_WIDE
+        }
+        case "f16" {
+            return REG_HALF
+        }
+        case "bf16" {
+            return REG_HALF
+        }
+        case "bool" {
+            return REG_PRED
+        }
+        case "i64" {
+            return REG_DOUBLE
+        }
+        case "u64" {
+            return REG_DOUBLE
+        }
+        case "decimal128" {
+            return REG_DOUBLE
+        }
+        default {
+            return REG_WORD
+        }
+    }
+}
+
+@ public {}
+fn ty_suffix(string ty) → string {
+    switch ty {
+        case "f32" {
+            return "f32"
+        }
+        case "f64" {
+            return "f64"
+        }
+        case "f16" {
+            return "b16"
+        }
+        case "bf16" {
+            return "b16"
+        }
+        case "i8" {
+            return "s8"
+        }
+        case "u8" {
+            return "u8"
+        }
+        case "i16" {
+            return "s16"
+        }
+        case "u16" {
+            return "u16"
+        }
+        case "i32" {
+            return "s32"
+        }
+        case "u32" {
+            return "u32"
+        }
+        case "i64" {
+            return "s64"
+        }
+        case "u64" {
+            return "u64"
+        }
+        case "bool" {
+            return "pred"
+        }
+        case "decimal128" {
+            return "b64"
+        }
+        default {
+            return "b32"
+        }
+    }
+}
+
+@ public {}
+fn ty_bytes(string ty) → int {
+    switch ty {
+        case "f64" {
+            return 8
+        }
+        case "i64" {
+            return 8
+        }
+        case "u64" {
+            return 8
+        }
+        case "f32" {
+            return 4
+        }
+        case "i32" {
+            return 4
+        }
+        case "u32" {
+            return 4
+        }
+        case "f16" {
+            return 2
+        }
+        case "bf16" {
+            return 2
+        }
+        case "i16" {
+            return 2
+        }
+        case "u16" {
+            return 2
+        }
+        case "decimal128" {
+            return 24
+        }
+        default {
+            return 1
+        }
+    }
+}
+
+@ public {}
+fn is_float(string ty) → bool {
+    return ty ≡ "f32" or ty ≡ "f64"
+}
+
+@ public {}
+fn is_half(string ty) → bool {
+    return ty ≡ "f16" or ty ≡ "bf16"
+}
+
+@ public {}
+fn is_integer(string ty) → bool {
+    return ty ≡ "i8" or ty ≡ "u8" or ty ≡ "i16" or ty ≡ "u16" or ty ≡ "i32" or ty ≡ "u32" or ty ≡ "i64" or ty ≡ "u64"
+}
+
+@ public {}
+fn is_number(string ty) → bool {
+    return ty ≢ "bool" and ty ≢ "decimal128"
+}
+
+@ public {}
+fn is_word(string ty) → bool {
+    return ty ≡ "i32" or ty ≡ "u32"
+}
+
+@ public {}
+fn is_double_word(string ty) → bool {
+    return ty ≡ "i64" or ty ≡ "u64"
+}
+
+@ public {}
+fn is_signed(string ty) → bool {
+    return ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64"
+}
+
+@ public {}
+fn bits_suffix(string ty) → string {
+    return when is_double_word(ty) or ty ≡ "f64" then "b64" else "b32"
+}
+
+@ public {}
+fn int_low(string ty) → int {
+    switch ty {
+        case "i8" {
+            return -128
+        }
+        case "i16" {
+            return -32768
+        }
+        case "i32" {
+            return -2147483648
+        }
+        case "i64" {
+            return -9223372036854775807 - 1
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+@ public {}
+fn int_high(string ty) → int {
+    switch ty {
+        case "i8" {
+            return 127
+        }
+        case "u8" {
+            return 255
+        }
+        case "i16" {
+            return 32767
+        }
+        case "u16" {
+            return 65535
+        }
+        case "i32" {
+            return 2147483647
+        }
+        case "u32" {
+            return 4294967295
+        }
+        default {
+            return 9223372036854775807
+        }
+    }
+}
+
+@ public {}
+fn int_high_text(string ty) → string {
+    if ty ≡ "u64" {
+        return "18446744073709551615"
+    }
+
+    return "§"(int_high(ty))
+}
+
+@ public {}
+fn int_low_text(string ty) → string {
+    if ty ≡ "i64" {
+        return "-9223372036854775808"
+    }
+
+    return "§"(int_low(ty))
+}
+
+@ public {}
+fn below_possible(string from_ty, string to_ty) → bool {
+    if from_ty ≡ "u64" {
+        return false
+    }
+
+    if to_ty ≡ "u64" {
+        return int_low(from_ty) ≺ 0
+    }
+
+    return int_low(from_ty) ≺ int_low(to_ty)
+}
+
+@ public {}
+fn above_possible(string from_ty, string to_ty) → bool {
+    if to_ty ≡ "u64" {
+        return false
+    }
+
+    if from_ty ≡ "u64" {
+        return true
+    }
+
+    return int_high(from_ty) ≻ int_high(to_ty)
+}
+
+@ public {}
+fn identifier(string name) → string {
+    let list<b8> bytes ↤ name
+    mut list<string> out ← empty
+
+    for from bytes at [i] let raw {
+        let int b ↤ raw ↦ u8
+
+        if (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95 {
+            out.append(bytes[i ‥ i + 1] ↦ string ⊥ "_")
+        }
+        else {
+            out.append("_")
+        }
+    }
+
+    return out.join("")
+}
+
+@ public {}
+fn unique_symbol(string base, mut map<string, bool> taken) → string {
+    if ¬ taken.has(base) {
+        taken.put(base, true)
+        return base
+    }
+
+    mut int suffix ← 2
+
+    for ∞ {
+        let string candidate ← "§§_§"(base, "", suffix)
+
+        if ¬ taken.has(candidate) {
+            taken.put(candidate, true)
+            return candidate
+        }
+
+        suffix ← suffix + 1
+    }
+}
+
+@ public {}
+fn unique_entry(string kernel_name, mut map<string, bool> taken) → string {
+    return unique_symbol("kir_§"(identifier(kernel_name)), mut taken)
+}
+
+@ public {}
+fn scalar_policy_name(string policy, bool ranged, string lo, string hi) → string {
+    if policy ≡ "" or policy ≡ "Plain" {
+        return "plain"
+    }
+
+    if policy ≡ "Wrapping" {
+        return "wrapping"
+    }
+
+    if policy ≡ "Saturating" {
+        return "saturating"
+    }
+
+    if policy ≡ "Trapping" {
+        return "trapping"
+    }
+
+    if ranged {
+        return "ranged(§, §..§)"(policy.lowercase(), lo, hi)
+    }
+
+    return policy.lowercase()
+}
+
+@ public {}
+fn width_lanes(string width) → int {
+    switch width {
+        case "W2" {
+            return 2
+        }
+        case "W4" {
+            return 4
+        }
+        default {
+            return 1
+        }
+    }
+}
+
+@ public {}
+fn parse_int_exact(string text) → int ⇥ string {
+    let string trimmed ← text.trim()
+
+    if trimmed ≡ "" {
+        throw "empty integer"
+    }
+
+    let list<b8> bytes ↤ trimmed
+    mut int start ← 0
+    mut bool neg ← false
+
+    if (bytes[0] ↦ u8) ↦ int ≡ 45 {
+        neg ← true
+        start ← 1
+    }
+
+    if start ≽ bytes.length() {
+        throw "invalid integer"
+    }
+
+    mut int acc ← 0
+
+    for range start ‥ bytes.length() let i {
+        let int b ↤ bytes[i] ↦ u8
+
+        if b ≺ 48 or b ≻ 57 {
+            throw "invalid digit"
+        }
+
+        let int d ← b - 48
+
+        if neg {
+            if acc ≺ (-9223372036854775807 - 1 + d) / 10 {
+                throw "i64 underflow"
+            }
+
+            acc ← acc * 10 - d
+        }
+        else {
+            if acc ≻ (9223372036854775807 - d) / 10 {
+                throw "i64 overflow"
+            }
+
+            acc ← acc * 10 + d
+        }
+    }
+
+    return acc
+}
+
+@ public {}
+fn fits_u64_bounds(string dec, string ty) → bool {
+    if dec.starts_with("-") {
+        if ty ≡ "u8" or ty ≡ "u16" or ty ≡ "u32" or ty ≡ "u64" {
+            return false
+        }
+
+        let string lim ← int_low_text(ty)
+        return cmp_dec_abs(dec.slice(1, dec.length()) ⊥ "", lim.slice(1, lim.length()) ⊥ "") ≼ 0
+    }
+
+    let string hi ← int_high_text(ty)
+    return cmp_dec_abs(dec, hi) ≼ 0
+}
+
+fn cmp_dec_abs(string a, string b) → int {
+    let string sa ← strip_zeros(a)
+    let string sb ← strip_zeros(b)
+
+    if sa.length() ≺ sb.length() {
+        return -1
+    }
+
+    if sa.length() ≻ sb.length() {
+        return 1
+    }
+
+    if sa ≺ sb {
+        return -1
+    }
+
+    if sa ≻ sb {
+        return 1
+    }
+
+    return 0
+}
+
+fn strip_zeros(string s) → string {
+    let list<b8> bytes ↤ s
+    mut int start ← 0
+
+    for ∞ while start + 1 ≺ bytes.length() and (bytes[start] ↦ u8) ↦ int ≡ 48 {
+        start ← start + 1
+    }
+
+    return s.slice(start, s.length()) ⊥ s
+}

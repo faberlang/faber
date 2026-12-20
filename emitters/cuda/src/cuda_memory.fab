@@ -1,0 +1,578 @@
++++ toml
+locale = "en"
+
++++ faber
+# Places, loads, stores, constants, and sizes for `faber-emit-cuda`.
+#
+# Public import: import from "./cuda_memory" let cuda_memory
+# Depends on: norma:kir/program, norma:kir/body, ./protocol, ./cuda_types,
+#             ./cuda_float, ./cuda_facts, ./cuda_context
+
+import from "norma:kir/program"
+import from "norma:kir/body"
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_float"
+import from "./cuda_facts"
+import from "./cuda_context"
+
+@ public {}
+class Addr {
+    let string reg
+    let string space
+    let string elem
+}
+
+fn strip_slab_origin(list<body.Node> nodes, string param, int idx_id) → int {
+    let body.Node n ← nodes[idx_id]
+
+    if n.kind ≢ "Arith" or n.op ≢ "WrapSub" or n.children.length() ≢ 2 {
+        return -1
+    }
+
+    mut int rhs_id ← n.children[1]
+    let body.Node rhs ← nodes[rhs_id]
+
+    if rhs.kind ≡ "Convert" and (rhs.ty ≡ "I64" or rhs.ty ≡ "U64") and (rhs.policy ≡ "Plain" or rhs.policy ≡ "Wrapping") and rhs.children.length() ≡ 1 {
+        rhs_id ← rhs.children[0]
+    }
+
+    let body.Node orig ← nodes[rhs_id]
+
+    if orig.kind ≡ "Extract" and orig.axis ≡ 0 and orig.children.length() ≡ 1 {
+        let body.Node vec ← nodes[orig.children[0]]
+
+        if vec.kind ≡ "SlabOriginOf" and vec.text ≡ param {
+            return n.children[0]
+        }
+    }
+
+    return -1
+}
+
+@ public {}
+fn operand(Addr addr, int elements) → string {
+    if elements ≡ 0 {
+        return "[§]"(addr.reg)
+    }
+
+    let int plus ← addr.reg.find("+") ⁇ (-1)
+
+    if plus ≽ 0 {
+        let string base ← addr.reg.slice(0, plus) ⊥ addr.reg
+        let string off_s ← addr.reg.slice(plus + 1, addr.reg.length()) ⊥ "0"
+        let int base_off ← cuda_types.parse_int_exact(off_s) ⊥ 0
+        let int total ← base_off + elements * cuda_types.ty_bytes(addr.elem)
+        return "[§+§]"(base, total)
+    }
+
+    return "[§+§]"(addr.reg, elements * cuda_types.ty_bytes(addr.elem))
+}
+
+@ public {}
+fn global_address(mut cuda_context.KernelPrinter kp, cuda_types.RegValue idx, string base, string elem, bool fits_u32) → string ⇥ protocol.EmitError {
+    let string r ← kp.reg(cuda_types.REG_DOUBLE)
+    let int sz ← cuda_types.ty_bytes(elem)
+
+    if idx.ty ≡ "u32" {
+        kp.line("mad.wide.u32 §, §, §, §;"(r, idx.reg, sz, base))
+    }
+    elif idx.ty ≡ "i32" {
+        kp.line("mad.wide.s32 §, §, §, §;"(r, idx.reg, sz, base))
+    }
+    elif (idx.ty ≡ "i64" or idx.ty ≡ "u64") and fits_u32 {
+        let string w ← kp.reg(cuda_types.REG_WORD)
+        kp.line("cvt.u32.u64 §, §;"(w, idx.reg))
+        kp.line("mad.wide.u32 §, §, §, §;"(r, w, sz, base))
+    }
+    elif idx.ty ≡ "i64" or idx.ty ≡ "u64" {
+        kp.line("mad.lo.§ §, §, §, §;"(cuda_types.ty_suffix(idx.ty), r, idx.reg, sz, base))
+    }
+    else {
+        throw protocol.internal("a buffer index that is not an integer")
+    }
+
+    return r
+}
+
+@ public {}
+fn load_element(mut cuda_context.KernelPrinter kp, Addr addr) → cuda_types.RegValue {
+    let string sp ← addr.space
+
+    if addr.elem ≡ "bool" {
+        let string b ← kp.reg(cuda_types.REG_WORD)
+        kp.line("ld.§.u8 §, [§];"(sp, b, addr.reg))
+        let cuda_types.RegValue v ← kp.fresh("bool")
+        kp.line("setp.ne.u32 §, §, 0;"(v.reg, b))
+        return v
+    }
+
+    if addr.elem ≡ "f16" {
+        let string h ← kp.reg(cuda_types.REG_HALF)
+        kp.line("ld.§.b16 §, [§];"(sp, h, addr.reg))
+        let cuda_types.RegValue v ← kp.fresh("f32")
+        kp.line("cvt.f32.f16 §, §;"(v.reg, h))
+        return v
+    }
+
+    if addr.elem ≡ "bf16" {
+        let string h ← kp.reg(cuda_types.REG_HALF)
+        kp.line("ld.§.b16 §, [§];"(sp, h, addr.reg))
+        let string bits ← kp.reg(cuda_types.REG_WORD)
+        kp.line("cvt.u32.u16 §, §;"(bits, h))
+        kp.line("shl.b32 §, §, 16;"(bits, bits))
+        let cuda_types.RegValue v ← kp.fresh("f32")
+        kp.line("mov.b32 §, §;"(v.reg, bits))
+        return v
+    }
+
+    let string vty ← cuda_types.value_ty(addr.elem) ⊥ addr.elem
+    let cuda_types.RegValue v ← kp.fresh(vty)
+    kp.line("ld.§.§ §, [§];"(sp, cuda_types.ty_suffix(addr.elem), v.reg, addr.reg))
+    return v
+}
+
+@ public {}
+fn store_element(mut cuda_context.KernelPrinter kp, Addr addr, cuda_types.RegValue val) → void ⇥ protocol.EmitError {
+    let string sp ← addr.space
+    let string elem ← addr.elem
+
+    if elem ≡ "bool" and val.ty ≡ "bool" {
+        let string b ← kp.reg(cuda_types.REG_WORD)
+        kp.line("selp.u32 §, 1, 0, §;"(b, val.reg))
+        kp.line("st.§.u8 [§], §;"(sp, addr.reg, b))
+        return
+    }
+
+    if val.ty ≡ elem {
+        kp.line("st.§.§ [§], §;"(sp, cuda_types.ty_suffix(elem), addr.reg, val.reg))
+        return
+    }
+
+    if val.ty ≡ "f32" and elem ≡ "f64" {
+        let cuda_types.RegValue w ← kp.fresh("f64")
+        kp.line("cvt.f64.f32 §, §;"(w.reg, val.reg))
+        kp.line("st.§.f64 [§], §;"(sp, addr.reg, w.reg))
+        return
+    }
+
+    if val.ty ≡ "f64" and elem ≡ "f32" {
+        let cuda_types.RegValue n ← kp.fresh("f32")
+        kp.line("cvt.rn.f32.f64 §, §;"(n.reg, val.reg))
+        kp.line("st.§.f32 [§], §;"(sp, addr.reg, n.reg))
+        return
+    }
+
+    if val.ty ≡ "f32" and elem ≡ "f16" {
+        let string h ← kp.reg(cuda_types.REG_HALF)
+        kp.line("cvt.rn.f16.f32 §, §;"(h, val.reg))
+        kp.line("st.§.b16 [§], §;"(sp, addr.reg, h))
+        return
+    }
+
+    if val.ty ≡ "f32" and elem ≡ "bf16" {
+        let string h ← kp.reg(cuda_types.REG_HALF)
+        kp.line("cvt.rn.bf16.f32 §, §;"(h, val.reg))
+        kp.line("st.§.b16 [§], §;"(sp, addr.reg, h))
+        return
+    }
+
+    throw protocol.internal("a store of § to a § element"(val.ty, elem))
+}
+
+@ public {}
+fn emit_constant(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_types.RegValue ⇥ protocol.EmitError {
+    if n.op ≡ "Bool" {
+        let string z ← kp.reg(cuda_types.REG_WORD)
+        kp.line("mov.u32 §, 0;"(z))
+        let cuda_types.RegValue out ← kp.fresh("bool")
+        let string cmp ← when n.text ≡ "true" then "eq" else "ne"
+        kp.line("setp.§.u32 §, §, 0;"(cmp, out.reg, z))
+        return out
+    }
+
+    if n.op ≡ "Int" {
+        let string sc ← cuda_types.ty_of_scalar(n.ty)
+
+        if sc ≡ "u32" {
+            let cuda_types.RegValue out ← kp.fresh("u32")
+            kp.line("mov.u32 §, §;"(out.reg, n.text))
+            return out
+        }
+
+        if sc ≡ "i32" or sc ≡ "i8" or sc ≡ "i16" {
+            let cuda_types.RegValue out ← kp.fresh("i32")
+            kp.line("mov.s32 §, §;"(out.reg, n.text))
+            return out
+        }
+
+        if sc ≡ "u8" or sc ≡ "u16" {
+            let cuda_types.RegValue out ← kp.fresh("u32")
+            kp.line("mov.u32 §, §;"(out.reg, n.text))
+            return out
+        }
+
+        if sc ≡ "i64" {
+            let cuda_types.RegValue out ← kp.fresh("i64")
+            kp.line("mov.s64 §, §;"(out.reg, n.text))
+            return out
+        }
+
+        if sc ≡ "u64" {
+            let cuda_types.RegValue out ← kp.fresh("u64")
+            kp.line("mov.u64 §, §;"(out.reg, n.text))
+            return out
+        }
+
+        throw protocol.not_yet("constants of type §"(sc))
+    }
+
+    if n.op ≡ "Float" {
+        if n.ty ≡ "F32" {
+            let cuda_types.RegValue out ← kp.fresh("f32")
+            kp.line("mov.f32 §, §;"(out.reg, cuda_float.f32_literal_from_f64_dec(n.text)))
+            return out
+        }
+
+        if n.ty ≡ "F64" {
+            let cuda_types.RegValue out ← kp.fresh("f64")
+            kp.line("mov.f64 §, §;"(out.reg, cuda_float.f64_literal_dec(n.text)))
+            return out
+        }
+
+        throw protocol.not_yet("constants of type §"(n.ty.lowercase()))
+    }
+
+    throw protocol.internal("unknown constant kind §"(n.op))
+}
+
+@ public {}
+fn u32_const(mut cuda_context.KernelPrinter kp, int v) → string {
+    let string out ← kp.reg(cuda_types.REG_WORD)
+    kp.line("mov.u32 §, §;"(out, v))
+    return out
+}
+
+@ public {}
+fn emit_size_node(mut cuda_context.KernelPrinter kp, int size_wire_id) → string ⇥ protocol.EmitError {
+    mut program.SizeExpr se ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
+
+    do {
+        se ← program.decode_size(kp.tree, size_wire_id)
+    }
+    catch err {
+        let _ ? ← err
+        throw protocol.internal("invalid size expression")
+    }
+
+    switch se.kind {
+        case "Literal" {
+            if se.literal ≻ 4294967295 or se.literal ≺ 0 {
+                throw protocol.impossible("a size literal above 2^32 - 1")
+            }
+
+            return u32_const(mut kp, se.literal)
+        }
+        case "Extent" {
+            let string ∪ none r ← kp.extent_reg(se.buffer, se.axis)
+
+            if r ≡ null {
+                throw protocol.internal("a size that reads extent §.§, which the kernel does not declare"(se.buffer, se.axis))
+            }
+
+            return r
+        }
+        case "Add" {
+            return size_op(mut kp, "add.u32", se.left, se.right)
+        }
+        case "Sub" {
+            return size_op(mut kp, "sub.u32", se.left, se.right)
+        }
+        case "Mul" {
+            return size_op(mut kp, "mul.lo.u32", se.left, se.right)
+        }
+        case "Min" {
+            return size_op(mut kp, "min.u32", se.left, se.right)
+        }
+        case "Max" {
+            return size_op(mut kp, "max.u32", se.left, se.right)
+        }
+        case "DivCeil" {
+            mut int power ← 0
+
+            do {
+                let program.SizeExpr rb ← program.decode_size(kp.tree, se.right)
+
+                if rb.kind ≡ "Literal" and is_pow2_val(rb.literal) {
+                    power ← rb.literal
+                }
+            }
+            catch err {
+                let _ ? ← err
+            }
+
+            let string a ← emit_size_node(mut kp, se.left)
+            let string b ← emit_size_node(mut kp, se.right)
+            let string q ← kp.reg(cuda_types.REG_WORD)
+            let string rest ← kp.reg(cuda_types.REG_WORD)
+            let string inex ← kp.reg(cuda_types.REG_PRED)
+            let string carry ← kp.reg(cuda_types.REG_WORD)
+            let string out ← kp.reg(cuda_types.REG_WORD)
+
+            if power ≻ 0 {
+                kp.line("shr.u32 §, §, §;"(q, a, cuda_context.log2_int(power)))
+                kp.line("and.b32 §, §, §;"(rest, a, power - 1))
+            }
+            else {
+                kp.line("div.u32 §, §, §;"(q, a, b))
+                let string prod ← kp.reg(cuda_types.REG_WORD)
+                kp.line("mul.lo.u32 §, §, §;"(prod, q, b))
+                kp.line("sub.u32 §, §, §;"(rest, a, prod))
+            }
+
+            kp.line("setp.ne.u32 §, §, 0;"(inex, rest))
+            kp.line("selp.u32 §, 1, 0, §;"(carry, inex))
+            kp.line("add.u32 §, §, §;"(out, q, carry))
+            return out
+        }
+        case "RoundDown" {
+            let string v ← emit_size_node(mut kp, se.left)
+            let string m ← emit_size_node(mut kp, se.right)
+            let string q ← kp.reg(cuda_types.REG_WORD)
+            kp.line("div.u32 §, §, §;"(q, v, m))
+            let string out ← kp.reg(cuda_types.REG_WORD)
+            kp.line("mul.lo.u32 §, §, §;"(out, q, m))
+            return out
+        }
+        default {
+            throw protocol.internal("unknown size expression §"(se.kind))
+        }
+    }
+}
+
+fn size_op(mut cuda_context.KernelPrinter kp, string op, int left_id, int right_id) → string ⇥ protocol.EmitError {
+    let string a ← emit_size_node(mut kp, left_id)
+    let string b ← emit_size_node(mut kp, right_id)
+    let string out ← kp.reg(cuda_types.REG_WORD)
+    kp.line("§ §, §, §;"(op, out, a, b))
+    return out
+}
+
+fn is_pow2_val(int n) → bool {
+    if n ≼ 0 {
+        return false
+    }
+
+    mut int v ← n
+
+    for ∞ while v ≻ 1 {
+        if v % 2 ≢ 0 {
+            return false
+        }
+
+        v ← v / 2
+    }
+
+    return true
+}
+
+@ public {}
+fn record_index_offset(mut cuda_context.KernelPrinter kp, int var_id, int val_id) → void {
+    let body.Node v ← kp.decoded.nodes[val_id]
+    mut int src ← -1
+    mut int delta ← 0
+
+    if v.kind ≡ "Var" {
+        src ← v.var
+        delta ← 0
+    }
+    elif v.kind ≡ "Arith" and v.op ≡ "Add" and v.children.length() ≡ 2 {
+        let body.Node a ← kp.decoded.nodes[v.children[0]]
+        let body.Node b ← kp.decoded.nodes[v.children[1]]
+
+        if a.kind ≡ "Var" and b.kind ≡ "Const" and b.op ≡ "Int" and ¬ b.text.starts_with("-") {
+            let int ∪ none off ← cuda_types.parse_int_exact(b.text) ⊥ null
+
+            if off ≢ null and off ≼ 4294967295 {
+                src ← a.var
+                delta ← off
+            }
+        }
+        elif b.kind ≡ "Var" and a.kind ≡ "Const" and a.op ≡ "Int" and ¬ a.text.starts_with("-") {
+            let int ∪ none off ← cuda_types.parse_int_exact(a.text) ⊥ null
+
+            if off ≢ null and off ≼ 4294967295 {
+                src ← b.var
+                delta ← off
+            }
+        }
+    }
+
+    if src ≺ 0 or src ≡ var_id {
+        return
+    }
+
+    if ¬ cuda_facts.proven_in(kp.facts, val_id, 0, 4294967295) {
+        return
+    }
+
+    if ¬ kp.locals.has(src) {
+        return
+    }
+
+    mut int base ← src
+    mut int base_off ← 0
+
+    if kp.index_offsets.has(src) {
+        let string enc ← kp.index_offsets.get(src) ⁇ ""
+        let int sep ← enc.find(":") ⁇ (-1)
+
+        if sep ≻ 0 {
+            base ← cuda_types.parse_int_exact(enc.slice(0, sep) ⊥ "") ⊥ src
+            base_off ← cuda_types.parse_int_exact(enc.slice(sep + 1, enc.length()) ⊥ "0") ⊥ 0
+        }
+    }
+
+    if base ≡ var_id or ¬ kp.locals.has(base) {
+        return
+    }
+
+    let int total ← base_off + delta
+
+    if total ≼ 4294967295 {
+        kp.index_offsets.put(var_id, "§:§"(base, total))
+    }
+}
+
+@ public {}
+fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, int eff_idx, bool shifted) → Addr ∪ none ⇥ protocol.EmitError {
+    let body.Node idx ← kp.decoded.nodes[eff_idx]
+    mut int raw_var ← -1
+    mut int raw_off ← 0
+    mut string raw_lit_ty ← ""
+
+    if idx.kind ≡ "Var" {
+        raw_var ← idx.var
+    }
+    elif idx.kind ≡ "Arith" and idx.op ≡ "Add" and idx.children.length() ≡ 2 {
+        let body.Node b ← kp.decoded.nodes[idx.children[0]]
+        let body.Node o ← kp.decoded.nodes[idx.children[1]]
+
+        if b.kind ≡ "Var" and o.kind ≡ "Const" and o.op ≡ "Int" and ¬ o.text.starts_with("-") {
+            let int ∪ none off ← cuda_types.parse_int_exact(o.text) ⊥ null
+
+            if off ≢ null and off ≼ 4294967295 {
+                raw_var ← b.var
+                raw_off ← off
+                raw_lit_ty ← o.ty
+            }
+            else {
+                return null
+            }
+        }
+        else {
+            return null
+        }
+    }
+    else {
+        return null
+    }
+
+    mut int v ← raw_var
+    mut int off ← raw_off
+    mut string lit_ty ← raw_lit_ty
+
+    if kp.index_offsets.has(raw_var) {
+        let string enc ← kp.index_offsets.get(raw_var) ⁇ ""
+        let int sep ← enc.find(":") ⁇ (-1)
+
+        if sep ≻ 0 {
+            let int bv ← cuda_types.parse_int_exact(enc.slice(0, sep) ⊥ "") ⊥ raw_var
+            let int bo ← cuda_types.parse_int_exact(enc.slice(sep + 1, enc.length()) ⊥ "0") ⊥ 0
+
+            if bo + raw_off ≼ 4294967295 {
+                v ← bv
+                off ← bo + raw_off
+                lit_ty ← ""
+            }
+        }
+    }
+
+    if ¬ kp.locals.has(v) {
+        return null
+    }
+
+    let cuda_context.LocalInfo li ← kp.locals.get(v) ⁇ cuda_context.LocalInfo { kind ← "", value ← cuda_types.val("", ""), wide_ty ← "" }
+    let cuda_types.RegValue rv ← li.value
+    mut string wide_ty ← li.value.ty
+
+    if li.kind ≡ "Widened" and li.value.ty ≡ "u32" {
+        wide_ty ← li.wide_ty
+    }
+    elif li.kind ≢ "Value" and li.kind ≢ "Var" {
+        return null
+    }
+
+    if wide_ty ≢ "i64" and wide_ty ≢ "u64" {
+        return null
+    }
+
+    if lit_ty ≢ "" {
+        if ¬ ((wide_ty ≡ "i64" and lit_ty ≡ "I64") or (wide_ty ≡ "u64" and lit_ty ≡ "U64")) {
+            return null
+        }
+    }
+
+    if ¬ cuda_facts.fits_u32(kp.facts, eff_idx) {
+        return null
+    }
+
+    if ¬ kp.buffers.has(param) {
+        return null
+    }
+
+    let cuda_context.BufInfo buf ← kp.buffers.get(param) ⁇ cuda_context.BufInfo { base ← "", elem ← "f32" }
+    let int bytes ← off * cuda_types.ty_bytes(buf.elem)
+
+    if bytes ≻ 2147483647 {
+        return null
+    }
+
+    let string sflag ← when shifted then "1" else "0"
+    let string key ← "§:§:§"(param, v, sflag)
+    mut string reg ← ""
+
+    if kp.load_bases.has(key) {
+        reg ← kp.load_bases.get(key) ⁇ ""
+    }
+    else {
+        mut string base_ptr ← buf.base
+
+        if shifted {
+            let string ∪ none eff ← kp.slab_base(param)
+
+            if eff ≡ null {
+                return null
+            }
+
+            base_ptr ← eff
+        }
+
+        reg ← global_address(mut kp, rv, base_ptr, buf.elem, true)
+        kp.load_bases.put(key, reg)
+    }
+
+    let string final_reg ← when bytes ≡ 0 then reg else "§+§"(reg, bytes)
+    return Addr { reg ← final_reg, space ← "global", elem ← buf.elem }
+}
+
+@ public {}
+fn strip_slab(cuda_context.KernelPrinter kp, string param, int idx_id) → int {
+    return strip_slab_origin(kp.decoded.nodes, param, idx_id)
+}
+
+@ public {}
+fn is_place_displaced_ok(cuda_context.KernelPrinter kp, int place_id) → bool {
+    let body.Node p ← kp.decoded.nodes[place_id]
+    return p.kind ≡ "Buffer"
+}

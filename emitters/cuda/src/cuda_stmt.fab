@@ -1,0 +1,697 @@
++++ toml
+locale = "en"
+
++++ faber
+# Statement and control-flow lowering plus stage driver for `faber-emit-cuda`.
+#
+# Public import: import from "./cuda_stmt" let cuda_stmt
+# Depends on: norma:sexp, norma:kir/program, norma:kir/body, norma:kir/record,
+#             ./protocol, ./cuda_types, ./cuda_facts, ./cuda_context,
+#             ./cuda_memory, ./cuda_cells, ./cuda_arith, ./cuda_math,
+#             ./cuda_decimal, ./cuda_expr, ./cuda_tiles, ./cuda_folds
+
+import from "norma:sexp"
+import from "norma:kir/program"
+import from "norma:kir/body"
+import from "norma:kir/record"
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_facts"
+import from "./cuda_context"
+import from "./cuda_memory"
+import from "./cuda_cells"
+import from "./cuda_arith"
+import from "./cuda_math"
+import from "./cuda_decimal"
+import from "./cuda_expr"
+import from "./cuda_tiles"
+import from "./cuda_folds"
+
+@ public {}
+class PrintedStage {
+    let string entry
+    let string ptx_body
+    let list<record.Binding> bindings
+}
+
+fn ptx_semantics(string order) → string {
+    switch order {
+        case "Relaxed" {
+            return "relaxed"
+        }
+        case "Acquire" {
+            return "acquire"
+        }
+        case "Release" {
+            return "release"
+        }
+        default {
+            return "acq_rel"
+        }
+    }
+}
+
+fn ptx_scope(string scope) → string {
+    return when scope ≡ "Workgroup" then "cta" else "gpu"
+}
+
+fn guard_without_memory(list<body.Node> nodes, int id) → bool {
+    let body.Node n ← nodes[id]
+
+    if n.kind ≡ "Const" or n.kind ≡ "Var" or n.kind ≡ "ScalarOf" or n.kind ≡ "ThreadId" or n.kind ≡ "GroupId" or n.kind ≡ "GroupSize" or n.kind ≡ "ExtentOf" {
+        return true
+    }
+
+    if n.kind ≡ "Arith" or n.kind ≡ "Compare" {
+        return guard_without_memory(nodes, n.children[0]) and guard_without_memory(nodes, n.children[1])
+    }
+
+    if n.kind ≡ "Unary" or n.kind ≡ "Convert" {
+        return guard_without_memory(nodes, n.children[0])
+    }
+
+    return false
+}
+
+fn stable_predicate(list<body.Node> nodes, int id) → bool {
+    let body.Node n ← nodes[id]
+
+    if n.kind ≡ "Compare" {
+        return guard_without_memory(nodes, n.children[0]) and guard_without_memory(nodes, n.children[1])
+    }
+
+    if n.kind ≡ "Arith" and (n.op ≡ "And" or n.op ≡ "Or") {
+        return stable_predicate(nodes, n.children[0]) and stable_predicate(nodes, n.children[1])
+    }
+
+    if n.kind ≡ "Unary" and n.op ≡ "Not" {
+        return stable_predicate(nodes, n.children[0])
+    }
+
+    return false
+}
+
+fn assign_reg(mut cuda_context.KernelPrinter kp, cuda_types.RegValue into, cuda_types.RegValue v) → void {
+    let string sfx ← when into.ty ≡ "bool" then "pred" else cuda_types.ty_suffix(into.ty)
+    kp.line("mov.§ §, §;"(sfx, into.reg, v.reg))
+}
+
+fn clear_var_caches(mut cuda_context.KernelPrinter kp, int v) → void {
+    mut map<string, string> keep_lb ← empty
+    let string needle ← ":§:"(v)
+
+    for from kp.load_bases.keys() let k {
+        if ¬ k.contains(needle) {
+            keep_lb.put(k, kp.load_bases.get(k) ⁇ "")
+        }
+    }
+
+    kp.load_bases ← keep_lb
+    mut map<int, string> keep_io ← empty
+    let string pfx ← "§:"(v)
+
+    for from kp.index_offsets.keys() let k {
+        let string enc ← kp.index_offsets.get(k) ⁇ ""
+
+        if k ≢ v and ¬ enc.starts_with(pfx) {
+            keep_io.put(k, enc)
+        }
+    }
+
+    kp.index_offsets ← keep_io
+    mut map<int, cuda_context.SwarFact> keep_sw ← empty
+
+    for from kp.swar_facts.keys() let k {
+        let cuda_context.SwarFact f ← kp.swar_facts.get(k) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
+
+        if k ≢ v and f.root ≢ v {
+            keep_sw.put(k, f)
+        }
+    }
+
+    kp.swar_facts ← keep_sw
+}
+
+fn clone_locals(map<int, cuda_context.LocalInfo> src) → map<int, cuda_context.LocalInfo> {
+    mut map<int, cuda_context.LocalInfo> out ← empty
+
+    for from src.keys() let k {
+        out.put(k, src.get(k) ⁇ cuda_context.LocalInfo { kind ← "Value", value ← cuda_types.val("", ""), wide_ty ← "" })
+    }
+
+    return out
+}
+
+fn emit_block(mut cuda_context.KernelPrinter kp, list<int> stmts) → void ⇥ protocol.EmitError {
+    let map<int, cuda_context.LocalInfo> saved ← clone_locals(kp.locals)
+    emit_flow_block(mut kp, stmts)
+    kp.locals ← saved
+}
+
+fn emit_flow_block(mut cuda_context.KernelPrinter kp, list<int> stmts) → void ⇥ protocol.EmitError {
+    kp.load_bases ← empty
+    kp.index_offsets ← empty
+    kp.swar_facts ← empty
+    mut int i ← 0
+
+    for ∞ while i ≺ stmts.length() {
+        let int sid ← stmts[i]
+        let body.Node st ← kp.decoded.nodes[sid]
+
+        if ¬ kp.fast() and i + 1 ≺ stmts.length() {
+            let int nsid ← stmts[i + 1]
+            let cuda_facts.SincosPair ∪ none sc ← cuda_facts.adjacent_sincos(kp.decoded.nodes, sid, nsid)
+
+            if sc ≢ null {
+                let cuda_types.RegValue x ← cuda_expr.emit_local(mut kp, sc.input_var)
+
+                if cuda_types.is_float(x.ty) {
+                    let list<cuda_types.RegValue> outs ← cuda_math.emit_sincos_expansion(mut kp, x)
+                    let cuda_types.RegValue a ← when sc.sine_first then outs[0] else outs[1]
+                    let cuda_types.RegValue b ← when sc.sine_first then outs[1] else outs[0]
+                    clear_var_caches(mut kp, sc.first)
+                    clear_var_caches(mut kp, sc.second)
+                    kp.locals.put(sc.first, cuda_context.LocalInfo { kind ← "Value", value ← a, wide_ty ← "" })
+                    kp.locals.put(sc.second, cuda_context.LocalInfo { kind ← "Value", value ← b, wide_ty ← "" })
+                    cuda_facts.pin_let(mut kp.facts, sc.first, kp.decoded.nodes[sid].children[0])
+                    cuda_facts.pin_let(mut kp.facts, sc.second, kp.decoded.nodes[nsid].children[0])
+                    i ← i + 2
+                    continue
+                }
+            }
+        }
+
+        if st.kind ≡ "Let" or st.kind ≡ "Var" or st.kind ≡ "Assign" {
+            clear_var_caches(mut kp, st.var)
+        }
+        elif st.kind ≡ "Atomic" and st.meta ≽ 0 and st.meta ≺ kp.decoded.atomics.length() {
+            let body.AtomicMeta am ← kp.decoded.atomics[st.meta]
+
+            if am.has_result {
+                clear_var_caches(mut kp, am.result)
+            }
+        }
+
+        emit_stmt(mut kp, sid)
+
+        if st.kind ≡ "Let" and st.children.length() ≡ 1 {
+            cuda_facts.pin_let(mut kp.facts, st.var, st.children[0])
+            cuda_memory.record_index_offset(mut kp, st.var, st.children[0])
+            cuda_expr.record_swar_fact(mut kp, st.var, st.children[0])
+        }
+        elif st.kind ≡ "Assign" and st.children.length() ≡ 1 {
+            cuda_facts.invalidate_var(mut kp.facts, st.var)
+            cuda_memory.record_index_offset(mut kp, st.var, st.children[0])
+            cuda_expr.record_swar_fact(mut kp, st.var, st.children[0])
+        }
+        elif st.kind ≡ "Atomic" and st.meta ≽ 0 and st.meta ≺ kp.decoded.atomics.length() {
+            let body.AtomicMeta am ← kp.decoded.atomics[st.meta]
+
+            if am.has_result {
+                cuda_facts.invalidate_var(mut kp.facts, am.result)
+            }
+        }
+        elif st.kind ≡ "If" and st.children.length() ≡ 3 {
+            let int cond_id ← st.children[0]
+            let list<int> then_s ← kp.decoded.nodes[st.children[1]].children
+            let list<int> else_s ← kp.decoded.nodes[st.children[2]].children
+            let bool then_ex ← cuda_facts.block_exits_arm(kp.decoded.nodes, then_s)
+            let bool else_ex ← cuda_facts.block_exits_arm(kp.decoded.nodes, else_s)
+
+            if then_ex and ¬ else_ex {
+                cuda_facts.push_flow_guard(mut kp.facts, cond_id, false)
+                cuda_facts.invalidate_assigned_in(mut kp.facts, else_s)
+            }
+            elif else_ex and ¬ then_ex {
+                cuda_facts.push_flow_guard(mut kp.facts, cond_id, true)
+                cuda_facts.invalidate_assigned_in(mut kp.facts, then_s)
+            }
+            else {
+                cuda_facts.invalidate_assigned_in(mut kp.facts, then_s)
+                cuda_facts.invalidate_assigned_in(mut kp.facts, else_s)
+            }
+        }
+        elif (st.kind ≡ "For" or st.kind ≡ "Loop") and st.children.length() ≻ 0 {
+            let int body_id ← st.children[st.children.length() - 1]
+            cuda_facts.invalidate_assigned_in(mut kp.facts, kp.decoded.nodes[body_id].children)
+        }
+
+        i ← i + 1
+    }
+
+    kp.load_bases ← empty
+    kp.index_offsets ← empty
+    kp.swar_facts ← empty
+}
+
+fn emit_let(mut cuda_context.KernelPrinter kp, body.Node st) → void ⇥ protocol.EmitError {
+    let int val_id ← st.children[0]
+    let body.Node vn ← kp.decoded.nodes[val_id]
+
+    if vn.kind ≡ "Math" and vn.op ≡ "SinCos" and vn.children.length() ≡ 1 {
+        let cuda_types.RegValue x ← cuda_expr.emit_expr(mut kp, vn.children[0])
+        let list<cuda_types.RegValue> outs ← cuda_math.emit_sincos_expansion(mut kp, x)
+        kp.wide_vars.put(st.var, outs)
+        return
+    }
+
+    if vn.kind ≡ "Load" and (vn.width ≡ "W2" or vn.width ≡ "W4") {
+        let list<cuda_types.RegValue> lanes ← cuda_expr.emit_wide_lanes(mut kp, val_id)
+        kp.wide_vars.put(st.var, lanes)
+        return
+    }
+
+    if kp.reduced_bindings.has(st.var) {
+        let cuda_types.RegValue w ← when vn.kind ≡ "Arith" then cuda_expr.emit_word_arith(mut kp, val_id) else cuda_expr.emit_expr_reduced(mut kp, val_id)
+        cuda_facts.pin_let(mut kp.facts, st.var, val_id)
+        kp.locals.put(st.var, cuda_context.LocalInfo { kind ← "ReducedWord", value ← w, wide_ty ← "" })
+        return
+    }
+
+    if vn.kind ≡ "Var" and kp.locals.has(vn.var) {
+        let cuda_context.LocalInfo src ← kp.locals.get(vn.var) ⁇ cuda_context.LocalInfo { kind ← "", value ← cuda_types.val("", ""), wide_ty ← "" }
+
+        if src.kind ≡ "Widened" or src.kind ≡ "HalfBits" {
+            cuda_facts.pin_let(mut kp.facts, st.var, val_id)
+            kp.locals.put(st.var, src)
+            return
+        }
+    }
+
+    if vn.kind ≡ "FloatToBits" and vn.op ≡ "Half" and vn.children.length() ≡ 1 {
+        let cuda_types.RegValue h ← cuda_expr.emit_float_to_half(mut kp, vn.children[0])
+        cuda_facts.pin_let(mut kp.facts, st.var, val_id)
+        kp.locals.put(st.var, cuda_context.LocalInfo { kind ← "HalfBits", value ← h, wide_ty ← "" })
+        return
+    }
+
+    mut cuda_types.RegValue result ← cuda_types.val("", "")
+    mut bool widened ← false
+    let cuda_types.RegValue ∪ none funnel ← cuda_expr.try_funnel_shift_b32(mut kp, val_id)
+
+    if funnel ≢ null {
+        result ← funnel
+        widened ← cuda_expr.word_wide_type(kp, val_id) ≢ ""
+    }
+    elif vn.kind ≡ "Arith" and (vn.op ≡ "BitAnd" or vn.op ≡ "BitOr" or vn.op ≡ "BitXor") and cuda_expr.is_word_bitwise(kp, val_id) {
+        result ← cuda_expr.emit_word_bitwise(mut kp, val_id)
+        widened ← true
+    }
+    else {
+        mut bool handled ← false
+
+        if vn.kind ≡ "Arith" and vn.op ≡ "Shr" and cuda_expr.immediate_count(kp.decoded.nodes, vn.children[1]) ≡ 16 {
+            let cuda_types.RegValue ∪ none dp ← cuda_expr.try_swar_byte_sum_dp4a(mut kp, vn.children[0])
+
+            if dp ≢ null {
+                result ← dp
+                widened ← cuda_expr.word_wide_type(kp, val_id) ≢ ""
+                handled ← true
+            }
+        }
+
+        if ¬ handled {
+            let cuda_types.RegValue ∪ none dpa ← cuda_expr.try_swar_byte_sum_add_dp4a(mut kp, val_id)
+
+            if dpa ≢ null {
+                result ← dpa
+                widened ← cuda_expr.word_wide_type(kp, val_id) ≢ ""
+                handled ← true
+            }
+        }
+
+        if ¬ handled and vn.kind ≡ "Arith" and vn.op ≡ "Shr" {
+            let int cnt ← cuda_expr.immediate_count(kp.decoded.nodes, vn.children[1])
+
+            if cnt ≽ 0 and cnt ≺ 32 and cuda_expr.is_word_bitwise(kp, vn.children[0]) {
+                result ← cuda_expr.emit_expr_reduced(mut kp, val_id)
+                widened ← true
+                handled ← true
+            }
+        }
+
+        if ¬ handled and vn.kind ≡ "Arith" and (vn.op ≡ "Add" or vn.op ≡ "WrapAdd" or vn.op ≡ "Sub" or vn.op ≡ "WrapSub") {
+            let string wta ← cuda_expr.word_wide_type(kp, vn.children[0])
+            let string wtb ← cuda_expr.word_wide_type(kp, vn.children[1])
+
+            if wta ≢ "" and wta ≡ wtb and cuda_facts.fits_u32(kp.facts, val_id) {
+                result ← cuda_expr.emit_word_arith(mut kp, val_id)
+                widened ← true
+                handled ← true
+            }
+        }
+
+        if ¬ handled {
+            let int mw ← cuda_expr.masked_word_shift_val(kp.decoded.nodes, val_id)
+
+            if mw ≽ 0 {
+                let int cnt ← cuda_expr.masked_word_shift_count(kp.decoded.nodes, val_id)
+                result ← cuda_expr.masked_shift_word(mut kp, mw, cnt)
+                widened ← true
+                handled ← true
+            }
+        }
+
+        if ¬ handled and vn.kind ≡ "Convert" and (vn.ty ≡ "U64" or vn.ty ≡ "I64") and vn.policy ≡ "Plain" and vn.children.length() ≡ 1 {
+            let cuda_types.RegValue inner ← cuda_expr.emit_expr(mut kp, vn.children[0])
+
+            if inner.ty ≡ "u32" {
+                result ← inner
+                widened ← true
+            }
+            else {
+                let string to ← when vn.ty ≡ "I64" then "i64" else "u64"
+                result ← cuda_arith.emit_convert_with(mut kp, inner, to, "Plain", false, "", "", vn.rounding)
+                widened ← false
+            }
+
+            handled ← true
+        }
+
+        if ¬ handled {
+            result ← cuda_expr.emit_expr(mut kp, val_id)
+            widened ← false
+        }
+    }
+
+    cuda_facts.pin_let(mut kp.facts, st.var, val_id)
+    let string wty_raw ← cuda_expr.word_wide_type(kp, val_id)
+    let string wide_ty ← when wty_raw ≢ "" then wty_raw else "u64"
+
+    if kp.var_regs.has(result.reg) {
+        if result.ty ≡ "decimal128" {
+            result ← cuda_decimal.copy_decimal(mut kp, result)
+        }
+        else {
+            let cuda_types.RegValue cp ← kp.fresh(result.ty)
+            assign_reg(mut kp, cp, result)
+            result ← cp
+        }
+    }
+
+    kp.locals.put(st.var, cuda_context.LocalInfo { kind ← when widened then "Widened" else "Value", value ← result, wide_ty ← wide_ty })
+}
+
+fn emit_stmt(mut cuda_context.KernelPrinter kp, int stmt_id) → void ⇥ protocol.EmitError {
+    let body.Node st ← kp.decoded.nodes[stmt_id]
+
+    switch st.kind {
+        case "Let" {
+            emit_let(mut kp, st)
+        }
+        case "Var" {
+            if st.type_kind ≡ "Decimal128" {
+                let cuda_types.RegValue dv ← cuda_decimal.new_decimal(mut kp)
+                let list<string> parts ← cuda_decimal.decimal_parts(kp, dv)
+                kp.var_regs.put(dv.reg, true)
+
+                for from parts let p {
+                    kp.var_regs.put(p, true)
+                }
+
+                kp.locals.put(st.var, cuda_context.LocalInfo { kind ← "Var", value ← dv, wide_ty ← "" })
+                return
+            }
+
+            let string ty ← cuda_types.value_ty(cuda_types.ty_of_kind(st.type_kind, st.ty))
+            let cuda_types.RegValue rv ← kp.fresh(ty)
+            kp.var_regs.put(rv.reg, true)
+            kp.locals.put(st.var, cuda_context.LocalInfo { kind ← "Var", value ← rv, wide_ty ← "" })
+        }
+        case "Assign" {
+            mut cuda_types.RegValue v ← cuda_types.val("", "")
+
+            if kp.locals.has(st.var) {
+                let cuda_context.LocalInfo li ← kp.locals.get(st.var) ⁇ cuda_context.LocalInfo { kind ← "", value ← cuda_types.val("", ""), wide_ty ← "" }
+
+                if li.kind ≡ "Var" and cuda_types.is_word(li.value.ty) {
+                    v ← cuda_expr.emit_expr_stored_narrow(mut kp, st.children[0], li.value.ty)
+                }
+                else {
+                    v ← cuda_expr.emit_expr(mut kp, st.children[0])
+                }
+            }
+            else {
+                v ← cuda_expr.emit_expr(mut kp, st.children[0])
+            }
+
+            cuda_facts.invalidate_var(mut kp.facts, st.var)
+
+            if ¬ kp.locals.has(st.var) {
+                throw protocol.internal("an assignment to v§, which is not a mutable local"(st.var))
+            }
+
+            let cuda_context.LocalInfo li ← kp.locals.get(st.var) ⁇ cuda_context.LocalInfo { kind ← "", value ← cuda_types.val("", ""), wide_ty ← "" }
+
+            if li.kind ≢ "Var" {
+                throw protocol.internal("an assignment to v§, which is not a mutable local"(st.var))
+            }
+
+            let cuda_types.RegValue target ← li.value
+
+            if v.ty ≢ target.ty and cuda_types.is_number(v.ty) and cuda_types.is_number(target.ty) and cuda_types.is_integer(v.ty) ≡ cuda_types.is_integer(target.ty) {
+                v ← cuda_arith.emit_convert(mut kp, v, target.ty, "NearestEven")
+            }
+
+            if v.ty ≢ target.ty {
+                throw protocol.internal("an assignment between different types")
+            }
+
+            if target.ty ≡ "decimal128" {
+                cuda_decimal.assign_decimal(mut kp, target, v)
+            }
+            else {
+                assign_reg(mut kp, target, v)
+            }
+        }
+        case "Store" {
+            let cuda_memory.Addr addr ← when st.width ≡ "W1" then cuda_expr.emit_store_place(mut kp, st.children[0]) else cuda_expr.emit_place(mut kp, st.children[0])
+
+            if addr.space ≡ "const" {
+                let body.Node tn ← kp.decoded.nodes[st.children[0]]
+                throw protocol.internal("store into constant private array `§`"(tn.text))
+            }
+
+            if st.width ≢ "W1" {
+                cuda_expr.emit_wide_store(mut kp, addr, st.children[1], st.width, st.policy, st.policy_ranged, st.policy_lo, st.policy_hi, st.align, st.align_bytes)
+                return
+            }
+
+            let cuda_types.RegValue v ← cuda_expr.emit_expr(mut kp, st.children[1])
+            cuda_cells.store_policy(mut kp, addr, v, st.policy, st.policy_ranged, st.policy_lo, st.policy_hi)
+        }
+        case "If" {
+            let int cond_id ← st.children[0]
+            let list<int> then_s ← kp.decoded.nodes[st.children[1]].children
+            let list<int> else_s ← kp.decoded.nodes[st.children[2]].children
+            let cuda_types.RegValue pred ← cuda_expr.emit_expr(mut kp, cond_id)
+
+            if pred.ty ≢ "bool" {
+                throw protocol.internal("an if condition that is not a bool")
+            }
+
+            let string end ← kp.label()
+            let cuda_facts.FlowSnapshot before ← cuda_facts.snapshot_flow(kp.facts)
+
+            if stable_predicate(kp.decoded.nodes, cond_id) {
+                cuda_facts.push_flow_guard(mut kp.facts, cond_id, true)
+            }
+
+            if else_s.length() ≡ 0 {
+                kp.line("@!§ bra §;"(pred.reg, end))
+                emit_block(mut kp, then_s)
+                cuda_facts.restore_flow(mut kp.facts, before)
+            }
+            else {
+                let string other ← kp.label()
+                kp.line("@!§ bra §;"(pred.reg, other))
+                emit_block(mut kp, then_s)
+                cuda_facts.restore_flow(mut kp.facts, before)
+                kp.line("bra §;"(end))
+                kp.start_block(other)
+                let cuda_facts.FlowSnapshot before2 ← cuda_facts.snapshot_flow(kp.facts)
+
+                if stable_predicate(kp.decoded.nodes, cond_id) {
+                    cuda_facts.push_flow_guard(mut kp.facts, cond_id, false)
+                }
+
+                emit_block(mut kp, else_s)
+                cuda_facts.restore_flow(mut kp.facts, before2)
+            }
+
+            cuda_facts.invalidate_assigned_in(mut kp.facts, then_s)
+            cuda_facts.invalidate_assigned_in(mut kp.facts, else_s)
+            kp.start_block(end)
+        }
+        case "For" {
+            let list<int> body_s ← kp.decoded.nodes[st.children[2]].children
+            cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
+            counted_loop(mut kp, st.var, st.children[0], st.children[1], st.size_node, body_s)
+            cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
+        }
+        case "Loop" {
+            let list<int> body_s ← kp.decoded.nodes[st.children[0]].children
+            cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
+            let string head ← kp.label()
+            let string exit ← kp.label()
+            kp.start_block(head)
+            kp.loop_exits.append(exit)
+            let cuda_facts.FlowSnapshot snap ← cuda_facts.snapshot_flow(kp.facts)
+            cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
+            emit_block(mut kp, body_s)
+            cuda_facts.restore_flow(mut kp.facts, snap)
+            mut list<string> kept_exits ← empty
+
+            for range 0 ‥ kp.loop_exits.length() - 1 let k {
+                kept_exits.append(kp.loop_exits[k])
+            }
+
+            kp.loop_exits ← kept_exits
+            kp.line("bra §;"(head))
+            kp.start_block(exit)
+            cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
+        }
+        case "Break" {
+            if kp.loop_exits.length() ≡ 0 {
+                throw protocol.internal("a break outside a loop")
+            }
+
+            let string exit ← kp.loop_exits[kp.loop_exits.length() - 1]
+            kp.line("bra §;"(exit))
+        }
+        case "Return" {
+            kp.line("ret;")
+        }
+        case "Barrier" {
+            kp.line("bar.sync 0;")
+        }
+        case "Fold" {
+            cuda_folds.emit_fold(mut kp, st)
+        }
+        case "Scan" {
+            throw protocol.not_yet("scan statements")
+        }
+        case "Atomic" {
+            let body.AtomicMeta am ← kp.decoded.atomics[st.meta]
+
+            if am.op ≢ "Add" or am.has_expected {
+                throw protocol.not_yet("an atomic §"(am.op.lowercase()))
+            }
+
+            let body.Node tgt ← kp.decoded.nodes[st.children[0]]
+
+            if tgt.kind ≡ "Private" {
+                throw protocol.not_yet("an atomic on private memory")
+            }
+
+            let cuda_memory.Addr addr ← cuda_expr.emit_place(mut kp, st.children[0])
+
+            if ¬ cuda_types.is_word(addr.elem) {
+                throw protocol.not_yet("an atomic add on anything but a 32-bit integer")
+            }
+
+            let cuda_types.RegValue v ← cuda_expr.emit_expr(mut kp, st.children[1])
+
+            if v.ty ≢ addr.elem {
+                throw protocol.internal("an atomic operand of a different type than its cell")
+            }
+
+            let cuda_types.RegValue old ← kp.fresh(addr.elem)
+            kp.line("atom.§.§.§.add.u32 §, [§], §;"(ptx_semantics(am.order), ptx_scope(am.scope), addr.space, old.reg, addr.reg, v.reg))
+
+            if am.has_result {
+                kp.locals.put(am.result, cuda_context.LocalInfo { kind ← "Value", value ← old, wide_ty ← "" })
+            }
+        }
+        case "Fence" {
+            if st.op ≡ "Relaxed" {
+                throw protocol.impossible("a relaxed fence")
+            }
+
+            kp.line("fence.acq_rel.§;"(ptx_scope(st.text)))
+        }
+        case "FragFill" {
+            cuda_tiles.emit_frag_fill(mut kp, st)
+        }
+        case "FragLoad" {
+            cuda_tiles.emit_frag_load(mut kp, st)
+        }
+        case "FragStore" {
+            cuda_tiles.emit_frag_store(mut kp, st)
+        }
+        case "TileMma" {
+            cuda_tiles.emit_tile_mma(mut kp, st)
+        }
+        case "Matmul2d" {
+            throw protocol.not_yet("matmul2d")
+        }
+        case "Fault" {
+            mut string dreg ← ""
+            mut string dty ← ""
+
+            if st.children.length() ≡ 1 {
+                let cuda_types.RegValue dv ← cuda_expr.emit_expr(mut kp, st.children[0])
+                dreg ← dv.reg
+                dty ← dv.ty
+            }
+
+            cuda_cells.emit_fault_jump(mut kp, st.var, dreg, dty)
+        }
+        default {
+            throw protocol.internal("unknown statement kind §"(st.kind))
+        }
+    }
+}
+
+fn counted_loop(mut cuda_context.KernelPrinter kp, int var_id, int from_id, int to_id, int step_wire, list<int> body_s) → void ⇥ protocol.EmitError {
+    let cuda_types.RegValue from_v ← cuda_expr.emit_expr(mut kp, from_id)
+    let cuda_types.RegValue to_v ← cuda_expr.emit_expr(mut kp, to_id)
+
+    if from_v.ty ≢ to_v.ty or ¬ (cuda_types.is_word(from_v.ty) or cuda_types.is_double_word(from_v.ty)) {
+        throw protocol.not_yet("a counted loop whose bounds are not 32- or 64-bit integers of one type")
+    }
+
+    mut string step ← cuda_memory.emit_size_node(mut kp, step_wire)
+
+    if cuda_types.is_double_word(from_v.ty) {
+        let cuda_types.RegValue wide ← kp.fresh(from_v.ty)
+        kp.line("cvt.§.u32 §, §;"(cuda_types.ty_suffix(from_v.ty), wide.reg, step))
+        step ← wide.reg
+    }
+
+    let cuda_types.RegValue counter ← kp.fresh(from_v.ty)
+    assign_reg(mut kp, counter, from_v)
+    let string head ← kp.label()
+    let string exit ← kp.label()
+    kp.start_block(head)
+    let cuda_types.RegValue more ← kp.fresh("bool")
+    kp.line("setp.lt.§ §, §, §;"(cuda_types.ty_suffix(from_v.ty), more.reg, counter.reg, to_v.reg))
+    kp.line("@!§ bra §;"(more.reg, exit))
+    let map<int, cuda_context.LocalInfo> saved ← clone_locals(kp.locals)
+    kp.locals.put(var_id, cuda_context.LocalInfo { kind ← "Value", value ← counter, wide_ty ← "" })
+    let cuda_facts.FlowSnapshot snap ← cuda_facts.snapshot_flow(kp.facts)
+    cuda_facts.invalidate_assigned_in(mut kp.facts, body_s)
+    cuda_facts.pin_scalar_range(mut kp.facts, var_id, from_v.ty)
+    emit_block(mut kp, body_s)
+    cuda_facts.restore_flow(mut kp.facts, snap)
+    kp.locals ← saved
+    let string add_op ← when cuda_types.is_double_word(from_v.ty) then "add.§"(cuda_types.ty_suffix(from_v.ty)) else "add.u32"
+    kp.line("§ §, §, §;"(add_op, counter.reg, counter.reg, step))
+    kp.line("bra §;"(head))
+    kp.start_block(exit)
+}
+
+@ public {}
+fn print_stage(sexp.Tree tree, list<program.Scratch> scratch_decls, string tier, string determinism, int subgroup, program.Work kernel, program.Launch launch, body.Body decoded, string entry, string lane_window, cuda_context.PtxModule module) → PrintedStage ⇥ protocol.EmitError {
+    mut cuda_context.KernelPrinter kp ← cuda_context.new_kernel_printer(tree, scratch_decls, tier, determinism, subgroup, kernel, launch, decoded, entry, lane_window, module)
+    emit_flow_block(mut kp, decoded.roots)
+    let bool ends_ret ← decoded.roots.length() ≻ 0 and decoded.nodes[decoded.roots[decoded.roots.length() - 1]].kind ≡ "Return"
+
+    if ¬ ends_ret {
+        kp.line("ret;")
+    }
+
+    cuda_cells.emit_fault_block(mut kp)
+    let string ptx_body ← kp.finish_entry()
+    return PrintedStage { entry ← entry, ptx_body ← ptx_body, bindings ← kp.bindings }
+}

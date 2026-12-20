@@ -1,0 +1,1066 @@
++++ toml
+locale = "en"
+
++++ faber
+# One kernel's printing context: registers, labels, parameters, constants
+# block layout, shared/private/scratch declarations, and entry assembly.
+#
+# Public import: import from "./cuda_context" let cuda_context
+# Depends on: norma:sexp, norma:kir/program, norma:kir/body, norma:kir/record,
+#             ./protocol, ./cuda_types, ./cuda_float, ./cuda_facts
+
+import from "norma:sexp"
+import from "norma:kir/program"
+import from "norma:kir/body"
+import from "norma:kir/record"
+import from "./protocol"
+import from "./cuda_types"
+import from "./cuda_float"
+import from "./cuda_facts"
+
+@ public {}
+class BufInfo {
+    let string base
+    let string elem
+}
+
+@ public {}
+class SharedInfo {
+    let string base
+    let string elem
+}
+
+@ public {}
+class PrivateInfo {
+    let string base
+    let string elem
+    let string space
+}
+
+@ public {}
+class LocalInfo {
+    # One of "Value", "Widened", "HalfBits", "ReducedWord", "Var"
+    let string kind
+    let cuda_types.RegValue value
+    let string wide_ty
+}
+
+@ public {}
+class FoldArrayInfo {
+    let string values
+    let string indices
+    let int lanes
+}
+
+@ public {}
+class ExtentLoad {
+    let string reg
+    let string symbol
+    let int offset
+}
+
+@ public {}
+class SwarFact {
+    # One of "Alias", "EvenBytes", "ShrWord", "MaskedShl", "OddBytes",
+    #        "BytePairSum", "ByteSumMul64", "ByteSumMul32", "ByteSum"
+    let string kind
+    let int root
+    let int shift
+}
+
+@ public {}
+class FaultTarget {
+    let bool active
+    let string label
+    let string code_reg
+    let string detail_reg
+}
+
+@ public {}
+class FragmentState {
+    # One of "Acc", "Operand"
+    let string kind
+    let list<string> regs
+}
+
+@ public {}
+class PtxModule {
+    mut list<string> globals
+    mut bool uses_decimal
+    mut bool uses_fmod
+    mut bool uses_fmod_f32
+
+    fn add_shared(string symbol, int align, int bytes) → void {
+        self.globals.append(".shared .align § .b8 §[§];"(align, symbol, bytes))
+    }
+
+    fn add_const_array(string symbol, int align, string ty_name, int len, list<string> items) → void {
+        self.globals.append(".const .align § .§ §[§] = { § };"(align, ty_name, symbol, len, items.join(", ")))
+    }
+}
+
+@ public {}
+fn new_module() → PtxModule {
+    return PtxModule { globals ← empty, uses_decimal ← false, uses_fmod ← false, uses_fmod_f32 ← false }
+}
+
+@ public {}
+class KernelSnapshot {
+    let list<string> body_lines
+    let list<string> prologue_lines
+    let list<int> counts
+    let int labels
+    let map<int, LocalInfo> locals
+    let map<string, string> specials
+    let map<string, list<string>> decimals
+    let map<string, string> load_bases
+    let map<string, string> slab_bases
+    let map<int, string> index_offsets
+    let map<int, SwarFact> swar_facts
+    let map<string, cuda_types.RegValue> lanes
+    let map<string, bool> used_extents
+    let map<int, list<cuda_types.RegValue>> wide_vars
+    let FaultTarget fault_target
+}
+
+@ public {}
+class KernelPrinter {
+    let sexp.Tree tree
+    let list<program.Scratch> scratch_decls
+    let string tier
+    let string determinism
+    let int subgroup
+    let program.Work kernel
+    let program.Launch launch
+    let body.Body decoded
+    mut cuda_facts.Facts facts
+    let string entry
+    mut PtxModule module
+    mut list<int> counts
+    mut int labels
+    mut int broadcasts
+    mut list<string> prologue_lines
+    mut list<string> body_lines
+    mut list<string> params
+    mut list<record.Binding> bindings
+    mut map<string, BufInfo> buffers
+    mut map<string, string> packed
+    mut map<string, BufInfo> scratch
+    mut map<string, string> extents
+    mut list<ExtentLoad> extent_loads
+    mut map<string, bool> used_extents
+    mut map<string, cuda_types.RegValue> scalars
+    mut map<string, cuda_types.RegValue> fields
+    mut map<string, list<cuda_types.RegValue>> vector_fields
+    mut map<string, list<string>> ranges
+    mut map<string, list<string>> slab_origins
+    mut map<string, string> slab_bases
+    mut string lane_window
+    mut map<string, SharedInfo> shared
+    mut map<string, PrivateInfo> privates
+    mut list<string> local_decls
+    mut map<int, LocalInfo> locals
+    mut map<int, bool> reduced_bindings
+    mut map<int, list<cuda_types.RegValue>> wide_vars
+    mut map<string, bool> var_regs
+    mut map<string, list<string>> decimals
+    mut map<string, string> specials
+    mut map<string, string> load_bases
+    mut map<int, string> index_offsets
+    mut map<int, SwarFact> swar_facts
+    mut map<string, cuda_types.RegValue> lanes
+    mut map<string, FoldArrayInfo> fold_arrays
+    mut map<int, FragmentState> frags
+    mut list<string> loop_exits
+    mut string fault_reg
+    mut FaultTarget fault_target
+    mut map<string, bool> symbols
+
+    fn reg(int cls) → string {
+        let int next ← self.counts[cls] + 1
+        self.counts[cls] ← next
+        return "§§"(cuda_types.class_prefix(cls), next)
+    }
+
+    fn fresh(string ty) → cuda_types.RegValue {
+        return cuda_types.val(self.reg(cuda_types.ty_class(ty)), ty)
+    }
+
+    fn label() → string {
+        self.labels ← self.labels + 1
+        return "$L__BB§"(self.labels)
+    }
+
+    fn line(string text) → void {
+        self.body_lines.append("    §\n"(text))
+    }
+
+    fn prologue_line(string text) → void {
+        self.prologue_lines.append("    §\n"(text))
+    }
+
+    fn start_block(string lbl) → void {
+        self.load_bases ← empty
+        self.index_offsets ← empty
+        self.swar_facts ← empty
+        self.body_lines.append("§:\n"(lbl))
+    }
+
+    fn fast() → bool {
+        return self.tier ≡ "Relaxed" or self.tier ≡ "Unsafe"
+    }
+
+    fn ftz(string ty) → string {
+        return when ty ≡ "f32" and self.fast() then ".ftz" else ""
+    }
+
+    fn contract() → string {
+        return when self.determinism ≡ "Deterministic" then ".rn" else ""
+    }
+
+    fn exact_op(string op, string ty) → string {
+        return "§.rn§.§"(op, self.ftz(ty), cuda_types.ty_suffix(ty))
+    }
+
+    fn contractible_op(string op, string ty) → string {
+        return "§§§.§"(op, self.contract(), self.ftz(ty), cuda_types.ty_suffix(ty))
+    }
+
+    fn special(string name) → cuda_types.RegValue {
+        if self.specials.has(name) {
+            return cuda_types.val(self.specials.get(name) ⁇ "", "u32")
+        }
+
+        let string r ← self.reg(cuda_types.REG_WORD)
+        self.prologue_line("mov.u32 §, §;"(r, name))
+        self.specials.put(name, r)
+        return cuda_types.val(r, "u32")
+    }
+
+    fn shared_base(string symbol) → string {
+        let string r ← self.reg(cuda_types.REG_WORD)
+        self.prologue_line("mov.u32 §, §;"(r, symbol))
+        return r
+    }
+
+    fn symbol_base(string symbol) → string {
+        let string r ← self.reg(cuda_types.REG_DOUBLE)
+        self.prologue_line("mov.u64 §, §;"(r, symbol))
+        return r
+    }
+
+    fn global_pointer(string name) → string {
+        let string raw ← self.reg(cuda_types.REG_DOUBLE)
+        let string glb ← self.reg(cuda_types.REG_DOUBLE)
+        self.prologue_line("ld.param.u64 §, [§];"(raw, name))
+        self.prologue_line("cvta.to.global.u64 §, §;"(glb, raw))
+        return glb
+    }
+
+    fn extent_reg(string buffer, int axis) → string ∪ none {
+        let string key ← "§.§"(buffer, axis)
+
+        if ¬ self.extents.has(key) {
+            return null
+        }
+
+        let string r ← self.extents.get(key) ⁇ ""
+        self.used_extents.put(r, true)
+        return r
+    }
+
+    fn slab_base(string param) → string ∪ none {
+        if self.slab_bases.has(param) {
+            return self.slab_bases.get(param) ⁇ ""
+        }
+
+        if ¬ self.slab_origins.has(param) or ¬ self.buffers.has(param) {
+            return null
+        }
+
+        let list<string> ∪ none maybe_words ← self.slab_origins.get(param)
+        let list<string> empty_words ← empty
+        let list<string> words ← when maybe_words ≡ null then empty_words else maybe_words
+        let string origin ← words[0]
+        let BufInfo buf ← self.buffers.get(param) ⁇ BufInfo { base ← "", elem ← "f32" }
+        let int sz ← cuda_types.ty_bytes(buf.elem)
+        let string eff ← self.reg(cuda_types.REG_DOUBLE)
+
+        if sz ≡ 1 {
+            self.prologue_line("sub.u64 §, §, §;"(eff, buf.base, origin))
+        }
+        elif is_pow2(sz) {
+            let string off ← self.reg(cuda_types.REG_DOUBLE)
+            self.prologue_line("shl.b64 §, §, §;"(off, origin, log2_int(sz)))
+            self.prologue_line("sub.u64 §, §, §;"(eff, buf.base, off))
+        }
+        else {
+            let string off ← self.reg(cuda_types.REG_DOUBLE)
+            self.prologue_line("mul.lo.u64 §, §, §;"(off, origin, sz))
+            self.prologue_line("sub.u64 §, §, §;"(eff, buf.base, off))
+        }
+
+        self.slab_bases.put(param, eff)
+        return eff
+    }
+
+    fn global_lane(string axis) → cuda_types.RegValue {
+        if self.lanes.has(axis) {
+            return self.lanes.get(axis) ⁇ cuda_types.val("", "u64")
+        }
+
+        mut string grp_name ← "%ctaid.z"
+
+        if axis ≡ "X" {
+            grp_name ← "%ctaid.x"
+        }
+        elif axis ≡ "Y" {
+            grp_name ← "%ctaid.y"
+        }
+
+        mut string sz_name ← "%ntid.z"
+
+        if axis ≡ "X" {
+            sz_name ← "%ntid.x"
+        }
+        elif axis ≡ "Y" {
+            sz_name ← "%ntid.y"
+        }
+
+        mut string thr_name ← "%tid.z"
+
+        if axis ≡ "X" {
+            thr_name ← "%tid.x"
+        }
+        elif axis ≡ "Y" {
+            thr_name ← "%tid.y"
+        }
+
+        let cuda_types.RegValue grp ← self.special(grp_name)
+        let cuda_types.RegValue sz ← self.special(sz_name)
+        let cuda_types.RegValue thr ← self.special(thr_name)
+        let string prod ← self.reg(cuda_types.REG_DOUBLE)
+        let string wthr ← self.reg(cuda_types.REG_DOUBLE)
+        let cuda_types.RegValue lane ← self.fresh("u64")
+        self.prologue_line("mul.wide.u32 §, §, §;"(prod, grp.reg, sz.reg))
+        self.prologue_line("cvt.u64.u32 §, §;"(wthr, thr.reg))
+        self.prologue_line("add.u64 §, §, §;"(lane.reg, prod, wthr))
+        self.lanes.put(axis, lane)
+        return lane
+    }
+
+    fn bind_slot(record.Binding b) → int {
+        let int slot ← self.bindings.length()
+        self.bindings.append(b)
+        return slot
+    }
+
+    fn snapshot() → KernelSnapshot {
+        mut list<string> bl ← empty
+
+        for from self.body_lines let x {
+            bl.append(x)
+        }
+
+        mut list<string> pl ← empty
+
+        for from self.prologue_lines let x {
+            pl.append(x)
+        }
+
+        mut list<int> cnt ← empty
+
+        for from self.counts let x {
+            cnt.append(x)
+        }
+
+        mut map<int, LocalInfo> loc ← empty
+
+        for from self.locals.keys() let k {
+            loc.put(k, self.locals.get(k) ⁇ LocalInfo { kind ← "Value", value ← cuda_types.val("", ""), wide_ty ← "" })
+        }
+
+        mut map<string, string> sp ← empty
+
+        for from self.specials.keys() let k {
+            sp.put(k, self.specials.get(k) ⁇ "")
+        }
+
+        mut map<string, list<string>> dec ← empty
+
+        for from self.decimals.keys() let k {
+            let list<string> ∪ none maybe_d ← self.decimals.get(k)
+
+            if maybe_d ≢ null {
+                dec.put(k, maybe_d)
+            }
+        }
+
+        mut map<string, string> lb ← empty
+
+        for from self.load_bases.keys() let k {
+            lb.put(k, self.load_bases.get(k) ⁇ "")
+        }
+
+        mut map<string, string> sb ← empty
+
+        for from self.slab_bases.keys() let k {
+            sb.put(k, self.slab_bases.get(k) ⁇ "")
+        }
+
+        mut map<int, string> io ← empty
+
+        for from self.index_offsets.keys() let k {
+            io.put(k, self.index_offsets.get(k) ⁇ "")
+        }
+
+        mut map<int, SwarFact> sw ← empty
+
+        for from self.swar_facts.keys() let k {
+            sw.put(k, self.swar_facts.get(k) ⁇ SwarFact { kind ← "", root ← -1, shift ← 0 })
+        }
+
+        mut map<string, cuda_types.RegValue> ln ← empty
+
+        for from self.lanes.keys() let k {
+            ln.put(k, self.lanes.get(k) ⁇ cuda_types.val("", ""))
+        }
+
+        mut map<string, bool> ue ← empty
+
+        for from self.used_extents.keys() let k {
+            ue.put(k, self.used_extents.get(k) ⁇ false)
+        }
+
+        mut map<int, list<cuda_types.RegValue>> wv ← empty
+
+        for from self.wide_vars.keys() let k {
+            let list<cuda_types.RegValue> ∪ none maybe_w ← self.wide_vars.get(k)
+
+            if maybe_w ≢ null {
+                wv.put(k, maybe_w)
+            }
+        }
+
+        return KernelSnapshot { body_lines ← bl, prologue_lines ← pl, counts ← cnt, labels ← self.labels, locals ← loc, specials ← sp, decimals ← dec, load_bases ← lb, slab_bases ← sb, index_offsets ← io, swar_facts ← sw, lanes ← ln, used_extents ← ue, wide_vars ← wv, fault_target ← self.fault_target }
+    }
+
+    fn restore(KernelSnapshot s) → void {
+        self.body_lines ← s.body_lines
+        self.prologue_lines ← s.prologue_lines
+        self.counts ← s.counts
+        self.labels ← s.labels
+        self.locals ← s.locals
+        self.specials ← s.specials
+        self.decimals ← s.decimals
+        self.load_bases ← s.load_bases
+        self.slab_bases ← s.slab_bases
+        self.index_offsets ← s.index_offsets
+        self.swar_facts ← s.swar_facts
+        self.lanes ← s.lanes
+        self.used_extents ← s.used_extents
+        self.wide_vars ← s.wide_vars
+        self.fault_target ← s.fault_target
+    }
+
+    fn finish_entry() → string ⇥ protocol.EmitError {
+        let list<int> wg ← literal_workgroup(self.launch)
+        mut list<string> parts ← [".visible .entry §(\n"(self.entry)]
+        mut list<string> p_lines ← empty
+
+        for from self.params let p {
+            p_lines.append("    §"(p))
+        }
+
+        parts.append(p_lines.join(",\n"))
+        parts.append("\n)\n.maxntid §, §, §\n{\n"(wg[0], wg[1], wg[2]))
+
+        for range 0 ‥ 6 let cls {
+            let int cnt ← self.counts[cls]
+
+            if cnt ≻ 0 {
+                parts.append("    .reg § §<§>;\n"(cuda_types.class_declared(cls), cuda_types.class_prefix(cls), cnt + 1))
+            }
+        }
+
+        for from self.local_decls let d {
+            parts.append("    §\n"(d))
+        }
+
+        for from self.prologue_lines let l {
+            parts.append(l)
+        }
+
+        for from self.extent_loads let el {
+            if self.used_extents.has(el.reg) {
+                parts.append("    ld.param.u32 §, [§+§];\n"(el.reg, el.symbol, el.offset))
+            }
+        }
+
+        for from self.body_lines let l {
+            parts.append(l)
+        }
+
+        parts.append("}\n")
+        return parts.join("")
+    }
+}
+
+fn is_pow2(int n) → bool {
+    if n ≼ 0 {
+        return false
+    }
+
+    mut int v ← n
+
+    for ∞ while v ≻ 1 {
+        if v % 2 ≢ 0 {
+            return false
+        }
+
+        v ← v / 2
+    }
+
+    return true
+}
+
+@ public {}
+fn log2_int(int n) → int {
+    mut int v ← n
+    mut int k ← 0
+
+    for ∞ while v ≻ 1 {
+        v ← v / 2
+        k ← k + 1
+    }
+
+    return k
+}
+
+@ public {}
+fn literal_workgroup(program.Launch launch) → list<int> ⇥ protocol.EmitError {
+    mut list<int> out ← empty
+
+    for from launch.workgroup let sz {
+        if sz.kind ≢ "Literal" {
+            throw protocol.not_yet("a workgroup sized by an extent expression")
+        }
+
+        if sz.literal ≻ 4294967295 or sz.literal ≺ 0 {
+            throw protocol.impossible("a workgroup axis wider than 2^32 - 1")
+        }
+
+        out.append(sz.literal)
+    }
+
+    return out
+}
+
+fn scalar_size_bytes(string sc) → int {
+    switch sc {
+        case "F64" {
+            return 8
+        }
+        case "I64" {
+            return 8
+        }
+        case "U64" {
+            return 8
+        }
+        case "F32" {
+            return 4
+        }
+        case "I32" {
+            return 4
+        }
+        case "U32" {
+            return 4
+        }
+        case "F16" {
+            return 2
+        }
+        case "Bf16" {
+            return 2
+        }
+        case "I16" {
+            return 2
+        }
+        case "U16" {
+            return 2
+        }
+        default {
+            return 1
+        }
+    }
+}
+
+fn align_up(int off, int align) → int {
+    let int rem ← off % align
+    return when rem ≡ 0 then off else off + (align - rem)
+}
+
+fn layout_constants_block(sexp.Tree tree, program.Work kernel) → record.ConstantsBlock ⇥ protocol.EmitError {
+    mut string block_name ← "stage"
+
+    for from kernel.params let p {
+        if p.kind ≡ "Constants" {
+            block_name ← p.name
+            break
+        }
+    }
+
+    mut list<record.ConstantEntry> entries ← empty
+    mut int size ← 0
+
+    for from kernel.params let p {
+        if p.kind ≢ "Constants" {
+            continue
+        }
+
+        for from p.slots let slot {
+            if slot.kind ≡ "Window" {
+                size ← align_up(size, 8)
+                entries.append(record.ConstantEntry { offset ← size, value ← record.constant_window(slot.name) })
+                size ← size + 8
+            }
+            elif slot.kind ≡ "SlabOrigin" {
+                size ← align_up(size, 8)
+                entries.append(record.ConstantEntry { offset ← size, value ← record.constant_slab_origin(slot.name) })
+                size ← size + 16
+            }
+        }
+    }
+
+    for from kernel.params let p {
+        switch p.kind {
+            case "Range" {
+                size ← align_up(size, 8)
+                entries.append(record.ConstantEntry { offset ← size, value ← record.constant_window(p.name) })
+                size ← size + 8
+            }
+            case "SlabOrigin" {
+                size ← align_up(size, 8)
+                entries.append(record.ConstantEntry { offset ← size, value ← record.constant_slab_origin(p.buffer) })
+                size ← size + 16
+            }
+            case "Extent" {
+                size ← align_up(size, 4)
+                entries.append(record.ConstantEntry { offset ← size, value ← record.constant_extent(p.buffer, p.axis) })
+                size ← size + 4
+            }
+            case "Scalar" {
+                if p.type_node ≽ 0 {
+                    do {
+                        let program.TypeInfo ti ← program.decode_type(tree, p.type_node)
+
+                        if ti.kind ≡ "Scalar" {
+                            let int sz ← scalar_size_bytes(ti.scalar)
+                            size ← align_up(size, sz)
+                            entries.append(record.ConstantEntry { offset ← size, value ← record.constant_scalar(p.name, ti.scalar) })
+                            size ← size + sz
+                        }
+                    }
+                    catch err {
+                        let _ ? ← err
+                        throw protocol.internal("failed to decode scalar parameter type")
+                    }
+                }
+            }
+            default {
+                let _ ? ← 0
+            }
+        }
+    }
+
+    size ← align_up(size, 8)
+    return record.ConstantsBlock { name ← block_name, entries ← entries, size ← size }
+}
+
+fn is_folded_param(sexp.Tree tree, program.Param p) → bool {
+    if p.kind ≡ "Extent" or p.kind ≡ "Range" or p.kind ≡ "SlabOrigin" or p.kind ≡ "Constants" {
+        return true
+    }
+
+    if p.kind ≡ "Scalar" and p.type_node ≽ 0 {
+        do {
+            let program.TypeInfo ti ← program.decode_type(tree, p.type_node)
+            return ti.kind ≡ "Scalar"
+        }
+        catch err {
+            let _ ? ← err
+            return false
+        }
+    }
+
+    return false
+}
+
+fn ptx_const_item(program.Constant item, string elem) → string ⇥ protocol.EmitError {
+    if item.kind ≡ "Bool" and elem ≡ "bool" {
+        return when item.value ≡ "true" then "1" else "0"
+    }
+
+    if item.kind ≡ "Int" and cuda_types.is_integer(elem) {
+        if ¬ cuda_types.fits_u64_bounds(item.value, elem) {
+            throw protocol.internal("a § constant array item out of range"(elem))
+        }
+
+        return item.value
+    }
+
+    if item.kind ≡ "Float" {
+        let cuda_float.SplitU64 bits ← cuda_float.parse_u64_split(item.value)
+
+        if elem ≡ "f32" {
+            return "0f§"(cuda_float.u32_hex_upper(cuda_float.f64_bits_to_f32_bits(bits)))
+        }
+
+        if elem ≡ "f64" {
+            return "0d§§"(cuda_float.u32_hex_upper(bits.hi), cuda_float.u32_hex_upper(bits.lo))
+        }
+
+        if elem ≡ "f16" {
+            return "0x§"(cuda_float.u16_hex_upper(cuda_float.f32_bits_to_f16_bits(cuda_float.f64_bits_to_f32_bits(bits))))
+        }
+    }
+
+    throw protocol.internal("constant private array element mismatch for §"(elem))
+}
+
+@ public {}
+fn new_kernel_printer(sexp.Tree tree, list<program.Scratch> scratch_decls, string tier, string determinism, int subgroup, program.Work kernel, program.Launch launch, body.Body decoded, string entry, string lane_window, PtxModule module) → KernelPrinter ⇥ protocol.EmitError {
+    let cuda_facts.Facts facts ← cuda_facts.new_facts(tree, kernel, launch, decoded, true)
+    mut KernelPrinter kp ← KernelPrinter { tree ← tree, scratch_decls ← scratch_decls, tier ← tier, determinism ← determinism, subgroup ← subgroup, kernel ← kernel, launch ← launch, decoded ← decoded, facts ← facts, entry ← entry, module ← module, counts ← [0, 0, 0, 0, 0, 0], labels ← 0, broadcasts ← 0, prologue_lines ← empty, body_lines ← empty, params ← empty, bindings ← empty, buffers ← empty, packed ← empty, scratch ← empty, extents ← empty, extent_loads ← empty, used_extents ← empty, scalars ← empty, fields ← empty, vector_fields ← empty, ranges ← empty, slab_origins ← empty, slab_bases ← empty, lane_window ← lane_window, shared ← empty, privates ← empty, local_decls ← empty, locals ← empty, reduced_bindings ← cuda_facts.reduced_bindings(decoded), wide_vars ← empty, var_regs ← empty, decimals ← empty, specials ← empty, load_bases ← empty, index_offsets ← empty, swar_facts ← empty, lanes ← empty, fold_arrays ← empty, frags ← empty, loop_exits ← empty, fault_reg ← "", fault_target ← FaultTarget { active ← false, label ← "", code_reg ← "", detail_reg ← "" }, symbols ← empty }
+    setup_parameters(mut kp)
+    return kp
+}
+
+fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
+    let record.ConstantsBlock block ← layout_constants_block(kp.tree, kp.kernel)
+    let list<string> fields_read ← cuda_facts.record_fields_read(kp.decoded)
+    mut bool block_declared ← false
+
+    for from kp.kernel.params let p {
+        if is_folded_param(kp.tree, p) {
+            if block_declared {
+                continue
+            }
+
+            let int slot ← kp.bind_slot(record.binding_constants(kp.bindings.length(), block))
+            let string sym ← "§_p§_constants"(kp.entry, slot)
+            kp.params.append(".param .align 8 .b8 §[§]"(sym, block.size))
+
+            for from block.entries let ce {
+                switch ce.value.kind {
+                    case "Extent" {
+                        let string r ← kp.reg(cuda_types.REG_WORD)
+                        kp.extent_loads.append(ExtentLoad { reg ← r, symbol ← sym, offset ← ce.offset })
+                        kp.extents.put("§.§"(ce.value.name, ce.value.axis), r)
+                    }
+                    case "Scalar" {
+                        let string cell ← cuda_types.ty_of_scalar(ce.value.ty)
+                        let string vt ← cuda_types.value_ty(cell)
+                        let cuda_types.RegValue rv ← kp.fresh(vt)
+
+                        if vt ≡ "bool" {
+                            let string b ← kp.reg(cuda_types.REG_WORD)
+                            kp.prologue_line("ld.param.u8 §, [§+§];"(b, sym, ce.offset))
+                            kp.prologue_line("setp.ne.u32 §, §, 0;"(rv.reg, b))
+                        }
+                        else {
+                            kp.prologue_line("ld.param.§ §, [§+§];"(cuda_types.ty_suffix(cell), rv.reg, sym, ce.offset))
+                        }
+
+                        kp.scalars.put(ce.value.name, rv)
+                    }
+                    case "Window" {
+                        let string first ← kp.reg(cuda_types.REG_WORD)
+                        let string end ← kp.reg(cuda_types.REG_WORD)
+                        kp.prologue_line("ld.param.u32 §, [§+§];"(first, sym, ce.offset))
+                        kp.prologue_line("ld.param.u32 §, [§+§];"(end, sym, ce.offset + 4))
+                        kp.ranges.put(ce.value.name, [first, end])
+                    }
+                    case "SlabOrigin" {
+                        let string orig ← kp.reg(cuda_types.REG_DOUBLE)
+                        let string stride ← kp.reg(cuda_types.REG_DOUBLE)
+                        kp.prologue_line("ld.param.u64 §, [§+§];"(orig, sym, ce.offset))
+                        kp.prologue_line("ld.param.u64 §, [§+§];"(stride, sym, ce.offset + 8))
+                        kp.slab_origins.put(ce.value.name, [orig, stride])
+                    }
+                    default {
+                        let _ ? ← 0
+                    }
+                }
+            }
+
+            block_declared ← true
+            continue
+        }
+
+        let int slot ← kp.bindings.length()
+        let string sym ← "§_p§"(kp.entry, slot)
+
+        if p.kind ≡ "Buffer" {
+            let _ ? ← kp.bind_slot(record.binding_buffer(slot, p))
+            mut program.ElementType et ← program.ElementType { kind ← "", type_node ← -1, bits ← 0, block ← 0 }
+
+            do {
+                et ← program.decode_element(kp.tree, p.type_node)
+            }
+            catch err {
+                let _ ? ← err
+                throw protocol.internal("invalid buffer element type")
+            }
+
+            if et.kind ≡ "Packed" {
+                if p.access ≢ "Read" {
+                    throw protocol.not_yet("a packed buffer that is not read-only")
+                }
+
+                kp.params.append(".param .u64 §"(sym))
+                kp.packed.put(p.name, kp.global_pointer(sym))
+            }
+            else {
+                mut program.TypeInfo ti ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+                do {
+                    ti ← program.decode_type(kp.tree, et.type_node)
+                }
+                catch err {
+                    let _ ? ← err
+                    throw protocol.internal("invalid buffer value type")
+                }
+
+                let string elem ← cuda_types.ty_of_kind(ti.kind, ti.scalar)
+                kp.params.append(".param .u64 §"(sym))
+                kp.buffers.put(p.name, BufInfo { base ← kp.global_pointer(sym), elem ← elem })
+            }
+        }
+        elif p.kind ≡ "Scalar" {
+            let _ ? ← kp.bind_slot(record.binding_record_scalar(slot, p))
+            mut program.TypeInfo ti ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+            do {
+                ti ← program.decode_type(kp.tree, p.type_node)
+            }
+            catch err {
+                let _ ? ← err
+                throw protocol.internal("invalid record scalar type")
+            }
+
+            let int al ← when ti.align ≻ 1 then ti.align else 1
+            kp.params.append(".param .align § .b8 §[§]"(al, sym, ti.size))
+
+            for from ti.fields let f {
+                let string key ← "§.§"(p.name, f.name)
+
+                if ¬ list_contains(fields_read, key) {
+                    continue
+                }
+
+                mut program.TypeInfo fti ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+                do {
+                    fti ← program.decode_type(kp.tree, f.type_node)
+                }
+                catch err {
+                    let _ ? ← err
+                    throw protocol.internal("invalid record field type")
+                }
+
+                if fti.kind ≡ "Vector" {
+                    let string cell ← cuda_types.ty_of_scalar(fti.scalar)
+                    let string vt ← cuda_types.value_ty(cell)
+
+                    if ¬ cuda_types.is_number(vt) {
+                        throw protocol.not_yet("bool vector record fields")
+                    }
+
+                    let int lanes ← cuda_types.width_lanes(fti.width)
+                    let int eb ← cuda_types.ty_bytes(cell)
+                    mut list<cuda_types.RegValue> regs ← empty
+
+                    for range 0 ‥ lanes let ln {
+                        let cuda_types.RegValue rv ← kp.fresh(vt)
+                        kp.prologue_line("ld.param.§ §, [§+§];"(cuda_types.ty_suffix(cell), rv.reg, sym, f.offset + ln * eb))
+                        regs.append(rv)
+                    }
+
+                    kp.vector_fields.put(key, regs)
+                }
+                else {
+                    let string cell ← cuda_types.ty_of_kind(fti.kind, fti.scalar)
+                    let string vt ← cuda_types.value_ty(cell)
+
+                    if ¬ cuda_types.is_number(vt) {
+                        throw protocol.not_yet("bool record fields")
+                    }
+
+                    let cuda_types.RegValue rv ← kp.fresh(vt)
+                    kp.prologue_line("ld.param.§ §, [§+§];"(cuda_types.ty_suffix(cell), rv.reg, sym, f.offset))
+                    kp.fields.put(key, rv)
+                }
+            }
+        }
+    }
+
+    # Scratch buffers touched by this stage.
+    let list<string> sc_names ← cuda_facts.scratch_names(kp.decoded)
+
+    for from sc_names let name {
+        mut bool found ← false
+        mut int sc_type_node ← -1
+
+        for from kp.scratch_decls let decl {
+            if decl.name ≡ name {
+                found ← true
+                sc_type_node ← decl.type_node
+                break
+            }
+        }
+
+        if ¬ found {
+            throw protocol.internal("scratch `§` is not declared"(name))
+        }
+
+        mut program.TypeInfo ti ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+        do {
+            ti ← program.decode_type(kp.tree, sc_type_node)
+        }
+        catch err {
+            let _ ? ← err
+            throw protocol.internal("invalid scratch type")
+        }
+
+        let string elem ← cuda_types.ty_of_kind(ti.kind, ti.scalar)
+        cuda_facts.set_scratch_elem(mut kp.facts, name, ti.scalar)
+        let int slot ← kp.bind_slot(record.binding_scratch(kp.bindings.length(), name))
+        let string sym ← "§_p§"(kp.entry, slot)
+        kp.params.append(".param .u64 §"(sym))
+        kp.scratch.put(name, BufInfo { base ← kp.global_pointer(sym), elem ← elem })
+    }
+
+    # Fault record bound last if the stage can fault.
+    if cuda_facts.faults_with_scratch(kp.facts, kp.decoded) {
+        let int slot ← kp.bind_slot(record.binding_fault_record(kp.bindings.length()))
+        let string sym ← "§_p§"(kp.entry, slot)
+        kp.params.append(".param .u64 §"(sym))
+        kp.fault_reg ← kp.global_pointer(sym)
+    }
+
+    # Shared arrays.
+    for from kp.kernel.shared_arrays let arr {
+        if arr.stride.length() ≻ 0 {
+            throw protocol.not_yet("strided shared arrays")
+        }
+
+        mut program.SizeExpr len_se ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
+
+        do {
+            len_se ← program.decode_size(kp.tree, arr.length_node)
+        }
+        catch err {
+            let _ ? ← err
+            throw protocol.internal("invalid shared array length")
+        }
+
+        if len_se.kind ≢ "Literal" {
+            throw protocol.not_yet("a shared array whose length is not a literal")
+        }
+
+        mut program.TypeInfo ti ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+        do {
+            ti ← program.decode_type(kp.tree, arr.type_node)
+        }
+        catch err {
+            let _ ? ← err
+            throw protocol.internal("invalid shared array element type")
+        }
+
+        let string elem ← cuda_types.ty_of_kind(ti.kind, ti.scalar)
+
+        if cuda_types.is_half(elem) {
+            throw protocol.not_yet("§ shared arrays"(elem))
+        }
+
+        let string sym ← cuda_types.unique_symbol("§_sh_§"(kp.entry, cuda_types.identifier(arr.name)), mut kp.symbols)
+        let int eb ← cuda_types.ty_bytes(elem)
+        let int al ← when eb ≻ 16 then eb else 16
+        kp.module.add_shared(sym, al, eb * len_se.literal)
+        kp.shared.put(arr.name, SharedInfo { base ← kp.shared_base(sym), elem ← elem })
+    }
+
+    # Private arrays.
+    for from kp.kernel.private_arrays let arr {
+        mut program.SizeExpr len_se ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
+
+        do {
+            len_se ← program.decode_size(kp.tree, arr.length_node)
+        }
+        catch err {
+            let _ ? ← err
+            throw protocol.internal("invalid private array length")
+        }
+
+        if len_se.kind ≢ "Literal" {
+            throw protocol.not_yet("a private array whose length is not a literal")
+        }
+
+        if len_se.literal ≡ 0 {
+            throw protocol.not_yet("zero-length private arrays")
+        }
+
+        mut program.TypeInfo ti ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+        do {
+            ti ← program.decode_type(kp.tree, arr.type_node)
+        }
+        catch err {
+            let _ ? ← err
+            throw protocol.internal("invalid private array element type")
+        }
+
+        let string elem ← cuda_types.ty_of_kind(ti.kind, ti.scalar)
+
+        if elem ≡ "bf16" {
+            throw protocol.not_yet("bf16 private arrays")
+        }
+
+        if elem ≡ "decimal128" {
+            throw protocol.not_yet("private arrays of type decimal128")
+        }
+
+        if arr.has_init {
+            mut list<string> items ← empty
+
+            for from arr.init let item {
+                items.append(ptx_const_item(item, elem))
+            }
+
+            let string ptx_ty ← when elem ≡ "bool" then "u8" else cuda_types.ty_suffix(elem)
+            let int al ← when elem ≡ "bool" then 1 else cuda_types.ty_bytes(elem)
+            let string sym ← cuda_types.unique_symbol("§_c_§"(kp.entry, cuda_types.identifier(arr.name)), mut kp.symbols)
+            kp.module.add_const_array(sym, al, ptx_ty, len_se.literal, items)
+            kp.privates.put(arr.name, PrivateInfo { base ← kp.symbol_base(sym), elem ← elem, space ← "const" })
+        }
+        else {
+            let int al ← cuda_types.ty_bytes(elem)
+            let int total ← al * len_se.literal
+            let string sym ← cuda_types.unique_symbol("§_pr_§"(kp.entry, cuda_types.identifier(arr.name)), mut kp.symbols)
+            kp.local_decls.append(".local .align § .b8 §[§];"(al, sym, total))
+            kp.privates.put(arr.name, PrivateInfo { base ← kp.symbol_base(sym), elem ← elem, space ← "local" })
+        }
+    }
+}
+
+fn list_contains(list<string> items, string needle) → bool {
+    for from items let item {
+        if item ≡ needle {
+            return true
+        }
+    }
+
+    return false
+}

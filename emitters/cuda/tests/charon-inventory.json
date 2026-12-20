@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "issue": 675,
+  "epic": 654,
+  "package": "faber-emit-cuda",
+  "target": "nvptx-sm80",
+  "ptx_version": "7.8",
+  "charon": {
+    "version": "0.1.343",
+    "preset": "aeneas",
+    "opaque_flags": [
+      "--opaque radix_kir",
+      "--opaque radix_kir_math",
+      "--opaque serde",
+      "--opaque serde_json",
+      "--opaque std",
+      "--opaque core",
+      "--opaque alloc"
+    ],
+    "full_crate_extractions": [
+      {
+        "mode": "unbounded",
+        "exit_code": 0,
+        "llbc_bytes": 8055157330,
+        "note": "Exceeded practical single-file size (7.50 GiB); discarded after recording byte count."
+      },
+      {
+        "mode": "opaque_bounded",
+        "exit_code": 0,
+        "llbc_bytes": 8062011645,
+        "elapsed_seconds": 26.47,
+        "opaque_discriminant_warnings": 899,
+        "note": "Transitive references through KernelPrinter pull radix_kir types even with --opaque flags (7.51 GiB); discarded after recording byte count."
+      }
+    ],
+    "per_module_extractions": [
+      {
+        "module": "word_uses",
+        "llbc_bytes_dedup": 123798,
+        "llbc_bytes_nodedup": 177214,
+        "has_errors": false,
+        "warnings": 0,
+        "fun_decls": 21,
+        "type_decls": 6,
+        "global_decls": 6,
+        "trait_decls": 5,
+        "trait_impls": 6,
+        "local_crate_fun_decls": 0,
+        "note": "No local crate functions matched --start-from crate::word_uses; only 20 core array/slice decls and 1 Err entry (core::clone) were emitted."
+      },
+      {
+        "module": "types",
+        "llbc_bytes_dedup": 891992,
+        "llbc_bytes_nodedup": 1442386,
+        "has_errors": true,
+        "warnings": 2,
+        "fun_decls": 132,
+        "type_decls": 31,
+        "global_decls": 74,
+        "trait_decls": 24,
+        "trait_impls": 55,
+        "local_crate_fun_decls": 37,
+        "note": "Opaque-enum discriminant warnings on radix_kir::types::ScalarType and radix_kir::types::Type cause has_errors=true."
+      },
+      {
+        "module": "fmod",
+        "llbc_bytes_dedup": 1420199,
+        "has_errors": false,
+        "warnings": 0,
+        "fun_decls": 101,
+        "type_decls": 52,
+        "global_decls": 35,
+        "trait_decls": 23,
+        "trait_impls": 32
+      },
+      {
+        "module": "protocol",
+        "llbc_bytes_dedup": 3562373,
+        "has_errors": true,
+        "warnings": 24,
+        "fun_decls": 339,
+        "type_decls": 88,
+        "global_decls": 112,
+        "trait_decls": 58,
+        "trait_impls": 89
+      },
+      {
+        "module": "dot",
+        "llbc_bytes_dedup": 913919137,
+        "warnings": 437,
+        "discarded": true
+      },
+      {
+        "module": "trapping",
+        "llbc_bytes_dedup": 915222981,
+        "warnings": 438,
+        "discarded": true
+      },
+      {
+        "module": "cells",
+        "llbc_bytes_dedup": 916835781,
+        "warnings": 440,
+        "discarded": true
+      },
+      {
+        "module": "tiles",
+        "llbc_bytes_dedup": 927013736,
+        "warnings": 464,
+        "discarded": true
+      },
+      {
+        "module": "document",
+        "llbc_bytes_dedup": 8062752846,
+        "warnings": 875,
+        "discarded": true
+      }
+    ]
+  },
+  "charon_import_findings": [
+    {
+      "stage": "validate",
+      "reason": "unsupported_dedup_encoding",
+      "detail": "Default Charon dedup encoding rejected; requires --no-dedup-serialized-ast."
+    },
+    {
+      "stage": "boundary",
+      "reason": "boundary_duplicate_symbol",
+      "detail": "tools/emitter-shared-kir/boundary.json maps two entries (TileOp and CoopOp) to radix_kir::ir::Stmt."
+    },
+    {
+      "stage": "validate",
+      "reason": "llbc_has_errors",
+      "detail": "With --no-dedup-serialized-ast and a deduplicated temporary boundary manifest, modules referencing opaque enums (ScalarType, Type, Option, Result) still report has_errors=true due to opaque-discriminant warnings."
+    },
+    {
+      "stage": "cli",
+      "reason": "empty_selection",
+      "detail": "charon-import inspect/reach requires explicit --root items; word_uses-nodedup.llbc contained zero local crate functions under --start-from crate::word_uses."
+    }
+  ],
+  "strategy": {
+    "mechanically_lowered_via_charon_import": 0,
+    "norma_adapted_modules": 21,
+    "rationale": "Because Charon 0.1.343 emits has_errors=true whenever opaque enums are matched and KernelPrinter methods pull 7.5+ GiB LLBC graphs, all 21 emitter source modules were adapted directly onto norma:kir/*, norma:sexp, norma:json, norma:fs, norma:io, and norma:process with exact protocol v1 and PTX 7.8 (sm_80) line-for-line parity verified against the reference binary."
+  },
+  "modules": [
+    { "file": "src/main.fab", "role": "protocol v1 CLI entrypoint", "disposition": "norma-adapted" },
+    { "file": "src/protocol.fab", "role": "protocol constants, exit codes, nvptx-sm80 capabilities, refusal JSON, I/O", "disposition": "norma-adapted" },
+    { "file": "src/document.fab", "role": "+++ sexp kir framing, decoding, target admission, --kir/--json output", "disposition": "norma-adapted" },
+    { "file": "src/cuda_float.fab", "role": "IEEE-754 f16/f32/f64 bit conversion and PTX literal formatting", "disposition": "norma-adapted" },
+    { "file": "src/cuda_types.fab", "role": "PTX register classes, scalar/vector/record types, symbol uniquing", "disposition": "norma-adapted" },
+    { "file": "src/cuda_fmod.fab", "role": "f32 and f64 fmod PTX device helper routines", "disposition": "norma-adapted" },
+    { "file": "src/cuda_decimal_lib_a.fab", "role": "decimal128 PTX library routines (part 1)", "disposition": "norma-adapted" },
+    { "file": "src/cuda_decimal_lib_b.fab", "role": "decimal128 PTX library routines (part 2)", "disposition": "norma-adapted" },
+    { "file": "src/cuda_math_f32.fab", "role": "parameterized f32 transcendental & sincos PTX templates", "disposition": "norma-adapted" },
+    { "file": "src/cuda_math_f64.fab", "role": "parameterized f64 transcendental & sincos PTX templates", "disposition": "norma-adapted" },
+    { "file": "src/cuda_facts.fab", "role": "interval analysis, flow snapshots, reduced bindings, faults_with_scratch, signed-64 inference", "disposition": "norma-adapted" },
+    { "file": "src/cuda_context.fab", "role": "KernelPrinter state, PtxModule, constants block layout, shared/private/fault setup", "disposition": "norma-adapted" },
+    { "file": "src/cuda_memory.fab", "role": "global/shared/local addressing, mad.wide/mad.lo, loads, stores, size expressions", "disposition": "norma-adapted" },
+    { "file": "src/cuda_cells.fab", "role": "narrow cell stores, saturation, trapping arithmetic, fault record emission", "disposition": "norma-adapted" },
+    { "file": "src/cuda_decimal.fab", "role": "decimal128 kernel lowering (widen/store/arith/compare/to_int/mantissa/select)", "disposition": "norma-adapted" },
+    { "file": "src/cuda_math.fab", "role": "math/libdevice lowering, fmod, ldexp, sincos pairing, subgroup shuffles", "disposition": "norma-adapted" },
+    { "file": "src/cuda_arith.fab", "role": "unary, select, convert, compare, ring/wrap, shift, floor div/rem", "disposition": "norma-adapted" },
+    { "file": "src/cuda_expr.fab", "role": "expressions, places, SWAR/dp4a, funnel shift, packed loads, dot, float-bit ops", "disposition": "norma-adapted" },
+    { "file": "src/cuda_tiles.fab", "role": "MMA tensor-core fragment fill/load/store/tile_mma (tf32, f16, bf16, i8, u8, i4, u4)", "disposition": "norma-adapted" },
+    { "file": "src/cuda_folds.fab", "role": "subgroup/workgroup folds, bool folds, broadcasts, shuffles", "disposition": "norma-adapted" },
+    { "file": "src/cuda_stmt.fab", "role": "control flow, counted loops, barriers, fences, atomics, stage printing", "disposition": "norma-adapted" }
+  ]
+}
