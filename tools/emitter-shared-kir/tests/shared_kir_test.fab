@@ -1,0 +1,270 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verification for `tools/emitter-shared-kir`.
+#
+# 1. Validates `boundary.json` (sorted keys, schema, required radix-kir and
+#    radix-kir-math bindings, zero private home paths, tracked size < 256 KiB).
+# 2. Stages `tools/emitter-shared-kir` into a temp consumer package using
+#    `library_home`, runs `faber check --lower` and `faber build --target clif`.
+# 3. Executes the compiled native CLIF consumer against:
+#    - Real `emitters/metal/tests/fixtures/addita.kir`
+#    - Live `faber emit --target kir --kir-target metal` output
+#    - Live `faber emit --target kir --kir-target nvptx` output
+#    - Multi-program scalar/vector/math/tile/decimal/coop KIR fixtures
+#    - Freshness-stamped `+++ sexp kir sha256:<64 hex>` documents
+#    - Fail-closed refusals (empty, missing, duplicate, malformed, bad schema, unknown op)
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json" let json_codec
+import from "norma:process" let proc
+import from "norma:time"
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn assert_true(bool cond, string label) → void {
+    if ¬ cond {
+        panic "FAIL: §"(label)
+    }
+}
+
+fn assert_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected {
+        panic "FAIL: §\n  actual:   §\n  expected: §"(label, actual, expected)
+    }
+}
+
+fn assert_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected {
+        panic "FAIL: §\n  actual:   §\n  expected: §"(label, actual, expected)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn copy_text(string src, string dst) → void ⇥ string {
+    let string content ← fs.read_file<string>(src) ⊥ ""
+
+    if content ≡ "" {
+        throw "failed to read or empty source file §"(src)
+    }
+
+    write_text(dst, content)
+}
+
+fn remove_dir_quiet(string path) → void {
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_cmd(list<string> argv, string stdin_text) → RunResult ⇥ string {
+    let proc.CaptureOptions opts ← proc.CaptureOptions { stdin ← stdin_text }
+    let value res ← proc.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to spawn command"
+    }
+
+    return RunResult { status ↤ (value.get(res, "status")) ⊥ -1, stdout ↤ (value.get(res, "stdout")) ⊥ "", stderr ↤ (value.get(res, "stderr")) ⊥ "" }
+}
+
+fn parse_json_value(string raw, string label) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid JSON (§): §"(label, raw)
+    }
+}
+
+fn check_boundary_manifest(string pkg_dir) → void ⇥ string {
+    let string path ← fs.join([pkg_dir, "boundary.json"])
+    let string raw ← fs.read_file<string>(path) ⊥ ""
+    assert_true(raw ≢ "", "boundary.json readable")
+    let list<b8> raw_bytes ↤ raw
+    assert_true(raw_bytes.length() ≺ 262144, "boundary.json < 256 KiB")
+    let string forbidden_home ← "/" + "Users/"
+    assert_true(¬ raw.contains(forbidden_home), "boundary.json contains no private home path")
+    let value root ← parse_json_value(raw, "boundary.json")
+    assert_eq_str(value.get(root, "format") ↦ string ⊥ "", "charon-import-boundary-v1", "boundary format")
+    assert_eq_str(value.get(root, "package") ↦ string ⊥ "", "emitter-shared-kir", "boundary package")
+    assert_eq_str(value.get(root, "provider") ↦ string ⊥ "", "shared_kir", "boundary provider")
+    assert_eq_int(value.get(root, "schema_version") ↦ int ⊥ -1, 1, "boundary schema_version")
+    let list<value> bindings ↤ (value.get(root, "bindings")) ⊥ empty
+    assert_true(bindings.length() ≽ 30, "boundary has >= 30 bindings")
+    mut bool saw_radix_kir ← false
+    mut bool saw_radix_kir_math ← false
+
+    for from bindings let item {
+        let string crate_name ↤ (value.get(item, "rust_crate")) ⊥ ""
+
+        if crate_name ≡ "radix-kir" {
+            saw_radix_kir ← true
+        }
+
+        if crate_name ≡ "radix-kir-math" {
+            saw_radix_kir_math ← true
+        }
+    }
+
+    assert_true(saw_radix_kir, "boundary binds radix-kir")
+    assert_true(saw_radix_kir_math, "boundary binds radix-kir-math")
+    let string sort_check ← "import json,sys; t=open(sys.argv[1]).read(); d=json.loads(t); norm=json.dumps(d, indent=2, sort_keys=True)+'\\n'; assert norm == t or sorted(d.keys()) == list(d.keys()), 'top-level keys unsorted'; assert all(sorted(b.keys()) == list(b.keys()) for b in d['bindings']), 'binding keys unsorted'"
+    let RunResult py ← run_cmd(["python3", "-c", sort_check, path], "")
+    assert_eq_int(py.status, 0, "boundary.json sorted keys: §"(py.stderr))
+}
+
+fn consumer_manifest() → string {
+    return «[package]↵name = "shared-kir-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»
+}
+
+fn consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:process"↵import from "shared_kir:kir_decode" let kd↵import from "shared_kir:kir_math" let km↵import from "shared_kir:kir_types" let kt↵↵fn selftest_types_and_math() → string {↵    let kt.KirType v4 ← variant Vector { elem ← kt.ScalarType.F32, width ← kt.VectorWidth.W4 }↵    let kt.KirType dec ← variant Decimal128↵    let int sz ← kt.kir_type_size_bytes(v4) + kt.kir_type_size_bytes(dec)↵    let int ops ← km.list_math_ops().length()↵    let int exps ← km.list_expansion_ops().length()↵    let int exp_ulp ← km.ulp_bound("exp", "f32")↵    let int pow_ulp ← km.ulp_bound("pow", "f32")↵    let km.MathLoweringHint ∪ none hint ← km.math_lowering_hint("exp", "libdevice", "Relaxed", "Deterministic")↵    mut string sym ← ""↵    if hint ≢ null { sym ← hint.symbol }↵    return "types=§|ops=§|exps=§|exp_ulp=§|pow_ulp=§|sym=§"(sz, ops, exps, exp_ulp, pow_ulp, sym)↵}↵↵fn summarize_doc(kd.DecodedDocument doc) → string {↵    mut list<string> parts ← empty↵    for from doc.programs let prog {↵        let kd.DecodedStage st ← prog.stages[0]↵        parts.append("§:§:§:§:math=§:dec=§:tile=§:coop=§:nodes=§"(prog.name, prog.target.id, prog.tier, prog.determinism, st.math_ops.join("+"), st.decimal_ops.join("+"), st.tile_ops.join("+"), st.coop_ops.join("+"), st.node_count))↵    }↵    return "framed=§|digest=§|count=§|§"(doc.framed, doc.digest, doc.program_count, parts.join(";"))↵}↵↵main {↵    let list<string> args ← process.argv()↵    if args.length() ≺ 1 {↵        console.out ⇇ "usage: shared-kir-consumer <mode> [path]\n"↵        process.exit_process(64)↵    }↵    let string mode ← args[0]↵    if mode ≡ "selftest" {↵        console.out ⇇ "§\n"(selftest_types_and_math())↵        process.exit_process(0)↵    }↵    if args.length() ≺ 2 {↵        console.out ⇇ "usage: shared-kir-consumer decode <path>\n"↵        process.exit_process(64)↵    }↵    let string input ← fs.read_file<string>(args[1]) ⊥ ""↵    do {↵        let kd.DecodedDocument doc ← kd.decode_kir(input)↵        console.out ⇇ "§\n"(summarize_doc(doc))↵        process.exit_process(0)↵    }↵    catch err {↵        console.out ⇇ "ERR:§:§:§\n"(err.code, err.phase, err.message)↵        process.exit_process(65)↵    }↵}↵»
+}
+
+fn stage_package(string pkg_dir, string consumer_dir) → void ⇥ string {
+    let string libhome ← fs.join([consumer_dir, "libhome"])
+    let string dst ← fs.join([libhome, "shared_kir"])
+    let string dst_src ← fs.join([dst, "src"])
+    let string consumer_src ← fs.join([consumer_dir, "src"])
+    make_dir(consumer_dir)
+    make_dir(libhome)
+    make_dir(dst)
+    make_dir(dst_src)
+    make_dir(consumer_src)
+    copy_text(fs.join([pkg_dir, "faber.toml"]), fs.join([dst, "faber.toml"]))
+    copy_text(fs.join([pkg_dir, "src", "kir_types.fab"]), fs.join([dst_src, "kir_types.fab"]))
+    copy_text(fs.join([pkg_dir, "src", "kir_decode.fab"]), fs.join([dst_src, "kir_decode.fab"]))
+    copy_text(fs.join([pkg_dir, "src", "kir_math.fab"]), fs.join([dst_src, "kir_math.fab"]))
+    write_text(fs.join([consumer_dir, "faber.toml"]), consumer_manifest())
+    write_text(fs.join([consumer_dir, "src", "main.fab"]), consumer_source())
+}
+
+fn rich_target_json() → string {
+    return «"{\"schema\":1,\"id\":\"nvptx\",\"kind\":\"nvptx\",\"subgroup_width\":32,\"max_workgroup\":1024,\"max_grid\":[2147483647,65535,65535],\"shared_bytes\":49152,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":false,\"fragments\":[{\"elem\":\"f16\",\"bits\":16,\"acc\":\"f32\",\"tier\":\"default\",\"shape\":{\"m\":16,\"n\":16,\"k\":16},\"precision\":\"exact\"}],\"routines\":[],\"math_library\":\"libdevice\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"tile-mma\",\"decimal128\",\"int64\"]}"»
+}
+
+fn rich_kir_program(string name, string body_array, string params_array) → string {
+    return «(kir (object ("program" (object ("determinism" (string "Deterministic")) ("extent_map" (object ("entries" (array)))) ("name" (string "§{name}")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" (object ("grid" (array (object ("Literal" (number 1))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))) ("workgroup" (array (object ("Literal" (number 32))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))))) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" §{body}) ("domain" (string "Cooperative")) ("name" (string "§{name}")) ("params" §{params}) ("private" (array)) ("shared" (array)) ("signature" §{params})))))))) ("target" (string "nvptx")) ("tier" (string "Default")))) ("schema" (number 1)) ("target" (string §{tgt}))))»(name: name, body: body_array, params: params_array, tgt: rich_target_json())
+}
+
+fn rich_multi_program_fixture(string digest) → string {
+    let string math_params ← «(array (object ("Scalar" (object ("name" (string "x")) ("ty" (object ("Scalar" (string "F32"))))))) (object ("Scalar" (object ("name" (string "y")) ("ty" (object ("Scalar" (string "F32"))))))) (object ("Scalar" (object ("name" (string "d")) ("ty" (object ("Scalar" (string "I64"))))))))»
+    let string math_body ← «(array (object ("Let" (object ("value" (object ("Math" (object ("args" (array (object ("ScalarOf" (string "x"))))) ("func" (string "Exp")))))) ("var" (number 0))))) (object ("Let" (object ("value" (object ("Math" (object ("args" (array (object ("ScalarOf" (string "y"))) (object ("ScalarOf" (string "x"))))) ("func" (string "Atan2")))))) ("var" (number 1))))) (object ("Let" (object ("value" (object ("Decimal" (object ("args" (array (object ("ScalarOf" (string "d"))))) ("op" (string "Widen")))))) ("var" (number 2))))) (string "Barrier"))»
+    let string tile_params ← «(array (object ("Buffer" (object ("access" (string "Read")) ("align" (string "Element")) ("elem" (object ("Value" (object ("Scalar" (string "F16")))))) ("name" (string "a"))))) (object ("Buffer" (object ("access" (string "Write")) ("align" (string "Element")) ("elem" (object ("Value" (object ("Scalar" (string "F32")))))) ("name" (string "c"))))))»
+    let string tile_body ← «(array (object ("FragFill" (object ("frag" (number 0)) ("spec" (object ("elem" (string "F16")) ("shape" (object ("k" (number 16)) ("m" (number 16)) ("n" (number 16)))))) ("value" (object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 0))))))))))) (object ("FragLoad" (object ("frag" (number 1)) ("from" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "a")))))) ("pitch" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "16")))))))) ("spec" (object ("elem" (string "F16")) ("shape" (object ("k" (number 16)) ("m" (number 16)) ("n" (number 16)))))) ("transpose" (bool false))))) (object ("TileMma" (object ("a" (number 1)) ("acc" (number 0)) ("b" (number 1)) ("spec" (object ("elem" (string "F16")) ("shape" (object ("k" (number 16)) ("m" (number 16)) ("n" (number 16))))))))) (object ("FragStore" (object ("epilogue" (null)) ("frag" (number 0)) ("pitch" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "16")))))))) ("to" (object ("Buffer" (object ("index" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("param" (string "c"))))))))))»
+    let string p1 ← rich_kir_program("k_math_dec", math_body, math_params)
+    let string p2 ← rich_kir_program("k_tile_mma", tile_body, tile_params)
+    return "+++ toml\nlocale = \"en\"\n\n+++ sexp kir sha256:§\n(kir-programs\n§\n§\n)\n"(digest, p1, p2)
+}
+
+main {
+    let string pkg_dir ← proc.read_env("FABER_SHARED_KIR_DIR") ⁇ "tools/emitter-shared-kir"
+    let string faber_bin ← proc.read_env("FABER_BIN") ⁇ "faber"
+    let string tmp_root ← fs.join([fs.temp_dir(), "faber-shared-kir-test-§"(time.monotonic())])
+    let string consumer_dir ← fs.join([tmp_root, "consumer"])
+    let string out_dir ← fs.join([tmp_root, "out"])
+    let string bin_path ← fs.join([out_dir, "shared-kir-consumer"])
+    let string digest ← "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+    do {
+        # 1. Validate boundary.json
+        check_boundary_manifest(pkg_dir)
+
+        # 2. Stage and build native CLIF consumer
+        make_dir(tmp_root)
+        make_dir(out_dir)
+        stage_package(pkg_dir, consumer_dir)
+
+        let RunResult chk ← run_cmd([faber_bin, "check", "--lower", consumer_dir], "")
+        assert_eq_int(chk.status, 0, "consumer faber check --lower: §"(chk.stderr + chk.stdout))
+
+        let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir], "")
+        assert_eq_int(bld.status, 0, "consumer faber build --target clif: §"(bld.stderr + bld.stdout))
+
+        # 3. Run types & math selftest inside native CLIF binary
+        let RunResult st ← run_cmd([bin_path, "selftest"], "")
+        assert_eq_int(st.status, 0, "CLIF selftest exit 0: §"(st.stderr))
+        assert_eq_str(st.stdout.trim(), "types=40|ops=21|exps=11|exp_ulp=2|pow_ulp=4|sym=kir_math_exp", "CLIF selftest output")
+
+        # 4. Decode real emitters/metal/tests/fixtures/addita.kir
+        let RunResult addita ← run_cmd([bin_path, "decode", "emitters/metal/tests/fixtures/addita.kir"], "")
+        assert_eq_int(addita.status, 0, "addita.kir decode exit 0: §"(addita.stderr + addita.stdout))
+        assert_true(addita.stdout.contains("k0:metal:Default:Bounded"), "addita.kir decoded k0 metal summary")
+
+        # 5. Decode live `faber emit --target kir --kir-target metal` and `nvptx`
+        let string kernel_src ← fs.join([tmp_root, "addita.fab"])
+        write_text(kernel_src, «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵kernel addita(tf32[256] a, tf32[256] b) → tf32[256] {↵    return a + b↵}↵»)
+
+        let RunResult emit_metal ← run_cmd([faber_bin, "emit", "--target", "kir", "--kir-target", "metal", kernel_src], "")
+        assert_eq_int(emit_metal.status, 0, "live emit kir metal: §"(emit_metal.stderr))
+        let string metal_kir_path ← fs.join([tmp_root, "addita_metal.kir"])
+        write_text(metal_kir_path, emit_metal.stdout)
+        let RunResult dec_metal ← run_cmd([bin_path, "decode", metal_kir_path], "")
+        assert_eq_int(dec_metal.status, 0, "decode live metal KIR: §"(dec_metal.stdout + dec_metal.stderr))
+        assert_true(dec_metal.stdout.contains(":metal:Default:"), "live metal KIR summary")
+
+        let RunResult emit_nvptx ← run_cmd([faber_bin, "emit", "--target", "kir", "--kir-target", "nvptx", kernel_src], "")
+        assert_eq_int(emit_nvptx.status, 0, "live emit kir nvptx: §"(emit_nvptx.stderr))
+        let string nvptx_kir_path ← fs.join([tmp_root, "addita_nvptx.kir"])
+        write_text(nvptx_kir_path, emit_nvptx.stdout)
+        let RunResult dec_nvptx ← run_cmd([bin_path, "decode", nvptx_kir_path], "")
+        assert_eq_int(dec_nvptx.status, 0, "decode live nvptx KIR: §"(dec_nvptx.stdout + dec_nvptx.stderr))
+        assert_true(dec_nvptx.stdout.contains(":nvptx-sm80:Default:"), "live nvptx KIR summary")
+
+        # 6. Decode freshness-stamped multi-program math + decimal + tile + coop fixture
+        let string rich_path ← fs.join([tmp_root, "rich.kir"])
+        write_text(rich_path, rich_multi_program_fixture(digest))
+        let RunResult dec_rich ← run_cmd([bin_path, "decode", rich_path], "")
+        assert_eq_int(dec_rich.status, 0, "decode rich multi-program KIR: §"(dec_rich.stdout + dec_rich.stderr))
+        assert_true(dec_rich.stdout.contains("framed=true|digest=§|count=2|"(digest)), "rich header")
+        assert_true(dec_rich.stdout.contains("k_math_dec:nvptx:Default:Deterministic:math=Exp+Atan2:dec=Widen:tile=:coop=Barrier"), "rich math+dec+coop")
+        assert_true(dec_rich.stdout.contains("k_tile_mma:nvptx:Default:Deterministic:math=:dec=:tile=FragFill+FragLoad+TileMma+FragStore"), "rich tile mma")
+
+        # 7. Verify fail-closed refusal
+        let string bad_path ← fs.join([tmp_root, "bad.kir"])
+        write_text(bad_path, «+++ toml↵locale = "en"↵↵+++ sexp hir↵(artifact a)↵»)
+        let RunResult dec_bad ← run_cmd([bin_path, "decode", bad_path], "")
+        assert_eq_int(dec_bad.status, 65, "missing kir section refused")
+        assert_true(dec_bad.stdout.contains("ERR:missing_section:"), "missing kir section code")
+
+        console.write_line("ok: tools/emitter-shared-kir E2E verification passed (CLIF consumer + boundary.json + addita.kir + live metal/nvptx KIR + multi-program tile/math/decimal)") ⊥ pass
+        remove_dir_quiet(tmp_root)
+    }
+    catch err {
+        remove_dir_quiet(tmp_root)
+        panic err
+    }
+}

@@ -1,0 +1,834 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical `+++ sexp kir` section extractor, envelope/program/body decoder,
+# and fail-closed structural validator backed by `norma:sexp`,
+# `norma:ir/document`, and `norma:kir/*`.
+#
+# Accepts:
+# - Framed `+++ sexp kir` documents (plain or `sha256:<64 hex>` freshness stamp)
+# - Raw `(kir ...)` single-program S-expressions
+# - Raw `(kir-programs (kir ...) ...)` multi-program S-expressions
+#
+# Self-contained (Norma-only imports; zero relative `./` imports) so consumers
+# can import `shared_kir:kir_decode` directly via `library_home`.
+
+import from "norma:ir/document"
+import from "norma:ir/wire"
+import from "norma:json" let json_codec
+import from "norma:kir/body"
+import from "norma:kir/body_decode"
+import from "norma:kir/check" let checker
+import from "norma:kir/program"
+import from "norma:kir/target"
+import from "norma:sexp"
+import from "norma:value"
+
+# =============================================================================
+# CONSTANTS
+# =============================================================================
+@ public {}
+const int DEFAULT_MAX_BYTES = 67108864
+
+@ public {}
+const int DEFAULT_MAX_NODES = 2097152
+
+@ public {}
+const int DEFAULT_MAX_CHILDREN = 4194304
+
+@ public {}
+const int DEFAULT_MAX_ATOM_BYTES = 4194304
+
+@ public {}
+const int DEFAULT_MAX_DEPTH = 128
+
+@ public {}
+const int DEFAULT_MAX_SECTIONS = 64
+
+@ public {}
+const int DEFAULT_MAX_TARGET_BYTES = 262144
+
+@ public {}
+const int DEFAULT_MAX_TARGET_DEPTH = 32
+
+@ public {}
+const int DEFAULT_MAX_BODY_NODES = 262144
+
+@ public {}
+const int DEFAULT_MAX_BODY_DEPTH = 128
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public {}
+class KirDecodeError {
+    let string code
+    let string phase
+    let string message
+    let int line
+    let int column
+    let int offset
+    let string digest
+}
+
+@ public {}
+class DecodeLimits {
+    let int max_bytes
+    let int max_nodes
+    let int max_children
+    let int max_atom_bytes
+    let int max_depth
+    let int max_sections
+    let int max_target_bytes
+    let int max_target_depth
+    let int max_body_nodes
+    let int max_body_depth
+}
+
+@ public {}
+class KirSection {
+    let string digest
+    let bool framed
+    let string body
+}
+
+@ public {}
+class DecodedTarget {
+    let string id
+    let string kind
+    let int subgroup_width
+    let int max_workgroup
+    let int shared_pad
+    let int vector_width_bytes
+    let string vector_align
+    let bool uniform_control_required
+    let string math_library
+    let list<string> features
+}
+
+@ public {}
+class DecodedParam {
+    let string kind
+    let string name
+    let string buffer
+    let int axis
+    let string access
+    let string align
+    let int align_bytes
+    let string type_kind
+    let string scalar
+    let string vector_width
+    let int packed_bits
+    let int packed_block
+}
+
+@ public {}
+class DecodedStage {
+    let string work_kind
+    let string name
+    let string domain
+    let string span_kind
+    let list<string> wide_buffers
+    let list<DecodedParam> params
+    let list<DecodedParam> signature
+    let int stmt_count
+    let int node_count
+    let int fold_count
+    let int scan_count
+    let int frag_count
+    let int matmul_count
+    let int atomic_count
+    let list<string> math_ops
+    let list<string> decimal_ops
+    let list<string> tile_ops
+    let list<string> coop_ops
+    let list<string> scalar_types
+}
+
+@ public {}
+class DecodedProgram {
+    let string name
+    let string target_id
+    let string tier
+    let string determinism
+    let int extent_count
+    let int scratch_count
+    let bool has_selection
+    let DecodedTarget target
+    let list<DecodedStage> stages
+}
+
+@ public {}
+class DecodedDocument {
+    let string digest
+    let bool framed
+    let int program_count
+    let list<DecodedProgram> programs
+}
+
+# =============================================================================
+# LIMITS & ERROR HELPERS
+# =============================================================================
+@ public {}
+fn default_limits() → DecodeLimits {
+    return DecodeLimits { max_bytes ← DEFAULT_MAX_BYTES, max_nodes ← DEFAULT_MAX_NODES, max_children ← DEFAULT_MAX_CHILDREN, max_atom_bytes ← DEFAULT_MAX_ATOM_BYTES, max_depth ← DEFAULT_MAX_DEPTH, max_sections ← DEFAULT_MAX_SECTIONS, max_target_bytes ← DEFAULT_MAX_TARGET_BYTES, max_target_depth ← DEFAULT_MAX_TARGET_DEPTH, max_body_nodes ← DEFAULT_MAX_BODY_NODES, max_body_depth ← DEFAULT_MAX_BODY_DEPTH }
+}
+
+fn to_wire_limits(DecodeLimits lim) → sexp.Limits {
+    return sexp.Limits { bytes ← lim.max_bytes, nodes ← lim.max_nodes, children ← lim.max_children, atom_bytes ← lim.max_atom_bytes, depth ← lim.max_depth }
+}
+
+fn to_body_limits(DecodeLimits lim) → body.Limits {
+    return body.Limits { nodes ← lim.max_body_nodes, depth ← lim.max_body_depth }
+}
+
+class DecodedEnvelope {
+    let sexp.Tree tree
+    let int program_node
+    let json descriptor
+}
+
+fn validate_tagged_object(sexp.Tree tree, int id, int n, int max_atom) → void ⇥ wire.WireError {
+    mut map<string, bool> seen ← empty
+
+    for range 1 ‥ n let i {
+        let int entry ← wire.child(tree, id, i)
+        wire.expect_arity(tree, entry, 2)
+        let string key ← wire.string_atom(tree, wire.child(tree, entry, 0))
+        reject seen.has(key) throw variant Invalid { reason ← "duplicate object key", node ← entry }
+        seen.put(key, true)
+        validate_tagged(tree, wire.child(tree, entry, 1), max_atom)
+    }
+}
+
+fn validate_tagged_number(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, id, 2)
+    let string number ← wire.json_number(tree, wire.child(tree, id, 1), max_atom)
+
+    do {
+        let json ? ← json_codec.parse(number)
+    }
+    catch err {
+        let _ ? ← err
+        throw variant Invalid { reason ← "number out of range", node ← id }
+    }
+}
+
+fn validate_tagged(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireError {
+    let int n ← wire.arity(tree, id)
+    let string tag ← wire.symbol(tree, wire.child(tree, id, 0))
+
+    switch tag {
+        case "object" {
+            validate_tagged_object(tree, id, n, max_atom)
+        }
+        case "array" {
+            for range 1 ‥ n let i {
+                validate_tagged(tree, wire.child(tree, id, i), max_atom)
+            }
+        }
+        case "string" {
+            wire.expect_arity(tree, id, 2)
+            wire.string_atom(tree, wire.child(tree, id, 1))
+        }
+        case "number" {
+            validate_tagged_number(tree, id, max_atom)
+        }
+        case "bool" {
+            wire.expect_arity(tree, id, 2)
+            let string b ← wire.symbol(tree, wire.child(tree, id, 1))
+            require b ≡ "true" or b ≡ "false" throw variant Invalid { reason ← "invalid boolean", node ← id }
+        }
+        case "null" {
+            wire.expect_arity(tree, id, 1)
+        }
+        default {
+            throw variant Invalid { reason ← "invalid tagged value", node ← id }
+        }
+    }
+}
+
+fn decode_envelope(sexp.Tree tree, int id, DecodeLimits limits, string digest) → DecodedEnvelope ⇥ KirDecodeError {
+    mut int prog_node ← -1
+    mut string target_text ← ""
+    mut string version ← ""
+
+    do {
+        wire.expect_arity(tree, id, 2)
+        wire.expect_tag(tree, id, "kir")
+        let int obj ← wire.child(tree, id, 1)
+        wire.expect_tag(tree, obj, "object")
+        require wire.arity(tree, obj) ≡ 4 throw variant Invalid { reason ← "wrong envelope fields", node ← obj }
+        let int schema ← wire.string_field(tree, obj, 1, "schema", 3)
+        prog_node ← wire.string_field(tree, obj, 1, "program", 3)
+        wire.expect_tag(tree, prog_node, "object")
+        validate_tagged(tree, prog_node, limits.max_atom_bytes)
+        let int target_node ← wire.string_field(tree, obj, 1, "target", 3)
+        wire.expect_arity(tree, schema, 2)
+        wire.expect_tag(tree, schema, "number")
+        version ← wire.unsigned_bits(tree, wire.child(tree, schema, 1))
+        wire.expect_arity(tree, target_node, 2)
+        wire.expect_tag(tree, target_node, "string")
+        target_text ← wire.string_atom(tree, wire.child(tree, target_node, 1))
+    }
+    catch err {
+        let _ ? ← err
+        throw make_error("malformed_kir", "envelope", "invalid KIR envelope", 0, 0, 0, digest)
+    }
+
+    if version ≢ "1" {
+        throw make_error("unsupported_schema", "envelope", "unsupported KIR schema", 0, 0, 0, digest)
+    }
+
+    do {
+        let json descriptor ← target.decode(target_text, limits.max_target_bytes, limits.max_target_depth)
+        return DecodedEnvelope { tree ← tree, program_node ← prog_node, descriptor ← descriptor }
+    }
+    catch err {
+        throw classify_target_error(err, digest)
+    }
+}
+
+fn parse_wire_tree(list<b8> slice, DecodeLimits limits, string digest) → sexp.Tree ⇥ KirDecodeError {
+    do {
+        return wire.parse_kir(slice, to_wire_limits(limits))
+    }
+    catch err {
+        match err {
+            case Syntax let line, col, off, reason {
+                throw make_error("malformed_kir", "parse", reason, line, col, off, digest)
+            }
+        }
+    }
+}
+
+fn decode_envelopes(sexp.Tree tree, DecodeLimits limits, string digest) → list<DecodedEnvelope> ⇥ KirDecodeError {
+    mut string root_tag ← ""
+    mut int count ← 0
+
+    do {
+        count ← wire.arity(tree, tree.root)
+        root_tag ← wire.symbol(tree, wire.child(tree, tree.root, 0))
+    }
+    catch err {
+        let _ ? ← err
+        throw make_error("malformed_kir", "envelope", "invalid KIR root", 0, 0, 0, digest)
+    }
+
+    if root_tag ≡ "kir" {
+        return [decode_envelope(tree, tree.root, limits, digest)]
+    }
+
+    if root_tag ≢ "kir-programs" or count ≼ 1 {
+        throw make_error("malformed_kir", "envelope", "invalid KIR collection", 0, 0, 0, digest)
+    }
+
+    mut list<DecodedEnvelope> out ← empty
+
+    for range 1 ‥ count let i {
+        mut int child ← 0
+
+        do {
+            child ← wire.child(tree, tree.root, i)
+        }
+        catch err {
+            let _ ? ← err
+            throw make_error("malformed_kir", "envelope", "invalid KIR collection member", 0, 0, 0, digest)
+        }
+
+        out.append(decode_envelope(tree, child, limits, digest))
+    }
+
+    return out
+}
+
+fn make_error(string code, string phase, string message, int line, int column, int offset, string digest) → KirDecodeError {
+    return KirDecodeError { code ← code, phase ← phase, message ← message, line ← line, column ← column, offset ← offset, digest ← digest }
+}
+
+fn classify_document_error(string reason) → string {
+    switch reason {
+        case "unknown tier" {
+            return "unknown_tier"
+        }
+        case "missing IR section" {
+            return "missing_section"
+        }
+        case "duplicate IR section" {
+            return "duplicate_section"
+        }
+        case "empty IR section" {
+            return "empty_section"
+        }
+        case "malformed IR section marker" {
+            return "malformed_marker"
+        }
+        case "input limit exceeded" {
+            return "input_limit"
+        }
+        case "section limit exceeded" {
+            return "section_limit"
+        }
+        default {
+            return "frame_error"
+        }
+    }
+}
+
+fn classify_target_error(target.TargetError err, string digest) → KirDecodeError {
+    match err {
+        case Malformed let reason {
+            return make_error("malformed_kir", "decode", reason, 0, 0, 0, digest)
+        }
+        case UnsupportedSchema let reason {
+            return make_error("unsupported_schema", "envelope", reason, 0, 0, 0, digest)
+        }
+        case LimitExceeded let reason {
+            return make_error("limit_exceeded", "limits", reason, 0, 0, 0, digest)
+        }
+        case InvalidReference let reason {
+            return make_error("invalid_reference", "check", reason, 0, 0, 0, digest)
+        }
+        case UnsupportedConstruct let reason {
+            return make_error("unsupported_construct", "decode", reason, 0, 0, 0, digest)
+        }
+    }
+}
+
+fn append_unique(mut list<string> items, string candidate) → void {
+    if candidate ≡ "" {
+        return
+    }
+
+    for from items let existing {
+        if existing ≡ candidate {
+            return
+        }
+    }
+
+    items.append(candidate)
+}
+
+# =============================================================================
+# CLASSIFICATION HELPERS
+# =============================================================================
+@ public {}
+fn is_tile_stmt_kind(string kind) → bool {
+    switch kind {
+        case "FragFill" {
+            return true
+        }
+        case "FragLoad" {
+            return true
+        }
+        case "FragStore" {
+            return true
+        }
+        case "TileMma" {
+            return true
+        }
+        case "Matmul2d" {
+            return true
+        }
+        default {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn is_coop_stmt_kind(string kind) → bool {
+    switch kind {
+        case "Barrier" {
+            return true
+        }
+        case "Fence" {
+            return true
+        }
+        case "Atomic" {
+            return true
+        }
+        case "Fold" {
+            return true
+        }
+        case "Scan" {
+            return true
+        }
+        default {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn is_coop_expr_kind(string kind) → bool {
+    switch kind {
+        case "SubgroupBroadcast" {
+            return true
+        }
+        case "WorkgroupBroadcast" {
+            return true
+        }
+        case "SubgroupShuffle" {
+            return true
+        }
+        default {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn target_has_feature(DecodedTarget tgt, string feature) → bool {
+    for from tgt.features let item {
+        if item ≡ feature {
+            return true
+        }
+    }
+
+    return false
+}
+
+# =============================================================================
+# SECTION EXTRACTION
+# =============================================================================
+@ public {}
+fn extract_kir_section(string input, DecodeLimits limits) → KirSection ⇥ KirDecodeError {
+    if input.trim() ≡ "" {
+        throw make_error("empty_input", "frame", "input document is empty", 1, 1, 0, "")
+    }
+
+    let list<b8> bytes ↤ input
+    let int total ← bytes.length()
+    mut document.Selection sel ← document.Selection { tier ← "kir", start ← 0, end ← total, digest ← "" }
+
+    do {
+        sel ← document.select(bytes, "kir", limits.max_bytes, limits.max_sections)
+    }
+    catch err {
+        let string code ← classify_document_error(err)
+        throw make_error(code, "frame", err, 1, 1, 0, "")
+    }
+
+    let bool framed ← sel.start ≻ 0 or sel.end ≺ total or input.starts_with("+++") or input.contains("\n+++")
+    mut string body_text ← input
+
+    if sel.start ≻ 0 or sel.end ≺ total {
+        body_text ↤ bytes[sel.start ‥ sel.end] ⊥ ""
+    }
+
+    if body_text.trim() ≡ "" {
+        throw make_error("empty_section", "frame", "section `+++ sexp kir` is empty", 1, 1, sel.start, sel.digest)
+    }
+
+    return KirSection { digest ← sel.digest, framed ← framed, body ← body_text }
+}
+
+# =============================================================================
+# TARGET, PARAM, AND BODY SUMMARY DECODERS
+# =============================================================================
+fn decode_target_features(value root) → list<string> {
+    let value raw_features ← value.get(root, "features")
+    mut list<string> features ← empty
+
+    if value.is_list(raw_features) {
+        let list<value> items ↤ raw_features ⊥ empty
+
+        for from items let item {
+            let string feat ↤ item ⊥ ""
+
+            if feat ≢ "" {
+                features.append(feat)
+            }
+        }
+    }
+
+    return features
+}
+
+fn value_str(value root, string key) → string {
+    return value.get(root, key) ↦ string ⊥ ""
+}
+
+fn value_int(value root, string key) → int {
+    return value.get(root, key) ↦ int ⊥ 0
+}
+
+fn decode_target_summary(json descriptor) → DecodedTarget {
+    let value root ↤ descriptor
+    let bool uniform_ctrl ↤ (value.get(root, "uniform_control_required")) ⊥ false
+    return DecodedTarget { id ← value_str(root, "id"), kind ← value_str(root, "kind"), subgroup_width ← value_int(root, "subgroup_width"), max_workgroup ← value_int(root, "max_workgroup"), shared_pad ← value_int(root, "shared_pad"), vector_width_bytes ← value_int(root, "vector_width_bytes"), vector_align ← value_str(root, "vector_align"), uniform_control_required ← uniform_ctrl, math_library ← value_str(root, "math_library"), features ← decode_target_features(root) }
+}
+
+fn decode_param_info(sexp.Tree tree, program.Param p) → DecodedParam {
+    mut string type_kind ← ""
+    mut string scalar ← ""
+    mut string vector_width ← ""
+    mut int packed_bits ← 0
+    mut int packed_block ← 0
+
+    if p.kind ≡ "Buffer" and p.type_node ≽ 0 {
+        do {
+            let program.ElementType elem ← program.decode_element(tree, p.type_node)
+            type_kind ← elem.kind
+
+            if elem.kind ≡ "Packed" {
+                packed_bits ← elem.bits
+                packed_block ← elem.block
+            }
+            elif elem.type_node ≽ 0 {
+                let program.TypeInfo ty ← program.decode_type(tree, elem.type_node)
+                type_kind ← ty.kind
+                scalar ← ty.scalar
+                vector_width ← ty.width
+            }
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+    elif p.kind ≡ "Scalar" and p.type_node ≽ 0 {
+        do {
+            let program.TypeInfo ty ← program.decode_type(tree, p.type_node)
+            type_kind ← ty.kind
+            scalar ← ty.scalar
+            vector_width ← ty.width
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+
+    return DecodedParam { kind ← p.kind, name ← p.name, buffer ← p.buffer, axis ← p.axis, access ← p.access, align ← p.align, align_bytes ← p.align_bytes, type_kind ← type_kind, scalar ← scalar, vector_width ← vector_width, packed_bits ← packed_bits, packed_block ← packed_block }
+}
+
+fn decode_param_list(sexp.Tree tree, list<program.Param> raw) → list<DecodedParam> {
+    mut list<DecodedParam> out ← empty
+
+    for from raw let item {
+        out.append(decode_param_info(tree, item))
+    }
+
+    return out
+}
+
+fn empty_body() → body.Body {
+    return body.Body { nodes ← empty, roots ← empty, folds ← empty, scans ← empty, frags ← empty, epilogues ← empty, matmuls ← empty, atomics ← empty }
+}
+
+fn summarize_stage(sexp.Tree tree, program.Stage stage, DecodeLimits limits, string digest) → DecodedStage ⇥ KirDecodeError {
+    let list<DecodedParam> params ← decode_param_list(tree, stage.work.params)
+    let list<DecodedParam> sig ← decode_param_list(tree, stage.work.signature)
+
+    if stage.work.kind ≢ "Kernel" {
+        return DecodedStage { work_kind ← stage.work.kind, name ← stage.work.name, domain ← stage.work.domain, span_kind ← stage.span.kind, wide_buffers ← stage.wide_buffers, params ← params, signature ← sig, stmt_count ← 0, node_count ← 0, fold_count ← 0, scan_count ← 0, frag_count ← 0, matmul_count ← 0, atomic_count ← 0, math_ops ← empty, decimal_ops ← empty, tile_ops ← empty, coop_ops ← empty, scalar_types ← empty }
+    }
+
+    mut body.Body decoded_body ← empty_body()
+
+    do {
+        decoded_body ← body_decode.decode(tree, stage.work.body, to_body_limits(limits))
+    }
+    catch err {
+        throw classify_target_error(err, digest)
+    }
+
+    mut list<string> math_ops ← empty
+    mut list<string> decimal_ops ← empty
+    mut list<string> tile_ops ← empty
+    mut list<string> coop_ops ← empty
+    mut list<string> scalar_types ← empty
+
+    for from decoded_body.nodes let node {
+        if node.ty ≢ "" {
+            append_unique(mut scalar_types, node.ty)
+        }
+
+        if node.role ≡ "stmt" {
+            if is_tile_stmt_kind(node.kind) {
+                append_unique(mut tile_ops, node.kind)
+            }
+
+            if is_coop_stmt_kind(node.kind) {
+                append_unique(mut coop_ops, node.kind)
+            }
+        }
+        elif node.role ≡ "expr" {
+            if node.kind ≡ "Math" {
+                append_unique(mut math_ops, node.op)
+            }
+            elif node.kind ≡ "Decimal" {
+                append_unique(mut decimal_ops, node.op)
+            }
+            elif is_coop_expr_kind(node.kind) {
+                append_unique(mut coop_ops, node.kind)
+            }
+        }
+    }
+
+    return DecodedStage { work_kind ← stage.work.kind, name ← stage.work.name, domain ← stage.work.domain, span_kind ← stage.span.kind, wide_buffers ← stage.wide_buffers, params ← params, signature ← sig, stmt_count ← decoded_body.roots.length(), node_count ← decoded_body.nodes.length(), fold_count ← decoded_body.folds.length(), scan_count ← decoded_body.scans.length(), frag_count ← decoded_body.frags.length(), matmul_count ← decoded_body.matmuls.length(), atomic_count ← decoded_body.atomics.length(), math_ops ← math_ops, decimal_ops ← decimal_ops, tile_ops ← tile_ops, coop_ops ← coop_ops, scalar_types ← scalar_types }
+}
+
+# =============================================================================
+# PUBLIC DECODERS
+# =============================================================================
+@ public {}
+fn decode_kir_bounded(string input, DecodeLimits limits) → DecodedDocument ⇥ KirDecodeError {
+    if limits.max_depth ≻ 128 or limits.max_bytes ≺ 0 or limits.max_sections ≺ 0 {
+        throw make_error("limit_exceeded", "limits", "document limit exceeded", 0, 0, 0, "")
+    }
+
+    let KirSection sec ← extract_kir_section(input, limits)
+    let list<b8> slice ↤ sec.body
+    let sexp.Tree tree ← parse_wire_tree(slice, limits, sec.digest)
+    let list<DecodedEnvelope> envelopes ← decode_envelopes(tree, limits, sec.digest)
+    mut list<program.Program> progs ← empty
+
+    do {
+        for from envelopes let env {
+            let value desc_val ↤ env.descriptor
+            let string id ↤ (value.get(desc_val, "id")) ⊥ ""
+            progs.append(program.decode_program(env.tree, env.program_node, id))
+        }
+
+        checker.check_programs(progs, to_body_limits(limits))
+    }
+    catch err {
+        throw classify_target_error(err, sec.digest)
+    }
+
+    mut list<DecodedProgram> out ← empty
+
+    for range 0 ‥ progs.length() let idx {
+        let program.Program prog ← progs[idx]
+        let DecodedTarget tgt ← decode_target_summary(envelopes[idx].descriptor)
+        mut list<DecodedStage> stages ← empty
+
+        for from prog.stages let stage {
+            stages.append(summarize_stage(prog.tree, stage, limits, sec.digest))
+        }
+
+        let bool has_sel ← prog.selection.kind ≢ "None"
+        out.append(DecodedProgram { name ← prog.name, target_id ← prog.target, tier ← prog.tier, determinism ← prog.determinism, extent_count ← prog.extents.length(), scratch_count ← prog.scratch.length(), has_selection ← has_sel, target ← tgt, stages ← stages })
+    }
+
+    return DecodedDocument { digest ← sec.digest, framed ← sec.framed, program_count ← out.length(), programs ← out }
+}
+
+@ public {}
+fn decode_kir(string input) → DecodedDocument ⇥ KirDecodeError {
+    return decode_kir_bounded(input, default_limits())
+}
+
+@ public {}
+fn decode_kir_text(string raw_sexp) → DecodedDocument ⇥ KirDecodeError {
+    return decode_kir(raw_sexp)
+}
+
+@ public {}
+fn parse_kir_sexp(string input) → sexp.Tree ⇥ KirDecodeError {
+    let KirSection sec ← extract_kir_section(input, default_limits())
+
+    do {
+        return sexp.parse(sec.body)
+    }
+    catch err {
+        match err {
+            case Syntax let line, col, off, reason {
+                throw make_error("sexp_syntax", "parse", reason, line, col, off, sec.digest)
+            }
+        }
+    }
+}
+
++++ faber test
+import from "./kir_decode" let kd
+
+fn err_code(string doc) → string {
+    do {
+        let _ ? ← kd.decode_kir(doc)
+        return ""
+    }
+    catch err {
+        return err.code
+    }
+}
+
+fn sample_target_json() → string {
+    return «"{\"schema\":1,\"id\":\"nvptx\",\"kind\":\"nvptx\",\"subgroup_width\":32,\"max_workgroup\":1024,\"max_grid\":[2147483647,65535,65535],\"shared_bytes\":49152,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":false,\"fragments\":[],\"routines\":[],\"math_library\":\"libdevice\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"dot\",\"int64\"]}"»
+}
+
+fn minimal_kir_program(string name, string math_stmt) → string {
+    let string body ← when math_stmt ≡ "" then "(array)" else "(array §)"(math_stmt)
+    return «(kir (object ("program" (object ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("name" (string "§{name}")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" (object ("grid" (array (object ("Literal" (number 1))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))) ("workgroup" (array (object ("Literal" (number 32))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))))) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" §{body}) ("domain" (string "Lane")) ("name" (string "§{name}")) ("params" (array (object ("Scalar" (object ("name" (string "x")) ("ty" (object ("Scalar" (string "F32"))))))))) ("private" (array)) ("shared" (array)) ("signature" (array (object ("Scalar" (object ("name" (string "x")) ("ty" (object ("Scalar" (string "F32")))))))))))))))) ("target" (string "nvptx")) ("tier" (string "Default")))) ("schema" (number 1)) ("target" (string §{tgt}))))»(name: name, body: body, tgt: sample_target_json())
+}
+
+describe "kir_decode section extraction and typed decoding" {
+    test "decodes a minimal raw (kir ...) program and inspects target" {
+        let string doc ← minimal_kir_program("k_min", "")
+        let kd.DecodedDocument decoded ← kd.decode_kir(doc) ⊥ kd.DecodedDocument { digest ← "", framed ← true, program_count ← 0, programs ← empty }
+        assert decoded.program_count ≡ 1
+        assert ¬ decoded.framed
+        assert decoded.programs[0].name ≡ "k_min"
+        assert decoded.programs[0].target.id ≡ "nvptx"
+        assert decoded.programs[0].target.subgroup_width ≡ 32
+        assert kd.target_has_feature(decoded.programs[0].target, "shared-memory")
+        assert ¬ kd.target_has_feature(decoded.programs[0].target, "decimal128")
+        assert decoded.programs[0].stages[0].params.length() ≡ 1
+        assert decoded.programs[0].stages[0].params[0].scalar ≡ "F32"
+    }
+
+    test "decodes framed +++ sexp kir with sha256 stamp and math op" {
+        let string digest ← "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let string math_let ← «(object ("Let" (object ("value" (object ("Math" (object ("args" (array (object ("ScalarOf" (string "x"))))) ("func" (string "Exp")))))) ("var" (number 0)))))»
+        let string doc ← "+++ toml\nlocale = \"en\"\n\n+++ sexp kir sha256:§\n§\n"(digest, minimal_kir_program("k_exp", math_let))
+        let kd.DecodedDocument decoded ← kd.decode_kir(doc) ⊥ kd.DecodedDocument { digest ← "", framed ← false, program_count ← 0, programs ← empty }
+        assert decoded.framed
+        assert decoded.digest ≡ digest
+        assert decoded.program_count ≡ 1
+        assert decoded.programs[0].stages[0].math_ops.length() ≡ 1
+        assert decoded.programs[0].stages[0].math_ops[0] ≡ "Exp"
+    }
+
+    test "decodes multi-program (kir-programs ...) collection" {
+        let string p1 ← minimal_kir_program("k_one", "")
+        let string p2 ← minimal_kir_program("k_two", "")
+        let string doc ← "+++ toml\n\n+++ sexp kir\n(kir-programs\n§\n§\n)\n"(p1, p2)
+        let kd.DecodedDocument decoded ← kd.decode_kir(doc) ⊥ kd.DecodedDocument { digest ← "", framed ← false, program_count ← 0, programs ← empty }
+        assert decoded.program_count ≡ 2
+        assert decoded.programs[0].name ≡ "k_one"
+        assert decoded.programs[1].name ≡ "k_two"
+    }
+
+    test "fails closed on empty, missing section, duplicate section, malformed sexp, bad schema, and unknown op" {
+        assert err_code("") ≡ "empty_input"
+        assert err_code(«+++ toml↵locale = "en"↵↵+++ sexp hir↵(artifact a)↵») ≡ "missing_section"
+        assert err_code("+++ sexp kir\n(kir a)\n\n+++ sexp kir\n(kir b)\n") ≡ "duplicate_section"
+        assert err_code("+++ sexp kir sha256:bad\n(kir a)\n") ≡ "malformed_marker"
+        assert err_code("(kir (object") ≡ "malformed_kir"
+        let string bad_schema ← minimal_kir_program("k_bad", "").replace(«("schema" (number 1))», «("schema" (number 99))»)
+        assert err_code(bad_schema) ≡ "unsupported_schema"
+        let string bad_op ← «(object ("UnknownStmt" (object)))»
+        assert err_code(minimal_kir_program("k_unk", bad_op)) ≡ "malformed_kir"
+    }
+
+    test "parse_kir_sexp preserves line and column on syntax error" {
+        mut int line ← 0
+        mut int col ← 0
+        mut string code ← ""
+
+        do {
+            let _ ? ← kd.parse_kir_sexp("(kir\n  (bad")
+        }
+        catch err {
+            code ← err.code
+            line ← err.line
+            col ← err.column
+        }
+
+        assert code ≡ "sexp_syntax"
+        assert line ≽ 1
+        assert col ≽ 1
+    }
+}

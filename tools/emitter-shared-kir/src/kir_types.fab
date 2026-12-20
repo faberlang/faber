@@ -1,0 +1,1322 @@
++++ toml
+locale = "en"
+
++++ faber
+# Typed KIR IR data model matching `crates/radix-kir/src/`.
+#
+# Provides English-locale scalar, vector, record, decimal, packed, parameter,
+# extent, scratch, expression, statement, math, tile, cooperative, target,
+# program, and decode-error types plus size/alignment/classification helpers.
+#
+# Self-contained (zero relative `./` imports) so consumers can import
+# `shared_kir:kir_types` directly via `library_home`.
+
+# =============================================================================
+# CONSTANTS
+# =============================================================================
+@ public {}
+const int KIR_SCHEMA_VERSION = 1
+
+@ public {}
+const int DECIMAL128_BYTES = 24
+
+@ public {}
+const int DECIMAL_STORED_SCALE = 8
+
+@ public {}
+const int FAULT_FATAL_BOUNDS = 2147483649
+
+@ public {}
+const int FAULT_FATAL_ARITHMETIC = 2147483650
+
+@ public {}
+const int FAULT_FATAL_GATHER_BOUNDS = 2147483651
+
+@ public {}
+const int FAULT_FATAL_GATHER_SIGNED_BOUNDS = 2147483652
+
+@ public {}
+const int FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT = 2147483653
+
+# =============================================================================
+# ENUMS & UNIONS: TYPES
+# =============================================================================
+@ public {}
+enum ScalarType {
+    F32,
+    F64,
+    F16,
+    Bf16,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    Bool,
+    B8,
+    B16,
+    B32,
+    B64
+}
+
+@ public {}
+enum VectorWidth {
+    W2,
+    W4
+}
+
+@ public {}
+enum AccessWidth {
+    W1,
+    W2,
+    W4
+}
+
+@ public {}
+class PackedType {
+    let int bits
+    let int block
+}
+
+@ public {}
+class RecordField {
+    let string name
+    let int offset
+    let string type_summary
+    let int size_bytes
+    let int align_bytes
+    let bool mentions_f64
+}
+
+@ public {}
+class RecordLayout {
+    let string name
+    let int size
+    let int align
+    let list<RecordField> fields
+}
+
+@ public {}
+union KirType {
+    Scalar {
+        ScalarType scalar
+    },
+    Vector {
+        ScalarType elem
+        VectorWidth width
+    },
+    Record {
+        RecordLayout layout
+    },
+    Decimal128,
+    Packed {
+        PackedType packed
+    }
+}
+
+# =============================================================================
+# ENUMS: PARAMETERS, LAUNCHES, TARGETS, POLICIES
+# =============================================================================
+@ public {}
+enum Access {
+    Read,
+    Write,
+    ReadWrite
+}
+
+@ public {}
+enum AlignKind {
+    Element,
+    Bytes
+}
+
+@ public {}
+class AlignFact {
+    let AlignKind kind
+    let int bytes
+}
+
+@ public {}
+enum ScratchInit {
+    Zero,
+    Undefined
+}
+
+@ public {}
+enum KernelDomain {
+    Cooperative,
+    CooperativeOuter,
+    Lane
+}
+
+@ public {}
+enum Determinism {
+    Bounded,
+    Deterministic
+}
+
+@ public {}
+enum KernelTier {
+    Default,
+    Relaxed,
+    Unsafe
+}
+
+@ public {}
+enum SpanKind {
+    SplitLanes,
+    SplitWorkgroups,
+    SplitWorkgroupsTiled,
+    Replicate,
+    First
+}
+
+@ public {}
+enum TargetKind {
+    Metal,
+    Nvptx,
+    AmdgcnGfx942,
+    Wgsl,
+    Cranelift
+}
+
+@ public {}
+enum MathLibrary {
+    MetalPreciseFast,
+    Libdevice,
+    Ocml,
+    WgslBuiltins,
+    HostExact
+}
+
+@ public {}
+enum Axis {
+    X,
+    Y,
+    Z
+}
+
+@ public {}
+enum MemorySpace {
+    Global,
+    Shared,
+    Private,
+    Scratch
+}
+
+@ public {}
+enum Scope {
+    Workgroup,
+    Device
+}
+
+@ public {}
+enum MemoryOrder {
+    Relaxed,
+    Acquire,
+    Release,
+    AcquireRelease
+}
+
+# =============================================================================
+# ENUMS: OPS
+# =============================================================================
+@ public {}
+enum StorePolicyKind {
+    Plain,
+    Wrapping,
+    Saturating,
+    Trapping
+}
+
+@ public {}
+class StorePolicy {
+    let StorePolicyKind kind
+    let bool ranged
+    let string lo
+    let string hi
+}
+
+@ public {}
+enum Rounding {
+    NearestEven,
+    TowardZero
+}
+
+@ public {}
+enum FloatBits {
+    Half,
+    Brain
+}
+
+@ public {}
+enum DecimalRounding {
+    Trunc,
+    Floor,
+    Ceil,
+    HalfEven
+}
+
+@ public {}
+enum DecimalOp {
+    Widen,
+    FromInt,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Neg,
+    Sqrt,
+    Compare,
+    IsBad,
+    Store,
+    ToInt,
+    Mantissa
+}
+
+@ public {}
+enum UnaryOp {
+    Neg,
+    Not,
+    BitNot
+}
+
+@ public {}
+enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    And,
+    Or,
+    WrapAdd,
+    WrapSub,
+    WrapMul,
+    WrapShl,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    MulHi
+}
+
+@ public {}
+enum WordOp {
+    Add,
+    Sub,
+    Mul,
+    Shl
+}
+
+@ public {}
+enum CompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge
+}
+
+@ public {}
+enum MathOp {
+    PointwiseExtremum,
+    Abs,
+    Floor,
+    Ceil,
+    Trunc,
+    Sqrt,
+    Rsqrt,
+    Exp,
+    Exp2,
+    Log,
+    Log2,
+    Sin,
+    Cos,
+    Tanh,
+    Erf,
+    Pow,
+    Fmod,
+    Atan2,
+    Hypot,
+    Ldexp,
+    SinCos
+}
+
+@ public {}
+enum TileOp {
+    FragFill,
+    FragLoad,
+    FragStore,
+    TileMma,
+    Matmul2d
+}
+
+@ public {}
+enum FragEpilogueKind {
+    None,
+    Bias,
+    BiasSilu,
+    Silu,
+    ScaledResidual,
+    PairedSwiGLU,
+    PairedGlu
+}
+
+@ public {}
+enum CoopOp {
+    Barrier,
+    Fence,
+    Atomic,
+    Fold,
+    Scan,
+    SubgroupBroadcast,
+    WorkgroupBroadcast,
+    SubgroupShuffle
+}
+
+@ public {}
+enum AtomicOp {
+    Add,
+    Min,
+    Max,
+    And,
+    Or,
+    Xor,
+    Exchange,
+    CompareExchange
+}
+
+@ public {}
+enum FoldOp {
+    Sum,
+    Product,
+    Max,
+    Min,
+    ArgMax,
+    ArgMin,
+    All,
+    Any,
+    Count,
+    Mean
+}
+
+@ public {}
+enum ScanOp {
+    Sum,
+    Product,
+    Max,
+    Min
+}
+
+@ public {}
+enum ScanTotal {
+    Inclusive,
+    Exclusive
+}
+
+@ public {}
+enum SerialLaw {
+    None,
+    StreamingSoftmax
+}
+
+# =============================================================================
+# STRUCTS: PROGRAM, STAGE, PARAMS, TARGET, ERRORS
+# =============================================================================
+@ public {}
+class ConstantSlot {
+    let string kind
+    let string name
+}
+
+@ public {}
+class Param {
+    let string kind
+    let string name
+    let string buffer
+    let int axis
+    let Access access
+    let AlignFact align
+    let string type_summary
+    let bool is_packed
+    let int packed_bits
+    let int packed_block
+    let list<ConstantSlot> slots
+}
+
+@ public {}
+class Extent {
+    let string logical_buffer
+    let int logical_axis
+    let string physical_buffer
+    let int physical_axis
+}
+
+@ public {}
+class Scratch {
+    let string name
+    let string elem_summary
+    let string len_kind
+    let int len_literal
+    let ScratchInit init
+}
+
+@ public {}
+class SizeExprSummary {
+    let string kind
+    let int literal
+    let string buffer
+    let int axis
+}
+
+@ public {}
+class Launch {
+    let list<SizeExprSummary> grid
+    let list<SizeExprSummary> workgroup
+}
+
+@ public {}
+class Place {
+    let MemorySpace space
+    let string name
+    let int index_node
+}
+
+@ public {}
+class Expr {
+    let int id
+    let string kind
+    let string op
+    let string ty
+    let int var_id
+    let string text
+    let int axis
+    let string width
+    let string align
+    let int align_bytes
+    let list<int> children
+}
+
+@ public {}
+class Stmt {
+    let int id
+    let string kind
+    let string op
+    let string ty
+    let int var_id
+    let string scope
+    let string order
+    let string width
+    let string policy
+    let list<int> children
+}
+
+@ public {}
+class FragSpec {
+    let string elem
+    let int m
+    let int n
+    let int k
+    let bool transpose
+}
+
+@ public {}
+class Target {
+    let string id
+    let string kind
+    let int subgroup_width
+    let int max_workgroup
+    let list<string> max_grid
+    let string shared_bytes
+    let int shared_pad
+    let int vector_width_bytes
+    let string vector_align
+    let bool uniform_control_required
+    let string math_library
+    let list<string> features
+}
+
+@ public {}
+class StageSummary {
+    let string work_kind
+    let string name
+    let string domain
+    let string span_kind
+    let Launch launch
+    let list<Param> params
+    let list<Param> signature
+    let list<string> wide_buffers
+    let int stmt_count
+    let int node_count
+    let list<string> math_ops
+    let list<string> decimal_ops
+    let list<string> tile_ops
+    let list<string> coop_ops
+}
+
+@ public {}
+class Program {
+    let string name
+    let string target_id
+    let KernelTier tier
+    let Determinism determinism
+    let list<Extent> extents
+    let list<Scratch> scratch
+    let bool has_selection
+    let list<StageSummary> stages
+}
+
+@ public {}
+class DecodeError {
+    let string code
+    let string phase
+    let string message
+    let int node_id
+    let int line
+    let int column
+    let int offset
+    let string digest
+}
+
+# =============================================================================
+# SCALAR & TYPE HELPERS
+# =============================================================================
+@ public {}
+fn parse_scalar_type(string name) → ScalarType ∪ none {
+    switch name {
+        case "f32" {
+            return F32
+        }
+        case "F32" {
+            return F32
+        }
+        case "f64" {
+            return F64
+        }
+        case "F64" {
+            return F64
+        }
+        case "f16" {
+            return F16
+        }
+        case "F16" {
+            return F16
+        }
+        case "bf16" {
+            return Bf16
+        }
+        case "Bf16" {
+            return Bf16
+        }
+        case "i8" {
+            return I8
+        }
+        case "I8" {
+            return I8
+        }
+        case "i16" {
+            return I16
+        }
+        case "I16" {
+            return I16
+        }
+        case "i32" {
+            return I32
+        }
+        case "I32" {
+            return I32
+        }
+        case "i64" {
+            return I64
+        }
+        case "I64" {
+            return I64
+        }
+        case "u8" {
+            return U8
+        }
+        case "U8" {
+            return U8
+        }
+        case "u16" {
+            return U16
+        }
+        case "U16" {
+            return U16
+        }
+        case "u32" {
+            return U32
+        }
+        case "U32" {
+            return U32
+        }
+        case "u64" {
+            return U64
+        }
+        case "U64" {
+            return U64
+        }
+        case "bool" {
+            return Bool
+        }
+        case "Bool" {
+            return Bool
+        }
+        case "b8" {
+            return B8
+        }
+        case "B8" {
+            return B8
+        }
+        case "b16" {
+            return B16
+        }
+        case "B16" {
+            return B16
+        }
+        case "b32" {
+            return B32
+        }
+        case "B32" {
+            return B32
+        }
+        case "b64" {
+            return B64
+        }
+        case "B64" {
+            return B64
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn scalar_canonical_name(ScalarType sc) → string {
+    match sc {
+        case F32 {
+            return "f32"
+        }
+        case F64 {
+            return "f64"
+        }
+        case F16 {
+            return "f16"
+        }
+        case Bf16 {
+            return "bf16"
+        }
+        case I8 {
+            return "i8"
+        }
+        case I16 {
+            return "i16"
+        }
+        case I32 {
+            return "i32"
+        }
+        case I64 {
+            return "i64"
+        }
+        case U8 {
+            return "u8"
+        }
+        case U16 {
+            return "u16"
+        }
+        case U32 {
+            return "u32"
+        }
+        case U64 {
+            return "u64"
+        }
+        case Bool {
+            return "bool"
+        }
+        case B8 {
+            return "b8"
+        }
+        case B16 {
+            return "b16"
+        }
+        case B32 {
+            return "b32"
+        }
+        case B64 {
+            return "b64"
+        }
+    }
+}
+
+@ public {}
+fn scalar_wire_name(ScalarType sc) → string {
+    match sc {
+        case F32 {
+            return "F32"
+        }
+        case F64 {
+            return "F64"
+        }
+        case F16 {
+            return "F16"
+        }
+        case Bf16 {
+            return "Bf16"
+        }
+        case I8 {
+            return "I8"
+        }
+        case I16 {
+            return "I16"
+        }
+        case I32 {
+            return "I32"
+        }
+        case I64 {
+            return "I64"
+        }
+        case U8 {
+            return "U8"
+        }
+        case U16 {
+            return "U16"
+        }
+        case U32 {
+            return "U32"
+        }
+        case U64 {
+            return "U64"
+        }
+        case Bool {
+            return "Bool"
+        }
+        case B8 {
+            return "B8"
+        }
+        case B16 {
+            return "B16"
+        }
+        case B32 {
+            return "B32"
+        }
+        case B64 {
+            return "B64"
+        }
+    }
+}
+
+@ public {}
+fn scalar_size_bytes(ScalarType sc) → int {
+    match sc {
+        case I8 {
+            return 1
+        }
+        case U8 {
+            return 1
+        }
+        case Bool {
+            return 1
+        }
+        case B8 {
+            return 1
+        }
+        case F16 {
+            return 2
+        }
+        case Bf16 {
+            return 2
+        }
+        case I16 {
+            return 2
+        }
+        case U16 {
+            return 2
+        }
+        case B16 {
+            return 2
+        }
+        case F32 {
+            return 4
+        }
+        case I32 {
+            return 4
+        }
+        case U32 {
+            return 4
+        }
+        case B32 {
+            return 4
+        }
+        case F64 {
+            return 8
+        }
+        case I64 {
+            return 8
+        }
+        case U64 {
+            return 8
+        }
+        case B64 {
+            return 8
+        }
+    }
+}
+
+@ public {}
+fn scalar_is_float(ScalarType sc) → bool {
+    match sc {
+        case F32 {
+            return true
+        }
+        case F64 {
+            return true
+        }
+        case F16 {
+            return true
+        }
+        case Bf16 {
+            return true
+        }
+        case _ {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn scalar_is_signed_int(ScalarType sc) → bool {
+    match sc {
+        case I8 {
+            return true
+        }
+        case I16 {
+            return true
+        }
+        case I32 {
+            return true
+        }
+        case I64 {
+            return true
+        }
+        case _ {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn scalar_is_unsigned_int(ScalarType sc) → bool {
+    match sc {
+        case U8 {
+            return true
+        }
+        case U16 {
+            return true
+        }
+        case U32 {
+            return true
+        }
+        case U64 {
+            return true
+        }
+        case _ {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn scalar_is_int(ScalarType sc) → bool {
+    return scalar_is_signed_int(sc) or scalar_is_unsigned_int(sc)
+}
+
+@ public {}
+fn scalar_is_raw_bits(ScalarType sc) → bool {
+    match sc {
+        case B8 {
+            return true
+        }
+        case B16 {
+            return true
+        }
+        case B32 {
+            return true
+        }
+        case B64 {
+            return true
+        }
+        case _ {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn vector_lanes(VectorWidth w) → int {
+    match w {
+        case VectorWidth.W2 {
+            return 2
+        }
+        case VectorWidth.W4 {
+            return 4
+        }
+    }
+}
+
+@ public {}
+fn access_lanes(AccessWidth w) → int {
+    match w {
+        case AccessWidth.W1 {
+            return 1
+        }
+        case AccessWidth.W2 {
+            return 2
+        }
+        case AccessWidth.W4 {
+            return 4
+        }
+    }
+}
+
+@ public {}
+fn kir_type_size_bytes(KirType ty) → int {
+    match ty {
+        case Scalar let sc {
+            return scalar_size_bytes(sc)
+        }
+        case Vector let elem, width {
+            return scalar_size_bytes(elem) * vector_lanes(width)
+        }
+        case Record let layout {
+            return layout.size
+        }
+        case Decimal128 {
+            return DECIMAL128_BYTES
+        }
+        case Packed let packed {
+            return (packed.bits * packed.block + 7) / 8
+        }
+    }
+}
+
+@ public {}
+fn kir_type_align_bytes(KirType ty) → int {
+    match ty {
+        case Scalar let sc {
+            return scalar_size_bytes(sc)
+        }
+        case Vector let elem, width {
+            return scalar_size_bytes(elem) * vector_lanes(width)
+        }
+        case Record let layout {
+            return layout.align
+        }
+        case Decimal128 {
+            return 8
+        }
+        case Packed let ? {
+            return 1
+        }
+    }
+}
+
+@ public {}
+fn kir_type_mentions_f64(KirType ty) → bool {
+    match ty {
+        case Scalar let sc {
+            return sc ≡ F64
+        }
+        case Vector let elem, ? {
+            return elem ≡ F64
+        }
+        case Record let layout {
+            for from layout.fields let field {
+                if field.mentions_f64 {
+                    return true
+                }
+            }
+
+            return false
+        }
+        case Decimal128 {
+            return false
+        }
+        case Packed let ? {
+            return false
+        }
+    }
+}
+
+@ public {}
+fn parse_kernel_tier(string name) → KernelTier ∪ none {
+    switch name {
+        case "Default" {
+            return KernelTier.Default
+        }
+        case "default" {
+            return KernelTier.Default
+        }
+        case "Relaxed" {
+            return KernelTier.Relaxed
+        }
+        case "relaxed" {
+            return KernelTier.Relaxed
+        }
+        case "Unsafe" {
+            return KernelTier.Unsafe
+        }
+        case "unsafe" {
+            return KernelTier.Unsafe
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn parse_determinism(string name) → Determinism ∪ none {
+    switch name {
+        case "Bounded" {
+            return Determinism.Bounded
+        }
+        case "bounded" {
+            return Determinism.Bounded
+        }
+        case "Deterministic" {
+            return Determinism.Deterministic
+        }
+        case "deterministic" {
+            return Determinism.Deterministic
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn parse_access(string name) → Access ∪ none {
+    switch name {
+        case "Read" {
+            return Access.Read
+        }
+        case "read" {
+            return Access.Read
+        }
+        case "Write" {
+            return Access.Write
+        }
+        case "write" {
+            return Access.Write
+        }
+        case "ReadWrite" {
+            return Access.ReadWrite
+        }
+        case "read_write" {
+            return Access.ReadWrite
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn parse_scratch_init(string name) → ScratchInit ∪ none {
+    switch name {
+        case "Zero" {
+            return ScratchInit.Zero
+        }
+        case "zero" {
+            return ScratchInit.Zero
+        }
+        case "Undefined" {
+            return ScratchInit.Undefined
+        }
+        case "undefined" {
+            return ScratchInit.Undefined
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn parse_target_kind(string name) → TargetKind ∪ none {
+    switch name {
+        case "metal" {
+            return TargetKind.Metal
+        }
+        case "nvptx" {
+            return TargetKind.Nvptx
+        }
+        case "amdgcn-gfx942" {
+            return TargetKind.AmdgcnGfx942
+        }
+        case "wgsl" {
+            return TargetKind.Wgsl
+        }
+        case "cranelift" {
+            return TargetKind.Cranelift
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn parse_math_library(string name) → MathLibrary ∪ none {
+    switch name {
+        case "metal-precise-fast" {
+            return MathLibrary.MetalPreciseFast
+        }
+        case "libdevice" {
+            return MathLibrary.Libdevice
+        }
+        case "ocml" {
+            return MathLibrary.Ocml
+        }
+        case "wgsl-builtins" {
+            return MathLibrary.WgslBuiltins
+        }
+        case "host-exact" {
+            return MathLibrary.HostExact
+        }
+        default {
+            return null
+        }
+    }
+}
+
+@ public {}
+fn has_feature(Target target, string feature) → bool {
+    for from target.features let item {
+        if item ≡ feature {
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public {}
+fn make_decode_error(string code, string phase, string message, int node_id, int line, int column, int offset, string digest) → DecodeError {
+    return DecodeError { code ← code, phase ← phase, message ← message, node_id ← node_id, line ← line, column ← column, offset ← offset, digest ← digest }
+}
+
+@ public {}
+fn decimal_rounding_code(DecimalRounding mode) → int {
+    match mode {
+        case DecimalRounding.Trunc {
+            return 0
+        }
+        case DecimalRounding.Floor {
+            return 1
+        }
+        case DecimalRounding.Ceil {
+            return 2
+        }
+        case DecimalRounding.HalfEven {
+            return 3
+        }
+    }
+}
+
+@ public {}
+fn fault_code_name(int code) → string {
+    switch code {
+        case 2147483649 {
+            return "FAULT_FATAL_BOUNDS"
+        }
+        case 2147483650 {
+            return "FAULT_FATAL_ARITHMETIC"
+        }
+        case 2147483651 {
+            return "FAULT_FATAL_GATHER_BOUNDS"
+        }
+        case 2147483652 {
+            return "FAULT_FATAL_GATHER_SIGNED_BOUNDS"
+        }
+        case 2147483653 {
+            return "FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT"
+        }
+        default {
+            return "FAULT_RECOVERABLE"
+        }
+    }
+}
+
++++ faber test
+import from "./kir_types" let kt
+
+fn scalar_is(kt.ScalarType ∪ none opt, kt.ScalarType expected) → bool {
+    if opt ≢ null {
+        return opt ≡ expected
+    }
+
+    return false
+}
+
+describe "kir_types scalar and layout helpers" {
+    test "parses canonical and wire scalar spellings" {
+        assert scalar_is(kt.parse_scalar_type("f32"), kt.ScalarType.F32)
+        assert scalar_is(kt.parse_scalar_type("F64"), kt.ScalarType.F64)
+        assert scalar_is(kt.parse_scalar_type("bf16"), kt.ScalarType.Bf16)
+        assert scalar_is(kt.parse_scalar_type("B32"), kt.ScalarType.B32)
+        assert kt.parse_scalar_type("bogus") ≡ null
+        assert kt.scalar_canonical_name(kt.ScalarType.Bf16) ≡ "bf16"
+        assert kt.scalar_wire_name(kt.ScalarType.U64) ≡ "U64"
+    }
+
+    test "classifies scalar families accurately" {
+        assert kt.scalar_is_float(kt.ScalarType.F16)
+        assert kt.scalar_is_float(kt.ScalarType.Bf16)
+        assert ¬ kt.scalar_is_float(kt.ScalarType.I32)
+        assert kt.scalar_is_signed_int(kt.ScalarType.I64)
+        assert kt.scalar_is_unsigned_int(kt.ScalarType.U8)
+        assert kt.scalar_is_int(kt.ScalarType.U32)
+        assert kt.scalar_is_raw_bits(kt.ScalarType.B64)
+        assert ¬ kt.scalar_is_int(kt.ScalarType.B32)
+    }
+
+    test "computes type sizes, alignments, and f64 containment" {
+        let kt.KirType f16_ty ← variant Scalar { scalar ← kt.ScalarType.F16 }
+        let kt.KirType v4_f32 ← variant Vector { elem ← kt.ScalarType.F32, width ← kt.VectorWidth.W4 }
+        let kt.KirType v2_f64 ← variant Vector { elem ← kt.ScalarType.F64, width ← kt.VectorWidth.W2 }
+        let kt.KirType dec_ty ← variant Decimal128
+        let kt.KirType q4_ty ← variant Packed { packed ← kt.PackedType { bits ← 4, block ← 32 } }
+        assert kt.kir_type_size_bytes(f16_ty) ≡ 2
+        assert kt.kir_type_size_bytes(v4_f32) ≡ 16
+        assert kt.kir_type_align_bytes(v4_f32) ≡ 16
+        assert kt.kir_type_size_bytes(dec_ty) ≡ 24
+        assert kt.kir_type_align_bytes(dec_ty) ≡ 8
+        assert kt.kir_type_size_bytes(q4_ty) ≡ 16
+        assert kt.kir_type_mentions_f64(v2_f64)
+        assert ¬ kt.kir_type_mentions_f64(v4_f32)
+        assert ¬ kt.kir_type_mentions_f64(dec_ty)
+    }
+
+    test "maps fault codes and decimal rounding words" {
+        assert kt.fault_code_name(kt.FAULT_FATAL_BOUNDS) ≡ "FAULT_FATAL_BOUNDS"
+        assert kt.fault_code_name(kt.FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT) ≡ "FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT"
+        assert kt.fault_code_name(7) ≡ "FAULT_RECOVERABLE"
+        assert kt.decimal_rounding_code(kt.DecimalRounding.Trunc) ≡ 0
+        assert kt.decimal_rounding_code(kt.DecimalRounding.HalfEven) ≡ 3
+    }
+}
