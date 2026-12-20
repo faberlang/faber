@@ -1418,6 +1418,7 @@ fn emit_with_artifact(
                     target,
                     caps.supports_rational,
                     hir_layout,
+                    caps.package_module_digests,
                     pending_capture.as_mut().map(|(_, _, capture)| capture),
                     transport_reuse_session.as_mut(),
                 )?;

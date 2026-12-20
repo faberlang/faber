@@ -20,6 +20,7 @@ fn capabilities_json() → string {
   "package_omit_local_providers": true,
   "package_compact_hir": true,
   "package_bfab_versions": [1],
+  "package_module_digests": true,
   "input_tiers": ["hir"],
   "schema_versions": {
     "hir": 169

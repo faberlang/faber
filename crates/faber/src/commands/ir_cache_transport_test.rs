@@ -167,6 +167,7 @@ fn default_spec(fixture: &Fixture, include_device: bool) -> TransportPackageSpec
                     module: vec!["fs".to_owned()],
                     visibility: "private".to_owned(),
                 }],
+                module_digest: None,
             },
             StagedModuleSpec {
                 source: "src/util/math.fab".to_owned(),
@@ -175,6 +176,7 @@ fn default_spec(fixture: &Fixture, include_device: bool) -> TransportPackageSpec
                 artifact: fixture.math_record.clone(),
                 imports: Vec::new(),
                 providers: Vec::new(),
+                module_digest: None,
             },
         ],
         device: include_device.then(|| StagedDeviceSpec {
@@ -318,6 +320,7 @@ fn stages_entryless_library_package_without_device() {
             artifact: lib_record,
             imports: Vec::new(),
             providers: Vec::new(),
+            module_digest: None,
         }],
         device: None,
     };
@@ -829,6 +832,7 @@ fn stage_rejects_module_payload_with_wasm_binary_magic() {
             artifact: main_record,
             imports: Vec::new(),
             providers: Vec::new(),
+            module_digest: None,
         }],
         device: None,
     };
@@ -839,4 +843,57 @@ fn stage_rejects_module_payload_with_wasm_binary_magic() {
         "expected ForbiddenPayload, got: {err:?}"
     );
     assert!(active_pinned_generations(&fixture.store).is_empty());
+}
+
+#[test]
+fn module_digest_is_omitted_when_none_emitted_when_valid_and_rejected_when_invalid() {
+    let fixture = build_fixture(false);
+
+    let spec_legacy = default_spec(&fixture, false);
+    let view_legacy =
+        stage_pinned_transport_view(open_pinned(&fixture.store), &spec_legacy).unwrap();
+    let legacy_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(view_legacy.manifest_path()).unwrap()).unwrap();
+    for module in legacy_json["modules"].as_array().unwrap() {
+        assert!(
+            module.get("module_digest").is_none(),
+            "legacy envelope must omit module_digest key"
+        );
+    }
+
+    let valid_digest = Sha256Hex::of_bytes(b"module-0-reuse-key")
+        .as_str()
+        .to_owned();
+    let mut spec_with_digest = default_spec(&fixture, false);
+    spec_with_digest.modules[0].module_digest = Some(valid_digest.clone());
+    let view_with_digest =
+        stage_pinned_transport_view(open_pinned(&fixture.store), &spec_with_digest).unwrap();
+    let manifest_text = fs::read_to_string(view_with_digest.manifest_path()).unwrap();
+    let envelope: EmitterPackage = serde_json::from_str(&manifest_text).unwrap();
+    envelope.validate().unwrap();
+    assert_eq!(
+        envelope.modules[0].module_digest.as_deref(),
+        Some(valid_digest.as_str())
+    );
+    assert_eq!(envelope.modules[1].module_digest, None);
+    let raw_json: serde_json::Value = serde_json::from_str(&manifest_text).unwrap();
+    assert_eq!(
+        raw_json["modules"][0]["module_digest"].as_str(),
+        Some(valid_digest.as_str())
+    );
+    assert!(raw_json["modules"][1].get("module_digest").is_none());
+
+    for bad in [
+        "",
+        "not-hex",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ] {
+        let mut spec_bad = default_spec(&fixture, false);
+        spec_bad.modules[0].module_digest = Some(bad.to_owned());
+        let err = stage_pinned_transport_view(open_pinned(&fixture.store), &spec_bad).unwrap_err();
+        assert!(
+            matches!(err, TransportStageError::InvalidManifestEnvelope { .. }),
+            "expected InvalidManifestEnvelope for `{bad}`, got {err:?}"
+        );
+    }
 }

@@ -18,6 +18,7 @@ struct MockPluginOpts<'a> {
     compact_hir: bool,
     host_float_widen: bool,
     supports_rational: bool,
+    package_module_digests: bool,
     dump_dir: Option<&'a Path>,
 }
 
@@ -28,6 +29,7 @@ impl Default for MockPluginOpts<'_> {
             compact_hir: false,
             host_float_widen: false,
             supports_rational: false,
+            package_module_digests: false,
             dump_dir: None,
         }
     }
@@ -35,11 +37,12 @@ impl Default for MockPluginOpts<'_> {
 
 fn write_wasm_plugin(dir: &Path, opts: &MockPluginOpts<'_>) {
     let descriptor = format!(
-        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"supports_build":true,"output_extension":"wasm","package_omit_local_providers":{},"package_compact_hir":{},"host_float_widen":{},"supports_rational":{},"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
+        r#"{{"protocol_version":1,"target":"wasm","supports_package":true,"supports_build":true,"output_extension":"wasm","package_omit_local_providers":{},"package_compact_hir":{},"host_float_widen":{},"supports_rational":{},"package_module_digests":{},"input_tiers":[{{"tier":"hir","schema_version":{}}}]}}"#,
         opts.omit_local,
         opts.compact_hir,
         opts.host_float_widen,
         opts.supports_rational,
+        opts.package_module_digests,
         radix_hir_fhir::SCHEMA_VERSION
     );
     let dump = opts.dump_dir.map_or_else(String::new, |path| {
@@ -823,5 +826,160 @@ fn m8_transport_reuse_scenarios_match_fresh_builds_byte_for_byte() {
         &full_edit_reused_dump,
         &full_edit_fresh_dump,
         "full carriage leaf_sel edit",
+    );
+}
+
+fn load_module_digests(dump_dir: &Path) -> BTreeMap<String, Option<String>> {
+    let meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dump_dir.join("package.json")).unwrap()).unwrap();
+    meta["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|module| {
+            let source = module["source"].as_str().unwrap().to_owned();
+            let digest = module
+                .get("module_digest")
+                .map(|value| value.as_str().unwrap().to_owned());
+            (source, digest)
+        })
+        .collect()
+}
+
+#[test]
+fn module_digest_ipc_is_capability_negotiated_and_stable_across_leaf_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin_dir = dir.path().join("bin");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    let (vendor_home, pkg) = build_m8_fixture(dir.path());
+
+    // 1. Cold run with legacy plugin (package_module_digests=false): omits module_digest.
+    let legacy_cold_dump = dir.path().join("dump-legacy-cold");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            dump_dir: Some(&legacy_cold_dump),
+            ..Default::default()
+        },
+    );
+    let legacy_cold = run_emit(
+        &plugin_dir,
+        &vendor_home,
+        &pkg,
+        &dir.path().join("legacy-cold.json"),
+        true,
+    );
+    assert_eq!(legacy_cold["ir_cache"]["generations_published"], 1);
+    let legacy_cold_digests = load_module_digests(&legacy_cold_dump);
+    assert_eq!(legacy_cold_digests.len(), 8);
+    assert!(legacy_cold_digests.values().all(Option::is_none));
+
+    // 2. Exact hit with modern plugin (package_module_digests=true): still hits & exposes digests.
+    let modern_hit_dump = dir.path().join("dump-modern-hit");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            package_module_digests: true,
+            dump_dir: Some(&modern_hit_dump),
+            ..Default::default()
+        },
+    );
+    let modern_hit = run_emit(
+        &plugin_dir,
+        &vendor_home,
+        &pkg,
+        &dir.path().join("modern-hit.json"),
+        true,
+    );
+    assert_eq!(modern_hit["ir_cache"]["exact_hits"], 1);
+    let base_digests = load_module_digests(&modern_hit_dump);
+    assert_eq!(base_digests.len(), 8);
+    for (source, digest) in &base_digests {
+        let hex = digest
+            .as_deref()
+            .unwrap_or_else(|| panic!("missing module_digest for {source}"));
+        assert_eq!(hex.len(), 64, "{source}: {hex}");
+        assert!(
+            hex.bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "{source}: {hex}"
+        );
+    }
+
+    // 3. Exact hit back with legacy plugin: still hits & omits module_digest completely.
+    let legacy_hit_dump = dir.path().join("dump-legacy-hit");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            package_module_digests: false,
+            dump_dir: Some(&legacy_hit_dump),
+            ..Default::default()
+        },
+    );
+    let legacy_hit = run_emit(
+        &plugin_dir,
+        &vendor_home,
+        &pkg,
+        &dir.path().join("legacy-hit.json"),
+        true,
+    );
+    assert_eq!(legacy_hit["ir_cache"]["exact_hits"], 1);
+    assert!(
+        load_module_digests(&legacy_hit_dump)
+            .values()
+            .all(Option::is_none)
+    );
+
+    // 4. Leaf edit with modern plugin: only src/core/leaf.fab digest changes; 7 unchanged keep exact digest.
+    replace_once(&pkg.join("src/core/leaf.fab"), "return 13", "return 14");
+    let modern_leaf_dump = dir.path().join("dump-modern-leaf");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            package_module_digests: true,
+            dump_dir: Some(&modern_leaf_dump),
+            ..Default::default()
+        },
+    );
+    let modern_leaf = run_emit(
+        &plugin_dir,
+        &vendor_home,
+        &pkg,
+        &dir.path().join("modern-leaf.json"),
+        true,
+    );
+    assert_eq!(modern_leaf["ir_cache"]["exact_hits"], 0);
+    let after_digests = load_module_digests(&modern_leaf_dump);
+    assert_eq!(after_digests.len(), 8);
+    let mut changed = Vec::new();
+    for (source, after) in &after_digests {
+        assert!(after.is_some(), "missing module_digest for {source}");
+        if base_digests.get(source) != Some(after) {
+            changed.push(source.clone());
+        }
+    }
+    assert_eq!(changed, vec!["src/core/leaf.fab".to_owned()]);
+
+    // 5. FABER_IR_CACHE disabled: remains opt-in and omits module_digest even when negotiated.
+    let disabled_dump = dir.path().join("dump-disabled");
+    write_wasm_plugin(
+        &plugin_dir,
+        &MockPluginOpts {
+            package_module_digests: true,
+            dump_dir: Some(&disabled_dump),
+            ..Default::default()
+        },
+    );
+    let _ = run_emit(
+        &plugin_dir,
+        &vendor_home,
+        &pkg,
+        &dir.path().join("disabled.json"),
+        false,
+    );
+    assert!(
+        load_module_digests(&disabled_dump)
+            .values()
+            .all(Option::is_none)
     );
 }

@@ -516,3 +516,19 @@ fn persisted_module_entry_omits_absent_evidence_and_round_trips_present_evidence
     let decoded_none: PersistedModuleEntry = serde_json::from_str(&json_none).unwrap();
     assert_eq!(decoded_none.transport_reuse, None);
 }
+
+#[test]
+fn verified_digest_returns_digest_only_when_valid_and_unmodified() {
+    let key = sample_key("src/a.fab", "a.fab");
+    let evidence = TransportReuseEvidence::build(key.clone()).unwrap();
+    assert_eq!(evidence.verified_digest(), Some(&evidence.key_digest));
+    assert_eq!(evidence.key_digest, key.compute_digest());
+
+    let mut tampered_digest = evidence.clone();
+    tampered_digest.key_digest = Sha256Hex::of_bytes(b"tampered");
+    assert_eq!(tampered_digest.verified_digest(), None);
+
+    let mut invalid_key = evidence;
+    invalid_key.key.schema_version = TRANSPORT_REUSE_SCHEMA_VERSION + 1;
+    assert_eq!(invalid_key.verified_digest(), None);
+}

@@ -1624,6 +1624,19 @@ fn prepare_with_options_inner(
             ));
         }
         #[cfg(feature = "hir-fhir")]
+        let expose_module_digests = transport_reuse
+            .as_deref()
+            .is_some_and(super::ir_cache_driver::TransportReuseSession::expose_module_digests);
+        #[cfg(feature = "hir-fhir")]
+        let module_digest = if expose_module_digests {
+            module_transport_reuse
+                .as_ref()
+                .and_then(radix::program::ir_cache::TransportReuseEvidence::verified_digest)
+                .map(|digest| digest.as_str().to_owned())
+        } else {
+            None
+        };
+        #[cfg(feature = "hir-fhir")]
         if capture_enabled {
             collect_observed_hir_imports(
                 &node.path,
@@ -1642,13 +1655,18 @@ fn prepare_with_options_inner(
                     .and_then(|pkg| pkg.modules.remove(&source)),
             });
         }
+        let mut record = serde_json::json!({
+            "source": source, "segments": id.segments,
+            "document": document, "imports": imports, "providers": providers,
+        });
+        #[cfg(feature = "hir-fhir")]
+        if let Some(digest) = module_digest {
+            record["module_digest"] = serde_json::json!(digest);
+        }
         modules.push(ModuleDocument {
             #[cfg(feature = "run")]
             path: node.path.clone(),
-            record: serde_json::json!({
-                "source": source, "segments": id.segments,
-                "document": document, "imports": imports, "providers": providers,
-            }),
+            record,
             name: document,
             tiers,
         });
@@ -1817,6 +1835,7 @@ pub(super) fn prepare_from_incremental_package(
     target: &str,
     supports_rational: bool,
     hir_layout: PackageHirLayout,
+    expose_module_digests: bool,
     mut cache_capture: Option<&mut super::ir_cache_driver::PreparedCacheCapture>,
     mut transport_reuse: Option<&mut super::ir_cache_driver::TransportReuseSession>,
 ) -> Result<tempfile::TempDir, Failure> {
@@ -1948,7 +1967,7 @@ pub(super) fn prepare_from_incremental_package(
                 Vec::new()
             };
 
-        match node {
+        let module_digest = match node {
             IncrementalPackageNode::Skipped(skipped)
             | IncrementalPackageNode::ReloadedLazy(skipped) => {
                 let bytes =
@@ -1967,6 +1986,15 @@ pub(super) fn prepare_from_incremental_package(
                 write_result?;
                 phase_counts::record_document_write(doc_bytes);
                 phase_counts::record_ir_cache_transport_reused();
+
+                let digest = if expose_module_digests {
+                    skipped
+                        .transport_reuse
+                        .verified_digest()
+                        .map(|digest| digest.as_str().to_owned())
+                } else {
+                    None
+                };
 
                 if capture_enabled {
                     if skipped.artifact.payload_digest.encoding != expected_encoding {
@@ -1989,6 +2017,7 @@ pub(super) fn prepare_from_incremental_package(
                         frontend_skip: Some(skipped.evidence.clone()),
                     });
                 }
+                digest
             }
             IncrementalPackageNode::Analyzed(analyzed) => {
                 let omitted = omitted_spellings_for_analyzed_node(
@@ -2088,6 +2117,15 @@ pub(super) fn prepare_from_incremental_package(
                 pending_bytes.release(doc_bytes);
                 let expected_digest = write_result?;
 
+                let digest = if expose_module_digests {
+                    module_transport_reuse
+                        .as_ref()
+                        .and_then(radix::program::ir_cache::TransportReuseEvidence::verified_digest)
+                        .map(|digest| digest.as_str().to_owned())
+                } else {
+                    None
+                };
+
                 if capture_enabled {
                     collect_observed_hir_imports(
                         &analyzed.path,
@@ -2104,13 +2142,18 @@ pub(super) fn prepare_from_incremental_package(
                         frontend_skip: incremental.fresh_evidence.get(&analyzed.path).cloned(),
                     });
                 }
+                digest
             }
-        }
+        };
 
-        module_records.push(serde_json::json!({
+        let mut record = serde_json::json!({
             "source": source, "segments": id.segments,
             "document": document, "imports": imports, "providers": providers,
-        }));
+        });
+        if let Some(digest) = module_digest {
+            record["module_digest"] = serde_json::json!(digest);
+        }
+        module_records.push(record);
     }
 
     let metadata = serde_json::json!({

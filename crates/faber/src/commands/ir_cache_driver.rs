@@ -295,6 +295,7 @@ pub(super) struct TransportReuseSession {
     init_mode: HirInitMode,
     supports_rational: bool,
     carriage_mode: ProviderCarriageMode,
+    expose_module_digests: bool,
     provider_digest_memo: BTreeMap<usize, String>,
 }
 
@@ -356,8 +357,15 @@ impl TransportReuseSession {
             init_mode: HirInitMode::Eager,
             supports_rational: caps.supports_rational,
             carriage_mode: ProviderCarriageMode::OmitCarried,
+            expose_module_digests: caps.package_module_digests,
             provider_digest_memo: BTreeMap::new(),
         })
+    }
+
+    /// Whether negotiated capabilities opted into exposing `module_digest` in `package.json`.
+    #[must_use]
+    pub(super) const fn expose_module_digests(&self) -> bool {
+        self.expose_module_digests
     }
 
     /// Compute complete [`TransportReuseEvidence`] for one freshly analyzed module.
@@ -847,7 +855,11 @@ pub(super) fn try_serve_exact_hit_with_config(
             rendered_diagnostics,
             ..
         } => {
-            let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
+            let transport_spec = match build_transport_spec(
+                &pinned,
+                &metadata.admission_record,
+                ctx.caps.package_module_digests,
+            ) {
                 Ok(spec) => spec,
                 Err(reason) => {
                     drop(pinned);
@@ -914,7 +926,11 @@ pub(super) fn try_serve_exact_hit_or_output(
         };
     }
 
-    let transport_spec = match build_transport_spec(&pinned, &metadata.admission_record) {
+    let transport_spec = match build_transport_spec(
+        &pinned,
+        &metadata.admission_record,
+        ctx.caps.package_module_digests,
+    ) {
         Ok(spec) => spec,
         Err(reason) => {
             drop(pinned);
@@ -2046,6 +2062,7 @@ fn check_cached_output_collisions(
 fn build_transport_spec(
     pinned: &radix::program::ir_cache::PinnedGeneration,
     record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+    expose_module_digests: bool,
 ) -> Result<TransportPackageSpec, String> {
     let manifest = pinned.manifest();
     let mut modules = Vec::with_capacity(record.manifest_metadata.modules.len());
@@ -2080,6 +2097,15 @@ fn build_transport_spec(
                 visibility: provider.visibility.clone(),
             })
             .collect();
+        let module_digest = if expose_module_digests {
+            entry
+                .transport_reuse
+                .as_ref()
+                .and_then(|evidence| evidence.verified_digest())
+                .map(|digest| digest.as_str().to_owned())
+        } else {
+            None
+        };
         modules.push(StagedModuleSpec {
             source: entry.source.clone(),
             segments: entry.segments.clone(),
@@ -2087,6 +2113,7 @@ fn build_transport_spec(
             artifact: artifact.clone(),
             imports,
             providers,
+            module_digest,
         });
     }
     Ok(TransportPackageSpec {
