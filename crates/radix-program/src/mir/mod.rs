@@ -47,6 +47,8 @@ pub(crate) mod link;
 /// Per-unit lowering and coherent merge of program identities, arenas, and side tables.
 pub(crate) mod lower;
 #[doc(hidden)]
+pub use lower::take_local_host_mir_cache_hits;
+#[doc(hidden)]
 pub use lower::take_local_host_mir_lowering_calls;
 #[doc(hidden)]
 pub use lower::take_mir_section_cache_hits;

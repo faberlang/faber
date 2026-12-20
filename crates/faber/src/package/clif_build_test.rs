@@ -313,6 +313,7 @@ fn lock_clif_host_mir_counters() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = radix::program::mir::take_mir_section_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_cache_hits();
     let _ = radix::program::mir::take_local_host_mir_lowering_calls();
     guard
 }
@@ -379,8 +380,9 @@ fn compile_link_run_clif(
     out_dir: &Path,
     stem: &str,
     host_mir_cache: Option<&radix::program::ir_cache::HostMirCacheContext<'_>>,
-) -> (String, Option<i32>, usize, usize) {
+) -> (String, Option<i32>, usize, usize, usize) {
     let _ = radix::program::mir::take_mir_section_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_cache_hits();
     let _ = radix::program::mir::take_local_host_mir_lowering_calls();
     let config = radix::module::driver::Config::default()
         .with_target(radix::module::codegen::Target::MirClif)
@@ -392,7 +394,8 @@ fn compile_link_run_clif(
         &[],
         host_mir_cache,
     );
-    let hits = radix::program::mir::take_mir_section_cache_hits();
+    let section_hits = radix::program::mir::take_mir_section_cache_hits();
+    let hits = radix::program::mir::take_local_host_mir_cache_hits();
     let lowers = radix::program::mir::take_local_host_mir_lowering_calls();
     assert!(
         result
@@ -432,6 +435,7 @@ fn compile_link_run_clif(
         run.status.code(),
         hits,
         lowers,
+        section_hits,
     )
 }
 
@@ -561,30 +565,36 @@ main {
     let entry = pkg_root.join("src").join("main.fab");
     fs::write(&entry, main_source).expect("write main.fab");
 
-    let (clean_out, clean_code, baseline_hits, _) =
+    let (clean_out, clean_code, baseline_hits, _, baseline_section_hits) =
         compile_link_run_clif(&entry, &dir.join("out-clean-v1"), "diamond-clean", None);
+    assert_eq!(baseline_hits, 0);
 
     let cache = open_host_mir_cache(&cache_root);
     let ctx = host_mir_cache_ctx(&cache, &pkg_root);
-    let (cold_out, cold_code, cold_hits, cold_lowers) =
+    let (cold_out, cold_code, cold_hits, cold_lowers, cold_section_hits) =
         compile_link_run_clif(&entry, &dir.join("out-cold"), "diamond-cold", Some(&ctx));
-    assert_eq!(cold_hits - baseline_hits, 0);
+    assert_eq!(cold_hits, 0);
+    assert_eq!(cold_section_hits, baseline_section_hits);
     assert_eq!(cold_lowers, 3);
     assert_eq!((cold_out, cold_code), (clean_out.clone(), clean_code));
 
     // Edit only shared.fab body -> shared lowers freshly, left + right reuse cached MIR.
     let shared_v2 = shared_v1.replace("item.base * 2", "item.base * 3 + 1");
     fs::write(&shared_path, shared_v2).expect("update shared.fab body");
-    let (clean_v2_out, clean_v2_code, baseline_v2_hits, _) =
+    let (clean_v2_out, clean_v2_code, baseline_v2_hits, _, baseline_v2_section_hits) =
         compile_link_run_clif(&entry, &dir.join("out-clean-v2"), "diamond-clean-v2", None);
-    let (mixed_out, mixed_code, mixed_hits, mixed_lowers) =
+    assert_eq!(baseline_v2_hits, 0);
+    let (mixed_out, mixed_code, mixed_hits, mixed_lowers, mixed_section_hits) =
         compile_link_run_clif(&entry, &dir.join("out-mixed"), "diamond-mixed", Some(&ctx));
-    let local_mixed_hits = mixed_hits - baseline_v2_hits;
-    assert!(
-        local_mixed_hits >= 1,
-        "expected cached sibling reuse, got {local_mixed_hits} local hits"
+    assert_eq!(
+        mixed_section_hits, baseline_v2_section_hits,
+        "local host MIR hits must not inflate precompiled Norma section hits"
     );
-    assert_eq!(local_mixed_hits, 2);
+    assert!(
+        mixed_hits >= 1,
+        "expected cached sibling reuse, got {mixed_hits} local hits"
+    );
+    assert_eq!(mixed_hits, 2);
     assert_eq!(mixed_lowers, 1);
     assert_ne!(
         mixed_out, clean_out,
@@ -702,34 +712,36 @@ main {
 
     let cache = open_host_mir_cache(&cache_root);
     let ctx = host_mir_cache_ctx(&cache, &pkg_root);
-    let (v1_out, v1_code, _, _) =
+    let (v1_out, v1_code, _, _, _) =
         compile_link_run_clif(&entry, &dir.join("out-v1"), "reorder-v1", Some(&ctx));
     assert_eq!(v1_out, "49\n17\n3\n62\n");
     assert_eq!(v1_code, Some(0));
 
     // Reorder functions, enum variants, and struct fields in provider.fab.
     fs::write(&provider_path, provider_v2).expect("write provider v2");
-    let (clean_out, clean_code, baseline_hits, _) =
+    let (clean_out, clean_code, baseline_hits, _, baseline_section_hits) =
         compile_link_run_clif(&entry, &dir.join("out-clean-v2"), "reorder-clean", None);
-    let (cached_out, cached_code, hits, lowers) = compile_link_run_clif(
+    assert_eq!(baseline_hits, 0);
+    let (cached_out, cached_code, hits, lowers, cached_section_hits) = compile_link_run_clif(
         &entry,
         &dir.join("out-cached-v2"),
         "reorder-cached",
         Some(&ctx),
     );
     assert_eq!(
-        hits - baseline_hits,
-        0,
+        hits, 0,
         "reordered declarations must invalidate stale layout/order"
     );
+    assert_eq!(cached_section_hits, baseline_section_hits);
     assert_eq!(lowers, 2);
     assert_eq!((cached_out, cached_code), (clean_out, clean_code));
     assert_eq!(v1_out, "49\n17\n3\n62\n");
 
     // Repeating with the reordered provider hits both cached units and matches output.
-    let (warm_out, warm_code, warm_hits, warm_lowers) =
+    let (warm_out, warm_code, warm_hits, warm_lowers, warm_section_hits) =
         compile_link_run_clif(&entry, &dir.join("out-warm-v2"), "reorder-warm", Some(&ctx));
-    assert_eq!(warm_hits - baseline_hits, 2);
+    assert_eq!(warm_hits, 2);
+    assert_eq!(warm_section_hits, baseline_section_hits);
     assert_eq!(warm_lowers, 0);
     assert_eq!((warm_out, warm_code), (v1_out, v1_code));
 }
@@ -769,8 +781,9 @@ main {
     let entry = pkg_root.join("src").join("main.fab");
     fs::write(&entry, main_source).expect("write main.fab");
 
-    let (clean_out, clean_code, baseline_hits, _) =
+    let (clean_out, clean_code, baseline_hits, _, baseline_section_hits) =
         compile_link_run_clif(&entry, &dir.join("out-clean"), "corrupt-clean", None);
+    assert_eq!(baseline_hits, 0);
     assert_eq!(clean_out, "42\n");
 
     let cache = open_host_mir_cache(&cache_root);
@@ -841,17 +854,255 @@ main {
         )
         .expect("update generation");
 
-    let (recovered_out, recovered_code, recovered_hits, recovered_lowers) = compile_link_run_clif(
-        &entry,
-        &dir.join("out-recovered"),
-        "corrupt-recover",
-        Some(&ctx),
-    );
+    let (recovered_out, recovered_code, recovered_hits, recovered_lowers, recovered_section_hits) =
+        compile_link_run_clif(
+            &entry,
+            &dir.join("out-recovered"),
+            "corrupt-recover",
+            Some(&ctx),
+        );
     assert_eq!(
-        recovered_hits - baseline_hits,
-        0,
+        recovered_hits, 0,
         "poisoned cached MIR must fail closed instead of executing a wrong call"
     );
+    assert_eq!(recovered_section_hits, baseline_section_hits);
     assert_eq!(recovered_lowers, 1);
     assert_eq!((recovered_out, recovered_code), (clean_out, clean_code));
+}
+
+#[test]
+fn clif_ir_cache_env_and_build_identity_fail_closed() {
+    assert_eq!(resolve_ir_cache_mode(None, None), None);
+    assert_eq!(resolve_ir_cache_mode(Some(""), None), None);
+    assert_eq!(resolve_ir_cache_mode(Some("0"), None), None);
+    assert_eq!(resolve_ir_cache_mode(Some("false"), None), None);
+    assert_eq!(resolve_ir_cache_mode(Some("no"), None), None);
+    assert_eq!(resolve_ir_cache_mode(Some("off"), None), None);
+
+    for truthy in ["1", "true", "TRUE", " yes ", "On"] {
+        assert_eq!(
+            resolve_ir_cache_mode(Some(truthy), None),
+            Some(CacheControlMode::Enabled)
+        );
+        assert_eq!(
+            resolve_ir_cache_mode(Some(truthy), Some("0")),
+            Some(CacheControlMode::Enabled)
+        );
+        assert_eq!(resolve_ir_cache_mode(Some(truthy), Some("1")), None);
+        assert_eq!(resolve_ir_cache_mode(Some(truthy), Some(" true ")), None);
+    }
+
+    assert_eq!(resolve_producer_build_identity(None), None);
+    assert_eq!(resolve_producer_build_identity(Some("")), None);
+    assert_eq!(resolve_producer_build_identity(Some("   ")), None);
+    assert_eq!(resolve_producer_build_identity(Some("unknown")), None);
+    assert_eq!(resolve_producer_build_identity(Some("UNKNOWN")), None);
+    assert_eq!(
+        resolve_producer_build_identity(Some("abcdef0123")),
+        Some("git:abcdef0123".to_owned())
+    );
+}
+
+#[test]
+fn clif_mixed_mir_default_object_config_hits_local_cache_and_refuses_kernels() {
+    let _serial = lock_clif_host_mir_counters();
+    let dir = crate::package::test_support::test_temp_dir("clif-default-obj-610");
+    let pkg_root = dir.join("pkg");
+    write_clif_test_manifest(&pkg_root);
+
+    let shared_v1 = r#"+++
+locale = "en"
++++
+
+@ public
+fn double(int x) → int {
+    return x * 2
+}
+"#;
+    let left_source = r#"+++
+locale = "en"
++++
+
+import from "./shared" shared
+
+@ public
+fn left_val(int x) → int {
+    return shared.double(x) + 10
+}
+"#;
+    let right_source = r#"+++
+locale = "en"
++++
+
+import from "./shared" shared
+
+@ public
+fn right_val(int x) → int {
+    return shared.double(x) + 20
+}
+"#;
+    let main_source = r#"+++
+locale = "en"
++++
+
+import from "./left" left
+import from "./right" right
+
+main {
+    print left.left_val(3)
+    print right.right_val(4)
+}
+"#;
+    let shared_path = pkg_root.join("src").join("shared.fab");
+    fs::write(&shared_path, shared_v1).expect("write shared.fab");
+    fs::write(pkg_root.join("src").join("left.fab"), left_source).expect("write left.fab");
+    fs::write(pkg_root.join("src").join("right.fab"), right_source).expect("write right.fab");
+    let entry = pkg_root.join("src").join("main.fab");
+    fs::write(&entry, main_source).expect("write main.fab");
+
+    // Default `Config::default().with_target(MirClif)` leaves `kernel_lowering = Device`.
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif);
+    let cache_root = pkg_root.join(STORE_RELATIVE_ROOT);
+    let cache = open_host_mir_cache(&cache_root);
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
+
+    // Cold build publishes all 3 local sibling modules under `<pkg>/target/faber/ir/v1`.
+    let _ = radix::program::mir::take_mir_section_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_lowering_calls();
+    let cold = radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+        &config,
+        &entry,
+        &crate::package::mir::faber_mir_seams(),
+        &[],
+        Some(&ctx),
+    );
+    assert!(
+        cold.output.is_some(),
+        "unexpected cold diagnostics: {:?}",
+        cold.diagnostics
+    );
+    let cold_section_hits = radix::program::mir::take_mir_section_cache_hits();
+    assert_eq!(radix::program::mir::take_local_host_mir_cache_hits(), 0);
+    assert_eq!(radix::program::mir::take_local_host_mir_lowering_calls(), 3);
+    assert!(cache_root.join("head").is_file() || cache_root.is_dir());
+
+    // Warm repeat hits all 3 local sibling modules without inflating section cache hits.
+    let warm = radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+        &config,
+        &entry,
+        &crate::package::mir::faber_mir_seams(),
+        &[],
+        Some(&ctx),
+    );
+    assert!(
+        warm.output.is_some(),
+        "unexpected warm diagnostics: {:?}",
+        warm.diagnostics
+    );
+    assert_eq!(
+        radix::program::mir::take_mir_section_cache_hits(),
+        cold_section_hits,
+        "local host MIR hits must not inflate precompiled Norma section hits"
+    );
+    assert_eq!(radix::program::mir::take_local_host_mir_cache_hits(), 3);
+    assert_eq!(radix::program::mir::take_local_host_mir_lowering_calls(), 0);
+
+    // Editing only shared.fab relinks 2 cached siblings + 1 freshly lowered unit.
+    fs::write(&shared_path, shared_v1.replace("x * 2", "x * 3 + 1")).expect("edit shared.fab");
+    let mixed = radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+        &config,
+        &entry,
+        &crate::package::mir::faber_mir_seams(),
+        &[],
+        Some(&ctx),
+    );
+    assert!(
+        mixed.output.is_some(),
+        "unexpected mixed diagnostics: {:?}",
+        mixed.diagnostics
+    );
+    assert_eq!(
+        radix::program::mir::take_mir_section_cache_hits(),
+        cold_section_hits,
+        "local host MIR hits must not inflate precompiled Norma section hits"
+    );
+    assert_eq!(radix::program::mir::take_local_host_mir_cache_hits(), 2);
+    assert_eq!(radix::program::mir::take_local_host_mir_lowering_calls(), 1);
+
+    let Some(radix::module::Output::ClifObject(object)) = mixed.output else {
+        panic!("expected ClifObject");
+    };
+    let binary = link_executable(&object.bytes, &dir.join("out-mixed"), "default-obj-mixed")
+        .expect("link mixed executable");
+    let run = Command::new(&binary).output().expect("run mixed binary");
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "20\n33\n");
+
+    // A package containing a `@ kernel` must stay on Device lowering and remain refused.
+    let kernel_pkg = dir.join("kernel-pkg");
+    let kernel_cache_root = kernel_pkg.join(STORE_RELATIVE_ROOT);
+    write_clif_test_manifest(&kernel_pkg);
+    fs::write(
+        kernel_pkg.join("src").join("k.fab"),
+        r#"+++
+locale = "en"
++++
+
+@ public
+@ kernel
+fn add_f32(f32 a, f32 b) → f32 {
+    return a + b
+}
+"#,
+    )
+    .expect("write k.fab");
+    let kernel_entry = kernel_pkg.join("src").join("main.fab");
+    fs::write(
+        &kernel_entry,
+        r#"+++
+locale = "en"
++++
+
+import from "./k" k
+
+main {
+    print k.add_f32(1.0, 2.0)
+}
+"#,
+    )
+    .expect("write kernel main.fab");
+    let kernel_cache = open_host_mir_cache(&kernel_cache_root);
+    let kernel_ctx = host_mir_cache_ctx(&kernel_cache, &kernel_pkg);
+    let _ = radix::program::mir::take_mir_section_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_cache_hits();
+    let _ = radix::program::mir::take_local_host_mir_lowering_calls();
+    let uncached_kernel =
+        radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+            &config,
+            &kernel_entry,
+            &crate::package::mir::faber_mir_seams(),
+            &[],
+            None,
+        );
+    let cached_kernel =
+        radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+            &config,
+            &kernel_entry,
+            &crate::package::mir::faber_mir_seams(),
+            &[],
+            Some(&kernel_ctx),
+        );
+    assert!(uncached_kernel.output.is_none());
+    assert!(
+        cached_kernel.output.is_none(),
+        "kernel package must remain refused even with HostMirCache active"
+    );
+    assert_eq!(radix::program::mir::take_local_host_mir_cache_hits(), 0);
+    assert_eq!(radix::program::mir::take_mir_section_cache_hits(), 0);
+    assert!(
+        !kernel_cache_root.exists(),
+        "kernel package must not populate plain-host MIR cache"
+    );
 }
