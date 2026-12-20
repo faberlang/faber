@@ -62,7 +62,7 @@ import from "mirfixture:detail" detail
 fn hidden(int n) → int { return detail.finish(n) }
 @ public
 fn increment(int n) → int {
-    for range 0 ‥ 4 let i { print i }
+    for range 0 … n let i { print i }
     return hidden(n)
 }
 "#,
@@ -79,9 +79,9 @@ fn increment(int n) → int {
 @ public
 class LocalRecord { let string label }
 @ public
-fn count(LocalRecord record) → int {
+fn count(LocalRecord record, int limit) → int {
     print "sibling-only"
-    for range 0 ‥ 4 let i { print record.label }
+    for range 0 … limit let i { print record.label }
     return 4
 }
 "#,
@@ -95,8 +95,8 @@ import from "mirfixture:math" calc
 class EntryRecord { let int value }
 main {
     let local.LocalRecord input ← local.LocalRecord { label = "caller-only" }
-    let EntryRecord record ← EntryRecord { value = local.count(input) }
-    for range 0 ‥ 4 let i { print calc.increment(record.value) }
+    let EntryRecord record ← EntryRecord { value = local.count(input, 4) }
+    for range 0 … record.value let i { print calc.increment(record.value) }
 }
 "#,
     );
@@ -104,7 +104,24 @@ main {
     for omit_guard in [false, true] {
         let package = prepare(&root, &home, omit_guard);
         assert_eq!(package.modules.len(), 2);
-        assert_eq!(package.providers.len(), 2);
+        let mirfixture_providers: Vec<_> = package
+            .providers
+            .values()
+            .filter(|provider| provider.provider == "mirfixture")
+            .collect();
+        assert_eq!(mirfixture_providers.len(), 2);
+        assert!(
+            package
+                .providers
+                .values()
+                .all(|provider| provider.provider == "mirfixture" || provider.provider == "norma"),
+            "unexpected providers: {:?}",
+            package
+                .providers
+                .values()
+                .map(|p| format!("{}:{}", p.provider, p.segments.join("/")))
+                .collect::<Vec<_>>()
+        );
         let main = &package.modules[&root.join("main.fab")];
         let local_path = root.join("local.fab");
         let local = &package.modules[&local_path];
@@ -151,8 +168,19 @@ main {
         assert_eq!(fields(&main_mir, imported), ["label"]);
         assert_eq!(fields(&local_mir, declaration.definition), ["label"]);
 
-        assert_eq!(main.links.len(), 2);
-        assert_eq!(math.unit.links.len(), 1);
+        let main_non_console_links: Vec<_> = main
+            .links
+            .values()
+            .filter(|link| !link.path.ends_with("console.fab"))
+            .collect();
+        let math_non_console_links: Vec<_> = math
+            .unit
+            .links
+            .values()
+            .filter(|link| !link.path.ends_with("console.fab"))
+            .collect();
+        assert_eq!(main_non_console_links.len(), 2);
+        assert_eq!(math_non_console_links.len(), 1);
         let main_refs: Vec<_> = main_mir
             .program()
             .functions
@@ -205,8 +233,25 @@ fn external_mir_package_round_trips_the_mixed_tier_kernel_fixture() {
     let callee = &package.modules[&root.join("lib.fab")];
     let main_mir = decode_self_contained(&entry.text).unwrap();
     let callee_mir = decode_self_contained(&callee.text).unwrap();
-    assert_eq!(entry.links.len(), 1);
-    let (&definition, link) = entry.links.first_key_value().unwrap();
+    let lib_links: Vec<_> = entry
+        .links
+        .iter()
+        .filter(|(_, link)| link.path == root.join("lib.fab"))
+        .collect();
+    assert_eq!(lib_links.len(), 1);
+    assert!(
+        entry
+            .links
+            .values()
+            .all(|link| link.path == root.join("lib.fab") || link.path.ends_with("console.fab")),
+        "unexpected links: {:?}",
+        entry
+            .links
+            .values()
+            .map(|l| l.path.display().to_string())
+            .collect::<Vec<_>>()
+    );
+    let (&definition, link) = lib_links[0];
     assert_eq!(link.path, root.join("lib.fab"));
     assert!(
         main_mir
@@ -220,7 +265,13 @@ fn external_mir_package_round_trips_the_mixed_tier_kernel_fixture() {
         .function_by_id(MirFunctionId(link.function))
         .unwrap();
     assert_eq!(body.source.unwrap().0, link.definition);
-    assert_eq!(body.params.len(), 3);
+    // Canonical device/lane-form lowering adds the `u32` lane/grid parameter beyond the 3 source params.
+    assert_eq!(body.params.len(), 4);
+    let callee_dump = radix_mir::dump::dump_program(callee_mir.program());
+    assert!(
+        !callee_dump.contains("tensor_get") && !callee_dump.contains("tensor_set"),
+        "canonical kernel MIR must use lane form:\n{callee_dump}"
+    );
 }
 
 #[test]
@@ -236,8 +287,25 @@ fn external_mir_package_links_siblings_that_supply_constants() {
     let symbols = entry_mir.validation().interner.as_interner().unwrap();
     assert!(symbols.lookup("const ½ x² …").is_some());
     assert!(symbols.lookup("literal ﬁ x² …").is_none());
-    assert_eq!(entry.links.len(), 2);
-    for link in entry.links.values() {
+    let words_links: Vec<_> = entry
+        .links
+        .values()
+        .filter(|link| link.path == root.join("words.fab"))
+        .collect();
+    assert_eq!(words_links.len(), 2);
+    assert!(
+        entry
+            .links
+            .values()
+            .all(|link| link.path == root.join("words.fab") || link.path.ends_with("console.fab")),
+        "unexpected links: {:?}",
+        entry
+            .links
+            .values()
+            .map(|l| l.path.display().to_string())
+            .collect::<Vec<_>>()
+    );
+    for link in words_links {
         assert_eq!(link.path, root.join("words.fab"));
         let function = words_mir
             .function_by_id(MirFunctionId(link.function))
@@ -504,4 +572,68 @@ main {
             );
         }
     }
+}
+
+#[test]
+fn mir_output_for_source_uses_canonical_kernel_posture() {
+    use radix_mir::dump::dump_program;
+    use radix_module::driver::{DeviceMode, split_frontmatter};
+    use radix_module::services::mir_output_for_source_with_arena;
+
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+@ kernel
+@ public
+fn scale(tf32[8] a, mut tf32[8] out) → void {
+    for from a at [i] thread lane let value {
+        out[i] ← value * 2.0
+    }
+}
+
+main {
+    let tf32[8] a ← tf32[8] {}.fill(1.5)
+    mut tf32[8] out ← tf32[8] {}
+    scale(a, mut out)
+}
+"#;
+    let explicit = mir_output_for_source_with_arena(
+        "main.fab",
+        source,
+        Config::default()
+            .with_dev_locale_root()
+            .with_device_mode(DeviceMode::Explicit),
+        false,
+        true,
+    )
+    .expect("explicit mode MIR");
+    let eligible = mir_output_for_source_with_arena(
+        "main.fab",
+        source,
+        Config::default()
+            .with_dev_locale_root()
+            .with_device_mode(DeviceMode::Eligible),
+        false,
+        true,
+    )
+    .expect("eligible mode MIR");
+    let host_config = mir_output_for_source_with_arena(
+        "main.fab",
+        source,
+        Config::default().with_dev_locale_root().with_host_kernels(),
+        false,
+        true,
+    )
+    .expect("host config MIR");
+    assert_eq!(explicit, eligible);
+    assert_eq!(explicit, host_config);
+
+    let split = split_frontmatter(&explicit).unwrap();
+    let mir = decode_self_contained(split.mir_section().unwrap().content).unwrap();
+    let dump = dump_program(mir.program());
+    assert!(
+        !dump.contains("tensor_get") && !dump.contains("tensor_set"),
+        "canonical single-unit MIR must use lane form:\n{dump}"
+    );
 }
