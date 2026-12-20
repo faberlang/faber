@@ -1,0 +1,714 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Verifies the expanded and unexpanded time-core 0.1.9 calendar LLBC fixtures.
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:value"
+
+const int MAX_TRACKED_BYTES = 262144
+
+const string PATH_DAYS_IN_YEAR = "time_core::util::days_in_year"
+
+const string PATH_IS_LEAP_YEAR = "time_core::util::is_leap_year"
+
+const string PATH_UNSIGNED_ABS = "core::num::<i64>::unsigned_abs"
+
+const string PATH_WRAPPING_MUL = "core::num::<u64>::wrapping_mul"
+
+const list<string> REQUIRED_COMPLETE = ["time_core::util::days_in_year", "time_core::util::is_leap_year", "core::num::<i64>::unsigned_abs", "core::num::<u64>::wrapping_mul"]
+
+const list<string> OPAQUE_IN_UNEXPANDED = ["core::num::<i64>::unsigned_abs", "core::num::<u64>::wrapping_mul"]
+
+class ItemRecord {
+    let string path
+    let int def_id
+    let string status
+    let string reason
+    let bool is_local
+    let string opacity
+    let string body_kind
+    let bool has_body
+    let string src_kind
+    let list<string> inputs
+    let string output
+    let list<int> call_ids
+}
+
+fn fail(string msg) → never {
+    do {
+        console.warn_line("FAIL: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn check(bool cond, string msg) → void {
+    if ¬ cond then fail(msg)
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail("failed reading §: §"(path, err))
+    }
+}
+
+fn read_bytes_len(string path) → int {
+    do {
+        let list<b8> raw ← fs.read_bytes(path)
+        return raw.length()
+    }
+    catch err {
+        fail("failed reading bytes of §: §"(path, err))
+    }
+}
+
+fn sha256_file(string path) → string {
+    do {
+        let list<b8> raw ← fs.read_bytes(path)
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        fail("sha256 failed for §: §"(path, err))
+    }
+}
+
+fn sha256_text(string text) → string {
+    do {
+        let list<b8> raw ↤ text
+        let list<b8> digest ← crypto.digest<via sha256>(raw)
+        return encoding.hex(digest)
+    }
+    catch err {
+        fail("sha256 failed: §"(err))
+    }
+}
+
+fn parse_doc(string text, string label) → value {
+    do {
+        let json doc ← json.parse(text)
+        return doc ↦ value
+    }
+    catch err {
+        fail("failed parsing JSON for §: §"(label, err))
+    }
+}
+
+fn has_key(value obj, string key) → bool {
+    if obj ⊭ map<string, value> then return false
+
+    let map<string, value> m ↤ obj ⊥ empty
+    return m.has(key)
+}
+
+fn get_str(value obj, string key) → string {
+    return value.get(obj, key) ↦ string ⊥ ""
+}
+
+fn get_int(value obj, string key) → int {
+    return value.get(obj, key) ↦ int ⊥ -1
+}
+
+fn get_bool(value obj, string key) → bool {
+    return value.get(obj, key) ↦ bool ⊥ false
+}
+
+fn find_str(value obj, string path) → string {
+    return value.find(obj, path) ↦ string ⊥ ""
+}
+
+fn find_int(value obj, string path) → int {
+    return value.find(obj, path) ↦ int ⊥ -1
+}
+
+fn scalar_name(string raw) → string {
+    switch raw {
+        case "Bool" {
+            return "bool"
+        }
+        case "I32" {
+            return "i32"
+        }
+        case "I64" {
+            return "i64"
+        }
+        case "U16" {
+            return "u16"
+        }
+        case "U32" {
+            return "u32"
+        }
+        case "U64" {
+            return "u64"
+        }
+        default {
+            return raw
+        }
+    }
+}
+
+fn format_integer_type(value ig) → string {
+    if has_key(ig, "Signed") then return scalar_name(get_str(ig, "Signed"))
+
+    if has_key(ig, "Unsigned") then return scalar_name(get_str(ig, "Unsigned"))
+
+    return "<int>"
+}
+
+fn format_scalar_type(value ty) → string {
+    let value inner ← when has_key(ty, "Untagged") then value.get(ty, "Untagged") else ty
+
+    if has_key(inner, "Scalar") {
+        let value sc ← value.get(inner, "Scalar")
+
+        if sc ⊨ string then return scalar_name(sc ↦ string ⊥ "")
+
+        if has_key(sc, "Integer") then return format_integer_type(value.get(sc, "Integer"))
+    }
+
+    if has_key(inner, "Ref") {
+        let value ref_parts ← value.get(inner, "Ref")
+
+        if ref_parts ⊨ list<value> {
+            let value target ← value.get_index(ref_parts, 1)
+            let string mut_kind ← value.get_index(ref_parts, 2) ↦ string ⊥ "Shared"
+            let string prefix ← when mut_kind ≡ "Mut" then "&mut " else "&"
+            return "§"(prefix) + format_scalar_type(target)
+        }
+    }
+
+    return "<type>"
+}
+
+fn format_impl_elem(value impl_val) → string {
+    if has_key(impl_val, "Ty") {
+        return "<§>"(format_scalar_type(value.find(impl_val, "Ty.skip_binder")))
+    }
+
+    if has_key(impl_val, "Trait") {
+        let value ty ← value.find(impl_val, "Trait.impl_trait.Untagged.skip_binder.generics.types.0")
+        let int trait_id ← find_int(impl_val, "Trait.impl_trait.Untagged.skip_binder.id")
+        let string trait_name ← when trait_id ≡ 2 then "core::clone::Clone" else "trait#§"(trait_id)
+        return "<§ as §>"(format_scalar_type(ty), trait_name)
+    }
+
+    return "<impl>"
+}
+
+fn resolve_name_path(value name_node) → string {
+    mut list<string> parts ← []
+    mut value cur ← name_node
+
+    for ∞ while cur ⊭ none and has_key(cur, "Untagged") {
+        let value inner ← value.get(cur, "Untagged")
+        let value elem ← value.get(inner, "elem")
+
+        if has_key(elem, "Ident") {
+            parts.append(find_str(elem, "Ident.0"))
+        }
+        elif has_key(elem, "Impl") {
+            parts.append(format_impl_elem(value.get(elem, "Impl")))
+        }
+        elif has_key(elem, "Disambiguator") {
+            parts.append("#§"(get_int(elem, "Disambiguator")))
+        }
+        else {
+            parts.append("<elem>")
+        }
+
+        cur ← value.get(inner, "parent")
+    }
+
+    mut list<string> reversed ← []
+    mut int idx ← parts.length() - 1
+
+    for ∞ while idx ≽ 0 {
+        reversed.append(parts[idx])
+        idx ← idx - 1
+    }
+
+    return reversed.join("::")
+}
+
+fn collect_call_ids_block(value block, mut list<int> out) → void {
+    let value stmts_val ← value.get(block, "statements")
+
+    if stmts_val ⊭ list<value> then return
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    for from stmts let stmt {
+        let value kind ← value.get(stmt, "kind")
+
+        if has_key(kind, "Call") {
+            let value fid ← value.find(kind, "Call.call.func.Regular.kind.Fun")
+
+            if fid ⊨ int {
+                let int id ← fid ↦ int ⊥ -1
+
+                if ¬ out.contains(id) then out.append(id)
+            }
+        }
+        elif has_key(kind, "Switch") {
+            let value branches_val ← value.find(kind, "Switch.branches")
+
+            if branches_val ⊨ list<value> {
+                let list<value> branches ↤ branches_val ⊥ []
+
+                for from branches let br {
+                    collect_call_ids_block(br, mut out)
+                }
+            }
+        }
+    }
+}
+
+fn decode_src_kind(value src_val) → string {
+    if src_val ⊨ string then return src_val ↦ string ⊥ ""
+
+    if has_key(src_val, "InherentImpl") then return "InherentImpl"
+
+    if has_key(src_val, "TraitImpl") then return "TraitImpl"
+
+    return ""
+}
+
+fn decode_inputs(value ok) → list<string> {
+    let value inputs_val ← value.find(ok, "signature.inputs")
+
+    if inputs_val ⊭ list<value> then return []
+
+    let list<value> in_list ↤ inputs_val ⊥ []
+    mut list<string> inputs ← []
+
+    for from in_list let ty {
+        inputs.append(format_scalar_type(ty))
+    }
+
+    return inputs
+}
+
+fn validate_structured_body(value body_val, string path) → list<int> ⇥ string {
+    let value body_block ← value.find(body_val, "Structured.body")
+
+    if body_block ⊭ map<string, value> or ¬ has_key(body_block, "statements") then throw "malformed Structured body for § (missing body.statements)"(path)
+
+    let value stmts_val ← value.get(body_block, "statements")
+
+    if stmts_val ⊭ list<value> then throw "malformed Structured body for § (body.statements is not an array)"(path)
+
+    let list<value> stmts ↤ stmts_val ⊥ []
+
+    if stmts.length() ≡ 0 then throw "malformed Structured body for § (empty body.statements)"(path)
+
+    mut list<int> call_ids ← []
+    collect_call_ids_block(body_block, mut call_ids)
+    return call_ids
+}
+
+fn decode_ok_item(value ok) → ItemRecord ⇥ string {
+    let int def_id ← get_int(ok, "def_id")
+    let value item_meta ← value.get(ok, "item_meta")
+    let string path ← resolve_name_path(value.get(item_meta, "name"))
+
+    if path.length() ≡ 0 then throw "resolved empty path for def_id §"(def_id)
+
+    let value body_val ← value.get(ok, "body")
+    mut string body_kind ← ""
+    mut bool has_body ← false
+    mut list<int> call_ids ← []
+
+    if body_val ⊨ string {
+        body_kind ← body_val ↦ string ⊥ ""
+    }
+    elif has_key(body_val, "Structured") {
+        call_ids ← validate_structured_body(body_val, path)
+        body_kind ← "Structured"
+        has_body ← true
+    }
+    else {
+        throw "unsupported or malformed body for §"(path)
+    }
+
+    return ItemRecord { path ← path, def_id ← def_id, status ← "ok", reason ← "", is_local ← get_bool(item_meta, "is_local"), opacity ← get_str(item_meta, "opacity"), body_kind ← body_kind, has_body ← has_body, src_kind ← decode_src_kind(value.get(ok, "src")), inputs ← decode_inputs(ok), output ← format_scalar_type(value.find(ok, "signature.output")), call_ids ← call_ids }
+}
+
+fn build_live_inventory(value llbc_val) → map<string, ItemRecord> ⇥ string {
+    if llbc_val ⊭ map<string, value> then throw "LLBC root must be an object"
+
+    let value funs_val ← value.find(llbc_val, "translated.fun_decls")
+
+    if funs_val ⊭ list<value> then throw "LLBC missing translated.fun_decls array"
+
+    let list<value> funs ↤ funs_val ⊥ []
+    mut map<string, ItemRecord> items ← empty
+
+    for from funs let entry {
+        if has_key(entry, "Err") {
+            let value err ← value.get(entry, "Err")
+            let string path ← resolve_name_path(value.get(err, "name"))
+            let int err_id ← items.length()
+            items.put(path, ItemRecord { path ← path, def_id ← err_id, status ← "err", reason ← get_str(err, "reason"), is_local ← false, opacity ← "", body_kind ← "", has_body ← false, src_kind ← "", inputs ← [], output ← "", call_ids ← [] })
+            continue
+        }
+
+        if ¬ has_key(entry, "Ok") then throw "fun_decls entry is neither Ok nor Err"
+
+        let ItemRecord rec ← decode_ok_item(value.get(entry, "Ok"))
+        items.put(rec.path, rec)
+    }
+
+    return items
+}
+
+fn validate_complete_calendar_llbc(value llbc_val) → map<string, ItemRecord> ⇥ string {
+    let map<string, ItemRecord> items ← build_live_inventory(llbc_val)
+
+    for from REQUIRED_COMPLETE let req_path {
+        if ¬ items.has(req_path) then throw "missing required calendar function: §"(req_path)
+
+        let ItemRecord rec ← items[req_path]
+
+        if rec.status ≢ "ok" then throw "required calendar function is not Ok: §"(req_path)
+
+        if ¬ rec.has_body or rec.body_kind ≢ "Structured" then throw "required calendar function lacks Structured body: § (got §)"(req_path, rec.body_kind)
+
+        if rec.opacity ≢ "Transparent" then throw "required calendar function is not Transparent: § (got §)"(req_path, rec.opacity)
+    }
+
+    return items
+}
+
+fn id_to_path_map(map<string, ItemRecord> items) → map<int, string> {
+    mut map<int, string> out ← empty
+
+    for from items.keys() let path {
+        let ItemRecord rec ← items[path]
+        out.put(rec.def_id, path)
+    }
+
+    return out
+}
+
+fn list_eq(list<string> a, list<string> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    mut int i ← 0
+
+    for ∞ while i ≺ a.length() {
+        if a[i] ≢ b[i] then return false
+
+        i ← i + 1
+    }
+
+    return true
+}
+
+fn string_list_from_value(value v) → list<string> {
+    if v ⊭ list<value> then return []
+
+    let list<value> items ↤ v ⊥ []
+    mut list<string> out ← []
+
+    for from items let item {
+        out.append(item ↦ string ⊥ "")
+    }
+
+    return out
+}
+
+fn verify_text_clean(string raw_text, string label, string home_dir, string home_root, string temp_dir) → void {
+    check(¬ raw_text.contains(home_dir), "§ leaked home directory path"(label))
+    check(¬ raw_text.contains(home_root), "§ leaked home parent directory path"(label))
+    check(¬ raw_text.contains(temp_dir), "§ leaked temp directory path"(label))
+    check(¬ raw_text.contains("pub const fn days_in_year"), "§ leaked Rust source"(label))
+    check(¬ raw_text.contains("pub const fn is_leap_year"), "§ leaked Rust source"(label))
+    check(¬ raw_text.contains("hueffner.de"), "§ leaked source comment"(label))
+}
+
+fn verify_fun_meta_stripped(value fn_entry, string label) → void {
+    if ¬ has_key(fn_entry, "Ok") then return
+
+    let value meta ← value.find(fn_entry, "Ok.item_meta")
+    check(value.get(meta, "source_text") ⊨ none, "§ has non-null item_meta.source_text"(label))
+    let value comments ← value.find(meta, "attr_info.comments")
+    let bool comments_empty ← comments ⊨ none or (comments ⊨ list<value> and (comments ↦ list<value> ⊥ []).length() ≡ 0)
+    check(comments_empty, "§ has non-empty attr_info.comments"(label))
+    let value attrs_val ← value.find(meta, "attr_info.attributes")
+
+    if attrs_val ⊭ list<value> then return
+
+    let list<value> attrs ↤ attrs_val ⊥ []
+
+    for from attrs let attr {
+        check(¬ has_key(attr, "DocComment") and ¬ has_key(attr, "doc_comment"), "§ retained DocComment attribute"(label))
+    }
+}
+
+fn verify_llbc_stripped(value llbc_val, string label) → void {
+    let value files_val ← value.find(llbc_val, "translated.files")
+    check(files_val ⊨ list<value>, "§ missing translated.files"(label))
+    let list<value> files ↤ files_val ⊥ []
+
+    for from files let file_entry {
+        check(value.get(file_entry, "contents") ⊨ none, "§ has non-null translated.files[].contents"(label))
+    }
+
+    let value funs_val ← value.find(llbc_val, "translated.fun_decls")
+    let list<value> funs ↤ funs_val ⊥ []
+
+    for from funs let fn_entry {
+        verify_fun_meta_stripped(fn_entry, label)
+    }
+}
+
+fn verify_inventory_item(string inv_name, string path, ItemRecord got, value exp_entry, map<int, string> id_map) → void {
+    check(got.def_id ≡ get_int(exp_entry, "def_id"), "§ def_id mismatch for §"(inv_name, path))
+    check(got.status ≡ get_str(exp_entry, "status"), "§ status mismatch for §"(inv_name, path))
+    check(got.has_body ≡ get_bool(exp_entry, "has_body"), "§ has_body mismatch for §"(inv_name, path))
+
+    if got.status ≡ "err" {
+        check(got.reason ≡ get_str(exp_entry, "reason"), "§ reason mismatch for §"(inv_name, path))
+        return
+    }
+
+    check(got.is_local ≡ get_bool(exp_entry, "is_local"), "§ is_local mismatch for §"(inv_name, path))
+    check(got.opacity ≡ get_str(exp_entry, "opacity"), "§ opacity mismatch for §"(inv_name, path))
+    check(got.body_kind ≡ get_str(exp_entry, "body_kind"), "§ body_kind mismatch for §"(inv_name, path))
+    check(got.src_kind ≡ get_str(exp_entry, "src_kind"), "§ src_kind mismatch for §"(inv_name, path))
+    check(got.output ≡ get_str(exp_entry, "output"), "§ output mismatch for §"(inv_name, path))
+    check(list_eq(got.inputs, string_list_from_value(value.get(exp_entry, "inputs"))), "§ inputs mismatch for §"(inv_name, path))
+    mut list<string> got_calls ← []
+
+    for from got.call_ids let cid {
+        check(id_map.has(cid), "§ call target def_id § unresolved in §"(inv_name, cid, path))
+        got_calls.append(id_map[cid])
+    }
+
+    check(list_eq(got_calls, string_list_from_value(value.get(exp_entry, "calls"))), "§ calls mismatch for §"(inv_name, path))
+}
+
+fn verify_ordered_decls(value llbc_val, value inv_val, map<int, string> id_map, string llbc_name, string inv_name) → void {
+    let value ordered_val ← value.find(llbc_val, "translated.ordered_decls")
+    check(ordered_val ⊨ list<value>, "§ missing ordered_decls"(llbc_name))
+    let list<value> ordered ↤ ordered_val ⊥ []
+    mut list<string> live_order ← []
+
+    for from ordered let ord_entry {
+        let int oid ← find_int(ord_entry, "Fun.NonRec")
+        check(id_map.has(oid), "§ ordered_decls def_id § unresolved"(llbc_name, oid))
+        live_order.append(id_map[oid])
+    }
+
+    check(list_eq(live_order, string_list_from_value(value.get(inv_val, "ordered_decls"))), "§ ordered_decls mismatch"(inv_name))
+}
+
+fn verify_provenance_digests(value prov_val, value inv_val, string actual_sha, int llbc_bytes_len, string notice_sha, string prov_name, string inv_name) → void {
+    check(get_str(prov_val, "schema_version") ≡ "1", "§ schema_version must be 1"(prov_name))
+    check(find_str(prov_val, "source.source_id") ≡ "time_core@0.1.9", "§ source_id mismatch"(prov_name))
+    check(find_str(prov_val, "upstream_notice.notice_file") ≡ "NOTICE", "§ missing upstream_notice.notice_file"(prov_name))
+    check(find_str(prov_val, "upstream_notice.notice_sha256") ≡ notice_sha, "§ notice_sha256 mismatch"(prov_name))
+    check(find_str(prov_val, "artifacts.replay_llbc_sha256") ≡ actual_sha, "§ replay_llbc_sha256 mismatch"(prov_name))
+    check(find_int(prov_val, "artifacts.replay_llbc_bytes") ≡ llbc_bytes_len, "§ replay_llbc_bytes mismatch"(prov_name))
+    check(get_str(inv_val, "replay_llbc_sha256") ≡ actual_sha, "§ replay_llbc_sha256 mismatch"(inv_name))
+    check(get_int(inv_val, "replay_llbc_bytes") ≡ llbc_bytes_len, "§ replay_llbc_bytes mismatch"(inv_name))
+}
+
+fn load_live_inventory(value llbc_val, string llbc_name, bool expect_complete) → map<string, ItemRecord> {
+    do {
+        if expect_complete then return validate_complete_calendar_llbc(llbc_val)
+
+        return build_live_inventory(llbc_val)
+    }
+    catch err {
+        fail("§ live validation failed: §"(llbc_name, err))
+    }
+}
+
+fn verify_provenance_and_inventory(string fixture_dir, string fixture_variant, string notice_sha, bool expect_complete, string home_dir, string home_root, string temp_dir) → map<string, ItemRecord> {
+    let string llbc_name ← "§.llbc.json"(fixture_variant)
+    let string prov_name ← "§.provenance.json"(fixture_variant)
+    let string inv_name ← "§.inventory.json"(fixture_variant)
+    let string llbc_path ← fs.join([fixture_dir, llbc_name])
+    let int llbc_bytes_len ← read_bytes_len(llbc_path)
+    check(llbc_bytes_len ≺ MAX_TRACKED_BYTES, "§ exceeds 256 KiB limit"(llbc_name))
+
+    let string llbc_text ← read_text(llbc_path)
+    let string prov_text ← read_text(fs.join([fixture_dir, prov_name]))
+    let string inv_text ← read_text(fs.join([fixture_dir, inv_name]))
+    let value llbc_val ← parse_doc(llbc_text, llbc_name)
+    let value prov_val ← parse_doc(prov_text, prov_name)
+    let value inv_val ← parse_doc(inv_text, inv_name)
+
+    verify_provenance_digests(prov_val, inv_val, sha256_text(llbc_text), llbc_bytes_len, notice_sha, prov_name, inv_name)
+    verify_text_clean(llbc_text, llbc_name, home_dir, home_root, temp_dir)
+    verify_text_clean(prov_text, prov_name, home_dir, home_root, temp_dir)
+    verify_llbc_stripped(llbc_val, llbc_name)
+
+    let map<string, ItemRecord> live ← load_live_inventory(llbc_val, llbc_name, expect_complete)
+    let map<int, string> id_map ← id_to_path_map(live)
+    let value exp_items_val ← value.get(inv_val, "items")
+    check(exp_items_val ⊨ map<string, value>, "§ missing items object"(inv_name))
+    let map<string, value> exp_items ↤ exp_items_val ⊥ empty
+    check(exp_items.length() ≡ live.length(), "§ item count mismatch: expected § got §"(inv_name, exp_items.length(), live.length()))
+    check(get_int(inv_val, "fun_decl_count") ≡ live.length(), "§ fun_decl_count mismatch"(inv_name))
+
+    for from exp_items.keys() let path {
+        check(live.has(path), "§ expected path missing from live LLBC: §"(inv_name, path))
+        verify_inventory_item(inv_name, path, live[path], exp_items[path], id_map)
+    }
+
+    verify_ordered_decls(llbc_val, inv_val, id_map, llbc_name, inv_name)
+    return live
+}
+
+fn expect_rejected(value doc, string label) → void {
+    mut bool rejected ← false
+
+    do {
+        let map<string, ItemRecord> ? ← validate_complete_calendar_llbc(doc)
+    }
+    catch err {
+        let _ ? ← err
+        rejected ← true
+    }
+
+    check(rejected, "negative check unexpectedly accepted: §"(label))
+}
+
+fn make_empty_structured_doc(string exp_text) → value {
+    let value parsed ← parse_doc(exp_text, "expanded copy for empty body check")
+    let value decl0 ← value.find(parsed, "translated.fun_decls.0.Ok")
+    let map<string, value> decl0_m ↤ decl0 ⊥ empty
+    let map<string, value> bad_structured ← empty
+    mut map<string, value> bad_body ← empty
+    bad_body.put("Structured", bad_structured ↦ value)
+    mut map<string, value> patched_decl ← copy decl0_m
+    patched_decl.put("body", bad_body ↦ value)
+    mut map<string, value> ok_wrap ← empty
+    ok_wrap.put("Ok", patched_decl ↦ value)
+    let list<value> bad_funs ← [ok_wrap ↦ value]
+    mut map<string, value> bad_t ← empty
+    bad_t.put("fun_decls", bad_funs ↦ value)
+    mut map<string, value> bad_root ← empty
+    bad_root.put("translated", bad_t ↦ value)
+    return bad_root ↦ value
+}
+
+fn make_opaque_helper_doc(string exp_text, int target_idx) → value {
+    let value parsed ← parse_doc(exp_text, "expanded copy for opaque mutation")
+    let value t_val ← value.get(parsed, "translated")
+    let map<string, value> t_m ↤ t_val ⊥ empty
+    let value funs_val ← value.get(t_val, "fun_decls")
+    let list<value> funs ↤ funs_val ⊥ []
+    mut list<value> out_funs ← []
+    mut int idx ← 0
+
+    for from funs let entry {
+        if idx ≡ target_idx {
+            let value ok_val ← value.get(entry, "Ok")
+            let map<string, value> ok_m ↤ ok_val ⊥ empty
+            mut map<string, value> patched_ok ← copy ok_m
+            patched_ok.put("body", "Opaque" ↦ value)
+            mut map<string, value> ok_wrap ← empty
+            ok_wrap.put("Ok", patched_ok ↦ value)
+            out_funs.append(ok_wrap ↦ value)
+        }
+        else {
+            out_funs.append(entry)
+        }
+
+        idx ← idx + 1
+    }
+
+    mut map<string, value> patched_t ← copy t_m
+    patched_t.put("fun_decls", out_funs ↦ value)
+    let map<string, value> root_m ↤ parsed ⊥ empty
+    mut map<string, value> patched_root ← copy root_m
+    patched_root.put("translated", patched_t ↦ value)
+    return patched_root ↦ value
+}
+
+fn run_negative_checks(string exp_text, string unexp_text) → void {
+    expect_rejected(parse_doc(unexp_text, "unexpanded negative check"), "unexpanded LLBC missing core helper bodies")
+    expect_rejected(make_opaque_helper_doc(exp_text, 3), "expanded LLBC with opaque wrapping_mul")
+    expect_rejected(make_opaque_helper_doc(exp_text, 2), "expanded LLBC with opaque unsigned_abs")
+
+    let string dropped_helper_text ← exp_text.replace(«"unsigned_abs"», «"removed_helper"»)
+    check(dropped_helper_text ≢ exp_text, "mutation failed to locate unsigned_abs")
+    expect_rejected(parse_doc(dropped_helper_text, "dropped unsigned_abs mutation"), "expanded LLBC missing unsigned_abs")
+
+    let string bad_entry_text ← exp_text.replace(«"fun_decls":[», «"fun_decls":[{},»)
+    check(bad_entry_text ≢ exp_text, "mutation failed to locate fun_decls")
+    expect_rejected(parse_doc(bad_entry_text, "malformed fun_decls entry"), "malformed fun_decls entry")
+
+    expect_rejected(make_empty_structured_doc(exp_text), "malformed Structured body missing statements")
+}
+
+main {
+    let string repo_root ← process.cwd()
+    let string fixture_dir ← fs.join([repo_root, "fixtures", "charon", "calendar"])
+    let string notice_path ← fs.join([fixture_dir, "NOTICE"])
+    check(fs.exists(notice_path), "missing fixtures/charon/calendar/NOTICE")
+    let string notice_sha ← sha256_file(notice_path)
+
+    let string home_dir ← fs.home()
+    let string home_root ← fs.parent(home_dir) + "/"
+    let string temp_dir ← fs.temp_dir()
+    let map<string, ItemRecord> exp_items ← verify_provenance_and_inventory(fixture_dir, "expanded", notice_sha, true, home_dir, home_root, temp_dir)
+    let map<string, ItemRecord> unexp_items ← verify_provenance_and_inventory(fixture_dir, "unexpanded", notice_sha, false, home_dir, home_root, temp_dir)
+
+    for from REQUIRED_COMPLETE let path {
+        check(exp_items.has(path), "expanded missing §"(path))
+        check(unexp_items.has(path), "unexpanded missing §"(path))
+        let ItemRecord e ← exp_items[path]
+        let ItemRecord u ← unexp_items[path]
+        check(e.def_id ≡ u.def_id, "def_id mismatch across expanded/unexpanded for §"(path))
+        check(e.output ≡ u.output, "output mismatch across expanded/unexpanded for §"(path))
+        check(list_eq(e.inputs, u.inputs), "inputs mismatch across expanded/unexpanded for §"(path))
+        check(e.src_kind ≡ u.src_kind, "src_kind mismatch across expanded/unexpanded for §"(path))
+        check(e.is_local ≡ u.is_local, "is_local mismatch across expanded/unexpanded for §"(path))
+        check(e.has_body and e.body_kind ≡ "Structured", "expanded must supply Structured body for §"(path))
+    }
+
+    for from OPAQUE_IN_UNEXPANDED let path {
+        let ItemRecord u ← unexp_items[path]
+        check(¬ u.has_body and u.body_kind ≡ "Opaque" and u.opacity ≡ "Foreign", "unexpanded must leave § opaque/foreign"(path))
+    }
+
+    check(exp_items[PATH_DAYS_IN_YEAR].has_body and unexp_items[PATH_DAYS_IN_YEAR].has_body, "days_in_year body must exist in both")
+    check(exp_items[PATH_IS_LEAP_YEAR].has_body and unexp_items[PATH_IS_LEAP_YEAR].has_body, "is_leap_year body must exist in both")
+    check(exp_items[PATH_UNSIGNED_ABS].has_body and ¬ unexp_items[PATH_UNSIGNED_ABS].has_body, "unsigned_abs body must differ between expanded and unexpanded")
+    check(exp_items[PATH_WRAPPING_MUL].has_body and ¬ unexp_items[PATH_WRAPPING_MUL].has_body, "wrapping_mul body must differ between expanded and unexpanded")
+
+    let string exp_text ← read_text(fs.join([fixture_dir, "expanded.llbc.json"]))
+    let string unexp_text ← read_text(fs.join([fixture_dir, "unexpanded.llbc.json"]))
+    run_negative_checks(exp_text, unexp_text)
+
+    do {
+        console.write_line("ok: calendar fixture verified (expanded=8 decls / 4 complete bodies, unexpanded=6 decls / 2 opaque core helpers, negative checks passed)")
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
