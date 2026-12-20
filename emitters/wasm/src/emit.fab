@@ -14,6 +14,8 @@ import from "./emit_closures" let ec
 
 import from "./emit_collections" let ecol
 
+import from "./emit_console_routes" let ecr
+
 import from "./emit_graph" let eg
 
 import from "./emit_higher_order" let eho
@@ -2268,6 +2270,8 @@ class WasmEmitter {
             case "carried-reduce" { self.emit_carried_reduce(mut st, body, ty_id) }
             case "carried-reduction" { self.set_err("wasm_unsupported_reduction_not_yet", "carried-reduction", "undesugared carried-reduction node is not yet supported by faber-emit-wasm") }
             case "scan" { self.set_err("wasm_unsupported_scan_not_yet", "scan", "tensor scan expressions are not yet supported by faber-emit-wasm") }
+            case "read-all" { st.call(self.mod.imp_console_read_all) }
+            case "await" { self.set_err("wasm_unsupported_async_not_yet", "await", "await is not supported by faber-emit-wasm") }
             default { self.set_err("wasm_unsupported_expr_not_yet", kind, «unsupported expression kind: §»(kind)) }
         }
     }
@@ -3448,6 +3452,12 @@ class WasmEmitter {
         let string ekind ← self.infer_array_elem_kind(arr_node)
         let int opener_kind ← when ekind ≡ "int" then 6 else 5
         st.i32_const(opener_kind)
+        self.emit_route_value_array_handle(mut st, arr_node)
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+
+    fn emit_route_value_array_handle(mut es.FnState st, int arr_node) → void {
+        let string ekind ← self.infer_array_elem_kind(arr_node)
         let list<int> ks ← hir.kids_or_empty(self.htree, arr_node)
         let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
         st.i32_const(self.host_kind_code(ekind))
@@ -3462,16 +3472,21 @@ class WasmEmitter {
             st.local_get(h_loc)
             self.emit_expr(mut st, elk[1])
 
-            if ekind ≡ "string" or ekind ≡ "bool" or ekind ≡ "struct" {
-                st.op(binary.OP_I64_EXTEND_I32_S)
+            if ekind ≡ "float" {
+                st.call(self.mod.imp_array_push_f64)
+            }
+            else {
+                if ekind ≡ "string" or ekind ≡ "bool" or ekind ≡ "struct" or ekind ≡ "array" or ekind ≡ "map" or ekind ≡ "set" or ekind ≡ "option" or ekind ≡ "inf" {
+                    st.op(binary.OP_I64_EXTEND_I32_S)
+                }
+
+                st.call(self.mod.imp_array_push)
             }
 
-            st.call(self.mod.imp_array_push)
             st.op(binary.OP_DROP)
         }
 
         st.local_get(h_loc)
-        st.op(binary.OP_I64_EXTEND_I32_S)
     }
 
     fn emit_direct_answer_opener(mut es.FnState st, int opener_node) → void {
@@ -3523,10 +3538,125 @@ class WasmEmitter {
             return
         }
 
-        # Host route call: push (route_text, opener_kind, opener_bits) and call typed host import.
+        # Host route call: legacy fast path for simple openers/results, typed JSON descriptor path otherwise.
+        let string tk ← self.type_kind(target_ty)
+        let string tek ← when tk ≡ "array" then self.array_elem_kind(target_ty) else ""
+        let bool has_opener ← opener_node ≽ 0 and ¬hir.is_nil(self.htree, opener_node)
+        let int oty ← when has_opener then self.expr_type(opener_node) else -1
+        let string ok ← when has_opener then self.type_kind(oty) else "void"
+        let string oek ← when ok ≡ "array" then self.array_elem_kind(oty) else ""
+
+        if ecr.is_legacy_route_result_kind(tk, tek) and ecr.is_legacy_route_opener_expr(self.htree, opener_node, ok, oek) {
+            self.emit_text_const(mut st, route_name)
+            self.emit_route_opener(mut st, opener_node)
+            self.emit_host_route_call(mut st, target_ty)
+            return
+        }
+
+        self.emit_typed_route_call(mut st, route_name, opener_node, has_opener, oty, ok, target_ty, tk)
+    }
+
+    fn emit_typed_route_call(
+        mut es.FnState st,
+        string route_name,
+        int opener_node,
+        bool has_opener,
+        int oty,
+        string ok,
+        int target_ty,
+        string tk
+    ) → void {
         self.emit_text_const(mut st, route_name)
-        self.emit_route_opener(mut st, opener_node)
-        self.emit_host_route_call(mut st, target_ty)
+
+        if ¬has_opener {
+            self.emit_text_const(mut st, "{\"k\":\"void\"}")
+            st.i64_const(0)
+        }
+        elif ok ≡ "unsupported" or ok ≡ "value" {
+            let list<int> oks ← hir.kids_or_empty(self.htree, opener_node)
+            let int body ← when oks.length() ≽ 5 then oks[4] else -1
+            let string bkind ← when body ≽ 0 then hir.head_sym(self.htree, body) else ""
+
+            if bkind ≡ "array" {
+                let string ekind ← self.infer_array_elem_kind(body)
+                mut string edesc ← "{\"k\":\"str\"}"
+
+                if ekind ≡ "int" {
+                    edesc ← "{\"k\":\"int\"}"
+                }
+                elif ekind ≡ "float" {
+                    edesc ← "{\"k\":\"float\"}"
+                }
+                elif ekind ≡ "bool" {
+                    edesc ← "{\"k\":\"bool\"}"
+                }
+
+                self.emit_text_const(mut st, «{"k":"list","hc":§,"ek":§}»(self.host_kind_code(ekind), edesc))
+                self.emit_route_value_array_handle(mut st, body)
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+            elif bkind ≡ "format" or bkind ≡ "format-call" {
+                self.emit_text_const(mut st, "{\"k\":\"str\"}")
+                self.emit_format_call(mut st, body)
+                st.op(binary.OP_I64_EXTEND_I32_S)
+            }
+            elif bkind ≡ "literal" {
+                let list<int> lks ← hir.kids_or_empty(self.htree, body)
+                let string lkind ← when lks.length() ≽ 2 then hir.head_sym(self.htree, lks[1]) else "none"
+                mut string ldesc ← "{\"k\":\"str\"}"
+                mut string lcast ← lkind
+
+                if lkind ≡ "integer" {
+                    ldesc ← "{\"k\":\"int\"}"
+                    lcast ← "int"
+                }
+                elif lkind ≡ "float" {
+                    ldesc ← "{\"k\":\"float\"}"
+                }
+                elif lkind ≡ "boolean" {
+                    ldesc ← "{\"k\":\"bool\"}"
+                    lcast ← "bool"
+                }
+                elif lkind ≡ "none" {
+                    ldesc ← "{\"k\":\"none\"}"
+                }
+
+                self.emit_text_const(mut st, ldesc)
+
+                if lkind ≡ "none" {
+                    st.i64_const(0)
+                }
+                else {
+                    self.emit_literal(mut st, body)
+                    ecr.emit_opener_bits_for_kind(mut st, lcast)
+                }
+            }
+            elif bkind ≡ "path" {
+                let list<int> ks ← hir.kids_or_empty(self.htree, body)
+                let int def_id ← when ks.length() ≽ 2 then hir.decode_def_id(self.htree, ks[1]) else -1
+                let int lty ← st.find_local_ty_id(def_id)
+                let string lkind ← when lty ≽ 0 then self.type_kind(lty) else "string"
+                let string odesc ← when lty ≽ 0 then ecr.build_route_type_desc(self.mod, self.trees, mut self.units, self.cur_unit, lty, 0) else "{\"k\":\"str\"}"
+                self.emit_text_const(mut st, odesc)
+                self.emit_path(mut st, body, -1)
+                ecr.emit_opener_bits_for_kind(mut st, lkind)
+            }
+            else {
+                self.set_err("wasm_unsupported_route_opener_not_yet", bkind, «unsupported call route opener expression: §»(bkind))
+                return
+            }
+        }
+        else {
+            let string odesc ← ecr.build_route_type_desc(self.mod, self.trees, mut self.units, self.cur_unit, oty, 0)
+            self.emit_text_const(mut st, odesc)
+            self.emit_expr(mut st, opener_node)
+            ecr.emit_opener_bits_for_kind(mut st, ok)
+        }
+
+        let string rdesc ← ecr.build_route_type_desc(self.mod, self.trees, mut self.units, self.cur_unit, target_ty, 0)
+        let int rwty ← when tk ≡ "void" then 0 else self.wasm_val_type(target_ty)
+        self.emit_text_const(mut st, rdesc)
+        ecr.emit_typed_route_call_tail(self.units, self.cur_unit, mut st, mut self.mod, tk, rwty)
     }
 
     fn emit_host_route_call(mut es.FnState st, int target_ty) → void {
@@ -4453,18 +4583,38 @@ class WasmEmitter {
     }
 
     fn emit_console_call_node(mut es.FnState st, string mname, int args_node) → void {
-        if mname ≢ "write_line" and mname ≢ "print" and mname ≢ "warn_line" and mname ≢ "debug_line" {
+        if ecr.is_async_console_method(mname) {
+            self.set_err("wasm_unsupported_async_not_yet", mname, «async console method '§' is not supported by faber-emit-wasm»(mname))
+            return
+        }
+
+        if ecr.is_legacy_console_line_method(mname) {
+            if hir.kid_count(self.htree, args_node) ≺ 2 then return
+
+            let int arg_node ← hir.kid_at(self.htree, args_node, 1)
+
+            if hir.kid_count(self.htree, arg_node) ≺ 5 then return
+
+            self.emit_console_value(mut st, hir.kid_at(self.htree, arg_node, 4))
+            return
+        }
+
+        if ¬ecr.is_supported_sync_console_method(mname) {
             self.set_err("wasm_unsupported_console_not_yet", mname, «unsupported console method: §»(mname))
             return
         }
 
-        if hir.kid_count(self.htree, args_node) ≺ 2 then return
+        let int akn ← hir.kid_count(self.htree, args_node)
 
-        let int arg_node ← hir.kid_at(self.htree, args_node, 1)
+        for range 1 ‥ akn let i {
+            let int arg_node ← hir.kid_at(self.htree, args_node, i)
 
-        if hir.kid_count(self.htree, arg_node) ≺ 5 then return
+            if hir.kid_count(self.htree, arg_node) ≽ 5 {
+                self.emit_expr(mut st, hir.kid_at(self.htree, arg_node, 4))
+            }
+        }
 
-        self.emit_console_value(mut st, hir.kid_at(self.htree, arg_node, 4))
+        ecr.emit_sync_console_call_tail(mut st, self.mod, mname)
     }
 
     fn emit_sink_into(mut es.FnState st, int sink_node) → void {
@@ -4474,16 +4624,32 @@ class WasmEmitter {
 
         if val_node ≺ 0 then return
 
-        let list<int> veks ← hir.kids_or_empty(self.htree, val_node)
-        let int vty ← when veks.length() ≽ 4 then hir.parse_int_atom(self.htree, veks[3]) else -1
+        let string target_name ← ecr.emit_console_sink_target_name(self.htree, sink_node)
+        let int vty ← self.expr_type(val_node)
+        let string vkind ← self.type_kind(vty)
 
-        if self.type_kind(vty) ≢ "string" {
-            self.set_err("wasm_unsupported_sink_not_yet", "sink-into", "console sinks currently require string values")
-            return
+        if vkind ≡ "string" or vkind ≡ "cursor-string" {
+            self.emit_expr(mut st, val_node)
+        }
+        else {
+            mut string akind ← vkind
+
+            if hir.head_sym(self.htree, self.resolve_type_node(vty)) ≡ "bits" {
+                akind ← "b8"
+            }
+            elif self.word_width(vty) ≡ 64 {
+                akind ← "u64"
+            }
+
+            self.emit_format_arg_text(mut st, val_node, akind)
         }
 
-        self.emit_expr(mut st, val_node)
-        eso.emit_sink_into_tail(mut st, mut self.mod)
+        if target_name ≡ "err" {
+            st.call(self.mod.imp_console_write_stderr)
+        }
+        else {
+            st.call(self.mod.imp_console_write_partial)
+        }
     }
 
     fn emit_console_value(mut es.FnState st, int aexpr) → void {

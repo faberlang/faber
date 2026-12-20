@@ -1,0 +1,395 @@
++++ toml
+locale = "en"
+
++++ faber
+# Console I/O, sink target/value helpers, and typed host-route marshaling
+# descriptors for `faber-emit-wasm`.
+
+import from "norma:sexp"
+
+import from "./binary"
+
+import from "./emit_aggregates" let ea
+
+import from "./emit_host_abi" let eha
+
+import from "./emit_state" let es
+
+import from "./emit_types" let et
+
+import from "./hir"
+
+import from "./module_builder" let mb
+
+import from "./protocol"
+
+import from "./units" let ug
+
+@ public
+fn is_async_console_method(string mname) → bool {
+    switch mname {
+        case "read_bytes_async", "read_line_async", "write_bytes_async", "write_line_async", "write_partial_async", "warn_line_async", "debug_line_async" {
+            return true
+        }
+        default { return false }
+    }
+}
+
+@ public
+fn is_legacy_console_line_method(string mname) → bool {
+    return mname ≡ "write_line" or mname ≡ "print" or mname ≡ "warn_line" or mname ≡ "debug_line"
+}
+
+@ public
+fn is_supported_sync_console_method(string mname) → bool {
+    switch mname {
+        case "write_line", "print", "warn_line", "debug_line", "read_line", "read_bytes", "write_bytes", "write_partial", "stdin_is_tty", "stdout_is_tty", "stderr_is_tty", "tty_size", "tty_raw", "tty_key" {
+            return true
+        }
+        default { return false }
+    }
+}
+
+@ public
+fn emit_console_sink_target_name(sexp.Tree htree, int sink_node) → string {
+    let list<int> sks ← hir.kids_or_empty(htree, sink_node)
+
+    if sks.length() ≺ 3 then return "out"
+
+    let list<int> tks ← hir.kids_or_empty(htree, sks[1])
+
+    if tks.length() ≺ 5 then return "out"
+
+    let list<int> fks ← hir.kids_or_empty(htree, tks[4])
+
+    if fks.length() ≺ 3 then return "out"
+
+    return hir.atom_text(htree, fks[2])
+}
+
+@ public
+fn emit_sync_console_call_tail(mut es.FnState st, mb.WasmModule mod, string mname) → bool {
+    switch mname {
+        case "read_line" {
+            st.call(mod.imp_console_read_line)
+            return true
+        }
+        case "read_bytes" {
+            st.call(mod.imp_console_read_bytes)
+            return true
+        }
+        case "write_bytes" {
+            st.call(mod.imp_console_write_bytes)
+            return true
+        }
+        case "write_partial" {
+            st.call(mod.imp_console_write_partial)
+            return true
+        }
+        case "stdin_is_tty" {
+            st.i32_const(0)
+            st.call(mod.imp_console_is_tty)
+            return true
+        }
+        case "stdout_is_tty" {
+            st.i32_const(1)
+            st.call(mod.imp_console_is_tty)
+            return true
+        }
+        case "stderr_is_tty" {
+            st.i32_const(2)
+            st.call(mod.imp_console_is_tty)
+            return true
+        }
+        case "tty_size" {
+            st.call(mod.imp_console_tty_size)
+            return true
+        }
+        case "tty_raw" {
+            st.call(mod.imp_console_tty_raw)
+            return true
+        }
+        case "tty_key" {
+            st.call(mod.imp_console_tty_key)
+            return true
+        }
+        default { return false }
+    }
+}
+
+@ public
+fn is_legacy_route_result_kind(string tk, string elem_kind) → bool {
+    if tk ≡ "void" or tk ≡ "int" or tk ≡ "float" or tk ≡ "bool" or tk ≡ "string" {
+        return true
+    }
+
+    if tk ≡ "array" {
+        return elem_kind ≡ "int" or elem_kind ≡ "float" or elem_kind ≡ "string"
+    }
+
+    return false
+}
+
+@ public
+fn is_legacy_route_opener_kind(string ok, string elem_kind) → bool {
+    if ok ≡ "void" or ok ≡ "none" or ok ≡ "int" or ok ≡ "float" or ok ≡ "bool" or ok ≡ "string" or ok ≡ "cursor-string" {
+        return true
+    }
+
+    if ok ≡ "array" {
+        return elem_kind ≡ "int" or elem_kind ≡ "float" or elem_kind ≡ "string"
+    }
+
+    return false
+}
+
+@ public
+fn is_legacy_route_opener_expr(sexp.Tree htree, int opener_node, string ok, string elem_kind) → bool {
+    if opener_node ≺ 0 or hir.is_nil(htree, opener_node) then return true
+
+    if ok ≡ "unsupported" or ok ≡ "value" {
+        let list<int> oks ← hir.kids_or_empty(htree, opener_node)
+
+        if oks.length() ≺ 5 then return false
+
+        let string bk ← hir.head_sym(htree, oks[4])
+        return bk ≡ "array" or bk ≡ "literal" or bk ≡ "path" or bk ≡ "format"
+    }
+
+    return is_legacy_route_opener_kind(ok, elem_kind)
+}
+
+@ public
+fn type_kind_in_unit(
+    list<sexp.Tree> trees,
+    list<ug.UnitInfo> units,
+    int uid,
+    int ty_id
+) → string {
+    if uid ≺ 0 or uid ≽ units.length() then return "void"
+
+    let sexp.Tree htree ← trees[units[uid].tree_idx]
+    let list<int> tns ← units[uid].type_nodes
+    mut list<int> rts ← copy units[uid].resolved_types
+    mut list<string> tks ← copy units[uid].type_kinds
+    return et.type_kind(htree, tns, mut rts, mut tks, ty_id)
+}
+
+@ public
+fn option_elem_ty_id(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 then return -1
+
+    let string head ← hir.head_sym(htree, nid)
+    let int kn ← hir.kid_count(htree, nid)
+
+    if head ≡ "option" and kn ≽ 2 {
+        return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+    }
+
+    if head ≡ "union" {
+        for range 1 ‥ kn let i {
+            let int mty ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, i))
+
+            if ¬et.is_none_type(htree, type_nodes, mty) then return mty
+        }
+    }
+
+    return -1
+}
+
+fn map_type_param_id(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id,
+    int kid_idx
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "map" or hir.kid_count(htree, nid) ≼ kid_idx then return -1
+
+    return hir.parse_int_atom(htree, hir.kid_at(htree, nid, kid_idx))
+}
+
+fn set_elem_ty_id(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    mut list<int> resolved_types,
+    int ty_id
+) → int {
+    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+
+    if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "set" or hir.kid_count(htree, nid) ≺ 2 then return -1
+
+    return hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+}
+
+fn find_struct_idx_for_type(
+    mb.WasmModule mod,
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    int uid,
+    int ty_id
+) → int {
+    if uid ≺ 0 or uid ≽ units.length() then return -1
+
+    let sexp.Tree htree ← trees[units[uid].tree_idx]
+    let int sdef ← et.struct_def_of_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+
+    if sdef ≡ -1 then return -1
+
+    return ea.resolve_struct_idx(mod, units, uid, sdef)
+}
+
+@ public
+fn build_route_type_desc(
+    mb.WasmModule mod,
+    list<sexp.Tree> trees,
+    mut list<ug.UnitInfo> units,
+    int uid,
+    int ty_id,
+    int depth
+) → string {
+    if ty_id ≺ 0 then return "{\"k\":\"void\"}"
+
+    if uid ≺ 0 or uid ≽ units.length() then return "{\"k\":\"void\"}"
+
+    if depth ≻ 12 then return "{\"k\":\"any\"}"
+
+    let sexp.Tree htree ← trees[units[uid].tree_idx]
+    let string tk ← type_kind_in_unit(trees, units, uid, ty_id)
+
+    if tk ≡ "void" then return "{\"k\":\"void\"}"
+
+    if tk ≡ "none" then return "{\"k\":\"none\"}"
+
+    if tk ≡ "float" then return "{\"k\":\"float\"}"
+
+    if tk ≡ "bool" then return "{\"k\":\"bool\"}"
+
+    if tk ≡ "string" or tk ≡ "cursor-string" then return "{\"k\":\"str\"}"
+
+    if tk ≡ "inf" then return "{\"k\":\"inf\"}"
+
+    if tk ≡ "wide" {
+        let int ww ← et.wide_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        return «{"k":"wide","w":§}»(when ww ≻ 0 then ww else 128)
+    }
+
+    if tk ≡ "int" {
+        let int bw ← et.word_width(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+
+        if bw ≻ 0 {
+            return «{"k":"word","w":§}»(bw)
+        }
+
+        return "{\"k\":\"int\"}"
+    }
+
+    if tk ≡ "array" {
+        let int ety ← et.array_elem_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let string ek ← type_kind_in_unit(trees, units, uid, ety)
+        let string edesc ← build_route_type_desc(mod, trees, mut units, uid, ety, depth + 1)
+        return «{"k":"list","hc":§,"ek":§}»(es.host_kind_code(ek), edesc)
+    }
+
+    if tk ≡ "map" {
+        let int kty ← map_type_param_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id, 1)
+        let int vty ← map_type_param_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id, 2)
+        let string kk ← type_kind_in_unit(trees, units, uid, kty)
+        let string vk ← type_kind_in_unit(trees, units, uid, vty)
+        let string kdesc ← build_route_type_desc(mod, trees, mut units, uid, kty, depth + 1)
+        let string vdesc ← build_route_type_desc(mod, trees, mut units, uid, vty, depth + 1)
+        return «{"k":"map","khc":§,"vhc":§,"kk":§,"vk":§}»(es.host_kind_code(kk), es.host_kind_code(vk), kdesc, vdesc)
+    }
+
+    if tk ≡ "set" {
+        let int ety ← set_elem_ty_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let string ek ← type_kind_in_unit(trees, units, uid, ety)
+        let string edesc ← build_route_type_desc(mod, trees, mut units, uid, ety, depth + 1)
+        return «{"k":"set","hc":§,"ek":§}»(es.host_kind_code(ek), edesc)
+    }
+
+    if tk ≡ "option" {
+        let int ety ← option_elem_ty_id(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+        let string ek ← type_kind_in_unit(trees, units, uid, ety)
+        let string edesc ← build_route_type_desc(mod, trees, mut units, uid, ety, depth + 1)
+        return «{"k":"opt","hc":§,"ek":§}»(es.host_kind_code(ek), edesc)
+    }
+
+    if tk ≡ "struct" {
+        let int sidx ← find_struct_idx_for_type(mod, trees, mut units, uid, ty_id)
+
+        if sidx ≺ 0 or sidx ≽ mod.structs.length() then return "{\"k\":\"any\"}"
+
+        let mb.StructMeta sm ← mod.structs[sidx]
+        mut list<string> fparts ← []
+        mut string fk ← ""
+
+        for range 0 ‥ sm.field_names.length() let i {
+            let int fty ← when i ≺ sm.field_ty_ids.length() then sm.field_ty_ids[i] else -1
+            let string fkind ← type_kind_in_unit(trees, units, sm.unit_id, fty)
+            fk ← fk + es.struct_field_eq_char(fkind)
+            let string fdesc ← build_route_type_desc(mod, trees, mut units, sm.unit_id, fty, depth + 1)
+            fparts.append(«[§,§]»(protocol.json_escape(sm.field_names[i]), fdesc))
+        }
+
+        return «{"k":"struct","g":§,"fk":§,"f":[§]}»(sm.genus_id, protocol.json_escape(fk), fparts.join(","))
+    }
+
+    return "{\"k\":\"any\"}"
+}
+
+@ public
+fn emit_typed_route_call_tail(
+    list<ug.UnitInfo> units,
+    int cur_unit,
+    mut es.FnState st,
+    mut mb.WasmModule mod,
+    string tk,
+    int res_wty
+) → void {
+    st.call(mod.imp_route_call_typed)
+
+    if tk ≡ "void" {
+        st.op(binary.OP_DROP)
+    }
+    elif tk ≡ "float" {
+        st.op(binary.OP_F64_REINTERPRET_I64)
+    }
+    elif res_wty ≡ binary.VAL_I32 {
+        st.op(binary.OP_I32_WRAP_I64)
+    }
+
+    if eha.has_mixed_display_tokens(units) {
+        if tk ≡ "void" {
+            eha.emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
+        }
+        else {
+            let int tmp ← st.alloc_local(-1, res_wty)
+            st.local_set(tmp)
+            eha.emit_unit_display_tokens_init(units, mut st, mut mod, cur_unit)
+            st.local_get(tmp)
+        }
+    }
+}
+
+@ public
+fn emit_opener_bits_for_kind(mut es.FnState st, string ok) → void {
+    if ok ≡ "float" {
+        st.op(binary.OP_I64_REINTERPRET_F64)
+    }
+    elif ok ≢ "int" and ok ≢ "wide" {
+        st.op(binary.OP_I64_EXTEND_I32_S)
+    }
+}

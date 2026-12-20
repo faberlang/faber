@@ -1,0 +1,221 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Standalone, offline LLBC importer entry point (`charon-import`).
+# Zero Cargo/Charon build dependency; owns command wiring and diagnostic envelope only.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+import from "./cli"
+
+import from "./diagnostic"
+
+class InputCheck {
+    let string ∪ none kind
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+fn fail_and_exit(diagnostic.Diagnostic diag, int code) → never {
+    diagnostic.write_diagnostic(diag)
+    process.exit_process(code)
+}
+
+fn json_kind(json doc) → string {
+    let value v ← doc ↦ value
+
+    if value.is_null(v) then return "null"
+
+    if value.is_bool(v) then return "bool"
+
+    if value.is_string(v) then return "string"
+
+    if value.is_int(v) or value.is_float(v) then return "number"
+
+    if value.is_list(v) then return "array"
+
+    if value.is_map(v) then return "object"
+
+    do {
+        let inf big ↤ v
+        let _ ? ← big
+        return "number"
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    return "unknown"
+}
+
+fn parse_error_position(string message) → int ∪ none {
+    let list<string> parts ← message.split("at position ")
+
+    if parts.length() ≺ 2 then return null
+
+    let string tail ← parts[1]
+    mut string digits ← ""
+
+    for from tail let ch {
+        if ch.digit() {
+            let string s ← ch
+            digits ← digits + s
+        }
+        else {
+            break
+        }
+    }
+
+    if digits.length() ≡ 0 then return null
+
+    do {
+        let int pos ↤ digits
+        return pos
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn location_from_byte_offset(string path, string content, int ∪ none maybe_offset) → diagnostic.SourceLocation {
+    if maybe_offset ≡ null {
+        return diagnostic.source_location(path, 1, 1)
+    }
+
+    let list<b8> bytes ↤ content
+    mut int line ← 1
+    mut int col ← 1
+    mut int i ← 0
+
+    for ∞ while i ≺ maybe_offset and i ≺ bytes.length() {
+        let int b ↤ bytes[i] ↦ u8
+
+        if b ≡ 10 {
+            line ↑
+            col ← 1
+        }
+        else {
+            col ↑
+        }
+
+        i ↑
+    }
+
+    return diagnostic.source_location(path, line, col)
+}
+
+fn validate_and_inspect_input(string path) → InputCheck {
+    if ¬ fs.exists(path) {
+        let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic("intake", "missing_input", null, null, "input file does not exist: §"(path))
+        return InputCheck { kind ← null, error ← diag, exit_code ← diagnostic.EXIT_NO_INPUT }
+    }
+
+    if fs.is_directory(path) {
+        let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic("intake", "invalid_input", null, null, "input path is a directory, expected a JSON file: §"(path))
+        return InputCheck { kind ← null, error ← diag, exit_code ← diagnostic.EXIT_NO_INPUT }
+    }
+
+    if ¬ fs.is_readable(path) {
+        let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic("intake", "unreadable_input", null, null, "input file is not readable: §"(path))
+        return InputCheck { kind ← null, error ← diag, exit_code ← diagnostic.EXIT_NO_INPUT }
+    }
+
+    mut string raw ← ""
+
+    do {
+        raw ← fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic("intake", "missing_input", null, null, "failed to read input file: §"(path))
+        return InputCheck { kind ← null, error ← diag, exit_code ← diagnostic.EXIT_NO_INPUT }
+    }
+
+    do {
+        let json doc ← json_codec.parse(raw)
+        return InputCheck { kind ← json_kind(doc), error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+    catch err {
+        let diagnostic.SourceLocation loc ← location_from_byte_offset(path, raw, parse_error_position(err))
+        let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic("intake", "invalid_json", null, loc, "failed to parse LLBC JSON: §"(err))
+        return InputCheck { kind ← null, error ← diag, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+}
+
+fn validate_destination_fresh(string dest) → diagnostic.Diagnostic ∪ none {
+    if fs.exists(dest) or fs.is_symlink(dest) {
+        return diagnostic.make_diagnostic("cli", "destination_exists", null, null, "destination already exists: §"(dest))
+    }
+
+    return null
+}
+
+main {
+    let list<string> args ← process.argv()
+    let cli.ParseResult parsed ← cli.parse_args(args)
+    let diagnostic.Diagnostic ∪ none parse_err ← parsed.error
+
+    if parse_err ≢ null {
+        fail_and_exit(parse_err, diagnostic.EXIT_USAGE)
+    }
+
+    let cli.CliOptions ∪ none opts ← parsed.options
+
+    if opts ≡ null {
+        fail_and_exit(diagnostic.make_diagnostic("cli", "invalid_arguments", null, null, "failed to parse arguments"), diagnostic.EXIT_USAGE)
+    }
+
+    if opts.command ≡ "help" {
+        do {
+            console.write_line(cli.usage_text())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(diagnostic.EXIT_OK)
+    }
+
+    let InputCheck input_check ← validate_and_inspect_input(opts.input)
+    let diagnostic.Diagnostic ∪ none input_err ← input_check.error
+
+    if input_err ≢ null {
+        fail_and_exit(input_err, input_check.exit_code)
+    }
+
+    let diagnostic.Diagnostic ∪ none dest_err ← validate_destination_fresh(opts.dest)
+
+    if dest_err ≢ null {
+        fail_and_exit(dest_err, diagnostic.EXIT_USAGE)
+    }
+
+    if opts.command ≡ "translate" or opts.command ≡ "import" {
+        let diagnostic.Diagnostic unimpl ← diagnostic.make_diagnostic("translate", "not_implemented", opts.roots[0], null, "LLBC translation is not implemented in this standalone entry point")
+        fail_and_exit(unimpl, diagnostic.EXIT_NOT_IMPLEMENTED)
+    }
+
+    let string kind ← input_check.kind ⁇ "unknown"
+    let string envelope ← diagnostic.inspection_to_json(opts.input, kind, opts.roots, opts.dest, opts.record)
+
+    do {
+        console.write_line(envelope)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+
+    process.exit_process(diagnostic.EXIT_OK)
+}

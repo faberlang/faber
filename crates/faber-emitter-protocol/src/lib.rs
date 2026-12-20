@@ -17,6 +17,12 @@ use serde::Deserialize;
 /// The plugin protocol major this binary speaks. A descriptor with another major is refused.
 pub const PROTOCOL_MAJOR: u32 = 1;
 
+/// Experimental BFAB container format version supported for HIR-only package transport.
+pub const PACKAGE_BFAB_V1: u16 = 1;
+
+/// Mutually negotiable BFAB container format versions for HIR-only package transport.
+pub const SUPPORTED_PACKAGE_BFAB_VERSIONS: &[u16] = &[PACKAGE_BFAB_V1];
+
 /// Expected schema version for each prepared tier.
 pub const HIR_SCHEMA: u32 = radix_hir_fhir::SCHEMA_VERSION;
 /// AIR codec schema, or the discovery schema when AIR support is unavailable.
@@ -181,6 +187,9 @@ pub struct Capabilities {
     /// Opt in to receiving compact single-line S-expression payloads in package HIR documents.
     #[serde(default)]
     pub package_compact_hir: bool,
+    /// Experimental BFAB container format versions accepted for HIR-only package transport.
+    #[serde(default)]
+    pub package_bfab_versions: Vec<u16>,
     /// Opt in to entryless libraries and name their artifact extension.
     #[serde(default)]
     pub library_output_extension: Option<String>,
@@ -272,6 +281,8 @@ struct RawCapabilities {
     #[serde(default)]
     package_compact_hir: bool,
     #[serde(default)]
+    package_bfab_versions: Vec<u16>,
+    #[serde(default)]
     library_output_extension: Option<String>,
     #[serde(default)]
     supports_emit_library: bool,
@@ -349,6 +360,7 @@ impl TryFrom<RawCapabilities> for Capabilities {
             package_files_v1: raw.package_files_v1,
             package_omit_local_providers: raw.package_omit_local_providers,
             package_compact_hir: raw.package_compact_hir,
+            package_bfab_versions: raw.package_bfab_versions,
             library_output_extension: raw.library_output_extension,
             supports_emit_library: raw.supports_emit_library,
             supports_run: raw.supports_run,
@@ -375,6 +387,21 @@ impl Capabilities {
     /// Whether the descriptor supplies a safe single-file build artifact extension.
     pub fn build_extension(&self) -> Option<&str> {
         safe_extension(&self.output_extension)
+    }
+
+    /// Highest mutually supported BFAB container format version for HIR-only package transport.
+    ///
+    /// Returns `None` when the plugin does not support packages, does not request the `hir` tier,
+    /// or shares no supported BFAB version with this host.
+    pub fn negotiate_package_bfab_version(&self) -> Option<u16> {
+        if !self.supports_package || !self.input_tiers.iter().any(|r| r.tier == Tier::Hir) {
+            return None;
+        }
+        self.package_bfab_versions
+            .iter()
+            .copied()
+            .filter(|version| SUPPORTED_PACKAGE_BFAB_VERSIONS.contains(version))
+            .max()
     }
 
     pub fn supports_single_dispatch(&self) -> bool {

@@ -1305,11 +1305,72 @@ function descHostKindCode(desc) {
   return 1;
 }
 
-export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external = null, routes = null } = {}) {
+function createMemoryStdin(input) {
+  const bytes =
+    input instanceof Uint8Array
+      ? input
+      : input instanceof ArrayBuffer
+        ? new Uint8Array(input)
+        : UTF8_ENCODER.encode(String(input));
+  let pos = 0;
+
+  return {
+    readLine() {
+      if (pos >= bytes.length) return null;
+      let end = pos;
+      while (end < bytes.length && bytes[end] !== 0x0a) end += 1;
+      let sliceEnd = end;
+      if (sliceEnd > pos && bytes[sliceEnd - 1] === 0x0d) sliceEnd -= 1;
+      const line = BYTE_DECODER.decode(bytes.subarray(pos, sliceEnd));
+      pos = end < bytes.length ? end + 1 : bytes.length;
+      return line;
+    },
+    readAll() {
+      if (pos >= bytes.length) return null;
+      const text = BYTE_DECODER.decode(bytes.subarray(pos));
+      pos = bytes.length;
+      return text;
+    },
+    readBytes(maxLen) {
+      if (pos >= bytes.length) return null;
+      const take = Math.min(maxLen, bytes.length - pos);
+      const out = bytes.slice(pos, pos + take);
+      pos += take;
+      return out;
+    },
+    isTty() {
+      return false;
+    },
+    ttySize() {
+      return [0, 0];
+    },
+    ttyRaw() {},
+    ttyKey() {
+      return null;
+    },
+  };
+}
+
+export function buildFaberHost({
+  onDiagnostic = () => {},
+  onStdout = null,
+  onStderr = null,
+  io = null,
+  stdin = null,
+  seams = null,
+  external = null,
+  routes = null,
+} = {}) {
   let instanceRef = null;
   let routeTable = null;
   let activeOnDiagnostic = onDiagnostic;
+  let activeOnStdout = onStdout;
+  let activeOnStderr = onStderr;
   let activeAnswer = null;
+  const memStdin = stdin != null ? createMemoryStdin(stdin) : null;
+  const activeIo = io ?? memStdin;
+  let stdoutPartial = "";
+  let stderrPartial = "";
   const getMemory = () => instanceRef?.exports?.memory ?? null;
   const decodedMemCache = new Map();
   let texts = createTextStore(getMemory, decodedMemCache);
@@ -1803,8 +1864,228 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
     return handler(opener, activeAnswer ?? answer);
   }
 
+  function marshalScalarOrHandleToJs(desc, rawVal) {
+    if (!desc || desc.k === "void" || desc.k === "none") return desc?.k === "none" ? null : undefined;
+    switch (desc.k) {
+      case "int": {
+        const b = BigInt(rawVal);
+        return b >= BigInt(Number.MIN_SAFE_INTEGER) && b <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(b) : b;
+      }
+      case "word": {
+        const b = BigInt.asUintN(desc.w, BigInt(rawVal));
+        return b >= BigInt(Number.MIN_SAFE_INTEGER) && b <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(b) : b;
+      }
+      case "float":
+        return typeof rawVal === "bigint" ? f64BitsToNumber(rawVal) : Number(rawVal);
+      case "bool":
+        return Number(rawVal) !== 0;
+      case "str":
+        return texts.read(Number(rawVal));
+      case "inf":
+        return handles.get(Number(rawVal)).value;
+      case "wide":
+        return unpackWide(BigInt(rawVal));
+      case "list": {
+        const arr = handles.get(Number(rawVal));
+        return arr.items.map((x) => marshalScalarOrHandleToJs(desc.ek, x));
+      }
+      case "map": {
+        const m = handles.get(Number(rawVal));
+        const out = new Map();
+        for (const [k, v] of m.entries.entries()) {
+          out.set(marshalScalarOrHandleToJs(desc.kk, k), marshalScalarOrHandleToJs(desc.vk, v));
+        }
+        return out;
+      }
+      case "set": {
+        const s = handles.get(Number(rawVal));
+        const out = new Set();
+        for (const item of s.items) {
+          out.add(marshalScalarOrHandleToJs(desc.ek, item));
+        }
+        return out;
+      }
+      case "opt": {
+        const h = Number(rawVal);
+        if (h === 0) return null;
+        const opt = handles.get(h);
+        if (!opt.present) return null;
+        return marshalScalarOrHandleToJs(desc.ek, opt.value);
+      }
+      case "struct": {
+        const s = handles.get(Number(rawVal));
+        const out = {};
+        for (let i = 0; i < desc.f.length; i += 1) {
+          const [fname, fdesc] = desc.f[i];
+          out[fname] = marshalScalarOrHandleToJs(fdesc, s.fields[i]);
+        }
+        return out;
+      }
+      default:
+        return handles.tryGet(Number(rawVal)) ?? rawVal;
+    }
+  }
+
+  function marshalJsToContainerVal(desc, jsVal) {
+    if (!desc || desc.k === "void" || desc.k === "none") return 0n;
+    switch (desc.k) {
+      case "int":
+        return BigInt.asIntN(64, typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0))));
+      case "word": {
+        const v = typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0)));
+        return BigInt.asUintN(desc.w, v);
+      }
+      case "float":
+        return Number(jsVal ?? 0);
+      case "bool":
+        return jsVal ? 1n : 0n;
+      case "str":
+        return BigInt(texts.intern(jsVal == null ? "" : String(jsVal)));
+      case "inf": {
+        const v = typeof jsVal === "bigint" ? jsVal : BigInt(jsVal ?? 0);
+        return BigInt(handles.alloc({ kind: "inf", value: v }));
+      }
+      case "wide": {
+        const v = typeof jsVal === "bigint" ? jsVal : BigInt(jsVal ?? 0);
+        return packWide(v, desc.w || 128);
+      }
+      case "list": {
+        const items =
+          Array.isArray(jsVal) || ArrayBuffer.isView(jsVal)
+            ? Array.from(jsVal, (x) => marshalJsToContainerVal(desc.ek, x))
+            : [];
+        return BigInt(handles.alloc({ kind: "array", elemKind: desc.hc, items }));
+      }
+      case "map": {
+        const entries = new Map();
+        if (jsVal instanceof Map) {
+          for (const [k, v] of jsVal.entries()) {
+            entries.set(marshalJsToContainerVal(desc.kk, k), marshalJsToContainerVal(desc.vk, v));
+          }
+        } else if (jsVal && typeof jsVal === "object") {
+          for (const [k, v] of Object.entries(jsVal)) {
+            const rawKey = desc.kk.k === "int" || desc.kk.k === "word" ? BigInt(k) : desc.kk.k === "bool" ? k === "true" : desc.kk.k === "float" ? Number(k) : k;
+            entries.set(marshalJsToContainerVal(desc.kk, rawKey), marshalJsToContainerVal(desc.vk, v));
+          }
+        }
+        return BigInt(handles.alloc({ kind: "map", keyKind: desc.khc, valKind: desc.vhc, entries }));
+      }
+      case "set": {
+        const items = new Set();
+        if (jsVal instanceof Set || Array.isArray(jsVal) || ArrayBuffer.isView(jsVal)) {
+          for (const x of jsVal) {
+            items.add(marshalJsToContainerVal(desc.ek, x));
+          }
+        }
+        return BigInt(handles.alloc({ kind: "set", elemKind: desc.hc, items }));
+      }
+      case "opt": {
+        if (jsVal == null) {
+          return BigInt(handles.alloc({ kind: "option", elemKind: desc.hc, present: false, value: 0n }));
+        }
+        const inner = marshalJsToContainerVal(desc.ek, jsVal);
+        return BigInt(handles.alloc({ kind: "option", elemKind: desc.hc, present: true, value: inner }));
+      }
+      case "struct": {
+        const obj = jsVal && typeof jsVal === "object" ? jsVal : {};
+        const fields = desc.f.map(([fname, fdesc]) => marshalJsToStructField(fdesc, obj[fname]));
+        return BigInt(handles.alloc({ kind: "struct", genusId: desc.g, fields, fieldKinds: desc.fk || null }));
+      }
+      default:
+        return 0n;
+    }
+  }
+
+  function marshalJsToStructField(desc, jsVal) {
+    if (!desc) return 0;
+    if (desc.k === "int") return BigInt.asIntN(64, typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0))));
+    if (desc.k === "word") {
+      const v = typeof jsVal === "bigint" ? jsVal : BigInt(Math.trunc(Number(jsVal ?? 0)));
+      return BigInt.asIntN(64, BigInt.asUintN(desc.w, v));
+    }
+    if (desc.k === "float") return Number(jsVal ?? 0);
+    if (desc.k === "wide") {
+      const v = typeof jsVal === "bigint" ? jsVal : BigInt(jsVal ?? 0);
+      return packWide(v, desc.w || 128);
+    }
+    return Number(marshalJsToContainerVal(desc, jsVal));
+  }
+
+  function marshalJsToI64Result(desc, jsVal) {
+    if (!desc || desc.k === "void" || desc.k === "none") return 0n;
+    if (desc.k === "float") {
+      const buf = new ArrayBuffer(8);
+      new DataView(buf).setFloat64(0, Number(jsVal ?? 0), true);
+      return new DataView(buf).getBigInt64(0, true);
+    }
+    if (desc.k === "int" || desc.k === "word" || desc.k === "wide") {
+      return marshalJsToContainerVal(desc, jsVal);
+    }
+    return BigInt(Number(marshalJsToContainerVal(desc, jsVal)));
+  }
+
+  function dispatchHostRouteValue(routeH, opener, routeNameOverride = null) {
+    const route = routeNameOverride ?? texts.read(routeH);
+    if (route === "runtime:echo") return opener;
+    const handler = routeTable && Object.prototype.hasOwnProperty.call(routeTable, route)
+      ? routeTable[route]
+      : null;
+    if (typeof handler !== "function") {
+      throw new Error(`host route not implemented: ${route}`);
+    }
+    return handler(opener, activeAnswer ?? answer);
+  }
+
+  function writeRawStdout(text) {
+    const s = String(text);
+    if (activeIo && typeof activeIo.writeStdout === "function") {
+      activeIo.writeStdout(s);
+      return;
+    }
+    if (typeof activeOnStdout === "function") {
+      activeOnStdout(s);
+      return;
+    }
+    stdoutPartial += s;
+    let idx = stdoutPartial.indexOf("\n");
+    while (idx >= 0) {
+      activeOnDiagnostic(stdoutPartial.slice(0, idx));
+      stdoutPartial = stdoutPartial.slice(idx + 1);
+      idx = stdoutPartial.indexOf("\n");
+    }
+  }
+
+  function writeRawStderr(text) {
+    const s = String(text);
+    if (activeIo && typeof activeIo.writeStderr === "function") {
+      activeIo.writeStderr(s);
+      return;
+    }
+    if (typeof activeOnStderr === "function") {
+      activeOnStderr(s);
+      return;
+    }
+    stderrPartial += s;
+    let idx = stderrPartial.indexOf("\n");
+    while (idx >= 0) {
+      stderrPartial = stderrPartial.slice(idx + 1);
+      idx = stderrPartial.indexOf("\n");
+    }
+  }
+
   function emitLine(line) {
-    activeOnDiagnostic(String(line));
+    const s = String(line);
+    if ((activeIo && typeof activeIo.writeStdout === "function") || typeof activeOnStdout === "function") {
+      writeRawStdout(`${s}\n`);
+      return;
+    }
+    if (stdoutPartial.length > 0) {
+      const combined = stdoutPartial + s;
+      stdoutPartial = "";
+      activeOnDiagnostic(combined);
+      return;
+    }
+    activeOnDiagnostic(s);
   }
 
   // Keep common widened intermediates inline. Odd i64 values are handles,
@@ -2853,6 +3134,93 @@ export function buildFaberHost({ onDiagnostic = () => {}, seams = null, external
       const res = dispatchHostRoute(routeH, openerKind, openerBits);
       const items = Array.isArray(res) ? res.map((x) => BigInt(texts.intern(String(x)))) : [];
       return handles.alloc({ kind: "array", elemKind: 4, items });
+    },
+    __faber_rt_v1_route_call_typed(routeH, openerDescH, openerBits, resultDescH) {
+      const openerDesc = JSON.parse(texts.read(openerDescH));
+      const resultDesc = JSON.parse(texts.read(resultDescH));
+      const opener = marshalScalarOrHandleToJs(openerDesc, openerBits);
+      const res = dispatchHostRouteValue(routeH, opener);
+      return marshalJsToI64Result(resultDesc, res);
+    },
+    // --- Sync norma:console I/O ---
+    __faber_rt_v1_console_read_line() {
+      const line = activeIo && typeof activeIo.readLine === "function" ? activeIo.readLine() : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 4,
+        present: line !== null && line !== undefined,
+        value: line !== null && line !== undefined ? BigInt(texts.intern(String(line))) : 0n,
+      });
+    },
+    __faber_rt_v1_console_read_all() {
+      const text = activeIo && typeof activeIo.readAll === "function" ? activeIo.readAll() : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 4,
+        present: text !== null && text !== undefined,
+        value: text !== null && text !== undefined ? BigInt(texts.intern(String(text))) : 0n,
+      });
+    },
+    __faber_rt_v1_console_read_bytes(byteLen) {
+      const n = BigInt(byteLen);
+      if (n < 0n || n > 1048576n) {
+        if (raiseHostError("invalid byte_length")) {
+          return handles.alloc({ kind: "option", elemKind: 3, present: false, value: 0n });
+        }
+        throw new RangeError(`invalid console.read_bytes length: ${n}`);
+      }
+      if (n === 0n) {
+        const emptyArr = handles.alloc({ kind: "array", elemKind: 1, items: [] });
+        return handles.alloc({ kind: "option", elemKind: 3, present: true, value: BigInt(emptyArr) });
+      }
+      const chunk = activeIo && typeof activeIo.readBytes === "function" ? activeIo.readBytes(Number(n)) : null;
+      if (chunk === null || chunk === undefined) {
+        return handles.alloc({ kind: "option", elemKind: 3, present: false, value: 0n });
+      }
+      const items = Array.from(chunk, (b) => BigInt(b & 0xff));
+      const arrH = handles.alloc({ kind: "array", elemKind: 1, items });
+      return handles.alloc({ kind: "option", elemKind: 3, present: true, value: BigInt(arrH) });
+    },
+    __faber_rt_v1_console_write_bytes(arrH) {
+      const arr = handles.get(arrH);
+      const bytes = Uint8Array.from(arr.items, (x) => Number(x) & 0xff);
+      if (activeIo && typeof activeIo.writeBytes === "function") {
+        activeIo.writeBytes(bytes);
+        return;
+      }
+      writeRawStdout(UTF8_DECODER.decode(bytes));
+    },
+    __faber_rt_v1_console_write_partial(textH) {
+      writeRawStdout(texts.read(textH));
+    },
+    __faber_rt_v1_console_write_stderr(textH) {
+      writeRawStderr(texts.read(textH));
+    },
+    __faber_rt_v1_console_is_tty(fd) {
+      if (activeIo && typeof activeIo.isTty === "function") {
+        return activeIo.isTty(Number(fd)) ? 1 : 0;
+      }
+      return 0;
+    },
+    __faber_rt_v1_console_tty_size() {
+      const sz = activeIo && typeof activeIo.ttySize === "function" ? activeIo.ttySize() : [0, 0];
+      const cols = BigInt(Math.trunc(Number(sz?.[0] ?? 0)));
+      const rows = BigInt(Math.trunc(Number(sz?.[1] ?? 0)));
+      return handles.alloc({ kind: "array", elemKind: 1, items: [cols, rows] });
+    },
+    __faber_rt_v1_console_tty_raw(on) {
+      if (activeIo && typeof activeIo.ttyRaw === "function") {
+        activeIo.ttyRaw(Number(on) !== 0);
+      }
+    },
+    __faber_rt_v1_console_tty_key() {
+      const key = activeIo && typeof activeIo.ttyKey === "function" ? activeIo.ttyKey() : null;
+      return handles.alloc({
+        kind: "option",
+        elemKind: 4,
+        present: key !== null && key !== undefined,
+        value: key !== null && key !== undefined ? BigInt(texts.intern(String(key))) : 0n,
+      });
     },
     __faber_rt_v1_f64_math_u1(x, op) {
       switch (op) {

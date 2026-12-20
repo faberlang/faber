@@ -473,7 +473,7 @@ pub(super) enum PackageProviderCarriage {
     OmitLocalDocuments,
 }
 
-/// S-expression layout policy for package HIR documents.
+/// S-expression / binary layout policy for package HIR documents.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum PackageHirLayout {
     /// Pretty-printed multi-line S-expression payload (default).
@@ -481,6 +481,8 @@ pub(super) enum PackageHirLayout {
     Pretty,
     /// Compact single-line S-expression payload for plugins advertising `package_compact_hir`.
     Compact,
+    /// Experimental BFAB v1 binary container for HIR-only plugins when opted in.
+    BfabV1,
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -532,6 +534,11 @@ fn prepare_package_module_hir_with_layout(
                         host_float_widen,
                     )
                 }
+                PackageHirLayout::BfabV1 => {
+                    return Err(source_error(
+                        "BFAB v1 package HIR cannot be encoded via text document helper",
+                    ));
+                }
             }
         }
         Some(selection) => {
@@ -563,9 +570,44 @@ fn prepare_package_module_hir_with_layout(
                         &omitted,
                     )
                 }
+                PackageHirLayout::BfabV1 => {
+                    return Err(source_error(
+                        "BFAB v1 package HIR cannot be encoded via text document helper",
+                    ));
+                }
             }
         }
     }
+    .map_err(diagnostics)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn prepare_package_module_hir_bfab(
+    source: &str,
+    unit: &radix::module::driver::AnalyzedModule,
+    config: &radix::Config,
+    host_float_widen: bool,
+    selection: Option<&LocalProviderSelection>,
+) -> Result<radix::services::PreparedPortableHirBfabDocument, Failure> {
+    let omitted = selection.map(|selection| {
+        selection
+            .omittable_spellings(source)
+            .map(|spellings| spellings.keys().cloned().collect::<BTreeSet<String>>())
+            .unwrap_or_default()
+    });
+    if phase_counts::is_active() {
+        let provider_snapshots =
+            count_carried_provider_snapshots(&unit.provider_units, omitted.as_ref());
+        let omitted_count = omitted.as_ref().map_or(0, |set| set.len() as u64);
+        phase_counts::record_hir_snapshot_encoded(provider_snapshots, omitted_count);
+    }
+    radix::services::prepare_portable_hir_package_bfab(
+        source,
+        unit,
+        config,
+        host_float_widen,
+        omitted.as_ref(),
+    )
     .map_err(diagnostics)
 }
 
@@ -937,6 +979,13 @@ pub(super) fn prepare_with_options(
     )
 }
 
+/// Opt-out-only internal toggle used by cold-path ablation benchmarks (`#321`).
+///
+/// Default behavior is unchanged whenever the variable is unset or not `"1"`.
+pub(super) fn internal_ablation_disabled(var: &str) -> bool {
+    std::env::var_os(var).is_some_and(|value| value == "1")
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(all(test, feature = "private-tests")), allow(dead_code))]
 pub(super) fn prepare_with_options_and_preflight(
@@ -1039,8 +1088,11 @@ pub(super) fn prepare_with_options_and_preflight_and_cache(
         &mut super::ir_cache_driver::PreparedCacheCapture,
     >,
 ) -> Result<tempfile::TempDir, Failure> {
-    let stream_hir_only =
-        cfg!(feature = "hir-fhir") && hir && mir_omit_edge_guard.is_none() && kir.is_none();
+    let stream_hir_only = cfg!(feature = "hir-fhir")
+        && hir
+        && mir_omit_edge_guard.is_none()
+        && kir.is_none()
+        && !internal_ablation_disabled("FABER_INTERNAL_DISABLE_STREAM_STAGING");
     prepare_with_options_inner(
         input,
         library_home,
@@ -1221,6 +1273,13 @@ fn prepare_with_options_inner(
     } else {
         None
     };
+    let bfab_mode = hir && hir_layout == PackageHirLayout::BfabV1;
+    if bfab_mode && (mir_omit_edge_guard.is_some() || kir.is_some()) {
+        return Err(Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            "experimental BFAB package HIR transport requires an HIR-only route",
+        ));
+    }
     #[cfg(feature = "hir-fhir")]
     let local_selection =
         if (hir || !supports_rational) && carriage == PackageProviderCarriage::OmitLocalDocuments {
@@ -1231,7 +1290,7 @@ fn prepare_with_options_inner(
     // On the HIR-only package path, allocate the private staging directory before
     // encoding modules so each completed document can be written and dropped
     // immediately before preparing the next module.
-    let mut temp = if stream_hir_only {
+    let mut temp = if stream_hir_only || bfab_mode {
         Some(tempfile::tempdir().map_err(|e| transport_error("create", e))?)
     } else {
         None
@@ -1248,12 +1307,38 @@ fn prepare_with_options_inner(
     let mut captured_observed_imports = Vec::new();
     let mut modules = Vec::with_capacity(package.nodes.len());
     let mut pending_bytes = PendingDocumentBytes::new();
+    #[cfg(feature = "hir-fhir")]
+    let disable_typed_rational =
+        internal_ablation_disabled("FABER_INTERNAL_DISABLE_TYPED_RATIONAL");
     for (index, (id, node)) in package.nodes.iter().enumerate() {
         let source = relative(&node.path)?;
-        let document = format!("module-{index}.fab");
+        let document = if bfab_mode {
+            format!("module-{index}.bfab")
+        } else {
+            format!("module-{index}.fab")
+        };
         let mut tiers = Vec::new();
         #[cfg(feature = "hir-fhir")]
-        if hir || !supports_rational {
+        if bfab_mode {
+            let prepared = prepare_package_module_hir_bfab(
+                &source,
+                &node.analysis,
+                &config,
+                host_float_widen,
+                local_selection.as_ref(),
+            )?;
+            if !supports_rational {
+                emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+            }
+            let doc_bytes = prepared.bytes.len();
+            pending_bytes.push(doc_bytes);
+            if let Some(staging) = temp.as_ref() {
+                let write_result = write_bfab_document(staging.path(), &document, &prepared.bytes);
+                drop(prepared);
+                pending_bytes.release(doc_bytes);
+                write_result?;
+            }
+        } else if hir || !supports_rational {
             let prepared_text = {
                 let prepared = prepare_package_module_hir_with_layout(
                     &source,
@@ -1264,7 +1349,15 @@ fn prepare_with_options_inner(
                     hir_layout,
                 )?;
                 if !supports_rational {
-                    emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+                    if disable_typed_rational {
+                        emitter_plugin::reject_document_rational(
+                            Tier::Hir,
+                            &prepared.text,
+                            target,
+                        )?;
+                    } else {
+                        emitter_plugin::reject_hir_artifact_rational(&prepared.artifact, target)?;
+                    }
                 } else if capture_enabled {
                     phase_counts::record_hir_artifact_validation();
                     radix_hir_fhir::validate_hir_artifact(&prepared.artifact).map_err(|error| {
@@ -1446,7 +1539,7 @@ fn prepare_with_options_inner(
     };
     let mut module_records = Vec::with_capacity(modules.len());
     for module in modules {
-        if !stream_hir_only {
+        if !stream_hir_only && !bfab_mode {
             let tier_bytes: usize = module.tiers.iter().map(|(_, text)| text.len()).sum();
             let write_result = write_doc(temp.path(), &module.name, &module.tiers);
             drop(module.tiers);
@@ -1463,6 +1556,10 @@ fn prepare_with_options_inner(
     };
     let mut metadata = serde_json::json!({"version": 1, "manifest": manifest,
         "entry": entry, "modules": module_records, "device": device});
+    if bfab_mode {
+        metadata["hir_encoding"] = serde_json::json!("bfab");
+        metadata["hir_bfab_version"] = serde_json::json!(handroll::bfab::FORMAT_VERSION);
+    }
     if let Some(providers) = mir_providers {
         metadata["mir_providers"] = providers.into();
     }
@@ -1543,6 +1640,16 @@ fn write_document(root: &Path, document: &str, tiers: &[(Tier, String)]) -> Resu
     let text = emitter_plugin::bundle(tiers).map_err(Failure::from)?;
     std::fs::write(root.join(document), &text).map_err(|e| transport_error("write", e))?;
     phase_counts::record_document_write(text.len());
+    Ok(())
+}
+
+#[cfg(feature = "hir-fhir")]
+fn write_bfab_document(root: &Path, document: &str, bytes: &[u8]) -> Result<(), Failure> {
+    if !bytes.starts_with(handroll::bfab::MAGIC) {
+        return Err(source_error("refusing to write non-BFAB payload as .bfab"));
+    }
+    std::fs::write(root.join(document), bytes).map_err(|e| transport_error("write", e))?;
+    phase_counts::record_document_write(bytes.len());
     Ok(())
 }
 
