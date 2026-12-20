@@ -1234,10 +1234,12 @@ pub fn qualify_program(
     qualify_program_with_report(program, config).1
 }
 
-/// Evaluate compile-time initializers in an analyzed package for an executable HIR consumer.
+/// Evaluate compile-time initializers in an analyzed package for canonical HIR or executable emission.
 ///
 /// The graph must have passed semantic analysis. On error, discard it rather than emit
-/// partially evaluated nodes. Target-neutral artifacts remain unchanged unless this is called.
+/// partially evaluated nodes. Target-neutral canonical HIR and all external emitter targets
+/// run this pass uniformly; Faber re-emission (`Target::HirFaber`) preserves authored bodies.
+/// Builds without `mir-clif` have no JIT backend and remain a deterministic no-op.
 #[cfg(feature = "mir-clif")]
 pub fn evaluate_emitter_initializers(
     program: &mut AnalyzedProgram,
@@ -1282,14 +1284,15 @@ fn dependency_order(program: &AnalyzedProgram) -> Vec<crate::analyze::ModuleId> 
 /// modules are committed immediately for later importers; this is not a package-wide transaction.
 /// A failed module contributes diagnostics but does not stop unrelated later modules. One library
 /// cache is reused across the pass; it can read library sources through the package resolver.
-/// Authored-form targets return before allocating that cache or walking dependencies.
+/// Faber re-emission (`Target::HirFaber`) returns before allocating that cache or walking
+/// dependencies; canonical HIR (`Target::HirFhir`) evaluates uniformly across all HIR targets.
 #[cfg(feature = "mir-clif")]
 fn evaluate_deferred_sites(
     program: &mut AnalyzedProgram,
     config: &Config,
     evaluate_authored: bool,
 ) -> Result<(), Vec<Diagnostic>> {
-    if !evaluate_authored && radix_module::driver::keeps_authored_form(config.target) {
+    if !evaluate_authored && config.target == radix_module::codegen::Target::HirFaber {
         return Ok(());
     }
     let mut library_cache = crate::library::LibraryInterfaceCache::with_config(config);

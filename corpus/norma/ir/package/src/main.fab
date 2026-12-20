@@ -401,6 +401,72 @@ main {
     assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_encoding\":\"cbor\",\"modules\":[]}", limits) ≡ "invalid"
     assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_bfab_version\":1,\"modules\":[]}", limits) ≡ "invalid"
     assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"hir_encoding\":\"text\",\"modules\":[]}", limits)
+
+    # Test-unit metadata: legacy default, test_section (with and without self-import), test_file, and strict validation.
+    let string test_section_with_import ← "{\"source\":\"src/a.__test__.fab\",\"segments\":[\"a\",\"__test__\"],\"document\":\"a_test.ir\",\"imports\":[{\"binding\":\"a\",\"source\":\"a.fab\"}],\"providers\":[],\"kind\":\"test_section\",\"owner\":\"a.fab\",\"unit_id\":\"tests/section/a\"}"
+    let string test_section_no_import ← "{\"source\":\"src/a.__test__.fab\",\"segments\":[\"a\",\"__test__\"],\"document\":\"a_test.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_section\",\"owner\":\"a.fab\",\"unit_id\":\"tests/section/a\"}"
+    let string test_file_mod ← "{\"source\":\"tests/b.proba\",\"segments\":[\"tests\",\"b\"],\"document\":\"b_test.ir\",\"imports\":[{\"binding\":\"a\",\"source\":\"a.fab\"}],\"providers\":[],\"kind\":\"test_file\",\"unit_id\":\"tests/b.proba\"}"
+    let string test_only_mod ← "{\"source\":\"tests/only.proba\",\"segments\":[\"tests\",\"only\"],\"document\":\"only.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_file\"}"
+    let string test_graph_wire ← "{\"version\":1,\"manifest\":null,\"entry\":\"a.fab\",\"device\":null,\"modules\":[" + a + "," + test_section_with_import + "," + test_file_mod + "]}"
+    assert check(test_graph_wire, limits)
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + a + "," + test_section_no_import + "]}", limits)
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + test_only_mod + "]}", limits)
+
+    do {
+        let package.Package tpkg ← package.decode(test_graph_wire, limits)
+        let list<package.ModuleHandle> tmods ← package.modules(tpkg)
+        assert package.module_kind(tmods[0]) ≡ "module"
+        assert package.module_owner(tmods[0]) ≡ null
+        assert package.module_unit_id(tmods[0]) ≡ null
+        assert package.module_effective_unit_id(tmods[0]) ≡ "a.fab"
+        assert package.module_kind(tmods[1]) ≡ "test_section"
+        let string ∪ none sec_owner ← package.module_owner(tmods[1])
+        assert sec_owner ≢ null and sec_owner ≡ "a.fab"
+        let string ∪ none sec_uid ← package.module_unit_id(tmods[1])
+        assert sec_uid ≢ null and sec_uid ≡ "tests/section/a"
+        assert package.module_effective_unit_id(tmods[1]) ≡ "tests/section/a"
+        assert package.module_kind(tmods[2]) ≡ "test_file"
+        assert package.module_owner(tmods[2]) ≡ null
+        let string ∪ none file_uid ← package.module_unit_id(tmods[2])
+        assert file_uid ≢ null and file_uid ≡ "tests/b.proba"
+        assert package.module_effective_unit_id(tmods[2]) ≡ "tests/b.proba"
+
+        let package.Package only_pkg ← package.decode("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + test_only_mod + "]}", limits)
+        let list<package.ModuleHandle> omods ← package.modules(only_pkg)
+        assert package.module_kind(omods[0]) ≡ "test_file"
+        assert package.module_unit_id(omods[0]) ≡ null
+        assert package.module_effective_unit_id(omods[0]) ≡ "tests/only.proba"
+    }
+    catch err { panic "test-unit metadata access failed" }
+
+    let string bad_kind_mod ← "{\"source\":\"k.fab\",\"segments\":[\"k\"],\"document\":\"k.ir\",\"imports\":[],\"providers\":[],\"kind\":\"bogus\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + bad_kind_mod + "]}", limits) ≡ "invalid"
+    let string null_kind_mod ← "{\"source\":\"k.fab\",\"segments\":[\"k\"],\"document\":\"k.ir\",\"imports\":[],\"providers\":[],\"kind\":null}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + null_kind_mod + "]}", limits) ≡ "invalid"
+    let string owner_on_mod ← "{\"source\":\"k.fab\",\"segments\":[\"k\"],\"document\":\"k.ir\",\"imports\":[],\"providers\":[],\"owner\":\"a.fab\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + a + "," + owner_on_mod + "]}", limits) ≡ "invalid"
+    let string owner_on_test_file ← "{\"source\":\"tests/k.proba\",\"segments\":[\"k\"],\"document\":\"k.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_file\",\"owner\":\"a.fab\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + a + "," + owner_on_test_file + "]}", limits) ≡ "invalid"
+    let string section_no_owner ← "{\"source\":\"src/a.__test__.fab\",\"segments\":[\"a\",\"t\"],\"document\":\"t.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_section\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + a + "," + section_no_owner + "]}", limits) ≡ "invalid"
+    let string section_missing_owner ← "{\"source\":\"src/a.__test__.fab\",\"segments\":[\"a\",\"t\"],\"document\":\"t.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_section\",\"owner\":\"missing.fab\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + section_missing_owner + "]}", limits) ≡ "owner"
+    let string section_test_owner ← "{\"source\":\"src/a.__test__.fab\",\"segments\":[\"a\",\"t\"],\"document\":\"t.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_section\",\"owner\":\"tests/only.proba\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + test_only_mod + "," + section_test_owner + "]}", limits) ≡ "invalid"
+    let string section_dup_owner ← "{\"source\":\"src/a.__test2__.fab\",\"segments\":[\"a\",\"t2\"],\"document\":\"t2.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_section\",\"owner\":\"a.fab\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + a + "," + test_section_no_import + "," + section_dup_owner + "]}", limits) ≡ "owner"
+    let string colon_unit_id ← "{\"source\":\"tests/c.proba\",\"segments\":[\"c\"],\"document\":\"c.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_file\",\"unit_id\":\"src/a.fab::test\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + colon_unit_id + "]}", limits) ≡ "path"
+    let string colon_source ← "{\"source\":\"src/a.fab::test\",\"segments\":[\"a\",\"t\"],\"document\":\"c.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_section\",\"owner\":\"a.fab\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + a + "," + colon_source + "]}", limits) ≡ "path"
+    let string dup_unit_id1 ← "{\"source\":\"tests/d.proba\",\"segments\":[\"d\"],\"document\":\"d.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_file\",\"unit_id\":\"same/id\"}"
+    let string dup_unit_id2 ← "{\"source\":\"tests/e.proba\",\"segments\":[\"e\"],\"document\":\"e.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_file\",\"unit_id\":\"same/id\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + dup_unit_id1 + "," + dup_unit_id2 + "]}", limits) ≡ "unit_id"
+    let string collide_unit_id ← "{\"source\":\"tests/d.proba\",\"segments\":[\"d\"],\"document\":\"d.ir\",\"imports\":[],\"providers\":[],\"kind\":\"test_file\",\"unit_id\":\"a.fab\"}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + a + "," + collide_unit_id + "]}", limits) ≡ "unit_id"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":\"tests/only.proba\",\"device\":null,\"modules\":[" + test_only_mod + "]}", limits) ≡ "entry"
+    let string import_test ← "{\"source\":\"p.fab\",\"segments\":[\"p\"],\"document\":\"p.ir\",\"imports\":[{\"binding\":\"t\",\"source\":\"tests/only.proba\"}],\"providers\":[]}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + import_test + "," + test_only_mod + "]}", limits) ≡ "import"
 }
 
 +++ text stdout

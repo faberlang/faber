@@ -8,9 +8,9 @@ use radix_module::driver::{
 };
 use radix_module::program::compile::analyze_prepared_program_name;
 use radix_module::services::{
-    encode_portable_hir_document, encode_portable_hir_package_document, encode_portable_hir_package_document_compact,
-    encode_portable_hir_package_document_with_omitted_providers,
-    encode_portable_hir_package_document_with_omitted_providers_compact,
+    adapt_decoded_hir_host_floats, encode_portable_hir_document, encode_portable_hir_package_document,
+    encode_portable_hir_package_document_compact, encode_portable_hir_package_document_with_omitted_providers,
+    encode_portable_hir_package_document_with_omitted_providers_compact, prepare_portable_hir_package_document,
 };
 use std::collections::BTreeSet;
 
@@ -203,4 +203,98 @@ fn compact_package_document_preserves_admission_failures() {
     .expect_err("compact must never omit failed provider");
     assert_eq!(compact_omit_err.len(), pretty_omit_err.len());
     assert_eq!(compact_omit_err[0].message, pretty_omit_err[0].message);
+}
+
+#[test]
+fn post_decode_host_float_widen_preserves_graphics_stage_roots_and_validates() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("main.fab");
+    let source = "import from \"./helper\" let { device, host }\nfn stage(f32 a, f32 b) → f32 { return device(a, b) }\nfn host_only(f32 a, f32 b) → f32 { return (a + b) - a }\nmain {\n  let f32 ? ← host_only(1.0, 2.0)\n  let f32 ? ← host(1.0, 2.0)\n}\n";
+    std::fs::write(&root, source).unwrap();
+    std::fs::write(
+        dir.path().join("helper.fab"),
+        "@ public\nfn device(f32 a, f32 b) → f32 { return (a + b) - a }\n@ public\nfn host(f32 a, f32 b) → f32 { return (a + b) - a }\n",
+    )
+    .unwrap();
+    let config = Config::default().with_target(Target::HirFhir);
+    let session = Session::new(config.clone());
+    let mut unit = analyze_prepared_program_name(&session, root.to_str().unwrap(), source).unwrap();
+    let stage_id = unit
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_module::hir::HirItemKind::Function(func) if unit.interner.resolve(func.name) == "stage" => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .expect("stage function must exist");
+    unit.graphics_stage_roots.insert(stage_id);
+
+    let canonical = prepare_portable_hir_package_document(root.to_str().unwrap(), &unit, &config, false).unwrap();
+    let widened = prepare_portable_hir_package_document(root.to_str().unwrap(), &unit, &config, true).unwrap();
+
+    let fn_has_conversion =
+        |hir: &radix_module::hir::HirModule, interner: &radix_module::lexer::Interner, name: &str| {
+            hir.items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    radix_module::hir::HirItemKind::Function(func) if interner.resolve(func.name) == name => {
+                        Some(format!("{func:?}").contains("Conversion"))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing function `{name}`"))
+        };
+    let loaded_canonical = radix_module::hir::artifact::load_hir_sexp(
+        split_frontmatter(&canonical.text)
+            .unwrap()
+            .hir_section()
+            .unwrap()
+            .content,
+    )
+    .unwrap();
+    assert!(!fn_has_conversion(
+        &loaded_canonical.hir,
+        &loaded_canonical.interner,
+        "host_only"
+    ));
+
+    let loaded_widened = radix_module::hir::artifact::load_hir_sexp(
+        split_frontmatter(&widened.text)
+            .unwrap()
+            .hir_section()
+            .unwrap()
+            .content,
+    )
+    .unwrap();
+    assert!(
+        fn_has_conversion(&loaded_widened.hir, &loaded_widened.interner, "host_only"),
+        "host-only function must widen post-decode"
+    );
+    assert!(
+        !fn_has_conversion(&loaded_widened.hir, &loaded_widened.interner, "stage"),
+        "graphics stage root must remain narrow post-decode"
+    );
+    let helper = loaded_widened
+        .provider_units
+        .get("./helper")
+        .unwrap()
+        .lock_unit()
+        .unwrap();
+    assert!(
+        !fn_has_conversion(&helper.hir, &helper.interner, "device"),
+        "provider helper demanded by graphics stage root must remain narrow"
+    );
+    assert!(
+        fn_has_conversion(&helper.hir, &helper.interner, "host"),
+        "unreached provider host helper must widen post-decode"
+    );
+
+    // Public entry point validates arbitrary caller-owned artifacts before reconstruction.
+    let mut bad = canonical.artifact;
+    bad.schema_version = bad.schema_version.wrapping_add(1);
+    let err = adapt_decoded_hir_host_floats(bad, &config).expect_err("invalid artifact must be rejected");
+    assert!(!err.is_empty());
 }

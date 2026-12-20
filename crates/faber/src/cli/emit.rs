@@ -108,10 +108,6 @@ pub struct EmitArgs {
     #[arg(long, hide = true)]
     pub internal_hir_host_float_widen: bool,
 
-    /// Internal executable-plugin HIR preparation (not a portable cache).
-    #[arg(long, hide = true)]
-    pub internal_hir_evaluate_initializers: bool,
-
     /// Explicit opt-in in-place section cache refresh (`--target hir`, `--target air`, or an
     /// external plugin that declares `cache_section`). Appends or replaces the file's
     /// freshness-stamped section (`+++ sexp hir sha256:<digest>`, `+++ sexp air sha256:<digest>`,

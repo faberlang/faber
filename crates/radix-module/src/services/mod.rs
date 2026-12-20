@@ -83,25 +83,25 @@ pub use migrate::{
 #[cfg(feature = "device")]
 pub use portable_air::{
     AIR_TRANSFORM_SEQUENCE, PortableAirOutput, PortableAirProfile, StandaloneAirEmission, emit_portable_air_document,
-    emit_standalone_air_document, emit_standalone_air_document_with_evidence, emit_standalone_air_library_document,
-    emit_standalone_air_library_document_with_evidence, portable_air_freshness_stamp,
-    portable_air_freshness_stamp_for_profile, refresh_portable_air_cache, standalone_air_transform_sequence,
-    take_air_section_cache_hits,
+    emit_portable_air_document_with_evidence, emit_standalone_air_document, emit_standalone_air_document_with_evidence,
+    emit_standalone_air_library_document, emit_standalone_air_library_document_with_evidence,
+    portable_air_freshness_stamp, portable_air_freshness_stamp_for_profile, refresh_portable_air_cache,
+    standalone_air_transform_sequence, take_air_section_cache_hits,
 };
 /// Portable S-expression HIR document emission, explicit cache refresh,
 /// independent read-only verification, and source-mode debug payload services.
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir::{
     PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirBfabDocument, PreparedPortableHirPackageDocument,
-    debug_portable_hir_payload, emit_executable_hir_document, emit_portable_hir_document,
-    emit_portable_hir_document_with_host_float_widen, encode_portable_hir_document,
-    encode_portable_hir_package_document, encode_portable_hir_package_document_compact,
+    adapt_decoded_hir_host_floats, adapt_portable_hir_document_host_floats, debug_portable_hir_payload,
+    emit_executable_hir_document, emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
+    encode_portable_hir_document, encode_portable_hir_package_document, encode_portable_hir_package_document_compact,
     encode_portable_hir_package_document_with_omitted_providers,
     encode_portable_hir_package_document_with_omitted_providers_compact, prepare_portable_hir_package_bfab,
     prepare_portable_hir_package_document, prepare_portable_hir_package_document_compact,
     prepare_portable_hir_package_document_with_omitted_providers,
     prepare_portable_hir_package_document_with_omitted_providers_compact, refresh_portable_hir_cache,
-    validate_analyzed_for_portable_hir, verify_portable_hir_cache,
+    try_emit_executable_hir_document, validate_analyzed_for_portable_hir, verify_portable_hir_cache,
 };
 /// Schema-1 LIR document emission and stamped `--cache` refresh. Available with `lir`.
 #[cfg(feature = "lir")]

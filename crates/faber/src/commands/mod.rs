@@ -840,7 +840,7 @@ fn dispatch(command: Command) {
                 eprintln!("error: internal MIR lowering option requires `--target mir`");
                 exit_status::exit_usage();
             }
-            if (args.internal_hir_host_float_widen || args.internal_hir_evaluate_initializers)
+            if args.internal_hir_host_float_widen
                 && (target != crate::cli::FaberCliTarget::HirDocument || args.cache)
             {
                 eprintln!(

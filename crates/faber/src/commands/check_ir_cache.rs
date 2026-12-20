@@ -596,6 +596,7 @@ pub(super) fn synthetic_check_capabilities() -> Capabilities {
         package_module_digests: false,
         host_float_widen: false,
         supports_rational: true,
+        test_emission: None,
     }
 }
 

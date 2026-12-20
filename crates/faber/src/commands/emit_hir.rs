@@ -175,16 +175,7 @@ fn cmd_emit_portable_hir_document(
         no_package: args.routing.no_package,
         library_home: args.library.library_home.as_deref(),
     });
-    let result = if args.internal_hir_evaluate_initializers {
-        emit_executable_hir(&config, &name, &source, args.internal_hir_host_float_widen)
-    } else {
-        radix::services::emit_portable_hir_document_with_host_float_widen(
-            &config,
-            &name,
-            &source,
-            args.internal_hir_host_float_widen,
-        )
-    };
+    let result = emit_executable_hir(&config, &name, &source, args.internal_hir_host_float_widen);
     match result {
         Ok(output) => {
             if !output.diagnostics.is_empty() {
@@ -221,6 +212,11 @@ fn emit_executable_hir(
     widen: bool,
 ) -> Result<radix::services::PortableHirOutput, Vec<radix::diagnostics::Diagnostic>> {
     if Path::new(name).is_file() {
+        if let Some(output) =
+            radix::services::try_emit_executable_hir_document(config, name, source, widen)?
+        {
+            return Ok(output);
+        }
         let mut package = radix::program::analyze::analyze_package(
             config,
             Path::new(name),

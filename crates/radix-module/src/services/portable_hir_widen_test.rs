@@ -128,3 +128,67 @@ main args args { let int x ← args.count }
     let mir = radix_mir::sexp::serde_codec::decode_self_contained(split.mir_section().unwrap().content).unwrap();
     assert!(!mir.program().functions.is_empty());
 }
+
+#[test]
+fn post_decode_host_float_widen_leaves_canonical_document_unchanged() {
+    let source = "+++ faber\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain {}\n";
+    let config = Config::default();
+    let canonical = emit_portable_hir_document(&config, "post.fab", source).unwrap();
+    let canonical_bytes = canonical.text.clone();
+    let split = crate::driver::split_frontmatter(&canonical.text).unwrap();
+    let mut decoded = radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+    decoded.portable_policy = "canonical-v1".to_owned();
+    let original_policy = decoded.portable_policy.clone();
+    let original_identity = decoded.source_identity.clone();
+
+    let adapted_artifact = adapt_decoded_hir_host_floats(decoded, &config).unwrap();
+    assert_eq!(adapted_artifact.portable_policy, original_policy);
+    assert_eq!(adapted_artifact.source_identity, original_identity);
+    assert_eq!(adapted_artifact.analysis_stamp, 0);
+    assert!(
+        format!("{:?}", adapted_artifact.hir).contains("Conversion"),
+        "post-decode adaptation must widen host float expressions"
+    );
+
+    let adapted_doc = adapt_portable_hir_document_host_floats("post.fab", &canonical.text, &config).unwrap();
+    assert_eq!(canonical.text, canonical_bytes, "canonical document must remain unchanged");
+    let widened_via_service =
+        emit_portable_hir_document_with_host_float_widen(&config, "post.fab", source, true).unwrap();
+    assert_eq!(
+        adapted_doc, widened_via_service.text,
+        "post-decode helper and service widening must emit byte-identical output"
+    );
+    let re_canonical = emit_portable_hir_document(&config, "post.fab", source).unwrap();
+    assert_eq!(canonical_bytes, re_canonical.text);
+}
+
+#[test]
+fn executable_hir_evaluates_comptime_initializers_uniformly_without_widening() {
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int ANSWER = comptime { return 2 + 3 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { print ANSWER }\n";
+    let config = Config::default().with_dev_locale_root();
+    let canonical = emit_executable_hir_document(&config, "exec.fab", source, false).unwrap();
+    let split = crate::driver::split_frontmatter(&canonical.text).unwrap();
+    let decoded = radix_hir_fhir::decode_sexp(split.hir_section().unwrap().content).unwrap();
+    let constant = decoded
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            crate::hir::HirItemKind::Constant(konst) => Some(konst),
+            _ => None,
+        })
+        .expect("ANSWER constant must be present");
+    assert!(
+        matches!(
+            constant.value.kind,
+            crate::hir::HirExpressionKind::Literal(crate::hir::HirLiteral::Int(5))
+        ),
+        "executable canonical HIR must evaluate comptime initializers: {:?}",
+        constant.value.kind
+    );
+    let hir_dbg = format!("{:?}", decoded.hir);
+    assert!(
+        !hir_dbg.contains("Conversion"),
+        "canonical HIR must not apply host-float widening pre-encode: {hir_dbg}"
+    );
+}

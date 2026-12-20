@@ -20,7 +20,6 @@ fn library_preparation_rejects_tiers_without_standalone_air() {
                 ..request
             },
             None,
-            false,
         );
         let failure = result.expect_err("unsupported tier must not discard --library");
         assert_eq!(failure.status, faber_cli::exit_status::USAGE);

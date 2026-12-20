@@ -44,6 +44,64 @@ class Parameter {
 }
 
 @ public
+class Span {
+    let int start
+    let int end
+}
+
+@ public
+class TestBodyBoundary {
+    let int start
+    let int end
+}
+
+@ public
+class TestHookBody {
+    let TestBodyBoundary boundary
+    let bool is_async
+}
+
+@ public
+union TestModifier {
+    ExpectedFailure,
+    Skip {
+        envelope.SymbolId reason
+    },
+    Future {
+        envelope.SymbolId payload
+    },
+    Only,
+    Tag {
+        envelope.SymbolId label
+    },
+    Timeout {
+        int value
+    },
+    Measure,
+    Repeat {
+        int count
+    },
+    Flaky {
+        int tolerance
+    },
+    OnlyIn {
+        envelope.SymbolId target
+    }
+}
+
+@ public
+class TestMetadata {
+    let envelope.SymbolId name
+    let list<envelope.SymbolId> suite_path
+    let list<TestModifier> modifiers
+    let TestBodyBoundary ∪ none case_body
+    let bool is_async
+    let list<TestHookBody> hook_bodies
+    let Span ∪ none span
+    let int span_node
+}
+
+@ public
 class Function {
     let envelope.DefId definition
     let envelope.SymbolId name
@@ -60,7 +118,9 @@ class Function {
     let string posture
     let list<bool> flags
     let bool is_arena
+    let bool is_async = false
     let int test_metadata
+    let TestMetadata ∪ none test_case = null
     let list<TypeParam> type_params = []
 }
 
@@ -850,7 +910,7 @@ fn unsigned_u32(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
     return value
 }
 
-fn signed_i64(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn signed_i64(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
     mut string raw ← ""
 
     do {
@@ -865,11 +925,15 @@ fn signed_i64(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
     let list<b8> bytes ↤ raw
     let int first ↤ bytes[0] ↦ u8
     mut int start ← 0
+    mut bool negative ← false
     mut string bound ← "9223372036854775807"
 
     if first ≡ 43 or first ≡ 45 then start ← 1
 
-    if first ≡ 45 then bound ← "9223372036854775808"
+    if first ≡ 45 {
+        negative ← true
+        bound ← "9223372036854775808"
+    }
 
     for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ int ≡ 48 {
         start ↑
@@ -878,12 +942,25 @@ fn signed_i64(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
     let string magnitude ↤ bytes[start ‥ bytes.length()] ⊥ ""
 
     if magnitude.length() ≻ 19 or (magnitude.length() ≡ 19 and magnitude ≻ bound) then throw variant Malformed { reason = "integer out of range", node = node }
+
+    if negative and magnitude ≡ "9223372036854775808" then return -9223372036854775807 - 1
+
+    mut int value ← 0
+
+    for range start ‥ bytes.length() let i {
+        let int digit ← ((bytes[i] ↦ u8) ↦ int) - 48
+        value ← value * 10 + digit
+    }
+
+    if negative then return 0 - value
+
+    return value
 }
 
-fn span(sexp.Tree tree, int node, bool folded) → void ⇥ envelope.HirError {
+fn span_value(sexp.Tree tree, int node, bool folded) → Span ∪ none ⇥ envelope.HirError {
     if folded {
         shape(tree, node, "span", 1)
-        return
+        return null
     }
 
     shape(tree, node, "span", 3)
@@ -891,6 +968,12 @@ fn span(sexp.Tree tree, int node, bool folded) → void ⇥ envelope.HirError {
     let int end ← unsigned_u32(tree, child(tree, node, 2))
 
     if start ≻ end then throw variant Malformed { reason = "reversed span", node = node }
+
+    return Span { start = start, end = end }
+}
+
+fn span(sexp.Tree tree, int node, bool folded) → void ⇥ envelope.HirError {
+    let Span ∪ none ? ← span_value(tree, node, folded)
 }
 
 # Validate the block envelope without decoding its statements or expressions.
@@ -1117,39 +1200,69 @@ fn generic_parameters(types.Tables tables, int generic, mut map<int, bool> seen)
     return result
 }
 
-fn test_metadata(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn test_metadata(types.Tables tables, int node) → TestMetadata ∪ none ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
 
-    if nil(tree, node) then return
+    if nil(tree, node) then return null
 
     shape(tree, node, "test", 8)
-    symbol_id(tables, child(tree, node, 1))
+    let envelope.SymbolId name ← symbol_id(tables, child(tree, node, 1))
     let int suite ← child(tree, node, 2)
     shape(tree, suite, "suite", -1)
+    mut list<envelope.SymbolId> suite_path ← []
 
     for range 1 ‥ arity(tree, suite) let i {
-        symbol_id(tables, child(tree, suite, i))
+        suite_path.append(symbol_id(tables, child(tree, suite, i)))
     }
 
     let int modifiers ← child(tree, node, 3)
     shape(tree, modifiers, "modifiers", -1)
+    mut list<TestModifier> decoded_modifiers ← []
 
     for range 1 ‥ arity(tree, modifiers) let i {
         let int modifier ← child(tree, modifiers, i)
         let string kind ← tag(tree, child(tree, modifier, 0))
 
-        if kind ≡ "expected-failure" or kind ≡ "only" or kind ≡ "measure" {
+        if kind ≡ "expected-failure" {
             shape(tree, modifier, kind, 1)
+            decoded_modifiers.append(variant ExpectedFailure)
         }
-        elif kind ≡ "skip" or kind ≡ "future" or kind ≡ "tag" or kind ≡ "only-in" {
-            shape(tree, modifier, kind, 2)
-            symbol_id(tables, child(tree, modifier, 1))
+        elif kind ≡ "only" {
+            shape(tree, modifier, kind, 1)
+            decoded_modifiers.append(variant Only)
         }
-        elif kind ≡ "timeout" or kind ≡ "repeat" or kind ≡ "flaky" {
+        elif kind ≡ "measure" {
+            shape(tree, modifier, kind, 1)
+            decoded_modifiers.append(variant Measure)
+        }
+        elif kind ≡ "skip" {
             shape(tree, modifier, kind, 2)
-
-            signed_i64(tree, child(tree, modifier, 1))
+            decoded_modifiers.append(variant Skip { reason = symbol_id(tables, child(tree, modifier, 1)) })
+        }
+        elif kind ≡ "future" {
+            shape(tree, modifier, kind, 2)
+            decoded_modifiers.append(variant Future { payload = symbol_id(tables, child(tree, modifier, 1)) })
+        }
+        elif kind ≡ "tag" {
+            shape(tree, modifier, kind, 2)
+            decoded_modifiers.append(variant Tag { label = symbol_id(tables, child(tree, modifier, 1)) })
+        }
+        elif kind ≡ "only-in" {
+            shape(tree, modifier, kind, 2)
+            decoded_modifiers.append(variant OnlyIn { target = symbol_id(tables, child(tree, modifier, 1)) })
+        }
+        elif kind ≡ "timeout" {
+            shape(tree, modifier, kind, 2)
+            decoded_modifiers.append(variant Timeout { value = signed_i64(tree, child(tree, modifier, 1)) })
+        }
+        elif kind ≡ "repeat" {
+            shape(tree, modifier, kind, 2)
+            decoded_modifiers.append(variant Repeat { count = signed_i64(tree, child(tree, modifier, 1)) })
+        }
+        elif kind ≡ "flaky" {
+            shape(tree, modifier, kind, 2)
+            decoded_modifiers.append(variant Flaky { tolerance = signed_i64(tree, child(tree, modifier, 1)) })
         }
         else {
             throw variant Malformed { reason = "invalid test modifier", node = modifier }
@@ -1157,6 +1270,7 @@ fn test_metadata(types.Tables tables, int node) → void ⇥ envelope.HirError {
     }
 
     let int boundary ← child(tree, node, 4)
+    mut TestBodyBoundary ∪ none case_body ← null
 
     if ¬ nil(tree, boundary) {
         shape(tree, boundary, "boundary", 3)
@@ -1164,12 +1278,16 @@ fn test_metadata(types.Tables tables, int node) → void ⇥ envelope.HirError {
         let int end ← unsigned_u32(tree, child(tree, boundary, 2))
 
         if start ≻ end then throw variant Malformed { reason = "reversed test boundary", node = boundary }
+
+        case_body ← TestBodyBoundary { start = start, end = end }
     }
 
-    span(tree, child(tree, node, 5), folded)
-    boolean(tree, child(tree, node, 6))
+    let int test_span_node ← child(tree, node, 5)
+    let Span ∪ none test_span ← span_value(tree, test_span_node, folded)
+    let bool is_async ← boolean(tree, child(tree, node, 6))
     let int hooks ← child(tree, node, 7)
     shape(tree, hooks, "hook-bodies", -1)
+    mut list<TestHookBody> hook_bodies ← []
 
     for range 1 ‥ arity(tree, hooks) let i {
         let int hook ← child(tree, hooks, i)
@@ -1179,8 +1297,11 @@ fn test_metadata(types.Tables tables, int node) → void ⇥ envelope.HirError {
 
         if start ≻ end then throw variant Malformed { reason = "reversed hook boundary", node = hook }
 
-        boolean(tree, child(tree, hook, 3))
+        let bool hook_async ← boolean(tree, child(tree, hook, 3))
+        hook_bodies.append(TestHookBody { boundary = TestBodyBoundary { start = start, end = end }, is_async = hook_async })
     }
+
+    return TestMetadata { name = name, suite_path = suite_path, modifiers = decoded_modifiers, case_body = case_body, is_async = is_async, hook_bodies = hook_bodies, span = test_span, span_node = test_span_node }
 }
 
 fn function(types.Tables tables, int node, envelope.DefId def, int annotations, mut map<int, bool> seen) → Function ⇥ envelope.HirError {
@@ -1221,9 +1342,9 @@ fn function(types.Tables tables, int node, envelope.DefId def, int annotations, 
     if ¬ nil(tree, body) then block_shape(tree, body, folded)
 
     let envelope.SymbolId name ← symbol_id(tables, child(tree, node, 1))
-    test_metadata(tables, child(tree, node, 10))
+    let TestMetadata ∪ none decoded_test ← test_metadata(tables, child(tree, node, 10))
 
-    return Function { definition = def, name = name, parameters = params, return_index = result, error_index = error, return_type = envelope.TypeId { owner = tables.artifact.owner, index = result }, error_type = envelope.TypeId { owner = tables.artifact.owner, index = error }, annotations = annotations, body = child(tree, node, 7), cli_parameter = cli, posture = posture, flags = decoded_flags, is_arena = decoded_flags[9], test_metadata = child(tree, node, 10), type_params = type_params }
+    return Function { definition = def, name = name, parameters = params, return_index = result, error_index = error, return_type = envelope.TypeId { owner = tables.artifact.owner, index = result }, error_type = envelope.TypeId { owner = tables.artifact.owner, index = error }, annotations = annotations, body = child(tree, node, 7), cli_parameter = cli, posture = posture, flags = decoded_flags, is_arena = decoded_flags[9], is_async = decoded_flags[0], test_metadata = child(tree, node, 10), test_case = decoded_test, type_params = type_params }
 }
 
 fn import_decl(types.Tables tables, int node, envelope.DefId def, mut map<int, bool> seen) → Import ⇥ envelope.HirError {
@@ -1291,7 +1412,7 @@ fn annotations(types.Tables tables, int node) → void ⇥ envelope.HirError {
                     shape(tree, payload, "expression", 5)
                 }
                 elif kind ≡ "int" {
-                    signed_i64(tree, payload)
+                    let int ? ← signed_i64(tree, payload)
                 }
                 elif kind ≡ "float" {
                     do {

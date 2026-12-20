@@ -310,7 +310,7 @@ fn standalone_air_library_mode_cold_then_warm_hit() {
 }
 
 #[test]
-fn authored_exact_and_package_routes_do_not_cache() {
+fn canonical_air_caches_while_refresh_and_package_routes_do_not() {
     let dir = tempfile::tempdir().expect("tempdir");
     let exact_entry = dir.path().join("exact.fab");
     let counts = dir.path().join("counts.json");
@@ -319,33 +319,72 @@ fn authored_exact_and_package_routes_do_not_cache() {
 
     let uncached = run_faber(&["emit", "--target", "air", exact_arg], None, None, None);
     assert!(uncached.status.success());
+    assert!(!dir.path().join(STORE_REL).exists());
 
-    let opted_in = run_faber(
+    // Cold opt-in run of `emit --target air`: publishes canonical AIR graph.
+    let cold = run_faber(
         &["emit", "--target", "air", exact_arg],
         Some("1"),
         None,
         Some(&counts),
     );
-    assert!(opted_in.status.success());
-    assert_eq!(opted_in.stdout, uncached.stdout);
-    let exact_counts = read_counts(&counts);
-    assert_eq!(exact_counts["ir_cache"]["exact_hits"], 0);
-    assert_eq!(exact_counts["ir_cache"]["generations_published"], 0);
-    assert_eq!(
-        exact_counts["ir_cache"]["last_miss_reason"],
-        "authored_exact"
+    assert!(cold.status.success());
+    assert_eq!(cold.stdout, uncached.stdout);
+    let cold_counts = read_counts(&counts);
+    assert_eq!(cold_counts["ir_cache"]["enabled"], true);
+    assert_eq!(cold_counts["ir_cache"]["exact_hits"], 0);
+    assert_eq!(cold_counts["ir_cache"]["exact_misses"], 1);
+    assert_eq!(cold_counts["ir_cache"]["generations_published"], 1);
+    assert!(dir.path().join(STORE_REL).join("heads/air.json").is_file());
+
+    // Warm opt-in run: hits cleanly with byte-identical output.
+    let warm = run_faber(
+        &["emit", "--target", "air", exact_arg],
+        Some("1"),
+        None,
+        Some(&counts),
     );
-    assert!(!dir.path().join(STORE_REL).exists());
+    assert!(warm.status.success());
+    assert_eq!(warm.stdout, uncached.stdout);
+    let warm_counts = read_counts(&counts);
+    assert_eq!(warm_counts["ir_cache"]["enabled"], true);
+    assert_eq!(warm_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(warm_counts["ir_cache"]["exact_misses"], 0);
+    assert_eq!(warm_counts["ir_cache"]["generations_published"], 0);
+
+    // Operator bypass over populated store does not hit or publish.
+    let bypassed = run_faber(
+        &["emit", "--target", "air", exact_arg],
+        Some("1"),
+        Some("1"),
+        Some(&counts),
+    );
+    assert!(bypassed.status.success());
+    assert_eq!(bypassed.stdout, uncached.stdout);
+    let bypass_counts = read_counts(&counts);
+    assert_eq!(bypass_counts["ir_cache"]["exact_hits"], 0);
+    assert_eq!(bypass_counts["ir_cache"]["exact_misses"], 1);
+    assert_eq!(bypass_counts["ir_cache"]["generations_published"], 0);
+    assert_eq!(bypass_counts["ir_cache"]["last_miss_reason"], "bypassed");
 
     // Verify in-place `--cache` (AuthoredExact dual refresh) never touches the IR store.
+    let refresh_dir = tempfile::tempdir().expect("refresh tempdir");
+    let refresh_entry = refresh_dir.path().join("exact.fab");
+    fs::write(&refresh_entry, EXACT_MATH_FIXTURE).expect("write refresh fixture");
     let refresh = run_faber(
-        &["emit", "--target", "air", "--cache", exact_arg],
+        &[
+            "emit",
+            "--target",
+            "air",
+            "--cache",
+            refresh_entry.to_str().expect("utf-8"),
+        ],
         Some("1"),
         None,
         None,
     );
     assert!(refresh.status.success());
-    assert!(!dir.path().join(STORE_REL).exists());
+    assert!(!refresh_dir.path().join(STORE_REL).exists());
 
     // Package AIR routes remain refused and write nothing to the IR store.
     let pkg_dir = tempfile::tempdir().expect("pkg tempdir");
@@ -382,6 +421,158 @@ fn authored_exact_and_package_routes_do_not_cache() {
     );
     assert!(!pkg_standalone.status.success());
     assert!(!pkg_dir.path().join(STORE_REL).exists());
+}
+
+#[test]
+fn canonical_and_standalone_air_share_cache_and_preserve_admission() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = dir.path().join("loss.fab");
+    let counts = dir.path().join("counts.json");
+    fs::write(&entry, RECORD_AIR_FIXTURE).expect("write fixture");
+    let entry_arg = entry.to_str().expect("utf-8");
+
+    // 1. Canonical emit publishes once; strict and library standalone routes hit the same slot.
+    let canon = run_faber(
+        &["emit", "--target", "air", entry_arg],
+        Some("1"),
+        None,
+        Some(&counts),
+    );
+    assert!(
+        canon.status.success(),
+        "canonical emit failed:\n{}",
+        String::from_utf8_lossy(&canon.stderr)
+    );
+    assert_eq!(read_counts(&counts)["ir_cache"]["generations_published"], 1);
+
+    let strict_hit = run_faber(
+        &[
+            "emit",
+            "--target",
+            "air",
+            "--internal-standalone-air",
+            entry_arg,
+        ],
+        Some("1"),
+        None,
+        Some(&counts),
+    );
+    assert!(
+        strict_hit.status.success(),
+        "strict standalone emit failed:\n{}",
+        String::from_utf8_lossy(&strict_hit.stderr)
+    );
+    assert_eq!(strict_hit.stdout, canon.stdout);
+    let strict_counts = read_counts(&counts);
+    assert_eq!(strict_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(strict_counts["ir_cache"]["generations_published"], 0);
+
+    let lib_hit = run_faber(
+        &[
+            "emit",
+            "--target",
+            "air",
+            "--internal-standalone-air",
+            "--library",
+            entry_arg,
+        ],
+        Some("1"),
+        None,
+        Some(&counts),
+    );
+    assert!(lib_hit.status.success());
+    assert_eq!(lib_hit.stdout, canon.stdout);
+    let lib_counts = read_counts(&counts);
+    assert_eq!(lib_counts["ir_cache"]["exact_hits"], 1);
+    assert_eq!(lib_counts["ir_cache"]["generations_published"], 0);
+
+    // Transform-flag and body mutations miss cleanly (zero false hits).
+    let det = run_faber(
+        &["emit", "--target", "air", "--deterministic", entry_arg],
+        Some("1"),
+        None,
+        Some(&counts),
+    );
+    assert!(det.status.success());
+    let det_counts = read_counts(&counts);
+    assert_eq!(det_counts["ir_cache"]["exact_hits"], 0);
+    assert_eq!(det_counts["ir_cache"]["generations_published"], 1);
+
+    fs::write(&entry, RECORD_AIR_FIXTURE.replace("m.w + m.b", "m.w - m.b"))
+        .expect("update fixture");
+    let edited = run_faber(
+        &["emit", "--target", "air", entry_arg],
+        Some("1"),
+        None,
+        Some(&counts),
+    );
+    assert!(edited.status.success());
+    assert_ne!(edited.stdout, canon.stdout);
+    let edited_counts = read_counts(&counts);
+    assert_eq!(edited_counts["ir_cache"]["exact_hits"], 0);
+    assert_eq!(edited_counts["ir_cache"]["generations_published"], 1);
+
+    // 2. Unadmitted host-entry module caches canonically and hits --library, yet strict refuses.
+    let mixed_dir = tempfile::tempdir().expect("mixed tempdir");
+    let mixed = mixed_dir.path().join("mixed.fab");
+    let mixed_counts = mixed_dir.path().join("counts.json");
+    fs::write(&mixed, MIXED_HOST_AIR_FIXTURE).expect("write mixed fixture");
+    let mixed_arg = mixed.to_str().expect("utf-8");
+
+    let mixed_canon = run_faber(
+        &["emit", "--target", "air", mixed_arg],
+        Some("1"),
+        None,
+        Some(&mixed_counts),
+    );
+    assert!(mixed_canon.status.success());
+    assert_eq!(
+        read_counts(&mixed_counts)["ir_cache"]["generations_published"],
+        1
+    );
+
+    let mixed_strict = run_faber(
+        &[
+            "emit",
+            "--target",
+            "air",
+            "--internal-standalone-air",
+            mixed_arg,
+        ],
+        Some("1"),
+        None,
+        Some(&mixed_counts),
+    );
+    assert!(
+        !mixed_strict.status.success(),
+        "strict standalone route must refuse unadmitted host-entry module even when cached"
+    );
+
+    let mixed_lib = run_faber(
+        &[
+            "emit",
+            "--target",
+            "air",
+            "--internal-standalone-air",
+            "--library",
+            mixed_arg,
+        ],
+        Some("1"),
+        None,
+        Some(&mixed_counts),
+    );
+    assert!(mixed_lib.status.success());
+    assert_eq!(mixed_lib.stdout, mixed_canon.stdout);
+    assert_eq!(read_counts(&mixed_counts)["ir_cache"]["exact_hits"], 1);
+
+    let mixed_canon_hit = run_faber(
+        &["emit", "--target", "air", mixed_arg],
+        Some("1"),
+        None,
+        Some(&mixed_counts),
+    );
+    assert!(mixed_canon_hit.status.success());
+    assert_eq!(read_counts(&mixed_counts)["ir_cache"]["exact_hits"], 1);
 }
 
 #[test]
@@ -667,8 +858,18 @@ fn standalone_air_corrupt_blob_and_head_fail_closed_and_recover() {
     assert_eq!(rec_counts["ir_cache"]["exact_misses"], 1);
     assert_eq!(rec_counts["ir_cache"]["generations_published"], 1);
 
-    // Subsequent run hits cleanly after repair.
+    // Subsequent run hits cleanly after repair across both canonical and standalone routes.
     let hit = run_faber(
+        &["emit", "--target", "air", entry_arg],
+        Some("1"),
+        None,
+        Some(&counts),
+    );
+    assert!(hit.status.success());
+    assert_eq!(hit.stdout, expected);
+    assert_eq!(read_counts(&counts)["ir_cache"]["exact_hits"], 1);
+
+    let standalone_hit = run_faber(
         &[
             "emit",
             "--target",
@@ -680,8 +881,8 @@ fn standalone_air_corrupt_blob_and_head_fail_closed_and_recover() {
         None,
         Some(&counts),
     );
-    assert!(hit.status.success());
-    assert_eq!(hit.stdout, expected);
+    assert!(standalone_hit.status.success());
+    assert_eq!(standalone_hit.stdout, expected);
     assert_eq!(read_counts(&counts)["ir_cache"]["exact_hits"], 1);
 
     // Corrupt heads/air.json -> fail closed and recompute byte-identical AIR.

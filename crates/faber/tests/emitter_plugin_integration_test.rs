@@ -1217,9 +1217,14 @@ fn external_preflight_fails_closed_on_package_only_analysis_error() {
         .output()
         .unwrap();
     assert!(
-        prepared.status.success(),
-        "{}",
-        String::from_utf8_lossy(&prepared.stderr)
+        !prepared.status.success(),
+        "canonical `emit --target hir` must evaluate praefixum uniformly and reject E1653"
+    );
+    let prepared_stderr = String::from_utf8_lossy(&prepared.stderr);
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: the CLI exposes diagnostic identity through stderr.
+    assert!(
+        prepared_stderr.contains("error[E1653]"),
+        "{prepared_stderr}"
     );
     let marker = dir.path().join("invoked");
     let plugin_path = dir.path().join("faber-emit-preflightmock");
@@ -1251,4 +1256,237 @@ fn external_preflight_fails_closed_on_package_only_analysis_error() {
     assert!(stderr.contains("error[E1653]"), "{stderr}");
     assert!(!marker.exists(), "plugin capabilities must not be invoked");
     assert_eq!(std::fs::read(&output).unwrap(), b"keep");
+}
+
+#[test]
+fn canonical_hir_matches_across_targets_and_evaluates_comptime_uniformly() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("uniform.fab");
+    std::fs::write(
+        &source,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int ANSWER = comptime { return 2 + 3 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { print ANSWER }\n",
+    )
+    .unwrap();
+    for (name, extra) in [
+        ("rust", ""),
+        (
+            "python",
+            r#", "output_extension":"py","supports_package":true,"supports_build":true,"package_files_v1":true,"distinct_build_verb":true"#,
+        ),
+        ("ts", ""),
+        ("wasm", ""),
+    ] {
+        plugin(
+            dir.path(),
+            name,
+            &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+            extra,
+        );
+    }
+    plugin(
+        dir.path(),
+        "legacywiden",
+        &schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#),
+        r#", "host_float_widen":true"#,
+    );
+    let emit_hir_section = |target: &str| {
+        let output = command(dir.path())
+            .args(["emit", "--target", target])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        let split = radix::module::driver::split_frontmatter(&text).unwrap();
+        split.hir_section().unwrap().content.to_owned()
+    };
+
+    let baseline = emit_hir_section("hir");
+    let baseline_artifact = radix_hir_fhir::decode_sexp(&baseline).unwrap();
+    let baseline_const = baseline_artifact
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix::module::hir::HirItemKind::Constant(konst) => Some(konst),
+            _ => None,
+        })
+        .expect("ANSWER constant must be present");
+    assert!(
+        matches!(
+            baseline_const.value.kind,
+            radix::module::hir::HirExpressionKind::Literal(radix::module::hir::HirLiteral::Int(5))
+        ),
+        "canonical HIR must evaluate comptime initializers: {:?}",
+        baseline_const.value.kind
+    );
+    let baseline_dbg = format!("{:?}", baseline_artifact.hir);
+    assert!(
+        !baseline_dbg.contains("Conversion"),
+        "canonical HIR must remain unwidened: {baseline_dbg}"
+    );
+    for target in ["rust", "python", "ts", "wasm"] {
+        let payload = emit_hir_section(target);
+        assert_eq!(
+            payload, baseline,
+            "canonical HIR bytes for `{target}` must match `hir`"
+        );
+    }
+    let widened_payload = emit_hir_section("legacywiden");
+    let widened_artifact = radix_hir_fhir::decode_sexp(&widened_payload).unwrap();
+    let widened_const = widened_artifact
+        .hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix::module::hir::HirItemKind::Constant(konst) => Some(konst),
+            _ => None,
+        })
+        .expect("ANSWER constant must be present");
+    assert!(
+        matches!(
+            widened_const.value.kind,
+            radix::module::hir::HirExpressionKind::Literal(radix::module::hir::HirLiteral::Int(5))
+        ),
+        "legacy widened consumer must still receive evaluated comptime initializers: {:?}",
+        widened_const.value.kind
+    );
+    let widened_dbg = format!("{:?}", widened_artifact.hir);
+    assert!(
+        widened_dbg.contains("Conversion"),
+        "legacy host_float_widen consumer must receive post-decode widened HIR"
+    );
+}
+
+#[test]
+fn canonical_hir_package_matches_across_targets_and_evaluates_comptime_uniformly() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"uniform\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("helper.fab"),
+        "@ public\nfn value() → int { return 7 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("main.fab"),
+        "import from \"norma:console\"\nimport from \"./helper\"\nconst int ANSWER = comptime { return helper.value() + 5 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { console.out ⇇ \"§\\n\"(ANSWER) }\n",
+    )
+    .unwrap();
+    let dump_root = dir.path().join("dumps");
+    std::fs::create_dir_all(&dump_root).unwrap();
+    for (name, extra) in [
+        ("rust", r#", "supports_package":true"#),
+        (
+            "python",
+            r#", "output_extension":"py","supports_package":true,"supports_build":true,"package_files_v1":true,"distinct_build_verb":true"#,
+        ),
+        ("ts", r#", "supports_package":true"#),
+        ("wasm", r#", "supports_package":true"#),
+        (
+            "legacywiden",
+            r#", "supports_package":true,"host_float_widen":true"#,
+        ),
+    ] {
+        let dump_dir = dump_root.join(name);
+        std::fs::create_dir_all(&dump_dir).unwrap();
+        let plugin_path = dir.path().join(format!("faber-emit-{name}"));
+        let caps = schema_fixture(&format!(
+            r#"{{"protocol_version":1,"target":"{name}","input_tiers":[{{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}}]{extra}}}"#
+        ));
+        std::fs::write(
+            &plugin_path,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = capabilities ]; then\n  echo '{caps}'\nelse\n  cp \"$2\"/*.fab '{}'/\n  echo ok\nfi\n",
+                dump_dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&plugin_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run_target = |target: &str| {
+        let output = command(dir.path())
+            .args(["emit", "--target", target, "--package"])
+            .arg(&pkg)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let dump_dir = dump_root.join(target);
+        let mut docs = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(&dump_dir).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let split = radix::module::driver::split_frontmatter(&text).unwrap();
+            let payload = split.hir_section().unwrap().content.to_owned();
+            docs.insert(path.file_name().unwrap().to_owned(), payload);
+        }
+        docs
+    };
+    let rust_docs = run_target("rust");
+    assert!(!rust_docs.is_empty());
+    let chain_has_conversion = |payload: &str| {
+        let loaded = radix_hir_fhir::loaded::load_sexp(payload).unwrap();
+        loaded.artifact.hir.items.iter().find_map(|item| {
+            let radix::module::hir::HirItemKind::Function(func) = &item.kind else {
+                return None;
+            };
+            (loaded.interner.resolve(func.name) == "chain")
+                .then(|| format!("{func:?}").contains("Conversion"))
+        })
+    };
+    let mut saw_evaluated = false;
+    let mut saw_chain = false;
+    for payload in rust_docs.values() {
+        let artifact = radix_hir_fhir::decode_sexp(payload).unwrap();
+        if let Some(widened) = chain_has_conversion(payload) {
+            assert!(!widened, "canonical package HIR must not widen `chain`");
+            saw_chain = true;
+        }
+        for item in &artifact.hir.items {
+            if let radix::module::hir::HirItemKind::Constant(konst) = &item.kind {
+                assert!(
+                    matches!(
+                        konst.value.kind,
+                        radix::module::hir::HirExpressionKind::Literal(
+                            radix::module::hir::HirLiteral::Int(12)
+                        )
+                    ),
+                    "expected evaluated cross-module comptime constant 12, got {:?}",
+                    konst.value.kind
+                );
+                saw_evaluated = true;
+            }
+        }
+    }
+    assert!(saw_chain, "must locate `chain` function in package HIR");
+    assert!(saw_evaluated, "must locate ANSWER constant in package HIR");
+    for target in ["python", "ts", "wasm"] {
+        assert_eq!(
+            run_target(target),
+            rust_docs,
+            "canonical package HIR for `{target}` must be byte-identical to `rust`"
+        );
+    }
+    let widened_docs = run_target("legacywiden");
+    let saw_widened_chain = widened_docs
+        .values()
+        .any(|payload| chain_has_conversion(payload) == Some(true));
+    assert!(
+        saw_widened_chain,
+        "legacy host_float_widen package consumer must receive post-decode widened `chain`"
+    );
 }

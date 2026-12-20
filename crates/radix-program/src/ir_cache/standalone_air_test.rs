@@ -103,8 +103,32 @@ fn make_request<'a>(
     policy_fingerprint: &'a EffectivePolicyFingerprint,
     config: Config,
 ) -> StandaloneAirCacheRequest<'a> {
+    make_mode_request(
+        StandaloneAirMode::StrictModule,
+        module,
+        source_name,
+        raw_source,
+        transform_profile,
+        dependency_evidence,
+        policy_fingerprint,
+        config,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_mode_request<'a>(
+    mode: StandaloneAirMode,
+    module: LogicalModuleId,
+    source_name: &'a str,
+    raw_source: &'a str,
+    transform_profile: StandaloneAirTransformProfile,
+    dependency_evidence: StandaloneAirDependencyEvidence,
+    policy_fingerprint: &'a EffectivePolicyFingerprint,
+    config: Config,
+) -> StandaloneAirCacheRequest<'a> {
     StandaloneAirCacheRequest {
         route: StandaloneAirRoute::Standalone,
+        mode,
         module,
         display_name: Some("kernel".to_owned()),
         source_name,
@@ -132,28 +156,41 @@ fn loss(Weights m) → f32 {
 "#;
 
 #[test]
-fn authored_exact_math_policy_is_distinct_and_refused_for_standalone() {
-    let standalone = StandaloneAirTransformProfile::canonical(StandaloneAirMode::StrictModule, 1);
-    let mut exact = standalone.clone();
-    exact.math_policy = AirMathPolicy::AuthoredExact;
+fn canonical_authored_exact_math_policy_is_accepted_and_distinct_from_materialized() {
+    let canonical = StandaloneAirTransformProfile::canonical(1);
+    assert_eq!(canonical.math_policy, AirMathPolicy::AuthoredExact);
+    assert!(canonical.tag_exact_values);
+    assert!(!canonical.record_to_tuple_projection);
+    assert!(canonical.dense_type_id_remap);
+    assert!(canonical.validate().is_ok());
 
-    assert_ne!(standalone.digest(), exact.digest());
-    assert!(standalone.validate().is_ok());
-    let err = exact
+    #[cfg(feature = "device")]
+    assert_eq!(
+        canonical.transform_sequence,
+        radix_module::services::AIR_TRANSFORM_SEQUENCE
+            .iter()
+            .map(|step| (*step).to_owned())
+            .collect::<Vec<_>>()
+    );
+
+    let mut legacy_materialized = canonical.clone();
+    legacy_materialized.math_policy = AirMathPolicy::MaterializedExecutable;
+    assert_ne!(canonical.digest(), legacy_materialized.digest());
+    let err = legacy_materialized
         .validate()
-        .expect_err("AuthoredExact must be refused for standalone AIR caching");
+        .expect_err("legacy MaterializedExecutable must be refused for canonical AIR caching");
     assert!(matches!(
         err,
         StandaloneAirCacheError::InvalidProfile { .. }
     ));
 
-    let mut tagged = standalone.clone();
-    tagged.tag_exact_values = true;
-    assert!(tagged.validate().is_err());
+    let mut untagged = canonical.clone();
+    untagged.tag_exact_values = false;
+    assert!(untagged.validate().is_err());
 
-    let mut unprojected = standalone;
-    unprojected.record_to_tuple_projection = false;
-    assert!(unprojected.validate().is_err());
+    let mut projected = canonical;
+    projected.record_to_tuple_projection = true;
+    assert!(projected.validate().is_err());
 }
 
 #[test]
@@ -161,7 +198,7 @@ fn transform_mutations_produce_distinct_derivation_keys() {
     let module = test_module("src/kernel.fab");
     let source_digest = Sha256Hex::of_bytes(STANDALONE_RECORD_SOURCE.as_bytes());
     let deps = BTreeMap::new();
-    let base = StandaloneAirTransformProfile::canonical(StandaloneAirMode::StrictModule, 1);
+    let base = StandaloneAirTransformProfile::canonical(1);
     let base_policy = policy_for_profile(&base).compute_digest().expect("digest");
     let (base_key, _) = derive_standalone_air_key(
         &module,
@@ -181,8 +218,6 @@ fn transform_mutations_produce_distinct_derivation_keys() {
     deterministic.deterministic_kernels = true;
     let mut safe = base.clone();
     safe.deny_kernel_tiers = true;
-    let mut lib = StandaloneAirTransformProfile::canonical(StandaloneAirMode::Library, 1);
-    lib.no_fuse = false;
     let mut reordered = base.clone();
     reordered.transform_sequence.swap(0, 1);
     let mut extra = base.clone();
@@ -190,7 +225,7 @@ fn transform_mutations_produce_distinct_derivation_keys() {
         .extra_options
         .insert("tile_size".to_owned(), "16".to_owned());
 
-    for mutated in [no_fuse, deterministic, safe, lib, reordered, extra] {
+    for mutated in [no_fuse, deterministic, safe, reordered, extra] {
         let mut_policy = policy_for_profile(&mutated)
             .compute_digest()
             .expect("mut policy digest");
@@ -215,11 +250,7 @@ fn clean_emit_then_repeated_hit_matches_fresh_and_skips_reemit() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = GenerationStore::new(dir.path().join("cache"));
     let config = Config::default().with_dev_locale_root();
-    let profile = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config,
-        air_validation::SCHEMA,
-    );
+    let profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
     let policy = policy_for_profile(&profile);
     let module = test_module("src/loss.fab");
 
@@ -305,11 +336,7 @@ fn transform_option_mutation_misses_recomputes_and_preserves_prior_profile() {
     let module = test_module("src/loss.fab");
 
     let config_a = Config::default().with_dev_locale_root();
-    let profile_a = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config_a,
-        air_validation::SCHEMA,
-    );
+    let profile_a = StandaloneAirTransformProfile::for_config(&config_a, air_validation::SCHEMA);
     let policy_a = policy_for_profile(&profile_a);
     let req_a = make_request(
         module.clone(),
@@ -329,11 +356,7 @@ fn transform_option_mutation_misses_recomputes_and_preserves_prior_profile() {
     // Mutate one transform option (`deterministic_kernels = true`).
     let mut config_b = Config::default().with_dev_locale_root();
     config_b.deterministic_kernels = true;
-    let profile_b = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config_b,
-        air_validation::SCHEMA,
-    );
+    let profile_b = StandaloneAirTransformProfile::for_config(&config_b, air_validation::SCHEMA);
     let policy_b = policy_for_profile(&profile_b);
     let req_b = make_request(
         module,
@@ -396,7 +419,7 @@ fn dependency_mutation_misses_while_body_only_edit_stays_hit() {
         let mut cfg = cfg
             .clone()
             .with_target(radix_module::codegen::Target::MirStepper);
-        cfg.keep_authored_constants = false;
+        cfg.keep_authored_constants = true;
         let session = Session::new(cfg);
         let prepared = radix_module::program::prepare_program_module_for_name(
             &consumer_name,
@@ -434,11 +457,7 @@ fn dependency_mutation_misses_while_body_only_edit_stays_hit() {
 
     let deps_v1 = read_dep_map(&config);
     assert_eq!(deps_v1.len(), 1);
-    let profile = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config,
-        air_validation::SCHEMA,
-    );
+    let profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
     let policy = policy_for_profile(&profile);
     let module = test_module("src/consumer.fab");
 
@@ -533,11 +552,7 @@ fn corrupted_or_invalid_cached_section_is_rejected_and_recomputed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = GenerationStore::new(dir.path().join("cache"));
     let config = Config::default().with_dev_locale_root();
-    let profile = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config,
-        air_validation::SCHEMA,
-    );
+    let profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
     let policy = policy_for_profile(&profile);
     let policy_digest = policy.compute_digest().expect("policy digest");
     let module = test_module("src/loss.fab");
@@ -572,6 +587,7 @@ fn corrupted_or_invalid_cached_section_is_rejected_and_recomputed() {
         admission: StandaloneAirAdmissionFacts {
             air_codec_available: true,
             standalone_boundary_checked: true,
+            has_concrete_function: true,
             document_validated: true,
             section_validated: true,
         },
@@ -699,11 +715,7 @@ fn unsupported_inputs_and_admission_refusals_fail_closed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = GenerationStore::new(dir.path().join("cache"));
     let config = Config::default().with_dev_locale_root();
-    let profile = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config,
-        air_validation::SCHEMA,
-    );
+    let profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
     let policy = policy_for_profile(&profile);
     let module = test_module("src/kernel.fab");
 
@@ -813,13 +825,10 @@ fn unsupported_inputs_and_admission_refusals_fail_closed() {
 
     // 6. Ordinary library host-helper refusal (E1610) stays preserved and writes nothing.
     let lib_host = "+++\nlocale = \"en\"\n+++\nfn host(tf32[2] x) → tf32[2] { return x + x }\n@ faber { lane = \"air\" }\nfn selected(tf32[2] x) → tf32[2] { return host(x) }\n";
-    let lib_profile = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::Library,
-        &config,
-        air_validation::SCHEMA,
-    );
+    let lib_profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
     let lib_policy = policy_for_profile(&lib_profile);
-    let lib_req = make_request(
+    let lib_req = make_mode_request(
+        StandaloneAirMode::Library,
         module,
         "lib.fab",
         lib_host,
@@ -847,7 +856,7 @@ fn producer_build_identity_keys_and_validates_standalone_air() {
     let module = test_module("src/kernel.fab");
     let source_digest = Sha256Hex::of_bytes(STANDALONE_RECORD_SOURCE.as_bytes());
     let deps = BTreeMap::new();
-    let profile = StandaloneAirTransformProfile::canonical(StandaloneAirMode::StrictModule, 1);
+    let profile = StandaloneAirTransformProfile::canonical(1);
     let policy_digest = policy_for_profile(&profile)
         .compute_digest()
         .expect("digest");
@@ -904,11 +913,7 @@ fn config_and_build_identity_mismatches_compute_uncached() {
     let store = GenerationStore::new(dir.path().join("cache"));
     let module = test_module("src/loss.fab");
     let config = Config::default().with_dev_locale_root();
-    let profile = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config,
-        air_validation::SCHEMA,
-    );
+    let profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
     let policy = policy_for_profile(&profile);
 
     // Mismatched driver config flags vs transform profile (`no_fuse`).
@@ -1038,11 +1043,7 @@ fn distinct_standalone_air_modules_coexist_in_shared_store() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = GenerationStore::new(dir.path().join("cache"));
     let config = Config::default().with_dev_locale_root();
-    let profile = StandaloneAirTransformProfile::for_config(
-        StandaloneAirMode::StrictModule,
-        &config,
-        air_validation::SCHEMA,
-    );
+    let profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
     let policy = policy_for_profile(&profile);
     let module_a = test_module("src/mod_a.fab");
     let module_b = test_module("src/mod_b.fab");
@@ -1090,6 +1091,194 @@ fn distinct_standalone_air_modules_coexist_in_shared_store() {
     let hit_b = emit_or_load_standalone_air(&store, &req_b).expect("hit b");
     assert!(matches!(
         hit_b.outcome,
+        StandaloneAirCacheOutcome::Hit { .. }
+    ));
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn canonical_and_standalone_modes_share_cache_while_enforcing_admission() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = GenerationStore::new(dir.path().join("cache"));
+    let config = Config::default().with_dev_locale_root();
+    let profile = StandaloneAirTransformProfile::for_config(&config, air_validation::SCHEMA);
+    let policy = policy_for_profile(&profile);
+
+    // 1. Admitted module published via Canonical is a direct cache Hit on StrictModule and Library.
+    let admitted_mod = test_module("src/admitted.fab");
+    let mut emit_calls = 0usize;
+    let canon_req = make_mode_request(
+        StandaloneAirMode::Canonical,
+        admitted_mod.clone(),
+        "admitted.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let canon_res = emit_or_load_standalone_air_with_emitter(&store, &canon_req, |r| {
+        emit_calls += 1;
+        super::emit_fresh_standalone_air(r)
+    })
+    .expect("canonical publish");
+    assert_eq!(emit_calls, 1);
+    assert!(matches!(
+        canon_res.outcome,
+        StandaloneAirCacheOutcome::MissAndPublished { .. }
+    ));
+
+    let strict_req = make_mode_request(
+        StandaloneAirMode::StrictModule,
+        admitted_mod.clone(),
+        "admitted.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let strict_hit = emit_or_load_standalone_air_with_emitter(&store, &strict_req, |r| {
+        emit_calls += 1;
+        super::emit_fresh_standalone_air(r)
+    })
+    .expect("strict hits canonical");
+    assert_eq!(
+        emit_calls, 1,
+        "admitted strict route must reuse canonical cache"
+    );
+    assert!(matches!(
+        strict_hit.outcome,
+        StandaloneAirCacheOutcome::Hit { .. }
+    ));
+    assert_eq!(strict_hit.derivation_key, canon_res.derivation_key);
+    assert_eq!(strict_hit.text, canon_res.text);
+
+    let lib_req = make_mode_request(
+        StandaloneAirMode::Library,
+        admitted_mod,
+        "admitted.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let lib_hit = emit_or_load_standalone_air_with_emitter(&store, &lib_req, |r| {
+        emit_calls += 1;
+        super::emit_fresh_standalone_air(r)
+    })
+    .expect("library hits canonical");
+    assert_eq!(
+        emit_calls, 1,
+        "admitted library route must reuse canonical cache"
+    );
+    assert!(matches!(
+        lib_hit.outcome,
+        StandaloneAirCacheOutcome::Hit { .. }
+    ));
+    assert_eq!(lib_hit.text, canon_res.text);
+
+    // 2. Mixed host+AIR module caches canonically and hits Library, yet StrictModule still refuses.
+    let mixed_src = "+++\nlocale = \"en\"\n+++\n@ faber { lane = \"air\" }\nfn f(tf32[2] x) → f32 { return x.sum() }\nmain {}\n";
+    let mixed_mod = test_module("src/mixed.fab");
+    let mixed_canon = make_mode_request(
+        StandaloneAirMode::Canonical,
+        mixed_mod.clone(),
+        "mixed.fab",
+        mixed_src,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let mixed_pub = emit_or_load_standalone_air(&store, &mixed_canon).expect("mixed canonical");
+    assert!(matches!(
+        mixed_pub.outcome,
+        StandaloneAirCacheOutcome::MissAndPublished { .. }
+    ));
+
+    let mixed_lib = make_mode_request(
+        StandaloneAirMode::Library,
+        mixed_mod.clone(),
+        "mixed.fab",
+        mixed_src,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let mixed_lib_hit = emit_or_load_standalone_air(&store, &mixed_lib).expect("mixed library hit");
+    assert!(matches!(
+        mixed_lib_hit.outcome,
+        StandaloneAirCacheOutcome::Hit { .. }
+    ));
+    assert_eq!(mixed_lib_hit.text, mixed_pub.text);
+
+    let mixed_strict = make_mode_request(
+        StandaloneAirMode::StrictModule,
+        mixed_mod,
+        "mixed.fab",
+        mixed_src,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let err = emit_or_load_standalone_air(&store, &mixed_strict)
+        .expect_err("strict route must not hit unadmitted canonical cache entry");
+    match err {
+        StandaloneAirCacheError::EmitFailed { messages } => {
+            assert_eq!(
+                messages[0].split_once(':').map(|(head, _)| head),
+                Some("error[E1765]")
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    let mixed_canon_hit =
+        emit_or_load_standalone_air(&store, &mixed_canon).expect("canonical entry preserved");
+    assert!(matches!(
+        mixed_canon_hit.outcome,
+        StandaloneAirCacheOutcome::Hit { .. }
+    ));
+
+    // 3. Empty module (zero concrete functions) caches canonically yet Library refuses it.
+    let empty_src = "+++\nlocale = \"en\"\n+++\nmain {}\n";
+    let empty_mod = test_module("src/empty.fab");
+    let empty_canon = make_mode_request(
+        StandaloneAirMode::Canonical,
+        empty_mod.clone(),
+        "empty.fab",
+        empty_src,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let empty_pub = emit_or_load_standalone_air(&store, &empty_canon).expect("empty canonical");
+    assert!(matches!(
+        empty_pub.outcome,
+        StandaloneAirCacheOutcome::MissAndPublished { .. }
+    ));
+    let empty_lib = make_mode_request(
+        StandaloneAirMode::Library,
+        empty_mod,
+        "empty.fab",
+        empty_src,
+        profile,
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config,
+    );
+    assert!(matches!(
+        emit_or_load_standalone_air(&store, &empty_lib),
+        Err(StandaloneAirCacheError::EmitFailed { .. })
+    ));
+    assert!(matches!(
+        emit_or_load_standalone_air(&store, &empty_canon)
+            .expect("empty canonical preserved")
+            .outcome,
         StandaloneAirCacheOutcome::Hit { .. }
     ));
 }

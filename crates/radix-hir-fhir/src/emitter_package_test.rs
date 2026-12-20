@@ -343,11 +343,263 @@ fn module_digest_is_optional_and_must_be_lowercase_sha256_hex() {
     ] {
         base["modules"][0]["module_digest"] = serde_json::json!(bad);
         assert!(
-            validate(base.clone()).is_err(),
+            check(base.clone()).is_err(),
             "expected invalid module_digest `{bad}` to be rejected"
         );
     }
 
     base["modules"][0]["module_digest"] = serde_json::json!(123);
     assert!(serde_json::from_value::<EmitterPackage>(base).is_err());
+}
+
+#[test]
+fn emitter_package_validates_test_unit_metadata() {
+    let legacy: EmitterPackage = serde_json::from_value(valid()).unwrap();
+    legacy.validate().unwrap();
+    assert_eq!(legacy.modules[0].kind, "module");
+    assert_eq!(legacy.modules[0].owner, None);
+    assert_eq!(legacy.modules[0].unit_id, None);
+    assert_eq!(legacy.modules[0].effective_unit_id(), "src/main.fab");
+
+    // Valid module + paired test_section (with self-import) + standalone test_file.
+    let full = json!({
+        "version": 1,
+        "manifest": "faber.toml",
+        "entry": "src/main.fab",
+        "device": null,
+        "modules": [
+            {
+                "source": "src/main.fab",
+                "segments": ["main"],
+                "document": "module-0.fab",
+                "imports": [],
+                "providers": []
+            },
+            {
+                "source": "src/main.__test__.fab",
+                "segments": ["main", "__test__"],
+                "document": "module-1.fab",
+                "imports": [{"binding": "main", "source": "src/main.fab"}],
+                "providers": [],
+                "kind": "test_section",
+                "owner": "src/main.fab",
+                "unit_id": "tests/section/main"
+            },
+            {
+                "source": "tests/math.proba",
+                "segments": ["tests", "math"],
+                "document": "module-2.fab",
+                "imports": [{"binding": "main", "source": "src/main.fab"}],
+                "providers": [],
+                "kind": "test_file",
+                "unit_id": "tests/math.proba"
+            }
+        ]
+    });
+    let parsed: EmitterPackage = serde_json::from_value(full).unwrap();
+    parsed.validate().unwrap();
+    assert_eq!(parsed.modules[1].kind, "test_section");
+    assert_eq!(parsed.modules[1].owner.as_deref(), Some("src/main.fab"));
+    assert_eq!(
+        parsed.modules[1].unit_id.as_deref(),
+        Some("tests/section/main")
+    );
+    assert_eq!(parsed.modules[1].effective_unit_id(), "tests/section/main");
+    assert_eq!(parsed.modules[2].kind, "test_file");
+    assert_eq!(parsed.modules[2].owner, None);
+    assert_eq!(parsed.modules[2].effective_unit_id(), "tests/math.proba");
+
+    // Paired test_section with zero self-imports (owner exports no @ public names).
+    let no_self_import = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": null,
+        "device": null,
+        "modules": [
+            {
+                "source": "src/priv.fab",
+                "segments": ["priv"],
+                "document": "module-0.fab",
+                "imports": [],
+                "providers": [],
+                "kind": "module"
+            },
+            {
+                "source": "src/priv.__test__.fab",
+                "segments": ["priv", "__test__"],
+                "document": "module-1.fab",
+                "imports": [],
+                "providers": [],
+                "kind": "test_section",
+                "owner": "src/priv.fab",
+                "unit_id": "tests/section/priv"
+            }
+        ]
+    });
+    assert!(check(no_self_import).is_ok());
+
+    // Entryless test-only package.
+    let test_only = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": null,
+        "device": null,
+        "modules": [
+            {
+                "source": "tests/only.proba",
+                "segments": ["tests", "only"],
+                "document": "module-0.fab",
+                "imports": [],
+                "providers": [],
+                "kind": "test_file"
+            }
+        ]
+    });
+    let test_only_pkg: EmitterPackage = serde_json::from_value(test_only).unwrap();
+    test_only_pkg.validate().unwrap();
+    assert_eq!(
+        test_only_pkg.modules[0].effective_unit_id(),
+        "tests/only.proba"
+    );
+
+    // Invalid kind values.
+    for bad_kind in ["", "unknown", "MODULE"] {
+        let mut v = valid();
+        v["modules"][0]["kind"] = json!(bad_kind);
+        assert!(check(v).is_err(), "accepted kind {bad_kind:?}");
+    }
+    let mut null_kind = valid();
+    null_kind["modules"][0]["kind"] = Value::Null;
+    assert!(serde_json::from_value::<EmitterPackage>(null_kind).is_err());
+
+    // owner forbidden for module and test_file.
+    let mut module_with_owner = valid();
+    module_with_owner["modules"][1]["owner"] = json!("src/main.fab");
+    assert!(check(module_with_owner).is_err());
+
+    let mut test_file_with_owner = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": null,
+        "device": null,
+        "modules": [
+            {"source": "src/a.fab", "segments": ["a"], "document": "a.ir", "imports": [], "providers": []},
+            {"source": "tests/t.proba", "segments": ["t"], "document": "t.ir", "imports": [], "providers": [], "kind": "test_file", "owner": "src/a.fab"}
+        ]
+    });
+    assert!(check(test_file_with_owner.clone()).is_err());
+    test_file_with_owner["modules"][1]["owner"] = Value::Null;
+    assert!(check(test_file_with_owner).is_ok());
+
+    // test_section requires owner naming a "module" record.
+    let mut missing_owner = valid();
+    missing_owner["modules"][1]["kind"] = json!("test_section");
+    assert!(check(missing_owner).is_err());
+
+    let mut unknown_owner = valid();
+    unknown_owner["modules"][1]["kind"] = json!("test_section");
+    unknown_owner["modules"][1]["owner"] = json!("src/missing.fab");
+    assert!(check(unknown_owner).is_err());
+
+    let owner_is_test_file = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": null,
+        "device": null,
+        "modules": [
+            {"source": "tests/a.proba", "segments": ["a"], "document": "a.ir", "imports": [], "providers": [], "kind": "test_file"},
+            {"source": "tests/b.fab", "segments": ["b"], "document": "b.ir", "imports": [], "providers": [], "kind": "test_section", "owner": "tests/a.proba"}
+        ]
+    });
+    assert!(check(owner_is_test_file).is_err());
+
+    let owner_is_test_section = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": null,
+        "device": null,
+        "modules": [
+            {"source": "src/a.fab", "segments": ["a"], "document": "a.ir", "imports": [], "providers": []},
+            {"source": "src/a.s1.fab", "segments": ["a", "s1"], "document": "s1.ir", "imports": [], "providers": [], "kind": "test_section", "owner": "src/a.fab"},
+            {"source": "src/a.s2.fab", "segments": ["a", "s2"], "document": "s2.ir", "imports": [], "providers": [], "kind": "test_section", "owner": "src/a.s1.fab"}
+        ]
+    });
+    assert!(check(owner_is_test_section).is_err());
+
+    let duplicate_test_section_owner = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": null,
+        "device": null,
+        "modules": [
+            {"source": "src/a.fab", "segments": ["a"], "document": "a.ir", "imports": [], "providers": []},
+            {"source": "src/a.s1.fab", "segments": ["a", "s1"], "document": "s1.ir", "imports": [], "providers": [], "kind": "test_section", "owner": "src/a.fab"},
+            {"source": "src/a.s2.fab", "segments": ["a", "s2"], "document": "s2.ir", "imports": [], "providers": [], "kind": "test_section", "owner": "src/a.fab"}
+        ]
+    });
+    assert!(check(duplicate_test_section_owner).is_err());
+
+    // Strict safe_path enforcement on ::test colons and traversal.
+    for bad in [
+        "src/main.fab::test",
+        "a:b",
+        "../outside",
+        "/abs",
+        "a\\b",
+        "a\0b",
+        "",
+    ] {
+        let mut bad_unit_id = valid();
+        bad_unit_id["modules"][0]["unit_id"] = json!(bad);
+        assert!(check(bad_unit_id).is_err(), "accepted unit_id {bad:?}");
+
+        let mut bad_owner = json!({
+            "version": 1,
+            "manifest": null,
+            "entry": null,
+            "device": null,
+            "modules": [
+                {"source": "src/a.fab", "segments": ["a"], "document": "a.ir", "imports": [], "providers": []},
+                {"source": "src/a.test.fab", "segments": ["a", "t"], "document": "t.ir", "imports": [], "providers": [], "kind": "test_section", "owner": bad}
+            ]
+        });
+        assert!(check(bad_owner.clone()).is_err(), "accepted owner {bad:?}");
+        bad_owner["modules"][1]["owner"] = json!("src/a.fab");
+        bad_owner["modules"][1]["source"] = json!(bad);
+        assert!(check(bad_owner).is_err(), "accepted source {bad:?}");
+    }
+
+    // Duplicate unit_id and unit_id colliding with another module's source.
+    let mut dup_unit_id = valid();
+    dup_unit_id["modules"][0]["unit_id"] = json!("shared/id");
+    dup_unit_id["modules"][1]["unit_id"] = json!("shared/id");
+    assert!(check(dup_unit_id).is_err());
+
+    let mut colliding_unit_id = valid();
+    colliding_unit_id["modules"][1]["unit_id"] = json!("src/main.fab");
+    assert!(check(colliding_unit_id).is_err());
+
+    // entry cannot name a test unit, and imports cannot target a test unit.
+    let entry_is_test = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": "tests/a.proba",
+        "device": null,
+        "modules": [
+            {"source": "tests/a.proba", "segments": ["a"], "document": "a.ir", "imports": [], "providers": [], "kind": "test_file"}
+        ]
+    });
+    assert!(check(entry_is_test).is_err());
+
+    let import_targets_test = json!({
+        "version": 1,
+        "manifest": null,
+        "entry": "src/main.fab",
+        "device": null,
+        "modules": [
+            {"source": "src/main.fab", "segments": ["main"], "document": "main.ir", "imports": [{"binding": "t", "source": "tests/a.proba"}], "providers": []},
+            {"source": "tests/a.proba", "segments": ["a"], "document": "a.ir", "imports": [], "providers": [], "kind": "test_file"}
+        ]
+    });
+    assert!(check(import_targets_test).is_err());
 }
