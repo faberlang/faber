@@ -772,6 +772,133 @@ fn render_report_markdown(AggregatedReport report) → string {
     return lines.join("\n") + "\n"
 }
 
+# =============================================================================
+# EMITTER PARITY STAGE BUCKETS (Issue #672)
+# =============================================================================
+@ public
+class EmitterStageRecord {
+    let string item_id
+    let string outcome
+    let string reason
+}
+
+@ public
+class EmitterStageReport {
+    let int schema_version
+    let string emitter
+    let bool all_passed
+    let StageCounts extraction
+    let StageCounts translation
+    let StageCounts build
+    let StageCounts emit_parity
+    let StageCounts execution
+}
+
+fn normalize_emitter_outcome(string raw) → string {
+    if raw ≡ "passed" or raw ≡ "succeeded" then return "succeeded"
+
+    if raw ≡ "refused" then return "refused"
+
+    if raw ≡ "skipped" then return "skipped"
+
+    if raw ≡ "not_run" then return "not_run"
+
+    return "failed"
+}
+
+fn fold_emitter_stage(string stage, string unit, list<EmitterStageRecord> records) → StageCounts {
+    mut StageAccumulator acc ← new_accumulator(stage, unit)
+
+    for from records let rec {
+        let string norm ← normalize_emitter_outcome(rec.outcome)
+        record_outcome(mut acc, norm, 1, rec.item_id, rec.reason)
+    }
+
+    return freeze_accumulator(acc)
+}
+
+fn stage_bucket_clean(StageCounts sc) → bool {
+    return sc.failed ≡ 0 and sc.refused ≡ 0
+}
+
+@ public
+fn build_emitter_stage_report(string emitter, list<EmitterStageRecord> extraction, list<EmitterStageRecord> translation, list<EmitterStageRecord> build, list<EmitterStageRecord> emit_parity, list<EmitterStageRecord> execution) → EmitterStageReport {
+    let StageCounts s_ext ← fold_emitter_stage("extraction", "items", extraction)
+    let StageCounts s_trn ← fold_emitter_stage("translation", "items", translation)
+    let StageCounts s_bld ← fold_emitter_stage("build", "binaries", build)
+    let StageCounts s_par ← fold_emitter_stage("emit_parity", "cases", emit_parity)
+    let StageCounts s_exc ← fold_emitter_stage("execution", "cases", execution)
+    let bool all_ok ← stage_bucket_clean(s_ext) and stage_bucket_clean(s_trn) and stage_bucket_clean(s_bld) and stage_bucket_clean(s_par) and stage_bucket_clean(s_exc) and s_par.attempted ≻ 0
+    return EmitterStageReport { schema_version ← SCHEMA_VERSION, emitter ← emitter, all_passed ← all_ok, extraction ← s_ext, translation ← s_trn, build ← s_bld, emit_parity ← s_par, execution ← s_exc }
+}
+
+@ public
+fn emitter_stage_to_value(StageCounts sc) → value {
+    mut map<string, value> obj ← empty
+    obj["stage"] ← sc.stage ↦ value
+    obj["unit"] ← sc.unit ↦ value
+    obj["denominator"] ← sc.denominator ↦ value
+    obj["attempted"] ← sc.attempted ↦ value
+    obj["passed"] ← sc.succeeded ↦ value
+    obj["succeeded"] ← sc.succeeded ↦ value
+    obj["refused"] ← sc.refused ↦ value
+    obj["failed"] ← sc.failed ↦ value
+    obj["skipped"] ← sc.skipped ↦ value
+    obj["first_blocking_item"] ← sc.first_blocking_item ↦ value
+    obj["first_blocking_reason"] ← sc.first_blocking_reason ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn emitter_stage_report_to_value(EmitterStageReport report) → value {
+    mut map<string, value> stages ← empty
+    stages["extraction"] ← emitter_stage_to_value(report.extraction)
+    stages["translation"] ← emitter_stage_to_value(report.translation)
+    stages["build"] ← emitter_stage_to_value(report.build)
+    stages["emit_parity"] ← emitter_stage_to_value(report.emit_parity)
+    stages["execution"] ← emitter_stage_to_value(report.execution)
+    mut map<string, value> root ← empty
+    root["schema_version"] ← report.schema_version ↦ value
+    root["emitter"] ← report.emitter ↦ value
+    root["all_passed"] ← report.all_passed ↦ value
+    root["stages"] ← stages ↦ value
+    return root ↦ value
+}
+
+@ public
+fn render_emitter_stage_json(EmitterStageReport report) → string ⇥ string {
+    do {
+        let json doc ← emitter_stage_report_to_value(report) ↦ json
+        return json.stringify_pretty(doc, 2) + "\n"
+    }
+    catch err {
+        throw "failed to serialize emitter stage report: §"(err)
+    }
+}
+
+@ public
+fn render_emitter_stage_markdown(EmitterStageReport report) → string {
+    mut list<string> lines ← []
+    lines.append("# Emitter Parity Stage Report: `§`"(report.emitter))
+    lines.append("")
+    let string status ← when report.all_passed then "PASS" else "FAIL"
+    lines.append("- Status: **§**"(status))
+    lines.append("")
+    lines.append("| Stage | Unit | Denominator | Attempted | Passed | Refused | Failed | Skipped | First Blocking |")
+    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    lines.append(format_stage_row(report.extraction))
+    lines.append(format_stage_row(report.translation))
+    lines.append(format_stage_row(report.build))
+    lines.append(format_stage_row(report.emit_parity))
+    lines.append(format_stage_row(report.execution))
+    return lines.join("\n") + "\n"
+}
+
+@ public
+fn emitter_stage_exit_code(EmitterStageReport report) → int {
+    return when report.all_passed then 0 else 1
+}
+
 +++ faber test
 import from "norma:json"
 
@@ -862,5 +989,40 @@ describe "stage_report" {
         catch err {
             panic "failed to parse encoded receipt JSON: §"(err)
         }
+    }
+
+    test "emitter stage buckets keep extraction, translation, build, emit_parity, and execution separate without inflating passed" {
+        let list<EmitterStageRecord> ext ← [EmitterStageRecord { item_id ← "ir_spec", outcome ← "passed", reason ← "" }]
+        let list<EmitterStageRecord> trn ← [EmitterStageRecord { item_id ← "emitter_pkg", outcome ← "passed", reason ← "" }]
+        let list<EmitterStageRecord> bld ← [EmitterStageRecord { item_id ← "emitters/cuda", outcome ← "passed", reason ← "" }]
+        let list<EmitterStageRecord> par ← [EmitterStageRecord { item_id ← "capabilities", outcome ← "passed", reason ← "" }, EmitterStageRecord { item_id ← "addita.kir", outcome ← "failed", reason ← "line 3 mismatch" }]
+        let list<EmitterStageRecord> exc ← [EmitterStageRecord { item_id ← "addita_gpu", outcome ← "skipped", reason ← "cuda gpu unavailable" }]
+        let EmitterStageReport rep ← build_emitter_stage_report("cuda", ext, trn, bld, par, exc)
+        assert ¬ rep.all_passed
+        assert emitter_stage_exit_code(rep) ≡ 1
+        assert rep.extraction.succeeded ≡ 1
+        assert rep.extraction.failed ≡ 0
+        assert rep.extraction.skipped ≡ 0
+        assert rep.translation.succeeded ≡ 1
+        assert rep.build.succeeded ≡ 1
+        assert rep.emit_parity.denominator ≡ 2
+        assert rep.emit_parity.attempted ≡ 2
+        assert rep.emit_parity.succeeded ≡ 1
+        assert rep.emit_parity.failed ≡ 1
+        assert rep.emit_parity.skipped ≡ 0
+        assert rep.emit_parity.first_blocking_item ≡ "addita.kir"
+        assert rep.execution.denominator ≡ 1
+        assert rep.execution.attempted ≡ 0
+        assert rep.execution.succeeded ≡ 0
+        assert rep.execution.failed ≡ 0
+        assert rep.execution.skipped ≡ 1
+        let string rendered ← render_emitter_stage_json(rep) ⊥ ""
+        assert rendered.contains("\"emit_parity\"")
+        assert rendered.contains("\"execution\"")
+        assert rendered.contains("\"skipped\": 1")
+        assert rendered.contains("\"passed\": 1")
+        let string md ← render_emitter_stage_markdown(rep)
+        assert md.contains("| `emit_parity` |")
+        assert md.contains("| `execution` |")
     }
 }

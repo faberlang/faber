@@ -1,0 +1,293 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# emitter_parity_test.fab — End-to-end verification for Issue #672.
+#
+# Exercises `tools/charon-diff/src/main.fab emitter-parity` against a real
+# compiled `emitters/metal` CLIF binary:
+#   1. Builds `emitters/metal` via `emitter-parity --emitter-dir` (`build` stage
+#      recorded as `passed`, `emit_parity` checks `capabilities`, `edge-probe.json`,
+#      real `addita.kir` emit, and refusal handling, `execution` recorded as `skipped`
+#      without inflating `passed`).
+#   2. Resolves the reference binary via `CHARON_DIFF_REFERENCE_EMITTER` and verifies
+#      key-order-invariant structural `capabilities` JSON comparison.
+#   3. Deliberate-mutation negative control (text mode): alters ONE emitted line
+#      (1-based line 5) and verifies exit code 1 with exact `diff_line == 5`.
+#   4. Deliberate-mutation negative control (binary mode): emits raw non-UTF-8 bytes,
+#      verifies identical pass, then flips ONE byte (0-based byte offset 6: 0xff -> 0xa5)
+#      and verifies exit code 1 with exact `diff_offset == 6` and hex preview.
+#   5. Refusal negative control: verifies exit code 1 when a binary exits 0 on invalid IR.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:value"
+
+class TestRunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn require_true(bool cond, string label) → void {
+    if ¬ cond then panic "ASSERTION FAILED: §"(label)
+}
+
+fn require_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected §, got §)"(label, expected, actual)
+}
+
+fn require_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected then panic "ASSERTION FAILED: § (expected `§`, got `§`)"(label, expected, actual)
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write `§`: §"(path, err)
+    }
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        panic "failed to read `§`: §"(path, err)
+    }
+}
+
+fn create_dir_checked(string path) → void {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        panic "failed to create dir `§`: §"(path, err)
+    }
+}
+
+fn cleanup_dir(string path) → void {
+    do {
+        if fs.exists(path) {
+            fs.remove_tree(path)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_cmd(list<string> argv, map<string, string> env_overrides) → TestRunResult {
+    do {
+        let value raw ← process.capture_with(argv, process.CaptureOptions { env ← env_overrides, timeout_ms ← 120000 })
+        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let string out ← value.get(raw, "stdout") ↦ string ⊥ ""
+        let string err ← value.get(raw, "stderr") ↦ string ⊥ ""
+        return TestRunResult { status ← status, stdout ← out, stderr ← err }
+    }
+    catch err {
+        panic "command failed to launch: §"(err)
+    }
+}
+
+fn make_executable(string path) → void {
+    let TestRunResult res ← run_cmd(["chmod", "+x", path], empty)
+    require_eq_int(res.status, 0, "chmod +x " + path)
+}
+
+fn find_repo_root() → string {
+    let string cwd ← process.cwd()
+
+    if fs.exists(fs.join([cwd, "tools", "charon-diff", "src", "main.fab"])) {
+        return cwd
+    }
+
+    panic "run from repository root (missing tools/charon-diff/src/main.fab under `§`)"(cwd)
+}
+
+fn parse_json_value(string path) → value {
+    let string raw ← read_text(path)
+
+    do {
+        let json doc ← json.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse JSON report `§`: §"(path, err)
+    }
+}
+
+fn find_check(value report_val, string check_id) → value {
+    let value checks_v ← value.get(report_val, "checks")
+
+    if checks_v ⊭ list<value> then panic "report missing checks array"
+
+    let list<value> checks ↤ checks_v ⊥ []
+
+    for from checks let item {
+        let string cid ← value.get(item, "check_id") ↦ string ⊥ ""
+
+        if cid ≡ check_id then return item
+    }
+
+    panic "check `§` not found in report"(check_id)
+}
+
+fn write_wrapper_scripts(string tmp_dir, string metal_bin) → void {
+    let string reordered_caps ← fs.join([tmp_dir, "ref_reordered_caps.py"])
+    let string reordered_src ← «#!/usr/bin/env python3↵import json, subprocess, sys↵METAL = "» + metal_bin + «"↵if len(sys.argv) >= 2 and sys.argv[1] == "capabilities":↵    r = subprocess.run([METAL, "capabilities"], capture_output=True, text=True)↵    obj = json.loads(r.stdout)↵    rev = {k: obj[k] for k in reversed(list(obj.keys()))}↵    sys.stdout.write(json.dumps(rev) + "\n")↵    sys.exit(r.returncode)↵r = subprocess.run([METAL] + sys.argv[1:], capture_output=True)↵sys.stdout.buffer.write(r.stdout)↵sys.stderr.buffer.write(r.stderr)↵sys.exit(r.returncode)↵»
+    write_text(reordered_caps, reordered_src)
+    make_executable(reordered_caps)
+    let string mut_text ← fs.join([tmp_dir, "cand_mutated_text.py"])
+    let string mut_text_src ← «#!/usr/bin/env python3↵import subprocess, sys↵METAL = "» + metal_bin + «"↵r = subprocess.run([METAL] + sys.argv[1:], capture_output=True)↵if len(sys.argv) >= 2 and sys.argv[1] == "emit" and r.returncode == 0:↵    lines = r.stdout.decode("utf-8").split("\n")↵    lines[4] = lines[4] + " /* MUTATED */"↵    sys.stdout.write("\n".join(lines))↵    sys.stderr.buffer.write(r.stderr)↵    sys.exit(0)↵sys.stdout.buffer.write(r.stdout)↵sys.stderr.buffer.write(r.stderr)↵sys.exit(r.returncode)↵»
+    write_text(mut_text, mut_text_src)
+    make_executable(mut_text)
+    let string bad_refusal ← fs.join([tmp_dir, "cand_bad_refusal.py"])
+    let string bad_refusal_src ← «#!/usr/bin/env python3↵import subprocess, sys↵METAL = "» + metal_bin + «"↵if len(sys.argv) >= 2 and sys.argv[1] == "emit" and any("bad.kir" in a for a in sys.argv[2:]):↵    sys.stdout.write("// bogus success\n")↵    sys.exit(0)↵r = subprocess.run([METAL] + sys.argv[1:], capture_output=True)↵sys.stdout.buffer.write(r.stdout)↵sys.stderr.buffer.write(r.stderr)↵sys.exit(r.returncode)↵»
+    write_text(bad_refusal, bad_refusal_src)
+    make_executable(bad_refusal)
+    let string bin_ref ← fs.join([tmp_dir, "bin_ref.py"])
+    let string bin_ref_src ← «#!/usr/bin/env python3↵import json, sys↵if len(sys.argv) >= 2 and sys.argv[1] == "capabilities":↵    sys.stdout.write(json.dumps({"protocol_version": 1, "target": "isa-bin", "input_tiers": ["lir"]}) + "\n")↵    sys.exit(0)↵if len(sys.argv) >= 2 and sys.argv[1] == "emit":↵    sys.stdout.buffer.write(bytes([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0xff, 0x00, 0xfe, 0x10]))↵    sys.exit(0)↵sys.exit(64)↵»
+    write_text(bin_ref, bin_ref_src)
+    make_executable(bin_ref)
+    let string bin_cand ← fs.join([tmp_dir, "bin_cand_mutated.py"])
+    let string bin_cand_src ← «#!/usr/bin/env python3↵import json, sys↵if len(sys.argv) >= 2 and sys.argv[1] == "capabilities":↵    sys.stdout.write(json.dumps({"protocol_version": 1, "target": "isa-bin", "input_tiers": ["lir"]}) + "\n")↵    sys.exit(0)↵if len(sys.argv) >= 2 and sys.argv[1] == "emit":↵    sys.stdout.buffer.write(bytes([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0xa5, 0x00, 0xfe, 0x10]))↵    sys.exit(0)↵sys.exit(64)↵»
+    write_text(bin_cand, bin_cand_src)
+    make_executable(bin_cand)
+}
+
+fn find_built_executable(string out_dir) → string {
+    let list<string> entries ← fs.list_dir(out_dir) ⊥ []
+
+    for from entries let entry {
+        let string full ← fs.join([out_dir, entry])
+
+        if fs.is_regular(full) and ¬ entry.ends_with(".d") and ¬ entry.ends_with(".o") and ¬ entry.ends_with(".json") and ¬ entry.ends_with(".toml") and ¬ entry.ends_with(".fab") {
+            return full
+        }
+    }
+
+    panic "no built executable found under `§`"(out_dir)
+}
+
+fn find_built_metal_binary(string build_work_dir) → string {
+    return find_built_executable(fs.join([build_work_dir, "candidate_out"]))
+}
+
+fn run_all_tests(string repo_root, string tmp_dir) → void {
+    let string cli_entry ← fs.join([repo_root, "tools", "charon-diff", "src", "main.fab"])
+    let string metal_dir ← fs.join([repo_root, "emitters", "metal"])
+    let string addita_kir ← fs.join([metal_dir, "tests", "fixtures", "addita.kir"])
+    let string bad_kir ← fs.join([tmp_dir, "bad.kir"])
+    write_text(bad_kir, "+++ toml\n\n+++ sexp kir\n(kir-programs (bad-node))\n")
+    let string dummy_lir ← fs.join([tmp_dir, "dummy.lir"])
+    write_text(dummy_lir, "+++ toml\n\n+++ sexp lir\n(lir-module)\n")
+    let string metal_work ← fs.join([tmp_dir, "metal_build"])
+    create_dir_checked(metal_work)
+
+    # First build metal once so we can also use it as the reference binary.
+    let string ref_out_dir ← fs.join([tmp_dir, "ref_metal_out"])
+    create_dir_checked(ref_out_dir)
+    let TestRunResult ref_build ← run_cmd(["faber", "build", "--target", "clif", "--out-dir", ref_out_dir, metal_dir], empty)
+    require_eq_int(ref_build.status, 0, "faber build emitters/metal (reference): " + ref_build.stderr)
+    let string metal_bin ← find_built_executable(ref_out_dir)
+    require_true(fs.exists(metal_bin), "reference metal binary exists")
+    write_wrapper_scripts(tmp_dir, metal_bin)
+
+    # 1. End-to-end build via --emitter-dir + real KIR emit + edge-probe + refusal + skipped execution.
+    let string pass_report ← fs.join([tmp_dir, "pass_report.json"])
+    let TestRunResult pass_res ← run_cmd(["fsh", cli_entry, "emitter-parity", "--emitter-name", "metal", "--emitter-dir", metal_dir, "--reference", metal_bin, "--probe-ir", addita_kir, "--case", addita_kir, "--refusal-case", bad_kir, "--exec-skip-reason", "metal gpu unavailable in headless test", "--mode", "text", "--work-dir", metal_work, "--keep-artifacts", "--report", pass_report], empty)
+    require_eq_int(pass_res.status, 0, "metal parity pass exited 0: " + pass_res.stderr)
+    let value pass_val ← parse_json_value(pass_report)
+    require_true(value.get(pass_val, "all_passed") ↦ bool ⊥ false, "pass_report.all_passed is true")
+    let value pass_stages ← value.get(value.get(pass_val, "stages"), "stages")
+    require_eq_int(value.get(value.get(pass_stages, "build"), "passed") ↦ int ⊥ -1, 1, "build stage passed=1")
+    require_eq_int(value.get(value.get(pass_stages, "emit_parity"), "passed") ↦ int ⊥ -1, 4, "emit_parity stage passed=4")
+    require_eq_int(value.get(value.get(pass_stages, "emit_parity"), "failed") ↦ int ⊥ -1, 0, "emit_parity stage failed=0")
+    require_eq_int(value.get(value.get(pass_stages, "execution"), "passed") ↦ int ⊥ -1, 0, "execution passed not inflated")
+    require_eq_int(value.get(value.get(pass_stages, "execution"), "skipped") ↦ int ⊥ -1, 1, "execution skipped=1")
+    let string built_cand_bin ← find_built_metal_binary(metal_work)
+    let void ? ← console.write_line("ok 1/5 real emitters/metal build + parity PASS (build=1, emit_parity=4, exec_skipped=1)") ⊥ pass
+
+    # 2. Reference via CHARON_DIFF_REFERENCE_EMITTER + reversed capabilities key order.
+    mut map<string, string> ref_env ← empty
+    ref_env["CHARON_DIFF_REFERENCE_EMITTER"] ← fs.join([tmp_dir, "ref_reordered_caps.py"])
+    let string env_report ← fs.join([tmp_dir, "env_report.json"])
+    let TestRunResult env_res ← run_cmd(["fsh", cli_entry, "emitter-parity", "--emitter-name", "metal", "--candidate", built_cand_bin, "--case", addita_kir, "--mode", "text", "--report", env_report], ref_env)
+    require_eq_int(env_res.status, 0, "env reference + reordered caps exited 0: " + env_res.stderr)
+    let value env_val ← parse_json_value(env_report)
+    require_true(value.get(env_val, "all_passed") ↦ bool ⊥ false, "env_report.all_passed is true")
+    let void ? ← console.write_line("ok 2/5 CHARON_DIFF_REFERENCE_EMITTER + key-order-invariant capabilities JSON PASS") ⊥ pass
+
+    # 3. Deliberate-mutation negative control (text mode: line 5 mutated).
+    let string text_mut_report ← fs.join([tmp_dir, "text_mut_report.json"])
+    let TestRunResult text_mut_res ← run_cmd(["fsh", cli_entry, "emitter-parity", "--emitter-name", "metal", "--reference", metal_bin, "--candidate", fs.join([tmp_dir, "cand_mutated_text.py"]), "--case", addita_kir, "--refusal-case", bad_kir, "--mode", "text", "--report", text_mut_report], empty)
+    require_eq_int(text_mut_res.status, 1, "text mutation control exits 1")
+    let value text_mut_val ← parse_json_value(text_mut_report)
+    require_true(¬ (value.get(text_mut_val, "all_passed") ↦ bool ⊥ true), "text_mut_report.all_passed is false")
+    let value text_check ← find_check(text_mut_val, "emit:addita.kir")
+    require_eq_str(value.get(text_check, "outcome") ↦ string ⊥ "", "failed", "text mutation outcome=failed")
+    require_eq_int(value.get(text_check, "diff_line") ↦ int ⊥ -1, 5, "text mutation exact 1-based line 5")
+    let string text_summary ← value.get(text_check, "summary") ↦ string ⊥ ""
+    require_true(text_summary.contains("line 5"), "text mutation summary mentions line 5")
+    require_true(text_summary.contains("MUTATED"), "text mutation summary mentions MUTATED")
+    let void ? ← console.write_line("ok 3/5 text mutation negative control detected exact line: §"(text_summary)) ⊥ pass
+
+    # 4. Binary mode pass + deliberate-mutation negative control (byte offset 6 flipped: 0xff -> 0xa5).
+    let string bin_ref ← fs.join([tmp_dir, "bin_ref.py"])
+    let string bin_cand ← fs.join([tmp_dir, "bin_cand_mutated.py"])
+    let string bin_pass_report ← fs.join([tmp_dir, "bin_pass_report.json"])
+    let TestRunResult bin_pass_res ← run_cmd(["fsh", cli_entry, "emitter-parity", "--emitter-name", "isa-bin", "--reference", bin_ref, "--candidate", bin_ref, "--case", dummy_lir, "--mode", "binary", "--report", bin_pass_report], empty)
+    require_eq_int(bin_pass_res.status, 0, "binary identical pass exited 0: " + bin_pass_res.stderr)
+    let string bin_mut_report ← fs.join([tmp_dir, "bin_mut_report.json"])
+    let TestRunResult bin_mut_res ← run_cmd(["fsh", cli_entry, "emitter-parity", "--emitter-name", "isa-bin", "--reference", bin_ref, "--candidate", bin_cand, "--case", dummy_lir, "--mode", "binary", "--report", bin_mut_report], empty)
+    require_eq_int(bin_mut_res.status, 1, "binary mutation control exits 1")
+    let value bin_mut_val ← parse_json_value(bin_mut_report)
+    require_true(¬ (value.get(bin_mut_val, "all_passed") ↦ bool ⊥ true), "bin_mut_report.all_passed is false")
+    let value bin_check ← find_check(bin_mut_val, "emit:dummy.lir")
+    require_eq_str(value.get(bin_check, "outcome") ↦ string ⊥ "", "failed", "binary mutation outcome=failed")
+    require_eq_int(value.get(bin_check, "diff_offset") ↦ int ⊥ -1, 6, "binary mutation exact 0-based byte offset 6")
+    let string bin_summary ← value.get(bin_check, "summary") ↦ string ⊥ ""
+    require_true(bin_summary.contains("byte offset 6"), "binary mutation summary mentions byte offset 6")
+    require_true(bin_summary.contains("0xff"), "binary mutation summary mentions expected 0xff")
+    require_true(bin_summary.contains("0xa5"), "binary mutation summary mentions actual 0xa5")
+    let void ? ← console.write_line("ok 4/5 binary mutation negative control detected exact offset: §"(bin_summary)) ⊥ pass
+
+    # 5. Refusal negative control (candidate exits 0 on invalid KIR).
+    let string refusal_report ← fs.join([tmp_dir, "refusal_report.json"])
+    let TestRunResult ref_neg_res ← run_cmd(["fsh", cli_entry, "emitter-parity", "--emitter-name", "metal", "--reference", metal_bin, "--candidate", fs.join([tmp_dir, "cand_bad_refusal.py"]), "--refusal-case", bad_kir, "--mode", "text", "--report", refusal_report], empty)
+    require_eq_int(ref_neg_res.status, 1, "bad refusal control exits 1")
+    let value ref_neg_val ← parse_json_value(refusal_report)
+    let value ref_check ← find_check(ref_neg_val, "refusal:bad.kir")
+    require_eq_str(value.get(ref_check, "outcome") ↦ string ⊥ "", "failed", "bad refusal outcome=failed")
+    let void ? ← console.write_line("ok 5/5 refusal negative control detected unexpected exit 0") ⊥ pass
+}
+
+main {
+    let string repo_root ← find_repo_root()
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-emitter-parity-e2e-§-§"(process.pid(), time.monotonic())])
+    create_dir_checked(tmp_dir)
+
+    do {
+        run_all_tests(repo_root, tmp_dir)
+    }
+    catch err {
+        cleanup_dir(tmp_dir)
+        let void ? ← console.warn_line("emitter_parity_test: FAIL: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+
+    cleanup_dir(tmp_dir)
+    let void ? ← console.write_line("emitter_parity_test: PASS") ⊥ pass
+}

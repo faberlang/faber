@@ -15,13 +15,15 @@ import from "norma:time"
 
 import from "./cases"
 
+import from "./emitter_parity"
+
 import from "./report"
 
 import from "./runner"
 
 import from "./stage_report"
 
-const string USAGE = "usage: charon-diff --cases <json> --rust-driver <path> --faber-driver <path> [--report <json>] [--timeout-ms <ms>] [--work-dir <dir>] [--keep-artifacts] | charon-diff --stage-report <receipt-json> [--stage-report <receipt-json>...] [--format <json|markdown>] [--report <path>]"
+const string USAGE = "usage: charon-diff --cases <json> --rust-driver <path> --faber-driver <path> [--report <json>] [--timeout-ms <ms>] [--work-dir <dir>] [--keep-artifacts] | charon-diff --stage-report <receipt-json> [--stage-report <receipt-json>...] [--format <json|markdown>] [--report <path>] | charon-diff emitter-parity [--emitter-dir <dir>] [--reference <bin>] [--candidate <bin>] [--case <path>...] [--refusal-case <path>...] [--mode <text|binary>] [--report <path>]"
 
 fn usage_error(string message) → never {
     let void ? ← console.warn_line("charon-diff: §"(message)) ⊥ pass
@@ -97,6 +99,17 @@ fn run_stage_report_mode(list<string> receipt_paths, string format, string repor
 
 main {
     let list<string> args ← process.argv()
+
+    if args.length() ≻ 0 and args[0] ≡ "emitter-parity" {
+        mut list<string> sub_args ← []
+
+        for range 1 ‥ args.length() let idx {
+            sub_args.append(args[idx])
+        }
+
+        process.exit_process(emitter_parity.run_cli(sub_args))
+    }
+
     mut string cases_path ← ""
     mut string rust_driver ← ""
     mut string faber_driver ← ""
