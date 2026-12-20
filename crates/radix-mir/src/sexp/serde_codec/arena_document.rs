@@ -6,6 +6,107 @@ use handroll::sexp::Sexp;
 /// Schema of MIR documents that embed the validation arenas.
 pub const ARENA_SCHEMA_VERSION: u64 = 4;
 
+/// Borrowed schema-4 MIR document snapshot suitable for direct binary serde encoding
+/// (such as `postcard`) without going through an S-expression intermediate representation.
+#[derive(serde::Serialize)]
+pub struct ArenaDocumentRef<'a> {
+    schema_version: u64,
+    program: &'a crate::MirProgram,
+    types: radix_types::TypeTableSnapshot,
+    layouts: crate::layout::MirLayoutSnapshot,
+    metadata: super::metadata::Metadata,
+    symbols: Option<&'a [String]>,
+}
+
+impl<'a> ArenaDocumentRef<'a> {
+    /// Capture a validated program and its arenas/metadata for direct serde encoding.
+    pub fn capture(
+        program: &'a crate::MirProgram,
+        context: &'a crate::MirValidationContext<'_>,
+    ) -> Self {
+        Self {
+            schema_version: ARENA_SCHEMA_VERSION,
+            program,
+            types: context.types.snapshot(),
+            layouts: context.layouts.snapshot(),
+            metadata: super::metadata::Metadata::capture(context),
+            symbols: context.interner.as_interner().map(|i| i.strings()),
+        }
+    }
+}
+
+/// Owned schema-4 MIR document snapshot suitable for direct binary serde decoding
+/// (such as `postcard`) followed by full structural validation.
+#[derive(serde::Deserialize)]
+pub struct ArenaDocument {
+    schema_version: u64,
+    program: crate::MirProgram,
+    types: radix_types::TypeTableSnapshot,
+    layouts: crate::layout::MirLayoutSnapshot,
+    metadata: super::metadata::Metadata,
+    symbols: Option<Vec<String>>,
+}
+
+impl ArenaDocument {
+    /// Validate arenas, symbols, metadata, reference bounds, and MIR structure,
+    /// returning a self-contained [`crate::ValidatedMir`].
+    ///
+    /// # Errors
+    /// Returns an error for unsupported schema version, duplicate symbols, malformed
+    /// arenas/metadata, out-of-range references, or invalid MIR.
+    ///
+    /// # Panics
+    /// Has the panic conditions of [`crate::ValidatedMir::new`].
+    pub fn into_validated_mir(
+        self,
+    ) -> Result<crate::ValidatedMir<'static>, ValidatedDocumentError> {
+        if self.schema_version != ARENA_SCHEMA_VERSION {
+            return Err(
+                DocumentError::Envelope(super::super::EnvelopeError::UnsupportedSchema(
+                    self.schema_version,
+                ))
+                .into(),
+            );
+        }
+        if let Some(strings) = &self.symbols {
+            let unique: std::collections::HashSet<_> = strings.iter().collect();
+            if unique.len() != strings.len() {
+                return Err(DocumentError::Codec(CodecError {
+                    message: "duplicate symbol string".into(),
+                })
+                .into());
+            }
+        }
+        let mut types = radix_types::TypeTable::from_snapshot(self.types)
+            .map_err(|message| DocumentError::Codec(CodecError { message }))?;
+        let bounds = super::ReferenceBounds {
+            type_count: types.type_count(),
+            index_count: types.index_count(),
+            layout_count: 0,
+            symbol_count: self.symbols.as_ref().map(Vec::len).or(Some(0)),
+        };
+        super::context::check_arena(&types, bounds).map_err(DocumentError::Codec)?;
+        let restored_layouts = crate::MirLayoutTable::from_snapshot(&types, self.layouts)
+            .map_err(|message| DocumentError::Codec(CodecError { message }))?;
+        let bounds = super::ReferenceBounds {
+            layout_count: restored_layouts.layout_count(),
+            ..bounds
+        };
+        self.metadata.validate().map_err(DocumentError::Codec)?;
+        self.metadata.restore_types(&mut types);
+        let mut context = crate::MirValidationContext::new_owned(types, restored_layouts);
+        self.metadata.apply(&mut context);
+        context.interner = match self.symbols {
+            Some(strings) => crate::MirInterner::Owned(std::sync::Arc::new(
+                radix_lexer::Interner::from_strings(strings),
+            )),
+            None => crate::MirInterner::Absent,
+        };
+        super::bounds_check::check_bounds(&self.program, bounds).map_err(DocumentError::Codec)?;
+        super::validate_decoded_program_after_arena_check(self.program, context, bounds)
+    }
+}
+
 /// Encode a program with its arenas and validation metadata.
 ///
 /// # Errors
@@ -216,16 +317,15 @@ fn decode_document<'a>(
         )),
         None => crate::MirInterner::Absent,
     };
-    let legacy = Sexp::List(vec![
-        Sexp::Symbol("mir".into()),
-        Sexp::List(vec![
-            Sexp::Symbol("schema".into()),
-            Sexp::Uint(super::super::SCHEMA_VERSION),
-        ]),
-        Sexp::List(vec![Sexp::Symbol("program".into()), program.clone()]),
-    ])
-    .to_string_pretty();
-    super::decode_validated_inner(&legacy, context, self_contained)
+    let program = serde::Deserialize::deserialize(super::Deserializer {
+        value: program.clone(),
+        dynamic_integer: None,
+        root_struct: None,
+        bounds: Some(bounds),
+        path: Vec::new(),
+    })
+    .map_err(DocumentError::Codec)?;
+    super::validate_decoded_program_after_arena_check(program, context, bounds)
 }
 
 #[cfg(test)]

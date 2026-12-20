@@ -28,6 +28,7 @@ mod generation_store;
 mod hir_validation;
 mod host_lir;
 mod host_mir;
+mod host_mir_binary;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
@@ -174,14 +175,21 @@ pub use host_mir::{
     HOST_MIR_CACHE_SCHEMA_VERSION, HOST_MIR_DISPLAY_NAME, HOST_MIR_PROFILE_PLAIN_HOST,
     HOST_MIR_WIRE_SCHEMA_VERSION, HostMirCache, HostMirCacheContext, HostMirCacheError,
     HostMirCacheKey, HostMirCacheKeyError, HostMirCacheKeyInputs, HostMirCachedArtifact,
-    HostMirComputeOutcome, HostMirEligibility, HostMirIneligibilityReason, HostMirLookupOutcome,
-    HostMirLoweringPolicy, HostMirMissReason, HostMirPublishOutcome, HostMirResolvedImport,
+    HostMirComputeOutcome, HostMirDecodedLookupOutcome, HostMirEligibility,
+    HostMirIneligibilityReason, HostMirLookupOutcome, HostMirLoweringPolicy, HostMirMissReason,
+    HostMirPublishOutcome, HostMirResolvedImport,
 };
 #[cfg(feature = "package-mir")]
 pub use host_mir::{
     check_local_unit_host_mir_eligibility, compute_imported_nominal_layouts_digest,
     compute_validated_hir_digest, reconstruct_plain_host_mir_unit, unserializable_mir_sidecar,
     validate_self_contained_mir_bytes,
+};
+pub use host_mir_binary::{HOST_MIR_BINARY_FORMAT_VERSION, HOST_MIR_BINARY_MAGIC};
+#[cfg(feature = "package-mir")]
+pub use host_mir_binary::{
+    decode_binary_host_mir_bytes, encode_binary_host_mir_bytes,
+    reconstruct_binary_plain_host_mir_unit, validate_binary_host_mir_bytes,
 };
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,

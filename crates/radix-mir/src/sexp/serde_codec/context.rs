@@ -166,13 +166,7 @@ pub(super) fn check_arena(
     }
     // Walk the serialized snapshot with the same bounds as the program, including
     // symbols nested in type and index expressions when an interner is supplied.
-    let _: radix_types::TypeTableSnapshot = serde::Deserialize::deserialize(super::Deserializer {
-        value: super::to_sexp(&snapshot)?,
-        bounds: Some(bounds),
-        dynamic_integer: None,
-        root_struct: None,
-        path: Vec::new(),
-    })?;
+    super::bounds_check::check_bounds(&snapshot, bounds)?;
     Ok(())
 }
 
@@ -225,18 +219,11 @@ pub(super) fn check_metadata(
     context: &crate::MirValidationContext<'_>,
     bounds: super::ReferenceBounds,
 ) -> Result<(), CodecError> {
-    fn check<T: serde::Serialize + serde::de::DeserializeOwned>(
+    fn check<T: serde::Serialize>(
         value: &T,
         bounds: super::ReferenceBounds,
     ) -> Result<(), CodecError> {
-        let _: T = serde::Deserialize::deserialize(super::Deserializer {
-            value: super::to_sexp(value)?,
-            bounds: Some(bounds),
-            dynamic_integer: None,
-            root_struct: None,
-            path: Vec::new(),
-        })?;
-        Ok(())
+        super::bounds_check::check_bounds(value, bounds)
     }
     check(&context.struct_fields, bounds)?;
     check(&context.variant_fields, bounds)?;
