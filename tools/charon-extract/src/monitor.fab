@@ -22,10 +22,29 @@ const int KILL_WAIT_MS = 500
 
 const int TERMINATE_POLL_MS = 25
 
+@ public
 class GroupSample {
+    let bool ok
     let bool leader_alive
     let int live_count
     let int total_rss_bytes
+    let string ∪ none error_message
+}
+
+@ public
+class TerminateOutcome {
+    let int remaining
+    let bool cleaned
+    let bool escalated_kill
+    let string ∪ none error_message
+}
+
+@ public
+class StagedFileCheck {
+    let bool exists
+    let bool valid_regular
+    let int byte_length
+    let string ∪ none error_message
 }
 
 fn ps_binary() → string {
@@ -76,18 +95,7 @@ fn parse_int_or_neg1(string s) → int {
     }
 }
 
-fn sample_group(int pgid, int leader_pid) → GroupSample {
-    if pgid ≼ 1 {
-        return GroupSample { leader_alive ← false, live_count ← 0, total_rss_bytes ← 0 }
-    }
-
-    let value res ← process.capture([ps_binary(), "-axo", "pid=,pgid=,stat=,rss="]) ⊥ null
-
-    if res ⊨ none {
-        return GroupSample { leader_alive ← false, live_count ← 0, total_rss_bytes ← 0 }
-    }
-
-    let string out ← value.get(res, "stdout") ↦ string ⊥ ""
+fn parse_ps_rows(string out, int pgid, int leader_pid) → GroupSample {
     mut bool leader_alive ← false
     mut int live_count ← 0
     mut int total_rss_bytes ← 0
@@ -115,23 +123,74 @@ fn sample_group(int pgid, int leader_pid) → GroupSample {
         }
     }
 
-    return GroupSample { leader_alive ← leader_alive, live_count ← live_count, total_rss_bytes ← total_rss_bytes }
+    return GroupSample { ok ← true, leader_alive ← leader_alive, live_count ← live_count, total_rss_bytes ← total_rss_bytes, error_message ← null }
 }
 
-fn signal_group(int pgid, string sig_name) → void {
+fn failed_group_sample(string message) → GroupSample {
+    return GroupSample { ok ← false, leader_alive ← false, live_count ← 0, total_rss_bytes ← 0, error_message ← message }
+}
+
+@ public
+fn parse_group_sample_result(int pgid, int leader_pid, value res) → GroupSample {
+    if res ⊨ none {
+        return failed_group_sample("failed to execute ps while inspecting process group §"(pgid))
+    }
+
+    if ¬ value.is_map(res) {
+        return failed_group_sample("ps capture returned non-map result while inspecting process group §"(pgid))
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≢ 0 {
+        let string err_out ← (value.get(res, "stderr") ↦ string ⊥ "").trim()
+        let string detail ← when err_out.length() ≻ 0 then ": " + err_out else ""
+        return failed_group_sample("ps exited with status § while inspecting process group §"(status, pgid) + detail)
+    }
+
+    let value out_val ← value.get(res, "stdout")
+
+    if ¬ (out_val ⊨ string) {
+        return failed_group_sample("ps returned non-string stdout while inspecting process group §"(pgid))
+    }
+
+    let string out ← out_val ↦ string ⊥ ""
+
+    if out.trim().length() ≡ 0 {
+        return failed_group_sample("ps returned empty output while inspecting process group §"(pgid))
+    }
+
+    return parse_ps_rows(out, pgid, leader_pid)
+}
+
+@ public
+fn sample_group_with(int pgid, int leader_pid, string ps_bin) → GroupSample {
+    if pgid ≼ 1 {
+        return GroupSample { ok ← false, leader_alive ← false, live_count ← 0, total_rss_bytes ← 0, error_message ← "invalid process group id: §"(pgid) }
+    }
+
+    let value res ← process.capture([ps_bin, "-axo", "pid=,pgid=,stat=,rss="]) ⊥ null
+    return parse_group_sample_result(pgid, leader_pid, res)
+}
+
+fn sample_group(int pgid, int leader_pid) → GroupSample {
+    return sample_group_with(pgid, leader_pid, ps_binary())
+}
+
+fn signal_group_with(int pgid, string sig_name, string kill_bin) → void {
     # Safety guard: never signal PID/PGID 0, -1, or init (1).
     if pgid ≼ 1 {
         return
     }
 
-    let value ? ← process.capture([kill_binary(), "-" + sig_name, "--", "-§"(pgid)]) ⊥ null
+    let value ? ← process.capture([kill_bin, "-" + sig_name, "--", "-§"(pgid)]) ⊥ null
 }
 
-fn wait_for_group_exit(int pgid, int leader_pid, int max_wait_ms) → GroupSample {
+fn wait_for_group_exit_with(int pgid, int leader_pid, int max_wait_ms, string ps_bin) → GroupSample {
     let int start_ns ← time.monotonic()
-    mut GroupSample latest ← sample_group(pgid, leader_pid)
+    mut GroupSample latest ← sample_group_with(pgid, leader_pid, ps_bin)
 
-    for ∞ while latest.live_count ≻ 0 {
+    for ∞ while latest.ok and latest.live_count ≻ 0 {
         let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
 
         if elapsed_ms ≽ max_wait_ms {
@@ -139,34 +198,80 @@ fn wait_for_group_exit(int pgid, int leader_pid, int max_wait_ms) → GroupSampl
         }
 
         time.sleep(TERMINATE_POLL_MS)
-        latest ← sample_group(pgid, leader_pid)
+        latest ← sample_group_with(pgid, leader_pid, ps_bin)
     }
 
     return latest
 }
 
-fn terminate_group(int pgid, int leader_pid) → int {
+@ public
+fn terminate_group_with(int pgid, int leader_pid, string ps_bin, string kill_bin) → TerminateOutcome {
     if pgid ≼ 1 {
+        return TerminateOutcome { remaining ← -1, cleaned ← false, escalated_kill ← false, error_message ← "refusing to signal invalid process group id: §"(pgid) }
+    }
+
+    signal_group_with(pgid, "TERM", kill_bin)
+    mut GroupSample sample ← wait_for_group_exit_with(pgid, leader_pid, TERM_GRACE_MS, ps_bin)
+    mut bool escalated ← false
+
+    if ¬ sample.ok or sample.live_count ≻ 0 {
+        escalated ← true
+        signal_group_with(pgid, "KILL", kill_bin)
+        sample ← wait_for_group_exit_with(pgid, leader_pid, KILL_WAIT_MS, ps_bin)
+    }
+
+    if ¬ sample.ok {
+        let string msg ← sample.error_message ⁇ "failed to verify termination of process group §"(pgid)
+        return TerminateOutcome { remaining ← -1, cleaned ← false, escalated_kill ← escalated, error_message ← msg }
+    }
+
+    return TerminateOutcome { remaining ← sample.live_count, cleaned ← sample.live_count ≡ 0, escalated_kill ← escalated, error_message ← null }
+}
+
+fn terminate_group(int pgid, int leader_pid) → TerminateOutcome {
+    return terminate_group_with(pgid, leader_pid, ps_binary(), kill_binary())
+}
+
+@ public
+fn inspect_staged_file(string path) → StagedFileCheck {
+    if fs.is_symlink(path) {
+        return StagedFileCheck { exists ← true, valid_regular ← false, byte_length ← -1, error_message ← "staged output path must not be a symlink: §"(path) }
+    }
+
+    if ¬ fs.exists(path) {
+        return StagedFileCheck { exists ← false, valid_regular ← false, byte_length ← 0, error_message ← null }
+    }
+
+    if fs.is_directory(path) {
+        return StagedFileCheck { exists ← true, valid_regular ← false, byte_length ← -1, error_message ← "staged output path must not be a directory: §"(path) }
+    }
+
+    if ¬ fs.is_regular(path) {
+        return StagedFileCheck { exists ← true, valid_regular ← false, byte_length ← -1, error_message ← "staged output path must be a regular file: §"(path) }
+    }
+
+    do {
+        let int sz ← fs.byte_length(path)
+        return StagedFileCheck { exists ← true, valid_regular ← true, byte_length ← sz, error_message ← null }
+    }
+    catch err {
+        return StagedFileCheck { exists ← true, valid_regular ← false, byte_length ← -1, error_message ← "failed to stat staged output §: §"(path, err) }
+    }
+}
+
+@ public
+fn staged_file_size(string path) → int {
+    let StagedFileCheck check ← inspect_staged_file(path)
+
+    if ¬ check.exists {
         return 0
     }
 
-    signal_group(pgid, "TERM")
-    mut GroupSample sample ← wait_for_group_exit(pgid, leader_pid, TERM_GRACE_MS)
-
-    if sample.live_count ≻ 0 {
-        signal_group(pgid, "KILL")
-        sample ← wait_for_group_exit(pgid, leader_pid, KILL_WAIT_MS)
+    if ¬ check.valid_regular {
+        return -1
     }
 
-    return sample.live_count
-}
-
-fn staged_file_size(string path) → int {
-    if fs.exists(path) and fs.is_regular(path) {
-        return fs.byte_length(path) ⊥ 0
-    }
-
-    return 0
+    return check.byte_length
 }
 
 fn remove_if_exists(string path) → void {
@@ -198,7 +303,7 @@ fn max_int(int a, int b) → int {
 }
 
 fn quarantine_partial(string staging_path, report.RunReport rep) → report.RunReport {
-    if ¬ fs.exists(staging_path) {
+    if ¬ fs.exists(staging_path) and ¬ fs.is_symlink(staging_path) {
         return rep
     }
 
@@ -254,6 +359,7 @@ class PollOutcome {
     let LimitBreach ∪ none breach
 }
 
+@ public
 class OutcomeDecision {
     let string stop_reason
     let string message
@@ -287,6 +393,18 @@ fn check_limits(cli.CliOptions opts, int elapsed_ms, int rss_bytes, int out_byte
     return null
 }
 
+fn check_sample_and_stage(int pgid, string staging_path, GroupSample sample, StagedFileCheck stage_check) → LimitBreach ∪ none {
+    if ¬ sample.ok {
+        return LimitBreach { reason ← "process_error", message ← sample.error_message ⁇ "failed to inspect process group §"(pgid) }
+    }
+
+    if stage_check.exists and ¬ stage_check.valid_regular {
+        return LimitBreach { reason ← "process_error", message ← stage_check.error_message ⁇ "staged output path is not a regular file: §"(staging_path) }
+    }
+
+    return null
+}
+
 fn poll_until_exit(cli.CliOptions opts, int pgid, int leader_pid, string staging_path, int start_ns) → PollOutcome {
     mut int peak_rss_bytes ← 0
     mut int peak_output_bytes ← 0
@@ -295,11 +413,24 @@ fn poll_until_exit(cli.CliOptions opts, int pgid, int leader_pid, string staging
     for ∞ {
         let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
         let GroupSample sample ← sample_group(pgid, leader_pid)
-        let int out_bytes ← staged_file_size(staging_path)
-        peak_rss_bytes ← max_int(peak_rss_bytes, sample.total_rss_bytes)
-        peak_output_bytes ← max_int(peak_output_bytes, out_bytes)
+        let StagedFileCheck stage_check ← inspect_staged_file(staging_path)
+
+        if stage_check.valid_regular {
+            peak_output_bytes ← max_int(peak_output_bytes, stage_check.byte_length)
+        }
+
+        if sample.ok {
+            peak_rss_bytes ← max_int(peak_rss_bytes, sample.total_rss_bytes)
+        }
+
         samples ↑
-        let LimitBreach ∪ none hit ← check_limits(opts, elapsed_ms, sample.total_rss_bytes, out_bytes)
+        let LimitBreach ∪ none monitor_err ← check_sample_and_stage(pgid, staging_path, sample, stage_check)
+
+        if monitor_err ≢ null {
+            return PollOutcome { peak_rss_bytes ← peak_rss_bytes, peak_output_bytes ← peak_output_bytes, samples ← samples, breach ← monitor_err }
+        }
+
+        let LimitBreach ∪ none hit ← check_limits(opts, elapsed_ms, sample.total_rss_bytes, stage_check.byte_length)
 
         if hit ≢ null {
             return PollOutcome { peak_rss_bytes ← peak_rss_bytes, peak_output_bytes ← peak_output_bytes, samples ← samples, breach ← hit }
@@ -316,36 +447,48 @@ fn poll_until_exit(cli.CliOptions opts, int pgid, int leader_pid, string staging
 class ReapOutcome {
     let int exit_code
     let int remaining
+    let string ∪ none error_message
 }
 
 fn reap_and_clean_group(process.Subprocess child, int pgid, bool breached) → ReapOutcome {
     if breached {
-        let int remaining ← terminate_group(pgid, child.pid)
+        let TerminateOutcome term ← terminate_group(pgid, child.pid)
         let int exit_code ← process.wait(child) ⊥ -1
-        return ReapOutcome { exit_code ← exit_code, remaining ← remaining }
+        return ReapOutcome { exit_code ← exit_code, remaining ← term.remaining, error_message ← term.error_message }
     }
 
     let int exit_code ← process.wait(child) ⊥ -1
     let GroupSample leftover ← sample_group(pgid, child.pid)
 
-    if leftover.live_count ≻ 0 {
-        return ReapOutcome { exit_code ← exit_code, remaining ← terminate_group(pgid, child.pid) }
+    if ¬ leftover.ok or leftover.live_count ≻ 0 {
+        let TerminateOutcome term ← terminate_group(pgid, child.pid)
+        return ReapOutcome { exit_code ← exit_code, remaining ← term.remaining, error_message ← term.error_message }
     }
 
-    return ReapOutcome { exit_code ← exit_code, remaining ← 0 }
+    return ReapOutcome { exit_code ← exit_code, remaining ← 0, error_message ← null }
 }
 
+@ public
 fn promote_or_fail(string staging_path, string out_path, int exit_code, int final_out_bytes, int ∪ none max_output_bytes) → OutcomeDecision {
     if exit_code ≢ 0 {
         return OutcomeDecision { stop_reason ← "process_error", message ← "command exited with non-zero status §"(exit_code) }
     }
 
-    if ¬ fs.exists(staging_path) {
+    let StagedFileCheck check ← inspect_staged_file(staging_path)
+
+    if ¬ check.exists {
         return OutcomeDecision { stop_reason ← "process_error", message ← "command exited 0 without creating staged output: §"(staging_path) }
     }
 
-    if max_output_bytes ≢ null and final_out_bytes ≻ max_output_bytes {
-        return OutcomeDecision { stop_reason ← "output_size_limit", message ← "final staged output size exceeded budget (§ bytes > § bytes)"(final_out_bytes, max_output_bytes) }
+    if ¬ check.valid_regular {
+        let string msg ← check.error_message ⁇ "staged output path is not a regular file: §"(staging_path)
+        return OutcomeDecision { stop_reason ← "process_error", message ← msg }
+    }
+
+    let int checked_bytes ← when final_out_bytes ≽ 0 then max_int(final_out_bytes, check.byte_length) else check.byte_length
+
+    if max_output_bytes ≢ null and checked_bytes ≻ max_output_bytes {
+        return OutcomeDecision { stop_reason ← "output_size_limit", message ← "final staged output size exceeded budget (§ bytes > § bytes)"(checked_bytes, max_output_bytes) }
     }
 
     do {
@@ -355,6 +498,23 @@ fn promote_or_fail(string staging_path, string out_path, int exit_code, int fina
     catch err {
         return OutcomeDecision { stop_reason ← "process_error", message ← "failed to atomically promote staged output to final path: §"(err) }
     }
+}
+
+fn resolve_run_decision(cli.CliOptions opts, string staging_path, LimitBreach ∪ none hit, ReapOutcome reaped, int final_out_bytes) → OutcomeDecision {
+    let string ∪ none reap_err ← reaped.error_message
+    let bool cleanup_unverified ← reap_err ≢ null or reaped.remaining ≺ 0
+    let string err_detail ← reap_err ⁇ "failed to verify process group cleanup"
+
+    if hit ≢ null {
+        let string msg ← when cleanup_unverified then "§; §"(hit.message, err_detail) else hit.message
+        return OutcomeDecision { stop_reason ← hit.reason, message ← msg }
+    }
+
+    if cleanup_unverified {
+        return OutcomeDecision { stop_reason ← "process_error", message ← err_detail }
+    }
+
+    return promote_or_fail(staging_path, opts.out_path, reaped.exit_code, final_out_bytes, opts.max_output_bytes)
 }
 
 @ public
@@ -392,8 +552,8 @@ fn run_bounded(cli.CliOptions opts) → report.RunReport {
     let ReapOutcome reaped ← reap_and_clean_group(child, pgid, hit ≢ null)
     let int final_wall_ms ← (time.monotonic() - start_ns) / 1000000
     let int final_out_bytes ← staged_file_size(staging_path)
-    let int peak_output_bytes ← max_int(poll.peak_output_bytes, final_out_bytes)
-    let OutcomeDecision decision ← when hit ≢ null then OutcomeDecision { stop_reason ← hit.reason, message ← hit.message } else promote_or_fail(staging_path, opts.out_path, reaped.exit_code, final_out_bytes, opts.max_output_bytes)
+    let int peak_output_bytes ← when final_out_bytes ≽ 0 then max_int(poll.peak_output_bytes, final_out_bytes) else poll.peak_output_bytes
+    let OutcomeDecision decision ← resolve_run_decision(opts, staging_path, hit, reaped, final_out_bytes)
     let bool usable ← decision.stop_reason ≡ "completed"
     let report.Observed obs ← report.Observed { wall_time_ms ← final_wall_ms, peak_rss_bytes ← poll.peak_rss_bytes, output_bytes ← peak_output_bytes, samples ← poll.samples, exit_code ← reaped.exit_code, child_pgid ← pgid, group_cleaned ← reaped.remaining ≡ 0, remaining_group_processes ← reaped.remaining }
     let report.Artifacts art ← report.Artifacts { out_path ← opts.out_path, staging_path ← staging_path, unusable_path ← null, marker_path ← null, prior_output_preserved ← when usable then false else had_prior_out }
@@ -407,6 +567,10 @@ fn run_bounded(cli.CliOptions opts) → report.RunReport {
 }
 
 +++ faber test
+import from "norma:fs"
+
+import from "norma:process"
+
 describe "charon-extract monitor helpers" {
     test "splits whitespace fields across variable column padding" {
         let list<string> cols ← split_whitespace_fields("  1234   1234 Ss+    9440  ")
@@ -422,5 +586,154 @@ describe "charon-extract monitor helpers" {
         assert resolved.length() ≡ 4
         assert resolved[2] ≡ "/tmp/stage.json"
         assert resolved[3] ≡ "--tag=/tmp/stage.json.log"
+    }
+
+    test "fails closed when ps capture is null, non-zero, malformed, or empty" {
+        let GroupSample missing ← parse_group_sample_result(42, 42, null)
+        assert ¬ missing.ok
+        assert missing.error_message ≢ null
+
+        mut map<string, value> failed_map ← empty
+        failed_map["status"] ← 1 ↦ value
+        failed_map["stdout"] ← "" ↦ value
+        failed_map["stderr"] ← "operation not permitted" ↦ value
+        let GroupSample nonzero ← parse_group_sample_result(42, 42, failed_map ↦ value)
+        assert ¬ nonzero.ok
+        assert (nonzero.error_message ⁇ "").contains("status 1")
+        assert (nonzero.error_message ⁇ "").contains("operation not permitted")
+
+        mut map<string, value> empty_map ← empty
+        empty_map["status"] ← 0 ↦ value
+        empty_map["stdout"] ← "   \n  " ↦ value
+        empty_map["stderr"] ← "" ↦ value
+        let GroupSample blank ← parse_group_sample_result(42, 42, empty_map ↦ value)
+        assert ¬ blank.ok
+        assert blank.error_message ≢ null
+
+        mut map<string, value> bad_stdout_map ← empty
+        bad_stdout_map["status"] ← 0 ↦ value
+        bad_stdout_map["stdout"] ← 123 ↦ value
+        bad_stdout_map["stderr"] ← "" ↦ value
+        let GroupSample bad_stdout ← parse_group_sample_result(42, 42, bad_stdout_map ↦ value)
+        assert ¬ bad_stdout.ok
+
+        let GroupSample non_map ← parse_group_sample_result(42, 42, "not-a-map" ↦ value)
+        assert ¬ non_map.ok
+    }
+
+    test "distinguishes healthy ps output with live group from zero matching processes" {
+        mut map<string, value> absent_map ← empty
+        absent_map["status"] ← 0 ↦ value
+        absent_map["stdout"] ← "  100   100 Ss   1024\n" ↦ value
+        absent_map["stderr"] ← "" ↦ value
+        let GroupSample absent ← parse_group_sample_result(4242, 4242, absent_map ↦ value)
+        assert absent.ok
+        assert ¬ absent.leader_alive
+        assert absent.live_count ≡ 0
+        assert absent.total_rss_bytes ≡ 0
+        assert absent.error_message ⊨ none
+
+        mut map<string, value> alive_map ← empty
+        alive_map["status"] ← 0 ↦ value
+        alive_map["stdout"] ← " 4242  4242 Ss   200\n 4243  4242 S    300\n 4244  4242 Z    999\n  100   100 Ss   1024\n" ↦ value
+        alive_map["stderr"] ← "" ↦ value
+        let GroupSample alive ← parse_group_sample_result(4242, 4242, alive_map ↦ value)
+        assert alive.ok
+        assert alive.leader_alive
+        assert alive.live_count ≡ 2
+        assert alive.total_rss_bytes ≡ 512000
+    }
+
+    test "terminate_group_with escalates to SIGKILL and reports uncleaned on ps failure" {
+        let string tmp_dir ← fs.join([fs.temp_dir(), "charon-extract-mon-ps-§"(process.pid())])
+        let string spy_kill ← fs.join([tmp_dir, "spy_kill.sh"])
+        let string spy_log ← fs.join([tmp_dir, "signals.log"])
+        fs.remove_tree(tmp_dir) ⊥ pass
+
+        do {
+            fs.create_dir(tmp_dir)
+            fs.write_file(spy_kill, «#!/bin/sh↵printf '%s\n' "$*" >> "§"↵exit 0↵»(spy_log))
+            fs.set_mode(spy_kill, 493)
+        }
+        catch err {
+            fs.remove_tree(tmp_dir) ⊥ pass
+            panic "failed to set up spy kill fixture: §"(err)
+        }
+
+        let GroupSample bad_sample ← sample_group_with(424242, 424242, "/usr/bin/false")
+        let TerminateOutcome term ← terminate_group_with(424242, 424242, "/usr/bin/false", spy_kill)
+        let string logged ← fs.read_file<string>(spy_log) ⊥ ""
+        let TerminateOutcome bad_pgid ← terminate_group_with(1, 1, "/usr/bin/false", spy_kill)
+        fs.remove_tree(tmp_dir) ⊥ pass
+
+        assert ¬ bad_sample.ok
+        assert bad_sample.error_message ≢ null
+        assert term.escalated_kill
+        assert ¬ term.cleaned
+        assert term.remaining ≡ -1
+        assert term.error_message ≢ null
+        assert logged.contains("-TERM -- -424242")
+        assert logged.contains("-KILL -- -424242")
+        assert ¬ bad_pgid.cleaned
+        assert bad_pgid.remaining ≡ -1
+        assert ¬ bad_pgid.escalated_kill
+    }
+
+    test "rejects symlinks, dangling symlinks, and directories in staged_file_size and promote_or_fail" {
+        let string tmp_dir ← fs.join([fs.temp_dir(), "charon-extract-mon-stage-§"(process.pid())])
+        let string out_path ← fs.join([tmp_dir, "out.json"])
+        let string real_target ← fs.join([tmp_dir, "target.json"])
+        let string sym_file ← fs.join([tmp_dir, "stage-sym.json"])
+        let string dangling_sym ← fs.join([tmp_dir, "stage-dangling.json"])
+        let string stage_dir ← fs.join([tmp_dir, "stage-dir"])
+        let string stage_ok ← fs.join([tmp_dir, "stage-ok.json"])
+        fs.remove_tree(tmp_dir) ⊥ pass
+
+        do {
+            fs.create_dir(tmp_dir)
+            fs.write_file(out_path, "PRIOR_VALID")
+            fs.write_file(real_target, "0123456789")
+            fs.create_link(real_target, sym_file)
+            fs.create_link(fs.join([tmp_dir, "does-not-exist.json"]), dangling_sym)
+            fs.create_dir(stage_dir)
+            fs.write_file(stage_ok, "hello!")
+        }
+        catch err {
+            fs.remove_tree(tmp_dir) ⊥ pass
+            panic "failed to set up staging fixture: §"(err)
+        }
+
+        let int sym_size ← staged_file_size(sym_file)
+        let OutcomeDecision sym_dec ← promote_or_fail(sym_file, out_path, 0, 10, 1024)
+        let string out_after_sym ← fs.read_file<string>(out_path) ⊥ ""
+
+        let int dangle_size ← staged_file_size(dangling_sym)
+        let OutcomeDecision dangle_dec ← promote_or_fail(dangling_sym, out_path, 0, 0, 1024)
+        let string out_after_dangle ← fs.read_file<string>(out_path) ⊥ ""
+
+        let int dir_size ← staged_file_size(stage_dir)
+        let OutcomeDecision dir_dec ← promote_or_fail(stage_dir, out_path, 0, 0, 1024)
+        let string out_after_dir ← fs.read_file<string>(out_path) ⊥ ""
+
+        let int ok_size ← staged_file_size(stage_ok)
+        let OutcomeDecision ok_dec ← promote_or_fail(stage_ok, out_path, 0, 6, 1024)
+        let string out_after_ok ← fs.read_file<string>(out_path) ⊥ ""
+        fs.remove_tree(tmp_dir) ⊥ pass
+
+        assert sym_size ≡ -1
+        assert sym_dec.stop_reason ≡ "process_error"
+        assert sym_dec.message.contains("symlink")
+        assert out_after_sym ≡ "PRIOR_VALID"
+        assert dangle_size ≡ -1
+        assert dangle_dec.stop_reason ≡ "process_error"
+        assert dangle_dec.message.contains("symlink")
+        assert out_after_dangle ≡ "PRIOR_VALID"
+        assert dir_size ≡ -1
+        assert dir_dec.stop_reason ≡ "process_error"
+        assert dir_dec.message.contains("directory")
+        assert out_after_dir ≡ "PRIOR_VALID"
+        assert ok_size ≡ 6
+        assert ok_dec.stop_reason ≡ "completed"
+        assert out_after_ok ≡ "hello!"
     }
 }
