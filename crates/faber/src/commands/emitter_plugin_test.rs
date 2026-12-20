@@ -216,6 +216,7 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
         package_omit_local_providers: false,
         package_compact_hir: false,
         package_bfab_versions: Vec::new(),
+        package_module_digests: false,
         library_output_extension: None,
         supports_emit_library: false,
         supports_run: false,
@@ -382,6 +383,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         package_omit_local_providers: false,
         package_compact_hir: false,
         package_bfab_versions: Vec::new(),
+        package_module_digests: false,
         library_output_extension: None,
         supports_emit_library: false,
         supports_run: false,
@@ -2002,7 +2004,7 @@ fn wasm_target_and_legacy_spellings_route_through_external_emitter_plugin() {
 
     let compat_dir = tempfile::tempdir().unwrap();
     let compat_desc = schema_fixture(
-        r#"{"protocol_version":1,"target":"wasm","description":"WebAssembly HIR emitter","output_extension":"wasm","supports_package":true,"supports_build":true,"distinct_build_verb":true,"package_omit_local_providers":true,"package_compact_hir":true,"package_bfab_versions":[1],"input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
+        r#"{"protocol_version":1,"target":"wasm","description":"WebAssembly HIR emitter","output_extension":"wasm","supports_package":true,"supports_build":true,"distinct_build_verb":true,"package_omit_local_providers":true,"package_compact_hir":true,"package_bfab_versions":[1],"package_module_digests":true,"input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
     );
     install_mock_plugin(compat_dir.path(), "wasm", &compat_desc);
     with_mock_env(dir.path(), &received, None, |_| {
@@ -2010,6 +2012,7 @@ fn wasm_target_and_legacy_spellings_route_through_external_emitter_plugin() {
         assert!(!legacy_caps.package_omit_local_providers);
         assert!(!legacy_caps.package_compact_hir);
         assert!(legacy_caps.package_bfab_versions.is_empty());
+        assert!(!legacy_caps.package_module_digests);
         assert_eq!(legacy_caps.negotiate_package_bfab_version(), None);
     });
     with_mock_env(compat_dir.path(), &received, None, |_| {
@@ -2017,6 +2020,7 @@ fn wasm_target_and_legacy_spellings_route_through_external_emitter_plugin() {
         assert!(compat_caps.package_omit_local_providers);
         assert!(compat_caps.package_compact_hir);
         assert_eq!(compat_caps.package_bfab_versions, vec![1]);
+        assert!(compat_caps.package_module_digests);
         assert_eq!(compat_caps.negotiate_package_bfab_version(), Some(1));
     });
 }

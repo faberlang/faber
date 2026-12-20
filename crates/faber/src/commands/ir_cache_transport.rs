@@ -28,7 +28,7 @@ use std::path::{Component, Path, PathBuf};
 
 use radix::program::ir_cache::{
     BlobMissReason, BlobReadOutcome, GenerationId, GenerationStoreError, ModuleArtifactRecord,
-    PackageLinkKind, PayloadDigest, PinnedGeneration, validate_normalized_source_path,
+    PackageLinkKind, PayloadDigest, PinnedGeneration, Sha256Hex, validate_normalized_source_path,
 };
 
 /// Filename of the v1 plugin transport manifest inside a staged directory.
@@ -83,6 +83,8 @@ pub(crate) struct StagedModuleSpec {
     pub(crate) imports: Vec<TransportImportSpec>,
     /// Expanded external provider bindings for this module.
     pub(crate) providers: Vec<TransportProviderSpec>,
+    /// Optional validated `TransportReuseKey` SHA-256 hex digest exposed when negotiated.
+    pub(crate) module_digest: Option<String>,
 }
 
 /// Specification for an optional package-wide device document (e.g. `"device.fab"`).
@@ -563,6 +565,13 @@ fn validate_transport_spec(
         for provider in &module.providers {
             validate_provider_spec(&module.source, provider)?;
         }
+        if let Some(digest) = &module.module_digest {
+            Sha256Hex::parse("transport.module_digest", digest.as_str()).map_err(|error| {
+                TransportStageError::InvalidManifestEnvelope {
+                    detail: error.to_string(),
+                }
+            })?;
+        }
     }
 
     if let Some(entry) = &spec.entry {
@@ -807,13 +816,17 @@ fn build_and_validate_manifest_json(
                     })
                 })
                 .collect();
-            serde_json::json!({
+            let mut record = serde_json::json!({
                 "source": module.source,
                 "segments": module.segments,
                 "document": module.document,
                 "imports": imports,
                 "providers": providers,
-            })
+            });
+            if let Some(digest) = &module.module_digest {
+                record["module_digest"] = serde_json::json!(digest);
+            }
+            record
         })
         .collect();
 

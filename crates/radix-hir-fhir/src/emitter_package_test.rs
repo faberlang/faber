@@ -312,3 +312,42 @@ fn norma_package_envelopes_match_rust_graph_validation() {
         )).is_ok(), "Rust envelope unexpectedly validates {name}");
     }
 }
+
+#[test]
+fn module_digest_is_optional_and_must_be_lowercase_sha256_hex() {
+    let mut base = valid();
+    let pkg: EmitterPackage = serde_json::from_value(base.clone()).unwrap();
+    pkg.validate().unwrap();
+    assert_eq!(pkg.modules[0].module_digest, None);
+
+    let valid_digest = "a".repeat(64);
+    base["modules"][0]["module_digest"] = serde_json::json!(valid_digest);
+    let with_digest: EmitterPackage = serde_json::from_value(base.clone()).unwrap();
+    with_digest.validate().unwrap();
+    assert_eq!(
+        with_digest.modules[0].module_digest.as_deref(),
+        Some(valid_digest.as_str())
+    );
+
+    base["modules"][0]["module_digest"] = serde_json::Value::Null;
+    let with_null: EmitterPackage = serde_json::from_value(base.clone()).unwrap();
+    with_null.validate().unwrap();
+    assert_eq!(with_null.modules[0].module_digest, None);
+
+    for bad in [
+        "".to_owned(),
+        "a".repeat(63),
+        "a".repeat(65),
+        "A".repeat(64),
+        format!("{}g", "0".repeat(63)),
+    ] {
+        base["modules"][0]["module_digest"] = serde_json::json!(bad);
+        assert!(
+            validate(base.clone()).is_err(),
+            "expected invalid module_digest `{bad}` to be rejected"
+        );
+    }
+
+    base["modules"][0]["module_digest"] = serde_json::json!(123);
+    assert!(serde_json::from_value::<EmitterPackage>(base).is_err());
+}
