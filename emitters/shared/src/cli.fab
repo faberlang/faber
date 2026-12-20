@@ -1,0 +1,419 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical CLI argument parser and stdin/file/stdout I/O helpers for external
+# emitter plugins (`faber-emit-*`).
+#
+# Supports the standard plugin verbs (`capabilities`, `emit`, `build`,
+# `build-files`, plus `--capabilities`, `--help`/`-h`, `--version`/`-V`) and
+# common flags (`-o`/`--output`, `--json`, `--kir`, `--module`, `--library`,
+# `--opt`, `--kir-target`, `--arch`, positional path or `-` for stdin).
+#
+# Self-contained (Norma-only imports; no relative `./` imports) so consumers
+# can import `shared:cli` directly via `library_home`.
+
+import from "norma:console"
+import from "norma:fs"
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public {}
+class CliOptions {
+    mut string command = ""
+    mut string input_path = ""
+    mut string output_path = ""
+    mut bool as_json = false
+    mut bool include_kir = false
+    mut bool as_module = false
+    mut bool as_library = false
+    mut string opt_level = ""
+    mut string kir_target = ""
+    mut string arch = ""
+}
+
+# =============================================================================
+# USAGE
+# =============================================================================
+@ public {}
+fn usage_text(string binary_name) → string {
+    return "usage: § <capabilities | emit | build | build-files> [-o|--output <path>] [--json] [--kir] [--module] [--library] [--opt <level>] [--kir-target <profile>] [--arch <triple>] [path|-]"(binary_name)
+}
+
+# =============================================================================
+# ARGUMENT PARSING
+# =============================================================================
+fn require_value(list<string> args, int idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() {
+        throw "`§` requires a value"(flag)
+    }
+
+    return args[idx + 1]
+}
+
+fn require_non_empty_suffix(string arg, int prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+
+    if val ≡ "" {
+        throw "`§` requires a non-empty value"(flag)
+    }
+
+    return val
+}
+
+fn parse_flag_value(mut CliOptions opts, string flag, string val) → void {
+    switch flag {
+        case "-o" {
+            opts.output_path ← val
+        }
+        case "--output" {
+            opts.output_path ← val
+        }
+        case "--opt" {
+            opts.opt_level ← val
+        }
+        case "--kir-target" {
+            opts.kir_target ← val
+        }
+        case "--arch" {
+            opts.arch ← val
+        }
+        default {
+            return
+        }
+    }
+}
+
+fn parse_option(mut CliOptions opts, list<string> args, int idx) → int ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "-o" or arg ≡ "--output" or arg ≡ "--opt" or arg ≡ "--kir-target" or arg ≡ "--arch" {
+        let string val ← require_value(args, idx, arg)
+        parse_flag_value(mut opts, arg, val)
+        return idx + 2
+    }
+
+    if arg.starts_with("--output=") {
+        opts.output_path ← require_non_empty_suffix(arg, 9, "--output")
+        return idx + 1
+    }
+
+    if arg.starts_with("--opt=") {
+        opts.opt_level ← require_non_empty_suffix(arg, 6, "--opt")
+        return idx + 1
+    }
+
+    if arg.starts_with("--kir-target=") {
+        opts.kir_target ← require_non_empty_suffix(arg, 13, "--kir-target")
+        return idx + 1
+    }
+
+    if arg.starts_with("--arch=") {
+        opts.arch ← require_non_empty_suffix(arg, 7, "--arch")
+        return idx + 1
+    }
+
+    switch arg {
+        case "--json" {
+            opts.as_json ← true
+            return idx + 1
+        }
+        case "--kir" {
+            opts.include_kir ← true
+            return idx + 1
+        }
+        case "--module" {
+            opts.as_module ← true
+            return idx + 1
+        }
+        case "--library" {
+            opts.as_library ← true
+            return idx + 1
+        }
+        case "--help" {
+            opts.command ← "help"
+            return args.length()
+        }
+        case "-h" {
+            opts.command ← "help"
+            return args.length()
+        }
+        case "--version" {
+            opts.command ← "version"
+            return args.length()
+        }
+        case "-V" {
+            opts.command ← "version"
+            return args.length()
+        }
+        default {
+            throw "unknown flag: §"(arg)
+        }
+    }
+}
+
+fn assign_positional(mut CliOptions opts, string arg) → void ⇥ string {
+    if opts.input_path ≢ "" {
+        throw "unexpected positional argument: §"(arg)
+    }
+
+    opts.input_path ← arg
+}
+
+fn is_help_word(string cmd) → bool {
+    return cmd ≡ "--help" or cmd ≡ "-h" or cmd ≡ "help"
+}
+
+fn is_version_word(string cmd) → bool {
+    return cmd ≡ "--version" or cmd ≡ "-V" or cmd ≡ "version"
+}
+
+fn is_emitter_verb(string cmd) → bool {
+    return cmd ≡ "emit" or cmd ≡ "build" or cmd ≡ "build-files"
+}
+
+fn parse_meta_command(list<string> args) → CliOptions ∪ none ⇥ string {
+    let string cmd ← args[0]
+
+    if is_help_word(cmd) {
+        return CliOptions { command ← "help" }
+    }
+
+    if is_version_word(cmd) {
+        return CliOptions { command ← "version" }
+    }
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        if args.length() ≻ 1 {
+            throw "unexpected argument after capabilities: §"(args[1])
+        }
+
+        return CliOptions { command ← "capabilities" }
+    }
+
+    return null
+}
+
+@ public {}
+fn parse_args(list<string> args) → CliOptions ⇥ string {
+    if args.length() ≡ 0 {
+        throw "missing command"
+    }
+
+    let CliOptions ∪ none meta ← parse_meta_command(args)
+
+    if meta ≢ null {
+        let CliOptions resolved ↤ meta
+        return resolved
+    }
+
+    let string cmd ← args[0]
+
+    if ¬ is_emitter_verb(cmd) {
+        throw "unknown command: §"(cmd)
+    }
+
+    mut CliOptions opts ← CliOptions { command ← cmd }
+    mut bool positional_only ← false
+    mut int i ← 1
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if positional_only {
+            assign_positional(mut opts, arg)
+            i ↑
+        }
+        elif arg ≡ "--" {
+            positional_only ← true
+            i ↑
+        }
+        elif arg.starts_with("-") and arg ≢ "-" {
+            i ← parse_option(mut opts, args, i)
+        }
+        else {
+            assign_positional(mut opts, arg)
+            i ↑
+        }
+    }
+
+    return opts
+}
+
+@ public {}
+fn uses_stdin(CliOptions opts) → bool {
+    return opts.input_path ≡ "" or opts.input_path ≡ "-"
+}
+
+@ public {}
+fn uses_stdout(CliOptions opts) → bool {
+    return opts.output_path ≡ "" or opts.output_path ≡ "-"
+}
+
+# =============================================================================
+# I/O HELPERS
+# =============================================================================
+@ public {}
+fn read_all_stdin() → string {
+    mut list<string> lines ← empty
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ⊨ none {
+            break
+        }
+
+        let string line ↤ next
+        lines.append("§\n"(line))
+    }
+
+    return lines.join("")
+}
+
+@ public {}
+fn read_input(string path) → string ⇥ string {
+    if path ≡ "" or path ≡ "-" {
+        return read_all_stdin()
+    }
+
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read input file `§`"(path)
+    }
+}
+
+@ public {}
+fn read_input_bytes(string path) → list<b8> ⇥ string {
+    do {
+        return fs.read_bytes(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read input bytes from `§`"(path)
+    }
+}
+
+@ public {}
+fn write_output(string output_path, string content) → void ⇥ string {
+    if output_path ≡ "" or output_path ≡ "-" {
+        do {
+            console.write_bytes(content ↦ list<b8>)
+        }
+        catch err {
+            let _ ? ← err
+            throw "failed to write stdout"
+        }
+
+        return
+    }
+
+    do {
+        fs.write_file(output_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write output file `§`"(output_path)
+    }
+}
+
+@ public {}
+fn write_output_bytes(string output_path, list<b8> data) → void ⇥ string {
+    if output_path ≡ "" or output_path ≡ "-" {
+        do {
+            console.write_bytes(data)
+        }
+        catch err {
+            let _ ? ← err
+            throw "failed to write stdout"
+        }
+
+        return
+    }
+
+    do {
+        fs.write_bytes(output_path, data)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write output file `§`"(output_path)
+    }
+}
+
++++ faber test
+import from "./cli" let cli
+
+fn parse_err(list<string> args) → string {
+    do {
+        let _ ? ← cli.parse_args(args)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "CLI parser" {
+    test "parses capabilities and meta flags" {
+        let cli.CliOptions c ← cli.parse_args(["capabilities"]) ⊥ cli.CliOptions {}
+        assert c.command ≡ "capabilities"
+        let cli.CliOptions c2 ← cli.parse_args(["--capabilities"]) ⊥ cli.CliOptions {}
+        assert c2.command ≡ "capabilities"
+        let cli.CliOptions h ← cli.parse_args(["--help"]) ⊥ cli.CliOptions {}
+        assert h.command ≡ "help"
+        let cli.CliOptions v ← cli.parse_args(["--version"]) ⊥ cli.CliOptions {}
+        assert v.command ≡ "version"
+    }
+
+    test "parses emit with output and input paths" {
+        let cli.CliOptions opts ← cli.parse_args(["emit", "-o", "out.ptx", "in.kir"]) ⊥ cli.CliOptions {}
+        assert opts.command ≡ "emit"
+        assert opts.output_path ≡ "out.ptx"
+        assert opts.input_path ≡ "in.kir"
+        assert ¬ cli.uses_stdin(opts)
+        assert ¬ cli.uses_stdout(opts)
+    }
+
+    test "parses emit with json and stdin dash" {
+        let cli.CliOptions opts ← cli.parse_args(["emit", "--json", "-"]) ⊥ cli.CliOptions {}
+        assert opts.command ≡ "emit"
+        assert opts.as_json
+        assert opts.input_path ≡ "-"
+        assert cli.uses_stdin(opts)
+        assert cli.uses_stdout(opts)
+    }
+
+    test "parses build-files with output dir and package dir" {
+        let cli.CliOptions opts ← cli.parse_args(["build-files", "-o", "dir", "pkg/"]) ⊥ cli.CliOptions {}
+        assert opts.command ≡ "build-files"
+        assert opts.output_path ≡ "dir"
+        assert opts.input_path ≡ "pkg/"
+    }
+
+    test "parses optional flags and equals syntax" {
+        let cli.CliOptions opts ← cli.parse_args(["build", "--output=out.o", "--opt=basic", "--kir", "--module", "--library", "--kir-target", "cuda", "--arch", "aarch64", "in.fab"]) ⊥ cli.CliOptions {}
+        assert opts.command ≡ "build"
+        assert opts.output_path ≡ "out.o"
+        assert opts.opt_level ≡ "basic"
+        assert opts.include_kir
+        assert opts.as_module
+        assert opts.as_library
+        assert opts.kir_target ≡ "cuda"
+        assert opts.arch ≡ "aarch64"
+        assert opts.input_path ≡ "in.fab"
+    }
+
+    test "refuses missing -o value, unknown flags, unknown command, extra positionals" {
+        assert parse_err([]) ≢ ""
+        assert parse_err(["bogus"]) ≢ ""
+        assert parse_err(["emit", "-o"]) ≢ ""
+        assert parse_err(["emit", "--output="]) ≢ ""
+        assert parse_err(["emit", "--nope"]) ≢ ""
+        assert parse_err(["emit", "a.kir", "b.kir"]) ≢ ""
+        assert parse_err(["capabilities", "--json"]) ≢ ""
+    }
+}

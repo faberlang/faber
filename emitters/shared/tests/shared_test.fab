@@ -1,0 +1,277 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end verification for `emitters/shared`.
+#
+# Stages `emitters/shared` into a temp consumer package using `library_home`,
+# runs `faber check --lower` and `faber build --target clif`, then executes the
+# compiled native binary across capabilities, refusal envelopes, exit codes,
+# CLI parsing, section framing + `norma:sexp`, and `IndentWriter` helpers.
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json" let json_codec
+import from "norma:process" let proc
+import from "norma:time"
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn parse_json_value(string raw, string label) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid JSON (§): §"(label, raw)
+    }
+}
+
+fn assert_true(bool cond, string label) → void {
+    if ¬ cond {
+        panic "FAIL: §"(label)
+    }
+}
+
+fn assert_eq_str(string actual, string expected, string label) → void {
+    if actual ≢ expected {
+        panic "FAIL: §\n  actual:   §\n  expected: §"(label, actual, expected)
+    }
+}
+
+fn assert_eq_int(int actual, int expected, string label) → void {
+    if actual ≢ expected {
+        panic "FAIL: §\n  actual:   §\n  expected: §"(label, actual, expected)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn copy_text(string src, string dst) → void ⇥ string {
+    let string content ← fs.read_file<string>(src) ⊥ ""
+
+    if content ≡ "" {
+        throw "failed to read or empty source file §"(src)
+    }
+
+    do {
+        fs.write_file(dst, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(dst)
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn remove_dir_quiet(string path) → void {
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_cmd(list<string> argv, string stdin_text) → RunResult ⇥ string {
+    let proc.CaptureOptions opts ← proc.CaptureOptions { stdin ← stdin_text }
+    let value res ← proc.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to spawn command"
+    }
+
+    return RunResult { status ↤ (value.get(res, "status")) ⊥ -1, stdout ↤ (value.get(res, "stdout")) ⊥ "", stderr ↤ (value.get(res, "stderr")) ⊥ "" }
+}
+
+fn consumer_manifest() → string {
+    return «[package]↵name = "shared-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»
+}
+
+fn consumer_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:process"↵import from "norma:sexp"↵import from "shared:cli"↵import from "shared:framing"↵import from "shared:protocol" let proto↵import from "shared:writer"↵↵fn build_caps() → proto.Capabilities {↵    let proto.TierRequest kir_tier ← proto.TierRequest { tier ← "kir", schema_version ← 1 }↵    let proto.TierRequest hir_tier ← proto.TierRequest { tier ← "hir", schema_version ← 169 }↵    mut map<string, bool> mir_opts ← empty↵    mir_opts.put("range_guard_i64_edges", false)↵    return proto.Capabilities { target ← "demo", description ← "Shared consumer smoke test", output_extension ← "ptx", supports_package ← true, supports_build ← true, distinct_build_verb ← true, package_bfab_versions ← [1], library_output_extension ← "lib", kir_target ← "cuda", cache_section ← "lean model", mir_settings ← mir_opts, input_tiers ← [kir_tier, hir_tier] }↵}↵↵fn head_sym(sexp.Tree tree) → string {↵    let list<int> kids ← sexp.kids_of(tree, tree.root)↵↵    if kids.length() ≡ 0 then return ""↵↵    return sexp.text(tree, kids[0])↵}↵↵fn run_writer_selftest() → string {↵    mut writer.IndentWriter out ← writer.new_writer_with("  ")↵    assert out.is_empty()↵    out.dedent()↵    out.line("fn demo() {")↵    out.indent()↵    out.push("a\r\nb\r")↵    out.line("c")↵    out.blank()↵    out.raw("#raw\r\n")↵    out.line("")↵    out.push("x")↵    out.ensure_line_start()↵    out.dedent()↵    out.line("}")↵    let string id ← writer.sanitize_ident("9a.b-c")↵    let string q ← writer.quote_string("hi\n\"\\")↵    let string h ← writer.hex_prefixed(42) + ":" + writer.hex_byte(15) + ":" + writer.hex_int(-16)↵    return out.finish() + id + "|" + q + "|" + h↵}↵↵fn run_framing_selftest() → string ⇥ proto.Refusal {↵    let string d ← "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"↵    let string hdoc ← "+++ toml\nlocale = \"en\"\n# utf8: → héllo\n\n+++ sexp hir sha256:§\n(artifact (header 169 main))\n\n+++ sexp kir\n(program (schema 1))\n"(d)↵    let framing.Section hs ← framing.extract_section(hdoc, "hir") ⊥ framing.Section { tier ← "", digest ← "", body ← "", framed ← false }↵    let framing.Section ks ← framing.extract_section(hdoc, "kir") ⊥ framing.Section { tier ← "", digest ← "", body ← "", framed ← false }↵    let framing.Section ms ← framing.extract_section("+++ sexp mir\n(mir (schema 2))\n", "mir") ⊥ framing.Section { tier ← "", digest ← "", body ← "", framed ← false }↵    let framing.Section air_sec ← framing.extract_section("+++ sexp air\n(air (schema 1))\n", "air") ⊥ framing.Section { tier ← "", digest ← "", body ← "", framed ← false }↵    let framing.Section ls ← framing.extract_section("(lir (schema 1))", "lir") ⊥ framing.Section { tier ← "", digest ← "", body ← "", framed ← true }↵    let framing.ParsedSection mp ← framing.parse_section_all("(a) (b)", "lir") ⊥ framing.ParsedSection { tier ← "", digest ← "", framed ← false, tree ← sexp.parse("(e)") ⊥ sexp.Tree { nodes ← empty, kids ← empty, root ← 0 } }↵    let int multi_count ← sexp.kids_of(mp.tree, mp.tree.root).length()↵    return "§|§|§|§|§|§|§"(hs.digest.length(), hs.framed, ks.tier, ms.tier, air_sec.tier, ls.framed, multi_count)↵}↵↵fn handle_emit(cli.CliOptions opts) → void {↵    let string input ← cli.read_input(opts.input_path) ⊥ ""↵↵    if opts.opt_level ≡ "selftest-writer" {↵        let string out ← run_writer_selftest()↵        cli.write_output(opts.output_path, out) ⊥ pass↵        return↵    }↵↵    if opts.opt_level ≡ "selftest-framing" {↵        let string out ← run_framing_selftest() ⊥ "err"↵        cli.write_output(opts.output_path, out) ⊥ pass↵        return↵    }↵↵    if opts.opt_level ≡ "selftest-not-yet" {↵        proto.write_refusal(proto.not_yet("demo", "Complex", "complex not supported"))↵        process.exit_process(proto.EXIT_UNSUPPORTED)↵    }↵↵    if opts.opt_level ≡ "selftest-span" {↵        proto.write_refusal(proto.refusal_with_span("schema", "bad_schema", "bad schema version", "demo.kir", 2, 10, "header"))↵        process.exit_process(proto.EXIT_REFUSAL)↵    }↵↵    let string tier ← when opts.kir_target ≢ "" then opts.kir_target else "hir"↵↵    do {↵        let framing.ParsedSection parsed ← framing.parse_section(input, tier)↵        let string sym ← head_sym(parsed.tree)↵        let string payload ← when opts.as_json then «{"tier":"§","root":"§","framed":§,"digest":"§"}»(parsed.tier, sym, parsed.framed, parsed.digest) else "§:§:§\n"(parsed.tier, sym, parsed.framed)↵        cli.write_output(opts.output_path, payload) ⊥ pass↵    }↵    catch err {↵        proto.write_refusal(proto.make_refusal("section", err.code, err.message, err.tier))↵        process.exit_process(proto.EXIT_REFUSAL)↵    }↵}↵↵main {↵    let list<string> args ← process.argv()↵↵    do {↵        let cli.CliOptions opts ← cli.parse_args(args)↵↵        switch opts.command {↵            case "capabilities" {↵                proto.write_capabilities(build_caps()) ⊥ pass↵                process.exit_process(proto.EXIT_OK)↵            }↵            case "help" {↵                console.write_line(cli.usage_text("shared-consumer")) ⊥ pass↵                process.exit_process(proto.EXIT_OK)↵            }↵            case "version" {↵                console.write_line("0.1.0") ⊥ pass↵                process.exit_process(proto.EXIT_OK)↵            }↵            case "build-files" {↵                console.write_line("build-files:out=§:in=§"(opts.output_path, opts.input_path)) ⊥ pass↵                process.exit_process(proto.EXIT_OK)↵            }↵            default {↵                handle_emit(opts)↵            }↵        }↵    }↵    catch err {↵        proto.write_refusal(proto.make_refusal("usage", "usage_error", err, "cli"))↵        process.exit_process(proto.EXIT_USAGE)↵    }↵}↵»
+}
+
+fn check_capabilities_tiers(value root) → void {
+    let value schemas ← value.get(root, "schema_versions")
+    assert_eq_int(value.get(schemas, "kir") ↦ int ⊥ -1, 1, "schema_versions.kir")
+    assert_eq_int(value.get(schemas, "hir") ↦ int ⊥ -1, 169, "schema_versions.hir")
+    let value tiers ← value.get(root, "input_tiers")
+    assert_eq_str(value.get_index(tiers, 0) ↦ string ⊥ "", "kir", "input_tiers[0]")
+    assert_eq_str(value.get_index(tiers, 1) ↦ string ⊥ "", "hir", "input_tiers[1]")
+    let value bfab ← value.get(root, "package_bfab_versions")
+    assert_eq_int(value.get_index(bfab, 0) ↦ int ⊥ -1, 1, "package_bfab_versions[0]")
+    let value mir_opts ← value.get(root, "mir_options")
+    assert_true(value.is_map(mir_opts), "mir_options is map")
+    assert_true(¬ (value.get(mir_opts, "range_guard_i64_edges") ↦ bool ⊥ true), "mir_options.range_guard_i64_edges == false")
+}
+
+fn check_capabilities_json(string raw) → void {
+    let value root ← parse_json_value(raw, "capabilities")
+    assert_true(value.is_map(root), "capabilities root is object")
+    assert_eq_int(value.get(root, "protocol_version") ↦ int ⊥ -1, 1, "protocol_version")
+    assert_eq_str(value.get(root, "target") ↦ string ⊥ "", "demo", "target")
+    assert_eq_str(value.get(root, "output_extension") ↦ string ⊥ "", "ptx", "output_extension")
+    assert_eq_str(value.get(root, "library_output_extension") ↦ string ⊥ "", "lib", "library_output_extension")
+    assert_eq_str(value.get(root, "kir_target") ↦ string ⊥ "", "cuda", "kir_target")
+    assert_eq_str(value.get(root, "cache_section") ↦ string ⊥ "", "lean model", "cache_section")
+    assert_true(value.get(root, "supports_package") ↦ bool ⊥ false, "supports_package")
+    assert_true(value.get(root, "supports_build") ↦ bool ⊥ false, "supports_build")
+    assert_true(value.get(root, "distinct_build_verb") ↦ bool ⊥ false, "distinct_build_verb")
+    check_capabilities_tiers(root)
+}
+
+fn check_refusal_json(string stderr_raw, string expected_kind, string expected_cat, string expected_issue) → value {
+    let value root ← parse_json_value(stderr_raw.trim(), "refusal")
+    assert_eq_str(value.get(root, "kind") ↦ string ⊥ "", expected_kind, "refusal.kind")
+    assert_eq_str(value.get(root, "category") ↦ string ⊥ "", expected_cat, "refusal.category")
+    assert_eq_str(value.get(root, "issue") ↦ string ⊥ "", expected_issue, "refusal.issue")
+    return root
+}
+
+fn stage_shared_package(string shared_dir, string consumer_dir) → void ⇥ string {
+    let string libhome ← fs.join([consumer_dir, "libhome"])
+    let string pkg_dst ← fs.join([libhome, "shared"])
+    let string pkg_src ← fs.join([pkg_dst, "src"])
+    let string consumer_src ← fs.join([consumer_dir, "src"])
+    make_dir(consumer_dir)
+    make_dir(libhome)
+    make_dir(pkg_dst)
+    make_dir(pkg_src)
+    make_dir(consumer_src)
+    copy_text(fs.join([shared_dir, "faber.toml"]), fs.join([pkg_dst, "faber.toml"]))
+    copy_text(fs.join([shared_dir, "src", "protocol.fab"]), fs.join([pkg_src, "protocol.fab"]))
+    copy_text(fs.join([shared_dir, "src", "cli.fab"]), fs.join([pkg_src, "cli.fab"]))
+    copy_text(fs.join([shared_dir, "src", "framing.fab"]), fs.join([pkg_src, "framing.fab"]))
+    copy_text(fs.join([shared_dir, "src", "writer.fab"]), fs.join([pkg_src, "writer.fab"]))
+    write_text(fs.join([consumer_dir, "faber.toml"]), consumer_manifest())
+    write_text(fs.join([consumer_src, "main.fab"]), consumer_source())
+}
+
+main {
+    let string shared_dir ← proc.read_env("FABER_SHARED_DIR") ⁇ "emitters/shared"
+    let string faber_bin ← proc.read_env("FABER_BIN") ⁇ "faber"
+    let string tmp_root ← fs.join([fs.temp_dir(), "faber-shared-test-§"(time.monotonic())])
+    let string consumer_dir ← fs.join([tmp_root, "consumer"])
+    let string out_dir ← fs.join([tmp_root, "out"])
+    let string bin_path ← fs.join([out_dir, "shared-consumer"])
+    let string digest ← "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+    do {
+        make_dir(tmp_root)
+        make_dir(out_dir)
+        stage_shared_package(shared_dir, consumer_dir)
+
+        let RunResult chk ← run_cmd([faber_bin, "check", "--lower", consumer_dir], "")
+        assert_eq_int(chk.status, 0, "consumer faber check --lower: §"(chk.stderr + chk.stdout))
+
+        let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir], "")
+        assert_eq_int(bld.status, 0, "consumer faber build --target clif: §"(bld.stderr + bld.stdout))
+
+        # 1. capabilities JSON schema
+        let RunResult caps ← run_cmd([bin_path, "capabilities"], "")
+        assert_eq_int(caps.status, 0, "capabilities exit 0")
+        check_capabilities_json(caps.stdout)
+
+        # 2. emit --json - with freshness-stamped +++ sexp hir + multi-byte UTF-8
+        let string framed_hir ← «+++ toml↵locale = "en"↵# note: → café↵↵+++ sexp hir sha256:§↵(artifact (header 169 demo))↵»(digest)
+        let RunResult emit_json ← run_cmd([bin_path, "emit", "--json", "-"], framed_hir)
+        assert_eq_int(emit_json.status, 0, "emit --json - exit 0: §"(emit_json.stderr))
+        let value eroot ← parse_json_value(emit_json.stdout.trim(), "emit json")
+        assert_eq_str(value.get(eroot, "tier") ↦ string ⊥ "", "hir", "emit json tier")
+        assert_eq_str(value.get(eroot, "root") ↦ string ⊥ "", "artifact", "emit json root")
+        assert_true(value.get(eroot, "framed") ↦ bool ⊥ false, "emit json framed")
+        assert_eq_str(value.get(eroot, "digest") ↦ string ⊥ "", digest, "emit json digest")
+
+        # 3. emit -o out.txt in.lir (raw pass-through)
+        let string raw_in ← fs.join([tmp_root, "in.lir"])
+        let string raw_out ← fs.join([tmp_root, "out.txt"])
+        write_text(raw_in, "(lir (schema 1) (fn main))\n")
+        let RunResult emit_file ← run_cmd([bin_path, "emit", "--kir-target", "lir", "-o", raw_out, raw_in], "")
+        assert_eq_int(emit_file.status, 0, "emit -o file exit 0: §"(emit_file.stderr))
+        let string file_body ← fs.read_file<string>(raw_out) ⊥ ""
+        assert_eq_str(file_body, "lir:lir:false\n", "emit -o file content")
+
+        # 4. build-files -o dir pkg/
+        let RunResult bf ← run_cmd([bin_path, "build-files", "-o", "dir", "pkg/"], "")
+        assert_eq_int(bf.status, 0, "build-files exit 0")
+        assert_eq_str(bf.stdout, "build-files:out=dir:in=pkg/\n", "build-files output")
+
+        # 5. Missing section, duplicate section, empty input refusals (EXIT_REFUSAL = 65)
+        let RunResult miss ← run_cmd([bin_path, "emit", "-"], «+++ toml↵locale = "en"↵↵+++ sexp kir↵(program (schema 1))↵»)
+        assert_eq_int(miss.status, 65, "missing section exit 65")
+        let _ ? ← check_refusal_json(miss.stderr, "refusal", "section", "missing_section")
+
+        let RunResult dup ← run_cmd([bin_path, "emit", "-"], "+++ sexp hir\n(artifact a)\n\n+++ sexp hir\n(artifact b)\n")
+        assert_eq_int(dup.status, 65, "duplicate section exit 65")
+        let _ ? ← check_refusal_json(dup.stderr, "refusal", "section", "duplicate_section")
+
+        let RunResult emp ← run_cmd([bin_path, "emit", "-"], "  \n\t\n")
+        assert_eq_int(emp.status, 65, "empty input exit 65")
+        let _ ? ← check_refusal_json(emp.stderr, "refusal", "section", "empty_input")
+
+        # 6. Target-bound not_yet refusal (exit 2) and span refusal (exit 65)
+        let RunResult ny ← run_cmd([bin_path, "emit", "--opt", "selftest-not-yet", "-"], "x")
+        assert_eq_int(ny.status, 2, "not_yet exit 2")
+        let value ny_root ← check_refusal_json(ny.stderr, "target_refusal", "not_yet", "demo_unsupported")
+        assert_eq_str(value.get(ny_root, "target") ↦ string ⊥ "", "demo", "not_yet.target")
+        assert_eq_str(value.get(ny_root, "shape") ↦ string ⊥ "", "Complex", "not_yet.shape")
+
+        let RunResult sp ← run_cmd([bin_path, "emit", "--opt", "selftest-span", "-"], "x")
+        assert_eq_int(sp.status, 65, "span refusal exit 65")
+        let value sp_root ← check_refusal_json(sp.stderr, "refusal", "schema", "bad_schema")
+        assert_eq_str(value.get(sp_root, "file") ↦ string ⊥ "", "demo.kir", "span.file")
+        let value span_obj ← value.get(sp_root, "span")
+        assert_eq_int(value.get(span_obj, "start") ↦ int ⊥ -1, 2, "span.start")
+        assert_eq_int(value.get(span_obj, "end") ↦ int ⊥ -1, 10, "span.end")
+
+        # 7. CLI usage refusals (EXIT_USAGE = 64)
+        let RunResult no_o ← run_cmd([bin_path, "emit", "-o"], "")
+        assert_eq_int(no_o.status, 64, "missing -o value exit 64")
+        let _ ? ← check_refusal_json(no_o.stderr, "refusal", "usage", "usage_error")
+
+        let RunResult unk ← run_cmd([bin_path, "emit", "--unknown"], "")
+        assert_eq_int(unk.status, 64, "unknown flag exit 64")
+        let _ ? ← check_refusal_json(unk.stderr, "refusal", "usage", "usage_error")
+
+        # 8. Writer and framing E2E self-tests inside compiled native consumer
+        let RunResult ws ← run_cmd([bin_path, "emit", "--opt", "selftest-writer", "-"], "x")
+        assert_eq_int(ws.status, 0, "writer selftest exit 0: §"(ws.stderr))
+        assert_eq_str(ws.stdout, "fn demo() {\n  a\n  b\n  c\n\n#raw\n\n  x\n}\n_9a_b_c|\"hi\\n\\\"\\\\\"|0x2a:0f:-10", "writer selftest output")
+
+        let RunResult fs_res ← run_cmd([bin_path, "emit", "--opt", "selftest-framing", "-"], "x")
+        assert_eq_int(fs_res.status, 0, "framing selftest exit 0: §"(fs_res.stderr))
+        assert_eq_str(fs_res.stdout, "64|true|kir|mir|air|false|2", "framing selftest output")
+
+        console.write_line("ok: emitters/shared E2E verification passed (CLIF consumer + all 4 modules)") ⊥ pass
+        remove_dir_quiet(tmp_root)
+    }
+    catch err {
+        remove_dir_quiet(tmp_root)
+        panic err
+    }
+}
