@@ -43,6 +43,7 @@ mod semantic_digest;
 mod standalone_air;
 #[cfg(feature = "hir-fhir")]
 mod standalone_export;
+mod template_deps;
 mod transport_reuse;
 #[cfg(feature = "hir-fhir")]
 mod unit_reconstruct;
@@ -259,6 +260,13 @@ pub use standalone_export::{
     StandaloneExportError, StandaloneExportRequest, StandaloneExportRoute, StandaloneExportSupport,
     StandaloneExportedDocument, StandaloneModuleSpec, StandaloneProviderTarget,
     export_standalone_hir_document, export_standalone_hir_to_path, standalone_export_support,
+};
+pub use template_deps::{
+    ConcreteArgWitness, ModuleTemplateDeps, PackageTemplateDeps, ProviderTemplateBodies,
+    TEMPLATE_DEPS_SCHEMA_VERSION, TemplateDepKind, TemplateDepRecord, TemplateDepsError,
+    TemplateInstantiationKey, TemplateInvalidationReason, TemplateMissReason, TemplateReuseVerdict,
+    capture_template_deps_from_analyzed_program, evaluate_module_template_reuse,
+    evaluate_package_template_reuse,
 };
 pub use transport_reuse::{
     TRANSPORT_REUSE_SCHEMA_VERSION, TransportReuseEvidence, TransportReuseKey,
