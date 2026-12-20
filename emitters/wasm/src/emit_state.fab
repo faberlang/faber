@@ -373,7 +373,7 @@ fn primitive_kind(string p) → string {
         case "signed" { return "int" }
         case "unsigned" { return "int" }
         case "float" { return "float" }
-        case "decimal" { return "float" }
+        case "decimal" { return "unsupported" }
         case "bool" { return "bool" }
         case "string" { return "string" }
         case "char" { return "string" }
