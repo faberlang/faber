@@ -1022,33 +1022,89 @@ fn func_addr_globals_and_i128_fixtures_roundtrip_and_run_in_oracle() {
     let i128_valid = validate(&i128_prog).expect("validate i128-ops.lir");
     let a = 0x0123_4567_89ab_cdef_1122_3344_5566_7788i128;
     let b = -0x0000_0001_0000_0002_0000_0003_0000_0004i128;
-    assert!(matches!(
+
+    // fn0: i128_arith(a, b)
+    let v5 = a.wrapping_add(b).wrapping_sub(b);
+    let v7 = v5.wrapping_mul(3);
+    let v8 = v7.div_euclid(3);
+    let v9 = v7 - v8 * 3;
+    let v10 = v8.wrapping_add(v9);
+    let v11 = (v10.cast_unsigned() / 3u128).cast_signed();
+    let v12 = (v10.cast_unsigned() % 3u128).cast_signed();
+    let expected_fn0 = v11.wrapping_add(v12);
+    assert_eq!(
         run(
             &i128_valid,
             FuncId(0),
             &[Scalar::I128(a), Scalar::I128(b)],
             &mut host
-        ),
-        Ok(Outcome::Returned(_))
-    ));
-    assert!(matches!(
+        )
+        .expect("run i128_arith"),
+        Outcome::Returned(vec![Scalar::I128(expected_fn0)])
+    );
+
+    // fn1: i128_ovf_sat(i128::MAX - 5, 10)
+    let x = i128::MAX - 5;
+    let y = 10i128;
+    let (sadd, o1) = x.overflowing_add(y);
+    let (ssub, o2) = x.overflowing_sub(y);
+    let (smul, o3) = x.overflowing_mul(y);
+    let (uadd, o4) = x.cast_unsigned().overflowing_add(y.cast_unsigned());
+    let (usub, o5) = x.cast_unsigned().overflowing_sub(y.cast_unsigned());
+    let (umul, o6) = x.cast_unsigned().overflowing_mul(y.cast_unsigned());
+    let expected_fn1_val = sadd
+        .wrapping_add(ssub)
+        .wrapping_add(smul)
+        .wrapping_add(uadd.cast_signed())
+        .wrapping_add(usub.cast_signed())
+        .wrapping_add(umul.cast_signed())
+        .wrapping_add(x.saturating_add(y))
+        .wrapping_add(x.saturating_sub(y))
+        .wrapping_add(
+            x.cast_unsigned()
+                .saturating_add(y.cast_unsigned())
+                .cast_signed(),
+        )
+        .wrapping_add(
+            x.cast_unsigned()
+                .saturating_sub(y.cast_unsigned())
+                .cast_signed(),
+        );
+    let expected_fn1_ovf = i8::from(o1 || o2 || o3 || o4 || o5 || o6);
+    assert_eq!(
         run(
             &i128_valid,
             FuncId(1),
-            &[Scalar::I128(i128::MAX - 5), Scalar::I128(10)],
+            &[Scalar::I128(x), Scalar::I128(y)],
             &mut host
-        ),
-        Ok(Outcome::Returned(_))
-    ));
-    assert!(matches!(
+        )
+        .expect("run i128_ovf_sat"),
+        Outcome::Returned(vec![
+            Scalar::I128(expected_fn1_val),
+            Scalar::I8(expected_fn1_ovf),
+        ])
+    );
+
+    // fn2: i128_bits_cmp_conv(a, b)
+    let shl = a.wrapping_shl(65);
+    let lshr = b.cast_unsigned().wrapping_shr(65).cast_signed();
+    let ashr = a.wrapping_shr(65);
+    let sel = if a < b { shl } else { lshr };
+    #[allow(clippy::cast_possible_truncation)]
+    let trunc = sel as i64;
+    let sext = i128::from(trunc);
+    let zext = i128::from(trunc.cast_unsigned());
+    let expected_fn2 = (a & b) ^ (a | b) ^ (a ^ b) ^ (!a) ^ ashr ^ sext ^ zext;
+    assert_eq!(
         run(
             &i128_valid,
             FuncId(2),
             &[Scalar::I128(a), Scalar::I128(b)],
             &mut host
-        ),
-        Ok(Outcome::Returned(_))
-    ));
+        )
+        .expect("run i128_bits_cmp_conv"),
+        Outcome::Returned(vec![Scalar::I128(expected_fn2)])
+    );
 }
 
 #[test]
