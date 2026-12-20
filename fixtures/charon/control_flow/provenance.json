@@ -1,0 +1,120 @@
+{
+  "artifacts": {
+    "fun_decl_count": 8,
+    "raw_llbc_bytes": 173834,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text.",
+    "raw_llbc_sha256": "25e60f4afe6194a6aaf0ca3b4678fedb50a54a65beaa31ac85ff58b7204204fd",
+    "replay_llbc_bytes": 160241,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to control_flow.llbc.json.",
+    "replay_llbc_sha256": "4c7dfcbdfb97eea3e9d5c485b1bfa56d009bb9fade3b4a80b7a8219bb45b398d",
+    "type_decl_count": 1
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-doc-comments",
+      "--no-dedup-serialized-ast",
+      "--mir",
+      "elaborated",
+      "--erase-body-lifetimes",
+      "--remove-unused-clauses",
+      "--mono",
+      "--hide-allocator",
+      "--hide-marker-traits",
+      "--opaque",
+      "alloc::_",
+      "--opaque",
+      "std::_",
+      "--opaque",
+      "core::_",
+      "--format",
+      "json"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "monomorphize": true,
+    "no_code_duplication": false,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "68a550754987cc5a9112166d3ebdf3be101fa50d02ae2505933f907fab57ca94"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "start_from": [
+      "charon_control_flow_fixture::nested_break_continue_outer",
+      "charon_control_flow_fixture::three_level_break",
+      "charon_control_flow_fixture::classify_i32",
+      "charon_control_flow_fixture::classify_u32",
+      "charon_control_flow_fixture::classify_u8",
+      "charon_control_flow_fixture::classify_char"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "a2930455a855bea15617c7185dff0a8f6526eadb74fed6886a389d87c253855e",
+    "crate_name": "charon_control_flow_fixture",
+    "crate_source_sha256": "75b88a8a301d327361c0167aa05e1c34c343c7cdb0c2139a80a3d32a50af5ad7",
+    "source_id": "charon_control_flow_fixture@0.1.0"
+  },
+  "tool_versions": {
+    "charon_version": "0.1.343",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "try_chain_artifact": {
+    "file": "try_chain.llbc.json",
+    "fun_decl_count": 14,
+    "raw_llbc_bytes": 217122,
+    "raw_llbc_sha256": "b5060d283d31fe2750a077c0cecec47faca42cea473157e0af81ad78d35b2ac3",
+    "replay_llbc_bytes": 205391,
+    "replay_llbc_sha256": "2f987e75613d5623173e05e28f252bd290211471feef1cb0c2d8967d31db1784",
+    "start_from": [
+      "charon_control_flow_fixture::res_chain",
+      "charon_control_flow_fixture::opt_chain",
+      "charon_control_flow_fixture::res_convert_unsupported"
+    ],
+    "type_decl_count": 10
+  },
+  "upstream_notice": {
+    "notice_file": null,
+    "notice_sha256": null,
+    "origin": "First-party synthetic fixture in faberlang/faber (fixtures/charon/control_flow); Apache-2.0 OR MIT"
+  }
+}

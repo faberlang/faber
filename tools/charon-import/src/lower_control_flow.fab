@@ -1,0 +1,3009 @@
++++ toml
+locale = "en"
+
++++ faber
+# Multi-level loop exits, general integer/char SwitchInt, and Result/Option ? lowering (Issue #662).
+# Extends `charon-import` control-flow lowering with:
+# - Multi-level `Break(n)` and `Continue(n)` via explicit exit/continue flag propagation
+#   across nested `for ∞ { ... }` loops, with per-level definite-initialization joins
+#   (failing closed on `loop_exit_depth_out_of_range` and `uninitialized_join_read`)
+# - General integer (`i8`..`i64`, `isize`, `u8`..`u64`, `usize`) and `char` (`u32`
+#   Unicode scalar) `SwitchInt` dispatch with grouped arms and explicit fallbacks
+#   preserving exact signedness and constants
+# - Monomorphized `core::ops::try_trait::Try::branch` / `ControlFlow` /
+#   `FromResidual::from_residual` `?` propagation on concrete `Result<T, E>` (identity
+#   error conversion `E -> E`) and `Option<T>`, lowered directly to `match` + early
+#   `return` (failing closed on cross-type `From` conversions and custom `Try` impls
+#   with `unsupported_try_residual`)
+
+import from "norma:text" let text_mod
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+@ public
+const string STAGE_LOWER = "lower"
+
+@ public
+const string REASON_LOOP_EXIT_DEPTH_OUT_OF_RANGE = "loop_exit_depth_out_of_range"
+
+@ public
+const string REASON_UNINITIALIZED_JOIN_READ = "uninitialized_join_read"
+
+@ public
+const string REASON_UNSUPPORTED_TRY_RESIDUAL = "unsupported_try_residual"
+
+@ public
+const string REASON_UNSUPPORTED_SWITCH_TYPE = "unsupported_switch_type"
+
+@ public
+const string REASON_INVALID_CHAR_LITERAL = "invalid_char_literal"
+
+@ public
+const string REASON_MISSING_RETURN = "missing_return"
+
+@ public
+const string REASON_UNSUPPORTED_STMT = "unsupported_statement"
+
+@ public
+const string REASON_MISSING_ITEM = "missing_item"
+
+const int CF_MAX_FIXPOINT_ITERS = 32
+
+const int CF_SURROGATE_START = 55296
+
+const int CF_SURROGATE_END = 57343
+
+const int CF_UNICODE_MAX = 1114111
+
+@ public
+class CfFnSummary {
+    let string name
+    let bool has_multilevel_exit
+    let int max_break_depth
+    let int max_continue_depth
+    let int switch_arm_count
+    let int try_count
+    let string return_type
+}
+
+@ public
+class CfBundleResult {
+    let bool ok
+    let string faber_source
+    let list<string> exported_names
+    let list<CfFnSummary> summaries
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class CfTypeInfo {
+    let int def_id
+    let string kind
+    let string path
+    let string faber_name
+    let list<string> variants
+    let string ok_type
+    let string err_type
+    let string some_type
+    let string cf_break_type
+    let string cf_continue_type
+    let bool is_never_payload
+}
+
+class CfFunMeta {
+    let int def_id
+    let string path
+    let string short_name
+    let string kind
+    let string wrap_op
+    let string wrap_ty
+    let int input_count
+    let list<string> input_types
+    let string output_type
+    let value raw_decl
+}
+
+class CfTryCall {
+    let int local_cf_id
+    let int source_res_id
+    let string try_kind
+    let string result_type
+    let string ok_type
+    let string err_type
+    let int branch_fun_id
+}
+
+class CfLocalState {
+    let int local_id
+    let string faber_name
+    let string role
+    let string ty
+    mut string life
+    mut bool is_assigned
+    mut bool is_read
+}
+
+class CfLoopFrame {
+    let int depth
+    mut bool has_break
+    mut map<string, string> break_states
+    mut bool has_continue
+    mut map<string, string> continue_states
+    mut bool uses_nonlocal_exit
+    mut bool child_uses_nonlocal_exit
+}
+
+class CfExprResult {
+    let bool ok
+    let string code
+    let string ty
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class CfStmtResult {
+    let bool ok
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class CfCtx {
+    let string fn_path
+    let string return_ty
+    let map<string, CfTypeInfo> types_by_id
+    let map<string, CfFunMeta> funs_by_id
+    mut map<string, CfLocalState> states
+    mut list<int> local_order
+    mut list<CfLoopFrame> loop_frames
+    mut map<string, CfTryCall> pending_try
+    mut map<string, string> emitted_enums
+    mut map<string, string> emitted_unions
+    mut map<string, bool> needed_funs
+    mut map<string, string> needed_wrap
+    mut list<string> lines
+    mut int indent
+    mut bool returned
+    mut bool exited
+    mut bool has_multilevel_exit
+    mut int max_break_depth
+    mut int max_continue_depth
+    mut int switch_arm_count
+    mut int try_count
+    mut bool needs_jump_vars
+}
+
+class CfArmGroup {
+    let int target_idx
+    mut list<string> literals
+}
+
+class CfScanResult {
+    let bool ok
+    let bool needs_jump
+    let bool uses_wrap
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn cf_err(string reason, string ∪ none item, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, null, message)
+}
+
+fn cf_id_key(int id) → string {
+    return "§"(id)
+}
+
+fn cf_indent_str(int level) → string {
+    mut string buf ← ""
+
+    for exclusive level {
+        buf ← buf + "    "
+    }
+
+    return buf
+}
+
+fn cf_push(mut CfCtx ctx, string line) → void {
+    if line ≡ "" {
+        ctx.lines.append("")
+    }
+    else {
+        ctx.lines.append(cf_indent_str(ctx.indent) + line)
+    }
+}
+
+fn cf_unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ≢ null {
+            return inner
+        }
+    }
+
+    return node
+}
+
+fn cf_extract_name_segments(value name_node) → list<string> {
+    mut list<string> rev ← []
+    mut value cur ← name_node
+
+    for exclusive 32 {
+        if cur ⊭ map<string, value> {
+            break
+        }
+
+        let value u ← cf_unwrap_untagged(cur)
+
+        if u ⊭ map<string, value> {
+            break
+        }
+
+        let value elem ← value.get(u, "elem")
+
+        if elem ⊨ map<string, value> {
+            let value ident ← value.get(elem, "Ident")
+
+            if ident ⊨ list<value> {
+                let list<value> arr ← ident ↦ list<value> ⊥ []
+
+                if arr.length() ≻ 0 and arr[0] ⊨ string {
+                    rev.append(arr[0] ↦ string ⊥ "")
+                }
+            }
+            else {
+                let value impl_v ← value.get(elem, "Impl")
+
+                if impl_v ≢ null {
+                    rev.append("impl")
+                }
+                else {
+                    let value inst_v ← value.get(elem, "Instantiated")
+
+                    if inst_v ≢ null {
+                        rev.append("<inst>")
+                    }
+                }
+            }
+        }
+
+        let value parent ← value.get(u, "parent")
+
+        if parent ≡ null {
+            break
+        }
+
+        cur ← parent
+    }
+
+    mut list<string> buf ← []
+    mut int i ← rev.length() - 1
+
+    for ∞ {
+        if i ≺ 0 {
+            break
+        }
+
+        buf.append(rev[i])
+        i ← i - 1
+    }
+
+    return buf
+}
+
+fn cf_join_segments(list<string> segs) → string {
+    mut string buf ← ""
+
+    for from segs let seg {
+        if buf ≡ "" {
+            buf ← seg
+        }
+        else {
+            buf ← "§::§"(buf, seg)
+        }
+    }
+
+    return buf
+}
+
+fn cf_last_ident(list<string> segs) → string {
+    mut int i ← segs.length() - 1
+
+    for ∞ {
+        if i ≺ 0 {
+            break
+        }
+
+        let string s ← segs[i]
+
+        if s ≢ "<inst>" and s ≢ "impl" {
+            return s
+        }
+
+        i ← i - 1
+    }
+
+    return "item"
+}
+
+fn cf_instantiated_type_args(value name_node) → list<value> {
+    let value u ← cf_unwrap_untagged(name_node)
+
+    if u ⊭ map<string, value> {
+        return []
+    }
+
+    let value elem ← value.get(u, "elem")
+
+    if elem ⊭ map<string, value> {
+        return []
+    }
+
+    let value inst ← value.get(elem, "Instantiated")
+
+    if inst ⊭ map<string, value> {
+        return []
+    }
+
+    let value skip ← value.get(inst, "skip_binder")
+
+    if skip ⊭ map<string, value> {
+        return []
+    }
+
+    let value types_v ← value.get(skip, "types")
+
+    if types_v ⊨ list<value> {
+        return types_v ↦ list<value> ⊥ []
+    }
+
+    return []
+}
+
+fn cf_is_never_type(value ty_node) → bool {
+    let value u ← cf_unwrap_untagged(ty_node)
+
+    if u ⊨ string {
+        return u ↦ string ⊥ "" ≡ "Never"
+    }
+
+    return false
+}
+
+fn cf_scalar_name_from_node(value scalar_node) → string ∪ none {
+    if scalar_node ⊨ string {
+        let string s ← scalar_node ↦ string ⊥ ""
+
+        if s ≡ "Bool" {
+            return "bool"
+        }
+
+        if s ≡ "Char" {
+            return "char"
+        }
+
+        return null
+    }
+
+    if scalar_node ⊭ map<string, value> {
+        return null
+    }
+
+    let value int_v ← value.get(scalar_node, "Integer")
+
+    if int_v ⊭ map<string, value> {
+        return null
+    }
+
+    let value signed_v ← value.get(int_v, "Signed")
+
+    if signed_v ⊨ string {
+        let string w ← signed_v ↦ string ⊥ ""
+
+        if w ≡ "I8" {
+            return "i8"
+        }
+
+        if w ≡ "I16" {
+            return "i16"
+        }
+
+        if w ≡ "I32" {
+            return "i32"
+        }
+
+        if w ≡ "I64" {
+            return "i64"
+        }
+
+        if w ≡ "Isize" {
+            return "i64"
+        }
+
+        return null
+    }
+
+    let value unsigned_v ← value.get(int_v, "Unsigned")
+
+    if unsigned_v ⊨ string {
+        let string w ← unsigned_v ↦ string ⊥ ""
+
+        if w ≡ "U8" {
+            return "u8"
+        }
+
+        if w ≡ "U16" {
+            return "u16"
+        }
+
+        if w ≡ "U32" {
+            return "u32"
+        }
+
+        if w ≡ "U64" {
+            return "u64"
+        }
+
+        if w ≡ "Usize" {
+            return "u64"
+        }
+
+        return null
+    }
+
+    return null
+}
+
+fn cf_faber_type_of_storage(string ty) → string {
+    if ty ≡ "char" {
+        return "u32"
+    }
+
+    return ty
+}
+
+fn cf_is_integer_type(string ty) → bool {
+    return ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "u8" or ty ≡ "u16" or ty ≡ "u32" or ty ≡ "u64"
+}
+
+fn cf_is_switchable_type(string ty) → bool {
+    return ty ≡ "bool" or ty ≡ "char" or cf_is_integer_type(ty)
+}
+
+fn cf_default_value_for_type(string ty, map<string, CfTypeInfo> types_by_id) → string {
+    if ty ≡ "bool" {
+        return "false"
+    }
+
+    if ty ≡ "char" or cf_is_integer_type(ty) {
+        return "0"
+    }
+
+    for from types_by_id at [mk] let info {
+        if info.faber_name ≡ ty {
+            if info.kind ≡ "unit_enum" and info.variants.length() ≻ 0 {
+                return "§.§"(info.faber_name, info.variants[0])
+            }
+
+            if info.kind ≡ "option" {
+                return "variant None"
+            }
+
+            if info.kind ≡ "result" {
+                return "variant Ok { value ← 0 }"
+            }
+        }
+    }
+
+    return "0"
+}
+
+fn cf_type_name_from_node(value ty_node, map<string, CfTypeInfo> types_by_id) → string {
+    let value u ← cf_unwrap_untagged(ty_node)
+
+    if u ⊨ string {
+        if u ↦ string ⊥ "" ≡ "Never" {
+            return "never"
+        }
+
+        return "unsupported"
+    }
+
+    if u ⊭ map<string, value> {
+        return "unsupported"
+    }
+
+    let value scalar_v ← value.get(u, "Scalar")
+
+    if scalar_v ≢ null {
+        let string ∪ none sc ← cf_scalar_name_from_node(scalar_v)
+
+        if sc ≢ null {
+            return sc
+        }
+
+        return "unsupported"
+    }
+
+    let value adt_v ← value.get(u, "Adt")
+
+    if adt_v ⊨ map<string, value> {
+        let value id_v ← value.get(adt_v, "id")
+
+        if id_v ⊨ int {
+            let int tid ← id_v ↦ int ⊥ -1
+            let string key ← cf_id_key(tid)
+
+            if types_by_id.has(key) {
+                return types_by_id[key].faber_name
+            }
+
+            return "adt_§"(tid)
+        }
+    }
+
+    let value ref_v ← value.get(u, "Ref")
+
+    if ref_v ⊨ list<value> {
+        let list<value> parts ← ref_v ↦ list<value> ⊥ []
+
+        if parts.length() ≽ 2 {
+            return cf_type_name_from_node(parts[1], types_by_id)
+        }
+    }
+
+    return "unsupported"
+}
+
+fn cf_sanitize_type_suffix(string ty) → string {
+    if ty ≡ "u32" {
+        return "u32"
+    }
+
+    return ty
+}
+
+fn cf_decode_single_codepoint(string s) → int ∪ none {
+    let list<b8> raw ← text_mod.encode(s)
+    let int n ← raw.length()
+
+    if n ≡ 0 {
+        return null
+    }
+
+    let int b0 ← raw[0] ↦ int
+
+    if b0 ≺ 128 {
+        if n ≢ 1 {
+            return null
+        }
+
+        return b0
+    }
+
+    if b0 ≽ 194 and b0 ≼ 223 {
+        if n ≢ 2 {
+            return null
+        }
+
+        let int b1 ← raw[1] ↦ int
+        let int cp ← (b0 - 192) * 64 + (b1 - 128)
+        return cp
+    }
+
+    if b0 ≽ 224 and b0 ≼ 239 {
+        if n ≢ 3 {
+            return null
+        }
+
+        let int b1 ← raw[1] ↦ int
+        let int b2 ← raw[2] ↦ int
+        let int cp ← (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+
+        if cp ≽ CF_SURROGATE_START and cp ≼ CF_SURROGATE_END {
+            return null
+        }
+
+        return cp
+    }
+
+    if b0 ≽ 240 and b0 ≼ 244 {
+        if n ≢ 4 {
+            return null
+        }
+
+        let int b1 ← raw[1] ↦ int
+        let int b2 ← raw[2] ↦ int
+        let int b3 ← raw[3] ↦ int
+        let int cp ← (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+
+        if cp ≻ CF_UNICODE_MAX {
+            return null
+        }
+
+        return cp
+    }
+
+    return null
+}
+
+fn cf_decode_const_literal(value const_val, string expected_ty) → CfExprResult {
+    let value u ← cf_unwrap_untagged(const_val)
+
+    if u ⊭ map<string, value> {
+        return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, null, "expected constant object") }
+    }
+
+    let value kind_v ← value.get(u, "kind")
+
+    if kind_v ⊭ map<string, value> {
+        return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, null, "expected constant kind object") }
+    }
+
+    let value bool_v ← value.get(kind_v, "Bool")
+
+    if bool_v ⊨ bool {
+        let bool b ← bool_v ↦ bool ⊥ false
+        let string lit ← when b then "true" else "false"
+        return CfExprResult { ok ← true, code ← lit, ty ← "bool", error ← null }
+    }
+
+    let value char_v ← value.get(kind_v, "Char")
+
+    if char_v ⊨ string {
+        let string ch ← char_v ↦ string ⊥ ""
+        let int ∪ none cp ← cf_decode_single_codepoint(ch)
+
+        if cp ≡ null {
+            return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_INVALID_CHAR_LITERAL, null, "invalid Unicode scalar char literal in Charon constant") }
+        }
+
+        return CfExprResult { ok ← true, code ← "§"(cp), ty ← "char", error ← null }
+    }
+
+    let value int_v ← value.get(kind_v, "Integer")
+
+    if int_v ⊨ map<string, value> {
+        let value signed_v ← value.get(int_v, "Signed")
+
+        if signed_v ⊨ list<value> {
+            let list<value> parts ← signed_v ↦ list<value> ⊥ []
+
+            if parts.length() ≽ 2 and parts[0] ⊨ string and parts[1] ⊨ string {
+                let string w ← parts[0] ↦ string ⊥ ""
+                let string lit ← parts[1] ↦ string ⊥ ""
+                mut string ty ← "i64"
+
+                if w ≡ "I8" {
+                    ty ← "i8"
+                }
+                elif w ≡ "I16" {
+                    ty ← "i16"
+                }
+                elif w ≡ "I32" {
+                    ty ← "i32"
+                }
+                elif w ≡ "I64" or w ≡ "Isize" {
+                    ty ← "i64"
+                }
+
+                return CfExprResult { ok ← true, code ← lit, ty ← ty, error ← null }
+            }
+        }
+
+        let value unsigned_v ← value.get(int_v, "Unsigned")
+
+        if unsigned_v ⊨ list<value> {
+            let list<value> parts ← unsigned_v ↦ list<value> ⊥ []
+
+            if parts.length() ≽ 2 and parts[0] ⊨ string and parts[1] ⊨ string {
+                let string w ← parts[0] ↦ string ⊥ ""
+                let string lit ← parts[1] ↦ string ⊥ ""
+                mut string ty ← "u64"
+
+                if w ≡ "U8" {
+                    ty ← "u8"
+                }
+                elif w ≡ "U16" {
+                    ty ← "u16"
+                }
+                elif w ≡ "U32" {
+                    ty ← "u32"
+                }
+                elif w ≡ "U64" or w ≡ "Usize" {
+                    ty ← "u64"
+                }
+
+                return CfExprResult { ok ← true, code ← lit, ty ← ty, error ← null }
+            }
+        }
+    }
+
+    return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_SWITCH_TYPE, null, "unsupported constant kind for expected type `§`"(expected_ty)) }
+}
+
+fn cf_parse_type_table(value translated) → map<string, CfTypeInfo> {
+    mut map<string, CfTypeInfo> buf ← empty
+    let value decls_v ← value.get(translated, "type_decls")
+
+    if decls_v ⊭ list<value> {
+        return buf
+    }
+
+    let list<value> decls ← decls_v ↦ list<value> ⊥ []
+
+    # Pass 1: discover unit enums and register raw Result/Option/ControlFlow entries
+    for from decls let entry {
+        if entry ⊭ map<string, value> {
+            continue
+        }
+
+        let value ok_v ← value.get(entry, "Ok")
+
+        if ok_v ⊭ map<string, value> {
+            continue
+        }
+
+        let value def_id_v ← value.get(ok_v, "def_id")
+
+        if def_id_v ⊭ int {
+            continue
+        }
+
+        let int def_id ← def_id_v ↦ int ⊥ -1
+        let value item_meta ← value.get(ok_v, "item_meta")
+
+        if item_meta ⊭ map<string, value> {
+            continue
+        }
+
+        let value name_v ← value.get(item_meta, "name")
+        let list<string> segs ← cf_extract_name_segments(name_v)
+        let string path ← cf_join_segments(segs)
+        let value kind_v ← value.get(ok_v, "kind")
+
+        if kind_v ⊨ map<string, value> {
+            let value enum_v ← value.get(kind_v, "Enum")
+
+            if enum_v ⊨ list<value> {
+                let list<value> vars ← enum_v ↦ list<value> ⊥ []
+                mut list<string> vnames ← []
+                mut bool all_unit ← true
+
+                for from vars let var_item {
+                    if var_item ⊨ map<string, value> {
+                        let value flds ← value.get(var_item, "fields")
+
+                        if flds ⊨ list<value> and (flds ↦ list<value> ⊥ []).length() ≻ 0 {
+                            all_unit ← false
+                        }
+
+                        let value vn ← value.get(var_item, "name")
+
+                        if vn ⊨ string {
+                            vnames.append(vn ↦ string ⊥ "")
+                        }
+                    }
+                }
+
+                if all_unit and vnames.length() ≻ 0 {
+                    let string ename ← cf_last_ident(segs)
+                    buf[cf_id_key(def_id)] ← CfTypeInfo { def_id ← def_id, kind ← "unit_enum", path ← path, faber_name ← ename, variants ← vnames, ok_type ← "", err_type ← "", some_type ← "", cf_break_type ← "", cf_continue_type ← "", is_never_payload ← false }
+                    continue
+                }
+            }
+        }
+
+        if path ≡ "core::result::Result::<inst>" {
+            let list<value> args ← cf_instantiated_type_args(name_v)
+            let bool is_never ← args.length() ≽ 1 and cf_is_never_type(args[0])
+            buf[cf_id_key(def_id)] ← CfTypeInfo { def_id ← def_id, kind ← "result", path ← path, faber_name ← "Result_§"(def_id), variants ← ["Ok", "Err"], ok_type ← "", err_type ← "", some_type ← "", cf_break_type ← "", cf_continue_type ← "", is_never_payload ← is_never }
+        }
+        elif path ≡ "core::option::Option::<inst>" {
+            let list<value> args ← cf_instantiated_type_args(name_v)
+            let bool is_never ← args.length() ≽ 1 and cf_is_never_type(args[0])
+            buf[cf_id_key(def_id)] ← CfTypeInfo { def_id ← def_id, kind ← "option", path ← path, faber_name ← "Option_§"(def_id), variants ← ["None", "Some"], ok_type ← "", err_type ← "", some_type ← "", cf_break_type ← "", cf_continue_type ← "", is_never_payload ← is_never }
+        }
+        elif path ≡ "core::ops::control_flow::ControlFlow::<inst>" {
+            buf[cf_id_key(def_id)] ← CfTypeInfo { def_id ← def_id, kind ← "control_flow", path ← path, faber_name ← "ControlFlow_§"(def_id), variants ← ["Continue", "Break"], ok_type ← "", err_type ← "", some_type ← "", cf_break_type ← "", cf_continue_type ← "", is_never_payload ← false }
+        }
+    }
+
+    # Pass 2: resolve concrete generic type arguments for Result, Option, ControlFlow
+    for from decls let entry {
+        if entry ⊭ map<string, value> {
+            continue
+        }
+
+        let value ok_v ← value.get(entry, "Ok")
+
+        if ok_v ⊭ map<string, value> {
+            continue
+        }
+
+        let value def_id_v ← value.get(ok_v, "def_id")
+
+        if def_id_v ⊭ int {
+            continue
+        }
+
+        let int def_id ← def_id_v ↦ int ⊥ -1
+        let string key ← cf_id_key(def_id)
+
+        if ¬ buf.has(key) {
+            continue
+        }
+
+        let CfTypeInfo cur ← buf[key]
+        let value item_meta ← value.get(ok_v, "item_meta")
+
+        if item_meta ⊭ map<string, value> {
+            continue
+        }
+
+        let value name_v ← value.get(item_meta, "name")
+        let list<value> args ← cf_instantiated_type_args(name_v)
+
+        if cur.kind ≡ "result" and args.length() ≽ 2 {
+            let string ok_ty ← cf_type_name_from_node(args[0], buf)
+            let string err_ty ← cf_type_name_from_node(args[1], buf)
+            let string fname ← when cur.is_never_payload then "Result_Never_§"(err_ty) else "Result_§_§"(cf_sanitize_type_suffix(ok_ty), err_ty)
+            buf[key] ← CfTypeInfo { def_id ← def_id, kind ← "result", path ← cur.path, faber_name ← fname, variants ← cur.variants, ok_type ← ok_ty, err_type ← err_ty, some_type ← "", cf_break_type ← "", cf_continue_type ← "", is_never_payload ← cur.is_never_payload }
+        }
+        elif cur.kind ≡ "option" and args.length() ≽ 1 {
+            let string some_ty ← cf_type_name_from_node(args[0], buf)
+            let string fname ← when cur.is_never_payload then "Option_Never" else "Option_§"(cf_sanitize_type_suffix(some_ty))
+            buf[key] ← CfTypeInfo { def_id ← def_id, kind ← "option", path ← cur.path, faber_name ← fname, variants ← cur.variants, ok_type ← "", err_type ← "", some_type ← some_ty, cf_break_type ← "", cf_continue_type ← "", is_never_payload ← cur.is_never_payload }
+        }
+        elif cur.kind ≡ "control_flow" and args.length() ≽ 2 {
+            let string br_ty ← cf_type_name_from_node(args[0], buf)
+            let string cont_ty ← cf_type_name_from_node(args[1], buf)
+            buf[key] ← CfTypeInfo { def_id ← def_id, kind ← "control_flow", path ← cur.path, faber_name ← cur.faber_name, variants ← cur.variants, ok_type ← "", err_type ← "", some_type ← "", cf_break_type ← br_ty, cf_continue_type ← cont_ty, is_never_payload ← false }
+        }
+    }
+
+    return buf
+}
+
+fn cf_parse_fun_table(value translated, map<string, CfTypeInfo> types_by_id) → map<string, CfFunMeta> {
+    mut map<string, CfFunMeta> buf ← empty
+    let value decls_v ← value.get(translated, "fun_decls")
+
+    if decls_v ⊭ list<value> {
+        return buf
+    }
+
+    let list<value> decls ← decls_v ↦ list<value> ⊥ []
+
+    for from decls let entry {
+        if entry ⊭ map<string, value> {
+            continue
+        }
+
+        let value ok_v ← value.get(entry, "Ok")
+
+        if ok_v ⊭ map<string, value> {
+            continue
+        }
+
+        let value def_id_v ← value.get(ok_v, "def_id")
+
+        if def_id_v ⊭ int {
+            continue
+        }
+
+        let int def_id ← def_id_v ↦ int ⊥ -1
+        let value item_meta ← value.get(ok_v, "item_meta")
+
+        if item_meta ⊭ map<string, value> {
+            continue
+        }
+
+        let list<string> segs ← cf_extract_name_segments(value.get(item_meta, "name"))
+        let string path ← cf_join_segments(segs)
+        let string short_name ← cf_last_ident(segs)
+        let value sig_v ← value.get(ok_v, "signature")
+        mut list<string> in_tys ← []
+        mut string out_ty ← "unsupported"
+
+        if sig_v ⊨ map<string, value> {
+            let value inputs_v ← value.get(sig_v, "inputs")
+
+            if inputs_v ⊨ list<value> {
+                for from inputs_v ↦ list<value> ⊥ [] let inp {
+                    in_tys.append(cf_type_name_from_node(inp, types_by_id))
+                }
+            }
+
+            out_ty ← cf_type_name_from_node(value.get(sig_v, "output"), types_by_id)
+        }
+
+        mut string kind ← "user"
+        mut string wrap_op ← ""
+        mut string wrap_ty ← ""
+
+        if path ≡ "core::num::impl::wrapping_add" {
+            kind ← "wrap"
+            wrap_op ← "add"
+            wrap_ty ← out_ty
+        }
+        elif path ≡ "core::num::impl::wrapping_sub" {
+            kind ← "wrap"
+            wrap_op ← "sub"
+            wrap_ty ← out_ty
+        }
+        elif path ≡ "core::num::impl::wrapping_mul" {
+            kind ← "wrap"
+            wrap_op ← "mul"
+            wrap_ty ← out_ty
+        }
+        elif path ≡ "core::result::impl::branch::<inst>" {
+            kind ← "try_branch_result"
+        }
+        elif path ≡ "core::option::impl::branch::<inst>" {
+            kind ← "try_branch_option"
+        }
+        elif path ≡ "core::result::impl::from_residual::<inst>" {
+            kind ← "from_residual_result"
+        }
+        elif path ≡ "core::option::impl::from_residual::<inst>" {
+            kind ← "from_residual_option"
+        }
+        elif short_name ≡ "branch" {
+            kind ← "try_branch_unsupported"
+        }
+        elif short_name ≡ "from_residual" {
+            kind ← "from_residual_unsupported"
+        }
+
+        buf[cf_id_key(def_id)] ← CfFunMeta { def_id ← def_id, path ← path, short_name ← short_name, kind ← kind, wrap_op ← wrap_op, wrap_ty ← wrap_ty, input_count ← in_tys.length(), input_types ← in_tys, output_type ← out_ty, raw_decl ← ok_v }
+    }
+
+    return buf
+}
+
+fn cf_find_fun_by_root(map<string, CfFunMeta> funs_by_id, string root) → CfFunMeta ∪ none {
+    for from funs_by_id at [mk] let meta {
+        if meta.path ≡ root or meta.short_name ≡ root {
+            return meta
+        }
+    }
+
+    return null
+}
+
+fn cf_find_type_by_faber_name(map<string, CfTypeInfo> types_by_id, string faber_name) → CfTypeInfo ∪ none {
+    for from types_by_id at [mk] let info {
+        if info.faber_name ≡ faber_name {
+            return info
+        }
+    }
+
+    return null
+}
+
+fn cf_place_local_id(value place) → int ∪ none {
+    if place ⊭ map<string, value> {
+        return null
+    }
+
+    let value kind_v ← value.get(place, "kind")
+
+    if kind_v ⊭ map<string, value> {
+        return null
+    }
+
+    let value loc_v ← value.get(kind_v, "Local")
+
+    if loc_v ⊨ int {
+        return loc_v ↦ int ⊥ -1
+    }
+
+    return null
+}
+
+fn cf_extract_projection_source(value place) → int ∪ none {
+    mut value cur ← place
+    mut bool saw_proj ← false
+
+    for exclusive 16 {
+        if cur ⊭ map<string, value> {
+            return null
+        }
+
+        let value kind_v ← value.get(cur, "kind")
+
+        if kind_v ⊭ map<string, value> {
+            return null
+        }
+
+        let value proj_v ← value.get(kind_v, "Projection")
+
+        if proj_v ⊨ list<value> {
+            let list<value> parts ← proj_v ↦ list<value> ⊥ []
+
+            if parts.length() ≽ 1 {
+                saw_proj ← true
+                cur ← parts[0]
+                continue
+            }
+
+            return null
+        }
+
+        if saw_proj {
+            let value loc_v ← value.get(kind_v, "Local")
+
+            if loc_v ⊨ int {
+                return loc_v ↦ int ⊥ -1
+            }
+        }
+
+        return null
+    }
+
+    return null
+}
+
+fn cf_operand_place(value op) → value {
+    if op ⊭ map<string, value> {
+        return null
+    }
+
+    let value move_v ← value.get(op, "Move")
+
+    if move_v ≢ null {
+        return move_v
+    }
+
+    let value copy_v ← value.get(op, "Copy")
+
+    if copy_v ⊨ list<value> {
+        let list<value> parts ← copy_v ↦ list<value> ⊥ []
+
+        if parts.length() ≽ 1 {
+            return parts[0]
+        }
+    }
+
+    return null
+}
+
+fn cf_copy_life_map(map<string, CfLocalState> states) → map<string, string> {
+    mut map<string, string> snap ← empty
+
+    for from states at [k] let st {
+        snap[k] ← st.life
+    }
+
+    return snap
+}
+
+fn cf_restore_life_map(mut map<string, CfLocalState> states, map<string, string> snap) → void {
+    for from snap at [k] let life {
+        if states.has(k) {
+            states[k].life ← life
+        }
+    }
+}
+
+fn cf_join_life(string a, string b) → string {
+    if a ≡ "assigned" and b ≡ "assigned" {
+        return "assigned"
+    }
+
+    if a ≡ "dead" or b ≡ "dead" {
+        return "dead"
+    }
+
+    return "uninit"
+}
+
+fn cf_merge_life_map(mut map<string, string> dst, map<string, string> src) → void {
+    for from src at [k] let life {
+        if dst.has(k) {
+            dst[k] ← cf_join_life(dst[k], life)
+        }
+        else {
+            dst[k] ← life
+        }
+    }
+}
+
+fn cf_snapshot_copy(map<string, string> snap) → map<string, string> {
+    mut map<string, string> buf ← empty
+
+    for from snap at [k] let v {
+        buf[k] ← v
+    }
+
+    return buf
+}
+
+fn cf_life_maps_equal(map<string, string> a, map<string, string> b) → bool {
+    for from a at [k] let v {
+        if ¬ b.has(k) or b[k] ≢ v {
+            return false
+        }
+    }
+
+    for from b at [k] {
+        if ¬ a.has(k) {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn cf_read_local(mut CfCtx ctx, int local_id, string context) → CfExprResult {
+    let string key ← cf_id_key(local_id)
+
+    if ¬ ctx.states.has(key) {
+        return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unknown local id § in §"(local_id, context)) }
+    }
+
+    let CfLocalState st ← ctx.states[key]
+
+    if st.life ≢ "assigned" {
+        return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNINITIALIZED_JOIN_READ, ctx.fn_path, "local `§` (_§) read while `§` in §"(st.faber_name, local_id, st.life, context)) }
+    }
+
+    ctx.states[key].is_read ← true
+    return CfExprResult { ok ← true, code ← st.faber_name, ty ← st.ty, error ← null }
+}
+
+fn cf_assign_local(mut CfCtx ctx, int local_id) → diagnostic.Diagnostic ∪ none {
+    let string key ← cf_id_key(local_id)
+
+    if ¬ ctx.states.has(key) {
+        return cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unknown assignment target local id §"(local_id))
+    }
+
+    ctx.states[key].life ← "assigned"
+    ctx.states[key].is_assigned ← true
+    return null
+}
+
+fn cf_lower_operand(mut CfCtx ctx, value op, string context) → CfExprResult {
+    if op ⊭ map<string, value> {
+        return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "expected operand object in §"(context)) }
+    }
+
+    let value const_v ← value.get(op, "Const")
+
+    if const_v ≢ null {
+        return cf_decode_const_literal(const_v, "any")
+    }
+
+    let value place ← cf_operand_place(op)
+
+    if place ≢ null {
+        let int ∪ none lid ← cf_place_local_id(place)
+
+        if lid ≢ null {
+            return cf_read_local(mut ctx, lid, context)
+        }
+    }
+
+    return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unsupported operand in §"(context)) }
+}
+
+fn cf_binop_glyph(string op) → string ∪ none {
+    if op ≡ "Eq" {
+        return "≡"
+    }
+
+    if op ≡ "Ne" {
+        return "≢"
+    }
+
+    if op ≡ "Lt" {
+        return "≺"
+    }
+
+    if op ≡ "Le" {
+        return "≼"
+    }
+
+    if op ≡ "Gt" {
+        return "≻"
+    }
+
+    if op ≡ "Ge" {
+        return "≽"
+    }
+
+    if op ≡ "Add" {
+        return "+"
+    }
+
+    if op ≡ "Sub" {
+        return "-"
+    }
+
+    if op ≡ "Mul" {
+        return "*"
+    }
+
+    return null
+}
+
+fn cf_is_cmp_op(string op) → bool {
+    return op ≡ "Eq" or op ≡ "Ne" or op ≡ "Lt" or op ≡ "Le" or op ≡ "Gt" or op ≡ "Ge"
+}
+
+fn cf_lower_rvalue(mut CfCtx ctx, value rvalue, string target_ty) → CfExprResult {
+    if rvalue ⊭ map<string, value> {
+        return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "expected rvalue object") }
+    }
+
+    let value use_v ← value.get(rvalue, "Use")
+
+    if use_v ⊨ list<value> {
+        let list<value> arr ← use_v ↦ list<value> ⊥ []
+
+        if arr.length() ≽ 1 {
+            return cf_lower_operand(mut ctx, arr[0], "Use")
+        }
+    }
+    elif use_v ⊨ map<string, value> {
+        return cf_lower_operand(mut ctx, use_v, "Use")
+    }
+
+    let value bin_v ← value.get(rvalue, "BinaryOp")
+
+    if bin_v ⊨ list<value> {
+        let list<value> parts ← bin_v ↦ list<value> ⊥ []
+
+        if parts.length() ≽ 3 and parts[0] ⊨ string {
+            let string op ← parts[0] ↦ string ⊥ ""
+            let string ∪ none glyph ← cf_binop_glyph(op)
+
+            if glyph ≡ null {
+                return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unsupported binary op `§`"(op)) }
+            }
+
+            let CfExprResult lhs ← cf_lower_operand(mut ctx, parts[1], "BinaryOp lhs")
+
+            if ¬ lhs.ok {
+                return lhs
+            }
+
+            let CfExprResult rhs ← cf_lower_operand(mut ctx, parts[2], "BinaryOp rhs")
+
+            if ¬ rhs.ok {
+                return rhs
+            }
+
+            let string res_ty ← when cf_is_cmp_op(op) then "bool" else target_ty
+            return CfExprResult { ok ← true, code ← "(§ § §)"(lhs.code, glyph, rhs.code), ty ← res_ty, error ← null }
+        }
+    }
+
+    let value un_v ← value.get(rvalue, "UnaryOp")
+
+    if un_v ⊨ list<value> {
+        let list<value> parts ← un_v ↦ list<value> ⊥ []
+
+        if parts.length() ≽ 2 and parts[0] ⊨ string {
+            let string op ← parts[0] ↦ string ⊥ ""
+
+            if op ≡ "Not" {
+                let CfExprResult inner ← cf_lower_operand(mut ctx, parts[1], "UnaryOp Not")
+
+                if ¬ inner.ok {
+                    return inner
+                }
+
+                return CfExprResult { ok ← true, code ← "(¬ §)"(inner.code), ty ← "bool", error ← null }
+            }
+        }
+    }
+
+    let value agg_v ← value.get(rvalue, "Aggregate")
+
+    if agg_v ⊨ list<value> {
+        let list<value> parts ← agg_v ↦ list<value> ⊥ []
+
+        if parts.length() ≽ 2 and parts[0] ⊨ map<string, value> and parts[1] ⊨ list<value> {
+            let value adt_arr ← value.get(parts[0], "Adt")
+
+            if adt_arr ⊨ list<value> {
+                let list<value> ainfo ← adt_arr ↦ list<value> ⊥ []
+
+                if ainfo.length() ≽ 2 and ainfo[0] ⊨ map<string, value> and ainfo[1] ⊨ int {
+                    let value tid_v ← value.get(ainfo[0], "id")
+
+                    if tid_v ⊨ int {
+                        let int tid ← tid_v ↦ int ⊥ -1
+                        let int vid ← ainfo[1] ↦ int ⊥ -1
+                        let string tkey ← cf_id_key(tid)
+
+                        if ctx.types_by_id.has(tkey) {
+                            let CfTypeInfo ti ← ctx.types_by_id[tkey]
+                            let list<value> ops ← parts[1] ↦ list<value> ⊥ []
+
+                            if ti.kind ≡ "unit_enum" {
+                                ctx.emitted_enums[ti.faber_name] ← cf_id_key(ti.def_id)
+
+                                if vid ≽ 0 and vid ≺ ti.variants.length() {
+                                    return CfExprResult { ok ← true, code ← "§.§"(ti.faber_name, ti.variants[vid]), ty ← ti.faber_name, error ← null }
+                                }
+                            }
+                            elif ti.kind ≡ "result" {
+                                ctx.emitted_unions[ti.faber_name] ← cf_id_key(ti.def_id)
+
+                                if vid ≡ 0 and ops.length() ≽ 1 {
+                                    let CfExprResult payload ← cf_lower_operand(mut ctx, ops[0], "Result::Ok")
+
+                                    if ¬ payload.ok {
+                                        return payload
+                                    }
+
+                                    return CfExprResult { ok ← true, code ← "variant Ok { value ← § }"(payload.code), ty ← ti.faber_name, error ← null }
+                                }
+
+                                if vid ≡ 1 and ops.length() ≽ 1 {
+                                    let CfExprResult payload ← cf_lower_operand(mut ctx, ops[0], "Result::Err")
+
+                                    if ¬ payload.ok {
+                                        return payload
+                                    }
+
+                                    return CfExprResult { ok ← true, code ← "variant Err { error ← § }"(payload.code), ty ← ti.faber_name, error ← null }
+                                }
+                            }
+                            elif ti.kind ≡ "option" {
+                                ctx.emitted_unions[ti.faber_name] ← cf_id_key(ti.def_id)
+
+                                if vid ≡ 0 {
+                                    return CfExprResult { ok ← true, code ← "variant None", ty ← ti.faber_name, error ← null }
+                                }
+
+                                if vid ≡ 1 and ops.length() ≽ 1 {
+                                    let CfExprResult payload ← cf_lower_operand(mut ctx, ops[0], "Option::Some")
+
+                                    if ¬ payload.ok {
+                                        return payload
+                                    }
+
+                                    return CfExprResult { ok ← true, code ← "variant Some { value ← § }"(payload.code), ty ← ti.faber_name, error ← null }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return CfExprResult { ok ← false, code ← "", ty ← "", error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unsupported rvalue expression") }
+}
+
+fn cf_is_unreachable_block(value blk) → bool {
+    if blk ⊭ map<string, value> {
+        return true
+    }
+
+    let value stmts_v ← value.get(blk, "statements")
+
+    if stmts_v ⊭ list<value> {
+        return true
+    }
+
+    let list<value> stmts ← stmts_v ↦ list<value> ⊥ []
+
+    for from stmts let st {
+        if st ⊭ map<string, value> {
+            continue
+        }
+
+        let value k ← value.get(st, "kind")
+
+        if k ⊨ string {
+            let string ks ← k ↦ string ⊥ ""
+
+            if ks ≡ "UndefinedBehavior" {
+                return true
+            }
+        }
+        elif k ⊨ map<string, value> {
+            if value.get(k, "Abort") ≢ null {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn cf_is_empty_block(value blk) → bool {
+    if blk ⊭ map<string, value> {
+        return true
+    }
+
+    let value stmts_v ← value.get(blk, "statements")
+
+    if stmts_v ⊭ list<value> {
+        return true
+    }
+
+    let list<value> stmts ← stmts_v ↦ list<value> ⊥ []
+
+    for from stmts let st {
+        if st ⊭ map<string, value> {
+            continue
+        }
+
+        let value k ← value.get(st, "kind")
+
+        if k ⊨ string {
+            let string ks ← k ↦ string ⊥ ""
+
+            if ks ≢ "Nop" {
+                return false
+            }
+        }
+        elif k ⊨ map<string, value> {
+            if value.get(k, "StorageLive") ≡ null and value.get(k, "StorageDead") ≡ null {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+fn cf_block_stmts(value blk) → list<value> {
+    if blk ⊭ map<string, value> {
+        return []
+    }
+
+    let value stmts_v ← value.get(blk, "statements")
+
+    if stmts_v ⊨ list<value> {
+        return stmts_v ↦ list<value> ⊥ []
+    }
+
+    return []
+}
+
+fn cf_scan_statements(list<value> stmts, int depth, map<string, CfFunMeta> funs_by_id, string fn_path) → CfScanResult {
+    mut bool needs_jump ← false
+    mut bool uses_wrap ← false
+
+    for from stmts let st {
+        if st ⊭ map<string, value> {
+            continue
+        }
+
+        let value k ← value.get(st, "kind")
+
+        if k ⊭ map<string, value> {
+            continue
+        }
+
+        let value br_v ← value.get(k, "Break")
+
+        if br_v ⊨ int {
+            let int d ← br_v ↦ int ⊥ -1
+
+            if d ≺ 0 or d ≽ depth {
+                return CfScanResult { ok ← false, needs_jump ← false, uses_wrap ← false, error ← cf_err(REASON_LOOP_EXIT_DEPTH_OUT_OF_RANGE, fn_path, "Break(§) exceeds enclosing loop depth §"(d, depth)) }
+            }
+
+            if d ≻ 0 {
+                needs_jump ← true
+            }
+
+            continue
+        }
+
+        let value ct_v ← value.get(k, "Continue")
+
+        if ct_v ⊨ int {
+            let int d ← ct_v ↦ int ⊥ -1
+
+            if d ≺ 0 or d ≽ depth {
+                return CfScanResult { ok ← false, needs_jump ← false, uses_wrap ← false, error ← cf_err(REASON_LOOP_EXIT_DEPTH_OUT_OF_RANGE, fn_path, "Continue(§) exceeds enclosing loop depth §"(d, depth)) }
+            }
+
+            if d ≻ 0 {
+                needs_jump ← true
+            }
+
+            continue
+        }
+
+        let value loop_v ← value.get(k, "Loop")
+
+        if loop_v ⊨ map<string, value> {
+            let CfScanResult sub ← cf_scan_statements(cf_block_stmts(loop_v), depth + 1, funs_by_id, fn_path)
+
+            if ¬ sub.ok {
+                return sub
+            }
+
+            if sub.needs_jump {
+                needs_jump ← true
+            }
+
+            if sub.uses_wrap {
+                uses_wrap ← true
+            }
+
+            continue
+        }
+
+        let value sw_v ← value.get(k, "Switch")
+
+        if sw_v ⊨ map<string, value> {
+            let value brs_v ← value.get(sw_v, "branches")
+
+            if brs_v ⊨ list<value> {
+                for from brs_v ↦ list<value> ⊥ [] let br {
+                    let CfScanResult sub ← cf_scan_statements(cf_block_stmts(br), depth, funs_by_id, fn_path)
+
+                    if ¬ sub.ok {
+                        return sub
+                    }
+
+                    if sub.needs_jump {
+                        needs_jump ← true
+                    }
+
+                    if sub.uses_wrap {
+                        uses_wrap ← true
+                    }
+                }
+            }
+
+            continue
+        }
+
+        let value call_v ← value.get(k, "Call")
+
+        if call_v ⊨ map<string, value> {
+            let value inner_call ← value.get(call_v, "call")
+
+            if inner_call ⊨ map<string, value> {
+                let value func_v ← value.get(inner_call, "func")
+
+                if func_v ⊨ map<string, value> {
+                    let value reg_v ← value.get(func_v, "Regular")
+
+                    if reg_v ⊨ map<string, value> {
+                        let value fkind ← value.get(reg_v, "kind")
+
+                        if fkind ⊨ map<string, value> {
+                            let value fid_v ← value.get(fkind, "Fun")
+
+                            if fid_v ⊨ int {
+                                let string fkey ← cf_id_key(fid_v ↦ int ⊥ -1)
+
+                                if funs_by_id.has(fkey) and funs_by_id[fkey].kind ≡ "wrap" {
+                                    uses_wrap ← true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return CfScanResult { ok ← true, needs_jump ← needs_jump, uses_wrap ← uses_wrap, error ← null }
+}
+
+fn cf_record_loop_exit(mut CfCtx ctx, string kind, int rel_depth) → diagnostic.Diagnostic ∪ none {
+    let int cur_depth ← ctx.loop_frames.length()
+
+    if rel_depth ≺ 0 or rel_depth ≽ cur_depth {
+        return cf_err(REASON_LOOP_EXIT_DEPTH_OUT_OF_RANGE, ctx.fn_path, "§(§) out of range for enclosing loop depth §"(kind, rel_depth, cur_depth))
+    }
+
+    let int target_idx ← cur_depth - 1 - rel_depth
+    let map<string, string> snap ← cf_copy_life_map(ctx.states)
+
+    if kind ≡ "Break" {
+        if rel_depth ≻ ctx.max_break_depth {
+            ctx.max_break_depth ← rel_depth
+        }
+
+        if ¬ ctx.loop_frames[target_idx].has_break {
+            ctx.loop_frames[target_idx].has_break ← true
+            ctx.loop_frames[target_idx].break_states ← cf_snapshot_copy(snap)
+        }
+        else {
+            cf_merge_life_map(mut ctx.loop_frames[target_idx].break_states, snap)
+        }
+    }
+    else {
+        if rel_depth ≻ ctx.max_continue_depth {
+            ctx.max_continue_depth ← rel_depth
+        }
+
+        if ¬ ctx.loop_frames[target_idx].has_continue {
+            ctx.loop_frames[target_idx].has_continue ← true
+            ctx.loop_frames[target_idx].continue_states ← cf_snapshot_copy(snap)
+        }
+        else {
+            cf_merge_life_map(mut ctx.loop_frames[target_idx].continue_states, snap)
+        }
+    }
+
+    if rel_depth ≻ 0 {
+        ctx.has_multilevel_exit ← true
+        ctx.needs_jump_vars ← true
+        ctx.loop_frames[target_idx].uses_nonlocal_exit ← true
+        mut int fi ← target_idx + 1
+
+        for ∞ {
+            if fi ≽ cur_depth {
+                break
+            }
+
+            ctx.loop_frames[fi].child_uses_nonlocal_exit ← true
+            fi ← fi + 1
+        }
+    }
+
+    return null
+}
+
+fn cf_verify_from_residual(CfCtx ctx, CfFunMeta meta) → diagnostic.Diagnostic ∪ none {
+    if meta.kind ≡ "from_residual_option" {
+        if meta.input_types.length() ≢ 1 {
+            return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "unsupported Option::from_residual arity in `§`"(meta.path))
+        }
+
+        let CfTypeInfo ∪ none in_ti ← cf_find_type_by_faber_name(ctx.types_by_id, meta.input_types[0])
+        let CfTypeInfo ∪ none out_ti ← cf_find_type_by_faber_name(ctx.types_by_id, meta.output_type)
+
+        if in_ti ≡ null or out_ti ≡ null or in_ti.kind ≢ "option" or ¬ in_ti.is_never_payload or out_ti.kind ≢ "option" {
+            return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "unsupported Option residual conversion in `§`"(meta.path))
+        }
+
+        if meta.output_type ≢ ctx.return_ty {
+            return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "Option::from_residual output `§` does not match enclosing return type `§`"(meta.output_type, ctx.return_ty))
+        }
+
+        return null
+    }
+
+    if meta.kind ≡ "from_residual_result" {
+        if meta.input_types.length() ≢ 1 {
+            return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "unsupported Result::from_residual arity in `§`"(meta.path))
+        }
+
+        let CfTypeInfo ∪ none in_ti ← cf_find_type_by_faber_name(ctx.types_by_id, meta.input_types[0])
+        let CfTypeInfo ∪ none out_ti ← cf_find_type_by_faber_name(ctx.types_by_id, meta.output_type)
+
+        if in_ti ≡ null or out_ti ≡ null or in_ti.kind ≢ "result" or ¬ in_ti.is_never_payload or out_ti.kind ≢ "result" {
+            return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "unsupported Result residual conversion in `§`"(meta.path))
+        }
+
+        if in_ti.err_type ≢ out_ti.err_type {
+            return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "cross-type residual conversion `§ -> §` is not supported without explicit From lowering"(in_ti.err_type, out_ti.err_type))
+        }
+
+        if meta.output_type ≢ ctx.return_ty {
+            return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "Result::from_residual output `§` does not match enclosing return type `§`"(meta.output_type, ctx.return_ty))
+        }
+
+        return null
+    }
+
+    return cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "unsupported custom Try/FromResidual impl `§`"(meta.path))
+}
+
+fn cf_find_try_from_residual_in_stmts(list<value> stmts, CfCtx ctx) → diagnostic.Diagnostic ∪ none {
+    for from stmts let st {
+        if st ⊭ map<string, value> {
+            continue
+        }
+
+        let value k ← value.get(st, "kind")
+
+        if k ⊭ map<string, value> {
+            continue
+        }
+
+        let value call_v ← value.get(k, "Call")
+
+        if call_v ⊨ map<string, value> {
+            let value inner ← value.get(call_v, "call")
+
+            if inner ⊨ map<string, value> {
+                let value func_v ← value.get(inner, "func")
+
+                if func_v ⊨ map<string, value> {
+                    let value reg_v ← value.get(func_v, "Regular")
+
+                    if reg_v ⊨ map<string, value> {
+                        let value fkind ← value.get(reg_v, "kind")
+
+                        if fkind ⊨ map<string, value> {
+                            let value fid_v ← value.get(fkind, "Fun")
+
+                            if fid_v ⊨ int {
+                                let string fkey ← cf_id_key(fid_v ↦ int ⊥ -1)
+
+                                if ctx.funs_by_id.has(fkey) {
+                                    let CfFunMeta fm ← ctx.funs_by_id[fkey]
+
+                                    if fm.kind ≡ "from_residual_result" or fm.kind ≡ "from_residual_option" or fm.kind ≡ "from_residual_unsupported" {
+                                        return cf_verify_from_residual(ctx, fm)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn cf_match_try_discriminant(CfCtx ctx, value sw_data, list<value> branches) → CfTryCall ∪ none {
+    let value scrut_v ← value.get(sw_data, "scrutinee")
+
+    if scrut_v ⊭ map<string, value> {
+        return null
+    }
+
+    let value op ← value.get(scrut_v, "Value")
+    let value pl ← cf_operand_place(op)
+    let int ∪ none disc_id ← cf_place_local_id(pl)
+
+    if disc_id ≡ null {
+        return null
+    }
+
+    let string dkey ← cf_id_key(disc_id)
+
+    if ¬ ctx.pending_try.has(dkey) {
+        return null
+    }
+
+    let value br_pairs_v ← value.get(sw_data, "branches")
+
+    if br_pairs_v ⊭ list<value> {
+        return null
+    }
+
+    if branches.length() ≺ 2 {
+        return null
+    }
+
+    return ctx.pending_try[dkey]
+}
+
+fn cf_lower_try_switch(mut CfCtx ctx, CfTryCall tc, value sw_data, list<value> branches) → CfStmtResult {
+    let value br_pairs_v ← value.get(sw_data, "branches")
+    mut int cont_idx ← -1
+    mut int break_idx ← -1
+
+    if br_pairs_v ⊨ list<value> {
+        for from br_pairs_v ↦ list<value> ⊥ [] let pair {
+            if pair ⊨ list<value> {
+                let list<value> p ← pair ↦ list<value> ⊥ []
+
+                if p.length() ≽ 2 and p[1] ⊨ int {
+                    let CfExprResult cv ← cf_decode_const_literal(p[0], "i64")
+
+                    if cv.ok {
+                        if cv.code ≡ "0" {
+                            cont_idx ← p[1] ↦ int ⊥ -1
+                        }
+                        elif cv.code ≡ "1" {
+                            break_idx ← p[1] ↦ int ⊥ -1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if cont_idx ≺ 0 or cont_idx ≽ branches.length() or break_idx ≺ 0 or break_idx ≽ branches.length() {
+        return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "malformed ControlFlow switch for `?` propagation") }
+    }
+
+    # Verify the Break branch's FromResidual call before emitting!
+    let diagnostic.Diagnostic ∪ none fr_err ← cf_find_try_from_residual_in_stmts(cf_block_stmts(branches[break_idx]), ctx)
+
+    if fr_err ≢ null {
+        return CfStmtResult { ok ← false, error ← fr_err }
+    }
+
+    # Verify the enclosing function's return type matches the Try result type
+    if tc.result_type ≢ ctx.return_ty {
+        return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "`?` on `§` does not match enclosing return type `§`"(tc.result_type, ctx.return_ty)) }
+    }
+
+    let string res_key ← cf_id_key(tc.source_res_id)
+
+    if ¬ ctx.states.has(res_key) {
+        return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "missing Try source local _§"(tc.source_res_id)) }
+    }
+
+    let string res_name ← ctx.states[res_key].faber_name
+    ctx.states[res_key].is_read ← true
+    ctx.try_count ← ctx.try_count + 1
+    ctx.emitted_unions[tc.result_type] ← tc.try_kind
+    let string ok_var ← "cf_try_ok_§"(tc.local_cf_id)
+    let string err_var ← "cf_try_err_§"(tc.local_cf_id)
+    let string fab_ok_ty ← cf_faber_type_of_storage(tc.ok_type)
+    let string ok_def ← cf_default_value_for_type(tc.ok_type, ctx.types_by_id)
+    cf_push(mut ctx, "mut § § ← §"(fab_ok_ty, ok_var, ok_def))
+    cf_push(mut ctx, "match § {"(res_name))
+    ctx.indent ← ctx.indent + 1
+
+    if tc.try_kind ≡ "result" {
+        cf_push(mut ctx, "case Ok let § {"(ok_var + "_v"))
+        ctx.indent ← ctx.indent + 1
+        cf_push(mut ctx, "§ ← §"(ok_var, ok_var + "_v"))
+        ctx.indent ← ctx.indent - 1
+        cf_push(mut ctx, "}")
+        cf_push(mut ctx, "case Err let § {"(err_var))
+        ctx.indent ← ctx.indent + 1
+        cf_push(mut ctx, "return variant Err { error ← § }"(err_var))
+        ctx.indent ← ctx.indent - 1
+        cf_push(mut ctx, "}")
+    }
+    else {
+        cf_push(mut ctx, "case Some let § {"(ok_var + "_v"))
+        ctx.indent ← ctx.indent + 1
+        cf_push(mut ctx, "§ ← §"(ok_var, ok_var + "_v"))
+        ctx.indent ← ctx.indent - 1
+        cf_push(mut ctx, "}")
+        cf_push(mut ctx, "case None {")
+        ctx.indent ← ctx.indent + 1
+        cf_push(mut ctx, "return variant None")
+        ctx.indent ← ctx.indent - 1
+        cf_push(mut ctx, "}")
+    }
+
+    ctx.indent ← ctx.indent - 1
+    cf_push(mut ctx, "}")
+
+    # Lower the Continue branch statements with Projection(local_cf) bound to ok_var
+    let list<value> cont_stmts ← cf_block_stmts(branches[cont_idx])
+    mut int proj_target ← -1
+
+    for from cont_stmts let st {
+        if st ⊨ map<string, value> {
+            let value k ← value.get(st, "kind")
+
+            if k ⊨ map<string, value> {
+                let value asg ← value.get(k, "Assign")
+
+                if asg ⊨ list<value> {
+                    let list<value> pair ← asg ↦ list<value> ⊥ []
+
+                    if pair.length() ≽ 2 {
+                        let int ∪ none dst_id ← cf_place_local_id(pair[0])
+                        let value rv ← pair[1]
+
+                        if dst_id ≢ null and rv ⊨ map<string, value> {
+                            let value use_v ← value.get(rv, "Use")
+
+                            if use_v ⊨ list<value> and (use_v ↦ list<value> ⊥ []).length() ≽ 1 {
+                                let value pl ← cf_operand_place((use_v ↦ list<value> ⊥ [])[0])
+                                let int ∪ none src_cf ← cf_extract_projection_source(pl)
+
+                                if src_cf ≢ null and src_cf ↦ int ⊥ -1 ≡ tc.local_cf_id {
+                                    proj_target ← dst_id
+                                    let string dkey ← cf_id_key(dst_id)
+
+                                    if ctx.states.has(dkey) {
+                                        let string dst_fname ← ctx.states[dkey].faber_name
+                                        cf_push(mut ctx, "§ ← §"(dst_fname, ok_var))
+                                        let diagnostic.Diagnostic ∪ none aerr ← cf_assign_local(mut ctx, dst_id)
+
+                                        if aerr ≢ null {
+                                            return CfStmtResult { ok ← false, error ← aerr }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # Lower the rest of cont_stmts (skipping the already-lowered Projection assign)
+    mut list<value> rest ← []
+
+    for from cont_stmts let st {
+        mut bool skip ← false
+
+        if proj_target ≽ 0 and st ⊨ map<string, value> {
+            let value k ← value.get(st, "kind")
+
+            if k ⊨ map<string, value> {
+                let value sl_v ← value.get(k, "StorageLive")
+
+                if proj_target ≽ 0 and sl_v ⊨ int and sl_v ↦ int ⊥ -1 ≡ proj_target {
+                    skip ← true
+                }
+
+                let value asg ← value.get(k, "Assign")
+
+                if asg ⊨ list<value> {
+                    let list<value> pair ← asg ↦ list<value> ⊥ []
+
+                    let int ∪ none pl_id ← when pair.length() ≽ 2 then cf_place_local_id(pair[0]) else null
+
+                    if pl_id ≢ null and pl_id ↦ int ⊥ -1 ≡ proj_target {
+                        let value rv ← pair[1]
+
+                        if rv ⊨ map<string, value> {
+                            let value use_v ← value.get(rv, "Use")
+
+                            if use_v ⊨ list<value> and (use_v ↦ list<value> ⊥ []).length() ≽ 1 {
+                                let value pl ← cf_operand_place((use_v ↦ list<value> ⊥ [])[0])
+
+                                let int ∪ none src_id ← cf_extract_projection_source(pl)
+
+                                if src_id ≢ null and src_id ↦ int ⊥ -1 ≡ tc.local_cf_id {
+                                    skip ← true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if ¬ skip {
+            rest.append(st)
+        }
+    }
+
+    if rest.length() ≻ 0 {
+        return cf_lower_stmts(mut ctx, rest)
+    }
+
+    return CfStmtResult { ok ← true, error ← null }
+}
+
+fn cf_lower_stmts(mut CfCtx ctx, list<value> stmts) → CfStmtResult {
+    mut int idx ← 0
+
+    for ∞ {
+        if idx ≽ stmts.length() {
+            break
+        }
+
+        if ctx.returned or ctx.exited {
+            break
+        }
+
+        let value st ← stmts[idx]
+        idx ← idx + 1
+
+        if st ⊭ map<string, value> {
+            continue
+        }
+
+        let value kind_v ← value.get(st, "kind")
+
+        if kind_v ⊨ string {
+            let string ks ← kind_v ↦ string ⊥ ""
+
+            if ks ≡ "Nop" {
+                continue
+            }
+
+            if ks ≡ "Return" {
+                if ctx.return_ty ≡ "void" {
+                    cf_push(mut ctx, "return")
+                }
+                else {
+                    let CfExprResult rv ← cf_read_local(mut ctx, 0, "Return")
+
+                    if ¬ rv.ok {
+                        return CfStmtResult { ok ← false, error ← rv.error }
+                    }
+
+                    cf_push(mut ctx, "return §"(rv.code))
+                }
+
+                ctx.returned ← true
+                continue
+            }
+
+            if ks ≡ "UndefinedBehavior" {
+                ctx.exited ← true
+                continue
+            }
+
+            return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unsupported statement `§`"(ks)) }
+        }
+
+        if kind_v ⊭ map<string, value> {
+            continue
+        }
+
+        if value.get(kind_v, "StorageLive") ≢ null {
+            let value lid_v ← value.get(kind_v, "StorageLive")
+
+            if lid_v ⊨ int {
+                let string lkey ← cf_id_key(lid_v ↦ int ⊥ -1)
+
+                if ctx.states.has(lkey) {
+                    ctx.states[lkey].life ← "uninit"
+                }
+            }
+
+            continue
+        }
+
+        if value.get(kind_v, "StorageDead") ≢ null {
+            let value lid_v ← value.get(kind_v, "StorageDead")
+
+            if lid_v ⊨ int {
+                let string lkey ← cf_id_key(lid_v ↦ int ⊥ -1)
+
+                if ctx.states.has(lkey) {
+                    ctx.states[lkey].life ← "dead"
+                }
+            }
+
+            continue
+        }
+
+        let value br_v ← value.get(kind_v, "Break")
+
+        if br_v ⊨ int {
+            let int d ← br_v ↦ int ⊥ -1
+            let diagnostic.Diagnostic ∪ none berr ← cf_record_loop_exit(mut ctx, "Break", d)
+
+            if berr ≢ null {
+                return CfStmtResult { ok ← false, error ← berr }
+            }
+
+            if d ≡ 0 {
+                cf_push(mut ctx, "break")
+            }
+            else {
+                let int target_depth ← ctx.loop_frames.length() - 1 - d
+                cf_push(mut ctx, "cf_jump_kind ← 1")
+                cf_push(mut ctx, "cf_jump_depth ← §"(target_depth))
+                cf_push(mut ctx, "break")
+            }
+
+            ctx.exited ← true
+            continue
+        }
+
+        let value ct_v ← value.get(kind_v, "Continue")
+
+        if ct_v ⊨ int {
+            let int d ← ct_v ↦ int ⊥ -1
+            let diagnostic.Diagnostic ∪ none cerr ← cf_record_loop_exit(mut ctx, "Continue", d)
+
+            if cerr ≢ null {
+                return CfStmtResult { ok ← false, error ← cerr }
+            }
+
+            if d ≡ 0 {
+                cf_push(mut ctx, "continue")
+            }
+            else {
+                let int target_depth ← ctx.loop_frames.length() - 1 - d
+                cf_push(mut ctx, "cf_jump_kind ← 2")
+                cf_push(mut ctx, "cf_jump_depth ← §"(target_depth))
+                cf_push(mut ctx, "break")
+            }
+
+            ctx.exited ← true
+            continue
+        }
+
+        let value asg_v ← value.get(kind_v, "Assign")
+
+        if asg_v ⊨ list<value> {
+            let list<value> pair ← asg_v ↦ list<value> ⊥ []
+
+            if pair.length() ≽ 2 {
+                let int ∪ none dst_id ← cf_place_local_id(pair[0])
+
+                if dst_id ≡ null {
+                    return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unsupported assignment LHS place") }
+                }
+
+                let value rv ← pair[1]
+
+                # Track Discriminant(cf_local) for Try::branch `?` lowering
+                if rv ⊨ map<string, value> {
+                    let value disc_pl ← value.get(rv, "Discriminant")
+
+                    if disc_pl ≢ null {
+                        let int ∪ none src_cf ← cf_place_local_id(disc_pl)
+
+                        if src_cf ≢ null {
+                            let string cf_key ← "cf:§"(src_cf)
+
+                            if ctx.pending_try.has(cf_key) {
+                                ctx.pending_try[cf_id_key(dst_id)] ← ctx.pending_try[cf_key]
+                                let diagnostic.Diagnostic ∪ none aerr ← cf_assign_local(mut ctx, dst_id)
+
+                                if aerr ≢ null {
+                                    return CfStmtResult { ok ← false, error ← aerr }
+                                }
+
+                                continue
+                            }
+                        }
+                    }
+                }
+
+                let string dst_key ← cf_id_key(dst_id)
+
+                if ¬ ctx.states.has(dst_key) {
+                    return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unknown assignment destination _§"(dst_id)) }
+                }
+
+                let CfLocalState dst ← ctx.states[dst_key]
+                let CfExprResult rhs ← cf_lower_rvalue(mut ctx, rv, dst.ty)
+
+                if ¬ rhs.ok {
+                    return CfStmtResult { ok ← false, error ← rhs.error }
+                }
+
+                cf_push(mut ctx, "§ ← §"(dst.faber_name, rhs.code))
+                let diagnostic.Diagnostic ∪ none aerr ← cf_assign_local(mut ctx, dst_id)
+
+                if aerr ≢ null {
+                    return CfStmtResult { ok ← false, error ← aerr }
+                }
+
+                continue
+            }
+        }
+
+        let value call_v ← value.get(kind_v, "Call")
+
+        if call_v ⊨ map<string, value> {
+            let value dest_pl ← value.get(call_v, "dest")
+            let value res_pl ← when dest_pl ≢ null then dest_pl else value.get(call_v, "result")
+            let value inner ← value.get(call_v, "call")
+            let int ∪ none dst_id ← cf_place_local_id(res_pl)
+
+            if dst_id ≡ null or inner ⊭ map<string, value> {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "malformed Call statement") }
+            }
+
+            let value func_v ← value.get(inner, "func")
+            let value reg_v ← value.get(func_v, "Regular")
+            let value fkind ← value.get(reg_v, "kind")
+            let value fid_v ← value.get(fkind, "Fun")
+
+            if fid_v ⊭ int {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unsupported indirect call target") }
+            }
+
+            let string fkey ← cf_id_key(fid_v ↦ int ⊥ -1)
+
+            if ¬ ctx.funs_by_id.has(fkey) {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_MISSING_ITEM, ctx.fn_path, "callee fun id § not found"(fkey)) }
+            }
+
+            let CfFunMeta callee ← ctx.funs_by_id[fkey]
+            let value args_v ← value.get(inner, "args")
+            let list<value> args ← when args_v ⊨ list<value> then args_v ↦ list<value> ⊥ [] else []
+
+            # Try::branch recognition
+            if callee.kind ≡ "try_branch_result" or callee.kind ≡ "try_branch_option" {
+                if args.length() ≢ 1 {
+                    return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "unexpected Try::branch arity") }
+                }
+
+                let int ∪ none res_src_id ← cf_place_local_id(cf_operand_place(args[0]))
+
+                if res_src_id ≡ null {
+                    return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "Try::branch source must be a local") }
+                }
+
+                let CfTypeInfo ∪ none res_ti ← cf_find_type_by_faber_name(ctx.types_by_id, callee.input_types[0])
+
+                if res_ti ≡ null {
+                    return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "Try::branch input ADT not resolved") }
+                }
+
+                let string tkind ← when callee.kind ≡ "try_branch_result" then "result" else "option"
+                let string ok_ty ← when tkind ≡ "result" then res_ti.ok_type else res_ti.some_type
+                let string err_ty ← when tkind ≡ "result" then res_ti.err_type else ""
+                ctx.pending_try["cf:§"(dst_id)] ← CfTryCall { local_cf_id ← dst_id, source_res_id ← res_src_id, try_kind ← tkind, result_type ← res_ti.faber_name, ok_type ← ok_ty, err_type ← err_ty, branch_fun_id ← callee.def_id }
+                let diagnostic.Diagnostic ∪ none aerr ← cf_assign_local(mut ctx, dst_id)
+
+                if aerr ≢ null {
+                    return CfStmtResult { ok ← false, error ← aerr }
+                }
+
+                continue
+            }
+
+            if callee.kind ≡ "try_branch_unsupported" or callee.kind ≡ "from_residual_unsupported" {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_TRY_RESIDUAL, ctx.fn_path, "unsupported custom Try/FromResidual impl `§`"(callee.path)) }
+            }
+
+            if callee.kind ≡ "from_residual_result" or callee.kind ≡ "from_residual_option" {
+                let diagnostic.Diagnostic ∪ none fr_err ← cf_verify_from_residual(ctx, callee)
+
+                if fr_err ≢ null {
+                    return CfStmtResult { ok ← false, error ← fr_err }
+                }
+
+                continue
+            }
+
+            mut list<string> arg_codes ← []
+
+            for from args let arg_op {
+                let CfExprResult ar ← cf_lower_operand(mut ctx, arg_op, "Call arg")
+
+                if ¬ ar.ok {
+                    return CfStmtResult { ok ← false, error ← ar.error }
+                }
+
+                arg_codes.append(ar.code)
+            }
+
+            let string dst_key ← cf_id_key(dst_id)
+
+            if ¬ ctx.states.has(dst_key) {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unknown Call destination _§"(dst_id)) }
+            }
+
+            let CfLocalState dst ← ctx.states[dst_key]
+            mut string call_expr ← ""
+
+            if callee.kind ≡ "wrap" {
+                let string wname ← "cf_wrapping_§_§"(callee.wrap_op, callee.wrap_ty)
+                ctx.needed_wrap[wname] ← "§:§"(callee.wrap_op, callee.wrap_ty)
+                call_expr ← "§(§)"(wname, arg_codes.join(", "))
+            }
+            else {
+                ctx.needed_funs[fkey] ← true
+                call_expr ← "§(§)"(callee.short_name, arg_codes.join(", "))
+            }
+
+            cf_push(mut ctx, "§ ← §"(dst.faber_name, call_expr))
+            let diagnostic.Diagnostic ∪ none aerr ← cf_assign_local(mut ctx, dst_id)
+
+            if aerr ≢ null {
+                return CfStmtResult { ok ← false, error ← aerr }
+            }
+
+            continue
+        }
+
+        let value loop_v ← value.get(kind_v, "Loop")
+
+        if loop_v ⊨ map<string, value> {
+            let list<value> body_stmts ← cf_block_stmts(loop_v)
+            let int my_depth ← ctx.loop_frames.length()
+            let map<string, string> entry_snap ← cf_copy_life_map(ctx.states)
+            mut map<string, string> header_snap ← cf_snapshot_copy(entry_snap)
+            mut CfLoopFrame frame ← CfLoopFrame { depth ← my_depth, has_break ← false, break_states ← empty, has_continue ← false, continue_states ← empty, uses_nonlocal_exit ← false, child_uses_nonlocal_exit ← false }
+
+            # Bounded fixed-point definite-init verification pass on the loop body
+            for exclusive CF_MAX_FIXPOINT_ITERS {
+                frame.has_break ← false
+                frame.break_states ← empty
+                frame.has_continue ← false
+                frame.continue_states ← empty
+                let list<string> saved_lines ← copy ctx.lines
+                let int saved_indent ← ctx.indent
+                let bool saved_ret ← ctx.returned
+                let bool saved_exit ← ctx.exited
+                ctx.returned ← false
+                ctx.exited ← false
+                cf_restore_life_map(mut ctx.states, header_snap)
+                ctx.loop_frames.append(frame)
+                let CfStmtResult probe ← cf_lower_stmts(mut ctx, body_stmts)
+                ctx.loop_frames ← ctx.loop_frames.take(ctx.loop_frames.length() - 1) ⊥ []
+                ctx.lines ← saved_lines
+                ctx.indent ← saved_indent
+
+                if ¬ probe.ok {
+                    return probe
+                }
+
+                mut map<string, string> next_header ← cf_snapshot_copy(entry_snap)
+
+                if frame.has_continue {
+                    cf_merge_life_map(mut next_header, frame.continue_states)
+                }
+
+                if ¬ ctx.returned and ¬ ctx.exited {
+                    cf_merge_life_map(mut next_header, cf_copy_life_map(ctx.states))
+                }
+
+                ctx.returned ← saved_ret
+                ctx.exited ← saved_exit
+
+                if cf_life_maps_equal(header_snap, next_header) {
+                    break
+                }
+
+                header_snap ← next_header
+            }
+
+            # Emit the actual loop body with the converged header state
+            frame.has_break ← false
+            frame.break_states ← empty
+            frame.has_continue ← false
+            frame.continue_states ← empty
+            frame.uses_nonlocal_exit ← false
+            frame.child_uses_nonlocal_exit ← false
+            cf_restore_life_map(mut ctx.states, header_snap)
+            cf_push(mut ctx, "for ∞ {")
+            ctx.indent ← ctx.indent + 1
+            ctx.loop_frames.append(frame)
+            let CfStmtResult body_res ← cf_lower_stmts(mut ctx, body_stmts)
+            let CfLoopFrame done_frame ← ctx.loop_frames[ctx.loop_frames.length() - 1]
+            ctx.loop_frames ← ctx.loop_frames.take(ctx.loop_frames.length() - 1) ⊥ []
+            ctx.indent ← ctx.indent - 1
+            cf_push(mut ctx, "}")
+
+            if ¬ body_res.ok {
+                return body_res
+            }
+
+            # Propagate nonlocal exit flag if inside an outer loop and a child targeted an outer level
+            if my_depth ≻ 0 and done_frame.child_uses_nonlocal_exit {
+                cf_push(mut ctx, "if cf_jump_kind ≢ 0 {")
+                ctx.indent ← ctx.indent + 1
+                cf_push(mut ctx, "if cf_jump_depth ≡ § {"(my_depth - 1))
+                ctx.indent ← ctx.indent + 1
+                cf_push(mut ctx, "let int cf_act ← cf_jump_kind")
+                cf_push(mut ctx, "cf_jump_kind ← 0")
+                cf_push(mut ctx, "cf_jump_depth ← -1")
+                cf_push(mut ctx, "if cf_act ≡ 2 {")
+                ctx.indent ← ctx.indent + 1
+                cf_push(mut ctx, "continue")
+                ctx.indent ← ctx.indent - 1
+                cf_push(mut ctx, "}")
+                cf_push(mut ctx, "break")
+                ctx.indent ← ctx.indent - 1
+                cf_push(mut ctx, "}")
+                cf_push(mut ctx, "break")
+                ctx.indent ← ctx.indent - 1
+                cf_push(mut ctx, "}")
+            }
+
+            ctx.returned ← false
+
+            if done_frame.has_break {
+                ctx.exited ← false
+                cf_restore_life_map(mut ctx.states, done_frame.break_states)
+            }
+            else {
+                ctx.exited ← true
+            }
+
+            continue
+        }
+
+        let value sw_v ← value.get(kind_v, "Switch")
+
+        if sw_v ⊨ map<string, value> {
+            let value sw_data ← value.get(sw_v, "data")
+            let value brs_v ← value.get(sw_v, "branches")
+
+            if sw_data ⊭ map<string, value> or brs_v ⊭ list<value> {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "malformed Switch statement") }
+            }
+
+            let list<value> branches ← brs_v ↦ list<value> ⊥ []
+
+            # Intercept Try::branch `?` ControlFlow switch
+            let CfTryCall ∪ none tc ← cf_match_try_discriminant(ctx, sw_data, branches)
+
+            if tc ≢ null {
+                let CfStmtResult tres ← cf_lower_try_switch(mut ctx, tc, sw_data, branches)
+
+                if ¬ tres.ok {
+                    return tres
+                }
+
+                continue
+            }
+
+            let value scrut_v ← value.get(sw_data, "scrutinee")
+            let value op ← value.get(scrut_v, "Value")
+            let CfExprResult scrut ← cf_lower_operand(mut ctx, op, "Switch scrutinee")
+
+            if ¬ scrut.ok {
+                return CfStmtResult { ok ← false, error ← scrut.error }
+            }
+
+            if ¬ cf_is_switchable_type(scrut.ty) {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_SWITCH_TYPE, ctx.fn_path, "unsupported Switch scrutinee type `§`"(scrut.ty)) }
+            }
+
+            let value pairs_v ← value.get(sw_data, "branches")
+            let value fb_v ← value.get(sw_data, "fallback")
+
+            if pairs_v ⊭ list<value> or fb_v ⊭ int {
+                return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "missing Switch branches/fallback") }
+            }
+
+            let int fb_idx ← fb_v ↦ int ⊥ -1
+            let list<value> pairs ← pairs_v ↦ list<value> ⊥ []
+            let map<string, string> entry_snap ← cf_copy_life_map(ctx.states)
+
+            # Boolean Switch -> clean if / else
+            if scrut.ty ≡ "bool" {
+                mut int true_idx ← fb_idx
+                mut int false_idx ← fb_idx
+
+                for from pairs let pair {
+                    if pair ⊨ list<value> {
+                        let list<value> p ← pair ↦ list<value> ⊥ []
+
+                        if p.length() ≽ 2 and p[1] ⊨ int {
+                            let CfExprResult cv ← cf_decode_const_literal(p[0], "bool")
+
+                            if ¬ cv.ok {
+                                return CfStmtResult { ok ← false, error ← cv.error }
+                            }
+
+                            if cv.code ≡ "true" {
+                                true_idx ← p[1] ↦ int ⊥ -1
+                            }
+                            else {
+                                false_idx ← p[1] ↦ int ⊥ -1
+                            }
+                        }
+                    }
+                }
+
+                let list<value> t_stmts ← cf_block_stmts(branches[true_idx])
+                let list<value> f_stmts ← cf_block_stmts(branches[false_idx])
+                let bool t_empty ← cf_is_empty_block(branches[true_idx])
+                let bool f_empty ← cf_is_empty_block(branches[false_idx])
+
+                if t_empty and f_empty {
+                    continue
+                }
+
+                mut bool has_join ← false
+                mut map<string, string> join_states ← empty
+                mut bool all_ret ← true
+
+                if t_empty and ¬ f_empty {
+                    cf_push(mut ctx, "if ¬ § {"(scrut.code))
+                    ctx.indent ← ctx.indent + 1
+                    ctx.returned ← false
+                    ctx.exited ← false
+                    cf_restore_life_map(mut ctx.states, entry_snap)
+                    let CfStmtResult fr ← cf_lower_stmts(mut ctx, f_stmts)
+                    ctx.indent ← ctx.indent - 1
+                    cf_push(mut ctx, "}")
+
+                    if ¬ fr.ok {
+                        return fr
+                    }
+
+                    join_states ← cf_snapshot_copy(entry_snap)
+                    has_join ← true
+
+                    if ¬ ctx.returned and ¬ ctx.exited {
+                        cf_merge_life_map(mut join_states, cf_copy_life_map(ctx.states))
+                    }
+
+                    all_ret ← false
+                }
+                else {
+                    cf_push(mut ctx, "if § {"(scrut.code))
+                    ctx.indent ← ctx.indent + 1
+                    ctx.returned ← false
+                    ctx.exited ← false
+                    cf_restore_life_map(mut ctx.states, entry_snap)
+                    let CfStmtResult tr ← cf_lower_stmts(mut ctx, t_stmts)
+                    ctx.indent ← ctx.indent - 1
+                    cf_push(mut ctx, "}")
+
+                    if ¬ tr.ok {
+                        return tr
+                    }
+
+                    if ¬ ctx.returned and ¬ ctx.exited {
+                        join_states ← cf_copy_life_map(ctx.states)
+                        has_join ← true
+                    }
+
+                    if ¬ ctx.returned {
+                        all_ret ← false
+                    }
+
+                    if ¬ f_empty {
+                        cf_push(mut ctx, "else {")
+                        ctx.indent ← ctx.indent + 1
+                        ctx.returned ← false
+                        ctx.exited ← false
+                        cf_restore_life_map(mut ctx.states, entry_snap)
+                        let CfStmtResult fr ← cf_lower_stmts(mut ctx, f_stmts)
+                        ctx.indent ← ctx.indent - 1
+                        cf_push(mut ctx, "}")
+
+                        if ¬ fr.ok {
+                            return fr
+                        }
+
+                        if ¬ ctx.returned and ¬ ctx.exited {
+                            if ¬ has_join {
+                                join_states ← cf_copy_life_map(ctx.states)
+                                has_join ← true
+                            }
+                            else {
+                                cf_merge_life_map(mut join_states, cf_copy_life_map(ctx.states))
+                            }
+                        }
+
+                        if ¬ ctx.returned {
+                            all_ret ← false
+                        }
+                    }
+                    else {
+                        if ¬ has_join {
+                            join_states ← cf_snapshot_copy(entry_snap)
+                            has_join ← true
+                        }
+                        else {
+                            for from entry_snap at [ek] let elife {
+                                if join_states.has(ek) {
+                                    join_states[ek] ← cf_join_life(join_states[ek], elife)
+                                }
+                                else {
+                                    join_states[ek] ← elife
+                                }
+                            }
+                        }
+
+                        all_ret ← false
+                    }
+                }
+
+                if has_join {
+                    cf_restore_life_map(mut ctx.states, join_states)
+                    ctx.returned ← false
+                    ctx.exited ← false
+                }
+                else {
+                    ctx.returned ← all_ret
+                    ctx.exited ← ¬ all_ret
+                }
+
+                continue
+            }
+
+            # General integer / char SwitchInt -> group values by target_idx and emit Faber `switch`
+            mut list<CfArmGroup> groups ← []
+            mut map<string, int> group_pos ← empty
+
+            for from pairs let pair {
+                if pair ⊨ list<value> {
+                    let list<value> p ← pair ↦ list<value> ⊥ []
+
+                    if p.length() ≽ 2 and p[1] ⊨ int {
+                        let CfExprResult cv ← cf_decode_const_literal(p[0], scrut.ty)
+
+                        if ¬ cv.ok {
+                            return CfStmtResult { ok ← false, error ← cv.error }
+                        }
+
+                        let int tidx ← p[1] ↦ int ⊥ -1
+                        let string tkey ← cf_id_key(tidx)
+
+                        if group_pos.has(tkey) {
+                            groups[group_pos[tkey]].literals.append(cv.code)
+                        }
+                        else {
+                            group_pos[tkey] ← groups.length()
+                            groups.append(CfArmGroup { target_idx ← tidx, literals ← [cv.code] })
+                        }
+                    }
+                }
+            }
+
+            ctx.switch_arm_count ← ctx.switch_arm_count + groups.length()
+            mut bool has_join ← false
+            mut map<string, string> join_states ← empty
+            mut bool all_ret ← true
+            cf_push(mut ctx, "switch § {"(scrut.code))
+            ctx.indent ← ctx.indent + 1
+
+            for from groups let g {
+                cf_push(mut ctx, "case § {"(g.literals.join(", ")))
+                ctx.indent ← ctx.indent + 1
+                ctx.returned ← false
+                ctx.exited ← false
+                cf_restore_life_map(mut ctx.states, entry_snap)
+                let CfStmtResult ar ← cf_lower_stmts(mut ctx, cf_block_stmts(branches[g.target_idx]))
+                ctx.indent ← ctx.indent - 1
+                cf_push(mut ctx, "}")
+
+                if ¬ ar.ok {
+                    return ar
+                }
+
+                if ¬ ctx.returned and ¬ ctx.exited {
+                    if ¬ has_join {
+                        join_states ← cf_copy_life_map(ctx.states)
+                        has_join ← true
+                    }
+                    else {
+                        cf_merge_life_map(mut join_states, cf_copy_life_map(ctx.states))
+                    }
+                }
+
+                if ¬ ctx.returned {
+                    all_ret ← false
+                }
+            }
+
+            if fb_idx ≽ 0 and fb_idx ≺ branches.length() and ¬ cf_is_unreachable_block(branches[fb_idx]) {
+                cf_push(mut ctx, "default {")
+                ctx.indent ← ctx.indent + 1
+                ctx.returned ← false
+                ctx.exited ← false
+                cf_restore_life_map(mut ctx.states, entry_snap)
+                let CfStmtResult fbr ← cf_lower_stmts(mut ctx, cf_block_stmts(branches[fb_idx]))
+                ctx.indent ← ctx.indent - 1
+                cf_push(mut ctx, "}")
+
+                if ¬ fbr.ok {
+                    return fbr
+                }
+
+                if ¬ ctx.returned and ¬ ctx.exited {
+                    if ¬ has_join {
+                        join_states ← cf_copy_life_map(ctx.states)
+                        has_join ← true
+                    }
+                    else {
+                        cf_merge_life_map(mut join_states, cf_copy_life_map(ctx.states))
+                    }
+                }
+
+                if ¬ ctx.returned {
+                    all_ret ← false
+                }
+            }
+
+            ctx.indent ← ctx.indent - 1
+            cf_push(mut ctx, "}")
+
+            if has_join {
+                cf_restore_life_map(mut ctx.states, join_states)
+                ctx.returned ← false
+                ctx.exited ← false
+            }
+            else {
+                ctx.returned ← all_ret
+                ctx.exited ← ¬ all_ret
+            }
+
+            continue
+        }
+
+        return CfStmtResult { ok ← false, error ← cf_err(REASON_UNSUPPORTED_STMT, ctx.fn_path, "unsupported structured statement node") }
+    }
+
+    return CfStmtResult { ok ← true, error ← null }
+}
+
+fn cf_emit_wrap_helper(mut list<string> buf, string wname, string spec) → void {
+    let list<string> parts ← spec.split(":")
+
+    if parts.length() ≽ 2 {
+        let string op ← parts[0]
+        let string ty ← parts[1]
+        mut string glyph ← "+"
+
+        if op ≡ "sub" {
+            glyph ← "-"
+        }
+        elif op ≡ "mul" {
+            glyph ← "*"
+        }
+
+        buf.append("fn §(§ a, § b) → § {"(wname, ty, ty, ty))
+        buf.append("    let wrapping<§> r ← a § b"(ty, glyph))
+        buf.append("    return r")
+        buf.append("}")
+        buf.append("")
+    }
+}
+
+fn cf_emit_enum_decl(mut list<string> buf, CfTypeInfo ti) → void {
+    buf.append("@ public")
+    buf.append("enum § {"(ti.faber_name))
+
+    for exclusive ti.variants.length() let i {
+        let string sep ← when i + 1 ≺ ti.variants.length() then "," else ""
+        buf.append("    §§"(ti.variants[i], sep))
+    }
+
+    buf.append("}")
+    buf.append("")
+}
+
+fn cf_emit_union_decl(mut list<string> buf, CfTypeInfo ti) → void {
+    buf.append("@ public")
+    buf.append("union § {"(ti.faber_name))
+
+    if ti.kind ≡ "result" {
+        buf.append("    Ok { § value },"(cf_faber_type_of_storage(ti.ok_type)))
+        buf.append("    Err { § error }"(ti.err_type))
+    }
+    else {
+        buf.append("    None,")
+        buf.append("    Some { § value }"(cf_faber_type_of_storage(ti.some_type)))
+    }
+
+    buf.append("}")
+    buf.append("")
+}
+
+fn cf_lower_single_fn(CfFunMeta meta, map<string, CfTypeInfo> types_by_id, map<string, CfFunMeta> funs_by_id, map<string, string> emitted_enums, map<string, string> emitted_unions, map<string, bool> needed_funs, map<string, string> needed_wrap) → CfBundleResult {
+    let value body_v ← value.get(meta.raw_decl, "body")
+
+    if body_v ⊭ map<string, value> {
+        return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← cf_err(REASON_MISSING_ITEM, meta.path, "function `§` has no structured body"(meta.path)) }
+    }
+
+    let value struct_v ← value.get(body_v, "Structured")
+
+    if struct_v ⊭ map<string, value> {
+        return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← cf_err(REASON_UNSUPPORTED_STMT, meta.path, "function `§` body is not Structured LLBC"(meta.path)) }
+    }
+
+    let value locals_obj ← value.get(struct_v, "locals")
+    let value arg_count_v ← value.get(locals_obj, "arg_count")
+    let value locals_list_v ← value.get(locals_obj, "locals")
+
+    if arg_count_v ⊭ int or locals_list_v ⊭ list<value> {
+        return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← cf_err(REASON_UNSUPPORTED_STMT, meta.path, "invalid locals table in `§`"(meta.path)) }
+    }
+
+    let int arg_count ← arg_count_v ↦ int ⊥ 0
+    let list<value> locals_list ← locals_list_v ↦ list<value> ⊥ []
+    mut map<string, CfLocalState> states ← empty
+    mut list<int> order ← []
+
+    for from locals_list let loc {
+        if loc ⊭ map<string, value> {
+            continue
+        }
+
+        let value idx_v ← value.get(loc, "index")
+
+        if idx_v ⊭ int {
+            continue
+        }
+
+        let int lid ← idx_v ↦ int ⊥ -1
+        let string lkey ← cf_id_key(lid)
+        let string ty ← cf_type_name_from_node(value.get(loc, "ty"), types_by_id)
+        mut string role ← "local"
+        mut string life ← "uninit"
+        mut string fname ← "l_§"(lid)
+
+        if lid ≡ 0 {
+            role ← "ret"
+            fname ← "l_ret"
+        }
+        elif lid ≽ 1 and lid ≼ arg_count {
+            role ← "param"
+            life ← "assigned"
+            fname ← "p_§"(lid)
+        }
+
+        states[lkey] ← CfLocalState { local_id ← lid, faber_name ← fname, role ← role, ty ← ty, life ← life, is_assigned ← role ≡ "param", is_read ← false }
+        order.append(lid)
+    }
+
+    let value body_blk ← value.get(struct_v, "body")
+    let list<value> top_stmts ← cf_block_stmts(body_blk)
+
+    # Pre-scan for nonlocal Break(d > 0) / Continue(d > 0) and depth bounds
+    let CfScanResult scan ← cf_scan_statements(top_stmts, 0, funs_by_id, meta.path)
+
+    if ¬ scan.ok {
+        return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← scan.error }
+    }
+
+    mut CfCtx ctx ← CfCtx { fn_path ← meta.path, return_ty ← meta.output_type, types_by_id ← types_by_id, funs_by_id ← funs_by_id, states ← states, local_order ← order, loop_frames ← [], pending_try ← empty, emitted_enums ← emitted_enums, emitted_unions ← emitted_unions, needed_funs ← needed_funs, needed_wrap ← needed_wrap, lines ← [], indent ← 1, returned ← false, exited ← false, has_multilevel_exit ← false, max_break_depth ← 0, max_continue_depth ← 0, switch_arm_count ← 0, try_count ← 0, needs_jump_vars ← scan.needs_jump }
+    let CfStmtResult body_res ← cf_lower_stmts(mut ctx, top_stmts)
+
+    if ¬ body_res.ok {
+        return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← body_res.error }
+    }
+
+    if ¬ ctx.returned {
+        return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← cf_err(REASON_MISSING_RETURN, meta.path, "function `§` may exit without returning a value"(meta.path)) }
+    }
+
+    mut list<string> param_sig ← []
+
+    for from order let lid {
+        let CfLocalState st ← ctx.states[cf_id_key(lid)]
+
+        if st.role ≡ "param" {
+            param_sig.append("§ §"(cf_faber_type_of_storage(st.ty), st.faber_name))
+        }
+    }
+
+    mut list<string> buf ← []
+    buf.append("@ public")
+    buf.append("fn §(§) → § {"(meta.short_name, param_sig.join(", "), cf_faber_type_of_storage(meta.output_type)))
+
+    if ctx.needs_jump_vars {
+        buf.append("    mut int cf_jump_kind ← 0")
+        buf.append("    mut int cf_jump_depth ← -1")
+    }
+
+    for from order let lid {
+        let CfLocalState st ← ctx.states[cf_id_key(lid)]
+
+        if st.role ≢ "param" and (st.is_assigned or st.is_read) {
+            if st.ty ≢ "unsupported" and st.ty ≢ "never" {
+                let CfTypeInfo ∪ none ti ← cf_find_type_by_faber_name(types_by_id, st.ty)
+
+                if ti ≢ null and ti.kind ≡ "control_flow" {
+                    continue
+                }
+
+                if ti ≢ null and ti.kind ≡ "unit_enum" {
+                    ctx.emitted_enums[ti.faber_name] ← cf_id_key(ti.def_id)
+                }
+                elif ti ≢ null and (ti.kind ≡ "result" or ti.kind ≡ "option") {
+                    ctx.emitted_unions[ti.faber_name] ← cf_id_key(ti.def_id)
+                }
+
+                buf.append("    mut § § ← §"(cf_faber_type_of_storage(st.ty), st.faber_name, cf_default_value_for_type(st.ty, types_by_id)))
+            }
+        }
+    }
+
+    for from ctx.lines let line {
+        buf.append(line)
+    }
+
+    buf.append("}")
+    buf.append("")
+    let CfFnSummary summary ← CfFnSummary { name ← meta.short_name, has_multilevel_exit ← ctx.has_multilevel_exit, max_break_depth ← ctx.max_break_depth, max_continue_depth ← ctx.max_continue_depth, switch_arm_count ← ctx.switch_arm_count, try_count ← ctx.try_count, return_type ← meta.output_type }
+    return CfBundleResult { ok ← true, faber_source ← buf.join("\n"), exported_names ← [meta.short_name], summaries ← [summary], error ← null }
+}
+
+@ public
+fn lower_control_flow_bundle(value llbc_doc, list<string> roots) → CfBundleResult {
+    let value translated ← value.get(llbc_doc, "translated")
+
+    if translated ⊭ map<string, value> {
+        return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← cf_err(REASON_MISSING_ITEM, null, "LLBC document missing `translated` object") }
+    }
+
+    let map<string, CfTypeInfo> types_by_id ← cf_parse_type_table(translated)
+    let map<string, CfFunMeta> funs_by_id ← cf_parse_fun_table(translated, types_by_id)
+    mut list<string> queue ← []
+    mut map<string, bool> queued ← empty
+    mut list<string> exported ← []
+
+    for from roots let root {
+        let CfFunMeta ∪ none fm ← cf_find_fun_by_root(funs_by_id, root)
+
+        if fm ≡ null {
+            return CfBundleResult { ok ← false, faber_source ← "", exported_names ← [], summaries ← [], error ← cf_err(REASON_MISSING_ITEM, root, "requested root function `§` not found in LLBC"(root)) }
+        }
+
+        let string fkey ← cf_id_key(fm.def_id)
+
+        if ¬ queued.has(fkey) {
+            queued[fkey] ← true
+            queue.append(fkey)
+            exported.append(fm.short_name)
+        }
+    }
+
+    let map<string, string> emitted_enums ← empty
+    let map<string, string> emitted_unions ← empty
+    let map<string, bool> needed_funs ← empty
+    let map<string, string> needed_wrap ← empty
+    mut list<string> fn_blocks ← []
+    mut list<CfFnSummary> summaries ← []
+    mut int qidx ← 0
+
+    for ∞ {
+        if qidx ≽ queue.length() {
+            break
+        }
+
+        let string fkey ← queue[qidx]
+        qidx ← qidx + 1
+        let CfFunMeta fm ← funs_by_id[fkey]
+        let CfBundleResult one ← cf_lower_single_fn(fm, types_by_id, funs_by_id, emitted_enums, emitted_unions, needed_funs, needed_wrap)
+
+        if ¬ one.ok {
+            return one
+        }
+
+        fn_blocks.append(one.faber_source)
+
+        for from one.summaries let sm {
+            summaries.append(sm)
+        }
+
+        for from needed_funs at [nkey] {
+            if ¬ queued.has(nkey) {
+                queued[nkey] ← true
+                queue.append(nkey)
+            }
+        }
+    }
+
+    mut list<string> buf ← []
+    buf.append("+++ toml")
+    buf.append(«locale = "en"»)
+    buf.append("")
+    buf.append("+++ faber")
+    buf.append("# Generated by charon-import lower_control_flow (Issue #662).")
+    buf.append("")
+
+    for from types_by_id at [mk] let ti {
+        if ti.kind ≡ "unit_enum" and emitted_enums.has(ti.faber_name) {
+            cf_emit_enum_decl(mut buf, ti)
+        }
+    }
+
+    for from types_by_id at [mk] let ti {
+        if (ti.kind ≡ "result" or ti.kind ≡ "option") and emitted_unions.has(ti.faber_name) {
+            cf_emit_union_decl(mut buf, ti)
+        }
+    }
+
+    for from needed_wrap at [wname] let spec {
+        cf_emit_wrap_helper(mut buf, wname, spec)
+    }
+
+    for from fn_blocks let blk {
+        buf.append(blk)
+    }
+
+    return CfBundleResult { ok ← true, faber_source ← buf.join("\n"), exported_names ← exported, summaries ← summaries, error ← null }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+test "lower_control_flow_bundle rejects invalid char literal in SwitchInt" {
+    let string raw ← «{"translated":{"type_decls":[],"fun_decls":[{"Ok":{"def_id":0,"item_meta":{"name":{"Untagged":{"parent":null,"elem":{"Ident":["bad_char",0]}}}},"signature":{"inputs":[{"Untagged":{"Scalar":"Char"}}],"output":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},"body":{"Structured":{"locals":{"arg_count":1,"locals":[{"index":0,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"index":1,"ty":{"Untagged":{"Scalar":"Char"}}}]},"body":{"statements":[{"kind":{"Switch":{"data":{"scrutinee":{"Value":{"Copy":[{"kind":{"Local":1}}]}},"branches":[[{"Untagged":{"kind":{"Char":"ab"}}},0]],"fallback":1},"branches":[{"statements":[{"kind":{"Assign":[{"kind":{"Local":0}},{"Use":[{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","1"]}}}}}]}]}},{"kind":"Return"}]},{"statements":[{"kind":{"Assign":[{"kind":{"Local":0}},{"Use":[{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","0"]}}}}}]}]}},{"kind":"Return"}]}]}}}]}}}}}]}}»
+    do {
+        let json doc ← json_codec.parse(raw)
+        let CfBundleResult res ← lower_control_flow_bundle(doc ↦ value, ["bad_char"])
+        assert ¬ res.ok
+        assert res.error ≢ null
+        assert res.error.reason ≡ REASON_INVALID_CHAR_LITERAL
+    }
+    catch err {
+        assert false
+    }
+}
+
+test "lower_control_flow_bundle rejects missing translated object" {
+    mut map<string, value> empty_doc ← empty
+    let CfBundleResult res ← lower_control_flow_bundle(empty_doc ↦ value, ["foo"])
+    assert ¬ res.ok
+    assert res.error ≢ null
+    assert res.error.reason ≡ REASON_MISSING_ITEM
+}
