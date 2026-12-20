@@ -244,3 +244,44 @@ fn wide_conversion_overlapping_store() {
         }
     }
 }
+
+#[test]
+fn wide_conversion_from_i128_widening_extension() {
+    for bits in [129_u16, 192, 193, 256] {
+        let count = core_limbs::limb_count(bits);
+        for value in [
+            i128::MIN,
+            i128::MIN + 1,
+            -(1_i128 << 95),
+            -1,
+            0,
+            1_i128 << 95,
+            i128::MAX,
+        ] {
+            let raw = value.cast_unsigned();
+            for (signed, is_bits) in [(true, false), (false, false), (false, true), (true, true)] {
+                let mut slot = [0xAAAA_AAAA_AAAA_AAAA_u64; 5];
+                unsafe {
+                    __faber_clif_v1_wide_limbs_from_i128(
+                        std::ptr::null(),
+                        slot.as_mut_ptr().cast(),
+                        raw as i64,
+                        (raw >> 64) as i64,
+                        i32::from(bits),
+                        i32::from(signed),
+                        i32::from(is_bits),
+                    );
+                }
+                let expected = if !is_bits && signed {
+                    core_limbs::limbs_from_i128_buf(value, bits).to_vec()
+                } else {
+                    let mut limbs = vec![0_u64; count];
+                    limbs[0] = raw as u64;
+                    limbs[1] = (raw >> 64) as u64;
+                    limbs
+                };
+                assert_slot(&slot, bits, signed, is_bits, &expected);
+            }
+        }
+    }
+}
