@@ -618,6 +618,17 @@ fn publish_after_cold_prepare_checked(
     )
     .map_err(|err| err.to_string())?;
     phase_counts::record_ir_cache_published();
+    let (adm_written, adm_deduped, adm_replaced) = match &result.admission_blob_outcome {
+        radix::program::ir_cache::BlobPublishOutcome::Published { .. } => (1u64, 0u64, 0u64),
+        radix::program::ir_cache::BlobPublishOutcome::AlreadyPresent { .. } => (0u64, 1u64, 0u64),
+        radix::program::ir_cache::BlobPublishOutcome::ReplacedCorrupt { .. } => (1u64, 0u64, 1u64),
+    };
+    let blobs_written = (result.module_blob_stats.published
+        + result.module_blob_stats.replaced_corrupt) as u64
+        + adm_written;
+    let blobs_deduped = result.module_blob_stats.already_present as u64 + adm_deduped;
+    let blobs_replaced_corrupt = result.module_blob_stats.replaced_corrupt as u64 + adm_replaced;
+    phase_counts::record_ir_cache_blobs(blobs_written, blobs_deduped, blobs_replaced_corrupt);
     Ok(result)
 }
 
