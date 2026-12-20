@@ -44,7 +44,7 @@ struct PackageKirCacheRequest {
 /// mapped. The front-end identity is the caller's, so the document carries the
 /// selected profile's complete target descriptor, not the compiler's host target.
 ///
-/// CLI callers that want opt-in caching must resolve the mode once at command
+/// CLI callers that want IR caching must resolve the mode once at command
 /// dispatch and call [`emit_documents_with_cache_mode`].
 ///
 /// # Errors

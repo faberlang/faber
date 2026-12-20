@@ -18,8 +18,6 @@ use radix::program::ir_cache::{
 };
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const INTERNAL_MAX_BYTES_ENV: &str = "FABER_INTERNAL_TEST_IR_CACHE_MAX_BYTES";
 
 fn write_wasm_plugin(dir: &Path, launch_log: Option<&Path>, extra_body: &str) {
@@ -84,8 +82,6 @@ fn faber_cmd(plugin_dir: &Path) -> Command {
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd.env_remove(INTERNAL_MAX_BYTES_ENV);
     cmd
 }
@@ -239,16 +235,16 @@ fn cache_cli_replaces_clean_and_absent_store_stays_read_only() {
         .unwrap();
     assert!(!old_clean.status.success());
 
-    // Default build with FABER_IR_CACHE unset remains opt-in and creates no cache store.
+    // Bypass build with --no-ir-cache creates no cache store.
     let build = faber_cmd(&plugin_dir)
-        .args(["build", "--target", "wasm", "--out-dir"])
+        .args(["build", "--target", "wasm", "--no-ir-cache", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
         .output()
         .unwrap();
     assert!(
         build.status.success(),
-        "default build failed: {}",
+        "bypass build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
     assert!(!cache_root(&pkg).exists());
@@ -304,7 +300,6 @@ fn cache_clean_removes_all_disposable_v2_and_legacy_v1_without_touching_sources_
 
     // Cold cached build populates both IR store and outputs/.
     let build1 = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["build", "--target", "wasm", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
@@ -392,7 +387,6 @@ fn cache_clean_removes_all_disposable_v2_and_legacy_v1_without_touching_sources_
 
     // Next cached build must miss and re-launch the emitter plugin.
     let build2 = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["build", "--target", "wasm", "--out-dir"])
         .arg(dir.path().join("out2"))
         .arg(&pkg)
@@ -421,7 +415,6 @@ fn cache_clean_reports_busy_nonzero_when_reader_holds_lock_then_reclaims_after_r
     // Cold build (fast plugin) populates both IR store and outputs/.
     write_wasm_plugin(&plugin_dir, None, "");
     let cold = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["build", "--target", "wasm", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
@@ -448,7 +441,6 @@ fn cache_clean_reports_busy_nonzero_when_reader_holds_lock_then_reclaims_after_r
     let out_warm = dir.path().join("out-warm");
     let reader = std::thread::spawn(move || {
         faber_cmd(&plugin_dir_clone)
-            .env(IR_CACHE_ENV, "1")
             .env(PHASE_COUNTS_ENV, &counts_clone)
             .args(["build", "--target", "wasm", "--out-dir"])
             .arg(&out_warm)
@@ -582,7 +574,6 @@ fn cache_doctor_validates_healthy_and_detects_corrupt_store() {
     write_minimal_package(&pkg);
 
     let build = faber_cmd(&plugin_dir)
-        .env(IR_CACHE_ENV, "1")
         .args(["build", "--target", "wasm", "--out-dir"])
         .arg(&out_dir)
         .arg(&pkg)
@@ -642,7 +633,6 @@ fn cache_clean_accepts_manifest_and_source_file_paths() {
         (pkg.join("src/main.fab"), "out2"),
     ] {
         let build = faber_cmd(&plugin_dir)
-            .env(IR_CACHE_ENV, "1")
             .args(["build", "--target", "wasm", "--out-dir"])
             .arg(dir.path().join(out_name))
             .arg(&pkg)
@@ -696,11 +686,7 @@ fn warm_hit_routes_perform_zero_cache_writes_even_on_read_only_v2_store() {
         vec!["test", pkg_str],
         vec!["run", pkg_str],
     ] {
-        let res = faber_cmd(&plugin_dir)
-            .env(IR_CACHE_ENV, "1")
-            .args(&args)
-            .output()
-            .unwrap();
+        let res = faber_cmd(&plugin_dir).args(&args).output().unwrap();
         assert!(
             res.status.success(),
             "seed {:?} failed: {}",
@@ -733,7 +719,6 @@ fn warm_hit_routes_perform_zero_cache_writes_even_on_read_only_v2_store() {
     ] {
         let counts_path = dir.path().join(format!("counts-writable-{label}.json"));
         let res = faber_cmd(&plugin_dir)
-            .env(IR_CACHE_ENV, "1")
             .env(PHASE_COUNTS_ENV, &counts_path)
             .args(&args)
             .output()
@@ -781,7 +766,6 @@ fn warm_hit_routes_perform_zero_cache_writes_even_on_read_only_v2_store() {
     ] {
         let counts_path = dir.path().join(format!("counts-ro-{label}.json"));
         let res = faber_cmd(&plugin_dir)
-            .env(IR_CACHE_ENV, "1")
             .env(PHASE_COUNTS_ENV, &counts_path)
             .args(&args)
             .output()

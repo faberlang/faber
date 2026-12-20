@@ -1,13 +1,11 @@
-//! Opt-in v1 IR cache exact-hit driver for reduced HIR-only Wasm package routes.
+//! Default-on v2 IR cache exact-hit driver for reduced HIR-only Wasm package routes.
 //!
 //! Integrates the existing verified cache primitives (`ir_cache::package_record`,
 //! `ir_cache::exact_hit`, `ir_cache::maintenance`, and `commands::ir_cache_transport`)
 //! into the external emitter CLI pipeline (`faber build` / `faber emit`):
 //!
-//! - **Opt-in & bypass:** Enabled only when `FABER_IR_CACHE` is set to a truthy value
-//!   (`"1"`, `"true"`, `"yes"`, `"on"`), and bypassed for both reads and writes when
-//!   `FABER_IR_CACHE_BYPASS` selects [`CacheControlMode::Bypass`]. When disabled or
-//!   bypassed, existing CLI behavior is untouched.
+//! - **Default-on & bypass:** Enabled by default on eligible routes and bypassed for both
+//!   reads and writes when `--no-ir-cache` selects [`CacheControlMode::Bypass`].
 //! - **Pre-preflight exact hit:** Runs after plugin discovery, capability/schema
 //!   negotiation, and initial output collision checks, and before `preflight_external_input`.
 //!   A verified hit stages a private [`PinnedTransportView`] (keeping the generation
@@ -18,7 +16,7 @@
 //!   `phase_counts`, and falls back to the ordinary cold path. Output collisions against
 //!   cached module or library interface paths are returned directly without invoking the
 //!   plugin.
-//! - **Fail-open publication:** After a cold opt-in eligible build/emit completes with
+//! - **Fail-open publication:** After a cold eligible build/emit completes with
 //!   exit status 0, zero errors, zero warnings, valid admission facts, and no mid-build
 //!   drift, the prepared module documents are published atomically. Read-only storage,
 //!   budget exhaustion, or other cache I/O failures never fail a valid build.
@@ -74,9 +72,6 @@ use super::ir_cache_transport::{
 };
 #[cfg(feature = "hir-fhir")]
 use super::phase_counts;
-
-#[cfg(test)]
-pub(super) use faber_cli::package::ir_cache_control::IR_CACHE_ENV_VAR;
 
 /// Default package version used when a package has no `faber.toml` manifest.
 pub(super) const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";

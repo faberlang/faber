@@ -14,10 +14,10 @@
 //! - The advisory lockfile `commit.lock` is never unlinked.
 //!
 //! Operator bypass and degraded-storage resilience are provided through [`CacheControlMode`]
-//! (configured via [`IR_CACHE_BYPASS_ENV_VAR`], `FABER_IR_CACHE_BYPASS=1`), [`StoreFaultPolicy`],
-//! [`FaultInjection`], and [`ManagedCache`]. Under [`StoreFaultPolicy::FailOpen`], read-only
-//! directories, budget exhaustion, and simulated or real write failures degrade cleanly to
-//! uncached execution without aborting compilation or corrupting existing store entries.
+//! (selected via `--no-ir-cache`), [`StoreFaultPolicy`], [`FaultInjection`], and
+//! [`ManagedCache`]. Under [`StoreFaultPolicy::FailOpen`], read-only directories, budget
+//! exhaustion, and simulated or real write failures degrade cleanly to uncached execution without
+//! aborting compilation or corrupting existing store entries.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -32,12 +32,6 @@ use super::{
     GenerationStoreError, HEAD_FILE_NAME, MergeConflictPolicy, PIN_EXTENSION, PINS_DIR_NAME,
     PayloadDigest, PayloadEncoding, PinnedGeneration, ReaderPin, Sha256Hex, TMP_DIR_NAME,
 };
-
-/// Environment variable that disables IR cache reads and writes for one invocation.
-///
-/// Accepted truthy bypass values (trimmed, ASCII case-insensitive): `"1"`, `"true"`, `"yes"`,
-/// `"on"`. Empty, unset, `"0"`, `"false"`, `"no"`, and `"off"` keep caching enabled.
-pub const IR_CACHE_BYPASS_ENV_VAR: &str = "FABER_IR_CACHE_BYPASS";
 
 /// Default maximum target byte size for [`StorageBudget`] (256 MiB).
 pub const DEFAULT_MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -149,29 +143,12 @@ pub enum CacheControlMode {
     /// fault policy.
     #[default]
     Enabled,
-    /// Forced bypass (`FABER_IR_CACHE_BYPASS=1` or explicit no-cache flag): neither reads nor
-    /// writes reusable cache state.
+    /// Forced bypass (explicit `--no-ir-cache` flag): neither reads nor writes reusable cache
+    /// state.
     Bypass,
 }
 
 impl CacheControlMode {
-    /// Resolve cache mode from [`IR_CACHE_BYPASS_ENV_VAR`] in the current process environment.
-    pub fn from_env() -> Self {
-        let value = std::env::var(IR_CACHE_BYPASS_ENV_VAR).ok();
-        Self::from_env_value(value.as_deref())
-    }
-
-    /// Resolve cache mode from an optional raw environment variable value.
-    ///
-    /// Recognized truthy bypass values (trimmed, ASCII case-insensitive): `"1"`, `"true"`,
-    /// `"yes"`, `"on"`. All other values leave caching enabled.
-    pub fn from_env_value(value: Option<&str>) -> Self {
-        match value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref() {
-            Some("1" | "true" | "yes" | "on") => Self::Bypass,
-            _ => Self::Enabled,
-        }
-    }
-
     /// Return `true` when cache reads are permitted.
     pub const fn allows_read(self) -> bool {
         matches!(self, Self::Enabled)
@@ -211,7 +188,7 @@ pub enum FaultInjection {
 /// Reason a [`ManagedCache`] operation bypassed or failed open to uncached execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CacheDegradationReason {
-    /// Caller or [`IR_CACHE_BYPASS_ENV_VAR`] selected [`CacheControlMode::Bypass`].
+    /// Caller selected [`CacheControlMode::Bypass`] (e.g. via `--no-ir-cache`).
     Bypassed,
     /// Persisting a payload would exceed [`StorageBudget::max_bytes`].
     BudgetExceeded {

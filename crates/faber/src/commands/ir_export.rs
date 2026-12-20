@@ -11,7 +11,7 @@
 //! Authored `.fab` source files and existing signed destinations are never modified or
 //! overwritten. Default `SignedInputPolicy::Refuse` rejects signed inputs unless the operator
 //! explicitly passes `--allow-unsigned-copy` (and signatures are never carried onto modified
-//! bytes). `FABER_IR_CACHE` remains opt-in and is never enabled or mutated here.
+//! bytes). The local IR cache is never mutated here.
 
 #[cfg(not(feature = "hir-fhir"))]
 use faber_cli::package;

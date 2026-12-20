@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const MOD: i64 = 1_000_000_007;
 
 struct MockPluginOpts<'a> {
@@ -41,8 +39,6 @@ fn faber_cmd(plugin_dir: &Path) -> Command {
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd
 }
 
@@ -55,11 +51,12 @@ fn run_emit_raw(
 ) -> (Output, serde_json::Value) {
     let mut cmd = faber_cmd(plugin_dir);
     cmd.env(PHASE_COUNTS_ENV, counts_path);
-    if use_cache {
-        cmd.env(IR_CACHE_ENV, "1");
+    cmd.args(["emit", "--target", "wasm", "--package"]);
+    if !use_cache {
+        cmd.arg("--no-ir-cache");
     }
     let out = cmd
-        .args(["emit", "--target", "wasm", "--package", "--library-home"])
+        .arg("--library-home")
         .arg(vendor_home)
         .arg(pkg)
         .output()

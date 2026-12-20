@@ -1,7 +1,7 @@
-//! Live CLI differential tests for G2 imported template & default tracking in `FABER_IR_CACHE=1`
-//! (`#346`, `#602`).
+//! Live CLI differential tests for G2 imported template & default tracking in default-on IR
+//! caching (`#346`, `#602`).
 //!
-//! Compares `FABER_IR_CACHE=1` against `FABER_IR_CACHE_BYPASS=1` and `--no-ir-cache` across:
+//! Compares default-on caching against `--no-ir-cache` across:
 //! 1. Warm exact hit on a package with imported generic functions and defaults.
 //! 2. Mutating a private helper called transitively by an imported generic template:
 //!    invalidates the template consumer while keeping ordinary callers skipped.
@@ -17,8 +17,6 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 
 fn write_wasm_plugin(dir: &Path) {
     let descriptor = format!(
@@ -39,8 +37,6 @@ fn faber_cmd(plugin_dir: &Path) -> Command {
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd
 }
 
@@ -63,15 +59,8 @@ fn run_emit(
     cmd.env(PHASE_COUNTS_ENV, counts_path);
     cmd.args(["emit", "--target", "wasm", "--package"]);
     match mode {
-        CacheMode::Enabled => {
-            cmd.env(IR_CACHE_ENV, "1");
-        }
-        CacheMode::EnvBypass => {
-            cmd.env(IR_CACHE_ENV, "1");
-            cmd.env(IR_CACHE_BYPASS_ENV, "1");
-        }
-        CacheMode::FlagBypass => {
-            cmd.env(IR_CACHE_ENV, "1");
+        CacheMode::Enabled => {}
+        CacheMode::EnvBypass | CacheMode::FlagBypass => {
             cmd.arg("--no-ir-cache");
         }
     }
@@ -223,7 +212,7 @@ functio ordinary_add(numerus a, numerus b) → numerus {
         ],
     );
 
-    // Run 1: Cold publish with FABER_IR_CACHE=1.
+    // Run 1: Cold publish (default-on).
     let (_out1, c1) = run_emit(&plugin_dir, &pkg, &d1, &counts, CacheMode::Enabled);
     assert_eq!(
         ir_count(&c1, "generations_published"),
@@ -296,7 +285,7 @@ functio ordinary_add(numerus a, numerus b) → numerus {
         "expected ordinary_consumer transport blob reused: {c3}"
     );
 
-    // Differential parity against FABER_IR_CACHE_BYPASS=1.
+    // Differential parity against `--no-ir-cache`.
     let (_out4, _c4) = run_emit(
         &plugin_dir,
         &pkg,
@@ -492,7 +481,7 @@ fn computed_struct_key_and_conservative_miss_force_cold_path_with_zero_false_hit
         .join(format!("{}.blob", deps_digest.sha256));
     fs::write(&blob_path, miss_pkg.to_canonical_json().unwrap()).unwrap();
 
-    // 3. Re-running with FABER_IR_CACHE=1 MUST take the cold path cleanly with 0 false hits.
+    // 3. Re-running with default caching MUST take the cold path cleanly with 0 false hits.
     let (_o2, c2) = run_emit(&plugin_dir, &pkg, &d2, &counts, CacheMode::Enabled);
     assert_eq!(
         ir_count(&c2, "exact_hits"),

@@ -2372,8 +2372,8 @@ fn is_permissive_check_diagnostic(diag: &radix::module::diagnostics::Diagnostic)
     )
 }
 
-/// Optional callback replacing package diagnostic preflight during `faber run` (used for opt-in
-/// `FABER_IR_CACHE=1` preflight reuse).
+/// Optional callback replacing package diagnostic preflight during `faber run` (used for IR
+/// cache preflight reuse).
 pub type RunPreflightHook = dyn Fn(
     &radix::module::Config,
     &Path,

@@ -1,4 +1,4 @@
-//! End-to-end live CLI verification of `FABER_IR_CACHE=1 faber build --target clif` (#610).
+//! End-to-end live CLI verification of default-on `faber build --target clif` IR caching (#610).
 #![cfg(all(feature = "mir-clif", feature = "prebuilt-clif-runtime"))]
 
 use std::collections::BTreeMap;
@@ -6,8 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const STORE_REL: &str = "target/faber/ir/v2";
 
 fn snapshot_tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -68,14 +66,9 @@ fn build_and_run_clif(
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
     cmd.current_dir(pkg_root)
         .args(["build", "--target", "clif", "-o"])
-        .arg(out_dir)
-        .env_remove(IR_CACHE_ENV)
-        .env_remove(IR_CACHE_BYPASS_ENV);
-    if let Some(value) = ir_cache {
-        cmd.env(IR_CACHE_ENV, value);
-    }
-    if let Some(value) = bypass {
-        cmd.env(IR_CACHE_BYPASS_ENV, value);
+        .arg(out_dir);
+    if ir_cache.is_none() || bypass.is_some() {
+        cmd.arg("--no-ir-cache");
     }
     let build = cmd.output().expect("spawn faber build --target clif");
     assert!(
@@ -254,7 +247,7 @@ fn clif_build_ir_cache_opt_out_bypass_cold_warm_mixed_and_corrupt_recovery() {
     let store = pkg.join(STORE_REL);
     write_diamond_package(&pkg, "diamond", "item.base * 2");
 
-    // 1. Default build (FABER_IR_CACHE unset): zero store created.
+    // 1. Clean build (--no-ir-cache): zero store created.
     let clean_v1 = build_and_run_clif(
         &pkg,
         &temp.path().join("out-clean-v1"),
@@ -264,10 +257,10 @@ fn clif_build_ir_cache_opt_out_bypass_cold_warm_mixed_and_corrupt_recovery() {
     );
     assert!(
         !store.exists(),
-        "default CLIF build must not create IR cache store"
+        "bypassed CLIF build must not create IR cache store"
     );
 
-    // 2. Bypassed build (FABER_IR_CACHE=1 + FABER_IR_CACHE_BYPASS=1): zero store created.
+    // 2. Explicit --no-ir-cache build: zero store created.
     let bypassed = build_and_run_clif(
         &pkg,
         &temp.path().join("out-bypass"),
@@ -281,7 +274,7 @@ fn clif_build_ir_cache_opt_out_bypass_cold_warm_mixed_and_corrupt_recovery() {
         "bypassed CLIF build must not create IR cache store"
     );
 
-    // 3. Cold publish (FABER_IR_CACHE=1): store created with blobs matching 3 sibling modules.
+    // 3. Cold publish (default-on): store created with blobs matching 3 sibling modules.
     let cold = build_and_run_clif(
         &pkg,
         &temp.path().join("out-cold"),
@@ -292,7 +285,7 @@ fn clif_build_ir_cache_opt_out_bypass_cold_warm_mixed_and_corrupt_recovery() {
     assert_eq!(cold, clean_v1);
     assert!(
         store.is_dir(),
-        "FABER_IR_CACHE=1 must create target/faber/ir/v1"
+        "default CLIF build must create target/faber/ir/v2"
     );
     let cold_blobs = find_blob_files(&store);
     assert_eq!(
@@ -302,7 +295,7 @@ fn clif_build_ir_cache_opt_out_bypass_cold_warm_mixed_and_corrupt_recovery() {
     );
     let cold_snapshot = snapshot_tree(&store);
 
-    // 4. Warm repeat (FABER_IR_CACHE=1): exact same store state (no new blobs or generations).
+    // 4. Warm repeat (default-on): exact same store state (no new blobs or generations).
     let warm = build_and_run_clif(
         &pkg,
         &temp.path().join("out-warm"),
@@ -540,18 +533,14 @@ main {
 
     let uncached = Command::new(env!("CARGO_BIN_EXE_faber"))
         .current_dir(&pkg)
-        .args(["build", "--target", "clif", "-o"])
+        .args(["build", "--target", "clif", "--no-ir-cache", "-o"])
         .arg(temp.path().join("out-uncached"))
-        .env_remove(IR_CACHE_ENV)
-        .env_remove(IR_CACHE_BYPASS_ENV)
         .output()
         .expect("spawn uncached kernel build");
     let cached = Command::new(env!("CARGO_BIN_EXE_faber"))
         .current_dir(&pkg)
         .args(["build", "--target", "clif", "-o"])
         .arg(temp.path().join("out-cached"))
-        .env(IR_CACHE_ENV, "1")
-        .env_remove(IR_CACHE_BYPASS_ENV)
         .output()
         .expect("spawn cached kernel build");
     assert!(!uncached.status.success());

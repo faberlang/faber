@@ -17,7 +17,7 @@ Measures:
   3. Interleaved writer-only (Rust analysis + encode + staging) vs reader/emitter-only
      (standalone `faber-emit-wasm emit <captured_dir>`) time and peak RSS breakdown
   4. Warm/edit/invalidation scenarios where implemented (`compact` with
-     `FABER_IR_CACHE=1`), while explicitly recording unavailable modes (BFAB
+     default-on IR cache), while explicitly recording unavailable modes (BFAB
      persistent cache gated on H7 #356; per-module incremental transport in
      progress under F1 #338)
   5. Transparent evidence-backed SHIP / REVISE / STOP verdict
@@ -56,7 +56,6 @@ import bench_package_hir_scale as base  # noqa: E402
 
 SCHEMA_VERSION = 1
 EXPERIMENTAL_BFAB_ENV = "FABER_EXPERIMENTAL_BFAB"
-IR_CACHE_ENV = "FABER_IR_CACHE"
 PHASE_COUNTS_ENV = "FABER_PHASE_COUNTS_PATH"
 WALL_WIN_RATIO = 0.95
 RSS_WIN_RATIO = 0.95
@@ -157,11 +156,7 @@ def make_mode_env(
         env[EXPERIMENTAL_BFAB_ENV] = "1"
     else:
         env.pop(EXPERIMENTAL_BFAB_ENV, None)
-    if enable_ir_cache:
-        env[IR_CACHE_ENV] = "1"
-    else:
-        env.pop(IR_CACHE_ENV, None)
-    env.pop("FABER_IR_CACHE_BYPASS", None)
+    _ = enable_ir_cache
     if phase_counts_path is not None:
         env[PHASE_COUNTS_ENV] = str(phase_counts_path)
     else:
@@ -722,7 +717,7 @@ def _run_cache_lifecycle(
     skip_runtime: bool,
 ) -> dict[str, Any]:
     """Measure compact D4/D5 cache lifecycle and honestly record unavailable BFAB/incremental modes."""
-    print(f"\n=== WARM / EDIT / INVALIDATION ({profile_name}, compact FABER_IR_CACHE=1) ===", flush=True)
+    print(f"\n=== WARM / EDIT / INVALIDATION ({profile_name}, compact default-on IR cache) ===", flush=True)
     profile = base.NAMED_PROFILES[profile_name]
     result: dict[str, Any] = {
         "profile": profile.label,
@@ -972,7 +967,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         cl = report["cache_lifecycle"]
         lines.append(f"## Cache Lifecycle ({cl['profile']})")
         lines.append("")
-        lines.append("| Scenario (compact `FABER_IR_CACHE=1`) | Wall (s) | Conc RSS (MiB) | Preflight | Encoded | Hit | Miss | Published |")
+        lines.append("| Scenario (compact default-on IR cache) | Wall (s) | Conc RSS (MiB) | Preflight | Encoded | Hit | Miss | Published |")
         lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for k, rec in cl["compact_ir_cache"].items():
             lines.append(
@@ -998,7 +993,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-rss-gib", type=float, default=7.0, help="Concurrent PGID RSS abort cap (GiB)")
     parser.add_argument("--max-swap-delta-mib", type=float, default=256.0, help="Swap growth abort cap (MiB)")
     parser.add_argument("--timeout-s", type=float, default=240.0, help="Per-invocation timeout (s)")
-    parser.add_argument("--skip-cache", action="store_true", help="Skip compact FABER_IR_CACHE=1 lifecycle probe")
+    parser.add_argument("--skip-cache", action="store_true", help="Skip compact default-on IR cache lifecycle probe")
     parser.add_argument("--skip-runtime", action="store_true", help="Skip Node runtime execution verification")
     parser.add_argument("--json-out", type=pathlib.Path, help="Write full JSON report")
     parser.add_argument("--markdown-out", type=pathlib.Path, help="Write Markdown summary")

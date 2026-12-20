@@ -1,7 +1,7 @@
-//! End-to-end differential CLI tests for opt-in `FABER_IR_CACHE=1` package `faber check` (`#604`).
+//! End-to-end differential CLI tests for default-on package `faber check` IR caching (`#604`).
 //!
-//! Compares `FABER_IR_CACHE=1` against `--no-ir-cache` byte-for-byte on stdout, stderr, and exit
-//! codes with zero emitter plugins on `PATH`.
+//! Compares default `faber check` against `--no-ir-cache` byte-for-byte on stdout, stderr, and
+//! exit codes with zero emitter plugins on `PATH`.
 #![cfg(all(unix, feature = "hir-fhir"))]
 
 use std::fs;
@@ -9,8 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 
 fn faber_cmd(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
@@ -18,8 +16,6 @@ fn faber_cmd(home: &Path) -> Command {
     cmd.env("HOME", home);
     cmd.env("PATH", "/usr/bin:/bin");
     cmd.env_remove(PHASE_COUNTS_ENV);
-    cmd.env_remove(IR_CACHE_ENV);
-    cmd.env_remove(IR_CACHE_BYPASS_ENV);
     cmd
 }
 
@@ -32,16 +28,14 @@ fn run_check(
     counts_path: Option<&Path>,
 ) -> (Output, Option<serde_json::Value>) {
     let mut cmd = faber_cmd(home);
-    if use_cache {
-        cmd.env(IR_CACHE_ENV, "1");
-    }
-    if bypass_env {
-        cmd.env(IR_CACHE_BYPASS_ENV, "1");
-    }
     if let Some(counts) = counts_path {
         cmd.env(PHASE_COUNTS_ENV, counts);
     }
-    cmd.arg("check").args(extra_args).arg(pkg);
+    cmd.arg("check");
+    if (!use_cache || bypass_env) && !extra_args.contains(&"--no-ir-cache") {
+        cmd.arg("--no-ir-cache");
+    }
+    cmd.args(extra_args).arg(pkg);
     let output = cmd.output().unwrap();
     let counts = counts_path
         .filter(|path| path.is_file())
@@ -515,12 +509,12 @@ fn check_ir_cache_exclusions_bypass_standalone_stdin_lower_and_library() {
     fs::create_dir_all(lib_pkg.join("src")).unwrap();
     write_diamond_package(&pkg, 2, 0);
 
-    // 1. Default without `FABER_IR_CACHE` creates no cache.
+    // 1. `--no-ir-cache` creates no cache.
     let (default_out, _) = run_check(&home, &[], &pkg, false, false, None);
     assert_eq!(default_out.status.code(), Some(0));
     assert!(!check_cache_dir(&pkg).exists());
 
-    // 2. `--no-ir-cache` bypasses even when `FABER_IR_CACHE=1`.
+    // 2. Explicit `--no-ir-cache` bypasses and reports zero hits.
     let counts_bypass = dir.path().join("bypass.json");
     let (no_cache_out, no_cache_counts) = run_check(
         &home,
@@ -534,7 +528,7 @@ fn check_ir_cache_exclusions_bypass_standalone_stdin_lower_and_library() {
     assert!(!check_cache_dir(&pkg).exists());
     assert_eq!(no_cache_counts.unwrap()["ir_cache"]["exact_hits"], 0);
 
-    // 3. `FABER_IR_CACHE_BYPASS=1` bypasses even when `FABER_IR_CACHE=1`.
+    // 3. Repeated bypass stays uncached.
     let counts_env_bypass = dir.path().join("env_bypass.json");
     let (env_bypass_out, env_bypass_counts) =
         run_check(&home, &[], &pkg, true, true, Some(&counts_env_bypass));
@@ -559,7 +553,6 @@ fn check_ir_cache_exclusions_bypass_standalone_stdin_lower_and_library() {
     // 6. Stdin stays uncached.
     let mut stdin_cmd = faber_cmd(&home);
     stdin_cmd
-        .env(IR_CACHE_ENV, "1")
         .args(["check", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -590,7 +583,6 @@ fn check_ir_cache_exclusions_bypass_standalone_stdin_lower_and_library() {
     )
     .unwrap();
     let lib_out = faber_cmd(&home)
-        .env(IR_CACHE_ENV, "1")
         .args(["library", "check", "--library-home"])
         .arg(&lib_home)
         .arg("demo")

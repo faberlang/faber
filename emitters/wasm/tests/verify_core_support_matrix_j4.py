@@ -57,8 +57,6 @@ import verify_noop_milestone_d5 as d5  # noqa: E402
 SCHEMA_VERSION = 1
 CACHE_REL_ROOT = d5.CACHE_REL_ROOT
 PHASE_COUNTS_ENV = d5.PHASE_COUNTS_ENV
-IR_CACHE_ENV = d5.IR_CACHE_ENV
-IR_CACHE_BYPASS_ENV = d5.IR_CACHE_BYPASS_ENV
 
 DEFAULT_PROFILES = "2:2:16,m8,m12,m36"
 DEFAULT_REPEATS = 3
@@ -406,9 +404,12 @@ def _run_cmd_with_accounting(
     timeout_s: float,
 ) -> dict[str, Any]:
     run_env = dict(base_env)
-    run_env.pop(IR_CACHE_ENV, None)
-    run_env.pop(IR_CACHE_BYPASS_ENV, None)
-    run_env.update(cache_env)
+    no_ir_cache = bool(cache_env.get("__no_ir_cache"))
+    for k, v in cache_env.items():
+        if k != "__no_ir_cache":
+            run_env[k] = v
+    if no_ir_cache and "--no-ir-cache" not in cmd:
+        cmd = [*cmd, "--no-ir-cache"]
 
     before_src = snapshot_source_hashes(source_roots)
     before_store = d5.snapshot_cache_store(package_dir)
@@ -613,7 +614,7 @@ def run_incremental_matrix_for_profile(
             )
             by_scenario["clean"].append(clean_res)
 
-            cold_res = _run_build(p, v, out_dir, {IR_CACHE_ENV: "1"}, rep)
+            cold_res = _run_build(p, v, out_dir, {}, rep)
             cold_res["runtime_verified"] = _verify_diamond_node(
                 pathlib.Path(cold_res["wasm_path"]) if cold_res["wasm_path"] else None,
                 fstats.expected_checksum,
@@ -630,7 +631,7 @@ def run_incremental_matrix_for_profile(
             )
             by_scenario["cold"].append(cold_res)
 
-            warm_res = _run_build(p, v, out_dir, {IR_CACHE_ENV: "1"}, rep)
+            warm_res = _run_build(p, v, out_dir, {}, rep)
             warm_res["runtime_verified"] = _verify_diamond_node(
                 pathlib.Path(warm_res["wasm_path"]) if warm_res["wasm_path"] else None,
                 fstats.expected_checksum,
@@ -682,12 +683,12 @@ def run_incremental_matrix_for_profile(
             for sc_name, mutate_fn, expect_success in mutations:
                 mv, mp = _make_fresh_copy(f"r{rep}-{sc_name}")
                 # Seed baseline generation on this isolated copy (untimed setup).
-                seed = _run_build(mp, mv, ref_out, {IR_CACHE_ENV: "1"}, rep)
+                seed = _run_build(mp, mv, ref_out, {}, rep)
                 if seed["metrics"]["returncode"] != 0:
                     raise RuntimeError(f"seed build failed for {label}/{sc_name}: {seed['stderr']}")
                 mutate_fn(mp, mv)
                 # Timed cached incremental build.
-                cand = _run_build(mp, mv, out_dir, {IR_CACHE_ENV: "1"}, rep)
+                cand = _run_build(mp, mv, out_dir, {}, rep)
                 # Fresh clean oracle on the exact same mutated sources (separate copy without cache).
                 rv, rp = _make_fresh_copy(f"r{rep}-{sc_name}-ref")
                 mutate_fn(rp, rv)
@@ -821,9 +822,9 @@ def run_real_package(
             by_mode["clean"].append(clean_res)
 
             for mode_name, cache_env in (
-                ("cold", {IR_CACHE_ENV: "1"}),
-                ("warm_noop", {IR_CACHE_ENV: "1"}),
-                ("bypass", {IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"}),
+                ("cold", {}),
+                ("warm_noop", {}),
+                ("bypass", {"__no_ir_cache": "1"}),
             ):
                 if mode_name == "cold":
                     d5._clear_cache_store(dst_pkg)
@@ -970,13 +971,13 @@ def run_command_probes(
                 shutil.rmtree(dst)
             return _write_minimal_test_package(dst)
 
-        # 1. Default opt-out: build --target wasm --package (no FABER_IR_CACHE)
+        # 1. Default opt-out: build --target wasm --package (--no-ir-cache)
         pkg = _fresh_pkg("default-optout")
         out = root / "out-default"
         d5._clear_dir(out)
         res = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -987,23 +988,23 @@ def run_command_probes(
             passed=(res["metrics"]["returncode"] == 0 and not store_created and res["sources_unchanged"]),
             cache_hit=False, store_created=store_created, returncode=res["metrics"]["returncode"],
             sources_unchanged=res["sources_unchanged"],
-            detail="no target/faber/ir/v1 store created when FABER_IR_CACHE unset",
+            detail="no target/faber/ir/v1 store created when --no-ir-cache",
         )
 
-        # 2. build --target wasm --package (FABER_IR_CACHE=1) cold + warm
+        # 2. build --target wasm --package (default-on IR cache) cold + warm
         pkg = _fresh_pkg("build-wasm-pkg")
         out = root / "out-build-wasm-pkg"
         d5._clear_dir(out)
         _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         d5._clear_dir(out)
         warm = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1024,11 +1025,11 @@ def run_command_probes(
             detail="warm exact hit; 0 analyzed, 0 encoded, 0 blob rewrites; byte-exact .wasm",
         )
 
-        # 3. build --target wasm --package (FABER_IR_CACHE_BYPASS=1)
+        # 3. build --target wasm --package (--no-ir-cache)
         d5._clear_dir(out)
         byp = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1", IR_CACHE_BYPASS_ENV: "1"},
+            base_env=env, cache_env={"__no_ir_cache": "1"},
             package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
@@ -1049,7 +1050,7 @@ def run_command_probes(
             detail=f"last_miss_reason={bic.get('last_miss_reason')!r}; byte-exact .wasm",
         )
 
-        # 4. emit --target wasm --package (FABER_IR_CACHE=1) cold + warm
+        # 4. emit --target wasm --package (default-on IR cache) cold + warm
         pkg = _fresh_pkg("emit-wasm-pkg")
         emit_out = root / "out-emit-wasm-pkg"
         d5._clear_dir(emit_out)
@@ -1057,13 +1058,13 @@ def run_command_probes(
         warm_wasm = emit_out / "warm.wasm"
         cold_e = _run_cmd_with_accounting(
             cmd=[faber_path, "emit", "--target", "wasm", "--package", "-o", str(cold_wasm), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         warm_e = _run_cmd_with_accounting(
             cmd=[faber_path, "emit", "--target", "wasm", "--package", "-o", str(warm_wasm), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1101,14 +1102,14 @@ def run_command_probes(
         d5._clear_dir(out)
         s_clean = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "-o", str(out), str(single_standalone)],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[single_standalone], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         d5._clear_dir(out)
         s_cache = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "-o", str(out), str(single_standalone)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1132,13 +1133,13 @@ def run_command_probes(
         es_cache_wasm = emit_s_out / "cache.wasm"
         e_clean = _run_cmd_with_accounting(
             cmd=[faber_path, "emit", "--target", "wasm", "-o", str(es_clean_wasm), str(single_standalone)],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         e_cache = _run_cmd_with_accounting(
             cmd=[faber_path, "emit", "--target", "wasm", "-o", str(es_cache_wasm), str(single_standalone)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1172,7 +1173,7 @@ def run_command_probes(
         d5._clear_dir(out)
         old_res = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env_old, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env_old, cache_env={}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1198,7 +1199,7 @@ def run_command_probes(
         d5._clear_dir(out)
         sm = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env_bad_schema, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env_bad_schema, cache_env={}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1222,7 +1223,7 @@ def run_command_probes(
         d5._clear_dir(out)
         _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1233,7 +1234,7 @@ def run_command_probes(
         d5._clear_dir(out)
         heal = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1258,7 +1259,7 @@ def run_command_probes(
         d5._clear_dir(out)
         wb = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "--library-home", str(wp_vendor), "-o", str(out), str(wp_pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=wp_pkg, source_roots=[wp_pkg, wp_vendor], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=wp_pkg, source_roots=[wp_pkg, wp_vendor], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1283,7 +1284,7 @@ def run_command_probes(
         d5._clear_dir(out)
         cp = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "-t", "clif", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1292,14 +1293,14 @@ def run_command_probes(
             passed=(cp["store_delta"]["store_total_bytes_after"] == 0 and cp["sources_unchanged"]),
             cache_hit=False, store_created=(cp["store_delta"]["store_total_bytes_after"] > 0),
             returncode=cp["metrics"]["returncode"], sources_unchanged=cp["sources_unchanged"],
-            detail="no IR cache store created; clif path unaffected by FABER_IR_CACHE",
+            detail="no IR cache store created; clif path unaffected by IR cache",
         )
 
         # 12. build --target clif (standalone)
         d5._clear_dir(out)
         cs = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "-t", "clif", "-o", str(out), str(single_standalone)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1308,20 +1309,20 @@ def run_command_probes(
             passed=(cs["store_delta"]["store_total_bytes_after"] == 0 and cs["sources_unchanged"]),
             cache_hit=False, store_created=(cs["store_delta"]["store_total_bytes_after"] > 0),
             returncode=cs["metrics"]["returncode"], sources_unchanged=cs["sources_unchanged"],
-            detail="no IR cache store created; clif path unaffected by FABER_IR_CACHE",
+            detail="no IR cache store created; clif path unaffected by IR cache",
         )
 
         # 13. check (package)
         pkg = _fresh_pkg("check-pkg")
         ck_clean = _run_cmd_with_accounting(
             cmd=[faber_path, "check", str(pkg / "src/main.fab")],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[pkg], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         ck_cache = _run_cmd_with_accounting(
             cmd=[faber_path, "check", str(pkg / "src/main.fab")],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1342,13 +1343,13 @@ def run_command_probes(
         # 14. check (standalone)
         cks_clean = _run_cmd_with_accounting(
             cmd=[faber_path, "check", str(single_standalone)],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         cks_cache = _run_cmd_with_accounting(
             cmd=[faber_path, "check", str(single_standalone)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[single_standalone], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1370,13 +1371,13 @@ def run_command_probes(
         pkg = _fresh_pkg("test-pkg")
         tp_clean = _run_cmd_with_accounting(
             cmd=[faber_path, "test", str(pkg / "src/main.fab")],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[pkg], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         tp_cache = _run_cmd_with_accounting(
             cmd=[faber_path, "test", str(pkg / "src/main.fab")],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1390,7 +1391,7 @@ def run_command_probes(
             ),
             cache_hit=False, store_created=(tp_cache["store_delta"]["store_total_bytes_after"] > 0),
             returncode=tp_cache["metrics"]["returncode"], sources_unchanged=tp_cache["sources_unchanged"],
-            detail="no IR cache store created; test path unaffected by FABER_IR_CACHE",
+            detail="no IR cache store created; test path unaffected by IR cache",
         )
 
         # 16. test (standalone)
@@ -1402,13 +1403,13 @@ def run_command_probes(
         )
         ts_clean = _run_cmd_with_accounting(
             cmd=[faber_path, "test", str(st_file)],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[st_file], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[st_file], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         ts_cache = _run_cmd_with_accounting(
             cmd=[faber_path, "test", str(st_file)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[st_file], out_dir=None,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[st_file], out_dir=None,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1422,7 +1423,7 @@ def run_command_probes(
             ),
             cache_hit=False, store_created=(ts_cache["store_delta"]["store_total_bytes_after"] > 0),
             returncode=ts_cache["metrics"]["returncode"], sources_unchanged=ts_cache["sources_unchanged"],
-            detail="no IR cache store created; test path unaffected by FABER_IR_CACHE",
+            detail="no IR cache store created; test path unaffected by IR cache",
         )
 
         # 17. Signed input preservation (`+++ signature ed25519 sha256:<hex>` trailer)
@@ -1435,14 +1436,14 @@ def run_command_probes(
         d5._clear_dir(out)
         sg_clean = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
         d5._clear_dir(out)
         sg_cache = _run_cmd_with_accounting(
             cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg)],
-            base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
+            base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg, source_roots=[pkg], out_dir=out,
             repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
             max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
         )
@@ -1540,7 +1541,7 @@ def run_feature_fixtures(
             d5._clear_dir(out)
             st_clean = _run_cmd_with_accounting(
                 cmd=[faber_path, "build", "--target", "wasm", "-o", str(out), str(fx_path)],
-                base_env=env, cache_env={}, package_dir=fx_path.parent, source_roots=[fx_path], out_dir=out,
+                base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=fx_path.parent, source_roots=[fx_path], out_dir=out,
                 repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
                 max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
             )
@@ -1548,7 +1549,7 @@ def run_feature_fixtures(
             d5._clear_dir(out)
             st_cache = _run_cmd_with_accounting(
                 cmd=[faber_path, "build", "--target", "wasm", "-o", str(out), str(fx_path)],
-                base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=fx_path.parent, source_roots=[fx_path], out_dir=out,
+                base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=fx_path.parent, source_roots=[fx_path], out_dir=out,
                 repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
                 max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
             )
@@ -1582,7 +1583,7 @@ def run_feature_fixtures(
             d5._clear_dir(out)
             pk_clean = _run_cmd_with_accounting(
                 cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg_dir)],
-                base_env=env, cache_env={}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
+                base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
                 repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
                 max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
             )
@@ -1591,7 +1592,7 @@ def run_feature_fixtures(
             d5._clear_dir(out)
             pk_cold = _run_cmd_with_accounting(
                 cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg_dir)],
-                base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
+                base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
                 repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
                 max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
             )
@@ -1600,7 +1601,7 @@ def run_feature_fixtures(
             d5._clear_dir(out)
             pk_warm = _run_cmd_with_accounting(
                 cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg_dir)],
-                base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
+                base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
                 repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
                 max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
             )
@@ -1650,7 +1651,7 @@ def run_feature_fixtures(
             d5._clear_dir(out)
             pk_leaf = _run_cmd_with_accounting(
                 cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg_dir)],
-                base_env=env, cache_env={IR_CACHE_ENV: "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
+                base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
                 repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
                 max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
             )
@@ -1658,7 +1659,7 @@ def run_feature_fixtures(
             d5._clear_dir(out)
             pk_leaf_clean = _run_cmd_with_accounting(
                 cmd=[faber_path, "build", "--target", "wasm", "--package", "-o", str(out), str(pkg_dir)],
-                base_env=env, cache_env={}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
+                base_env=env, cache_env={"__no_ir_cache": "1"}, package_dir=pkg_dir, source_roots=[pkg_dir], out_dir=out,
                 repeat=1, sample_ms=sample_ms, max_rss_bytes=max_rss_bytes,
                 max_swap_delta_mib=max_swap_delta_mib, timeout_s=timeout_s,
             )

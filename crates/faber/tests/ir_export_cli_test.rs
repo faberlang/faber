@@ -31,8 +31,6 @@ const SAMPLE_SIG_PAYLOAD: &str = "version = 1\nkey = \"faber-test-key\"\nrole = 
 fn run_faber(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(args)
-        .env_remove("FABER_IR_CACHE")
-        .env_remove("FABER_IR_CACHE_BYPASS")
         .stdin(Stdio::null())
         .output()
         .expect("spawn faber binary")

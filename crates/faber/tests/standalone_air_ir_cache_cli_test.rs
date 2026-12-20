@@ -1,12 +1,10 @@
 #![cfg(feature = "device")]
-//! End-to-end CLI tests for opt-in `FABER_IR_CACHE=1` standalone AIR caching (#611).
+//! End-to-end CLI tests for default-on standalone AIR caching (#611).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const IR_CACHE_ENV: &str = "FABER_IR_CACHE";
-const IR_CACHE_BYPASS_ENV: &str = "FABER_IR_CACHE_BYPASS";
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
 const STORE_REL: &str = "target/faber/ir/v2";
 
@@ -58,14 +56,9 @@ fn run_faber(
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
     cmd.args(args)
         .stdin(Stdio::null())
-        .env_remove(IR_CACHE_ENV)
-        .env_remove(IR_CACHE_BYPASS_ENV)
         .env_remove(PHASE_COUNTS_ENV);
-    if let Some(value) = cache_enabled {
-        cmd.env(IR_CACHE_ENV, value);
-    }
-    if let Some(value) = bypass {
-        cmd.env(IR_CACHE_BYPASS_ENV, value);
+    if cache_enabled.is_none() || bypass.is_some() {
+        cmd.arg("--no-ir-cache");
     }
     if let Some(path) = counts_path {
         cmd.env(PHASE_COUNTS_ENV, path);
