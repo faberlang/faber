@@ -903,3 +903,88 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
         "4-byte PtrAdd wraps offset to 32 bits"
     );
 }
+
+#[test]
+fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
+    fn strip_lir_header(src: &str) -> &str {
+        src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
+    }
+
+    let spilled_int = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-spilled-int.lir"
+    ));
+    let spilled_int_prog = sexp::decode(spilled_int).expect("decode abi-spilled-int.lir");
+    let spilled_int_valid = validate(&spilled_int_prog).expect("validate abi-spilled-int.lir");
+    let mut host = NoopHost;
+    let Outcome::Returned(int_vals) =
+        run(&spilled_int_valid, FuncId(1), &[], &mut host).expect("run spilled_int_caller")
+    else {
+        panic!("spilled_int_caller trapped");
+    };
+    let expected_int: i64 = 101i64
+        .wrapping_add(202 * 2)
+        .wrapping_add(4660 * 3)
+        .wrapping_add(90 * 4)
+        .wrapping_add(268_443_648 * 5)
+        .wrapping_add(606 * 6)
+        .wrapping_add(707 * 7)
+        .wrapping_add(13_398 * 8)
+        .wrapping_add(126 * 9)
+        .wrapping_add(11_085 * 10)
+        .wrapping_add(324_478_056 * 11)
+        .wrapping_add(72_623_859_790_382_856i64.wrapping_mul(12));
+    assert_eq!(
+        int_vals,
+        vec![Scalar::I64(expected_int), Scalar::I32(23_130)]
+    );
+
+    let spilled_mixed = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-spilled-mixed.lir"
+    ));
+    let spilled_mixed_prog = sexp::decode(spilled_mixed).expect("decode abi-spilled-mixed.lir");
+    let spilled_mixed_valid =
+        validate(&spilled_mixed_prog).expect("validate abi-spilled-mixed.lir");
+    let Outcome::Returned(mixed_vals) = run(
+        &spilled_mixed_valid,
+        FuncId(1),
+        &[Scalar::Ptr(0)],
+        &mut host,
+    )
+    .expect("run call_with_out_param") else {
+        panic!("call_with_out_param trapped");
+    };
+    assert_eq!(mixed_vals.len(), 2);
+    assert_eq!(mixed_vals[1], Scalar::I32(7));
+    if let Scalar::I64(sum2) = mixed_vals[0] {
+        assert_eq!(
+            sum2 & 1,
+            0,
+            "sum stored to OutParam and returned is doubled"
+        );
+    } else {
+        panic!("expected i64 first return");
+    }
+
+    let large_frames = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-large-frames.lir"
+    ));
+    let large_frames_prog = sexp::decode(large_frames).expect("decode abi-large-frames.lir");
+    let large_frames_valid = validate(&large_frames_prog).expect("validate abi-large-frames.lir");
+    let expected_frame = 42i64
+        .wrapping_add(0x1122_3344_5566_7788)
+        .wrapping_add(0x0102_0304_0506_0708);
+    for fid in [FuncId(0), FuncId(1), FuncId(2)] {
+        let Outcome::Returned(vals) =
+            run(&large_frames_valid, fid, &[Scalar::I64(42)], &mut host).expect("run frame fn")
+        else {
+            panic!("frame fn {fid:?} trapped");
+        };
+        assert_eq!(vals, vec![Scalar::I64(expected_frame)]);
+    }
+
+    let c_interop = strip_lir_header(include_str!(
+        "../../../emitters/isa/tests/fixtures/abi-c-interop.lir"
+    ));
+    let c_interop_prog = sexp::decode(c_interop).expect("decode abi-c-interop.lir");
+    assert!(validate(&c_interop_prog).is_ok());
+}

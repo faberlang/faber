@@ -1184,6 +1184,44 @@ fn emit_loc_move(mut FuncEmitter fe, int src, int dst) → void {
     }
 }
 
+fn max_outgoing_arg_bytes(lir.LirFunc func) → int {
+    mut int max_spilled ← 0
+
+    for from func.blocks let blk {
+        for from blk.insts let inst {
+            if inst.op ≡ "call" and inst.call_args.length() ≻ 6 {
+                let int spilled ← inst.call_args.length() - 6
+
+                if spilled ≻ max_spilled then max_spilled ← spilled
+            }
+        }
+    }
+
+    return lir.align_up(max_spilled * 8, 16)
+}
+
+fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, int delta) → void {
+    if delta ≼ 0 then return
+
+    for from func.slots let sl {
+        if sl.id ∈ plan.slot_stack then plan.slot_stack[sl.id] ← plan.slot_stack[sl.id] + delta
+    }
+
+    for from func.blocks let blk {
+        for from blk.param_names let pn {
+            if pn ∈ plan.val_stack then plan.val_stack[pn] ← plan.val_stack[pn] + delta
+        }
+
+        for from blk.insts let inst {
+            for from inst.res_names let rv {
+                if rv ∈ plan.val_stack then plan.val_stack[rv] ← plan.val_stack[rv] + delta
+            }
+        }
+    }
+
+    plan.frame_size ← lir.align_up(plan.frame_size + delta, 16)
+}
+
 fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_consts, lir.LirInst inst, int base_byte_off, map<string, string> fn_sym_map) → void ⇥ string {
     switch inst.op {
         case "const" {
@@ -1504,7 +1542,23 @@ fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, int> imm_const
         case "call" {
             if ¬ (inst.a ∈ fn_sym_map) then throw "unknown callee: " + inst.a
 
-            for range 0 ‥ inst.call_args.length() let aidx {
+            # 1. Write stack-spilled outgoing arguments in 8-byte slots at [rsp + (aidx - 6) * 8].
+            for range 6 ‥ inst.call_args.length() let aidx {
+                let string an ← inst.call_args[aidx]
+                let string aty ← plan.val_types[an]
+                load_val(mut fe, plan, an, SCRATCH0)
+
+                if aty ≡ "i8" then fe.movzx_b(SCRATCH0, SCRATCH0)
+                elif aty ≡ "i16" then fe.movzx_w(SCRATCH0, SCRATCH0)
+                elif aty ≡ "i32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
+
+                fe.store_mem(8, RSP, (aidx - 6) * 8, SCRATCH0)
+            }
+
+            # 2. Populate SysV AMD64 GPR argument registers rdi..r9.
+            let int reg_count ← when inst.call_args.length() ≺ 6 then inst.call_args.length() else 6
+
+            for range 0 ‥ reg_count let aidx {
                 let int areg ← sysv_arg_reg(aidx)
                 load_val(mut fe, plan, inst.call_args[aidx], areg)
             }
@@ -1548,7 +1602,9 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
     }
 
-    let opt.AllocPlan plan ← when opt_basic then allocate_x86_64(func, block_order, elided) else opt.allocate_baseline(func)
+    mut opt.AllocPlan plan ← when opt_basic then allocate_x86_64(func, block_order, elided) else opt.allocate_baseline(func)
+    let int outgoing_arg_bytes ← max_outgoing_arg_bytes(func)
+    shift_alloc_plan_stack(mut plan, func, outgoing_arg_bytes)
 
     mut FuncEmitter fe ← FuncEmitter { bytes ← [], label_names ← [], label_pos ← [], fixups ← [], relocs ← [] }
 
@@ -1563,14 +1619,26 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
     let int stack_alloc ← plan.frame_size + (when plan.used_callee_saved.length() % 2 ≡ 1 then 8 else 0)
     fe.sub_rsp_imm(stack_alloc)
 
-    # Zero-init unpromoted stack slots.
+    # Zero-init unpromoted stack slots without clobbering incoming arg regs (rdi..r9).
     if plan.slots_region_bytes ≻ 0 {
         fe.xor_reg32(SCRATCH0, SCRATCH0)
-        mut int zoff ← 0
 
-        for ∞ while zoff ≺ plan.slots_region_bytes {
-            fe.store_mem(8, RSP, zoff, SCRATCH0)
-            zoff ← zoff + 8
+        if plan.slots_region_bytes ≼ 128 {
+            mut int zoff ← 0
+
+            for ∞ while zoff ≺ plan.slots_region_bytes {
+                fe.store_mem(8, RSP, outgoing_arg_bytes + zoff, SCRATCH0)
+                zoff ← zoff + 8
+            }
+        }
+        else {
+            fe.lea_mem(SCRATCH1, RSP, outgoing_arg_bytes)
+            fe.mov_imm64(SCRATCH2, plan.slots_region_bytes / 8)
+            fe.bind(".Lzero_slots_init")
+            fe.store_mem(8, SCRATCH1, 0, SCRATCH0)
+            fe.add_imm(true, SCRATCH1, 8)
+            fe.sub_imm(true, SCRATCH2, 1)
+            fe.jcc_label(COND_NE, ".Lzero_slots_init")
         }
     }
 
@@ -1582,7 +1650,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         }
     }
 
-    # Move incoming SysV AMD64 GPR params from bb0.
+    # Move incoming SysV AMD64 GPR params (regs 0..5, stack [rbp+16..]) from bb0.
     let int entry_bi ← lir.find_block_idx(func, "bb0")
 
     if entry_bi ≽ 0 {
@@ -1591,27 +1659,44 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, int base_byte_off, map<s
         for range 0 ‥ eb.param_names.length() let pidx {
             let string pn ← eb.param_names[pidx]
             let string pty ← eb.param_tys[pidx]
-            let int arg_reg ← sysv_arg_reg(pidx)
 
-            if opt_basic {
-                if pty ≡ "i8" {
-                    let int dst ← dest_reg_or(plan, pn, SCRATCH0)
-                    fe.movzx_b(dst, arg_reg)
-                    store_if_spilled(mut fe, plan, pn, dst)
+            if pidx ≺ 6 {
+                let int arg_reg ← sysv_arg_reg(pidx)
+
+                if opt_basic {
+                    if pty ≡ "i8" {
+                        let int dst ← dest_reg_or(plan, pn, SCRATCH0)
+                        fe.movzx_b(dst, arg_reg)
+                        store_if_spilled(mut fe, plan, pn, dst)
+                    }
+                    elif pty ≡ "i16" {
+                        let int dst ← dest_reg_or(plan, pn, SCRATCH0)
+                        fe.movzx_w(dst, arg_reg)
+                        store_if_spilled(mut fe, plan, pn, dst)
+                    }
+                    elif pty ≡ "i32" {
+                        let int dst ← dest_reg_or(plan, pn, SCRATCH0)
+                        fe.mov_reg(false, dst, arg_reg)
+                        store_if_spilled(mut fe, plan, pn, dst)
+                    }
+                    else then store_val(mut fe, plan, pn, arg_reg)
                 }
-                elif pty ≡ "i16" {
-                    let int dst ← dest_reg_or(plan, pn, SCRATCH0)
-                    fe.movzx_w(dst, arg_reg)
-                    store_if_spilled(mut fe, plan, pn, dst)
-                }
-                elif pty ≡ "i32" {
-                    let int dst ← dest_reg_or(plan, pn, SCRATCH0)
-                    fe.mov_reg(false, dst, arg_reg)
-                    store_if_spilled(mut fe, plan, pn, dst)
-                }
-                else then store_val(mut fe, plan, pn, arg_reg)
+                else then fe.store_mem(8, RSP, plan.val_stack[pn], arg_reg)
             }
-            else then fe.store_mem(8, RSP, plan.val_stack[pn], arg_reg)
+            else {
+                let int sz ← lir.ty_byte_size(pty)
+                let int disp ← 16 + (pidx - 6) * 8
+
+                if opt_basic {
+                    let int dst ← dest_reg_or(plan, pn, SCRATCH0)
+                    fe.load_mem(sz, dst, RBP, disp)
+                    store_if_spilled(mut fe, plan, pn, dst)
+                }
+                else {
+                    fe.load_mem(sz, SCRATCH0, RBP, disp)
+                    fe.store_mem(8, RSP, plan.val_stack[pn], SCRATCH0)
+                }
+            }
         }
     }
 

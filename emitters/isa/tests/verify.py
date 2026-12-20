@@ -438,6 +438,100 @@ def test_trap_symbols(tmpdir):
         assert forbidden_sym not in syms, (arch, syms)
 
 
+ABI_SPILLED_INT_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+
+typedef struct { int64_t sum; int32_t tag; } Pair;
+extern Pair spilled_int_callee(
+    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,
+    uint8_t, uint16_t, int32_t, int64_t
+);
+extern Pair spilled_int_caller(void);
+
+int main(void) {
+    int64_t exp =
+        101LL * 1 + 202LL * 2 + 4660LL * 3 + 90LL * 4 + 268443648LL * 5 +
+        606LL * 6 + 707LL * 7 + 13398LL * 8 + 126LL * 9 + 11085LL * 10 +
+        324478056LL * 11 + 72623859790382856LL * 12;
+    Pair p_call = spilled_int_caller();
+    Pair p_c = spilled_int_callee(
+        101, 202, 4660, 90, (void *)268443648ULL, 606, 707, 13398,
+        126, 11085, 324478056, 72623859790382856LL
+    );
+    if (p_call.sum != exp || p_call.tag != 23130) {
+        fprintf(stderr, "caller fail: got=(%lld,%d) exp=(%lld,23130)\n", (long long)p_call.sum, p_call.tag, (long long)exp);
+        return 1;
+    }
+    if (p_c.sum != exp || p_c.tag != 23130) {
+        fprintf(stderr, "callee fail: got=(%lld,%d) exp=(%lld,23130)\n", (long long)p_c.sum, p_c.tag, (long long)exp);
+        return 2;
+    }
+    return 0;
+}
+"""
+
+ABI_LARGE_FRAMES_HARNESS_C = r"""
+#include <stdint.h>
+#include <stdio.h>
+
+extern int64_t frame_8k(int64_t x);
+extern int64_t frame_128k(int64_t x);
+extern int64_t frame_1m(int64_t x);
+
+int main(void) {
+    int64_t exp = 42LL + 1234605616436508552LL + 72623859790382856LL;
+    if (frame_8k(42) != exp) { fprintf(stderr, "8k fail\n"); return 1; }
+    if (frame_128k(42) != exp) { fprintf(stderr, "128k fail\n"); return 2; }
+    if (frame_1m(42) != exp) { fprintf(stderr, "1m fail\n"); return 3; }
+    return 0;
+}
+"""
+
+
+def test_abi_spilled_and_large_frames(tmpdir):
+    host_arch = None
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        host_arch = "aarch64-apple-darwin"
+    elif platform.system() == "Linux" and platform.machine() in ("x86_64", "amd64"):
+        host_arch = "x86_64-unknown-linux-gnu"
+    can_run_native = host_arch is not None and shutil.which("cc") is not None
+    objdump = shutil.which("llvm-objdump")
+
+    spilled_fixture = (ROOT / "tests" / "fixtures" / "abi-spilled-int.lir").read_bytes()
+    frames_fixture = (ROOT / "tests" / "fixtures" / "abi-large-frames.lir").read_bytes()
+
+    for arch in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+        for opt in ("none", "basic"):
+            sp_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=spilled_fixture)
+            sp_obj = tmpdir / f"spilled-int-{arch}-{opt}.o"
+            sp_obj.write_bytes(sp_res.stdout)
+
+            lf_res = run(str(PLUGIN), "emit", "--arch", arch, "--opt", opt, input_bytes=frames_fixture)
+            lf_obj = tmpdir / f"large-frames-{arch}-{opt}.o"
+            lf_obj.write_bytes(lf_res.stdout)
+            # Compact zero-init loop keeps object tiny even for 8KB + 128KB + 1MiB frames.
+            assert len(lf_res.stdout) < 8192, (arch, opt, len(lf_res.stdout))
+
+            if arch == "x86_64-unknown-linux-gnu" and objdump is not None:
+                dis = subprocess.check_output([objdump, "-d", str(sp_obj)], text=True, timeout=30)
+                for off in ("0x10(%rbp)", "0x18(%rbp)", "0x20(%rbp)", "0x28(%rbp)", "0x30(%rbp)", "0x38(%rbp)"):
+                    assert off in dis, (opt, off, dis)
+                assert "(%rsp)" in dis and "0x28(%rsp)" in dis, (opt, dis)
+
+            if can_run_native and arch == host_arch:
+                for label, obj_path, harness_src in [
+                    ("spilled-int", sp_obj, ABI_SPILLED_INT_HARNESS_C),
+                    ("large-frames", lf_obj, ABI_LARGE_FRAMES_HARNESS_C),
+                ]:
+                    c_path = tmpdir / f"{label}.c"
+                    c_path.write_text(harness_src)
+                    exe_path = tmpdir / f"{label}-{opt}"
+                    subprocess.run(["cc", "-o", str(exe_path), str(obj_path), str(c_path)], check=True, timeout=30)
+                    proc = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=30)
+                    assert proc.returncode == 0, (label, opt, proc.returncode, proc.stderr)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
@@ -556,8 +650,9 @@ def main():
 
         test_entry_contracts(tmpdir)
         test_trap_symbols(tmpdir)
+        test_abi_spilled_and_large_frames(tmpdir)
 
-    print("PASS ISA object generation + entry adapter contracts (x86-64 ELF + AArch64 Mach-O)")
+    print("PASS ISA object generation + entry adapter + ABI spilled-arg/large-frame contracts (x86-64 ELF + AArch64 Mach-O)")
 
 
 if __name__ == "__main__":
