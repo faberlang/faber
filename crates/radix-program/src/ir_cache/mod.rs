@@ -24,6 +24,7 @@ mod generation_store;
 #[cfg(feature = "hir-fhir")]
 mod hir_validation;
 mod host_lir;
+mod host_mir;
 mod identity;
 mod import_contract;
 mod input_fingerprint;
@@ -131,6 +132,19 @@ pub use host_lir::{
     HostLirCacheError, HostLirCacheKey, HostLirCacheKeyError, HostLirCacheKeyInputs,
     HostLirCachedArtifact, HostLirComputeOutcome, HostLirEndian, HostLirLookupOutcome,
     HostLirLoweringSettings, HostLirMissReason, HostLirPublishOutcome,
+};
+pub use host_mir::{
+    HOST_MIR_CACHE_SCHEMA_VERSION, HOST_MIR_DISPLAY_NAME, HOST_MIR_PROFILE_PLAIN_HOST,
+    HOST_MIR_WIRE_SCHEMA_VERSION, HostMirCache, HostMirCacheContext, HostMirCacheError,
+    HostMirCacheKey, HostMirCacheKeyError, HostMirCacheKeyInputs, HostMirCachedArtifact,
+    HostMirComputeOutcome, HostMirEligibility, HostMirIneligibilityReason, HostMirLookupOutcome,
+    HostMirLoweringPolicy, HostMirMissReason, HostMirPublishOutcome, HostMirResolvedImport,
+};
+#[cfg(feature = "package-mir")]
+pub use host_mir::{
+    check_local_unit_host_mir_eligibility, compute_imported_nominal_layouts_digest,
+    compute_validated_hir_digest, reconstruct_plain_host_mir_unit, unserializable_mir_sidecar,
+    validate_self_contained_mir_bytes,
 };
 pub use identity::{
     ArtifactTier, HirInitMode, LogicalModuleId, PackageInstanceId, ProviderCarriageMode,
