@@ -1300,3 +1300,88 @@ fn replay_a4_unknown_body_read_and_live_provider_fail_closed_against_fresh_build
         "unknown body read on provider must conservatively invalidate downstream consumer"
     );
 }
+
+#[test]
+fn capture_snapshot_attaches_real_comptime_reads_manifests() {
+    use crate::analyze::analyze_package_capturing_comptime_reads;
+    use crate::ir_cache::capture_snapshot_from_analyzed_program_with_comptime_reads;
+    use crate::test_support::{test_mir_seams, test_temp_dir};
+
+    let tmp = test_temp_dir("ir_cache_plan_comptime_reads");
+    let pkg_dir = tmp.path();
+    write_file(
+        &pkg_dir.join("faber.toml"),
+        r#"[package]
+name = "comptime-snap"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"
+"#,
+    );
+    write_file(
+        &pkg_dir.join("src/a.fab"),
+        "@ public\nfn compute() → int { return 10 + 5 }\n",
+    );
+    write_file(
+        &pkg_dir.join("src/main.fab"),
+        r#"import from "./a" a
+
+@ public
+const int VAL = comptime {
+    return a.compute()
+}
+
+main {
+    print VAL
+}
+"#,
+    );
+
+    let pkg = PackageInstanceId::new("comptime-snap", "0.1.0", "root").expect("package id");
+    let cfg = Config::default()
+        .with_target(Target::MirClif)
+        .with_locale_pack(
+            radix_module::locale::LocalePack::from_toml_path(
+                radix_module::locale::workspace_locale_pack_path("en"),
+            )
+            .expect("en pack"),
+        )
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+    let (program, mut lib_cache, captured_reads) = analyze_package_capturing_comptime_reads(
+        &cfg,
+        &pkg_dir.join("src/main.fab"),
+        &test_mir_seams().analysis,
+        &pkg,
+    )
+    .expect("analyze capturing comptime reads");
+    assert!(
+        !captured_reads.is_empty(),
+        "expected comptime read manifest to be captured"
+    );
+
+    let (snap, _gt) = capture_snapshot_from_analyzed_program_with_comptime_reads(
+        pkg.clone(),
+        &program,
+        &mut lib_cache,
+        ProviderCarriageMode::OmitCarried,
+        None,
+        None,
+        Some(&captured_reads),
+    )
+    .expect("capture snapshot with comptime reads");
+
+    let main_id = LogicalModuleId::new(pkg, "src/main.fab").expect("main id");
+    assert!(
+        snap.units[&main_id].comptime_reads.is_some(),
+        "expected UnitSnapshot::comptime_reads to carry captured manifest"
+    );
+}

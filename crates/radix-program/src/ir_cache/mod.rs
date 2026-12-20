@@ -191,7 +191,7 @@ pub use invalidation_plan::{
     InvalidationReason, PackagePlanSnapshot, PlanStage, PlanSummary, ResolvedDependencyEdge,
     StageAuditCounts, StagePrediction, UnitAuditEntry, UnitGroundTruth, UnitKind, UnitPlan,
     UnitSnapshot, audit_plan_against_fresh_builds, capture_snapshot_from_analyzed_program,
-    plan_invalidation,
+    capture_snapshot_from_analyzed_program_with_comptime_reads, plan_invalidation,
 };
 #[cfg(feature = "hir-fhir")]
 pub use lazy_reload::{

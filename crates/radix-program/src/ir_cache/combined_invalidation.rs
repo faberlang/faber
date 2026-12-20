@@ -407,6 +407,8 @@ pub enum CombinedMissReason {
     IntermediateErrorActive,
     /// Command mode, target, warning policy, locale, or bypass configuration changed.
     CommandOrModeChanged,
+    /// No subsystem verdict positively proved eligibility for reuse (fail-closed on empty inputs).
+    NoPositiveReuseEvidence,
 }
 
 impl fmt::Display for CombinedMissReason {
@@ -443,6 +445,9 @@ impl fmt::Display for CombinedMissReason {
             Self::ProviderDeleted => f.write_str("imported provider deleted"),
             Self::IntermediateErrorActive => f.write_str("invalid intermediate revision active"),
             Self::CommandOrModeChanged => f.write_str("command or target mode changed"),
+            Self::NoPositiveReuseEvidence => {
+                f.write_str("no positive subsystem reuse evidence provided")
+            }
         }
     }
 }
@@ -651,6 +656,12 @@ pub fn evaluate_combined_eligibility(inputs: &CombinedInputs<'_>) -> CombinedDec
     if !invalidations.is_empty() {
         return CombinedDecision::Invalidate {
             reasons: invalidations.into_iter().collect(),
+        };
+    }
+
+    if admitted.is_empty() {
+        return CombinedDecision::ConservativeMiss {
+            reasons: vec![CombinedMissReason::NoPositiveReuseEvidence],
         };
     }
 
