@@ -17,10 +17,12 @@ Standalone, offline pure-Faber entry point for inspecting and validating caller-
 - `src/cli.fab` — argument parser (including `--max-bytes` and `--max-depth`), validation, and colocated unit tests
 - `src/validate.fab` — file-size guard, iterative JSON depth/truncation pre-scanner, Charon/schema version checks, dedup/ULLBC rejection, target/pointer-width/overflow/SHA-256/root cross-validation, and colocated unit tests
 - `src/index.fab` — declaration index for `fun_decls` / `type_decls` / `global_decls`, nested/inherent path resolution, reference extraction, anomaly detection (`dangling_ids`, `duplicate_ids`, `ambiguous_paths`), deterministic path-independent inventory serializer, root resolution, and colocated unit tests
+- `src/reach.fab` — root-to-item reachability tracer walking signatures, generics, types, globals, and structured bodies (including nested `Switch`, `Loop`, `Sequence`, `Assert`, and `on_unwind` blocks), classifying every reachable dependency (`body`, `external_obligation`, `intrinsic`, `missing_definition`, `unsupported_reference`) with deterministic root-to-blocker paths, terminating cleanly on diamonds and cycles, plus colocated unit tests
 - `src/diagnostic.fab` — diagnostic/inspection JSON envelope builders (via `norma:json`) and colocated unit tests
 - `tests/smoke.fab` — offline end-to-end smoke suite using the pinned `fixtures/charon/scalar/` input with `cargo` and `charon` absent from `PATH`
 - `tests/validate_test.fab` — offline validation suite exercising all Issue #439 acceptance and rejection cases with `cargo` and `charon` absent from `PATH`
 - `tests/index_test.fab` — offline indexing suite exercising Issue #440 cases (pinned scalar replay, duplicate names/ambiguous roots, sparse IDs & inherent methods, dangling references, duplicate identities, unused skipped/error isolation, and byte-identical inventory across different input paths)
+- `tests/reach_test.fab` — offline reachability suite exercising Issue #441 cases (calendar expanded vs unexpanded comparison, scalar fixture intrinsic + assert panic obligation + tuple type, synthetic diamonds/cycles, opaque helpers, indirect `FnPtr` / unknown callable forms, unreachable-item isolation, and path/root-order determinism)
 
 ## Invocation
 
@@ -58,7 +60,7 @@ Flags:
 
 Subcommands:
 
-- `inspect` — validates flags, bounded file access, JSON nesting/syntax, pinned Charon/schema versions, structured non-dedup encoding, target/pointer-width/overflow facts, (when `--record` is provided) SHA-256 digest and root selection, and builds the declaration index + resolves requested roots; writes a deterministic JSON summary (including `resolved_roots`, `global_decl_count`, and path-independent `inventory`) to stdout without creating `--dest`.
+- `inspect` — validates flags, bounded file access, JSON nesting/syntax, pinned Charon/schema versions, structured non-dedup encoding, target/pointer-width/overflow facts, (when `--record` is provided) SHA-256 digest and root selection, builds the declaration index + resolves requested roots, and traces root-to-item reachability; writes a deterministic JSON summary (including `resolved_roots`, `global_decl_count`, path-independent `inventory`, and path-independent `reachability`) to stdout without creating `--dest`, even when blockers exist.
 - `translate` / `import` — runs the same CLI, intake, validation, and indexing/root-resolution checks, then fails explicitly with `stage: "translate"`, `reason: "not_implemented"`, `item: <first root>` on stderr without creating `--dest`.
 - `help` / `--help` / `-h` — prints usage to stdout and exits `0`.
 
@@ -73,6 +75,14 @@ Both `--flag value` and `--flag=value` forms are accepted.
   - `inventory.ambiguous_paths` — paths shared by multiple distinct typed IDs (kept distinct in `declarations`; failing only when requested ambiguously).
   - Because `inventory` excludes CLI `--input`, `--dest`, and `--record` paths, its serialized JSON is byte-identical regardless of where the input file lives on disk.
   - Unused `Err` / skipped entries (such as Charon `reason: "NotUsed"`) stay visible in `inventory.declarations` without poisoning unrelated valid roots.
+- **`reachability` (path- and root-order-independent dependency report):**
+  - `reachability.roots` — sorted unique resolved root typed IDs.
+  - `reachability.nodes` — every item reachable from `roots` (sorted by kind and numeric ID). Each entry carries `typed_id`, `kind`, `path`, `category` (`"body"` | `"external_obligation"` | `"intrinsic"` | `"missing_definition"` | `"unsupported_reference"`), `origin`, `body_status`, `is_root`, `is_blocker`, `blocker_reason`, and `root_path` (deterministic BFS path from a requested root to this node).
+  - `reachability.edges` — deduplicated sorted edges with `from`, `to`, `edge_kind` (`"call"` | `"type"` | `"global"` | `"signature"` | `"indirect_call"`), and `detail`.
+  - `reachability.bodies` — sorted typed IDs classified as `"body"` (shared callees and cycles appear once).
+  - `reachability.blockers` — reachable nodes with `is_blocker: true` (`external_obligation`, `missing_definition`, `unsupported_reference`). Indirect calls (`FnPtr`, `Dynamic`, `Closure`, `Trait`, `TraitMethod`) and unknown callable forms are explicitly recorded here rather than dropped.
+  - `reachability.counts` — totals for `body`, `external_obligation`, `intrinsic`, `missing_definition`, `unsupported_reference`, `blocker`, `node`, and `edge`.
+  - `reachability.complete` — `true` iff `blockers` is empty. Unreachable unsupported/opaque/indirect items never appear or block an independent valid root.
 - **Failure (all errors and unimplemented translation):** compact sorted-key JSON diagnostic on **stderr**:
   ```json
   {"item":"charon_scalar_fixture::does_not_exist","message":"requested root `charon_scalar_fixture::does_not_exist` is not present in provenance `selection.start_from`","reason":"root_selection_mismatch","source":null,"stage":"validate"}
@@ -112,4 +122,7 @@ fsh tools/charon-import/tests/validate_test.fab
 
 # Offline declaration indexing suite (5 suites covering all Issue #440 checks)
 fsh tools/charon-import/tests/index_test.fab
+
+# Offline reachability suite (5 suites covering all Issue #441 checks)
+fsh tools/charon-import/tests/reach_test.fab
 ```
