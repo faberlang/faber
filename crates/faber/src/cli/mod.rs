@@ -200,6 +200,7 @@ Package & Execution:
   init       Create a new Faber package
   check      Run semantic analysis on a file or package
   build      Compile a file or package and write output to disk
+  clean      Clean disposable compiler or cache artifacts (--ir-cache)
   run        Run Faber source (single file or package)
   shell      Run Faber scripts and inline snippets (`fsh`, `fsh -c`, `fsh -e`)
   test       Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
@@ -289,6 +290,9 @@ pub enum Command {
     /// Compile a file or package and write output to disk
     #[command(override_usage = "faber build [OPTIONS] [PATH]")]
     Build(BuildArgs),
+
+    /// Clean disposable compiler or cache artifacts for a package
+    Clean(CleanArgs),
 
     /// Verify a corpus case or suite against the sections in its input files
     Corpus(CorpusArgs),
