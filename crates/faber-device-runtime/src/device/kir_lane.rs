@@ -208,10 +208,18 @@ pub(super) fn prepare_gpu_lane_units<'a>(
     Ok((prepared, out))
 }
 
-/// Emit prepared GPU lane programs through the existing individual printer.
+/// Emit prepared GPU lane programs.
+///
+/// Compatible non-dry Metal lanes reuse one validated `emit_module` reply
+/// (together with any compatible earlier Metal items already in `sink`) to
+/// populate dispatch records, the combined library, and isolated libraries in
+/// one pass. Single-program groups, dry sinks, non-Metal targets, and
+/// incompatible Metal target groups remain isolated.
 ///
 /// Metadata (`units`, `reduction_tails`) is committed only for validated
-/// printed results; print-phase refusals retain exact per-unit attribution.
+/// printed results; structured batch refusals isolate per lane to preserve
+/// exact per-unit attribution, while malformed/internal batch replies fail
+/// closed without partial publication.
 fn emit_prepared_gpu_lanes(
     prepared: Vec<PreparedGpuLane<'_>>,
     functions: &[radix_mir::MirFunction],
@@ -220,32 +228,186 @@ fn emit_prepared_gpu_lanes(
     sink: &mut ModuleSink,
     out: &mut KirRowUnits,
 ) -> Result<(), String> {
-    for lane in prepared {
-        match print_programs_classified(&[lane.program], &lane.target, sink, gpu_library) {
-            Ok(classes) => {
+    #[cfg(feature = "mir-metal")]
+    {
+        let mut metal_groups: Vec<(Target, Vec<PreparedGpuLane<'_>>)> = Vec::new();
+        let mut other_lanes = Vec::new();
+        for lane in prepared {
+            if lane.target.kind == TargetKind::Metal {
+                if let Some((_, group)) = metal_groups
+                    .iter_mut()
+                    .find(|(target, _)| *target == lane.target)
+                {
+                    group.push(lane);
+                } else {
+                    let target = lane.target.clone();
+                    metal_groups.push((target, vec![lane]));
+                }
+            } else {
+                other_lanes.push(lane);
+            }
+        }
+        for (target, group) in metal_groups {
+            emit_metal_lane_group(target, group, functions, context, gpu_library, sink, out)?;
+        }
+        for lane in other_lanes {
+            emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
+        }
+        return Ok(());
+    }
+    #[cfg(not(feature = "mir-metal"))]
+    {
+        for lane in prepared {
+            emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "mir-metal")]
+fn emit_metal_lane_group(
+    target: Target,
+    group: Vec<PreparedGpuLane<'_>>,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    gpu_library: Option<&std::path::Path>,
+    sink: &mut ModuleSink,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    let mut admitted = Vec::with_capacity(group.len());
+    for lane in group {
+        match radix_kir::printer::admit(&lane.program, &lane.target, TargetKind::Metal, "metal") {
+            Ok(_) => admitted.push(lane),
+            Err(error) => {
+                let refusal = super::kir_target::printer_refusal(error);
+                record_lane_print_failure(lane, refusal, functions, context, out)?;
+            }
+        }
+    }
+    if admitted.is_empty() {
+        return Ok(());
+    }
+    let Some(prior_len) = sink.metal_batch_prior_len(&target) else {
+        for lane in admitted {
+            emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
+        }
+        return Ok(());
+    };
+    if prior_len + admitted.len() <= 1 {
+        for lane in admitted {
+            emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
+        }
+        return Ok(());
+    }
+    let items: Vec<(radix_kir::Program, Target)> = admitted
+        .iter()
+        .map(|lane| (lane.program.clone(), lane.target.clone()))
+        .collect();
+    match sink.emit_metal_module_batch(&target, &items) {
+        Ok((module_index, dispatches)) => {
+            if dispatches.len() != admitted.len() {
+                return Err(format!(
+                    "Metal module batch returned {} dispatch records for {} lane programs",
+                    dispatches.len(),
+                    admitted.len()
+                ));
+            }
+            for (lane, dispatch) in admitted.into_iter().zip(dispatches) {
                 commit_printed_lane(
                     out,
                     lane.function,
                     lane.entry,
                     lane.reduction_tail_partials,
-                    classes,
+                    vec![(dispatch, module_index)],
                 );
             }
-            Err(reason) => {
-                if let Some(refusal) = refuse_unadmitted_gpu(
-                    lane.refusal.unit,
-                    lane.refusal.emission,
-                    functions,
-                    context,
-                    lane.refusal.cooperative,
-                    lane.refusal.spanned,
-                )? {
-                    record_refusal(out, lane.function, lane.entry, &refusal, refusal.class());
-                } else {
-                    out_not_yet(out, lane.refusal.unit, reason.reason, reason.class);
-                }
-            }
+            Ok(())
         }
+        Err(error) if is_batch_isolatable_refusal(&error) => {
+            for lane in admitted {
+                emit_lane_individually(lane, functions, context, gpu_library, sink, out)?;
+            }
+            Ok(())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[cfg(feature = "mir-metal")]
+const fn is_batch_isolatable_refusal(error: &radix_kir::printer::PrintError) -> bool {
+    matches!(
+        error,
+        radix_kir::printer::PrintError::Refused { .. }
+            | radix_kir::printer::PrintError::NotImplemented {
+                class: radix_kir_lower::RefusalClass::NotYet
+                    | radix_kir_lower::RefusalClass::Impossible,
+                ..
+            }
+    )
+}
+
+fn emit_lane_individually(
+    lane: PreparedGpuLane<'_>,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    gpu_library: Option<&std::path::Path>,
+    sink: &mut ModuleSink,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    let function = lane.function;
+    let entry = lane.entry;
+    let reduction_tail_partials = lane.reduction_tail_partials;
+    let refusal = lane.refusal;
+    match print_programs_classified(&[lane.program], &lane.target, sink, gpu_library) {
+        Ok(classes) => {
+            commit_printed_lane(out, function, entry, reduction_tail_partials, classes);
+            Ok(())
+        }
+        Err(reason) => {
+            record_refusal_context(function, entry, refusal, reason, functions, context, out)
+        }
+    }
+}
+
+#[cfg(feature = "mir-metal")]
+fn record_lane_print_failure(
+    lane: PreparedGpuLane<'_>,
+    reason: super::kir_target::KirRefusal,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    record_refusal_context(
+        lane.function,
+        lane.entry,
+        lane.refusal,
+        reason,
+        functions,
+        context,
+        out,
+    )
+}
+
+fn record_refusal_context(
+    function: radix_mir::MirFunctionId,
+    entry: &str,
+    refusal: GpuLaneRefusalContext<'_>,
+    reason: super::kir_target::KirRefusal,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    out: &mut KirRowUnits,
+) -> Result<(), String> {
+    if let Some(gpu_refusal) = refuse_unadmitted_gpu(
+        refusal.unit,
+        refusal.emission,
+        functions,
+        context,
+        refusal.cooperative,
+        refusal.spanned,
+    )? {
+        record_refusal(out, function, entry, &gpu_refusal, gpu_refusal.class());
+    } else {
+        out_not_yet(out, refusal.unit, reason.reason, reason.class);
     }
     Ok(())
 }

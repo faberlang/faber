@@ -648,3 +648,213 @@ fn session_reuses_metal_capabilities_across_program_and_module_emits() {
     assert_eq!(missing.capability_processes, 1);
     assert_eq!(missing.emit_processes, 0);
 }
+
+#[cfg(unix)]
+fn write_static_module_plugin(dir: &Path, stdout: &str) -> PathBuf {
+    let caps = r#"{"protocol_version":1,"target":"metal","output_extension":"metal","input_tiers":["kir"],"schema_versions":{"kir":1},"kir_target":"metal"}"#;
+    let payload_path = dir.join("module-reply.json");
+    std::fs::write(&payload_path, stdout).expect("write module reply");
+    write_mock_plugin(
+        dir,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = \"capabilities\" ]; then printf '%s\\n' '{caps}'; exit 0; fi\n\
+             cat '{}'\n",
+            payload_path.display()
+        ),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn emit_module_fails_closed_on_malformed_order_missing_isolated_and_mixed_targets() {
+    let target = Target::metal();
+    let metal4 = Target::metal4();
+    let p1 = lane_add_program("alpha", &target);
+    let p2 = lane_add_program("beta", &target);
+
+    let make_dispatch = |program: &radix_kir::Program, entry: &str| {
+        let printed = radix_kir::printer::Printed {
+            artifact: radix_kir::printer::Artifact::Text(format!("kernel void {entry}() {{}}\n")),
+            stages: vec![radix_kir::printer::PrintedStage {
+                entry: entry.to_owned(),
+                launch: program.stages[0].launch.clone(),
+                bindings: Vec::new(),
+            }],
+            extent_map: program.extent_map.clone(),
+            scratch: program.scratch.clone(),
+        };
+        radix_kir::DispatchRecord::new(program, &printed).expect("dispatch")
+    };
+    let d1 = make_dispatch(&p1, "kir_alpha");
+    let d2 = make_dispatch(&p2, "kir_beta");
+    let combined =
+        "#include <metal_stdlib>\nkernel void kir_alpha() {}\nkernel void kir_beta() {}\n";
+
+    // Mixed incompatible targets fail locally before spawning any subprocess.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let unused_plugin = write_static_module_plugin(dir.path(), "{}");
+    let mut mixed_metrics = crate::receipt::KirEmitterMetrics::default();
+    let _guard = super::replay::enter_path(unused_plugin);
+    let mut p2_metal4 = p2.clone();
+    p2_metal4.target = metal4.id.clone();
+    let mixed_err = super::emit_module_with_metrics(
+        &[(p1.clone(), target.clone()), (p2_metal4, metal4)],
+        &mut mixed_metrics,
+    )
+    .err()
+    .expect("mixed metal/metal4 batch must fail");
+    assert_eq!(mixed_err.class(), Some(RefusalClass::Internal));
+    assert!(
+        mixed_err.to_string().contains("incompatible targets"),
+        "{mixed_err}"
+    );
+    assert_eq!(mixed_metrics.capability_processes, 0);
+    assert_eq!(mixed_metrics.emit_processes, 0);
+
+    let cases = [
+        (
+            "cardinality mismatch",
+            serde_json::json!({
+                "msl": "kernel void kir_alpha() {}\n",
+                "entries": ["kir_alpha"],
+                "programs": [{
+                    "isolated_msl": "kernel void kir_alpha() {}\n",
+                    "dispatch": d1,
+                    "entries": ["kir_alpha"],
+                }],
+            }),
+        ),
+        (
+            "missing isolated library",
+            serde_json::json!({
+                "msl": combined,
+                "entries": ["kir_alpha", "kir_beta"],
+                "programs": [
+                    {
+                        "isolated_msl": "kernel void kir_alpha() {}\n",
+                        "dispatch": d1,
+                        "entries": ["kir_alpha"],
+                    },
+                    {
+                        "isolated_msl": "",
+                        "dispatch": d2,
+                        "entries": ["kir_beta"],
+                    }
+                ],
+            }),
+        ),
+        (
+            "empty item entries",
+            serde_json::json!({
+                "msl": combined,
+                "entries": ["kir_alpha", "kir_beta"],
+                "programs": [
+                    {
+                        "isolated_msl": "kernel void kir_alpha() {}\n",
+                        "dispatch": d1,
+                        "entries": [],
+                    },
+                    {
+                        "isolated_msl": "kernel void kir_beta() {}\n",
+                        "dispatch": d2,
+                        "entries": ["kir_beta"],
+                    }
+                ],
+            }),
+        ),
+        (
+            "out-of-order module entries",
+            serde_json::json!({
+                "msl": combined,
+                "entries": ["kir_beta", "kir_alpha"],
+                "programs": [
+                    {
+                        "isolated_msl": "kernel void kir_alpha() {}\n",
+                        "dispatch": d1,
+                        "entries": ["kir_alpha"],
+                    },
+                    {
+                        "isolated_msl": "kernel void kir_beta() {}\n",
+                        "dispatch": d2,
+                        "entries": ["kir_beta"],
+                    }
+                ],
+            }),
+        ),
+        (
+            "swapped dispatch records",
+            serde_json::json!({
+                "msl": combined,
+                "entries": ["kir_beta", "kir_alpha"],
+                "programs": [
+                    {
+                        "isolated_msl": "kernel void kir_beta() {}\n",
+                        "dispatch": d2,
+                        "entries": ["kir_beta"],
+                    },
+                    {
+                        "isolated_msl": "kernel void kir_alpha() {}\n",
+                        "dispatch": d1,
+                        "entries": ["kir_alpha"],
+                    }
+                ],
+            }),
+        ),
+        ("tampered dispatch scratch", {
+            let mut tampered = d1.clone();
+            tampered.scratch.push(radix_kir::program::Scratch {
+                name: "bad".to_owned(),
+                elem: radix_kir::Type::Scalar(radix_kir::ScalarType::F32),
+                len: Size::lit(8),
+                init: radix_kir::program::ScratchInit::Zero,
+            });
+            serde_json::json!({
+                "msl": combined,
+                "entries": ["kir_alpha", "kir_beta"],
+                "programs": [
+                    {
+                        "isolated_msl": "kernel void kir_alpha() {}\n",
+                        "dispatch": tampered,
+                        "entries": ["kir_alpha"],
+                    },
+                    {
+                        "isolated_msl": "kernel void kir_beta() {}\n",
+                        "dispatch": d2,
+                        "entries": ["kir_beta"],
+                    }
+                ],
+            })
+        }),
+        (
+            "duplicate entry across programs",
+            serde_json::json!({
+                "msl": "kernel void kir_alpha() {}\n",
+                "entries": ["kir_alpha", "kir_alpha"],
+                "programs": [
+                    {
+                        "isolated_msl": "kernel void kir_alpha() {}\n",
+                        "dispatch": d1,
+                        "entries": ["kir_alpha"],
+                    },
+                    {
+                        "isolated_msl": "kernel void kir_alpha() {}\n",
+                        "dispatch": make_dispatch(&p2, "kir_alpha"),
+                        "entries": ["kir_alpha"],
+                    }
+                ],
+            }),
+        ),
+    ];
+
+    for (label, body) in cases {
+        let plugin = write_static_module_plugin(
+            dir.path(),
+            &serde_json::to_string(&body).expect("serialize case"),
+        );
+        let _guard = super::replay::enter_path(plugin);
+        let err = super::emit_module(&[(p1.clone(), target.clone()), (p2.clone(), target.clone())])
+            .err()
+            .unwrap_or_else(|| panic!("{label} must fail closed"));
+        assert_eq!(err.class(), Some(RefusalClass::Internal), "{label}: {err}");
+    }
+}
