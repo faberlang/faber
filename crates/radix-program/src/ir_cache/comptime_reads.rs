@@ -33,19 +33,27 @@ use std::path::Path;
 use radix_module::driver::AnalyzedModule;
 use radix_module::file_interface::FileInterface;
 use radix_module::hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirLiteral,
-    HirModule, HirParam, HirStatement, HirStatementKind,
+    DefId, HirBlock, HirConversionTarget, HirExpression, HirExpressionKind, HirFunction,
+    HirItemKind, HirLiteral, HirModule, HirObjectKey, HirParam, HirPattern, HirPatternFamily,
+    HirPolicyPattern, HirReductionOp, HirSortDirection, HirStatement, HirStatementKind,
 };
 use radix_module::lexer::Interner;
-use radix_module::semantic::TypeTable;
 use radix_module::semantic::passes::comptime::{
     ImportedReference, ImportedReferenceKind, evaluation_order, imported_references,
     reached_functions,
 };
+use radix_module::semantic::{Resolver, TypeTable};
+use radix_module::syntax::JsonValue;
+use radix_semantic::file_interface::{
+    InterfaceLibraryIdentity, snapshot_interface_type_with_identity,
+};
+use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp, ShapedFamily};
+use radix_types::{IndexExpr, IndexId, TypeId};
 use serde::{Deserialize, Serialize};
 
 use super::declaration_summary::{
     DeclarationSummary, MetadataPresence, SummaryConstValue, SummaryEligibility, SummaryExportKind,
+    canonical_interface_identity_for_module,
 };
 use super::semantic_digest::{DigestFreshness, SemanticInterfaceDigest, compute_semantic_digest};
 use super::{
@@ -448,7 +456,7 @@ impl ComptimeReadManifest {
             reasons.sort();
             reasons.dedup();
         }
-        manifest.manifest_digest = manifest.compute_digest();
+        manifest.manifest_digest = manifest.compute_digest()?;
         manifest.validate()?;
         Ok(manifest)
     }
@@ -483,8 +491,12 @@ impl ComptimeReadManifest {
     }
 
     /// Recompute the domain-separated SHA-256 digest over every non-digest field.
-    #[must_use]
-    pub fn compute_digest(&self) -> Sha256Hex {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError::InvalidEncoding`] if any nested payload cannot be
+    /// canonically encoded.
+    pub fn compute_digest(&self) -> Result<Sha256Hex, StoreContractError> {
         let mut hasher = handroll::Sha256::new();
         hasher.update(COMPTIME_READS_MANIFEST_DOMAIN_V1);
         hasher.update(&self.schema_version.to_be_bytes());
@@ -499,7 +511,11 @@ impl ComptimeReadManifest {
                 sorted.dedup();
                 hasher.update(&(sorted.len() as u64).to_be_bytes());
                 for reason in &sorted {
-                    let encoded = serde_json::to_string(reason).unwrap_or_default();
+                    let encoded = serde_json::to_string(reason).map_err(|err| {
+                        StoreContractError::InvalidEncoding {
+                            detail: format!("failed to encode comptime unknown read reason: {err}"),
+                        }
+                    })?;
                     hash_len_prefixed_str(&mut hasher, &encoded);
                 }
             }
@@ -526,7 +542,11 @@ impl ComptimeReadManifest {
         hasher.update(&(self.folded_exports.len() as u64).to_be_bytes());
         for (name, value) in &self.folded_exports {
             hash_len_prefixed_str(&mut hasher, name);
-            let encoded = serde_json::to_string(value).unwrap_or_default();
+            let encoded = serde_json::to_string(value).map_err(|err| {
+                StoreContractError::InvalidEncoding {
+                    detail: format!("failed to encode comptime folded export `{name}`: {err}"),
+                }
+            })?;
             hash_len_prefixed_str(&mut hasher, &encoded);
         }
         match &self.republished_summary_digest {
@@ -536,7 +556,7 @@ impl ComptimeReadManifest {
             }
             None => hasher.update(&[0]),
         }
-        Sha256Hex::from_hasher(hasher)
+        Ok(Sha256Hex::from_hasher(hasher))
     }
 
     /// Verify both structural validity and integrity of [`Self::manifest_digest`].
@@ -546,7 +566,7 @@ impl ComptimeReadManifest {
     /// Returns a descriptive detail string on validation or digest failure.
     pub fn verify(&self) -> Result<(), String> {
         self.validate().map_err(|err| err.to_string())?;
-        let expected = self.compute_digest();
+        let expected = self.compute_digest().map_err(|err| err.to_string())?;
         if self.manifest_digest != expected {
             return Err(format!(
                 "manifest digest mismatch: expected `{}`, found `{}`",
@@ -1298,14 +1318,27 @@ impl<'a> ReadTracer<'a> {
                     });
                 continue;
             }
-            let digest = hash_hir_callable(
+            let identity = canonical_interface_identity_for_module(target_logical);
+            let digest = match hash_hir_callable(
                 &target_node.analysis.hir,
                 &target_node.analysis.types,
                 &target_node.analysis.interner,
+                &target_node.analysis.resolver,
+                &identity,
                 &symbol,
                 kind,
                 func,
-            );
+            ) {
+                Ok(digest) => digest,
+                Err(detail) => {
+                    self.unknown_reasons
+                        .push(ComptimeUnknownReadReason::DynamicOrUntrackedRead {
+                            module: target_logical.canonical_label(),
+                            detail: format!("canonical hash failed for `{symbol}`: {detail}"),
+                        });
+                    continue;
+                }
+            };
             self.body_reads.insert(ComptimeBodyRead {
                 provider: target_logical.clone(),
                 symbol,
@@ -1534,10 +1567,12 @@ fn hash_hir_callable(
     hir: &HirModule,
     types: &TypeTable,
     interner: &Interner,
+    resolver: &Resolver,
+    identity: &InterfaceLibraryIdentity,
     canonical_symbol: &str,
     kind: ComptimeReadKind,
     func: &HirFunction,
-) -> Sha256Hex {
+) -> Result<Sha256Hex, String> {
     let mut item_names: BTreeMap<u32, String> = BTreeMap::new();
     for item in &hir.items {
         match &item.kind {
@@ -1558,7 +1593,14 @@ fn hash_hir_callable(
                 }
             }
             HirItemKind::Enum(e) => {
-                item_names.insert(item.def_id.0, format!("enum:{}", interner.resolve(e.name)));
+                let ename = interner.resolve(e.name);
+                item_names.insert(item.def_id.0, format!("enum:{ename}"));
+                for v in &e.variants {
+                    item_names.insert(
+                        v.def_id.0,
+                        format!("variant:{ename}.{}", interner.resolve(v.name)),
+                    );
+                }
             }
             HirItemKind::Interface(i) => {
                 item_names.insert(item.def_id.0, format!("iface:{}", interner.resolve(i.name)));
@@ -1581,9 +1623,12 @@ fn hash_hir_callable(
         hasher: handroll::Sha256::new(),
         types,
         interner,
+        resolver,
+        identity,
         item_names: &item_names,
         local_ordinals: BTreeMap::new(),
         next_local: 0,
+        canonical_error: None,
     };
     hasher.hasher.update(COMPTIME_BODY_DOMAIN_V1);
     hash_len_prefixed_str(&mut hasher.hasher, kind.as_str());
@@ -1609,19 +1654,31 @@ fn hash_hir_callable(
         }
         None => hasher.hasher.update(&[0]),
     }
-    Sha256Hex::from_hasher(hasher.hasher)
+    if let Some(err) = hasher.canonical_error {
+        return Err(err);
+    }
+    Ok(Sha256Hex::from_hasher(hasher.hasher))
 }
 
 struct BodyHasher<'a> {
     hasher: handroll::Sha256,
     types: &'a TypeTable,
     interner: &'a Interner,
+    resolver: &'a Resolver,
+    identity: &'a InterfaceLibraryIdentity,
     item_names: &'a BTreeMap<u32, String>,
     local_ordinals: BTreeMap<u32, u32>,
     next_local: u32,
+    canonical_error: Option<String>,
 }
 
 impl<'a> BodyHasher<'a> {
+    fn record_error(&mut self, detail: String) {
+        if self.canonical_error.is_none() {
+            self.canonical_error = Some(detail);
+        }
+    }
+
     fn tag(&mut self, value: u8) {
         self.hasher.update(&[value]);
     }
@@ -1661,14 +1718,292 @@ impl<'a> BodyHasher<'a> {
         self.hasher.update(&ord.to_be_bytes());
     }
 
-    fn hash_opt_type(&mut self, ty: Option<radix_types::TypeId>) {
+    fn hash_opt_type(&mut self, ty: Option<TypeId>) {
         match ty {
             Some(id) => {
                 self.tag(1);
-                let formatted = format!("{:?}", self.types.get(id));
-                hash_len_prefixed_str(&mut self.hasher, &formatted);
+                match snapshot_interface_type_with_identity(
+                    id,
+                    self.types,
+                    self.interner,
+                    self.resolver,
+                    Some(self.identity),
+                ) {
+                    Ok(snapshot) => match serde_json::to_string(&snapshot) {
+                        Ok(json) => hash_len_prefixed_str(&mut self.hasher, &json),
+                        Err(err) => self.record_error(format!(
+                            "failed to encode canonical type snapshot: {err}"
+                        )),
+                    },
+                    Err(err) => self.record_error(format!(
+                        "non-canonicalizable type in comptime body: {err:?}"
+                    )),
+                }
             }
             None => self.tag(0),
+        }
+    }
+
+    fn hash_index(&mut self, idx_id: IndexId) {
+        match self.types.get_index(idx_id) {
+            IndexExpr::Literal(val) => {
+                self.tag(1);
+                self.hasher.update(&val.to_be_bytes());
+            }
+            IndexExpr::Param(sym) => {
+                self.tag(2);
+                self.hash_sym(*sym);
+            }
+            IndexExpr::LengthRange {
+                min,
+                max,
+                inclusive,
+            } => {
+                self.tag(3);
+                self.hasher.update(&min.to_be_bytes());
+                match max {
+                    Some(m) => {
+                        self.tag(1);
+                        self.hasher.update(&m.to_be_bytes());
+                    }
+                    None => self.tag(0),
+                }
+                self.tag(u8::from(*inclusive));
+            }
+            IndexExpr::Affine { base, offset } => {
+                self.tag(4);
+                self.hash_index(*base);
+                self.hasher.update(&offset.to_be_bytes());
+            }
+            IndexExpr::Divide { numerator, divisor } => {
+                self.tag(5);
+                self.hash_index(*numerator);
+                self.hasher.update(&divisor.to_be_bytes());
+            }
+            IndexExpr::Tuple(items) => {
+                self.tag(6);
+                self.hash_usize(items.len());
+                for item in items {
+                    self.hash_index(*item);
+                }
+            }
+            IndexExpr::Add { lhs, rhs } => {
+                self.tag(7);
+                self.hash_index(*lhs);
+                self.hash_index(*rhs);
+            }
+            IndexExpr::Subtract { lhs, rhs } => {
+                self.tag(8);
+                self.hash_index(*lhs);
+                self.hash_index(*rhs);
+            }
+            IndexExpr::Scale { base, factor } => {
+                self.tag(9);
+                self.hash_index(*base);
+                self.hasher.update(&factor.to_be_bytes());
+            }
+            IndexExpr::Infer(_) | IndexExpr::Runtime(_) | IndexExpr::Unspecified => {
+                self.record_error(
+                    "non-canonicalizable index expression in comptime body".to_owned(),
+                );
+            }
+        }
+    }
+
+    fn hash_policy_pattern(&mut self, pattern: &HirPolicyPattern) {
+        match pattern {
+            HirPolicyPattern::Member(sym) => {
+                self.tag(1);
+                self.hash_sym(*sym);
+            }
+            HirPolicyPattern::Wildcard => self.tag(2),
+            HirPolicyPattern::Or(alts) => {
+                self.tag(3);
+                self.hash_usize(alts.len());
+                for alt in alts {
+                    self.hash_policy_pattern(alt);
+                }
+            }
+        }
+    }
+
+    fn hash_pattern(&mut self, pattern: &HirPattern) {
+        match pattern {
+            HirPattern::Wildcard => self.tag(1),
+            HirPattern::Binding(def_id, name) => {
+                self.tag(2);
+                self.bind_local(*def_id);
+                self.hash_sym(*name);
+            }
+            HirPattern::Alias(def_id, name, inner) => {
+                self.tag(3);
+                self.bind_local(*def_id);
+                self.hash_sym(*name);
+                self.hash_pattern(inner);
+            }
+            HirPattern::Variant(def_id, subpatterns) => {
+                self.tag(4);
+                self.hash_def(*def_id);
+                self.hash_usize(subpatterns.len());
+                for sub in subpatterns {
+                    self.hash_pattern(sub);
+                }
+            }
+            HirPattern::TypeTest {
+                ty,
+                candidate,
+                binding,
+            } => {
+                self.tag(5);
+                self.hash_opt_type(Some(*ty));
+                match candidate {
+                    Some(def_id) => {
+                        self.tag(1);
+                        self.hash_def(*def_id);
+                    }
+                    None => self.tag(0),
+                }
+                match binding {
+                    Some((def_id, name)) => {
+                        self.tag(1);
+                        self.bind_local(*def_id);
+                        self.hash_sym(*name);
+                    }
+                    None => self.tag(0),
+                }
+            }
+            HirPattern::Family {
+                family,
+                binding,
+                resolved,
+            } => {
+                self.tag(6);
+                match family {
+                    HirPatternFamily::Record => self.tag(1),
+                    HirPatternFamily::Tensor => self.tag(2),
+                }
+                match binding {
+                    Some((def_id, name)) => {
+                        self.tag(1);
+                        self.bind_local(*def_id);
+                        self.hash_sym(*name);
+                    }
+                    None => self.tag(0),
+                }
+                self.hash_opt_type(*resolved);
+            }
+            HirPattern::Or(alts) => {
+                self.tag(7);
+                self.hash_usize(alts.len());
+                for alt in alts {
+                    self.hash_pattern(alt);
+                }
+            }
+            HirPattern::Literal(lit) => {
+                self.tag(8);
+                self.hash_literal(lit);
+            }
+            HirPattern::NegatedLiteral(lit) => {
+                self.tag(9);
+                self.hash_literal(lit);
+            }
+        }
+    }
+
+    fn hash_json_value(&mut self, value: &JsonValue) {
+        match value {
+            JsonValue::Object(members) => {
+                self.tag(1);
+                self.hash_usize(members.len());
+                for member in members {
+                    self.hash_sym(member.key);
+                    self.hash_json_value(&member.value);
+                }
+            }
+            JsonValue::Array(items) => {
+                self.tag(2);
+                self.hash_usize(items.len());
+                for item in items {
+                    self.hash_json_value(item);
+                }
+            }
+            JsonValue::String(sym) => {
+                self.tag(3);
+                self.hash_sym(*sym);
+            }
+            JsonValue::Int(v) => {
+                self.tag(4);
+                self.hasher.update(&v.to_be_bytes());
+            }
+            JsonValue::Float(v) => {
+                self.tag(5);
+                self.hasher.update(&v.to_bits().to_be_bytes());
+            }
+            JsonValue::Bool(v) => {
+                self.tag(6);
+                self.tag(u8::from(*v));
+            }
+            JsonValue::Null => self.tag(7),
+        }
+    }
+
+    fn hash_object_key(&mut self, key: &HirObjectKey) {
+        match key {
+            HirObjectKey::Ident(sym) => {
+                self.tag(1);
+                self.hash_sym(*sym);
+            }
+            HirObjectKey::String(sym) => {
+                self.tag(2);
+                self.hash_sym(*sym);
+            }
+            HirObjectKey::Computed(expr) => {
+                self.tag(3);
+                self.hash_expr(expr);
+            }
+            HirObjectKey::Spread(expr) => {
+                self.tag(4);
+                self.hash_expr(expr);
+            }
+        }
+    }
+
+    fn hash_conversion_target(&mut self, target: &HirConversionTarget) {
+        match target {
+            HirConversionTarget::Type(ty) => {
+                self.tag(1);
+                self.hash_opt_type(Some(*ty));
+            }
+        }
+    }
+
+    fn hash_reduction_op(&mut self, op: HirReductionOp) {
+        match op {
+            HirReductionOp::Sum => self.tag(1),
+            HirReductionOp::Product => self.tag(2),
+            HirReductionOp::Max => self.tag(3),
+            HirReductionOp::Min => self.tag(4),
+            HirReductionOp::ArgMax => self.tag(5),
+            HirReductionOp::ArgMin => self.tag(6),
+            HirReductionOp::All => self.tag(7),
+            HirReductionOp::Any => self.tag(8),
+            HirReductionOp::Count => self.tag(9),
+            HirReductionOp::First => self.tag(10),
+            HirReductionOp::Param(sym) => {
+                self.tag(11);
+                self.hash_sym(sym);
+            }
+        }
+    }
+
+    fn hash_sort_direction(&mut self, dir: HirSortDirection) {
+        match dir {
+            HirSortDirection::Ascending => self.tag(1),
+            HirSortDirection::Descending => self.tag(2),
+            HirSortDirection::Param(sym) => {
+                self.tag(3);
+                self.hash_sym(sym);
+            }
         }
     }
 
@@ -1786,8 +2121,13 @@ impl<'a> BodyHasher<'a> {
                 self.tag(7);
                 self.hasher.update(&value.to_bits().to_be_bytes());
                 self.hash_sym(*text);
-                let atom_dbg = format!("{atom:?}");
-                self.hash_str(&atom_dbg);
+                match atom {
+                    Some(a) => {
+                        self.tag(1);
+                        self.hash_str(&a.glyph().to_string());
+                    }
+                    None => self.tag(0),
+                }
             }
             HirLiteral::String(s) => {
                 self.tag(8);
@@ -1803,8 +2143,7 @@ impl<'a> BodyHasher<'a> {
             }
             HirLiteral::JsonValue(v) => {
                 self.tag(11);
-                let dbg = format!("{v:?}");
-                self.hash_str(&dbg);
+                self.hash_json_value(v);
             }
             HirLiteral::Regex(pat, flags) => {
                 self.tag(12);
@@ -1991,8 +2330,10 @@ impl<'a> BodyHasher<'a> {
                 }
                 self.hash_usize(arms.len());
                 for arm in arms {
-                    let pat = format!("{:?}", arm.patterns);
-                    self.hash_str(&pat);
+                    self.hash_usize(arm.patterns.len());
+                    for pat in &arm.patterns {
+                        self.hash_pattern(pat);
+                    }
                     self.hash_expr(&arm.body);
                 }
             }
@@ -2007,8 +2348,7 @@ impl<'a> BodyHasher<'a> {
                 self.tag(u8::from(*exhaustive));
                 self.hash_usize(arms.len());
                 for arm in arms {
-                    let dbg = format!("{:?}", arm.pattern);
-                    self.hash_str(&dbg);
+                    self.hash_policy_pattern(&arm.pattern);
                     self.tag(u8::from(arm.is_default));
                     self.hash_expr(&arm.body);
                 }
@@ -2340,8 +2680,7 @@ impl<'a> BodyHasher<'a> {
                     self.tag(1);
                     self.hash_usize(fields.len());
                     for field in fields {
-                        let key_dbg = format!("{:?}", field.key);
-                        self.hash_str(&key_dbg);
+                        self.hash_object_key(&field.key);
                         if let Some(val) = &field.value {
                             self.tag(1);
                             self.hash_expr(val);
@@ -2362,8 +2701,7 @@ impl<'a> BodyHasher<'a> {
             } => {
                 self.tag(46);
                 self.hash_expr(source);
-                let t_dbg = format!("{target:?}");
-                self.hash_str(&t_dbg);
+                self.hash_conversion_target(target);
                 for p in params {
                     self.hash_sym(*p);
                 }
@@ -2432,8 +2770,7 @@ impl<'a> BodyHasher<'a> {
                 ..
             } => {
                 self.tag(56);
-                let op_dbg = format!("{op:?}");
-                self.hash_str(&op_dbg);
+                self.hash_reduction_op(*op);
                 self.hash_expr(source);
                 if let Some(g) = group {
                     self.tag(1);
@@ -2483,12 +2820,10 @@ impl<'a> BodyHasher<'a> {
                 ..
             } => {
                 self.tag(59);
-                let op_dbg = format!("{op:?}");
+                self.hash_reduction_op(*op);
                 let tot_dbg = format!("{total:?}");
-                let ord_dbg = format!("{order:?}");
-                self.hash_str(&op_dbg);
                 self.hash_str(&tot_dbg);
-                self.hash_str(&ord_dbg);
+                self.hash_sort_direction(*order);
                 self.hash_expr(source);
                 if let Some(g) = group {
                     self.tag(1);
@@ -2507,9 +2842,8 @@ impl<'a> BodyHasher<'a> {
                 ..
             } => {
                 self.tag(60);
-                let dir_dbg = format!("{direction:?}");
+                self.hash_sort_direction(*direction);
                 let mode_dbg = format!("{source_mode:?}");
-                self.hash_str(&dir_dbg);
                 self.hash_str(&mode_dbg);
                 self.tag(u8::from(*mutable));
                 self.hash_expr(source);
@@ -2522,42 +2856,56 @@ impl<'a> BodyHasher<'a> {
             }
             HirExpressionKind::ShapedCompare(cmp) => {
                 self.tag(61);
-                let op_dbg = format!("{:?}", cmp.op);
-                self.hash_str(&op_dbg);
-                match &cmp.operands {
-                    radix_types::shaped_compare::ShapedCompareOperands::Shapes { left, right } => {
-                        self.tag(1);
-                        self.hash_expr(left);
-                        self.hash_expr(right);
-                    }
-                    radix_types::shaped_compare::ShapedCompareOperands::ShapeScalar {
-                        left,
-                        right,
-                    } => {
-                        self.tag(2);
-                        self.hash_expr(left);
-                        self.hash_expr(right);
-                    }
-                    radix_types::shaped_compare::ShapedCompareOperands::ScalarShape {
-                        left,
-                        right,
-                    } => {
-                        self.tag(3);
-                        self.hash_expr(left);
-                        self.hash_expr(right);
-                    }
+                match cmp.op {
+                    ShapedCompareOp::Below => self.tag(1),
+                    ShapedCompareOp::BelowEq => self.tag(2),
+                    ShapedCompareOp::Above => self.tag(3),
+                    ShapedCompareOp::AboveEq => self.tag(4),
                 }
+                match cmp.ty.family {
+                    ShapedFamily::Tensor => self.tag(1),
+                    ShapedFamily::Vector => self.tag(2),
+                    ShapedFamily::Matrix => self.tag(3),
+                }
+                self.hash_opt_type(Some(cmp.ty.element));
+                self.hash_index(cmp.ty.shape);
+                match cmp.operands.broadcast() {
+                    ShapedCompareBroadcast::Shapes => self.tag(1),
+                    ShapedCompareBroadcast::ShapeScalar => self.tag(2),
+                    ShapedCompareBroadcast::ScalarShape => self.tag(3),
+                }
+                self.hash_expr(cmp.operands.left());
+                self.hash_expr(cmp.operands.right());
             }
             HirExpressionKind::ShapedConversion(conv) => {
                 self.tag(62);
                 self.hash_expr(&conv.source);
-                let t_dbg = format!("{:?}", conv.target_element);
-                self.hash_str(&t_dbg);
+                self.hash_opt_type(Some(conv.target_element));
+                self.hash_usize(conv.params.len());
+                for p in &conv.params {
+                    self.hash_sym(*p);
+                }
+                if let Some(r) = &conv.recovery {
+                    self.tag(1);
+                    self.hash_expr(r);
+                } else {
+                    self.tag(0);
+                }
             }
             HirExpressionKind::ShapedConversionAssign(conv) => {
                 self.tag(63);
                 self.hash_expr(&conv.target);
                 self.hash_expr(&conv.source);
+                self.hash_usize(conv.params.len());
+                for p in &conv.params {
+                    self.hash_sym(*p);
+                }
+                if let Some(r) = &conv.recovery {
+                    self.tag(1);
+                    self.hash_expr(r);
+                } else {
+                    self.tag(0);
+                }
             }
         }
     }

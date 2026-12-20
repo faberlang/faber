@@ -839,3 +839,177 @@ fn compile_time_failure_in_provider_matches_forced_clean_diagnostics() {
         "tracked failure diagnostics must match forced-clean diagnostics verbatim"
     );
 }
+
+#[test]
+fn canonical_body_hash_is_arena_independent_for_patterns_and_fails_closed() {
+    use radix_hir::{HirPolicyDispatchArm, HirPolicyPattern};
+    use radix_module::hir::{
+        DefId, HirBlock, HirFunction, HirId, HirMatchArm, HirModule, HirPattern,
+    };
+    use radix_module::lexer::{Interner, Span};
+    use radix_module::semantic::{Resolver, TypeTable};
+    use radix_module::syntax::CallablePosture;
+    use radix_types::{Primitive, Type};
+
+    let pkg = sample_pkg();
+    let logical = LogicalModuleId::new(pkg, "canon.fab").unwrap();
+    let identity = canonical_interface_identity_for_module(&logical);
+
+    let hash_with_intern_order = |order: &[&str], span_offset: u32, ret_err: bool| {
+        let mut interner = Interner::new();
+        for s in order {
+            interner.intern(s);
+        }
+        let s_fn = interner.intern("f");
+        let s_param = interner.intern("P");
+        let s_member_a = interner.intern("alpha");
+        let s_member_b = interner.intern("beta");
+        let s_bind = interner.intern("x");
+        let s_lit = interner.intern("hello");
+
+        let mut types = TypeTable::new();
+        let ty_int = types.intern(Type::Primitive(Primitive::Int));
+        let ty_ret = if ret_err {
+            types.intern(Type::Error)
+        } else {
+            ty_int
+        };
+        let resolver = Resolver::new();
+        let hir = HirModule {
+            items: Vec::new(),
+            entry: None,
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        let body_expr = HirExpression {
+            id: HirId(span_offset),
+            kind: HirExpressionKind::Match {
+                scrutinees: vec![HirExpression {
+                    id: HirId(span_offset + 1),
+                    kind: HirExpressionKind::PolicyDispatch {
+                        param: s_param,
+                        param_span: Span::new(span_offset, span_offset + 1),
+                        arms: vec![
+                            HirPolicyDispatchArm {
+                                pattern: HirPolicyPattern::Or(vec![
+                                    HirPolicyPattern::Member(s_member_a),
+                                    HirPolicyPattern::Member(s_member_b),
+                                ]),
+                                is_default: false,
+                                body: HirExpression {
+                                    id: HirId(span_offset + 2),
+                                    kind: HirExpressionKind::Literal(HirLiteral::String(s_lit)),
+                                    ty: Some(ty_int),
+                                    span: Span::new(span_offset + 2, span_offset + 7),
+                                },
+                                span: Span::new(span_offset, span_offset + 10),
+                            },
+                            HirPolicyDispatchArm {
+                                pattern: HirPolicyPattern::Wildcard,
+                                is_default: true,
+                                body: HirExpression {
+                                    id: HirId(span_offset + 3),
+                                    kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+                                    ty: Some(ty_int),
+                                    span: Span::new(span_offset + 11, span_offset + 12),
+                                },
+                                span: Span::new(span_offset + 10, span_offset + 13),
+                            },
+                        ],
+                        exhaustive: false,
+                    },
+                    ty: Some(ty_int),
+                    span: Span::new(span_offset, span_offset + 13),
+                }],
+                arms: vec![HirMatchArm {
+                    patterns: vec![HirPattern::Binding(DefId(span_offset + 99), s_bind)],
+                    body: HirExpression {
+                        id: HirId(span_offset + 4),
+                        kind: HirExpressionKind::Path(DefId(span_offset + 99)),
+                        ty: Some(ty_int),
+                        span: Span::new(span_offset + 14, span_offset + 15),
+                    },
+                    span: Span::new(span_offset, span_offset + 20),
+                }],
+                exhaustive: false,
+            },
+            ty: Some(ty_int),
+            span: Span::new(span_offset, span_offset + 25),
+        };
+        let func = HirFunction {
+            name: s_fn,
+            type_params: Vec::new(),
+            params: Vec::new(),
+            cli_args: None,
+            ret_ty: Some(ty_ret),
+            err_ty: None,
+            body: Some(HirBlock::simple(
+                Vec::new(),
+                Some(Box::new(body_expr)),
+                Span::new(span_offset, span_offset + 30),
+            )),
+            posture: CallablePosture::default(),
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: true,
+            is_readonly: true,
+            is_static: false,
+            is_arena: false,
+            is_kernel: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+        };
+        hash_hir_callable(
+            &hir,
+            &types,
+            &interner,
+            &resolver,
+            &identity,
+            "f",
+            ComptimeReadKind::FunctionBody,
+            &func,
+        )
+    };
+
+    let d1 = hash_with_intern_order(&["noise_1", "noise_2"], 0, false).expect("canonical hash 1");
+    let d2 = hash_with_intern_order(&["a", "b", "c", "d", "beta", "alpha"], 42, false)
+        .expect("canonical hash 2");
+    assert_eq!(
+        d1, d2,
+        "body digest must be invariant under Symbol IDs, local DefIds, HirIds, and spans"
+    );
+
+    assert!(
+        hash_with_intern_order(&[], 0, true).is_err(),
+        "non-canonicalizable Type::Error must fail closed"
+    );
+}
+
+#[test]
+fn manifest_compute_digest_returns_result_and_verifies() {
+    let manifest = ComptimeReadManifest::build(ComptimeReadManifest {
+        schema_version: COMPTIME_READS_SCHEMA_VERSION,
+        module: LogicalModuleId::new(sample_pkg(), "m.fab").unwrap(),
+        is_evaluated_shadow: false,
+        validity: ComptimeReadValidity::Incomplete {
+            reasons: vec![ComptimeUnknownReadReason::MissingProviderNode {
+                module: "p.fab".to_owned(),
+            }],
+        },
+        body_reads: BTreeSet::new(),
+        embedded_inputs: BTreeSet::new(),
+        folded_exports: BTreeMap::from([(
+            "ANSWER".to_owned(),
+            MetadataPresence::Known(SummaryConstValue::Int(42)),
+        )]),
+        republished_summary_digest: None,
+        manifest_digest: Sha256Hex::of_bytes(b"placeholder"),
+    })
+    .unwrap();
+    let recomputed = manifest.compute_digest().expect("compute_digest ok");
+    assert_eq!(recomputed, manifest.manifest_digest);
+    manifest.verify().expect("verify ok");
+}
