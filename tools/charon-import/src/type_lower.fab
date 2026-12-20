@@ -400,6 +400,7 @@ fn lower_scalar_name(string sname, int pointer_width) → FaberType ∪ none {
     return null
 }
 
+@ public
 fn ensure_tuple_class(mut TypeRegistry reg, list<FaberType> elems) → FaberType {
     mut list<string> sig_parts ← []
     mut list<LoweredField> fields ← []

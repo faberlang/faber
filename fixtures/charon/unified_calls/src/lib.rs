@@ -60,3 +60,62 @@ pub fn str_iter_ops(s: &str) {
     let _ = s.chars();
     let _ = s.bytes();
 }
+
+pub fn btree_map_for_iter(m: &BTreeMap<i64, i64>) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    for (k, v) in m.iter() {
+        out.push((*k, *v));
+    }
+    out
+}
+
+pub fn btree_map_for_into(m: BTreeMap<i64, i64>) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    for (k, v) in m {
+        out.push((k, v));
+    }
+    out
+}
+
+pub fn btree_map_for_ref(m: &BTreeMap<i64, i64>) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    for (k, v) in m {
+        out.push((*k, *v));
+    }
+    out
+}
+
+pub fn btree_map_iter_filter_map_collect(m: &BTreeMap<i64, i64>, min_val: i64) -> Vec<i64> {
+    m.iter()
+        .filter(|(_k, v)| **v >= min_val)
+        .map(|(k, v)| *k + *v)
+        .collect()
+}
+
+pub fn btree_map_into_iter_map_collect(m: BTreeMap<i64, i64>) -> Vec<i64> {
+    m.into_iter().map(|(k, v)| k + v).collect()
+}
+
+pub fn btree_map_iter_str_keys(m: &BTreeMap<String, i64>) -> Vec<(String, i64)> {
+    let mut out = Vec::new();
+    for (k, v) in m.iter() {
+        out.push((k.clone(), *v));
+    }
+    out
+}
+
+pub fn btree_set_for_iter(s: &BTreeSet<i64>) -> Vec<i64> {
+    let mut out = Vec::new();
+    for x in s.iter() {
+        out.push(*x);
+    }
+    out
+}
+
+pub fn btree_set_for_into(s: BTreeSet<i64>) -> Vec<i64> {
+    let mut out = Vec::new();
+    for x in s {
+        out.push(x);
+    }
+    out
+}
