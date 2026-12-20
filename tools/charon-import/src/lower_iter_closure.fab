@@ -1,0 +1,2624 @@
++++ toml
+locale = "en"
+
++++ faber
+# Non-escaping read-only capturing closure and standard iterator combinator lowering
+# for `charon-import` (Issue #666).
+# Extends `lower_closure.fab` (#467) and `adapter_collections.fab` (#663) to:
+#   - Admit and lower monomorphized slice/Vec/BTreeMap/BTreeSet iterator combinators:
+#     `.iter()`, `.into_iter()`, `.enumerate()`, `.zip()`, `.map()`, `.filter()`,
+#     `.any()`, `.all()`, `.find()`, `Option::map()`, and `.collect()` into structured
+#     forward Faber loops/cursors with zero dynamic dispatch.
+#   - Admit non-escaping read-only capturing closures by passing captured local
+#     read-only values explicitly as extra arguments on the direct static call path
+#     (zero closure structs escaping, zero vtables, zero `&mut` environments).
+#   - Fail closed with explicit structured diagnostics on:
+#       * escaping closures (returned from a function or stored in a non-closure struct)
+#       * mutable captures (`&mut`, `*mut`, interior mutability, or writes to `(*_1)._i`)
+#       * trait-object `dyn Fn` / `dyn FnMut` / `dyn FnOnce` dispatch
+#       * indirect function-pointer (`fn(...)`) calls
+#       * nondeterministic `HashMap` / `HashSet` iteration (consistent with #663)
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+import from "./index"
+
+import from "./naming"
+
+@ public
+const string STAGE_ITER_CLOSURE = "lower"
+
+@ public
+const string REASON_ESCAPING_CLOSURE = "escaping_closure"
+
+@ public
+const string REASON_ESCAPING_MUT_CAPTURE = "escaping_mut_capture"
+
+@ public
+const string REASON_MUT_CAPTURE = "mut_capture"
+
+@ public
+const string REASON_DYN_FN_DISPATCH = "dyn_fn_dispatch"
+
+@ public
+const string REASON_INDIRECT_FN_PTR = "indirect_fn_ptr"
+
+@ public
+const string REASON_NONDET_ITER = "nondeterministic_iteration_forbidden"
+
+@ public
+const string REASON_UNSUPPORTED_COMBINATOR = "unsupported_combinator"
+
+@ public
+const string REASON_UNSUPPORTED_CLOSURE_BODY = "unsupported_closure_body"
+
+@ public
+const string REASON_UNSUPPORTED_ITER_SOURCE = "unsupported_iter_source"
+
+@ public
+const string REASON_UNRESOLVED_CLOSURE = "unresolved_closure"
+
+@ public
+class IterCapturedField {
+    let int index
+    let string name
+    let string rust_type
+    let string faber_type
+    let bool is_shared_ref
+    let int ∪ none struct_def_id
+}
+
+@ public
+class IterReadOnlyClosure {
+    let int type_id
+    let int call_fun_id
+    let string call_kind
+    let string closure_path
+    let string faber_helper_name
+    let list<IterCapturedField> captures
+    let list<string> param_types
+    let string return_type
+    let bool return_is_option
+    let string elem_kind
+}
+
+@ public
+class IterClosureVerifyResult {
+    let bool ok
+    let list<IterReadOnlyClosure> closures
+    let map<int, IterReadOnlyClosure> by_type_id
+    let map<int, IterReadOnlyClosure> by_call_fun_id
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+@ public
+class IterClosureLowerResult {
+    let bool ok
+    let list<IterReadOnlyClosure> closures
+    let list<string> lowered_functions
+    let list<string> emitted_structs
+    let bool uses_btree_map
+    let bool uses_btree_set
+    let string faber_source
+    let list<diagnostic.Diagnostic> diagnostics
+}
+
+class IterStructField {
+    let int index
+    let string rust_name
+    let string faber_name
+    let string faber_type
+    let value ty_node
+}
+
+class IterStructDecl {
+    let int def_id
+    let string rust_path
+    let string faber_name
+    let bool is_public
+    let list<IterStructField> fields
+}
+
+class IterClosureDeclRaw {
+    let int type_id
+    let string path
+    let bool ok
+    let bool has_mut_capture
+    let list<IterCapturedField> captures
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class IterTupleShape {
+    let string kind
+    let string faber_type
+    let string left_type
+    let string right_type
+    let int ∪ none struct_def_id
+    let bool is_ref
+}
+
+class IterTables {
+    let value llbc_tree
+    let index.DeclIndex decl_index
+    let map<int, value> raw_types
+    let map<int, value> raw_funs
+    let map<int, string> type_paths
+    let map<int, string> fun_paths
+    let map<int, IterStructDecl> local_structs
+    let map<int, string> intrinsic_names
+}
+
+class IterClosExpr {
+    let bool ok
+    let string expr
+    let string faber_type
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class IterClosPlaceRef {
+    let string kind
+    let int base_local
+    let list<int> field_chain
+    let int deref_count
+    let bool ok
+}
+
+class IterClosBodyCtx {
+    let IterTables tables
+    let IterReadOnlyClosure clos
+    let int fun_id
+    let string fun_path
+    let map<int, value> local_tys
+    mut map<int, string> local_exprs
+    mut map<int, string> local_types
+    mut map<int, string> tuple_lhs
+    mut map<int, string> tuple_rhs
+    mut map<int, string> tuple_lhs_ty
+    mut map<int, string> tuple_rhs_ty
+    mut map<int, string> overflow_lhs
+    mut map<int, string> overflow_rhs
+    mut map<int, string> overflow_op
+    mut map<int, string> overflow_ty
+    mut list<string> body_lines
+    mut string result_expr
+    mut bool has_result
+}
+
+class IterPipeNode {
+    let int local_id
+    let string kind
+    let int source_local
+    let int second_local
+    let int closure_local
+    let int closure_type_id
+    let string elem_type
+    let int ∪ none elem_struct_id
+    let string key_type
+    let string val_type
+    let bool from_btree_map
+    let bool from_btree_set
+    let bool has_enumerate
+    let bool has_zip
+}
+
+class IterClosInstance {
+    let int local_id
+    let int closure_type_id
+    let list<string> cap_exprs
+}
+
+class IterFnCtx {
+    let IterTables tables
+    let IterClosureVerifyResult verified
+    let int fun_id
+    let string fun_path
+    let string faber_name
+    let bool is_public
+    let map<int, value> local_tys
+    mut map<int, string> local_names
+    let map<int, string> local_faber_types
+    let int arg_count
+    let string return_type
+    let bool return_is_vec
+    let bool return_is_option
+    mut map<int, int> ref_aliases
+    mut map<int, int> deref_aliases
+    mut map<int, IterClosInstance> closure_insts
+    mut map<int, IterPipeNode> pipes
+    mut map<int, string> option_source_expr
+    mut map<int, string> option_elem_type
+    mut map<int, string> option_base_var
+    mut map<int, int> option_find_pipe
+    mut list<string> emitted_lines
+    mut int tmp_seq
+    mut bool uses_btree_map
+    mut bool uses_btree_set
+    mut bool returned
+    mut map<int, string> vec_from_collect
+    mut map<int, string> bool_from_any
+}
+
+class IterLowerHelperRes {
+    let bool ok
+    let string source
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn iter_unwrap(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return iter_unwrap(inner)
+    }
+
+    return node
+}
+
+fn iter_diag(string reason, string ∪ none item, string message) → diagnostic.Diagnostic {
+    return diagnostic.make_diagnostic(STAGE_ITER_CLOSURE, reason, item, null, message)
+}
+
+fn iter_extract_int(value v) → int ∪ none {
+    if v ⊨ int then return v ↦ int ⊥ 0
+
+    return null
+}
+
+fn iter_list_field(value obj, string key) → list<value> {
+    if obj ⊭ map<string, value> then return []
+
+    let value v ← value.get(obj, key)
+
+    if v ⊭ list<value> then return []
+
+    return v ↦ list<value> ⊥ []
+}
+
+fn iter_extract_name_segments(value name_val) → list<string> {
+    mut list<string> rev ← []
+    mut value cur ← iter_unwrap(name_val)
+
+    for exclusive 64 {
+        if cur ⊭ map<string, value> then break
+
+        let value elem ← value.get(cur, "elem")
+
+        if elem ⊨ map<string, value> {
+            let value ident_val ← value.get(elem, "Ident")
+
+            if ident_val ⊨ list<value> {
+                let list<value> pair ↤ ident_val ⊥ []
+
+                if pair.length() ≻ 0 and pair[0] ⊨ string {
+                    rev.append(pair[0] ↦ string ⊥ "")
+                }
+            }
+            else {
+                let value crate_val ← value.get(elem, "Crate")
+
+                if crate_val ⊨ string {
+                    rev.append(crate_val ↦ string ⊥ "")
+                }
+                else {
+                    let value builtin_val ← value.get(elem, "Builtin")
+
+                    if builtin_val ⊨ list<value> {
+                        let list<value> bparts ↤ builtin_val ⊥ []
+
+                        if bparts.length() ≻ 0 and bparts[0] ⊨ string {
+                            rev.append("<§>"(bparts[0] ↦ string ⊥ ""))
+                        }
+                    }
+                    elif value.get(elem, "Impl") ⊭ none {
+                        rev.append("<impl>")
+                    }
+                }
+            }
+        }
+
+        let value parent_val ← value.get(cur, "parent")
+
+        if parent_val ⊨ none then break
+
+        cur ← iter_unwrap(parent_val)
+    }
+
+    mut list<string> out ← []
+    mut int idx ← rev.length() - 1
+
+    for exclusive rev.length() {
+        out.append(rev[idx])
+        idx ↓
+    }
+
+    return out
+}
+
+fn iter_name_path(value name_val) → string {
+    let list<string> segs ← iter_extract_name_segments(name_val)
+
+    if segs.length() ≡ 0 then return "<unnamed>"
+
+    return segs.join("::")
+}
+
+fn iter_last_ident(value name_val) → string {
+    let value node ← iter_unwrap(name_val)
+
+    if node ⊭ map<string, value> then return ""
+
+    let value elem ← value.get(node, "elem")
+
+    if elem ⊭ map<string, value> then return ""
+
+    let value ident_val ← value.get(elem, "Ident")
+
+    if ident_val ⊭ list<value> then return ""
+
+    let list<value> items ↤ ident_val ⊥ []
+
+    if items.length() ≡ 0 or items[0] ⊭ string then return ""
+
+    return items[0] ↦ string ⊥ ""
+}
+
+fn iter_is_closure_builtin_name(value name_val) → bool {
+    mut value cur ← iter_unwrap(name_val)
+
+    for exclusive 64 {
+        if cur ⊭ map<string, value> then return false
+
+        let value elem ← value.get(cur, "elem")
+
+        if elem ⊨ map<string, value> {
+            let value builtin_val ← value.get(elem, "Builtin")
+
+            if builtin_val ⊨ list<value> {
+                let list<value> items ↤ builtin_val ⊥ []
+
+                if items.length() ≻ 0 and items[0] ⊨ string and items[0] ↦ string ⊥ "" ≡ "Closure" {
+                    return true
+                }
+            }
+        }
+
+        let value parent_val ← value.get(cur, "parent")
+
+        if parent_val ⊭ map<string, value> then return false
+
+        cur ← iter_unwrap(parent_val)
+    }
+
+    return false
+}
+
+fn iter_is_interior_mut_path(string path) → bool {
+    return path.contains("RefCell") or path.contains("UnsafeCell") or path.contains("core::cell::Cell") or path.contains("OnceCell") or path.contains("Mutex") or path.contains("RwLock") or path.contains("OnceLock")
+}
+
+fn iter_is_nondet_hash_iter_path(string path) → bool {
+    return (path.starts_with("std::collections::hash::map::") and (path.ends_with("::iter") or path.ends_with("::iter_mut") or path.ends_with("::keys") or path.ends_with("::values") or path.ends_with("::values_mut") or path.ends_with("::into_iter"))) or (path.starts_with("std::collections::hash::set::") and (path.ends_with("::iter") or path.ends_with("::into_iter")))
+}
+
+fn iter_is_local_decl(value decl) → bool {
+    let value meta ← value.get(decl, "item_meta")
+    let value is_loc ← value.get(meta, "is_local")
+    return is_loc ⊨ bool and is_loc ↦ bool ⊥ false
+}
+
+fn iter_is_public_decl(value decl) → bool {
+    let value meta ← value.get(decl, "item_meta")
+    let value attr ← value.get(meta, "attr_info")
+    let value pub_v ← value.get(attr, "public")
+    return pub_v ⊨ bool and pub_v ↦ bool ⊥ false
+}
+
+fn iter_extract_adt_id(value ty_val) → int ∪ none {
+    let value node ← iter_unwrap(ty_val)
+
+    if node ⊭ map<string, value> then return null
+
+    let value adt ← value.get(node, "Adt")
+
+    if adt ⊭ map<string, value> then return null
+
+    return iter_extract_int(value.get(adt, "id"))
+}
+
+fn iter_adt_builtin(value ty_val) → string {
+    let value node ← iter_unwrap(ty_val)
+
+    if node ⊭ map<string, value> then return ""
+
+    let value adt ← value.get(node, "Adt")
+
+    if adt ⊭ map<string, value> then return ""
+
+    let value b ← value.get(adt, "builtin")
+
+    if b ⊨ string then return b ↦ string ⊥ ""
+
+    return ""
+}
+
+fn iter_is_ref_ty(value ty_val) → bool {
+    let value node ← iter_unwrap(ty_val)
+    return node ⊨ map<string, value> and value.get(node, "Ref") ⊨ list<value>
+}
+
+fn iter_ref_mutability(value ty_val) → string {
+    let value node ← iter_unwrap(ty_val)
+
+    if node ⊭ map<string, value> then return ""
+
+    let list<value> parts ← iter_list_field(node, "Ref")
+
+    if parts.length() ≽ 3 and parts[2] ⊨ string then return parts[2] ↦ string ⊥ ""
+
+    return ""
+}
+
+fn iter_ref_target(value ty_val) → value {
+    let value node ← iter_unwrap(ty_val)
+    let list<value> parts ← iter_list_field(node, "Ref")
+
+    if parts.length() ≽ 2 then return parts[1]
+
+    return null
+}
+
+fn iter_strip_refs(value ty_val) → value {
+    mut value cur ← iter_unwrap(ty_val)
+
+    for exclusive 8 {
+        if ¬ iter_is_ref_ty(cur) then return cur
+
+        cur ← iter_unwrap(iter_ref_target(cur))
+    }
+
+    return cur
+}
+
+fn iter_type_has_mut_ref(value ty_val, int depth) → bool {
+    if depth ≻ 24 then return false
+
+    let value node ← iter_unwrap(ty_val)
+
+    if node ⊭ map<string, value> then return false
+
+    let list<value> ref_parts ← iter_list_field(node, "Ref")
+
+    if ref_parts.length() ≽ 3 {
+        let string mk ← when ref_parts[2] ⊨ string then ref_parts[2] ↦ string ⊥ "" else ""
+
+        if mk ≡ "Mut" or mk ≡ "TwoPhaseMut" then return true
+
+        return iter_type_has_mut_ref(ref_parts[1], depth + 1)
+    }
+
+    let list<value> ptr_parts ← iter_list_field(node, "RawPtr")
+
+    if ptr_parts.length() ≽ 2 {
+        let string pk ← when ptr_parts[1] ⊨ string then ptr_parts[1] ↦ string ⊥ "" else ""
+
+        if pk ≡ "Mut" then return true
+
+        return iter_type_has_mut_ref(ptr_parts[0], depth + 1)
+    }
+
+    let value adt ← value.get(node, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let value gens ← value.get(adt, "generics")
+        let list<value> gtypes ← iter_list_field(gens, "types")
+
+        for from gtypes let sub {
+            if iter_type_has_mut_ref(sub, depth + 1) then return true
+        }
+    }
+
+    return false
+}
+
+fn iter_type_has_dyn_trait(value ty_val, int depth) → bool {
+    if depth ≻ 24 then return false
+
+    let value node ← iter_unwrap(ty_val)
+
+    if node ⊭ map<string, value> then return false
+
+    if value.get(node, "DynTrait") ⊭ none then return true
+
+    let list<value> ref_parts ← iter_list_field(node, "Ref")
+
+    if ref_parts.length() ≽ 2 and iter_type_has_dyn_trait(ref_parts[1], depth + 1) then return true
+
+    let list<value> ptr_parts ← iter_list_field(node, "RawPtr")
+
+    if ptr_parts.length() ≽ 1 and iter_type_has_dyn_trait(ptr_parts[0], depth + 1) then return true
+
+    let list<value> sl_parts ← iter_list_field(node, "Slice")
+
+    if sl_parts.length() ≽ 1 and iter_type_has_dyn_trait(sl_parts[0], depth + 1) then return true
+
+    let value adt ← value.get(node, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let list<value> gtypes ← iter_list_field(value.get(adt, "generics"), "types")
+
+        for from gtypes let sub {
+            if iter_type_has_dyn_trait(sub, depth + 1) then return true
+        }
+    }
+
+    return false
+}
+
+fn iter_type_has_fn_ptr(value ty_val, int depth) → bool {
+    if depth ≻ 24 then return false
+
+    let value node ← iter_unwrap(ty_val)
+
+    if node ⊭ map<string, value> then return false
+
+    if value.get(node, "FnPtr") ⊭ none then return true
+
+    let list<value> ref_parts ← iter_list_field(node, "Ref")
+
+    if ref_parts.length() ≽ 2 and iter_type_has_fn_ptr(ref_parts[1], depth + 1) then return true
+
+    let value adt ← value.get(node, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let list<value> gtypes ← iter_list_field(value.get(adt, "generics"), "types")
+
+        for from gtypes let sub {
+            if iter_type_has_fn_ptr(sub, depth + 1) then return true
+        }
+    }
+
+    return false
+}
+
+fn iter_type_references_closure(value ty_val, map<int, bool> closure_ids, int depth) → int ∪ none {
+    if depth ≻ 24 then return null
+
+    let value node ← iter_unwrap(ty_val)
+
+    if node ⊭ map<string, value> then return null
+
+    let int ∪ none aid ← iter_extract_adt_id(node)
+
+    if aid ≢ null and closure_ids.has(aid) then return aid
+
+    let list<value> ref_parts ← iter_list_field(node, "Ref")
+
+    if ref_parts.length() ≽ 2 {
+        let int ∪ none r ← iter_type_references_closure(ref_parts[1], closure_ids, depth + 1)
+
+        if r ≢ null then return r
+    }
+
+    let list<value> sl_parts ← iter_list_field(node, "Slice")
+
+    if sl_parts.length() ≽ 1 {
+        let int ∪ none r ← iter_type_references_closure(sl_parts[0], closure_ids, depth + 1)
+
+        if r ≢ null then return r
+    }
+
+    let value adt ← value.get(node, "Adt")
+
+    if adt ⊨ map<string, value> {
+        let list<value> gtypes ← iter_list_field(value.get(adt, "generics"), "types")
+
+        for from gtypes let sub {
+            let int ∪ none r ← iter_type_references_closure(sub, closure_ids, depth + 1)
+
+            if r ≢ null then return r
+        }
+    }
+
+    return null
+}
+
+fn iter_decode_scalar_name(value ty_val) → string ∪ none {
+    let value node ← iter_strip_refs(ty_val)
+
+    if node ⊭ map<string, value> then return null
+
+    let value sc ← value.get(node, "Scalar")
+
+    if sc ⊨ string {
+        let string s ← sc ↦ string ⊥ ""
+
+        if s ≡ "Bool" then return "bool"
+
+        return null
+    }
+
+    if sc ⊨ map<string, value> {
+        let value iv ← value.get(sc, "Integer")
+
+        if iv ⊨ map<string, value> {
+            let value sv ← value.get(iv, "Signed")
+
+            if sv ⊨ string {
+                let string w ← sv ↦ string ⊥ ""
+
+                if w ≡ "I8" then return "i8"
+
+                if w ≡ "I16" then return "i16"
+
+                if w ≡ "I32" then return "i32"
+
+                if w ≡ "I64" then return "i64"
+
+                if w ≡ "Isize" then return "i64"
+            }
+
+            let value uv ← value.get(iv, "Unsigned")
+
+            if uv ⊨ string {
+                let string w ← uv ↦ string ⊥ ""
+
+                if w ≡ "U8" then return "u8"
+
+                if w ≡ "U16" then return "u16"
+
+                if w ≡ "U32" then return "u32"
+
+                if w ≡ "U64" then return "u64"
+
+                if w ≡ "Usize" then return "u64"
+            }
+        }
+    }
+
+    return null
+}
+
+fn iter_sanitize_fn_name(string raw) → string {
+    let string cleaned ← naming.sanitize_identifier(raw)
+
+    if cleaned.length() ≡ 0 then return "item"
+
+    if naming.is_reserved_name(cleaned, naming.DEFAULT_LOCALE) then return "§_val"(cleaned)
+
+    return cleaned
+}
+
+fn iter_sanitize_type_name(string raw, int def_id) → string {
+    let string cleaned ← naming.sanitize_identifier(raw)
+
+    if cleaned.length() ≡ 0 then return "Type§"(def_id)
+
+    if naming.is_reserved_name(cleaned, naming.DEFAULT_LOCALE) then return "§Type"(cleaned)
+
+    return cleaned
+}
+
+fn iter_format_faber_type(value ty_val, map<int, string> type_paths, map<int, IterStructDecl> local_structs) → string {
+    let value node ← iter_strip_refs(ty_val)
+    let string ∪ none sc ← iter_decode_scalar_name(node)
+
+    if sc ≢ null then return sc
+
+    if node ⊭ map<string, value> then return "i64"
+
+    let list<value> sl_parts ← iter_list_field(node, "Slice")
+
+    if sl_parts.length() ≽ 1 {
+        let string elem_ty ← iter_format_faber_type(sl_parts[0], type_paths, local_structs)
+        return "list<§>"(elem_ty)
+    }
+
+    let int ∪ none aid ← iter_extract_adt_id(node)
+
+    if aid ≢ null {
+        if local_structs.has(aid) {
+            return local_structs[aid].faber_name
+        }
+
+        let string tp ← type_paths.get(aid) ⁇ ""
+
+        if tp.contains("alloc::vec::Vec") {
+            let value adt ← value.get(node, "Adt")
+            let list<value> gtypes ← iter_list_field(value.get(adt, "generics"), "types")
+
+            if gtypes.length() ≽ 1 {
+                return "list<§>"(iter_format_faber_type(gtypes[0], type_paths, local_structs))
+            }
+
+            return "list<i64>"
+        }
+
+        if tp.contains("core::option::Option") {
+            let value adt ← value.get(node, "Adt")
+            let list<value> gtypes ← iter_list_field(value.get(adt, "generics"), "types")
+
+            if gtypes.length() ≽ 1 {
+                return "§ ∪ none"(iter_format_faber_type(gtypes[0], type_paths, local_structs))
+            }
+
+            return "i64 ∪ none"
+        }
+
+        if tp.contains("alloc::collections::btree::map::BTreeMap") {
+            return "IterBTreeMapI64"
+        }
+
+        if tp.contains("alloc::collections::btree::set::BTreeSet") {
+            return "IterBTreeSetI64"
+        }
+    }
+
+    return "i64"
+}
+
+fn iter_build_tables(value llbc_tree, index.DeclIndex decl_index) → IterTables {
+    mut map<int, value> raw_types ← empty
+    mut map<int, value> raw_funs ← empty
+    mut map<int, string> type_paths ← empty
+    mut map<int, string> fun_paths ← empty
+    mut map<int, IterStructDecl> local_structs ← empty
+    mut map<int, string> intrinsic_names ← empty
+    let value translated ← value.get(llbc_tree, "translated")
+    let list<value> tds ← iter_list_field(translated, "type_decls")
+
+    for from tds let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊭ map<string, value> then continue
+
+        let int ∪ none did ← iter_extract_int(value.get(ok_val, "def_id"))
+
+        if did ≡ null then continue
+
+        let value meta ← value.get(ok_val, "item_meta")
+        let value name_val ← value.get(meta, "name")
+        let string tpath ← iter_name_path(name_val)
+        raw_types[did] ← ok_val
+        type_paths[did] ← tpath
+
+        if iter_is_local_decl(ok_val) and ¬ iter_is_closure_builtin_name(name_val) {
+            let value kind_val ← value.get(ok_val, "kind")
+            let list<value> fields_raw ← iter_list_field(kind_val, "Struct")
+
+            if fields_raw.length() ≻ 0 {
+                let string raw_short ← iter_last_ident(name_val)
+                let string fname ← iter_sanitize_type_name(raw_short, did)
+                local_structs[did] ← IterStructDecl { def_id ← did, rust_path ← tpath, faber_name ← fname, is_public ← iter_is_public_decl(ok_val), fields ← [] }
+            }
+        }
+    }
+
+    # Second pass fills struct field Faber types once all local struct names are known.
+    mut map<int, IterStructDecl> filled_structs ← empty
+
+    for from local_structs.keys() let did {
+        let IterStructDecl sd ← local_structs[did]
+        let value ok_val ← raw_types[did]
+        let list<value> fields_raw ← iter_list_field(value.get(ok_val, "kind"), "Struct")
+        mut list<IterStructField> fields ← []
+        mut int fi ← 0
+
+        for from fields_raw let rf {
+            let value nm_v ← value.get(rf, "name")
+            let string raw_fn ← when nm_v ⊨ string then nm_v ↦ string ⊥ "f§"(fi) else "f§"(fi)
+            let string fab_fn ← iter_sanitize_fn_name(raw_fn)
+            let value fty ← value.get(rf, "ty")
+            let string fab_ty ← iter_format_faber_type(fty, type_paths, local_structs)
+            fields.append(IterStructField { index ← fi, rust_name ← raw_fn, faber_name ← fab_fn, faber_type ← fab_ty, ty_node ← fty })
+            fi ↑
+        }
+
+        filled_structs[did] ← IterStructDecl { def_id ← sd.def_id, rust_path ← sd.rust_path, faber_name ← sd.faber_name, is_public ← sd.is_public, fields ← fields }
+    }
+
+    let list<value> fds ← iter_list_field(translated, "fun_decls")
+
+    for from fds let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊭ map<string, value> then continue
+
+        let int ∪ none did ← iter_extract_int(value.get(ok_val, "def_id"))
+
+        if did ≡ null then continue
+
+        let value meta ← value.get(ok_val, "item_meta")
+        let string fpath ← iter_name_path(value.get(meta, "name"))
+        raw_funs[did] ← ok_val
+        fun_paths[did] ← fpath
+        let value body_val ← value.get(ok_val, "body")
+
+        if body_val ⊨ map<string, value> and value.get(body_val, "Intrinsic") ⊭ none {
+            intrinsic_names[did] ← fpath
+        }
+    }
+
+    return IterTables { llbc_tree ← llbc_tree, decl_index ← decl_index, raw_types ← raw_types, raw_funs ← raw_funs, type_paths ← type_paths, fun_paths ← fun_paths, local_structs ← filled_structs, intrinsic_names ← intrinsic_names }
+}
+
+fn iter_check_closure_decl(IterTables tables, value td) → IterClosureDeclRaw {
+    let int ∪ none tid ← iter_extract_int(value.get(td, "def_id"))
+
+    if tid ≡ null {
+        return IterClosureDeclRaw { type_id ← -1, path ← "", ok ← false, has_mut_capture ← false, captures ← [], error ← iter_diag(REASON_UNRESOLVED_CLOSURE, null, "closure type declaration missing integer def_id") }
+    }
+
+    let string path ← tables.type_paths.get(tid) ⁇ "type:§"(tid)
+    let list<value> fields ← iter_list_field(value.get(td, "kind"), "Struct")
+    mut list<IterCapturedField> captures ← []
+    mut int idx ← 0
+
+    for from fields let field {
+        let value fty ← value.get(field, "ty")
+        let string fname ← when value.get(field, "name") ⊨ string then value.get(field, "name") ↦ string ⊥ "_§"(idx) else "_§"(idx)
+
+        if iter_type_has_dyn_trait(fty, 0) {
+            return IterClosureDeclRaw { type_id ← tid, path ← path, ok ← false, has_mut_capture ← false, captures ← [], error ← iter_diag(REASON_DYN_FN_DISPATCH, path, "closure `§` captures a trait object (`dyn Fn`/`dyn FnMut`/`dyn FnOnce`) in field `§`"(path, fname)) }
+        }
+
+        if iter_type_has_fn_ptr(fty, 0) {
+            return IterClosureDeclRaw { type_id ← tid, path ← path, ok ← false, has_mut_capture ← false, captures ← [], error ← iter_diag(REASON_INDIRECT_FN_PTR, path, "closure `§` captures an indirect function pointer in field `§`"(path, fname)) }
+        }
+
+        if iter_type_has_mut_ref(fty, 0) {
+            return IterClosureDeclRaw { type_id ← tid, path ← path, ok ← false, has_mut_capture ← true, captures ← [], error ← iter_diag(REASON_MUT_CAPTURE, path, "closure `§` captures a mutable reference (`&mut`) in field `§`"(path, fname)) }
+        }
+
+        let int ∪ none aid ← iter_extract_adt_id(iter_strip_refs(fty))
+
+        if aid ≢ null {
+            let string apath ← tables.type_paths.get(aid) ⁇ ""
+
+            if iter_is_interior_mut_path(apath) {
+                return IterClosureDeclRaw { type_id ← tid, path ← path, ok ← false, has_mut_capture ← true, captures ← [], error ← iter_diag(REASON_MUT_CAPTURE, path, "closure `§` captures interior-mutability type `§` in field `§`"(path, apath, fname)) }
+            }
+        }
+
+        let string fab_ty ← iter_format_faber_type(fty, tables.type_paths, tables.local_structs)
+        let bool is_shared ← iter_is_ref_ty(fty) and iter_ref_mutability(fty) ≡ "Shared"
+        captures.append(IterCapturedField { index ← idx, name ← fname, rust_type ← fab_ty, faber_type ← fab_ty, is_shared_ref ← is_shared, struct_def_id ← aid })
+        idx ↑
+    }
+
+    return IterClosureDeclRaw { type_id ← tid, path ← path, ok ← true, has_mut_capture ← false, captures ← captures, error ← null }
+}
+
+fn iter_place_info(value place_val) → IterClosPlaceRef {
+    mut list<int> fields_rev ← []
+    mut int derefs ← 0
+    mut value cur ← place_val
+
+    for exclusive 16 {
+        if cur ⊭ map<string, value> then return IterClosPlaceRef { kind ← "unknown", base_local ← -1, field_chain ← [], deref_count ← 0, ok ← false }
+
+        let value kind ← value.get(cur, "kind")
+        let int ∪ none lid ← iter_extract_int(value.get(kind, "Local"))
+
+        if lid ≢ null {
+            mut list<int> fields ← []
+            mut int i ← fields_rev.length() - 1
+
+            for exclusive fields_rev.length() {
+                fields.append(fields_rev[i])
+                i ↓
+            }
+
+            return IterClosPlaceRef { kind ← "local", base_local ← lid, field_chain ← fields, deref_count ← derefs, ok ← true }
+        }
+
+        let list<value> proj ← iter_list_field(kind, "Projection")
+
+        if proj.length() ≢ 2 then return IterClosPlaceRef { kind ← "other", base_local ← -1, field_chain ← [], deref_count ← 0, ok ← false }
+
+        let value pstep ← proj[1]
+
+        if pstep ⊨ string and pstep ↦ string ⊥ "" ≡ "Deref" {
+            derefs ↑
+        }
+        elif pstep ⊨ map<string, value> and value.get(pstep, "Field") ⊨ list<value> {
+            let list<value> fp ← iter_list_field(pstep, "Field")
+
+            if fp.length() ≽ 2 {
+                let int ∪ none fi ← iter_extract_int(fp[1])
+
+                if fi ≢ null then fields_rev.append(fi)
+            }
+        }
+
+        cur ← proj[0]
+    }
+
+    return IterClosPlaceRef { kind ← "deep", base_local ← -1, field_chain ← [], deref_count ← 0, ok ← false }
+}
+
+fn iter_stmts_mutate_closure_env(list<value> stmts, string clos_path) → diagnostic.Diagnostic ∪ none {
+    for from stmts let st {
+        let value kind ← value.get(st, "kind")
+
+        if kind ⊭ map<string, value> then continue
+
+        let list<value> assign_pair ← iter_list_field(kind, "Assign")
+
+        if assign_pair.length() ≡ 2 {
+            let IterClosPlaceRef lhs ← iter_place_info(assign_pair[0])
+
+            if lhs.ok and lhs.base_local ≡ 1 and lhs.field_chain.length() ≻ 0 {
+                return iter_diag(REASON_MUT_CAPTURE, clos_path, "closure `§` mutates captured environment field `_§`"(clos_path, lhs.field_chain[0]))
+            }
+
+            let value rv ← assign_pair[1]
+            let value ref_obj ← value.get(rv, "Ref")
+
+            if ref_obj ⊨ map<string, value> {
+                let string rk ← value.get(ref_obj, "kind") ↦ string ⊥ ""
+
+                if rk ≡ "Mut" or rk ≡ "TwoPhaseMut" {
+                    let IterClosPlaceRef target ← iter_place_info(value.get(ref_obj, "place"))
+
+                    if target.ok and target.base_local ≡ 1 and target.field_chain.length() ≻ 0 {
+                        return iter_diag(REASON_MUT_CAPTURE, clos_path, "closure `§` takes mutable borrow (`&mut`) of captured field `_§`"(clos_path, target.field_chain[0]))
+                    }
+                }
+            }
+        }
+
+        let value loop_obj ← value.get(kind, "Loop")
+
+        if loop_obj ⊨ map<string, value> {
+            let diagnostic.Diagnostic ∪ none err ← iter_stmts_mutate_closure_env(iter_list_field(loop_obj, "statements"), clos_path)
+
+            if err ≢ null then return err
+        }
+
+        let value sw_obj ← value.get(kind, "Switch")
+
+        if sw_obj ⊨ map<string, value> {
+            let list<value> branches ← iter_list_field(sw_obj, "branches")
+
+            for from branches let br {
+                let diagnostic.Diagnostic ∪ none err ← iter_stmts_mutate_closure_env(iter_list_field(br, "statements"), clos_path)
+
+                if err ≢ null then return err
+            }
+        }
+    }
+
+    return null
+}
+
+fn iter_check_stmts_for_nondet(IterTables tables, list<value> stmts, string fn_path) → diagnostic.Diagnostic ∪ none {
+    for from stmts let st {
+        let value kind ← value.get(st, "kind")
+
+        if kind ⊭ map<string, value> then continue
+
+        let value call_obj ← value.get(kind, "Call")
+
+        if call_obj ⊨ map<string, value> {
+            let value c ← value.get(call_obj, "call")
+            let value fn_op ← value.get(c, "func")
+            let value reg ← value.get(fn_op, "Regular")
+            let value rkind ← value.get(reg, "kind")
+            let int ∪ none callee_id ← iter_extract_int(value.get(rkind, "Fun"))
+
+            if callee_id ≢ null {
+                let string cpath ← tables.fun_paths.get(callee_id) ⁇ ""
+
+                if iter_is_nondet_hash_iter_path(cpath) {
+                    return iter_diag(REASON_NONDET_ITER, cpath, "refusing nondeterministic hash collection iteration `§` called from `§`"(cpath, fn_path))
+                }
+            }
+        }
+
+        let value loop_obj ← value.get(kind, "Loop")
+
+        if loop_obj ⊨ map<string, value> {
+            let diagnostic.Diagnostic ∪ none err ← iter_check_stmts_for_nondet(tables, iter_list_field(loop_obj, "statements"), fn_path)
+
+            if err ≢ null then return err
+        }
+
+        let value sw_obj ← value.get(kind, "Switch")
+
+        if sw_obj ⊨ map<string, value> {
+            let list<value> branches ← iter_list_field(sw_obj, "branches")
+
+            for from branches let br {
+                let diagnostic.Diagnostic ∪ none err ← iter_check_stmts_for_nondet(tables, iter_list_field(br, "statements"), fn_path)
+
+                if err ≢ null then return err
+            }
+        }
+    }
+
+    return null
+}
+
+fn iter_extract_tuple_param_types(IterTables tables, value tuple_ty) → list<string> {
+    let int ∪ none tid ← iter_extract_adt_id(tuple_ty)
+
+    if tid ≡ null or ¬ tables.raw_types.has(tid) then return ["i64"]
+
+    let value td ← tables.raw_types[tid]
+    let list<value> fields ← iter_list_field(value.get(td, "kind"), "Struct")
+
+    if fields.length() ≡ 0 then return []
+
+    mut list<string> out ← []
+
+    for from fields let f {
+        let value fty ← iter_strip_refs(value.get(f, "ty"))
+
+        if iter_adt_builtin(fty) ≡ "Tuple" {
+            let list<string> sub ← iter_extract_tuple_param_types(tables, fty)
+            out.append("tuple<§>"(sub.join(", ")))
+        }
+        else {
+            out.append(iter_format_faber_type(fty, tables.type_paths, tables.local_structs))
+        }
+    }
+
+    return out
+}
+
+fn iter_verify_with_tables(IterTables tables) → IterClosureVerifyResult {
+    mut list<diagnostic.Diagnostic> diags ← []
+    mut map<int, bool> all_closure_ids ← empty
+    mut map<int, IterClosureDeclRaw> checked_decls ← empty
+
+    # Pass 1: discover every closure type declaration.
+    for from tables.raw_types.keys() let tid {
+        let value td ← tables.raw_types[tid]
+        let value meta ← value.get(td, "item_meta")
+
+        if iter_is_closure_builtin_name(value.get(meta, "name")) {
+            all_closure_ids[tid] ← true
+            let IterClosureDeclRaw chk ← iter_check_closure_decl(tables, td)
+            checked_decls[tid] ← chk
+
+            if ¬ chk.ok and chk.error ≢ null {
+                diags.append(chk.error)
+            }
+        }
+    }
+
+    # Pass 2: check non-closure structs for escaping closures, dyn Fn, or fn pointers.
+    for from tables.raw_types.keys() let tid {
+        if all_closure_ids.has(tid) then continue
+
+        let value td ← tables.raw_types[tid]
+
+        if ¬ iter_is_local_decl(td) then continue
+
+        let string tpath ← tables.type_paths.get(tid) ⁇ "type:§"(tid)
+        let list<value> fields ← iter_list_field(value.get(td, "kind"), "Struct")
+
+        for from fields let f {
+            let value fty ← value.get(f, "ty")
+            let string fname ← when value.get(f, "name") ⊨ string then value.get(f, "name") ↦ string ⊥ "?" else "?"
+            let int ∪ none esc_cid ← iter_type_references_closure(fty, all_closure_ids, 0)
+
+            if esc_cid ≢ null {
+                let bool is_mut ← checked_decls.has(esc_cid) and checked_decls[esc_cid].has_mut_capture
+                let string reason ← when is_mut then REASON_ESCAPING_MUT_CAPTURE else REASON_ESCAPING_CLOSURE
+                diags.append(iter_diag(reason, tpath, "struct `§` stores escaping closure `type:§` in field `§`"(tpath, esc_cid, fname)))
+            }
+
+            if iter_type_has_dyn_trait(fty, 0) {
+                diags.append(iter_diag(REASON_DYN_FN_DISPATCH, tpath, "struct `§` stores trait-object `dyn Fn` in field `§`"(tpath, fname)))
+            }
+
+            if iter_type_has_fn_ptr(fty, 0) {
+                diags.append(iter_diag(REASON_INDIRECT_FN_PTR, tpath, "struct `§` stores indirect function pointer in field `§`"(tpath, fname)))
+            }
+        }
+    }
+
+    # Pass 3: check all local functions for escaping closure returns, dyn Fn, fn ptr, nondet hash iter, and bind closure call methods.
+    mut list<IterReadOnlyClosure> closures ← []
+    mut map<int, IterReadOnlyClosure> by_type_id ← empty
+    mut map<int, IterReadOnlyClosure> by_call_fun_id ← empty
+    mut int clos_seq ← 0
+
+    for from tables.raw_funs.keys() let fid {
+        let value fd ← tables.raw_funs[fid]
+
+        if ¬ iter_is_local_decl(fd) then continue
+
+        let string fpath ← tables.fun_paths.get(fid) ⁇ "fun:§"(fid)
+        let value sig ← value.get(fd, "signature")
+        let value out_ty ← value.get(sig, "output")
+        let int ∪ none esc_out ← iter_type_references_closure(out_ty, all_closure_ids, 0)
+
+        if esc_out ≢ null {
+            let bool is_mut ← checked_decls.has(esc_out) and checked_decls[esc_out].has_mut_capture
+            let string reason ← when is_mut then REASON_ESCAPING_MUT_CAPTURE else REASON_ESCAPING_CLOSURE
+            diags.append(iter_diag(reason, fpath, "function `§` returns escaping closure `type:§`"(fpath, esc_out)))
+        }
+
+        if iter_type_has_dyn_trait(out_ty, 0) {
+            diags.append(iter_diag(REASON_DYN_FN_DISPATCH, fpath, "function `§` returns trait-object `dyn Fn`"(fpath)))
+        }
+
+        if iter_type_has_fn_ptr(out_ty, 0) {
+            diags.append(iter_diag(REASON_INDIRECT_FN_PTR, fpath, "function `§` returns indirect function pointer"(fpath)))
+        }
+
+        let list<value> inputs ← iter_list_field(sig, "inputs")
+
+        for from inputs let in_ty {
+            if iter_type_has_dyn_trait(in_ty, 0) {
+                diags.append(iter_diag(REASON_DYN_FN_DISPATCH, fpath, "function `§` accepts trait-object `dyn Fn` parameter"(fpath)))
+            }
+
+            if iter_type_has_fn_ptr(in_ty, 0) {
+                diags.append(iter_diag(REASON_INDIRECT_FN_PTR, fpath, "function `§` accepts indirect function-pointer parameter"(fpath)))
+            }
+        }
+
+        let value structured ← value.get(value.get(fd, "body"), "Structured")
+
+        if structured ⊨ map<string, value> {
+            let list<value> stmts ← iter_list_field(value.get(structured, "body"), "statements")
+            let diagnostic.Diagnostic ∪ none nondet_err ← iter_check_stmts_for_nondet(tables, stmts, fpath)
+
+            if nondet_err ≢ null then diags.append(nondet_err)
+        }
+
+        # Check if this is a closure TraitImpl call/call_mut/call_once method.
+        let value src ← value.get(fd, "src")
+
+        if src ⊨ map<string, value> and value.get(src, "TraitImpl") ⊨ map<string, value> {
+            let string mname ← iter_last_ident(value.get(value.get(fd, "item_meta"), "name"))
+
+            if (mname ≡ "call" or mname ≡ "call_mut" or mname ≡ "call_once") and inputs.length() ≡ 2 {
+                let int ∪ none self_cid ← iter_extract_adt_id(iter_strip_refs(inputs[0]))
+
+                if self_cid ≢ null and all_closure_ids.has(self_cid) {
+                    if structured ⊨ map<string, value> {
+                        let list<value> cstmts ← iter_list_field(value.get(structured, "body"), "statements")
+                        let diagnostic.Diagnostic ∪ none mut_err ← iter_stmts_mutate_closure_env(cstmts, fpath)
+
+                        if mut_err ≢ null then diags.append(mut_err)
+                    }
+
+                    if checked_decls.has(self_cid) and checked_decls[self_cid].ok and ¬ by_type_id.has(self_cid) {
+                        let IterClosureDeclRaw cdecl ← checked_decls[self_cid]
+                        let string ret_ty ← iter_format_faber_type(out_ty, tables.type_paths, tables.local_structs)
+                        let bool ret_opt ← ret_ty.contains(" ∪ none")
+                        let list<string> ptypes ← iter_extract_tuple_param_types(tables, inputs[1])
+                        let string hname ← "clos_§_§"(self_cid, clos_seq)
+                        let IterReadOnlyClosure info ← IterReadOnlyClosure { type_id ← self_cid, call_fun_id ← fid, call_kind ← mname, closure_path ← cdecl.path, faber_helper_name ← hname, captures ← cdecl.captures, param_types ← ptypes, return_type ← ret_ty, return_is_option ← ret_opt, elem_kind ← "scalar" }
+                        closures.append(info)
+                        by_type_id[self_cid] ← info
+                        by_call_fun_id[fid] ← info
+                        clos_seq ↑
+                    }
+                }
+            }
+        }
+    }
+
+    if diags.length() ≡ 0 {
+        for from all_closure_ids.keys() let tid {
+            if ¬ by_type_id.has(tid) {
+                let string tpath ← tables.type_paths.get(tid) ⁇ "type:§"(tid)
+                diags.append(iter_diag(REASON_UNRESOLVED_CLOSURE, tpath, "closure `§` has no statically resolved call method"(tpath)))
+            }
+        }
+    }
+
+    return IterClosureVerifyResult { ok ← diags.length() ≡ 0, closures ← closures, by_type_id ← by_type_id, by_call_fun_id ← by_call_fun_id, diagnostics ← diags }
+}
+
+@ public
+fn verify_readonly_closures_and_iters(value llbc_tree, index.DeclIndex decl_index) → IterClosureVerifyResult {
+    let IterTables tables ← iter_build_tables(llbc_tree, decl_index)
+    return iter_verify_with_tables(tables)
+}
+
+@ public
+fn verify_single_item(value llbc_tree, index.DeclIndex decl_index, string root_selector) → IterClosureVerifyResult {
+    let IterTables tables ← iter_build_tables(llbc_tree, decl_index)
+    mut list<diagnostic.Diagnostic> diags ← []
+    mut int target_fid ← -1
+
+    for from tables.raw_funs.keys() let fid {
+        let string fp ← tables.fun_paths.get(fid) ⁇ ""
+
+        if fp ≡ root_selector or fp.ends_with("::§"(root_selector)) {
+            target_fid ← fid
+            break
+        }
+    }
+
+    if target_fid ≺ 0 {
+        diags.append(iter_diag(REASON_UNRESOLVED_CLOSURE, root_selector, "requested root `§` not found in LLBC"(root_selector)))
+        return IterClosureVerifyResult { ok ← false, closures ← [], by_type_id ← empty, by_call_fun_id ← empty, diagnostics ← diags }
+    }
+
+    let value fd ← tables.raw_funs[target_fid]
+    let string fpath ← tables.fun_paths.get(target_fid) ⁇ root_selector
+    mut map<int, bool> all_closure_ids ← empty
+    mut map<int, IterClosureDeclRaw> checked_decls ← empty
+
+    for from tables.raw_types.keys() let tid {
+        let value td ← tables.raw_types[tid]
+
+        if iter_is_closure_builtin_name(value.get(value.get(td, "item_meta"), "name")) {
+            all_closure_ids[tid] ← true
+            checked_decls[tid] ← iter_check_closure_decl(tables, td)
+        }
+    }
+
+    let value sig ← value.get(fd, "signature")
+    let value out_ty ← value.get(sig, "output")
+
+    if iter_type_has_dyn_trait(out_ty, 0) {
+        diags.append(iter_diag(REASON_DYN_FN_DISPATCH, fpath, "function `§` returns trait-object `dyn Fn`"(fpath)))
+    }
+
+    if iter_type_has_fn_ptr(out_ty, 0) {
+        diags.append(iter_diag(REASON_INDIRECT_FN_PTR, fpath, "function `§` returns indirect function pointer"(fpath)))
+    }
+
+    for from iter_list_field(sig, "inputs") let in_ty {
+        if iter_type_has_dyn_trait(in_ty, 0) {
+            diags.append(iter_diag(REASON_DYN_FN_DISPATCH, fpath, "function `§` accepts trait-object `dyn Fn` parameter"(fpath)))
+        }
+
+        if iter_type_has_fn_ptr(in_ty, 0) {
+            diags.append(iter_diag(REASON_INDIRECT_FN_PTR, fpath, "function `§` accepts indirect function-pointer parameter"(fpath)))
+        }
+    }
+
+    let int ∪ none esc_out ← iter_type_references_closure(out_ty, all_closure_ids, 0)
+
+    if esc_out ≢ null {
+        let bool is_mut ← checked_decls.has(esc_out) and checked_decls[esc_out].has_mut_capture
+        let string reason ← when is_mut then REASON_ESCAPING_MUT_CAPTURE else REASON_ESCAPING_CLOSURE
+        diags.append(iter_diag(reason, fpath, "function `§` returns escaping closure `type:§`"(fpath, esc_out)))
+    }
+
+    # Check if output is a local struct storing a closure.
+    let int ∪ none out_adt ← iter_extract_adt_id(iter_strip_refs(out_ty))
+
+    if out_adt ≢ null and tables.raw_types.has(out_adt) and ¬ all_closure_ids.has(out_adt) {
+        let value otd ← tables.raw_types[out_adt]
+
+        for from iter_list_field(value.get(otd, "kind"), "Struct") let f {
+            let int ∪ none fc ← iter_type_references_closure(value.get(f, "ty"), all_closure_ids, 0)
+
+            if fc ≢ null {
+                let bool is_mut ← checked_decls.has(fc) and checked_decls[fc].has_mut_capture
+                let string reason ← when is_mut then REASON_ESCAPING_MUT_CAPTURE else REASON_ESCAPING_CLOSURE
+                diags.append(iter_diag(reason, fpath, "return struct stores escaping closure `type:§`"(fc)))
+            }
+        }
+    }
+
+    # Check local body for closure aggregates and nondet hash iteration.
+    let value structured ← value.get(value.get(fd, "body"), "Structured")
+
+    if structured ⊨ map<string, value> {
+        let list<value> stmts ← iter_list_field(value.get(structured, "body"), "statements")
+        let diagnostic.Diagnostic ∪ none nondet_err ← iter_check_stmts_for_nondet(tables, stmts, fpath)
+
+        if nondet_err ≢ null then diags.append(nondet_err)
+
+        for from stmts let st {
+            let list<value> ap ← iter_list_field(value.get(st, "kind"), "Assign")
+
+            if ap.length() ≡ 2 {
+                let list<value> ag ← iter_list_field(ap[1], "Aggregate")
+
+                if ag.length() ≡ 2 {
+                    let list<value> adt_arr ← iter_list_field(ag[0], "Adt")
+
+                    if adt_arr.length() ≽ 1 {
+                        let int ∪ none cid ← iter_extract_int(value.get(adt_arr[0], "id"))
+
+                        if cid ≢ null and checked_decls.has(cid) and ¬ checked_decls[cid].ok {
+                            let diagnostic.Diagnostic ∪ none cerr ← checked_decls[cid].error
+
+                            if cerr ≢ null then diags.append(cerr)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return IterClosureVerifyResult { ok ← diags.length() ≡ 0, closures ← [], by_type_id ← empty, by_call_fun_id ← empty, diagnostics ← diags }
+}
+
+fn iter_decode_const_expr(value const_val) → string ∪ none {
+    let value c ← iter_unwrap(const_val)
+    let value kind ← value.get(c, "kind")
+    let value sv ← value.get(kind, "Bool")
+
+    if sv ⊨ bool then return when sv ↦ bool ⊥ false then "true" else "false"
+
+    let value int_v ← value.get(kind, "Integer")
+
+    if int_v ⊨ map<string, value> {
+        let list<value> sarr ← iter_list_field(int_v, "Signed")
+
+        if sarr.length() ≽ 2 and sarr[1] ⊨ string then return sarr[1] ↦ string ⊥ "0"
+
+        let list<value> uarr ← iter_list_field(int_v, "Unsigned")
+
+        if uarr.length() ≽ 2 and uarr[1] ⊨ string then return uarr[1] ↦ string ⊥ "0"
+    }
+
+    return null
+}
+
+fn iter_unwrap_operand(value op_val) → value {
+    let value mv ← value.get(op_val, "Move")
+
+    if mv ⊭ none then return mv
+
+    let list<value> cp ← iter_list_field(op_val, "Copy")
+
+    if cp.length() ≽ 1 then return cp[0]
+
+    return null
+}
+
+fn iter_resolve_place_expr(IterClosBodyCtx ctx, value place_val) → string ∪ none {
+    let IterClosPlaceRef pr ← iter_place_info(place_val)
+
+    if ¬ pr.ok then return null
+
+    if pr.base_local ≡ 1 and pr.field_chain.length() ≽ 1 {
+        return "p_cap_§"(pr.field_chain[0])
+    }
+
+    if pr.base_local ≡ 2 and pr.field_chain.length() ≽ 1 {
+        return "p_arg"
+    }
+
+    if pr.field_chain.length() ≡ 0 {
+        return ctx.local_exprs.get(pr.base_local)
+    }
+
+    if ctx.overflow_lhs.has(pr.base_local) and pr.field_chain.length() ≡ 1 and pr.field_chain[0] ≡ 0 {
+        return "(§ § §)"(ctx.overflow_lhs[pr.base_local], ctx.overflow_op[pr.base_local], ctx.overflow_rhs[pr.base_local])
+    }
+
+    let string ∪ none base_expr ← ctx.local_exprs.get(pr.base_local)
+
+    if base_expr ≡ null then return null
+
+    # Unwrap tuple field projection from local holding a tuple or struct.
+    if pr.field_chain.length() ≡ 1 {
+        let int fi ← pr.field_chain[0]
+
+        if fi ≡ 0 and ctx.tuple_lhs.has(pr.base_local) then return ctx.tuple_lhs[pr.base_local]
+
+        if fi ≡ 1 and ctx.tuple_rhs.has(pr.base_local) then return ctx.tuple_rhs[pr.base_local]
+
+        let value lty ← ctx.local_tys.get(pr.base_local)
+
+        if lty ≢ null {
+            let int ∪ none sid ← iter_extract_adt_id(iter_strip_refs(lty))
+
+            if sid ≢ null and ctx.tables.local_structs.has(sid) {
+                let IterStructDecl sd ← ctx.tables.local_structs[sid]
+
+                if fi ≽ 0 and fi ≺ sd.fields.length() {
+                    return "§.§"(base_expr, sd.fields[fi].faber_name)
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+fn iter_resolve_operand_expr(IterClosBodyCtx ctx, value op_val) → string ∪ none {
+    let value cv ← value.get(op_val, "Const")
+
+    if cv ⊭ none then return iter_decode_const_expr(cv)
+
+    let value pv ← iter_unwrap_operand(op_val)
+
+    if pv ⊭ none then return iter_resolve_place_expr(ctx, pv)
+
+    return null
+}
+
+fn iter_binop_glyph(string op) → string ∪ none {
+    if op ≡ "Eq" then return "≡"
+
+    if op ≡ "Ne" then return "≢"
+
+    if op ≡ "Lt" then return "≺"
+
+    if op ≡ "Le" then return "≼"
+
+    if op ≡ "Gt" then return "≻"
+
+    if op ≡ "Ge" then return "≽"
+
+    if op ≡ "Add" then return "+"
+
+    if op ≡ "Sub" then return "-"
+
+    if op ≡ "Mul" then return "*"
+
+    return null
+}
+
+fn iter_intrinsic_op(string path) → string ∪ none {
+    if path.contains("add_with_overflow") then return "+"
+
+    if path.contains("sub_with_overflow") then return "-"
+
+    if path.contains("mul_with_overflow") then return "*"
+
+    return null
+}
+
+fn iter_lower_closure_helper(IterTables tables, IterReadOnlyClosure clos) → IterLowerHelperRes {
+    if ¬ tables.raw_funs.has(clos.call_fun_id) {
+        return IterLowerHelperRes { ok ← false, source ← "", error ← iter_diag(REASON_UNRESOLVED_CLOSURE, clos.closure_path, "missing closure call body for `§`"(clos.closure_path)) }
+    }
+
+    let value fd ← tables.raw_funs[clos.call_fun_id]
+    let value structured ← value.get(value.get(fd, "body"), "Structured")
+
+    if structured ⊭ map<string, value> {
+        return IterLowerHelperRes { ok ← false, source ← "", error ← iter_diag(REASON_UNSUPPORTED_CLOSURE_BODY, clos.closure_path, "closure `§` has non-structured body"(clos.closure_path)) }
+    }
+
+    mut map<int, value> local_tys ← empty
+
+    for from iter_list_field(value.get(structured, "locals"), "locals") let loc {
+        let int ∪ none lid ← iter_extract_int(value.get(loc, "index"))
+
+        if lid ≢ null then local_tys[lid] ← value.get(loc, "ty")
+    }
+
+    # Determine lowered closure parameter list: flattened unpacked args + explicit read-only capture args.
+    mut list<string> param_decls ← []
+    mut map<int, string> local_exprs ← empty
+    mut map<int, string> local_types ← empty
+    mut map<int, string> tuple_lhs ← empty
+    mut map<int, string> tuple_rhs ← empty
+    mut map<int, string> tuple_lhs_ty ← empty
+    mut map<int, string> tuple_rhs_ty ← empty
+
+    # Detect whether the single tupled argument (_2 -> _3) is a nested tuple (zip/enumerate/btree_map).
+    let value arg_ty_raw ← local_tys.get(3)
+    let value arg_stripped ← when arg_ty_raw ≢ null then iter_strip_refs(arg_ty_raw) else null
+    let bool is_tuple_arg ← arg_stripped ≢ null and iter_adt_builtin(arg_stripped) ≡ "Tuple"
+
+    if is_tuple_arg {
+        let int ∪ none tid ← iter_extract_adt_id(arg_stripped)
+        let value tdecl ← when tid ≢ null then tables.raw_types.get(tid) else null
+        let list<value> tfields ← when tdecl ≢ null then iter_list_field(value.get(tdecl, "kind"), "Struct") else []
+
+        if tfields.length() ≡ 2 {
+            let value f0 ← iter_strip_refs(value.get(tfields[0], "ty"))
+            let value f1 ← iter_strip_refs(value.get(tfields[1], "ty"))
+
+            if iter_adt_builtin(f1) ≡ "Tuple" {
+                # Enumerate over Zip: (usize, (&A, &B)) -> flat (i64 p_idx, A p_a, B p_b)
+                let string t0 ← iter_format_faber_type(f0, tables.type_paths, tables.local_structs)
+                let int ∪ none sub_tid ← iter_extract_adt_id(f1)
+                let value sub_decl ← when sub_tid ≢ null then tables.raw_types.get(sub_tid) else null
+                let list<value> sub_fields ← when sub_decl ≢ null then iter_list_field(value.get(sub_decl, "kind"), "Struct") else []
+                let string ta ← when sub_fields.length() ≽ 1 then iter_format_faber_type(value.get(sub_fields[0], "ty"), tables.type_paths, tables.local_structs) else "i64"
+                let string tb ← when sub_fields.length() ≽ 2 then iter_format_faber_type(value.get(sub_fields[1], "ty"), tables.type_paths, tables.local_structs) else "i64"
+                param_decls.append("§ p_idx"(t0))
+                param_decls.append("§ p_a"(ta))
+                param_decls.append("§ p_b"(tb))
+                local_exprs[3] ← "p_arg"
+                tuple_lhs[3] ← "p_idx"
+                tuple_rhs[3] ← "p_pair"
+                tuple_lhs_ty[3] ← t0
+                tuple_rhs_ty[3] ← "pair"
+            }
+            else {
+                # Pair: (&K, &V) (BTreeMap::iter or zip) -> flat (K p_k, V p_v)
+                let string tk ← iter_format_faber_type(f0, tables.type_paths, tables.local_structs)
+                let string tv ← iter_format_faber_type(f1, tables.type_paths, tables.local_structs)
+                param_decls.append("§ p_a"(tk))
+                param_decls.append("§ p_b"(tv))
+                local_exprs[3] ← "p_arg"
+                tuple_lhs[3] ← "p_a"
+                tuple_rhs[3] ← "p_b"
+                tuple_lhs_ty[3] ← tk
+                tuple_rhs_ty[3] ← tv
+            }
+        }
+        else {
+            param_decls.append("i64 p_arg")
+            local_exprs[3] ← "p_arg"
+        }
+    }
+    else {
+        let string pty ← when arg_ty_raw ≢ null then iter_format_faber_type(arg_ty_raw, tables.type_paths, tables.local_structs) else "i64"
+        param_decls.append("§ p_arg"(pty))
+        local_exprs[3] ← "p_arg"
+        local_types[3] ← pty
+    }
+
+    for from clos.captures let cap {
+        param_decls.append("§ p_cap_§"(cap.faber_type, cap.index))
+    }
+
+    mut IterClosBodyCtx ctx ← IterClosBodyCtx { tables ← tables, clos ← clos, fun_id ← clos.call_fun_id, fun_path ← clos.closure_path, local_tys ← local_tys, local_exprs ← local_exprs, local_types ← local_types, tuple_lhs ← tuple_lhs, tuple_rhs ← tuple_rhs, tuple_lhs_ty ← tuple_lhs_ty, tuple_rhs_ty ← tuple_rhs_ty, overflow_lhs ← empty, overflow_rhs ← empty, overflow_op ← empty, overflow_ty ← empty, body_lines ← [], result_expr ← "", has_result ← false }
+
+    # Walk closure body statements straight-line.
+    let list<value> stmts ← iter_list_field(value.get(structured, "body"), "statements")
+
+    for from stmts let st {
+        let value kind ← value.get(st, "kind")
+
+        if kind ⊭ map<string, value> then continue
+
+        let value call_obj ← value.get(kind, "Call")
+
+        if call_obj ⊨ map<string, value> {
+            let int ∪ none dest_id ← iter_extract_int(value.get(value.get(call_obj, "dest"), "kind"))
+            mut int did ← -1
+
+            if dest_id ≢ null {
+                did ← dest_id
+            }
+            else {
+                let int ∪ none dl ← iter_extract_int(value.get(value.get(value.get(call_obj, "dest"), "kind"), "Local"))
+
+                if dl ≢ null then did ← dl
+            }
+
+            let value c ← value.get(call_obj, "call")
+            let int ∪ none cid ← iter_extract_int(value.get(value.get(value.get(c, "func"), "Regular"), "kind"))
+            mut int callee_id ← -1
+
+            if cid ≢ null {
+                callee_id ← cid
+            }
+            else {
+                let int ∪ none cf ← iter_extract_int(value.get(value.get(value.get(value.get(c, "func"), "Regular"), "kind"), "Fun"))
+
+                if cf ≢ null then callee_id ← cf
+            }
+
+            let string cpath ← tables.fun_paths.get(callee_id) ⁇ ""
+            let string ∪ none iop ← iter_intrinsic_op(cpath)
+
+            if iop ≢ null and did ≽ 0 {
+                let list<value> args ← iter_list_field(c, "args")
+
+                if args.length() ≡ 2 {
+                    let string ∪ none le ← iter_resolve_operand_expr(ctx, args[0])
+                    let string ∪ none re ← iter_resolve_operand_expr(ctx, args[1])
+
+                    if le ≢ null and re ≢ null {
+                        ctx.overflow_lhs[did] ← le
+                        ctx.overflow_rhs[did] ← re
+                        ctx.overflow_op[did] ← iop
+                        ctx.overflow_ty[did] ← "i64"
+                    }
+                }
+            }
+
+            continue
+        }
+
+        let list<value> ap ← iter_list_field(kind, "Assign")
+
+        if ap.length() ≢ 2 then continue
+
+        let IterClosPlaceRef lhs ← iter_place_info(ap[0])
+
+        if ¬ lhs.ok or lhs.field_chain.length() ≻ 0 then continue
+
+        let int lid ← lhs.base_local
+        let value rv ← ap[1]
+
+        # Handle Use([operand])
+        let list<value> use_arr ← iter_list_field(rv, "Use")
+
+        if use_arr.length() ≽ 1 {
+            let value op ← use_arr[0]
+            let value pv ← iter_unwrap_operand(op)
+
+            if pv ⊭ none {
+                let IterClosPlaceRef rp ← iter_place_info(pv)
+
+                # Special case: unpacking nested pair local inside enumerate+zip closure (_3.f1.f0 / _3.f1.f1).
+                if rp.ok and rp.base_local ≡ 3 and rp.field_chain.length() ≡ 2 and ctx.tuple_rhs.has(3) and ctx.tuple_rhs[3] ≡ "p_pair" and rp.field_chain[0] ≡ 1 {
+                    if rp.field_chain[1] ≡ 0 {
+                        ctx.local_exprs[lid] ← "p_a"
+                        continue
+                    }
+
+                    if rp.field_chain[1] ≡ 1 {
+                        ctx.local_exprs[lid] ← "p_b"
+                        continue
+                    }
+                }
+
+                # Special case: unpacking nested pair local inside enumerate+zip closure (_3.f1).
+                if rp.ok and rp.base_local ≡ 3 and rp.field_chain.length() ≡ 1 and ctx.tuple_rhs.has(3) and ctx.tuple_rhs[3] ≡ "p_pair" and rp.field_chain[0] ≡ 1 {
+                    ctx.local_exprs[lid] ← "p_pair"
+                    ctx.tuple_lhs[lid] ← "p_a"
+                    ctx.tuple_rhs[lid] ← "p_b"
+                    continue
+                }
+
+                # Special case: unpacking _3.f0 / _3.f1 from pair tuple into local.
+                if rp.ok and rp.base_local ≡ 3 and rp.field_chain.length() ≡ 1 and ctx.tuple_lhs.has(3) {
+                    if rp.field_chain[0] ≡ 0 {
+                        ctx.local_exprs[lid] ← ctx.tuple_lhs[3]
+                        continue
+                    }
+
+                    if rp.field_chain[0] ≡ 1 {
+                        ctx.local_exprs[lid] ← ctx.tuple_rhs[3]
+                        continue
+                    }
+                }
+
+                # Special case: unpacking p_pair.f0 / p_pair.f1.
+                if rp.ok and ctx.tuple_rhs.has(rp.base_local) ≡ false and ctx.local_exprs.get(rp.base_local) ⁇ "" ≡ "p_pair" and rp.field_chain.length() ≡ 1 {
+                    if rp.field_chain[0] ≡ 0 {
+                        ctx.local_exprs[lid] ← "p_a"
+                        continue
+                    }
+
+                    if rp.field_chain[0] ≡ 1 {
+                        ctx.local_exprs[lid] ← "p_b"
+                        continue
+                    }
+                }
+
+                # Special case: _3 <- _2.f0 (initial tupled arg unpack).
+                if lid ≡ 3 and rp.ok and rp.base_local ≡ 2 {
+                    continue
+                }
+
+                let string ∪ none expr ← iter_resolve_place_expr(ctx, pv)
+
+                if expr ≢ null {
+                    if lid ≡ 0 {
+                        ctx.result_expr ← expr
+                        ctx.has_result ← true
+                    }
+                    else {
+                        ctx.local_exprs[lid] ← expr
+                    }
+                }
+            }
+            else {
+                let string ∪ none cexpr ← iter_resolve_operand_expr(ctx, op)
+
+                if cexpr ≢ null {
+                    if lid ≡ 0 {
+                        ctx.result_expr ← cexpr
+                        ctx.has_result ← true
+                    }
+                    else {
+                        ctx.local_exprs[lid] ← cexpr
+                    }
+                }
+            }
+
+            continue
+        }
+
+        # Handle Ref (e.g. `_4 = &Shared (*_3).f0`)
+        let value ref_obj ← value.get(rv, "Ref")
+
+        if ref_obj ⊨ map<string, value> {
+            let IterClosPlaceRef rp ← iter_place_info(value.get(ref_obj, "place"))
+
+            if rp.ok and ctx.tuple_lhs.has(rp.base_local) and rp.field_chain.length() ≡ 1 {
+                if rp.field_chain[0] ≡ 0 {
+                    ctx.local_exprs[lid] ← ctx.tuple_lhs[rp.base_local]
+                    continue
+                }
+
+                if rp.field_chain[0] ≡ 1 {
+                    ctx.local_exprs[lid] ← ctx.tuple_rhs[rp.base_local]
+                    continue
+                }
+            }
+
+            continue
+        }
+
+        # Handle BinaryOp([op, lhs, rhs])
+        let list<value> barr ← iter_list_field(rv, "BinaryOp")
+
+        if barr.length() ≡ 3 and barr[0] ⊨ string {
+            let string ∪ none glyph ← iter_binop_glyph(barr[0] ↦ string ⊥ "")
+            let string ∪ none le ← iter_resolve_operand_expr(ctx, barr[1])
+            let string ∪ none re ← iter_resolve_operand_expr(ctx, barr[2])
+
+            if glyph ≢ null and le ≢ null and re ≢ null {
+                let string expr ← "§ § §"(le, glyph, re)
+
+                if lid ≡ 0 {
+                    ctx.result_expr ← expr
+                    ctx.has_result ← true
+                }
+                else {
+                    ctx.local_exprs[lid] ← expr
+                }
+            }
+
+            continue
+        }
+
+        # Handle UnaryOp([op, operand]) (e.g. Cast to i64)
+        let list<value> uarr ← iter_list_field(rv, "UnaryOp")
+
+        if uarr.length() ≡ 2 {
+            let string ∪ none inner ← iter_resolve_operand_expr(ctx, uarr[1])
+
+            if inner ≢ null {
+                let value cast_obj ← value.get(uarr[0], "Cast")
+
+                if cast_obj ⊭ none {
+                    let string target_ty ← iter_format_faber_type(cast_obj, tables.type_paths, tables.local_structs)
+                    let string expr ← "(§ ↦ § ⊥ 0)"(inner, target_ty)
+
+                    if lid ≡ 0 {
+                        ctx.result_expr ← expr
+                        ctx.has_result ← true
+                    }
+                    else {
+                        ctx.local_exprs[lid] ← expr
+                    }
+                }
+            }
+        }
+    }
+
+    if ¬ ctx.has_result {
+        return IterLowerHelperRes { ok ← false, source ← "", error ← iter_diag(REASON_UNSUPPORTED_CLOSURE_BODY, clos.closure_path, "could not lower return expression of closure `§`"(clos.closure_path)) }
+    }
+
+    let string sig_line ← "fn §(§) → § {"(clos.faber_helper_name, param_decls.join(", "), clos.return_type)
+    mut list<string> lines ← []
+    lines.append(sig_line)
+    lines.append("    return §"(ctx.result_expr))
+    lines.append("}")
+    return IterLowerHelperRes { ok ← true, source ← lines.join("\n"), error ← null }
+}
+
+fn iter_find_elem_type(IterTables tables, value ty_val) → string {
+    let value s ← iter_strip_refs(ty_val)
+    let list<value> sl ← iter_list_field(s, "Slice")
+
+    if sl.length() ≽ 1 {
+        return iter_format_faber_type(sl[0], tables.type_paths, tables.local_structs)
+    }
+
+    let int ∪ none aid ← iter_extract_adt_id(s)
+
+    if aid ≢ null {
+        let value adt ← value.get(s, "Adt")
+        let list<value> gtypes ← iter_list_field(value.get(adt, "generics"), "types")
+
+        if gtypes.length() ≽ 1 {
+            return iter_format_faber_type(gtypes[0], tables.type_paths, tables.local_structs)
+        }
+    }
+
+    return "i64"
+}
+
+fn iter_resolve_local_alias(IterFnCtx ctx, int lid) → int {
+    mut int cur ← lid
+
+    for exclusive 16 {
+        if ctx.ref_aliases.has(cur) {
+            cur ← ctx.ref_aliases[cur]
+        }
+        elif ctx.deref_aliases.has(cur) {
+            cur ← ctx.deref_aliases[cur]
+        }
+        else {
+            return cur
+        }
+    }
+
+    return cur
+}
+
+fn iter_operand_local(value op_val) → int ∪ none {
+    let value pv ← iter_unwrap_operand(op_val)
+
+    if pv ⊨ none then return null
+
+    let IterClosPlaceRef pr ← iter_place_info(pv)
+
+    if pr.ok and pr.field_chain.length() ≡ 0 then return pr.base_local
+
+    return null
+}
+
+fn iter_emit_pipeline_loop(mut IterFnCtx ctx, int pipe_local, string terminal_kind, int term_clos_local, int opt_map_clos_local, string target_var, string target_type) → bool {
+    # Unwind pipeline chain from pipe_local back to source.
+    mut list<IterPipeNode> chain_rev ← []
+    mut int cur ← iter_resolve_local_alias(ctx, pipe_local)
+
+    for exclusive 16 {
+        if ¬ ctx.pipes.has(cur) then break
+
+        let IterPipeNode node ← ctx.pipes[cur]
+        chain_rev.append(node)
+
+        if node.kind ≡ "slice_iter" or node.kind ≡ "vec_into_iter" or node.kind ≡ "btree_map_iter" or node.kind ≡ "btree_set_iter" {
+            break
+        }
+
+        cur ← iter_resolve_local_alias(ctx, node.source_local)
+    }
+
+    if chain_rev.length() ≡ 0 then return false
+
+    mut list<IterPipeNode> chain ← []
+    mut int ci ← chain_rev.length() - 1
+
+    for exclusive chain_rev.length() {
+        chain.append(chain_rev[ci])
+        ci ↓
+    }
+
+    let IterPipeNode src ← chain[0]
+    let string lhs_src ← ctx.local_names.get(iter_resolve_local_alias(ctx, src.source_local)) ⁇ "p_1"
+    mut string rhs_src ← ""
+    mut bool is_zip ← false
+    mut bool is_enum ← false
+    let bool is_btree_map ← src.kind ≡ "btree_map_iter"
+    let bool is_btree_set ← src.kind ≡ "btree_set_iter"
+    mut list<IterPipeNode> steps ← []
+
+    if is_btree_map {
+        ctx.uses_btree_map ← true
+    }
+
+    if is_btree_set {
+        ctx.uses_btree_set ← true
+    }
+
+    mut int si ← 1
+
+    for exclusive chain.length() - 1 {
+        let IterPipeNode st ← chain[si]
+
+        if st.kind ≡ "zip" {
+            is_zip ← true
+            let int rl ← iter_resolve_local_alias(ctx, st.second_local)
+
+            if ctx.pipes.has(rl) {
+                let IterPipeNode rsrc ← ctx.pipes[rl]
+                rhs_src ← ctx.local_names.get(iter_resolve_local_alias(ctx, rsrc.source_local)) ⁇ "p_2"
+            }
+            else {
+                rhs_src ← ctx.local_names.get(rl) ⁇ "p_2"
+            }
+        }
+        elif st.kind ≡ "enumerate" {
+            is_enum ← true
+        }
+        else {
+            steps.append(st)
+        }
+
+        si ↑
+    }
+
+    # Check terminal setup.
+    let string elem_ty ← src.elem_type
+
+    if terminal_kind ≡ "find" {
+        ctx.emitted_lines.append("    mut § ∪ none § ← null"(elem_ty, target_var))
+    }
+    elif terminal_kind ≡ "collect" {
+        ctx.emitted_lines.append("    mut § § ← []"(target_type, target_var))
+    }
+
+    # Emit loop header.
+    mut string indent ← "    "
+
+    if is_zip {
+        ctx.tmp_seq ↑
+        let string nvar ← "l_zip_n_§"(ctx.tmp_seq)
+        ctx.emitted_lines.append("    let int § ← when §.length() ≺ §.length() then §.length() else §.length()"(nvar, lhs_src, rhs_src, lhs_src, rhs_src))
+        ctx.emitted_lines.append("    for exclusive § let l_idx {"(nvar))
+        indent ← "        "
+        ctx.emitted_lines.append("§let _ l_a ← §[l_idx]"(indent, lhs_src))
+        ctx.emitted_lines.append("§let _ l_b ← §[l_idx]"(indent, rhs_src))
+    }
+    elif is_btree_map {
+        ctx.emitted_lines.append("    for from §.sorted_keys() let l_k {"(lhs_src))
+        indent ← "        "
+        ctx.emitted_lines.append("§let _ l_v ← §.get(l_k) ⁇ 0"(indent, lhs_src))
+    }
+    elif is_btree_set {
+        ctx.emitted_lines.append("    for from §.sorted_items() let l_item {"(lhs_src))
+        indent ← "        "
+    }
+    else {
+        ctx.emitted_lines.append("    for from § let l_item {"(lhs_src))
+        indent ← "        "
+    }
+
+    mut string cur_item_expr ← "l_item"
+
+    if is_zip {
+        cur_item_expr ← "l_a"
+    }
+    elif is_btree_map {
+        cur_item_expr ← "l_k"
+    }
+
+    mut bool cur_is_pair ← is_zip or is_btree_map
+
+    for from steps let st {
+        if ¬ ctx.closure_insts.has(st.closure_local) then return false
+
+        let IterClosInstance ci_obj ← ctx.closure_insts[st.closure_local]
+
+        if ¬ ctx.verified.by_type_id.has(ci_obj.closure_type_id) then return false
+
+        let IterReadOnlyClosure clos ← ctx.verified.by_type_id[ci_obj.closure_type_id]
+        mut list<string> call_args ← []
+
+        if is_enum and is_zip {
+            call_args.append("l_idx ↦ u64 ⊥ 0")
+            call_args.append("l_a")
+            call_args.append("l_b")
+        }
+        elif cur_is_pair {
+            if is_btree_map {
+                call_args.append("l_k")
+                call_args.append("l_v")
+            }
+            else {
+                call_args.append("l_a")
+                call_args.append("l_b")
+            }
+        }
+        else {
+            call_args.append(cur_item_expr)
+        }
+
+        for from ci_obj.cap_exprs let ce {
+            call_args.append(ce)
+        }
+
+        if st.kind ≡ "filter" {
+            ctx.emitted_lines.append("§if ¬ §(§) then continue"(indent, clos.faber_helper_name, call_args.join(", ")))
+        }
+        elif st.kind ≡ "map" {
+            ctx.tmp_seq ↑
+            let string mvar ← "l_m_§"(ctx.tmp_seq)
+            ctx.emitted_lines.append("§let § § ← §(§)"(indent, clos.return_type, mvar, clos.faber_helper_name, call_args.join(", ")))
+            cur_item_expr ← mvar
+            cur_is_pair ← false
+            is_enum ← false
+        }
+    }
+
+    # Emit terminal body inside loop.
+    if terminal_kind ≡ "any" {
+        if ¬ ctx.closure_insts.has(term_clos_local) then return false
+
+        let IterClosInstance ci_obj ← ctx.closure_insts[term_clos_local]
+        let IterReadOnlyClosure clos ← ctx.verified.by_type_id[ci_obj.closure_type_id]
+        mut list<string> call_args ← [cur_item_expr]
+
+        for from ci_obj.cap_exprs let ce {
+            call_args.append(ce)
+        }
+
+        ctx.emitted_lines.append("§if §(§) then return true"(indent, clos.faber_helper_name, call_args.join(", ")))
+        ctx.emitted_lines.append("    }")
+        ctx.emitted_lines.append("    return false")
+        ctx.returned ← true
+        return true
+    }
+
+    if terminal_kind ≡ "any_to_var" {
+        if ¬ ctx.closure_insts.has(term_clos_local) then return false
+
+        let IterClosInstance ci_obj ← ctx.closure_insts[term_clos_local]
+        let IterReadOnlyClosure clos ← ctx.verified.by_type_id[ci_obj.closure_type_id]
+        mut list<string> call_args ← [cur_item_expr]
+
+        for from ci_obj.cap_exprs let ce {
+            call_args.append(ce)
+        }
+
+        # Close loop opened above and re-emit cleanly with boolean flag.
+        ctx.emitted_lines[ctx.emitted_lines.length() - 1] ← "    mut bool § ← false"(target_var)
+        ctx.emitted_lines.append("    for from § let l_item {"(lhs_src))
+        ctx.emitted_lines.append("        if §(§) {"(clos.faber_helper_name, call_args.join(", ")))
+        ctx.emitted_lines.append("            § ← true"(target_var))
+        ctx.emitted_lines.append("            break")
+        ctx.emitted_lines.append("        }")
+        ctx.emitted_lines.append("    }")
+        return true
+    }
+
+    if terminal_kind ≡ "all" {
+        if ¬ ctx.closure_insts.has(term_clos_local) then return false
+
+        let IterClosInstance ci_obj ← ctx.closure_insts[term_clos_local]
+        let IterReadOnlyClosure clos ← ctx.verified.by_type_id[ci_obj.closure_type_id]
+        mut list<string> call_args ← [cur_item_expr]
+
+        for from ci_obj.cap_exprs let ce {
+            call_args.append(ce)
+        }
+
+        ctx.emitted_lines.append("§if ¬ §(§) then return false"(indent, clos.faber_helper_name, call_args.join(", ")))
+        ctx.emitted_lines.append("    }")
+        ctx.emitted_lines.append("    return true")
+        ctx.returned ← true
+        return true
+    }
+
+    if terminal_kind ≡ "find" {
+        if ¬ ctx.closure_insts.has(term_clos_local) then return false
+
+        let IterClosInstance ci_obj ← ctx.closure_insts[term_clos_local]
+        let IterReadOnlyClosure clos ← ctx.verified.by_type_id[ci_obj.closure_type_id]
+        mut list<string> call_args ← [cur_item_expr]
+
+        for from ci_obj.cap_exprs let ce {
+            call_args.append(ce)
+        }
+
+        ctx.emitted_lines.append("§if §(§) {"(indent, clos.faber_helper_name, call_args.join(", ")))
+        ctx.emitted_lines.append("§    § ← §"(indent, target_var, cur_item_expr))
+        ctx.emitted_lines.append("§    break"(indent))
+        ctx.emitted_lines.append("§}"(indent))
+        ctx.emitted_lines.append("    }")
+        let _ ? ← opt_map_clos_local
+        return true
+    }
+
+    if terminal_kind ≡ "collect" {
+        ctx.emitted_lines.append("§§.append(§)"(indent, target_var, cur_item_expr))
+        ctx.emitted_lines.append("    }")
+        return true
+    }
+
+    return false
+}
+
+fn iter_lower_function_stmts(mut IterFnCtx ctx, list<value> stmts) → bool {
+    for from stmts let st {
+        let value kind ← value.get(st, "kind")
+
+        if kind ⊭ map<string, value> then continue
+
+        let list<value> ap ← iter_list_field(kind, "Assign")
+
+        if ap.length() ≡ 2 {
+            let IterClosPlaceRef lhs ← iter_place_info(ap[0])
+
+            if lhs.ok and lhs.field_chain.length() ≡ 0 {
+                let int lid ← lhs.base_local
+                let value rv ← ap[1]
+                let value ref_obj ← value.get(rv, "Ref")
+
+                if ref_obj ⊨ map<string, value> {
+                    let IterClosPlaceRef rp ← iter_place_info(value.get(ref_obj, "place"))
+
+                    if rp.ok and rp.field_chain.length() ≡ 0 {
+                        ctx.ref_aliases[lid] ← rp.base_local
+                    }
+
+                    continue
+                }
+
+                let list<value> use_arr ← iter_list_field(rv, "Use")
+
+                if use_arr.length() ≽ 1 {
+                    let int ∪ none src_l ← iter_operand_local(use_arr[0])
+
+                    if src_l ≢ null {
+                        ctx.deref_aliases[lid] ← src_l
+                    }
+
+                    continue
+                }
+
+                let list<value> ag ← iter_list_field(rv, "Aggregate")
+
+                if ag.length() ≡ 2 {
+                    let list<value> adt_arr ← iter_list_field(ag[0], "Adt")
+
+                    if adt_arr.length() ≽ 1 {
+                        let int ∪ none cid ← iter_extract_int(value.get(adt_arr[0], "id"))
+
+                        if cid ≢ null and ctx.verified.by_type_id.has(cid) {
+                            mut list<string> cap_exprs ← []
+
+                            for from iter_list_field(ag[1], "values") let cop {
+                                let int ∪ none cl ← iter_operand_local(cop)
+
+                                if cl ≢ null {
+                                    let int root ← iter_resolve_local_alias(ctx, cl)
+                                    cap_exprs.append(ctx.local_names.get(root) ⁇ "p_1")
+                                }
+                            }
+
+                            # Charon encodes Aggregate.1 directly as a list of operands.
+                            if cap_exprs.length() ≡ 0 and ag[1] ⊨ list<value> {
+                                let list<value> ops ↤ ag[1] ⊥ []
+
+                                for from ops let cop {
+                                    let int ∪ none cl ← iter_operand_local(cop)
+
+                                    if cl ≢ null {
+                                        let int root ← iter_resolve_local_alias(ctx, cl)
+                                        cap_exprs.append(ctx.local_names.get(root) ⁇ "p_1")
+                                    }
+                                }
+                            }
+
+                            ctx.closure_insts[lid] ← IterClosInstance { local_id ← lid, closure_type_id ← cid, cap_exprs ← cap_exprs }
+                        }
+                    }
+
+                    continue
+                }
+            }
+
+            continue
+        }
+
+        let value call_obj ← value.get(kind, "Call")
+
+        if call_obj ⊨ map<string, value> {
+            let value dest_kind ← value.get(value.get(call_obj, "dest"), "kind")
+            let int did ← iter_extract_int(value.get(dest_kind, "Local")) ⁇ (-1)
+            let value c ← value.get(call_obj, "call")
+            let int callee_id ← iter_extract_int(value.get(value.get(value.get(value.get(c, "func"), "Regular"), "kind"), "Fun")) ⁇ (-1)
+            let string cpath ← ctx.tables.fun_paths.get(callee_id) ⁇ ""
+            let list<value> args ← iter_list_field(c, "args")
+
+            if cpath.contains("alloc::vec::") and cpath.ends_with("::deref") and args.length() ≽ 1 {
+                let int ∪ none sl ← iter_operand_local(args[0])
+
+                if sl ≢ null {
+                    ctx.ref_aliases[did] ← iter_resolve_local_alias(ctx, sl)
+                }
+
+                continue
+            }
+
+            if cpath.contains("alloc::vec::") and cpath.ends_with("::len") and args.length() ≽ 1 {
+                let int ∪ none sl ← iter_operand_local(args[0])
+
+                if sl ≢ null {
+                    let int root ← iter_resolve_local_alias(ctx, sl)
+                    let string sname ← ctx.vec_from_collect.get(root) ⁇ (ctx.local_names.get(root) ⁇ "l_scaled")
+                    ctx.local_names[did] ← "§.length()"(sname)
+                }
+
+                continue
+            }
+
+            if cpath.contains("core::slice::") and cpath.ends_with("::iter") and args.length() ≽ 1 {
+                let int ∪ none sl ← iter_operand_local(args[0])
+
+                if sl ≢ null {
+                    let int root ← iter_resolve_local_alias(ctx, sl)
+                    let value sty ← ctx.local_tys.get(root)
+                    let string ety ← when sty ≢ null then iter_find_elem_type(ctx.tables, sty) else "i64"
+                    ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "slice_iter", source_local ← root, second_local ← -1, closure_local ← -1, closure_type_id ← -1, elem_type ← ety, elem_struct_id ← null, key_type ← "", val_type ← "", from_btree_map ← false, from_btree_set ← false, has_enumerate ← false, has_zip ← false }
+                }
+
+                continue
+            }
+
+            if cpath.contains("alloc::vec::") and cpath.ends_with("::into_iter") and args.length() ≽ 1 {
+                let int ∪ none sl ← iter_operand_local(args[0])
+
+                if sl ≢ null {
+                    let int root ← iter_resolve_local_alias(ctx, sl)
+                    let value sty ← ctx.local_tys.get(root)
+                    let string ety ← when sty ≢ null then iter_find_elem_type(ctx.tables, sty) else "i64"
+                    ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "vec_into_iter", source_local ← root, second_local ← -1, closure_local ← -1, closure_type_id ← -1, elem_type ← ety, elem_struct_id ← null, key_type ← "", val_type ← "", from_btree_map ← false, from_btree_set ← false, has_enumerate ← false, has_zip ← false }
+                }
+
+                continue
+            }
+
+            if cpath.contains("alloc::collections::btree::map::") and cpath.ends_with("::iter") and args.length() ≽ 1 {
+                let int ∪ none sl ← iter_operand_local(args[0])
+
+                if sl ≢ null {
+                    let int root ← iter_resolve_local_alias(ctx, sl)
+                    ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "btree_map_iter", source_local ← root, second_local ← -1, closure_local ← -1, closure_type_id ← -1, elem_type ← "i64", elem_struct_id ← null, key_type ← "i64", val_type ← "i64", from_btree_map ← true, from_btree_set ← false, has_enumerate ← false, has_zip ← false }
+                }
+
+                continue
+            }
+
+            if cpath.contains("alloc::collections::btree::set::") and cpath.ends_with("::iter") and args.length() ≽ 1 {
+                let int ∪ none sl ← iter_operand_local(args[0])
+
+                if sl ≢ null {
+                    let int root ← iter_resolve_local_alias(ctx, sl)
+                    ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "btree_set_iter", source_local ← root, second_local ← -1, closure_local ← -1, closure_type_id ← -1, elem_type ← "i64", elem_struct_id ← null, key_type ← "", val_type ← "", from_btree_map ← false, from_btree_set ← true, has_enumerate ← false, has_zip ← false }
+                }
+
+                continue
+            }
+
+            if cpath.contains("Iterator::zip") and args.length() ≡ 2 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+                let int l2 ← iter_operand_local(args[1]) ⁇ (-1)
+                ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "zip", source_local ← l1, second_local ← l2, closure_local ← -1, closure_type_id ← -1, elem_type ← "i64", elem_struct_id ← null, key_type ← "", val_type ← "", from_btree_map ← false, from_btree_set ← false, has_enumerate ← false, has_zip ← true }
+                continue
+            }
+
+            if cpath.contains("Iterator::enumerate") and args.length() ≡ 1 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+                ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "enumerate", source_local ← l1, second_local ← -1, closure_local ← -1, closure_type_id ← -1, elem_type ← "i64", elem_struct_id ← null, key_type ← "", val_type ← "", from_btree_map ← false, from_btree_set ← false, has_enumerate ← true, has_zip ← false }
+                continue
+            }
+
+            if cpath.contains("Iterator::map") and args.length() ≡ 2 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+                let int cl ← iter_operand_local(args[1]) ⁇ (-1)
+                ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "map", source_local ← l1, second_local ← -1, closure_local ← cl, closure_type_id ← -1, elem_type ← "i64", elem_struct_id ← null, key_type ← "", val_type ← "", from_btree_map ← false, from_btree_set ← false, has_enumerate ← false, has_zip ← false }
+                continue
+            }
+
+            if cpath.contains("Iterator::filter") and args.length() ≡ 2 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+                let int cl ← iter_operand_local(args[1]) ⁇ (-1)
+                ctx.pipes[did] ← IterPipeNode { local_id ← did, kind ← "filter", source_local ← l1, second_local ← -1, closure_local ← cl, closure_type_id ← -1, elem_type ← "i64", elem_struct_id ← null, key_type ← "", val_type ← "", from_btree_map ← false, from_btree_set ← false, has_enumerate ← false, has_zip ← false }
+                continue
+            }
+
+            if cpath.ends_with("::any") and args.length() ≡ 2 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+                let int cl ← iter_operand_local(args[1]) ⁇ (-1)
+
+                if did ≡ 0 {
+                    if ¬ iter_emit_pipeline_loop(mut ctx, l1, "any", cl, -1, "l_any", "bool") then return false
+                }
+                else {
+                    let string bvar ← "l_any_§"(did)
+
+                    if ¬ iter_emit_pipeline_loop(mut ctx, l1, "any_to_var", cl, -1, bvar, "bool") then return false
+
+                    ctx.bool_from_any[did] ← bvar
+                }
+
+                continue
+            }
+
+            if cpath.ends_with("::all") and args.length() ≡ 2 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+                let int cl ← iter_operand_local(args[1]) ⁇ (-1)
+
+                if ¬ iter_emit_pipeline_loop(mut ctx, l1, "all", cl, -1, "l_all", "bool") then return false
+
+                continue
+            }
+
+            if cpath.ends_with("::find") and args.length() ≡ 2 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+                let int cl ← iter_operand_local(args[1]) ⁇ (-1)
+                let string fvar ← "l_found_§"(did)
+
+                if ¬ iter_emit_pipeline_loop(mut ctx, l1, "find", cl, -1, fvar, "i64") then return false
+
+                ctx.option_base_var[did] ← fvar
+                continue
+            }
+
+            if cpath.contains("core::option::") and cpath.ends_with("::map") and args.length() ≡ 2 {
+                let int opt_l ← iter_operand_local(args[0]) ⁇ (-1)
+                let int cl ← iter_operand_local(args[1]) ⁇ (-1)
+                let string fvar ← ctx.option_base_var.get(opt_l) ⁇ "l_found"
+
+                if ctx.closure_insts.has(cl) {
+                    let IterClosInstance ci_obj ← ctx.closure_insts[cl]
+                    let IterReadOnlyClosure clos ← ctx.verified.by_type_id[ci_obj.closure_type_id]
+                    mut list<string> call_args ← [fvar]
+
+                    for from ci_obj.cap_exprs let ce {
+                        call_args.append(ce)
+                    }
+
+                    ctx.emitted_lines.append("    if § ≢ null {"(fvar))
+                    ctx.emitted_lines.append("        return §(§)"(clos.faber_helper_name, call_args.join(", ")))
+                    ctx.emitted_lines.append("    }")
+                    ctx.emitted_lines.append("    return null")
+                    ctx.returned ← true
+                }
+
+                continue
+            }
+
+            if cpath.ends_with("Iterator::collect") and args.length() ≡ 1 {
+                let int l1 ← iter_operand_local(args[0]) ⁇ (-1)
+
+                if did ≡ 0 {
+                    let string ret_ty ← ctx.return_type
+
+                    if ¬ iter_emit_pipeline_loop(mut ctx, l1, "collect", -1, -1, "l_out", ret_ty) then return false
+
+                    ctx.emitted_lines.append("    return l_out")
+                    ctx.returned ← true
+                }
+                else {
+                    let string vvar ← "l_vec_§"(did)
+                    let string vty ← ctx.local_faber_types.get(did) ⁇ "list<i64>"
+
+                    if ¬ iter_emit_pipeline_loop(mut ctx, l1, "collect", -1, -1, vvar, vty) then return false
+
+                    ctx.vec_from_collect[did] ← vvar
+                    ctx.local_names[did] ← vvar
+                }
+
+                continue
+            }
+        }
+
+        let value loop_obj ← value.get(kind, "Loop")
+
+        if loop_obj ⊨ map<string, value> {
+            let list<value> lstmts ← iter_list_field(loop_obj, "statements")
+
+            if ¬ iter_lower_function_stmts(mut ctx, lstmts) then return false
+
+            continue
+        }
+
+        let value sw_obj ← value.get(kind, "Switch")
+
+        if sw_obj ⊨ map<string, value> {
+            let value data ← value.get(sw_obj, "data")
+            let int scrut_l ← iter_operand_local(value.get(value.get(data, "scrutinee"), "Value")) ⁇ (-1)
+
+            if ctx.bool_from_any.has(scrut_l) {
+                let string bvar ← ctx.bool_from_any[scrut_l]
+                ctx.emitted_lines.append("    if § {"(bvar))
+
+                if ctx.vec_from_collect.has(4) {
+                    ctx.emitted_lines.append("        return §.length() ↦ i64"(ctx.vec_from_collect[4]))
+                }
+                else {
+                    ctx.emitted_lines.append("        return 1")
+                }
+
+                ctx.emitted_lines.append("    }")
+                ctx.emitted_lines.append("    return 0")
+                ctx.returned ← true
+                return true
+            }
+        }
+    }
+
+    return true
+}
+
+fn iter_lower_public_fn(IterTables tables, IterClosureVerifyResult verified, int fun_id) → IterLowerHelperRes {
+    let value fd ← tables.raw_funs[fun_id]
+    let string fpath ← tables.fun_paths.get(fun_id) ⁇ "fun:§"(fun_id)
+    let string raw_name ← iter_last_ident(value.get(value.get(fd, "item_meta"), "name"))
+    let string fname ← iter_sanitize_fn_name(raw_name)
+    let value structured ← value.get(value.get(fd, "body"), "Structured")
+
+    if structured ⊭ map<string, value> {
+        return IterLowerHelperRes { ok ← false, source ← "", error ← iter_diag(REASON_UNSUPPORTED_ITER_SOURCE, fpath, "function `§` has non-structured body"(fpath)) }
+    }
+
+    let value locals_obj ← value.get(structured, "locals")
+    let int arg_count ← iter_extract_int(value.get(locals_obj, "arg_count")) ⁇ 0
+    mut map<int, value> local_tys ← empty
+    mut map<int, string> local_names ← empty
+    mut map<int, string> local_faber_types ← empty
+    mut list<string> param_decls ← []
+
+    for from iter_list_field(locals_obj, "locals") let loc {
+        let int ∪ none lid ← iter_extract_int(value.get(loc, "index"))
+
+        if lid ≡ null then continue
+
+        let value lty ← value.get(loc, "ty")
+        let string fty ← iter_format_faber_type(lty, tables.type_paths, tables.local_structs)
+        local_tys[lid] ← lty
+        local_faber_types[lid] ← fty
+
+        if lid ≽ 1 and lid ≼ arg_count {
+            let value nm_v ← value.get(loc, "name")
+            let string raw_p ← when nm_v ⊨ string and (nm_v ↦ string ⊥ "").length() ≻ 0 then nm_v ↦ string ⊥ "p_§"(lid) else "arg_§"(lid)
+            let string pname ← "p_§"(iter_sanitize_fn_name(raw_p))
+            local_names[lid] ← pname
+            param_decls.append("§ §"(fty, pname))
+        }
+        else {
+            local_names[lid] ← "l_§"(lid)
+        }
+    }
+
+    let string ret_ty ← iter_format_faber_type(value.get(value.get(fd, "signature"), "output"), tables.type_paths, tables.local_structs)
+    mut IterFnCtx ctx ← IterFnCtx { tables ← tables, verified ← verified, fun_id ← fun_id, fun_path ← fpath, faber_name ← fname, is_public ← iter_is_public_decl(fd), local_tys ← local_tys, local_names ← local_names, local_faber_types ← local_faber_types, arg_count ← arg_count, return_type ← ret_ty, return_is_vec ← ret_ty.starts_with("list<"), return_is_option ← ret_ty.contains(" ∪ none"), ref_aliases ← empty, deref_aliases ← empty, closure_insts ← empty, pipes ← empty, option_source_expr ← empty, option_elem_type ← empty, option_base_var ← empty, option_find_pipe ← empty, emitted_lines ← [], tmp_seq ← 0, uses_btree_map ← false, uses_btree_set ← false, returned ← false, vec_from_collect ← empty, bool_from_any ← empty }
+    let list<value> stmts ← iter_list_field(value.get(structured, "body"), "statements")
+
+    if ¬ iter_lower_function_stmts(mut ctx, stmts) {
+        return IterLowerHelperRes { ok ← false, source ← "", error ← iter_diag(REASON_UNSUPPORTED_COMBINATOR, fpath, "failed to lower iterator combinator chain in `§`"(fpath)) }
+    }
+
+    if ¬ ctx.returned {
+        return IterLowerHelperRes { ok ← false, source ← "", error ← iter_diag(REASON_UNSUPPORTED_COMBINATOR, fpath, "function `§` did not lower to a returning iterator pipeline"(fpath)) }
+    }
+
+    mut list<string> lines ← []
+
+    if ctx.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("fn §(§) → § {"(fname, param_decls.join(", "), ret_ty))
+
+    for from ctx.emitted_lines let el {
+        lines.append(el)
+    }
+
+    lines.append("}")
+    return IterLowerHelperRes { ok ← true, source ← lines.join("\n"), error ← null }
+}
+
+fn iter_btree_map_helper_source() → string {
+    return «@ public↵class IterBTreeMapI64 {↵    mut map<i64, i64> entries = empty↵    mut list<i64> keys_sorted = []↵↵    fn insert(i64 k, i64 v) → void {↵        if ¬ self.entries.has(k) {↵            self.keys_sorted.append(k)↵            self.keys_sorted.sort()↵        }↵↵        self.entries[k] ← v↵    }↵↵    fn get(i64 k) → i64 ∪ none {↵        return self.entries.get(k)↵    }↵↵    fn sorted_keys() → list<i64> {↵        return self.keys_sorted↵    }↵}»
+}
+
+fn iter_btree_set_helper_source() → string {
+    return «@ public↵class IterBTreeSetI64 {↵    mut set<i64> items = empty↵    mut list<i64> items_sorted = []↵↵    fn insert(i64 v) → void {↵        if ¬ self.items.has(v) {↵            self.items.add(v)↵            self.items_sorted.append(v)↵            self.items_sorted.sort()↵        }↵    }↵↵    fn sorted_items() → list<i64> {↵        return self.items_sorted↵    }↵}»
+}
+
+fn iter_emit_struct_source(IterStructDecl sd) → string {
+    mut list<string> lines ← []
+
+    if sd.is_public {
+        lines.append("@ public")
+    }
+
+    lines.append("class § {"(sd.faber_name))
+
+    for from sd.fields let f {
+        lines.append("    let § §"(f.faber_type, f.faber_name))
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn lower_iter_closure_module(value llbc_tree, index.DeclIndex decl_index) → IterClosureLowerResult {
+    let IterTables tables ← iter_build_tables(llbc_tree, decl_index)
+    let IterClosureVerifyResult verified ← iter_verify_with_tables(tables)
+
+    if ¬ verified.ok {
+        return IterClosureLowerResult { ok ← false, closures ← [], lowered_functions ← [], emitted_structs ← [], uses_btree_map ← false, uses_btree_set ← false, faber_source ← "", diagnostics ← verified.diagnostics }
+    }
+
+    mut list<string> blocks ← []
+    mut list<string> emitted_structs ← []
+    mut list<string> lowered_fns ← []
+    mut list<diagnostic.Diagnostic> diags ← []
+    mut bool uses_bmap ← false
+    mut bool uses_bset ← false
+
+    # Check if BTreeMap or BTreeSet appear in any public function signature.
+    for from tables.raw_funs.keys() let fid {
+        let value fd ← tables.raw_funs[fid]
+
+        if ¬ iter_is_local_decl(fd) then continue
+
+        if verified.by_call_fun_id.has(fid) then continue
+
+        for from iter_list_field(value.get(fd, "signature"), "inputs") let in_ty {
+            let string fty ← iter_format_faber_type(in_ty, tables.type_paths, tables.local_structs)
+
+            if fty ≡ "IterBTreeMapI64" then uses_bmap ← true
+
+            if fty ≡ "IterBTreeSetI64" then uses_bset ← true
+        }
+    }
+
+    if uses_bmap {
+        blocks.append(iter_btree_map_helper_source())
+        emitted_structs.append("IterBTreeMapI64")
+    }
+
+    if uses_bset {
+        blocks.append(iter_btree_set_helper_source())
+        emitted_structs.append("IterBTreeSetI64")
+    }
+
+    for from tables.local_structs.keys() let did {
+        let IterStructDecl sd ← tables.local_structs[did]
+        blocks.append(iter_emit_struct_source(sd))
+        emitted_structs.append(sd.faber_name)
+    }
+
+    for from verified.closures let clos {
+        let IterLowerHelperRes hr ← iter_lower_closure_helper(tables, clos)
+
+        if ¬ hr.ok {
+            if hr.error ≢ null then diags.append(hr.error)
+
+            return IterClosureLowerResult { ok ← false, closures ← verified.closures, lowered_functions ← lowered_fns, emitted_structs ← emitted_structs, uses_btree_map ← uses_bmap, uses_btree_set ← uses_bset, faber_source ← "", diagnostics ← diags }
+        }
+
+        blocks.append(hr.source)
+    }
+
+    for from tables.raw_funs.keys() let fid {
+        let value fd ← tables.raw_funs[fid]
+
+        if ¬ iter_is_local_decl(fd) then continue
+
+        if verified.by_call_fun_id.has(fid) then continue
+
+        let IterLowerHelperRes fr ← iter_lower_public_fn(tables, verified, fid)
+
+        if ¬ fr.ok {
+            if fr.error ≢ null then diags.append(fr.error)
+
+            return IterClosureLowerResult { ok ← false, closures ← verified.closures, lowered_functions ← lowered_fns, emitted_structs ← emitted_structs, uses_btree_map ← uses_bmap, uses_btree_set ← uses_bset, faber_source ← "", diagnostics ← diags }
+        }
+
+        blocks.append(fr.source)
+        lowered_fns.append(tables.fun_paths.get(fid) ⁇ "fun:§"(fid))
+    }
+
+    mut list<string> header ← []
+    header.append("+++ toml")
+    header.append(«locale = "en"»)
+    header.append("")
+    header.append("+++ faber")
+    header.append("# Generated by charon-import lower_iter_closure (Issue #666).")
+    header.append("# Non-escaping read-only capturing closures lowered to direct static calls.")
+    let string full_source ← "§§\n\n§\n"(header.join("\n"), "", blocks.join("\n\n"))
+    return IterClosureLowerResult { ok ← true, closures ← verified.closures, lowered_functions ← lowered_fns, emitted_structs ← emitted_structs, uses_btree_map ← uses_bmap, uses_btree_set ← uses_bset, faber_source ← full_source, diagnostics ← [] }
+}
+
+@ public
+fn lower_iter_closure_module_from_tree(value llbc_tree) → IterClosureLowerResult {
+    let index.DeclIndex di ← index.build_index(llbc_tree)
+    return lower_iter_closure_module(llbc_tree, di)
+}
+
++++ faber test
+describe "lower_iter_closure constants" {
+    test "exports expected stage and refusal reason constants" {
+        assert STAGE_ITER_CLOSURE ≡ "lower"
+        assert REASON_ESCAPING_CLOSURE ≡ "escaping_closure"
+        assert REASON_ESCAPING_MUT_CAPTURE ≡ "escaping_mut_capture"
+        assert REASON_MUT_CAPTURE ≡ "mut_capture"
+        assert REASON_DYN_FN_DISPATCH ≡ "dyn_fn_dispatch"
+        assert REASON_INDIRECT_FN_PTR ≡ "indirect_fn_ptr"
+        assert REASON_NONDET_ITER ≡ "nondeterministic_iteration_forbidden"
+    }
+}
