@@ -68,7 +68,7 @@ use radix_mir::{
     MirIntrinsic, MirProgram, MirStatementKind, MirStructLayout, MirType, MirValidationContext,
     resolve_struct_layout,
 };
-use radix_types::{IndexExpr, Primitive, Type, TypeId};
+use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeId};
 use std::collections::{HashMap, HashSet};
 
 /// Safety ceiling for a single inline physical stack layout (1 MiB).
@@ -110,6 +110,16 @@ pub(crate) enum HandleKind {
     ClosureEnv,
     /// Internal arena-allocated mutable shared capture cell.
     SharedCell,
+    /// Opaque runtime-owned arbitrary-precision integer (`inf` / `Magnus`).
+    Inf,
+    /// Opaque runtime-owned exact decimal (`d64` / `decimal[W, S]`).
+    Decimal,
+    /// Opaque runtime-owned exact rational (`ℚ`).
+    Rational,
+    /// Opaque runtime-owned complex pair (`complex<T>`).
+    Complex,
+    /// Opaque runtime-owned integer interval (`range<T>` / `intervallum<T, S>`).
+    Interval,
 }
 
 /// Lowering-private representation classification for a MIR type.
@@ -366,7 +376,7 @@ impl ImportTable {
         self.imports
     }
 
-    fn intern(&mut self, name: &str, params: Vec<Ty>, rets: Vec<Ty>) -> ImportId {
+    pub(crate) fn intern(&mut self, name: &str, params: Vec<Ty>, rets: Vec<Ty>) -> ImportId {
         if let Some(&id) = self.by_name.get(name) {
             return id;
         }
@@ -1509,9 +1519,21 @@ fn classify_type_id(
         Type::Primitive(Primitive::Value | Primitive::Json) => {
             Ok(ValueRepr::Handle(HandleKind::Value))
         }
+        Type::Primitive(Primitive::Decimal) => Ok(ValueRepr::Handle(HandleKind::Decimal)),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => {
+            Ok(ValueRepr::Handle(HandleKind::Inf))
+        }
+        Type::SizedNumeric(_, NumericWidth::D64 | NumericWidth::DecimalBits(_)) => {
+            Ok(ValueRepr::Handle(HandleKind::Decimal))
+        }
+        Type::Rational => Ok(ValueRepr::Handle(HandleKind::Rational)),
+        Type::Complex(_) => Ok(ValueRepr::Handle(HandleKind::Complex)),
+        Type::Range(_, _) => Ok(ValueRepr::Handle(HandleKind::Interval)),
         Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
         | Type::SizedNumeric(_, _)
         | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
+        | Type::RangedInt { .. }
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::Bits(_) => {

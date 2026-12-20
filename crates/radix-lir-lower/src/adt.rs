@@ -417,6 +417,15 @@ impl FnLowerer<'_> {
         match op {
             MirOperand::Constant(MirConstant::Nil) => Some(ValueRepr::Nil),
             MirOperand::Constant(MirConstant::Unit) => Some(ValueRepr::Void),
+            MirOperand::Constant(MirConstant::Magnus(_)) => {
+                Some(ValueRepr::Handle(crate::layout::HandleKind::Inf))
+            }
+            MirOperand::Constant(MirConstant::Decimal { .. }) => {
+                Some(ValueRepr::Handle(crate::layout::HandleKind::Decimal))
+            }
+            MirOperand::Constant(MirConstant::Rational { .. }) => {
+                Some(ValueRepr::Handle(crate::layout::HandleKind::Rational))
+            }
             MirOperand::Constant(_) => None,
             MirOperand::Value(id) => block_vals
                 .get(id)

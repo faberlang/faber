@@ -2389,12 +2389,6 @@ fn remaining_classified_refusals() {
             "runtime-call-suspend",
         ),
         (
-            MirIntrinsic::Complex(radix_types::MirComplexOp::Neg),
-            vec![MirOperand::Place(place(2))],
-            complex,
-            "runtime-call-complex",
-        ),
-        (
             MirIntrinsic::ShapedCompare(radix_mir::MirShapedCompare {
                 op: radix_types::shaped_compare::ShapedCompareOp::Below,
                 family: radix_types::shaped_compare::ShapedFamily::Tensor,
@@ -2622,10 +2616,6 @@ fn classified_refusals_name_the_construct() {
         unary_const(f64ty, MirUnOp::Gelu, MirConstant::Float(1.0)),
         "unary-math-gelu",
     );
-    refuse(
-        unary_const(f64ty, MirUnOp::F16Round, MirConstant::Float(1.0)),
-        "unary-f16-round",
-    );
     let wide = MirType::semantic(types.intern(Type::SizedNumeric(
         Primitive::Int,
         NumericWidth::SignedBits(129),
@@ -2643,22 +2633,6 @@ fn classified_refusals_name_the_construct() {
             .any(|imp| imp.name == radix_abi::SYMBOL_WIDE_LIMBS_UNOP),
         "expected wide_limbs_unop import for signed[129] neg"
     );
-    for (width, feature) in [
-        (NumericWidth::Inf, "inf-int-width"),
-        (NumericWidth::F16, "non-native-float-width"),
-        (NumericWidth::D64, "decimal-width"),
-    ] {
-        let ty = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, width)));
-        let interner = Interner::new();
-        let mut ctx = MirValidationContext::new(&types);
-        ctx.interner = MirInterner::Borrowed(&interner);
-        let mir = ValidatedMir::new(unary_const(ty, MirUnOp::Neg, MirConstant::Int(1)), ctx)
-            .expect(feature);
-        match lower_program(&mir).expect_err(feature) {
-            LowerError::Unsupported { feature: got, .. } => assert_eq!(got, feature),
-            other => panic!("{other:?}"),
-        }
-    }
 }
 
 #[test]

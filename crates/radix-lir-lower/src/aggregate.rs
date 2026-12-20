@@ -1227,6 +1227,24 @@ impl FnLowerer<'_> {
                 });
                 Ok(())
             }
+            (ResolvedPlace::HandleSlot { addr, offset, kind }, val)
+                if crate::numerics::is_numeric_handle(kind) =>
+            {
+                let Some(ptr) = self.try_coerce_to_numeric_handle(&val, kind, &mut cursor.insts)?
+                else {
+                    return Err(refuse("value-repr-mismatch", &self.name));
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
             (
                 ResolvedPlace::MapEntry {
                     map_ptr,
@@ -1271,6 +1289,21 @@ impl FnLowerer<'_> {
     ) -> Result<LoweredValue, LowerError> {
         match op {
             MirOperand::Place(place) => {
+                if let [MirProjection::ComplexPart(part)] = place.projections.as_slice() {
+                    let base = MirPlace {
+                        base: place.base.clone(),
+                        projections: Vec::new(),
+                    };
+                    let resolved = self.resolve_place_typed(&base, cursor, completed)?;
+                    let LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Complex,
+                    } = self.read_resolved_place(resolved, cursor)
+                    else {
+                        return Err(refuse("place-projection-complex-part", &self.name));
+                    };
+                    return Ok(self.lower_complex_part_read(ptr, *part, cursor));
+                }
                 let resolved = self.resolve_place_typed(place, cursor, completed)?;
                 Ok(self.read_resolved_place(resolved, cursor))
             }
@@ -1298,6 +1331,13 @@ impl FnLowerer<'_> {
             MirOperand::Constant(MirConstant::Function(fn_id)) => {
                 self.lower_function_value(*fn_id, cursor)
             }
+            MirOperand::Constant(
+                c @ (MirConstant::Magnus(_)
+                | MirConstant::Decimal { .. }
+                | MirConstant::Rational { .. }),
+            ) => self
+                .try_lower_numeric_constant(c, &mut cursor.insts)
+                .ok_or_else(|| refuse("constant-numeric", &self.name)),
             MirOperand::Constant(c) => {
                 if let Some(ValueRepr::Physical(layout)) = expected
                     && let Some(spec) = crate::wide::wide_spec(layout)
@@ -1668,6 +1708,16 @@ impl FnLowerer<'_> {
             (MirAggregateKind::Set, _, ValueRepr::Handle(HandleKind::Set)) => {
                 self.lower_set_construct(destination, aggregate, cursor, completed)
             }
+            (MirAggregateKind::Complex, _, ValueRepr::Handle(HandleKind::Complex)) => {
+                self.lower_complex_construct(destination, aggregate, cursor, completed)
+            }
+            (
+                MirAggregateKind::Interval { inclusive },
+                _,
+                ValueRepr::Handle(HandleKind::Interval),
+            ) => {
+                self.lower_interval_construct(destination, aggregate, *inclusive, cursor, completed)
+            }
             (kind, _, _) => Err(refuse(unsupported_construct_feature(kind), &self.name)),
         }
     }
@@ -1846,6 +1896,32 @@ impl FnLowerer<'_> {
                     kind: val_kind,
                 },
             ) if *kind == val_kind => {
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (ValueRepr::Handle(dst_kind), other)
+                if crate::numerics::is_numeric_handle(*dst_kind) =>
+            {
+                let Some(ptr) =
+                    self.try_coerce_to_numeric_handle(&other, *dst_kind, &mut cursor.insts)?
+                else {
+                    return Err(refuse("aggregate-field-repr-mismatch", &self.name));
+                };
                 let (addr, off) = match i32::try_from(offset) {
                     Ok(o) => (base_addr, o),
                     Err(_) => (
