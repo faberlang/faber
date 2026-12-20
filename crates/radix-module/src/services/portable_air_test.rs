@@ -1,7 +1,14 @@
 //! Service tests for portable AIR document emission.
 
-use super::{emit_portable_air_document, portable_air_freshness_stamp, refresh_portable_air_cache};
+use std::sync::Mutex;
+
+use super::{
+    AIR_TRANSFORM_SEQUENCE, PortableAirProfile, emit_portable_air_document, portable_air_freshness_stamp,
+    portable_air_freshness_stamp_for_profile, refresh_portable_air_cache, take_air_section_cache_hits,
+};
 use crate::driver::{Config, splice_air_section, split_frontmatter};
+
+static CACHE_HIT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn portable_air_emits_schema_v1_document_for_primal() {
@@ -51,6 +58,7 @@ main {
 
 #[test]
 fn portable_air_cache_splice_append_replace_idempotent() {
+    let _guard = CACHE_HIT_TEST_LOCK.lock().expect("lock");
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("dual.fab");
     let original = concat!(
@@ -75,7 +83,9 @@ fn portable_air_cache_splice_append_replace_idempotent() {
     );
     std::fs::write(&path, original).expect("write");
     let config = Config::default().with_dev_locale_root();
+    let _ = take_air_section_cache_hits();
     let first = refresh_portable_air_cache(&config, &path, original).expect("first cache");
+    assert_eq!(take_air_section_cache_hits(), 0, "first refresh must lower");
     assert!(first.text.starts_with(original), "preserve prefix");
     let split = split_frontmatter(&first.text).expect("split");
     let air = split.air_section().expect("air section");
@@ -83,6 +93,7 @@ fn portable_air_cache_splice_append_replace_idempotent() {
     assert!(!air.content.trim().is_empty());
 
     let second = refresh_portable_air_cache(&config, &path, &first.text).expect("second cache");
+    assert_eq!(take_air_section_cache_hits(), 1, "second refresh must hit cache");
     assert_eq!(second.text, first.text, "idempotent");
 
     let fake_stamp = "ab".repeat(32);
@@ -95,6 +106,7 @@ fn portable_air_cache_splice_append_replace_idempotent() {
 
 #[test]
 fn portable_air_cache_stamp_tracks_imported_interface_digests() {
+    let _guard = CACHE_HIT_TEST_LOCK.lock().expect("lock");
     let dir = tempfile::tempdir().expect("tempdir");
     let provider_path = dir.path().join("provider.fab");
     let path = dir.path().join("dual.fab");
@@ -132,8 +144,10 @@ fn portable_air_cache_stamp_tracks_imported_interface_digests() {
             .expect("stamp")
             .to_owned()
     };
+    let _ = take_air_section_cache_hits();
     let first = refresh_portable_air_cache(&config, &path, original).expect("first cache");
     let initial = stamp_of(&first.text);
+    assert_eq!(take_air_section_cache_hits(), 0, "initial refresh must lower");
 
     // Provider body-only refactor: exports unchanged, so the normalized
     // imported interface and the stamp over it must not move.
@@ -143,7 +157,9 @@ fn portable_air_cache_stamp_tracks_imported_interface_digests() {
     )
     .expect("rewrite provider");
     let second = refresh_portable_air_cache(&config, &path, &first.text).expect("second cache");
+    assert_eq!(take_air_section_cache_hits(), 1, "body-only provider edit must hit cache");
     assert_eq!(stamp_of(&second.text), initial, "body-only provider edit must keep the stamp");
+    assert_eq!(second.text, first.text, "body-only provider edit must stay byte-identical");
 
     // A new public export changes the imported interface digest, so the stamp
     // must move even though the authored body is byte-identical.
@@ -153,6 +169,7 @@ fn portable_air_cache_stamp_tracks_imported_interface_digests() {
     )
     .expect("rewrite provider");
     let third = refresh_portable_air_cache(&config, &path, &second.text).expect("third cache");
+    assert_eq!(take_air_section_cache_hits(), 0, "imported-interface change must miss cache");
     assert_ne!(stamp_of(&third.text), initial, "imported-interface change must move the stamp");
 }
 
@@ -166,6 +183,7 @@ fn portable_air_freshness_stamp_changes_with_body() {
 
 #[test]
 fn portable_air_cache_refuses_unproven_imports() {
+    let _guard = CACHE_HIT_TEST_LOCK.lock().expect("lock");
     let dir = tempfile::tempdir().expect("tempdir");
     let provider_path = dir.path().join("provider.fab");
     std::fs::write(&provider_path, "@ public\nfn double(int x) → int {\n    return x + x\n}\n")
@@ -518,4 +536,356 @@ fn selected(tf32[2] x) → tf32[2] { return host(x) }
             .map(|(code, _)| code)
     });
     assert_eq!(code, Some("E1610"), "{errors:?}");
+}
+
+#[test]
+fn portable_air_freshness_stamp_covers_flags_sequence_schema_body_and_digests() {
+    let digests_ab = vec!["a".to_owned(), "b".to_owned()];
+    let digests_ba = vec!["b".to_owned(), "a".to_owned()];
+    let base = portable_air_freshness_stamp("main {}\n", &digests_ab);
+    assert_eq!(
+        base,
+        portable_air_freshness_stamp_for_profile(&PortableAirProfile::default(), "main {}\n", &digests_ab),
+        "default helper must match explicit default profile"
+    );
+    assert_eq!(
+        base,
+        portable_air_freshness_stamp("main {}\n", &digests_ba),
+        "digest order must not matter"
+    );
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp("main {}\n", &["ab".to_owned()]),
+        "digests must be length-prefixed against concatenation"
+    );
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp("main { let int x ← 1 }\n", &digests_ab),
+        "stamp must change with authored body"
+    );
+
+    let default_profile = PortableAirProfile::default();
+
+    let mut no_fuse = default_profile.clone();
+    no_fuse.no_fuse = true;
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp_for_profile(&no_fuse, "main {}\n", &digests_ab),
+        "stamp must change with no_fuse"
+    );
+
+    let mut deterministic = default_profile.clone();
+    deterministic.deterministic_kernels = true;
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp_for_profile(&deterministic, "main {}\n", &digests_ab),
+        "stamp must change with deterministic_kernels"
+    );
+
+    let mut deny_tiers = default_profile.clone();
+    deny_tiers.deny_kernel_tiers = true;
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp_for_profile(&deny_tiers, "main {}\n", &digests_ab),
+        "stamp must change with deny_kernel_tiers"
+    );
+
+    let mut schema2 = default_profile.clone();
+    schema2.schema_version = crate::air::sexp::SCHEMA_VERSION + 1;
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp_for_profile(&schema2, "main {}\n", &digests_ab),
+        "stamp must change with schema_version"
+    );
+
+    let mut shorter_seq = default_profile.clone();
+    shorter_seq.transform_sequence = &AIR_TRANSFORM_SEQUENCE[1..];
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp_for_profile(&shorter_seq, "main {}\n", &digests_ab),
+        "stamp must change with transform_sequence"
+    );
+
+    let mut reordered_seq = default_profile;
+    reordered_seq.transform_sequence = &[
+        "validate_primal_air",
+        "lower_air_with_origins",
+        "synthesize_backward_companions",
+        "validate_companion_air",
+        "dense_type_id_remap",
+        "project_air_types",
+        "project_exact_values",
+        "assemble_validate_sexp_document",
+    ];
+    assert_ne!(
+        base,
+        portable_air_freshness_stamp_for_profile(&reordered_seq, "main {}\n", &digests_ab),
+        "stamp must change with transform_sequence order"
+    );
+
+    #[cfg(feature = "lir")]
+    assert_ne!(
+        base,
+        crate::services::portable_lir_freshness_stamp("main {}\n", &digests_ab),
+        "AIR stamp must be domain-separated from LIR stamp"
+    );
+    #[cfg(feature = "hir-fhir")]
+    assert_ne!(
+        base,
+        crate::driver::portable_hir_freshness_stamp("main {}\n", &digests_ab),
+        "AIR stamp must be domain-separated from HIR stamp"
+    );
+}
+
+#[test]
+fn portable_air_cache_hits_on_matching_flags_and_misses_on_flag_change() {
+    let _guard = CACHE_HIT_TEST_LOCK.lock().expect("lock");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("flags.fab");
+    let original = concat!(
+        "+++ toml\n",
+        "locale = \"en\"\n",
+        "\n",
+        "+++ faber\n",
+        "@ faber { lane = \"air\" }\n",
+        "fn scale_sum(tf32[2] x) → f32 {\n",
+        "    return (x + x).sum()\n",
+        "}\n",
+        "\n",
+        "main {\n",
+        "    let tf32[2] x ← [1.0, 2.0] ↦ tf32[2]\n",
+        "    let _ out ← scale_sum(x)\n",
+        "}\n",
+    );
+    std::fs::write(&path, original).expect("write");
+    let base_config = Config::default().with_dev_locale_root();
+
+    let _ = take_air_section_cache_hits();
+    let fresh_emitted = emit_portable_air_document("flags.fab", original, base_config.clone()).expect("emit fresh");
+    assert_eq!(take_air_section_cache_hits(), 0);
+
+    let cached = refresh_portable_air_cache(&base_config, &path, original).expect("first cache");
+    assert_eq!(take_air_section_cache_hits(), 0, "first refresh must lower");
+    let split = split_frontmatter(&cached.text).expect("split");
+    let base_stamp = split
+        .air_section()
+        .expect("air section")
+        .digest
+        .expect("stamp")
+        .to_owned();
+
+    // Matching source + flags hit cache on both refresh and emit.
+    let kept = refresh_portable_air_cache(&base_config, &path, &cached.text).expect("second cache");
+    assert_eq!(take_air_section_cache_hits(), 1, "matching refresh must hit cache");
+    assert_eq!(kept.text, cached.text);
+
+    let emitted =
+        emit_portable_air_document(path.to_str().unwrap(), &cached.text, base_config.clone()).expect("emit cached");
+    assert_eq!(take_air_section_cache_hits(), 1, "matching emit must hit cache");
+    assert_eq!(emitted.text, fresh_emitted.text);
+
+    // Behavioral proof that lowering is genuinely bypassed: a valid sentinel payload
+    // under the matching stamp is returned verbatim without re-lowering.
+    let sentinel_payload = fresh_emitted
+        .text
+        .strip_prefix("+++ sexp air\n")
+        .expect("header")
+        .replacen("scale_sum", "sentinel_cached_fn", 1);
+    assert!(sentinel_payload.contains("sentinel_cached_fn"));
+    let sentinel_doc = splice_air_section(original, Some(&base_stamp), &sentinel_payload).expect("splice sentinel");
+
+    let _ = take_air_section_cache_hits();
+    let bypassed_emit =
+        emit_portable_air_document("bypass.fab", &sentinel_doc, base_config.clone()).expect("emit bypassed");
+    assert_eq!(
+        take_air_section_cache_hits(),
+        1,
+        "emit must bypass lowering on valid fresh cache"
+    );
+    assert!(bypassed_emit.text.contains("sentinel_cached_fn"), "{}", bypassed_emit.text);
+
+    let bypassed_refresh = refresh_portable_air_cache(&base_config, &path, &sentinel_doc).expect("refresh bypassed");
+    assert_eq!(
+        take_air_section_cache_hits(),
+        1,
+        "refresh must bypass lowering on valid fresh cache"
+    );
+    assert_eq!(bypassed_refresh.text, sentinel_doc);
+
+    // Editing the authored body invalidates the stamp and misses cleanly on both emit and refresh.
+    let edited_doc = sentinel_doc.replace("let _ out ← scale_sum(x)", "let _ out ← scale_sum(x) ");
+    assert_ne!(edited_doc, sentinel_doc);
+    let _ = take_air_section_cache_hits();
+    let emitted_edited =
+        emit_portable_air_document("bypass.fab", &edited_doc, base_config.clone()).expect("emit edited");
+    assert_eq!(
+        take_air_section_cache_hits(),
+        0,
+        "body edit: emit must miss cache when authored body changes"
+    );
+    assert!(
+        !emitted_edited.text.contains("sentinel_cached_fn"),
+        "body edit: emit must re-lower instead of returning stale sentinel"
+    );
+
+    let refreshed_edited = refresh_portable_air_cache(&base_config, &path, &edited_doc).expect("refresh edited");
+    assert_eq!(
+        take_air_section_cache_hits(),
+        0,
+        "body edit: refresh must miss cache when authored body changes"
+    );
+    let edited_split = split_frontmatter(&refreshed_edited.text).expect("split edited");
+    let edited_air = edited_split.air_section().expect("edited air");
+    assert_ne!(
+        edited_air.digest.expect("edited stamp"),
+        base_stamp,
+        "body edit: stamp must change when authored body changes"
+    );
+    assert!(!edited_air.content.contains("sentinel_cached_fn"));
+
+    // Changing any semantic/transform flag invalidates the stamp and misses cleanly on both emit and refresh.
+    for (label, flagged_config) in [
+        ("no_fuse", base_config.clone().with_no_fuse()),
+        ("deterministic_kernels", base_config.clone().with_deterministic_kernels()),
+        ("deny_kernel_tiers", base_config.clone().with_safe_kernels()),
+    ] {
+        let _ = take_air_section_cache_hits();
+        let emitted_flagged =
+            emit_portable_air_document("bypass.fab", &sentinel_doc, flagged_config.clone()).expect("emit flagged");
+        assert_eq!(
+            take_air_section_cache_hits(),
+            0,
+            "{label}: emit must miss cache when flag differs"
+        );
+        assert!(
+            !emitted_flagged.text.contains("sentinel_cached_fn"),
+            "{label}: emit must re-lower instead of returning stale sentinel"
+        );
+
+        let refreshed_flagged =
+            refresh_portable_air_cache(&flagged_config, &path, &sentinel_doc).expect("refresh flagged");
+        assert_eq!(
+            take_air_section_cache_hits(),
+            0,
+            "{label}: refresh must miss cache when flag differs"
+        );
+        let flagged_split = split_frontmatter(&refreshed_flagged.text).expect("split flagged");
+        let flagged_air = flagged_split.air_section().expect("flagged air");
+        let flagged_stamp = flagged_air.digest.expect("flagged stamp");
+        assert_ne!(flagged_stamp, base_stamp, "{label}: stamp must differ from default flags");
+        assert!(!flagged_air.content.contains("sentinel_cached_fn"));
+
+        // Re-running with the same changed flag hits cache cleanly.
+        let reused_flagged =
+            refresh_portable_air_cache(&flagged_config, &path, &refreshed_flagged.text).expect("reuse flagged");
+        assert_eq!(
+            take_air_section_cache_hits(),
+            1,
+            "{label}: re-running with matching flag must hit cache"
+        );
+        assert_eq!(reused_flagged.text, refreshed_flagged.text);
+    }
+}
+
+#[test]
+fn portable_air_cache_refuses_corrupt_and_invalid_payloads_and_replaces_once() {
+    let _guard = CACHE_HIT_TEST_LOCK.lock().expect("lock");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("poisoned.fab");
+    let source = concat!(
+        "+++ toml\n",
+        "locale = \"en\"\n",
+        "\n",
+        "+++ faber\n",
+        "@ faber { lane = \"air\" }\n",
+        "@ faber backward \"f_bwd\"\n",
+        "fn f(tf32[2] x) → f32 {\n",
+        "    return x.sum()\n",
+        "}\n",
+        "\n",
+        "main {\n",
+        "    let tf32[2] x ← [1.0, 2.0] ↦ tf32[2]\n",
+        "    let _ grads ← f_bwd(x, 1.0)\n",
+        "}\n",
+    );
+    std::fs::write(&path, source).expect("write");
+    let config = Config::default().with_dev_locale_root();
+
+    let _ = take_air_section_cache_hits();
+    let fresh_emitted = emit_portable_air_document("poisoned.fab", source, config.clone()).expect("emit fresh");
+    let valid_payload = fresh_emitted
+        .text
+        .strip_prefix("+++ sexp air\n")
+        .expect("header")
+        .to_owned();
+    let split_src = split_frontmatter(source).expect("split source");
+    let stamp = portable_air_freshness_stamp(split_src.body, &[]);
+
+    let missing_device = valid_payload.replacen("(device false)\n", "", 1);
+    assert_ne!(missing_device, valid_payload, "fixture must contain (device false)");
+    let invalid_origin = valid_payload.replacen("(origin o0)", "(origin o99)", 1);
+    assert_ne!(invalid_origin, valid_payload, "fixture must contain (origin o0)");
+    let invalid_companion = valid_payload.replacen("(backward f1)", "(backward f99)", 1);
+    assert_ne!(invalid_companion, valid_payload, "fixture must contain (backward f1)");
+
+    for (label, bad_payload) in [
+        ("malformed_sexp", "(not-valid-air\n".to_owned()),
+        (
+            "wrong_schema",
+            "(air (schema 99) (types) (origins) (functions) (companions))\n".to_owned(),
+        ),
+        ("missing_device", missing_device),
+        ("invalid_origin", invalid_origin),
+        ("invalid_companion", invalid_companion),
+    ] {
+        let poisoned_doc = splice_air_section(source, Some(&stamp), &bad_payload).expect("splice poisoned");
+
+        // Emit must refuse corrupt/invalid payload even when stamp matches and re-lower cleanly.
+        let _ = take_air_section_cache_hits();
+        let emitted =
+            emit_portable_air_document(path.to_str().unwrap(), &poisoned_doc, config.clone()).expect("emit repair");
+        assert_eq!(
+            take_air_section_cache_hits(),
+            0,
+            "{label}: emit must produce zero cache hits for invalid payload"
+        );
+        assert_eq!(
+            emitted.text, fresh_emitted.text,
+            "{label}: emit must return freshly lowered AIR"
+        );
+
+        // Refresh must refuse corrupt/invalid payload, replace it once with valid AIR under the matching stamp.
+        let _ = take_air_section_cache_hits();
+        let refreshed = refresh_portable_air_cache(&config, &path, &poisoned_doc).expect("refresh repair");
+        assert_eq!(
+            take_air_section_cache_hits(),
+            0,
+            "{label}: refresh must produce zero cache hits for invalid payload"
+        );
+        let split_ref = split_frontmatter(&refreshed.text).expect("split refreshed");
+        let air_ref = split_ref.air_section().expect("refreshed air section");
+        assert_eq!(air_ref.digest, Some(stamp.as_str()), "{label}: refreshed stamp must match");
+        let mut interner = radix_lexer::Interner::new();
+        crate::air::sexp::decode_document_validated(air_ref.content, &mut interner)
+            .unwrap_or_else(|error| panic!("{label}: refreshed AIR must validate: {error}"));
+
+        // Next refresh and emit must hit cache cleanly.
+        let _ = take_air_section_cache_hits();
+        let reused = refresh_portable_air_cache(&config, &path, &refreshed.text).expect("reuse replaced");
+        assert_eq!(
+            take_air_section_cache_hits(),
+            1,
+            "{label}: replaced cache must hit on next refresh"
+        );
+        assert_eq!(reused.text, refreshed.text);
+
+        let reused_emit =
+            emit_portable_air_document(path.to_str().unwrap(), &refreshed.text, config.clone()).expect("emit replaced");
+        assert_eq!(
+            take_air_section_cache_hits(),
+            1,
+            "{label}: replaced cache must hit on next emit"
+        );
+        assert_eq!(reused_emit.text, fresh_emitted.text);
+    }
 }
