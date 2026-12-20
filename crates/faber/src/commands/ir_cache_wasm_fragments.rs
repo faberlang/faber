@@ -905,6 +905,6 @@ fn is_lower_hex_len(value: &str, expected_len: usize) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn is_sha256_hex(value: &str) -> bool {
+pub(super) fn is_sha256_hex(value: &str) -> bool {
     is_lower_hex_len(value, SHA256_HEX_LEN)
 }

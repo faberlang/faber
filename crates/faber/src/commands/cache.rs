@@ -1,15 +1,18 @@
-//! Operator cache cleanup for `faber clean --ir-cache`.
+//! Operator IR cache management for `faber cache <status|clean|gc|doctor>`.
 //!
-//! Cleans the package-local v1 IR and emitted-output cache store (`target/faber/ir/v1`,
-//! including its `outputs/` subtree) via [`radix::program::ir_cache::clean_store_with_hook`] so
-//! active `ReaderPin` leases and unreadable pins are inspected and honored under `commit.lock`.
-//!
-//! Safety invariants:
-//! - Strictly scoped to `<package_root>/target/faber/ir/v1`.
-//! - Authored sources and unrelated `target/` files are never inspected or modified.
-//! - Symlinked container directories abort with [`MaintenanceError::UnsafePath`].
-//! - Symlinked files are never followed and never unlinked.
-//! - `commit.lock` is never unlinked.
+//! Manages the checkout-local v2 IR and emitted-output cache store (`target/faber/ir/v2`) and
+//! cleans legacy v1 stores (`target/faber/ir/v1`) while honoring each version's concurrency
+//! contract:
+//! - `status`: pure read-only breakdown of bytes vs. built-in [`StorageBudget::default`] and
+//!   lock contention probe (never creates directories or fabricates active reader counts).
+//! - `clean`: sweeps all disposable entries under `target/faber/ir/v2` (including fresh `tmp/`,
+//!   orphaned staging directories, and unexpected regular files) while preserving live
+//!   `lifetime.lock`/`commit.lock` and never following or unlinking symlinks, and cleans legacy
+//!   `target/faber/ir/v1` under v1's `commit.lock` and `pins/*.json`. Reports busy with nonzero
+//!   exit status on contention rather than masquerading as already clean.
+//! - `gc`: runs bounded garbage collection immediately on `target/faber/ir/v2`.
+//! - `doctor`: read-only integrity audit of heads, manifests, blob envelopes/SHA-256 digests,
+//!   output indexes, `.fwlf` fragment checksums, staging leftovers, permissions, and symlinks.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -19,10 +22,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use radix::program::ir_cache::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, CleanHookReport, CleanReport, GenerationStore,
     MaintenanceError, STORE_RELATIVE_ROOT, STORE_V2_RELATIVE_ROOT, StorageBudget, V2CleanOutcome,
-    V2Store, V2StoreError, clean_store_at_with_hook, clean_store_with_hook,
+    V2GcOutcome, V2LockContentionStatus, V2Store, V2StoreError, V2StoreStatus,
+    clean_store_at_with_hook, clean_store_with_hook, inspect_legacy_v1_store,
 };
+use serde::Serialize;
 
-/// Subdirectory under `target/faber/ir/v1` owning emitted artifact blobs, index entries, and staging.
+use super::cache_doctor;
+
+/// Subdirectory under cache root owning emitted artifact blobs, index entries, and staging.
 pub(super) const OUTPUTS_DIR_NAME: &str = "outputs";
 
 /// Subdirectory under `outputs/` holding atomic key-to-record-blob index pointers.
@@ -31,13 +38,13 @@ pub(super) const OUTPUT_INDEX_DIR_NAME: &str = "index";
 /// Subdirectory under `outputs/` holding same-filesystem temporary files for index/blob swaps.
 pub(super) const OUTPUT_TMP_DIR_NAME: &str = "tmp";
 
-/// Subdirectory under `target/faber/ir/v1` owning L3 emitter-scoped Wasm module fragments.
+/// Subdirectory under cache root owning L3 emitter-scoped Wasm module fragments.
 pub(super) const WASM_FRAGMENTS_DIR_NAME: &str = "wasm-fragments";
 
-/// Subdirectory under `target/faber/ir/v1` isolating the `faber check` generation store.
+/// Subdirectory under legacy v1 cache root isolating the `faber check` generation store.
 pub(super) const CHECK_DIR_NAME: &str = "check";
 
-/// Subdirectory under `target/faber/ir/v1` isolating the `faber test` generation store.
+/// Subdirectory under legacy v1 cache root isolating the `faber test` generation store.
 pub(super) const TEST_DIR_NAME: &str = "test";
 
 const OUTPUT_INDEX_EXTENSION: &str = "json";
@@ -45,79 +52,521 @@ const WASM_FRAGMENT_EXTENSION: &str = "fwlf";
 const WASM_FRAGMENT_TMP_MARKER: &str = ".fwlf.tmp-";
 const SHA256_HEX_LEN: usize = 64;
 const SHARD_PREFIX_LEN: usize = 2;
+const CACHE_JSON_SCHEMA_VERSION: u32 = 1;
 
-/// Execute `faber clean --ir-cache [PATH]`.
-pub(super) fn cmd_clean(args: &crate::cli::CleanArgs) {
-    let input_path = faber_cli::package::absolutize_path(&args.path);
-    let spec = match faber_cli::package::discover_package(&input_path) {
-        Ok(spec) => spec,
+/// Command-line arguments for `faber cache`.
+#[derive(clap::Args, Debug, Clone)]
+pub struct CacheArgs {
+    #[command(subcommand)]
+    pub command: CacheCommand,
+}
+
+/// Subcommands under `faber cache`.
+#[derive(clap::Subcommand, Debug, Clone)]
+pub enum CacheCommand {
+    /// Report IR cache store location, size breakdown, built-in budget, and lock contention
+    Status {
+        /// Emit machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+        /// Package path or file inside a package (default: current directory).
+        #[arg(default_value = ".", value_name = "PATH")]
+        path: PathBuf,
+    },
+    /// Sweep all disposable v2 IR cache contents and clean legacy v1 respecting locks/pins
+    Clean {
+        /// Emit machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+        /// Package path or file inside a package (default: current directory).
+        #[arg(default_value = ".", value_name = "PATH")]
+        path: PathBuf,
+    },
+    /// Run bounded garbage collection immediately on the v2 IR cache store
+    Gc {
+        /// Emit machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+        /// Package path or file inside a package (default: current directory).
+        #[arg(default_value = ".", value_name = "PATH")]
+        path: PathBuf,
+    },
+    /// Run a read-only integrity, permission, and symlink safety audit on the IR cache
+    Doctor {
+        /// Emit machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+        /// Package path or file inside a package (default: current directory).
+        #[arg(default_value = ".", value_name = "PATH")]
+        path: PathBuf,
+    },
+}
+
+/// Execute `faber cache <subcommand>`.
+pub(super) fn cmd_cache(args: &CacheArgs) {
+    match &args.command {
+        CacheCommand::Status { json, path } => cmd_status(path, *json),
+        CacheCommand::Clean { json, path } => cmd_clean(path, *json),
+        CacheCommand::Gc { json, path } => cmd_gc(path, *json),
+        CacheCommand::Doctor { json, path } => cmd_doctor(path, *json),
+    }
+}
+
+fn discover_package_root(path: &Path) -> PathBuf {
+    let input_path = faber_cli::package::absolutize_path(path);
+    match faber_cli::package::discover_package(&input_path) {
+        Ok(spec) => spec.package_root,
         Err(diag) => faber_cli::package::fail_with_diagnostic(&diag),
+    }
+}
+
+fn exit_for_v2_error(err: &V2StoreError) -> ! {
+    eprintln!("error: {err}");
+    match err {
+        V2StoreError::UnsafePath { .. } => faber_cli::exit_status::exit_data_error(),
+        _ => faber_cli::exit_status::exit_cant_create(),
+    }
+}
+
+fn exit_for_maintenance_error(err: &MaintenanceError) -> ! {
+    eprintln!("error: {err}");
+    match err {
+        MaintenanceError::UnsafePath { .. } => faber_cli::exit_status::exit_data_error(),
+        _ => faber_cli::exit_status::exit_cant_create(),
+    }
+}
+
+#[derive(Serialize)]
+struct LockStatusJson {
+    lifetime: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lifetime_detail: Option<String>,
+    commit: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit_detail: Option<String>,
+}
+
+#[derive(Serialize)]
+struct LegacyV1Json {
+    path: String,
+    exists: bool,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+struct CacheStatusJson {
+    schema_version: u32,
+    store: String,
+    exists: bool,
+    total_bytes: u64,
+    budget_max_bytes: u64,
+    heads_bytes: u64,
+    heads_count: usize,
+    heads: Vec<String>,
+    generations_bytes: u64,
+    generations_count: usize,
+    blobs_bytes: u64,
+    blobs_count: usize,
+    outputs_bytes: u64,
+    outputs_index_count: usize,
+    outputs_blob_count: usize,
+    outputs_tmp_count: usize,
+    wasm_fragments_bytes: u64,
+    wasm_fragments_count: usize,
+    tmp_bytes: u64,
+    tmp_files_count: usize,
+    stage_dirs_count: usize,
+    budget_state_bytes: u64,
+    lock_files_bytes: u64,
+    other_bytes: u64,
+    other_entries_count: usize,
+    locks: LockStatusJson,
+    legacy_v1: LegacyV1Json,
+}
+
+pub(super) fn lock_status_label(status: &V2LockContentionStatus) -> (&'static str, Option<String>) {
+    match status {
+        V2LockContentionStatus::Missing => ("missing", None),
+        V2LockContentionStatus::Available => ("available", None),
+        V2LockContentionStatus::Contended => ("contended", None),
+        V2LockContentionStatus::Unavailable { detail } => ("unavailable", Some(detail.clone())),
+        V2LockContentionStatus::Unsafe { path, detail } => {
+            ("unsafe", Some(format!("{}: {detail}", path.display())))
+        }
+    }
+}
+
+fn cmd_status(path: &Path, json: bool) {
+    let package_root = discover_package_root(path);
+    let v2_root = package_root.join(STORE_V2_RELATIVE_ROOT);
+    let v2_store = V2Store::new(&v2_root);
+    let status = match v2_store.status() {
+        Ok(status) => status,
+        Err(err) => exit_for_v2_error(&err),
     };
-    let v2_root = spec.package_root.join(STORE_V2_RELATIVE_ROOT);
-    let v1_root = spec.package_root.join(STORE_RELATIVE_ROOT);
-    let stale_tmp_age = StorageBudget::default().stale_tmp_age;
+    let legacy = match inspect_legacy_v1_store(&package_root) {
+        Ok(legacy) => legacy,
+        Err(err) => exit_for_maintenance_error(&err),
+    };
+    let budget_max_bytes = StorageBudget::default().max_bytes;
+
+    if json {
+        let (lifetime, lifetime_detail) = lock_status_label(&status.locks.lifetime);
+        let (commit, commit_detail) = lock_status_label(&status.locks.commit);
+        let payload = CacheStatusJson {
+            schema_version: CACHE_JSON_SCHEMA_VERSION,
+            store: status.root.display().to_string(),
+            exists: status.exists,
+            total_bytes: status.total_bytes,
+            budget_max_bytes,
+            heads_bytes: status.heads_bytes,
+            heads_count: status.heads_count,
+            heads: status.heads.into_iter().map(|r| r.to_string()).collect(),
+            generations_bytes: status.generations_bytes,
+            generations_count: status.generations_count,
+            blobs_bytes: status.blobs_bytes,
+            blobs_count: status.blobs_count,
+            outputs_bytes: status.outputs_bytes,
+            outputs_index_count: status.outputs_index_count,
+            outputs_blob_count: status.outputs_blob_count,
+            outputs_tmp_count: status.outputs_tmp_count,
+            wasm_fragments_bytes: status.wasm_fragments_bytes,
+            wasm_fragments_count: status.wasm_fragments_count,
+            tmp_bytes: status.tmp_bytes,
+            tmp_files_count: status.tmp_files_count,
+            stage_dirs_count: status.stage_dirs_count,
+            budget_state_bytes: status.budget_state_bytes,
+            lock_files_bytes: status.lock_files_bytes,
+            other_bytes: status.other_bytes,
+            other_entries_count: status.other_entries_count,
+            locks: LockStatusJson {
+                lifetime,
+                lifetime_detail,
+                commit,
+                commit_detail,
+            },
+            legacy_v1: LegacyV1Json {
+                path: legacy.path.display().to_string(),
+                exists: legacy.exists,
+                bytes: legacy.bytes,
+            },
+        };
+        print_json(&payload);
+        return;
+    }
+
+    print_status_text(&status, budget_max_bytes, &legacy);
+}
+
+fn print_status_text(
+    status: &V2StoreStatus,
+    budget_max_bytes: u64,
+    legacy: &radix::program::ir_cache::LegacyV1Inspection,
+) {
+    println!("store: {}", status.root.display());
+    println!(
+        "state: {}",
+        if status.exists { "present" } else { "absent" }
+    );
+    println!(
+        "total: {} bytes / {} bytes budget",
+        status.total_bytes, budget_max_bytes
+    );
+    if status.exists {
+        let head_list = if status.heads.is_empty() {
+            "none".to_owned()
+        } else {
+            status
+                .heads
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        println!(
+            "  heads: {} bytes ({} head(s): {head_list})",
+            status.heads_bytes, status.heads_count
+        );
+        println!(
+            "  generations: {} bytes ({} manifest(s))",
+            status.generations_bytes, status.generations_count
+        );
+        println!(
+            "  blobs: {} bytes ({} blob(s))",
+            status.blobs_bytes, status.blobs_count
+        );
+        println!(
+            "  outputs: {} bytes ({} index, {} blob(s), {} tmp)",
+            status.outputs_bytes,
+            status.outputs_index_count,
+            status.outputs_blob_count,
+            status.outputs_tmp_count
+        );
+        println!(
+            "  wasm-fragments: {} bytes ({} file(s))",
+            status.wasm_fragments_bytes, status.wasm_fragments_count
+        );
+        println!(
+            "  tmp: {} bytes ({} file(s), {} stage dir(s))",
+            status.tmp_bytes, status.tmp_files_count, status.stage_dirs_count
+        );
+        println!("  budget-state: {} bytes", status.budget_state_bytes);
+        println!("  locks-files: {} bytes", status.lock_files_bytes);
+        if status.other_bytes > 0 || status.other_entries_count > 0 {
+            println!(
+                "  other: {} bytes ({} file(s))",
+                status.other_bytes, status.other_entries_count
+            );
+        }
+    }
+    let (lifetime, lifetime_detail) = lock_status_label(&status.locks.lifetime);
+    let (commit, commit_detail) = lock_status_label(&status.locks.commit);
+    match lifetime_detail {
+        Some(detail) => println!("lock.lifetime: {lifetime} ({detail})"),
+        None => println!("lock.lifetime: {lifetime}"),
+    }
+    match commit_detail {
+        Some(detail) => println!("lock.commit: {commit} ({detail})"),
+        None => println!("lock.commit: {commit}"),
+    }
+    if legacy.exists {
+        println!(
+            "legacy.v1: {} ({} bytes)",
+            legacy.path.display(),
+            legacy.bytes
+        );
+    }
+}
+
+#[derive(Serialize)]
+struct CacheCleanJson {
+    schema_version: u32,
+    status: &'static str,
+    store: String,
+    v2_busy: bool,
+    bytes_before: u64,
+    bytes_after: u64,
+    bytes_removed: u64,
+    heads_removed: usize,
+    generations_removed: usize,
+    blobs_removed: usize,
+    outputs_removed: usize,
+    fragments_removed: usize,
+    tmp_files_removed: usize,
+    other_removed: usize,
+    legacy_v1_bytes_removed: u64,
+    legacy_v1_bytes_after: u64,
+    legacy_v1_pinned_preserved: usize,
+    legacy_v1_unreadable_pins: usize,
+}
+
+fn cmd_clean(path: &Path, json: bool) {
+    let package_root = discover_package_root(path);
+    let v2_root = package_root.join(STORE_V2_RELATIVE_ROOT);
+    let v1_root = package_root.join(STORE_RELATIVE_ROOT);
 
     let v2_store = V2Store::new(&v2_root);
-    let mut total_bytes_before = 0u64;
-    let mut total_bytes_after = 0u64;
-    let mut total_pinned = 0usize;
-    let mut total_unreadable = 0usize;
     let mut v2_busy = false;
+    let mut v2_report = radix::program::ir_cache::V2CleanReport::default();
 
-    match v2_store.clean(stale_tmp_age) {
+    match v2_store.clean_all() {
         Ok(V2CleanOutcome::Completed(report)) => {
-            total_bytes_before = total_bytes_before.saturating_add(report.bytes_before);
-            total_bytes_after = total_bytes_after.saturating_add(report.bytes_after);
+            v2_report = report;
         }
         Ok(V2CleanOutcome::Busy) => {
             v2_busy = true;
         }
-        Err(err @ V2StoreError::UnsafePath { .. }) => {
-            eprintln!("error: {err}");
-            faber_cli::exit_status::exit_data_error();
-        }
-        Err(err) => {
-            eprintln!("error: {err}");
-            faber_cli::exit_status::exit_cant_create();
-        }
+        Err(err) => exit_for_v2_error(&err),
     }
 
+    let mut v1_before = 0u64;
+    let mut v1_after = 0u64;
+    let mut v1_pinned = 0usize;
+    let mut v1_unreadable = 0usize;
     if v1_root.exists() {
-        match clean_ir_cache(&v1_root, stale_tmp_age) {
+        match clean_ir_cache(&v1_root, Duration::ZERO) {
             Ok(report) => {
-                total_bytes_before = total_bytes_before.saturating_add(report.bytes_before);
-                total_bytes_after = total_bytes_after.saturating_add(report.bytes_after);
-                total_pinned = total_pinned.saturating_add(report.pinned_generations_preserved);
-                total_unreadable = total_unreadable.saturating_add(report.unreadable_pins);
+                v1_before = report.bytes_before;
+                v1_after = report.bytes_after;
+                v1_pinned = report.pinned_generations_preserved;
+                v1_unreadable = report.unreadable_pins;
             }
-            Err(err @ MaintenanceError::UnsafePath { .. }) => {
-                eprintln!("error: {err}");
-                faber_cli::exit_status::exit_data_error();
-            }
-            Err(err) => {
-                eprintln!("error: {err}");
-                faber_cli::exit_status::exit_cant_create();
-            }
+            Err(err) => exit_for_maintenance_error(&err),
         }
     }
 
-    let removed = total_bytes_before.saturating_sub(total_bytes_after);
-    if v2_busy {
-        println!(
-            "IR cache v2 is busy (active reader or writer holds lifetime.lock); {removed} legacy bytes removed"
+    let total_before = v2_report.bytes_before.saturating_add(v1_before);
+    let total_after = v2_report.bytes_after.saturating_add(v1_after);
+    let total_removed = total_before.saturating_sub(total_after);
+    let v1_removed = v1_before.saturating_sub(v1_after);
+
+    let status_label = if v2_busy {
+        "busy"
+    } else if total_before == 0 && v1_pinned == 0 && v1_unreadable == 0 {
+        "already_clean"
+    } else if v1_pinned > 0 || v1_unreadable > 0 {
+        "cleaned_with_pins"
+    } else {
+        "cleaned"
+    };
+
+    if json {
+        let payload = CacheCleanJson {
+            schema_version: CACHE_JSON_SCHEMA_VERSION,
+            status: status_label,
+            store: v2_root.display().to_string(),
+            v2_busy,
+            bytes_before: total_before,
+            bytes_after: total_after,
+            bytes_removed: total_removed,
+            heads_removed: v2_report.heads_removed,
+            generations_removed: v2_report.generations_removed,
+            blobs_removed: v2_report.blobs_removed,
+            outputs_removed: v2_report.outputs_removed,
+            fragments_removed: v2_report.fragments_removed,
+            tmp_files_removed: v2_report.tmp_files_removed,
+            other_removed: v2_report.other_removed,
+            legacy_v1_bytes_removed: v1_removed,
+            legacy_v1_bytes_after: v1_after,
+            legacy_v1_pinned_preserved: v1_pinned,
+            legacy_v1_unreadable_pins: v1_unreadable,
+        };
+        print_json(&payload);
+    } else if v2_busy {
+        eprintln!(
+            "IR cache v2 is busy (active reader or writer holds lifetime.lock); nothing deleted in v2 ({v1_removed} legacy bytes removed)"
         );
-    } else if total_bytes_before == 0 && total_pinned == 0 && total_unreadable == 0 {
+    } else if total_before == 0 && v1_pinned == 0 && v1_unreadable == 0 {
         println!("IR cache already clean: {}", v2_root.display());
-    } else if total_pinned > 0 || total_unreadable > 0 {
+    } else if v1_pinned > 0 || v1_unreadable > 0 {
         println!(
-            "cleaned IR cache: {removed} bytes removed ({total_bytes_after} bytes remaining; {total_pinned} pinned generation(s) preserved, {total_unreadable} unreadable pin(s) retained)"
+            "cleaned IR cache: {total_removed} bytes removed ({total_after} bytes remaining; {v1_pinned} pinned legacy generation(s) preserved, {v1_unreadable} unreadable legacy pin(s) retained)"
         );
     } else {
-        println!("cleaned IR cache: {removed} bytes removed");
+        println!("cleaned IR cache: {total_removed} bytes removed ({total_after} bytes remaining)");
+    }
+
+    if v2_busy {
+        faber_cli::exit_status::exit_with(faber_cli::exit_status::FAILURE);
     }
 }
 
-/// Clean `<store_root>` (including `outputs/`) while holding `commit.lock` and honoring pins.
+#[derive(Serialize)]
+struct CacheGcJson {
+    schema_version: u32,
+    status: &'static str,
+    store: String,
+    budget_max_bytes: u64,
+    bytes_before: u64,
+    bytes_after: u64,
+    bytes_removed: u64,
+    heads_evicted: usize,
+    generations_removed: usize,
+    blobs_removed: usize,
+    outputs_removed: usize,
+    fragments_removed: usize,
+    tmp_files_removed: usize,
+    pending_reserved_bytes: u64,
+    over_budget_due_to_head: bool,
+}
+
+fn cmd_gc(path: &Path, json: bool) {
+    let package_root = discover_package_root(path);
+    let v2_root = package_root.join(STORE_V2_RELATIVE_ROOT);
+    let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
+    let v2_store = V2Store::new(&v2_root);
+
+    let (status_label, report) = if !v2_root.exists() {
+        ("absent", radix::program::ir_cache::V2GcReport::default())
+    } else {
+        match v2_store.collect_garbage(budget) {
+            Ok(V2GcOutcome::Completed(report)) => ("completed", report),
+            Ok(V2GcOutcome::DeferredContended) => (
+                "deferred_contended",
+                radix::program::ir_cache::V2GcReport::default(),
+            ),
+            Err(err) => exit_for_v2_error(&err),
+        }
+    };
+
+    let bytes_removed = report.bytes_before.saturating_sub(report.bytes_after);
+    if json {
+        let payload = CacheGcJson {
+            schema_version: CACHE_JSON_SCHEMA_VERSION,
+            status: status_label,
+            store: v2_root.display().to_string(),
+            budget_max_bytes: budget.max_bytes,
+            bytes_before: report.bytes_before,
+            bytes_after: report.bytes_after,
+            bytes_removed,
+            heads_evicted: report.heads_evicted,
+            generations_removed: report.generations_removed,
+            blobs_removed: report.blobs_removed,
+            outputs_removed: report.outputs_removed,
+            fragments_removed: report.fragments_removed,
+            tmp_files_removed: report.tmp_files_removed,
+            pending_reserved_bytes: report.pending_reserved_bytes,
+            over_budget_due_to_head: report.over_budget_due_to_head,
+        };
+        print_json(&payload);
+        return;
+    }
+
+    match status_label {
+        "absent" => println!("IR cache store absent: {}", v2_root.display()),
+        "deferred_contended" => {
+            println!("IR cache GC deferred: active reader or writer holds lifetime.lock");
+        }
+        _ => {
+            println!(
+                "IR cache GC complete: {} -> {} bytes ({bytes_removed} removed; evicted {} head(s), {} generation(s), {} blob(s), {} output(s), {} fragment(s), {} tmp)",
+                report.bytes_before,
+                report.bytes_after,
+                report.heads_evicted,
+                report.generations_removed,
+                report.blobs_removed,
+                report.outputs_removed,
+                report.fragments_removed,
+                report.tmp_files_removed,
+            );
+            if report.over_budget_due_to_head {
+                println!(
+                    "note: store remains over {} bytes budget due to protected head(s) or reservations",
+                    budget.max_bytes
+                );
+            }
+        }
+    }
+}
+
+fn cmd_doctor(path: &Path, json: bool) {
+    let package_root = discover_package_root(path);
+    let report = cache_doctor::audit_cache(&package_root);
+    if json {
+        print_json(&report);
+    } else {
+        cache_doctor::print_report_text(&report);
+    }
+    if report.root_unsafe {
+        faber_cli::exit_status::exit_data_error();
+    }
+    if report.error_count > 0 {
+        faber_cli::exit_status::exit_with(faber_cli::exit_status::FAILURE);
+    }
+}
+
+fn print_json(value: &impl Serialize) {
+    match serde_json::to_string_pretty(value) {
+        Ok(text) => println!("{text}"),
+        Err(err) => {
+            eprintln!("error: failed to serialize cache JSON output: {err}");
+            faber_cli::exit_status::exit_software();
+        }
+    }
+}
+
+/// Clean legacy `<store_root>` (including `outputs/`) while holding `commit.lock` and honoring
+/// pins.
 pub(super) fn clean_ir_cache(
     store_root: &Path,
     stale_tmp_age: Duration,
@@ -727,5 +1176,5 @@ fn io_error(path: &Path, operation: &'static str, err: &std::io::Error) -> Maint
 }
 
 #[cfg(test)]
-#[path = "clean_test.rs"]
-mod clean_test;
+#[path = "cache_test.rs"]
+mod cache_test;
