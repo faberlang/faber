@@ -1,0 +1,140 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Offline end-to-end generic instance resolution test suite for `charon-import` (Issue #456).
+# Tests real `fixtures/charon/hamming/specialized.llbc.json` + `specialized.provenance.json`,
+# same-named concrete instances with distinct type arguments, 32-bit and 64-bit target widths,
+# width mismatch/unsupported-width refusals, unresolved type variables, and dynamic dispatch refusals.
+# Stages a temporary package copy of `src/{diagnostic,generics,index}.fab` so `main.fab` stays untouched
+# and runs with `cargo` and `charon` absent from PATH.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn check_tool_absent(string tool, string cwd, map<string, string> env) → void ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(["/usr/bin/env", "which", tool], opts) ⊥ null
+
+    if res ⊨ none then return
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≡ 0 {
+        throw "expected `§` to be absent from restricted PATH"(tool)
+    }
+}
+
+fn copy_text(string src_path, string dst_path) → void ⇥ string {
+    do {
+        let string content ← fs.read_file(src_path)
+        fs.write_file(dst_path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to copy § to §"(src_path, dst_path)
+    }
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn driver_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵↵import from "norma:fs"↵↵import from "norma:json" let json_codec↵↵import from "norma:process"↵↵import from "norma:value"↵↵import from "./diagnostic"↵↵import from "./generics"↵↵import from "./index"↵↵fn parse_object(string path) → value ⇥ string {↵    mut string raw ← ""↵    do {↵        raw ← fs.read_file(path)↵    }↵    catch err {↵        let _ ? ← err↵        throw "failed to read §"(path)↵    }↵    let json doc ← json_codec.parse(raw)↵    let value tree ← doc ↦ value↵↵    if ¬ value.is_map(tree) {↵        throw "expected JSON object in §"(path)↵    }↵↵    return tree↵}↵↵fn parse_raw(string raw, string label) → value ⇥ string {↵    let json doc ← json_codec.parse(raw)↵    let value tree ← doc ↦ value↵↵    if ¬ value.is_map(tree) {↵        throw "§: expected JSON object"(label)↵    }↵↵    return tree↵}↵↵fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {↵    if actual ≢ expected {↵        throw "§: expected '§', got '§'"(label, expected, actual)↵    }↵}↵↵fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {↵    if actual ≢ expected {↵        throw "§: expected §, got §"(label, expected, actual)↵    }↵}↵↵fn expect_true(bool cond, string label) → void ⇥ string {↵    if ¬ cond {↵        throw "assertion failed: §"(label)↵    }↵}↵↵fn has_refusal_reason(list<diagnostic.Diagnostic> refusals, string reason) → bool {↵    for from refusals let diag {↵        if diag.reason ≡ reason then return true↵    }↵↵    return false↵}↵↵fn has_instance_key(list<generics.InstanceKey> instances, string kind, string canonical_key) → bool {↵    for from instances let inst {↵        if inst.kind ≡ kind and inst.canonical_key ≡ canonical_key then return true↵    }↵↵    return false↵}↵↵fn test_real_hamming_specialized(string llbc_path, string prov_path) → void ⇥ string {↵    let value llbc ← parse_object(llbc_path)↵    let value prov ← parse_object(prov_path)↵    let int prov_pw ← value.get(value.get(prov, "build"), "pointer_width") ↦ int ⊥ -1↵    expect_eq_int(prov_pw, 64, "provenance build.pointer_width")↵    let index.DeclIndex decl_idx ← index.build_index(llbc)↵    let index.RootResolution root_res ← index.resolve_roots(decl_idx, ["strsim::hamming"])↵    expect_true(root_res.error ⊨ none, "resolve strsim::hamming root")↵    expect_eq_int(root_res.resolved_ids.length(), 1, "resolved root count")↵    let generics.GenericResolutionReport report ← generics.resolve_concrete_instances(llbc, decl_idx, root_res.resolved_ids, prov_pw)↵    expect_eq_int(report.refusals.length(), 0, "real specialized hamming should have zero refusals")↵    let generics.TargetWidthInfo ∪ none tw ← report.target_width↵    expect_true(tw ≢ null, "report.target_width present")↵↵    if tw ≢ null {↵        expect_eq_str(tw.target, "aarch64-apple-darwin", "target triple")↵        expect_eq_int(tw.pointer_width_bits, 64, "pointer_width_bits")↵        expect_eq_str(tw.usize_type, "u64", "64-bit usize")↵        expect_eq_str(tw.isize_type, "i64", "64-bit isize")↵    }↵↵    mut generics.ResolvedCallSite ∪ none generic_call ← null↵↵    for from report.call_sites let cs {↵        if cs.caller_id ≡ "fun:0" and cs.callee_id ≡ "fun:2" {↵            generic_call ← cs↵        }↵    }↵↵    expect_true(generic_call ≢ null, "hamming calls concrete generic_hamming")↵↵    if generic_call ≢ null {↵        expect_eq_str(generic_call.callee_path, "strsim::generic_hamming", "callee_path")↵        expect_eq_str(generic_call.instance_key, "strsim::generic_hamming<core::str::iter::Chars, core::str::iter::Chars, char, char>", "generic_hamming canonical instance key")↵        expect_eq_int(generic_call.iterator_types.length(), 2, "iterator_types count")↵        expect_eq_str(generic_call.iterator_types[0], "core::str::iter::Chars", "first iterator type")↵        expect_eq_str(generic_call.iterator_types[1], "core::str::iter::Chars", "second iterator type")↵        expect_eq_int(generic_call.element_types.length(), 2, "element_types count")↵        expect_eq_str(generic_call.element_types[0], "char", "first element type")↵        expect_eq_str(generic_call.element_types[1], "char", "second element type")↵        expect_eq_str(generic_call.resolved_return_type ⁇ "", "core::result::Result<u64, strsim::StrSimError>", "resolved return type with u64 usize")↵    }↵↵    expect_true(has_instance_key(report.instances, "type", "core::result::Result<u64, strsim::StrSimError>"), "Result<u64, StrSimError> instance")↵    expect_true(has_instance_key(report.instances, "type", "core::option::Option<char>"), "Option<char> instance")↵    expect_true(has_instance_key(report.instances, "type", "(u64, bool)"), "(u64, bool) overflow tuple instance")↵    expect_true(has_instance_key(report.instances, "fun", "core::intrinsics::add_with_overflow<u64>"), "add_with_overflow<u64> instance")↵    expect_true(has_instance_key(report.narrowed_apis, "fun", "strsim::generic_hamming<core::str::iter::Chars, core::str::iter::Chars, char, char>"), "generic_hamming reported as narrowed API")↵    expect_true(¬ has_instance_key(report.instances, "fun", "core::panicking::panic_in_cleanup"), "unreferenced panic_in_cleanup excluded from hamming root")↵    let string json_a ← generics.resolution_to_json(report)↵    let generics.GenericResolutionReport report_b ← generics.resolve_concrete_instances(llbc, decl_idx, root_res.resolved_ids, prov_pw)↵    let string json_b ← generics.resolution_to_json(report_b)↵    expect_eq_str(json_a, json_b, "resolution_to_json is deterministic")↵    console.out ⇇ "ok: real hamming specialized fixture (key, Chars/char, u64, narrowed API, deterministic JSON)\n"↵}↵↵fn test_distinct_same_named_instances() → void ⇥ string {↵    let string raw ← "{\"charon_version\":\"0.1.343\",\"has_errors\":false,\"translated\":{\"files\":[{\"id\":0,\"name\":{\"Local\":\"src/lib.rs\"}}],\"target_information\":[{\"key\":\"aarch64-apple-darwin\",\"value\":{\"target_pointer_size\":8}}],\"trait_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"item_meta\":{\"is_local\":true,\"opacity\":\"Transparent\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"StrSimError\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"strsim\",0]},\"parent\":null}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"kind\":{\"Enum\":[]}}},{\"Ok\":{\"def_id\":1,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"kind\":\"Other\",\"params\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":\"Char\"}}],\"const_generics\":[],\"regions\":[],\"trait_refs\":[]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Option\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"option\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"core\",0]},\"parent\":null}}}}}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"kind\":{\"Enum\":[]}}},{\"Ok\":{\"def_id\":2,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"kind\":\"Other\",\"params\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}],\"const_generics\":[],\"regions\":[],\"trait_refs\":[]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Option\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"option\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"core\",0]},\"parent\":null}}}}}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"kind\":{\"Enum\":[]}}},{\"Ok\":{\"def_id\":3,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"kind\":\"Other\",\"params\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"Usize\"}}}},{\"Untagged\":{\"Adt\":{\"builtin\":null,\"generics\":{\"types\":[],\"const_generics\":[],\"trait_refs\":[]},\"id\":0}}}],\"const_generics\":[],\"regions\":[],\"trait_refs\":[]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Result\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"result\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"core\",0]},\"parent\":null}}}}}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"kind\":{\"Enum\":[]}}},{\"Ok\":{\"def_id\":4,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"kind\":\"Other\",\"params\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}},{\"Untagged\":{\"Adt\":{\"builtin\":null,\"generics\":{\"types\":[],\"const_generics\":[],\"trait_refs\":[]},\"id\":0}}}],\"const_generics\":[],\"regions\":[],\"trait_refs\":[]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"Result\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"result\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"core\",0]},\"parent\":null}}}}}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"kind\":{\"Enum\":[]}}}],\"fun_decls\":[{\"Ok\":{\"def_id\":0,\"item_meta\":{\"is_local\":true,\"opacity\":\"Transparent\",\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"kind\":\"Other\",\"params\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":\"Char\"}}],\"const_generics\":[],\"regions\":[],\"trait_refs\":[]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"identity\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"demo\",0]},\"parent\":null}}}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"signature\":{\"inputs\":[{\"Untagged\":{\"Scalar\":\"Char\"}}],\"output\":{\"Untagged\":{\"Scalar\":\"Char\"}}},\"body\":\"Opaque\"}},{\"Ok\":{\"def_id\":1,\"item_meta\":{\"is_local\":true,\"opacity\":\"Transparent\",\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"kind\":\"Other\",\"params\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}],\"const_generics\":[],\"regions\":[],\"trait_refs\":[]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"identity\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"demo\",0]},\"parent\":null}}}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"signature\":{\"inputs\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}],\"output\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"U32\"}}}}},\"body\":\"Opaque\"}}]}}"↵    let value doc ← parse_raw(raw, "same-named")↵    let generics.GenericResolutionReport report ← generics.resolve_concrete_instances(doc, index.build_index(doc), [], 64)↵    expect_eq_int(report.refusals.length(), 0, "same-named concrete instances have zero refusals")↵    expect_true(has_instance_key(report.instances, "type", "core::option::Option<char>"), "Option<char>")↵    expect_true(has_instance_key(report.instances, "type", "core::option::Option<u32>"), "Option<u32>")↵    expect_true(has_instance_key(report.instances, "type", "core::result::Result<u64, strsim::StrSimError>"), "Result<u64, StrSimError>")↵    expect_true(has_instance_key(report.instances, "type", "core::result::Result<u32, strsim::StrSimError>"), "Result<u32, StrSimError>")↵    expect_true(has_instance_key(report.instances, "fun", "demo::identity<char>"), "demo::identity<char>")↵    expect_true(has_instance_key(report.instances, "fun", "demo::identity<u32>"), "demo::identity<u32>")↵    expect_eq_int(report.narrowed_apis.length(), 6, "all 6 generic specializations reported as narrowed")↵    console.out ⇇ "ok: same-named concrete type and function instances keyed distinctly\n"↵}↵↵fn test_target_widths_and_refusals() → void ⇥ string {↵    let string raw32 ← "{\"charon_version\":\"0.1.343\",\"has_errors\":false,\"translated\":{\"files\":[],\"target_information\":[{\"key\":\"i686-unknown-linux-gnu\",\"value\":{\"target_pointer_size\":4}}],\"trait_decls\":[],\"global_decls\":[],\"type_decls\":[{\"Ok\":{\"def_id\":0,\"item_meta\":{\"is_local\":false,\"opacity\":\"Foreign\",\"name\":{\"Untagged\":{\"elem\":{\"Instantiated\":{\"kind\":\"Other\",\"params\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"skip_binder\":{\"types\":[{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"Usize\"}}}},{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Signed\":\"Isize\"}}}}],\"const_generics\":[],\"regions\":[],\"trait_refs\":[]}}},\"parent\":{\"Untagged\":{\"elem\":{\"Builtin\":[{\"Tuple\":2},0]},\"parent\":null}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"kind\":{\"Struct\":[]}}}],\"fun_decls\":[]}}"↵    let value doc32 ← parse_raw(raw32, "32-bit")↵    let generics.GenericResolutionReport r32 ← generics.resolve_concrete_instances(doc32, index.build_index(doc32), [], 32)↵    expect_eq_int(r32.refusals.length(), 0, "32-bit target has zero refusals")↵    expect_true(has_instance_key(r32.instances, "type", "(u32, i32)"), "32-bit maps (usize, isize) to (u32, i32)")↵    let generics.GenericResolutionReport mismatch ← generics.resolve_concrete_instances(doc32, index.build_index(doc32), [], 64)↵    expect_true(has_refusal_reason(mismatch.refusals, "pointer_width_mismatch"), "mismatch refused with pointer_width_mismatch")↵    let string raw16 ← "{\"translated\":{\"target_information\":[{\"key\":\"avr-unknown-gnu-atmega328\",\"value\":{\"target_pointer_size\":2}}],\"type_decls\":[],\"fun_decls\":[],\"global_decls\":[]}}"↵    let value doc16 ← parse_raw(raw16, "16-bit")↵    let generics.GenericResolutionReport unsup ← generics.resolve_concrete_instances(doc16, index.build_index(doc16), [], null)↵    expect_true(has_refusal_reason(unsup.refusals, "unsupported_pointer_width"), "16-bit refused with unsupported_pointer_width")↵    console.out ⇇ "ok: 32-bit/64-bit target width resolution and mismatch/unsupported refusals\n"↵}↵↵fn test_unresolved_generics_and_dynamic_dispatch_refusals() → void ⇥ string {↵    let string raw ← "{\"charon_version\":\"0.1.343\",\"has_errors\":false,\"translated\":{\"files\":[{\"id\":0,\"name\":{\"Local\":\"src/lib.rs\"}}],\"target_information\":[{\"key\":\"aarch64-apple-darwin\",\"value\":{\"target_pointer_size\":8}}],\"trait_decls\":[],\"global_decls\":[],\"type_decls\":[],\"fun_decls\":[{\"Ok\":{\"def_id\":0,\"item_meta\":{\"is_local\":true,\"opacity\":\"Transparent\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"generic_hamming\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"strsim\",0]},\"parent\":null}}}}},\"generics\":{\"types\":[{\"index\":0,\"name\":\"Iter1\"},{\"index\":1,\"name\":\"Iter2\"},{\"index\":2,\"name\":\"Elem1\"},{\"index\":3,\"name\":\"Elem2\"}],\"const_generics\":[],\"trait_clauses\":[{\"clause_id\":0,\"trait\":{}}]},\"signature\":{\"inputs\":[{\"Untagged\":{\"TypeVar\":0}},{\"Untagged\":{\"TypeVar\":1}}],\"output\":{\"Untagged\":{\"Scalar\":{\"Integer\":{\"Unsigned\":\"Usize\"}}}}},\"body\":{\"Structured\":{\"locals\":{\"locals\":[]},\"body\":{\"statements\":[{\"Call\":{\"call\":{\"func\":{\"Trait\":{\"trait_ref\":{\"Untagged\":{\"kind\":{\"Clause\":0}}},\"method_name\":\"into_iter\"}}},\"dest\":{\"ty\":{\"Untagged\":{\"TypeVar\":0}}}}}]}}}}},{\"Ok\":{\"def_id\":1,\"item_meta\":{\"is_local\":true,\"opacity\":\"Transparent\",\"name\":{\"Untagged\":{\"elem\":{\"Ident\":[\"dyn_call\",0]},\"parent\":{\"Untagged\":{\"elem\":{\"Ident\":[\"demo\",0]},\"parent\":null}}}}},\"generics\":{\"types\":[],\"const_generics\":[],\"trait_clauses\":[]},\"signature\":{\"inputs\":[{\"Untagged\":{\"Ref\":[\"Erased\",{\"Untagged\":{\"DynTrait\":{}}},\"Shared\"]}}],\"output\":{\"Untagged\":{\"Scalar\":\"Bool\"}}},\"body\":{\"Structured\":{\"locals\":{\"locals\":[]},\"body\":{\"statements\":[{\"Call\":{\"call\":{\"func\":{\"Trait\":{\"trait_ref\":{\"Untagged\":{\"kind\":\"Dyn\"}},\"method_name\":\"check\"}}},\"dest\":{\"ty\":{\"Untagged\":{\"Scalar\":\"Bool\"}}}}}]}}}}}]}}"↵    let value doc ← parse_raw(raw, "refusals")↵    let generics.GenericResolutionReport report ← generics.resolve_concrete_instances(doc, index.build_index(doc), ["fun:0", "fun:1"], 64)↵    expect_true(has_refusal_reason(report.refusals, "unresolved_type_var"), "unspecialized generic_hamming refused with unresolved_type_var")↵    expect_true(has_refusal_reason(report.refusals, "unsupported_dynamic_dispatch"), "Trait::Clause call refused with unsupported_dynamic_dispatch")↵    expect_true(has_refusal_reason(report.refusals, "unsupported_dyn_trait"), "DynTrait refused with unsupported_dyn_trait")↵    console.out ⇇ "ok: unresolved TypeVar, Trait::Clause, and DynTrait refusals\n"↵}↵↵main {↵    let list<string> args ← process.argv()↵↵    if args.length() ≺ 2 {↵        console.warn_line("usage: driver.fab <specialized.llbc.json> <specialized.provenance.json>")↵        process.exit_process(64)↵    }↵↵    do {↵        test_real_hamming_specialized(args[0], args[1])↵        test_distinct_same_named_instances()↵        test_target_widths_and_refusals()↵        test_unresolved_generics_and_dynamic_dispatch_refusals()↵    }↵    catch err {↵        console.warn_line("FAIL: §"(err))↵        process.exit_process(1)↵    }↵}↵»
+}
+
+main {
+    let string llbc_fixture ← fs.resolve("fixtures/charon/hamming/specialized.llbc.json")
+    let string prov_fixture ← fs.resolve("fixtures/charon/hamming/specialized.provenance.json")
+    let string src_dir ← fs.resolve("tools/charon-import/src")
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-generics-§"(process.pid())])
+    let string pkg_dir ← fs.join([tmp_dir, "pkg"])
+    let string bin_dir ← fs.join([tmp_dir, "bin"])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_fsh_binary()
+        fs.create_dir(tmp_dir)
+        fs.create_dir(pkg_dir)
+        fs.create_dir(bin_dir)
+        fs.create_link(fsh_bin, fs.join([bin_dir, "fsh"]))
+        mut map<string, string> restricted_env ← empty
+        restricted_env["PATH"] ← bin_dir + ":/usr/bin:/bin"
+        check_tool_absent("cargo", tmp_dir, restricted_env)
+        check_tool_absent("charon", tmp_dir, restricted_env)
+        copy_text(fs.join([src_dir, "diagnostic.fab"]), fs.join([pkg_dir, "diagnostic.fab"]))
+        copy_text(fs.join([src_dir, "index.fab"]), fs.join([pkg_dir, "index.fab"]))
+        copy_text(fs.join([src_dir, "generics.fab"]), fs.join([pkg_dir, "generics.fab"]))
+        let string driver_path ← fs.join([pkg_dir, "driver.fab"])
+        fs.write_file(driver_path, driver_source())
+        let string wrapped_fsh ← fs.join([bin_dir, "fsh"])
+        let process.CaptureOptions opts ← process.CaptureOptions { cwd ← tmp_dir, env ← restricted_env }
+        let value res ← process.capture_with([wrapped_fsh, driver_path, llbc_fixture, prov_fixture], opts) ⊥ null
+
+        if res ⊨ none {
+            throw "failed to execute staged generics driver"
+        }
+
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let string stdout ← value.get(res, "stdout") ↦ string ⊥ ""
+        let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+
+        if stdout.length() ≻ 0 {
+            console.out ⇇ stdout
+        }
+
+        if stderr.length() ≻ 0 {
+            console.warn_line(stderr.trim())
+        }
+
+        if status ≢ 0 {
+            throw "staged generics driver exited with status §"(status)
+        }
+
+        console.write_line("ok: charon-import generics tests passed (4 suites, cargo/charon absent)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}
