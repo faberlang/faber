@@ -1,0 +1,125 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:lir" let lir
+import from "norma:lir/types" let types
+import from "norma:lir/validate" let validator
+import from "norma:sexp" let sexp
+
+fn codec_err(string input) → string {
+    do {
+        lir.decode(input)
+        return "ok"
+    }
+    catch err {
+        let string name ← lir.codec_error_name(err)
+        let string msg ← lir.format_codec_error(err)
+        assert name.length() ≻ 0
+        assert msg.length() ≻ 0
+        assert types.codec_error_name(err) ≡ name
+        assert types.format_codec_error(err) ≡ msg
+        return name
+    }
+}
+
+fn has_val_err(string input, string expected_name) → bool {
+    do {
+        let _ p ← lir.decode(input)
+        let list<validator.ValidationError> errs ← lir.validate(p)
+
+        for from errs let e {
+            let string name ← lir.error_name(e)
+            let string msg ← lir.format_error(e)
+            assert name.length() ≻ 0
+            assert msg.length() ≻ 0
+            assert validator.error_name(e) ≡ name
+            assert validator.format_error(e) ≡ msg
+
+            if name ≡ expected_name then return true
+        }
+
+        return false
+    }
+    catch err {
+        return false
+    }
+}
+
+main {
+    # 1. Legacy (target ...) envelopes explicitly refused with legacy-target-field.
+    assert codec_err(«(lir (schema 1) (name "n") (target "wasm32"))») ≡ "legacy-target-field"
+    assert codec_err(«(lir (schema 1) (name "n") (target "clif-host"))») ≡ "legacy-target-field"
+    assert codec_err(«(lir (schema 1) (target "aarch64-apple-darwin") (name "n"))») ≡ "legacy-target-field"
+    assert codec_err(«(lir (schema 1) (name "n") (target))») ≡ "legacy-target-field"
+
+    # 2. Unsupported schema versions.
+    assert codec_err(«(lir (schema 0) (name "n"))») ≡ "unsupported-schema"
+    assert codec_err(«(lir (schema 2) (name "n"))») ≡ "unsupported-schema"
+    assert codec_err(«(lir (schema 99) (name "n") (functions))») ≡ "unsupported-schema"
+
+    # 3. Invalid envelopes.
+    assert codec_err("42") ≡ "invalid-envelope"
+    assert codec_err("lir") ≡ "invalid-envelope"
+    assert codec_err("()") ≡ "invalid-envelope"
+    assert codec_err("(lir)") ≡ "invalid-envelope"
+    assert codec_err(«(mir (schema 1) (name "n"))») ≡ "invalid-envelope"
+    assert codec_err(«(lir (name "n"))») ≡ "invalid-envelope"
+    assert codec_err(«(lir (schema "1") (name "n"))») ≡ "invalid-envelope"
+    assert codec_err(«(lir (schema -1) (name "n"))») ≡ "invalid-envelope"
+    assert codec_err(«(lir (schema 1 2) (name "n"))») ≡ "invalid-envelope"
+
+    # 4. Duplicate envelope fields, missing name, unknown/empty fields.
+    assert codec_err(«(lir (schema 1))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (functions))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "a") (name "b"))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (data) (data))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (imports) (imports))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (entries) (entries))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (functions) (functions))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (bogus))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") ())») ≡ "malformed"
+
+    # 5. Syntax error and resource limit refusal.
+    assert codec_err("(lir (schema 1)") ≡ "syntax"
+    let types.LirLimits tiny ← types.LirLimits { wire ← sexp.Limits { bytes ← 8, nodes ← 16, children ← 16, atom_bytes ← 16, depth ← 8 } }
+
+    do {
+        lir.decode_bounded(«(lir (schema 1) (name "too-long"))» ↦ list<b8>, tiny)
+        assert false
+    }
+    catch err {
+        assert lir.codec_error_name(err) ≡ "limit-exceeded"
+    }
+
+    # 6. All 21 named ValidationErrors.
+    let string ht ← "#true"
+    let string fn_ok ← «(fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))»
+    assert has_val_err(«(lir (schema 1) (name "x") (functions § §))»(fn_ok, fn_ok), "duplicate-function")
+    assert has_val_err(«(lir (schema 1) (name "x") (imports (import imp0 "a" (sig (cc c) (params) (rets))) (import imp0 "b" (sig (cc c) (params) (rets)))))», "duplicate-import")
+    assert has_val_err(«(lir (schema 1) (name "x") (data (obj data0 "a" (align 1) (readonly §) (bytes 0)) (obj data0 "b" (align 1) (readonly §) (bytes 0))))»(ht, ht), "duplicate-data")
+    assert has_val_err(«(lir (schema 1) (name "x") (entries (entry main "m" fn9)))», "unknown-entry-function")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc c) (params) (rets i32 i32)) (block bb0 (unreachable)))))», "too-many-returns")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)))))», "empty-function")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb1 (ret)))))», "entry-block-not-zero")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets)) (block bb0 (ret)))))», "entry-params-mismatch")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)) (block bb0 (ret)))))», "duplicate-block")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (slots (slot s0 local (size 8) (align 8)) (slot s0 local (size 8) (align 8))) (block bb0 (ret)))))», "duplicate-slot")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (slots (slot s0 local (size 8) (align 3))) (block bb0 (ret)))))», "invalid-slot-align")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i32)) (block bb0 (params (v0 ptr)) (inst (res (v1 i32)) (load i32 v0 +0 (bytes 3))) (ret v1)))))», "invalid-mem-align")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (inst (res (v0 i32)) (const (i32 +0))) (ret v0)))))», "duplicate-value-def")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))», "undefined-value")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (jmp (bb9))))))», "unknown-block")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (jmp (bb1))) (block bb1 (params (v0 i32)) (ret)))))», "block-arg-mismatch")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets ptr)) (block bb0 (inst (res (v0 ptr)) (stack.addr s9)) (ret v0)))))», "unknown-slot")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets ptr)) (block bb0 (inst (res (v0 ptr)) (data.addr data9)) (ret v0)))))», "unknown-data")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (inst (res) (call fn9)) (ret)))))», "unknown-callee")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (inst (res) (call.import imp9)) (ret)))))», "unknown-import")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i32 f64) (rets i32)) (block bb0 (params (v0 i32) (v1 f64)) (inst (res (v2 i32)) (int add v0 v1)) (ret v2)))))», "type-mismatch")
+
+    # 7. SSA dominance: use-before-def and sibling-branch use both yield undefined-value.
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i64) (rets i64)) (block bb0 (params (v0 i64)) (inst (res (v2 i64)) (int add v0 v1)) (inst (res (v1 i64)) (const (i64 +1))) (ret v2)))))», "undefined-value")
+    assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (inst (res (v1 i64)) (const (i64 +7))) (jmp (bb3))) (block bb2 (jmp (bb3))) (block bb3 (ret v1)))))», "undefined-value")
+}
+
++++ text stdout

@@ -1,0 +1,585 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical S-expression writer for target-free LIR schema 1.
+#
+# Matches crates/radix-lir/src/sexp.rs and crates/handroll/src/sexp.rs
+# (INDENT = 2, MAX_WIDTH = 72, identical escaping and symbol quoting).
+import from "norma:lir/types"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+
+const int INDENT = 2
+const int MAX_WIDTH = 72
+
+union Node {
+    List {
+        list<Node> items
+    },
+    Symbol {
+        string text
+    },
+    Str {
+        string text
+    },
+    Int {
+        string text
+    },
+    Uint {
+        int value
+    },
+    Float {
+        string raw
+    },
+    Bool {
+        bool value
+    },
+    Nil
+}
+
+fn sym(string text) → Node {
+    return variant Symbol { text ← text }
+}
+
+fn list_node(list<Node> items) → Node {
+    return variant List { items ← items }
+}
+
+fn str_node(string text) → Node {
+    return variant Str { text ← text }
+}
+
+fn uint_node(int value) → Node {
+    return variant Uint { value ← value }
+}
+
+fn int_node(int value) → Node {
+    if value ≽ 0 then return variant Int { text ← "+§"(value) }
+
+    return variant Int { text ← "§"(value) }
+}
+
+fn val_sym(int v) → Node {
+    return sym("v§"(v))
+}
+
+fn bb_sym(int b) → Node {
+    return sym("bb§"(b))
+}
+
+fn slot_sym(int s) → Node {
+    return sym("s§"(s))
+}
+
+fn fn_sym(int f) → Node {
+    return sym("fn§"(f))
+}
+
+fn imp_sym(int i) → Node {
+    return sym("imp§"(i))
+}
+
+fn data_sym(int d) → Node {
+    return sym("data§"(d))
+}
+
+fn hex_digit(int n) → string {
+    switch n {
+        case 0 then return "0"
+        case 1 then return "1"
+        case 2 then return "2"
+        case 3 then return "3"
+        case 4 then return "4"
+        case 5 then return "5"
+        case 6 then return "6"
+        case 7 then return "7"
+        case 8 then return "8"
+        case 9 then return "9"
+        case 10 then return "a"
+        case 11 then return "b"
+        case 12 then return "c"
+        case 13 then return "d"
+        case 14 then return "e"
+        default then return "f"
+    }
+}
+
+fn escape_text(string text, int quote_byte) → string {
+    let list<b8> bytes ↤ text
+    let int n ← bytes.length()
+    mut string out ← ""
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b ↤ bytes[i] ↦ u8
+
+        if b ≡ 92 {
+            out ← out + "\\\\"
+            i ↑
+        }
+        elif b ≡ 10 {
+            out ← out + "\\n"
+            i ↑
+        }
+        elif b ≡ 13 {
+            out ← out + "\\r"
+            i ↑
+        }
+        elif b ≡ 9 {
+            out ← out + "\\t"
+            i ↑
+        }
+        elif b ≡ quote_byte {
+            if quote_byte ≡ 34 {
+                out ← out + "\\\""
+            }
+            else {
+                out ← out + "\\|"
+            }
+
+            i ↑
+        }
+        elif b ≺ 32 or b ≡ 127 {
+            out ← out + "\\x" + hex_digit(b / 16) + hex_digit(b % 16)
+            i ↑
+        }
+        elif b ≺ 128 {
+            let string ch ↤ bytes[i ‥ i + 1] ⊥ ""
+            out ← out + ch
+            i ↑
+        }
+        else {
+            mut int width ← 2
+
+            if b ≽ 240 {
+                width ← 4
+            }
+            elif b ≽ 224 {
+                width ← 3
+            }
+
+            let int stop ← when i + width ≼ n then i + width else n
+            let string ch ↤ bytes[i ‥ stop] ⊥ ""
+            out ← out + ch
+            i ← stop
+        }
+    }
+
+    return out
+}
+
+fn is_ascii_digit(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_special_float(string text) → bool {
+    if text ≡ "+nan.0" or text ≡ "+inf.0" or text ≡ "-inf.0" then return true
+
+    if text.starts_with("+nan.0x") and text.length() ≡ 23 then return true
+
+    return false
+}
+
+fn is_numeric_shape(list<b8> bytes) → bool {
+    let int n ← bytes.length()
+
+    if n ≡ 0 then return false
+
+    mut int pos ← 0
+    let int first ↤ bytes[0] ↦ u8
+
+    if first ≡ 43 or first ≡ 45 then pos ← 1
+
+    let int whole_start ← pos
+
+    for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ int) {
+        pos ↑
+    }
+
+    if pos ≡ whole_start then return false
+
+    if pos ≺ n and (bytes[pos] ↦ u8) ↦ int ≡ 46 {
+        pos ↑
+
+        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ int) {
+            pos ↑
+        }
+    }
+
+    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 101 or (bytes[pos] ↦ u8) ↦ int ≡ 69) {
+        pos ↑
+
+        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ int ≡ 43 or (bytes[pos] ↦ u8) ↦ int ≡ 45) then pos ↑
+
+        let int exp_start ← pos
+
+        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ int) {
+            pos ↑
+        }
+
+        if pos ≡ exp_start then return false
+    }
+
+    return pos ≡ n
+}
+
+fn is_bare_symbol(string text) → bool {
+    if text.length() ≡ 0 or text.starts_with("+++") then return false
+
+    let list<b8> bytes ↤ text
+    let int first ↤ bytes[0] ↦ u8
+
+    if is_ascii_digit(first) or first ≡ 35 or first ≡ 124 then return false
+
+    for from bytes let raw {
+        let int b ↤ raw ↦ u8
+
+        if b ≼ 32 or b ≡ 127 or b ≡ 40 or b ≡ 41 or b ≡ 34 or b ≡ 59 or b ≡ 124 then return false
+    }
+
+    if (first ≡ 43 or first ≡ 45 or first ≡ 46) and (is_numeric_shape(bytes) or is_special_float(text)) then return false
+
+    return true
+}
+
+fn spaces(int count) → string {
+    mut string out ← ""
+
+    for exclusive count {
+        out ← out + " "
+    }
+
+    return out
+}
+
+fn write_compact(Node node) → string {
+    match node {
+        case List let items {
+            mut string out ← "("
+            mut int idx ← 0
+
+            for from items let item {
+                if idx ≻ 0 then out ← out + " "
+
+                out ← out + write_compact(item)
+                idx ↑
+            }
+
+            return out + ")"
+        }
+        case Symbol let text {
+            if is_bare_symbol(text) then return text
+
+            return "|" + escape_text(text, 124) + "|"
+        }
+        case Str let text then return "\"" + escape_text(text, 34) + "\""
+        case Int let text then return text
+        case Uint let value then return "§"(value)
+        case Float let raw then return raw
+        case Bool let value {
+            if value then return "#true"
+
+            return "#false"
+        }
+        case Nil then return "#nil"
+    }
+}
+
+fn write_pretty(Node node, int depth) → string {
+    match node {
+        case List let items {
+            if items.length() ≡ 0 then return "()"
+
+            let string compact ← write_compact(node)
+
+            if depth * INDENT + compact.length() ≼ MAX_WIDTH then return compact
+
+            mut string out ← "("
+            let string inner_pad ← spaces((depth + 1) * INDENT)
+
+            for from items let item {
+                out ← out + "\n" + inner_pad + write_pretty(item, depth + 1)
+            }
+
+            return out + "\n" + spaces(depth * INDENT) + ")"
+        }
+        case _ then return write_compact(node)
+    }
+}
+
+fn encode_sig(types.Sig sig) → Node {
+    mut list<Node> params ← [sym("params")]
+
+    for from sig.params let ty {
+        params.append(sym(types.ty_name(ty)))
+    }
+
+    mut list<Node> rets ← [sym("rets")]
+
+    for from sig.rets let ty {
+        rets.append(sym(types.ty_name(ty)))
+    }
+
+    return list_node([sym("sig"), list_node([sym("cc"), sym(types.cc_name(sig.cc))]), list_node(params), list_node(rets)])
+}
+
+fn encode_align(types.AlignFact align) → Node {
+    match align {
+        case Unaligned then return sym("unaligned")
+        case Natural then return sym("natural")
+        case Bytes let n then return list_node([sym("bytes"), uint_node(n)])
+    }
+}
+
+fn encode_mem_flags(types.MemFlags flags) → Node {
+    if flags.volatile then return list_node([sym("volatile"), encode_align(flags.align)])
+
+    return encode_align(flags.align)
+}
+
+fn encode_constant(ir.Constant c) → Node {
+    match c {
+        case ir.Constant.I8 let v then return list_node([sym("i8"), int_node(v)])
+        case ir.Constant.I16 let v then return list_node([sym("i16"), int_node(v)])
+        case ir.Constant.I32 let v then return list_node([sym("i32"), int_node(v)])
+        case ir.Constant.I64 let v then return list_node([sym("i64"), int_node(v)])
+        case ir.Constant.I128 let v then return list_node([sym("i128"), variant Node.Int { text ← v }])
+        case ir.Constant.F32 let raw then return list_node([sym("f32"), variant Node.Float { raw ← raw }])
+        case ir.Constant.F64 let raw then return list_node([sym("f64"), variant Node.Float { raw ← raw }])
+        case ir.Constant.NullPtr then return list_node([sym("null-ptr")])
+    }
+}
+
+fn encode_convert_op(ir.ConvertOp op) → Node {
+    match op {
+        case SExt then return sym("sext")
+        case ZExt then return sym("zext")
+        case ir.ConvertOp.Trunc then return sym("trunc")
+        case SIntToFloat then return sym("sitofp")
+        case UIntToFloat then return sym("uitofp")
+        case FloatToSInt let mode then return list_node([sym("fptosi"), sym(types.rounding_name(mode))])
+        case FloatToUInt let mode then return list_node([sym("fptoui"), sym(types.rounding_name(mode))])
+        case FloatPromote then return sym("fpromote")
+        case FloatDemote then return sym("fdemote")
+        case Bitcast then return sym("bitcast")
+    }
+}
+
+fn encode_op(ir.Op op) → Node {
+    match op {
+        case Const let c then return list_node([sym("const"), encode_constant(c)])
+        case IntBin let bop, lhs, rhs then return list_node([sym("int"), sym(ir.int_bin_name(bop)), val_sym(lhs), val_sym(rhs)])
+        case IntBinOvf let bop, lhs, rhs then return list_node([sym("int.ovf"), sym(ir.int_ovf_name(bop)), val_sym(lhs), val_sym(rhs)])
+        case IntBinSat let bop, lhs, rhs then return list_node([sym("int.sat"), sym(ir.int_sat_name(bop)), val_sym(lhs), val_sym(rhs)])
+        case FloatBin let bop, lhs, rhs then return list_node([sym("float"), sym(ir.float_bin_name(bop)), val_sym(lhs), val_sym(rhs)])
+        case Fma let a, b, c then return list_node([sym("fma"), val_sym(a), val_sym(b), val_sym(c)])
+        case Bit let bop, lhs, rhs then return list_node([sym("bit"), sym(ir.bit_name(bop)), val_sym(lhs), val_sym(rhs)])
+        case BitNot let v then return list_node([sym("bitnot"), val_sym(v)])
+        case Cmp let cop, lhs, rhs then return list_node([sym("cmp"), sym(ir.cmp_name(cop)), val_sym(lhs), val_sym(rhs)])
+        case Select let cond, when_true, when_false then return list_node([sym("select"), val_sym(cond), val_sym(when_true), val_sym(when_false)])
+        case Convert let cop, src, dst then return list_node([sym("convert"), encode_convert_op(cop), val_sym(src), sym(types.ty_name(dst))])
+        case StackAddr let slot then return list_node([sym("stack.addr"), slot_sym(slot)])
+        case DataAddr let data then return list_node([sym("data.addr"), data_sym(data)])
+        case PtrAdd let base, offset then return list_node([sym("ptr.add"), val_sym(base), val_sym(offset)])
+        case ir.Op.Load let addr, offset, ty, flags then return list_node([sym("load"), sym(types.ty_name(ty)), val_sym(addr), int_node(offset), encode_mem_flags(flags)])
+        case ir.Op.Store let addr, offset, val, flags then return list_node([sym("store"), val_sym(addr), int_node(offset), val_sym(val), encode_mem_flags(flags)])
+        case Fence let ordering then return list_node([sym("fence"), sym(ir.ordering_name(ordering))])
+        case MemCopy let dst, src, len then return list_node([sym("memcpy"), val_sym(dst), val_sym(src), val_sym(len)])
+        case MemZero let dst, len then return list_node([sym("memzero"), val_sym(dst), val_sym(len)])
+        case Call let func, args {
+            mut list<Node> items ← [sym("call"), fn_sym(func)]
+
+            for from args let a {
+                items.append(val_sym(a))
+            }
+
+            return list_node(items)
+        }
+        case CallImport let import_id, args {
+            mut list<Node> items ← [sym("call.import"), imp_sym(import_id)]
+
+            for from args let a {
+                items.append(val_sym(a))
+            }
+
+            return list_node(items)
+        }
+        case CallIndirect let callee, sig, args {
+            mut list<Node> items ← [sym("call.indirect"), encode_sig(sig), val_sym(callee)]
+
+            for from args let a {
+                items.append(val_sym(a))
+            }
+
+            return list_node(items)
+        }
+        case Atomic let aop, addr, val, expected, ordering {
+            let Node vn ← when val ≢ null then val_sym(val) else variant Nil
+            let Node en ← when expected ≢ null then val_sym(expected) else variant Nil
+            return list_node([sym("atomic"), sym(ir.atomic_name(aop)), sym(ir.ordering_name(ordering)), val_sym(addr), vn, en])
+        }
+    }
+}
+
+fn encode_edge(int target, list<int> args) → Node {
+    mut list<Node> items ← [bb_sym(target)]
+
+    for from args let a {
+        items.append(val_sym(a))
+    }
+
+    return list_node(items)
+}
+
+fn encode_term(ir.Term term) → Node {
+    match term {
+        case Jump let target, args then return list_node([sym("jmp"), encode_edge(target, args)])
+        case Branch let cond, then_bb, then_args, else_bb, else_args then return list_node([sym("br"), val_sym(cond), encode_edge(then_bb, then_args), encode_edge(else_bb, else_args)])
+        case Switch let val, cases, default_bb, default_args {
+            mut list<Node> cs ← [sym("cases")]
+
+            for from cases let c {
+                cs.append(list_node([int_node(c.value), encode_edge(c.target, c.args)]))
+            }
+
+            return list_node([sym("switch"), val_sym(val), list_node(cs), encode_edge(default_bb, default_args)])
+        }
+        case Return let vals {
+            mut list<Node> items ← [sym("ret")]
+
+            for from vals let v {
+                items.append(val_sym(v))
+            }
+
+            return list_node(items)
+        }
+        case Trap let kind, site then return list_node([sym("trap"), sym(types.trap_name(kind)), uint_node(site)])
+        case Unreachable then return list_node([sym("unreachable")])
+    }
+}
+
+fn encode_inst(ir.Inst inst) → Node {
+    mut list<Node> res ← [sym("res")]
+
+    for from inst.results let r {
+        res.append(list_node([val_sym(r.val), sym(types.ty_name(r.ty))]))
+    }
+
+    return list_node([sym("inst"), list_node(res), encode_op(inst.op)])
+}
+
+fn encode_block(ir.Block block) → Node {
+    mut list<Node> items ← [sym("block"), bb_sym(block.id)]
+
+    if block.hint ≢ ir.BlockHint.Normal then items.append(list_node([sym("hint"), sym(ir.block_hint_name(block.hint))]))
+
+    if block.params.length() ≻ 0 {
+        mut list<Node> params ← [sym("params")]
+
+        for from block.params let p {
+            params.append(list_node([val_sym(p.val), sym(types.ty_name(p.ty))]))
+        }
+
+        items.append(list_node(params))
+    }
+
+    for from block.insts let inst {
+        items.append(encode_inst(inst))
+    }
+
+    items.append(encode_term(block.term))
+    return list_node(items)
+}
+
+fn encode_function(program.Function func) → Node {
+    mut list<Node> items ← [sym("fn"), fn_sym(func.id), str_node(func.name), encode_sig(func.sig)]
+
+    if func.section ≢ null then items.append(list_node([sym("section"), str_node(func.section)]))
+
+    if func.slots.length() ≻ 0 {
+        mut list<Node> slots ← [sym("slots")]
+
+        for from func.slots let s {
+            slots.append(list_node([sym("slot"), slot_sym(s.id), sym(program.slot_kind_name(s.kind)), list_node([sym("size"), uint_node(s.size)]), list_node([sym("align"), uint_node(s.align)])]))
+        }
+
+        items.append(list_node(slots))
+    }
+
+    for from func.blocks let block {
+        items.append(encode_block(block))
+    }
+
+    return list_node(items)
+}
+
+fn build_program_node(program.Program prog) → Node {
+    mut list<Node> top ← [sym("lir"), list_node([sym("schema"), uint_node(types.SCHEMA_VERSION)]), list_node([sym("name"), str_node(prog.name)])]
+
+    if prog.data.length() ≻ 0 {
+        mut list<Node> items ← [sym("data")]
+
+        for from prog.data let d {
+            mut list<Node> obj ← [sym("obj"), data_sym(d.id), str_node(d.name), list_node([sym("align"), uint_node(d.align)]), list_node([sym("readonly"), variant Bool { value ← d.readonly }])]
+
+            if d.section ≢ null then obj.append(list_node([sym("section"), str_node(d.section)]))
+
+            mut list<Node> by ← [sym("bytes")]
+
+            for from d.bytes let raw {
+                let int bv ↤ raw ↦ u8
+                by.append(uint_node(bv))
+            }
+
+            obj.append(list_node(by))
+            items.append(list_node(obj))
+        }
+
+        top.append(list_node(items))
+    }
+
+    if prog.imports.length() ≻ 0 {
+        mut list<Node> items ← [sym("imports")]
+
+        for from prog.imports let imp {
+            items.append(list_node([sym("import"), imp_sym(imp.id), str_node(imp.name), encode_sig(imp.sig)]))
+        }
+
+        top.append(list_node(items))
+    }
+
+    if prog.entries.length() ≻ 0 {
+        mut list<Node> items ← [sym("entries")]
+
+        for from prog.entries let e {
+            items.append(list_node([sym("entry"), sym(program.entry_kind_name(e.kind)), str_node(e.name), fn_sym(e.func)]))
+        }
+
+        top.append(list_node(items))
+    }
+
+    mut list<Node> fns ← [sym("functions")]
+
+    for from prog.functions let func {
+        fns.append(encode_function(func))
+    }
+
+    top.append(list_node(fns))
+    return list_node(top)
+}
+
+@ public
+fn encode(program.Program prog) → string {
+    return write_pretty(build_program_node(prog), 0)
+}
+
+@ public
+fn encode_compact(program.Program prog) → string {
+    return write_compact(build_program_node(prog))
+}
+
+@ public
+fn format_section(program.Program prog) → string {
+    return "+++ sexp lir\n" + encode(prog) + "\n"
+}

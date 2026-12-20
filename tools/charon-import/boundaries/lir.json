@@ -1,0 +1,519 @@
+{
+  "schema_version": 1,
+  "format": "charon-import-boundary-v1",
+  "package": "norma-lir",
+  "package_path": "lib/norma/src/lir",
+  "provider": "norma",
+  "source_crates": [
+    "radix-lir"
+  ],
+  "stop_crates": [
+    "radix-lir"
+  ],
+  "stop_modules": [
+    "radix_lir::capability",
+    "radix_lir::semantics",
+    "radix_lir::target"
+  ],
+  "consumers": [
+    "#673"
+  ],
+  "bindings": [
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::sexp::SCHEMA_VERSION",
+      "kind": "const",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "SCHEMA_VERSION",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::CANONICAL_PTR_BYTES",
+      "kind": "const",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "CANONICAL_PTR_BYTES",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::MAX_FAST_RETURNS",
+      "kind": "const",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "MAX_FAST_RETURNS",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::LaneTy",
+      "kind": "enum",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "LaneTy",
+      "variants": [
+        "I8",
+        "I16",
+        "I32",
+        "I64",
+        "F32",
+        "F64"
+      ],
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::Ty",
+      "kind": "union",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "Ty",
+      "variants": [
+        "I8",
+        "I16",
+        "I32",
+        "I64",
+        "I128",
+        "F32",
+        "F64",
+        "Ptr",
+        "V128"
+      ],
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::AlignFact",
+      "kind": "union",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "AlignFact",
+      "variants": [
+        "Unaligned",
+        "Natural",
+        "Bytes"
+      ],
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::MemFlags",
+      "kind": "struct",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "MemFlags",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::CallConv",
+      "kind": "enum",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "CallConv",
+      "variants": [
+        "FaberFast",
+        "PlatformC"
+      ],
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::Sig",
+      "kind": "struct",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "Sig",
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::RoundingMode",
+      "kind": "enum",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "RoundingMode",
+      "variants": [
+        "HalfEven",
+        "Floor",
+        "Ceil",
+        "Trunc"
+      ],
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::types::TrapKind",
+      "kind": "enum",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "TrapKind",
+      "variants": [
+        "ProgramLogic",
+        "StoreOverflow",
+        "DivisionByZero",
+        "IndexOutOfBounds",
+        "ConversionFailed",
+        "UnhandledError"
+      ],
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::sexp::CodecError",
+      "kind": "union",
+      "faber_module": "norma:lir/types",
+      "faber_symbol": "CodecError",
+      "variants": [
+        "Syntax",
+        "InvalidEnvelope",
+        "UnsupportedSchema",
+        "LegacyTargetField",
+        "Malformed",
+        "LimitExceeded"
+      ],
+      "norma_backing": "norma:lir/types",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::BlockHint",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "BlockHint",
+      "variants": [
+        "Normal",
+        "Cold"
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::Constant",
+      "kind": "union",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "Constant",
+      "variants": [
+        "I8",
+        "I16",
+        "I32",
+        "I64",
+        "I128",
+        "F32",
+        "F64",
+        "NullPtr"
+      ],
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::IntBinOp",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "IntBinOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::IntOvfOp",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "IntOvfOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::IntSatOp",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "IntSatOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::FloatBinOp",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "FloatBinOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::BitOp",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "BitOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::CmpOp",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "CmpOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::ConvertOp",
+      "kind": "union",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "ConvertOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::Ordering",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "Ordering",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::AtomicOp",
+      "kind": "enum",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "AtomicOp",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::Op",
+      "kind": "union",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "Op",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::Inst",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "Inst",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::SwitchCase",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "SwitchCase",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::Term",
+      "kind": "union",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "Term",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::ir::Block",
+      "kind": "struct",
+      "faber_module": "norma:lir/ir",
+      "faber_symbol": "Block",
+      "norma_backing": "norma:lir/ir",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::DataObject",
+      "kind": "struct",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "DataObject",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Import",
+      "kind": "struct",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "Import",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::SlotKind",
+      "kind": "enum",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "SlotKind",
+      "variants": [
+        "Local",
+        "OutParam"
+      ],
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::StackSlot",
+      "kind": "struct",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "StackSlot",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Function",
+      "kind": "struct",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "Function",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::EntryKind",
+      "kind": "enum",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "EntryKind",
+      "variants": [
+        "Main",
+        "Test",
+        "Export"
+      ],
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Entry",
+      "kind": "struct",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "Entry",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Program",
+      "kind": "struct",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "Program",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Program::function",
+      "kind": "fn",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "find_function",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Program::import",
+      "kind": "fn",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "find_import",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Program::data_object",
+      "kind": "fn",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "find_data",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Function::slot",
+      "kind": "fn",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "find_slot",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::program::Function::block",
+      "kind": "fn",
+      "faber_module": "norma:lir/program",
+      "faber_symbol": "find_block",
+      "norma_backing": "norma:lir/program",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::sexp::decode",
+      "kind": "fn",
+      "faber_module": "norma:lir",
+      "faber_symbol": "decode",
+      "norma_backing": "norma:lir/decode",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::sexp::to_string_pretty",
+      "kind": "fn",
+      "faber_module": "norma:lir",
+      "faber_symbol": "encode",
+      "norma_backing": "norma:lir/encode",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::sexp::format_section",
+      "kind": "fn",
+      "faber_module": "norma:lir",
+      "faber_symbol": "format_section",
+      "norma_backing": "norma:lir/encode",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::validate::ValidatedLir",
+      "kind": "struct",
+      "faber_module": "norma:lir/validate",
+      "faber_symbol": "ValidatedLir",
+      "norma_backing": "norma:lir/validate",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::validate::ValidationError",
+      "kind": "union",
+      "faber_module": "norma:lir/validate",
+      "faber_symbol": "ValidationError",
+      "norma_backing": "norma:lir/validate",
+      "status": "bound"
+    },
+    {
+      "rust_crate": "radix-lir",
+      "rust_symbol": "radix_lir::validate::validate",
+      "kind": "fn",
+      "faber_module": "norma:lir",
+      "faber_symbol": "validate",
+      "norma_backing": "norma:lir/validate",
+      "status": "bound"
+    }
+  ]
+}
