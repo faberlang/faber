@@ -259,6 +259,14 @@ fn validate_test_emission_for_caps(Capabilities caps, TestEmissionCapabilities t
     }
 }
 
+fn has_only_kir_tiers(list<TierRequest> tiers) → bool {
+    for from tiers let req {
+        if req.tier ≢ "kir" then return false
+    }
+
+    return true
+}
+
 @ public
 fn validate_capabilities(Capabilities caps) → void ⇥ string {
     mut bool allows_library_bundle ← false
@@ -273,8 +281,12 @@ fn validate_capabilities(Capabilities caps) → void ⇥ string {
         }
     }
 
-    if caps.package_files_v1 and caps.library_output_extension ≢ null and ¬ allows_library_bundle {
-        throw "package_files_v1 requires a distinct package build without library mode (unless test_emission.supports_entryless_library is enabled)"
+    if caps.package_files_v1 {
+        let bool bad_library ← caps.library_output_extension ≢ null and ¬ allows_library_bundle
+
+        if ¬ has_distinct_package_build(caps) or bad_library or has_only_kir_tiers(caps.input_tiers) {
+            throw "package_files_v1 requires a distinct package build without library mode (unless test_emission.supports_entryless_library is enabled) and a per-module tier"
+        }
     }
 }
 

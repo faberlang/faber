@@ -522,6 +522,30 @@ impl TestEmissionRefusal {
         }
     }
 
+    fn companion_requires_out_dir(target: &str) -> Self {
+        Self::new(
+            crate::exit_status::USAGE,
+            target,
+            "destination",
+            "test_companion_requires_out_dir",
+            Some("companion"),
+            "companion test output requires `--out-dir`; stdout and `-o` are only valid for inline single-artifact output",
+        )
+    }
+
+    fn companion_requires_bundle_transport(target: &str) -> Self {
+        Self::new(
+            crate::exit_status::UNAVAILABLE,
+            target,
+            "unsupported",
+            "test_companion_requires_bundle_transport",
+            Some("companion"),
+            format!(
+                "plugin `{target}` requires `package_files_v1` with distinct build verb for companion test output"
+            ),
+        )
+    }
+
     /// Convert into the protocol [`Failure`] wrapper used by CLI dispatch.
     #[must_use]
     pub fn into_failure(self) -> Failure {
@@ -969,7 +993,7 @@ impl Capabilities {
         &self,
         request: TestEmissionRequest,
     ) -> Result<NegotiatedTestEmission, TestEmissionRefusal> {
-        use crate::exit_status::{CONFIG, UNAVAILABLE, USAGE};
+        use crate::exit_status::{CONFIG, UNAVAILABLE};
         let Some(tests) = self.test_emission.as_ref().filter(|caps| caps.supported) else {
             return Err(TestEmissionRefusal::new(
                 UNAVAILABLE,
@@ -983,6 +1007,8 @@ impl Capabilities {
                 ),
             ));
         };
+        // Re-validate for defense-in-depth when callers construct or mutate `Capabilities`
+        // directly in Rust without going through `TryFrom<RawCapabilities>`.
         if let Err(err) = tests.validate() {
             return Err(TestEmissionRefusal::new(
                 CONFIG,
@@ -1089,13 +1115,8 @@ impl Capabilities {
                     if tests.supports_layout(TestOutputLayout::Inline) {
                         TestOutputLayout::Inline
                     } else {
-                        return Err(TestEmissionRefusal::new(
-                            USAGE,
+                        return Err(TestEmissionRefusal::companion_requires_out_dir(
                             &self.target,
-                            "destination",
-                            "test_companion_requires_out_dir",
-                            Some("companion"),
-                            "companion test output requires `--out-dir`; stdout and `-o` are only valid for inline single-artifact output",
                         ));
                     }
                 }
@@ -1105,16 +1126,8 @@ impl Capabilities {
                     } else if tests.supports_layout(TestOutputLayout::Inline) {
                         TestOutputLayout::Inline
                     } else {
-                        return Err(TestEmissionRefusal::new(
-                            UNAVAILABLE,
+                        return Err(TestEmissionRefusal::companion_requires_bundle_transport(
                             &self.target,
-                            "unsupported",
-                            "test_companion_requires_bundle_transport",
-                            Some("companion"),
-                            format!(
-                                "plugin `{}` requires `package_files_v1` bundle transport for companion test output",
-                                self.target
-                            ),
                         ));
                     }
                 }
@@ -1124,26 +1137,13 @@ impl Capabilities {
         let use_bundle_verb = match output_layout {
             TestOutputLayout::Companion => {
                 if request.destination != OutputDestination::BundleDir {
-                    return Err(TestEmissionRefusal::new(
-                        USAGE,
+                    return Err(TestEmissionRefusal::companion_requires_out_dir(
                         &self.target,
-                        "destination",
-                        "test_companion_requires_out_dir",
-                        Some("companion"),
-                        "companion test output requires `--out-dir`; stdout and `-o` are only valid for inline single-artifact output",
                     ));
                 }
                 if !self.package_files_v1 || !self.supports_build || !self.distinct_build_verb {
-                    return Err(TestEmissionRefusal::new(
-                        UNAVAILABLE,
+                    return Err(TestEmissionRefusal::companion_requires_bundle_transport(
                         &self.target,
-                        "unsupported",
-                        "test_companion_requires_bundle_transport",
-                        Some("companion"),
-                        format!(
-                            "plugin `{}` requires `package_files_v1` with distinct build verb for companion test output",
-                            self.target
-                        ),
                     ));
                 }
                 true
