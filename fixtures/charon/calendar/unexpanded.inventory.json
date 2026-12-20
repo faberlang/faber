@@ -1,0 +1,110 @@
+{
+  "fun_decl_count": 6,
+  "include": [],
+  "items": {
+    "core::clone::Clone::clone_from": {
+      "def_id": 4,
+      "has_body": false,
+      "reason": "NotUsed",
+      "status": "err"
+    },
+    "core::clone::impls::<i32 as core::clone::Clone>::clone": {
+      "body_kind": "Opaque",
+      "calls": [],
+      "def_id": 5,
+      "has_body": false,
+      "inputs": [
+        "&i32"
+      ],
+      "is_local": false,
+      "opacity": "Foreign",
+      "output": "i32",
+      "src_kind": "TraitImpl",
+      "status": "ok"
+    },
+    "core::num::<i64>::unsigned_abs": {
+      "body_kind": "Opaque",
+      "calls": [],
+      "def_id": 2,
+      "has_body": false,
+      "inputs": [
+        "i64"
+      ],
+      "is_local": false,
+      "opacity": "Foreign",
+      "output": "u64",
+      "src_kind": "InherentImpl",
+      "status": "ok"
+    },
+    "core::num::<u64>::wrapping_mul": {
+      "body_kind": "Opaque",
+      "calls": [],
+      "def_id": 3,
+      "has_body": false,
+      "inputs": [
+        "u64",
+        "u64"
+      ],
+      "is_local": false,
+      "opacity": "Foreign",
+      "output": "u64",
+      "src_kind": "InherentImpl",
+      "status": "ok"
+    },
+    "time_core::util::days_in_year": {
+      "body_kind": "Structured",
+      "calls": [
+        "time_core::util::is_leap_year"
+      ],
+      "def_id": 0,
+      "has_body": true,
+      "inputs": [
+        "i32"
+      ],
+      "is_local": true,
+      "opacity": "Transparent",
+      "output": "u16",
+      "src_kind": "Normal",
+      "status": "ok"
+    },
+    "time_core::util::is_leap_year": {
+      "body_kind": "Structured",
+      "calls": [
+        "core::num::<i64>::unsigned_abs",
+        "core::num::<u64>::wrapping_mul"
+      ],
+      "def_id": 1,
+      "has_body": true,
+      "inputs": [
+        "i32"
+      ],
+      "is_local": true,
+      "opacity": "Transparent",
+      "output": "bool",
+      "src_kind": "Normal",
+      "status": "ok"
+    }
+  },
+  "ordered_decls": [
+    "core::num::<i64>::unsigned_abs",
+    "core::num::<u64>::wrapping_mul",
+    "time_core::util::is_leap_year",
+    "time_core::util::days_in_year"
+  ],
+  "provenance_file": "unexpanded.provenance.json",
+  "replay_llbc_bytes": 42865,
+  "replay_llbc_file": "unexpanded.llbc.json",
+  "replay_llbc_sha256": "ae41e6a8dfbf551acf27d6ed4773ee953f495bf18277e3463a567585973c0733",
+  "required_complete_functions": [
+    "time_core::util::days_in_year",
+    "time_core::util::is_leap_year",
+    "core::num::<i64>::unsigned_abs",
+    "core::num::<u64>::wrapping_mul"
+  ],
+  "schema_version": "1",
+  "source_id": "time_core@0.1.9",
+  "start_from": [
+    "crate::util::days_in_year"
+  ],
+  "variant": "unexpanded"
+}

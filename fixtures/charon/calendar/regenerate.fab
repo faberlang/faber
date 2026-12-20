@@ -1,0 +1,207 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Regenerates the expanded and unexpanded time-core 0.1.9 calendar LLBC fixtures.
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:value"
+
+const string CRATE_NAME = "time-core"
+
+const string CRATE_VERSION = "0.1.9"
+
+const string CRATE_TARBALL_URL = "https://crates.io/api/v1/crates/time-core/0.1.9/download"
+
+const string CRATE_TARBALL_SHA256 = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+
+const string NOTICE_ORIGIN = "crates.io time-core 0.1.9 (MIT OR Apache-2.0, Jacob Pratt et al.) plus Rust core helpers (MIT OR Apache-2.0)"
+
+fn fail(string msg) → never {
+    do {
+        console.warn_line("calendar-regenerate: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn cleanup_dir(string dir) → void {
+    do {
+        fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_checked(list<string> argv, string label) → void {
+    do {
+        let value res ← process.capture(argv)
+        let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+        if status ≢ 0 {
+            let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+            fail("§ failed (exit §): §"(label, status, stderr.trim()))
+        }
+    }
+    catch err {
+        fail("failed running §: §"(label, err))
+    }
+}
+
+fn sha256_file(string path) → string {
+    do {
+        let list<b8> bytes ← fs.read_bytes(path)
+        let list<b8> digest ← crypto.digest<via sha256>(bytes)
+        return encoding.hex(digest)
+    }
+    catch err {
+        fail("failed hashing §: §"(path, err))
+    }
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail("failed reading §: §"(path, err))
+    }
+}
+
+fn run_extract(string extractor, string crate_dir, string out_llbc, string out_record, list<string> includes) → void {
+    mut list<string> argv ← ["fsh", extractor, "--crate-dir", crate_dir, "--out-llbc", out_llbc, "--out-record", out_record, "--root", "crate::util::days_in_year"]
+
+    for from includes let inc {
+        argv.append("--include")
+        argv.append(inc)
+    }
+
+    argv.append("--overflow-checks")
+    argv.append("on")
+    argv.append("--mir")
+    argv.append("elaborated")
+    argv.append("--notice-origin")
+    argv.append(NOTICE_ORIGIN)
+    run_checked(argv, "extract.fab")
+}
+
+main {
+    let list<string> args ← process.argv()
+    mut bool write_mode ← false
+    mut string local_tarball ← ""
+    mut int i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--write" {
+            write_mode ← true
+            i ← i + 1
+        }
+        elif arg ≡ "--tarball" {
+            if i + 1 ≽ args.length() then fail("missing value for --tarball")
+
+            local_tarball ← args[i + 1]
+            i ← i + 2
+        }
+        else {
+            fail("unknown flag: § (expected [--write] [--tarball <path>])"(arg))
+        }
+    }
+
+    let string repo_root ← process.cwd()
+    let string extractor ← fs.join([repo_root, "fixtures", "charon", "src", "extract.fab"])
+    let string fixture_dir ← fs.join([repo_root, "fixtures", "charon", "calendar"])
+    let string notice_path ← fs.join([fixture_dir, "NOTICE"])
+
+    if ¬ fs.exists(extractor) then fail("missing extractor: §"(extractor))
+
+    if ¬ fs.exists(notice_path) then fail("missing NOTICE: §"(notice_path))
+
+    let string work_dir ← fs.join([fs.temp_dir(), "charon-calendar-regen-§"(process.pid())])
+    let string tarball_path ← when local_tarball.length() ≻ 0 then fs.resolve(local_tarball) else fs.join([work_dir, "§-§.crate"(CRATE_NAME, CRATE_VERSION)])
+    let string unpack_dir ← fs.join([work_dir, "unpack"])
+    let string crate_dir ← fs.join([unpack_dir, "§-§"(CRATE_NAME, CRATE_VERSION)])
+
+    do {
+        fs.create_dir(unpack_dir)
+    }
+    catch err {
+        fail("failed creating temp dir: §"(err))
+    }
+
+    if local_tarball.length() ≡ 0 {
+        run_checked(["curl", "-fsSL", CRATE_TARBALL_URL, "-o", tarball_path], "curl download")
+    }
+
+    let string actual_sha ← sha256_file(tarball_path)
+
+    if actual_sha ≢ CRATE_TARBALL_SHA256 {
+        cleanup_dir(work_dir)
+        fail("tarball SHA-256 mismatch: expected § got §"(CRATE_TARBALL_SHA256, actual_sha))
+    }
+
+    run_checked(["tar", "-xzf", tarball_path, "-C", unpack_dir], "tar extract")
+
+    do {
+        fs.copy(notice_path, fs.join([crate_dir, "NOTICE"]))
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        fail("failed copying NOTICE into unpacked crate: §"(err))
+    }
+
+    let string exp_llbc ← when write_mode then fs.join([fixture_dir, "expanded.llbc.json"]) else fs.join([work_dir, "expanded.llbc.json"])
+    let string exp_rec ← when write_mode then fs.join([fixture_dir, "expanded.provenance.json"]) else fs.join([work_dir, "expanded.provenance.json"])
+    let string unexp_llbc ← when write_mode then fs.join([fixture_dir, "unexpanded.llbc.json"]) else fs.join([work_dir, "unexpanded.llbc.json"])
+    let string unexp_rec ← when write_mode then fs.join([fixture_dir, "unexpanded.provenance.json"]) else fs.join([work_dir, "unexpanded.provenance.json"])
+
+    run_extract(extractor, crate_dir, exp_llbc, exp_rec, ["core::num::_::wrapping_mul", "core::num::_::unsigned_abs"])
+    run_extract(extractor, crate_dir, unexp_llbc, unexp_rec, [])
+
+    if ¬ write_mode {
+        if read_text(exp_llbc) ≢ read_text(fs.join([fixture_dir, "expanded.llbc.json"])) {
+            cleanup_dir(work_dir)
+            fail("regenerated expanded.llbc.json differs from committed artifact")
+        }
+
+        if read_text(exp_rec) ≢ read_text(fs.join([fixture_dir, "expanded.provenance.json"])) {
+            cleanup_dir(work_dir)
+            fail("regenerated expanded.provenance.json differs from committed artifact")
+        }
+
+        if read_text(unexp_llbc) ≢ read_text(fs.join([fixture_dir, "unexpanded.llbc.json"])) {
+            cleanup_dir(work_dir)
+            fail("regenerated unexpanded.llbc.json differs from committed artifact")
+        }
+
+        if read_text(unexp_rec) ≢ read_text(fs.join([fixture_dir, "unexpanded.provenance.json"])) {
+            cleanup_dir(work_dir)
+            fail("regenerated unexpanded.provenance.json differs from committed artifact")
+        }
+    }
+
+    cleanup_dir(work_dir)
+
+    do {
+        let string mode ← when write_mode then "wrote" else "verified"
+        console.write_line("ok: § time-core 0.1.9 calendar fixtures (sha256:§)"(mode, CRATE_TARBALL_SHA256))
+    }
+    catch err {
+        let _ ? ← err
+    }
+}

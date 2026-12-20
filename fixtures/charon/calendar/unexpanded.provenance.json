@@ -1,0 +1,94 @@
+{
+  "artifacts": {
+    "fun_decl_count": 6,
+    "raw_llbc_bytes": 49406,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text.",
+    "raw_llbc_sha256": "356b361dbea62913c2ba9ef600ee9a7e9490a2ab46d16731035cb9dad9735acd",
+    "replay_llbc_bytes": 42865,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc.",
+    "replay_llbc_sha256": "ae41e6a8dfbf551acf27d6ed4773ee953f495bf18277e3463a567585973c0733",
+    "type_decl_count": 2
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-dedup-serialized-ast",
+      "--no-doc-comments",
+      "--mir",
+      "elaborated",
+      "--format",
+      "json",
+      "--start-from",
+      "crate::util::days_in_year"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "no_code_duplication": false,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "05e04805f5ae445d8f18e9a765bda47bc36b35b7488792d72e6c47154b3ac7c9"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>",
+      "<home-root>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "start_from": [
+      "crate::util::days_in_year"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "e4fcb8945ac8299fa6ece980320f557d1f1b32f9281e4dc9d047c87bc81fb41e",
+    "crate_name": "time_core",
+    "crate_source_sha256": "607982677c91018834d0746d8f580c6250e395a2b3fadbf44bf1149a9db88080",
+    "source_id": "time_core@0.1.9"
+  },
+  "tool_versions": {
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_release_url": "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19",
+    "charon_version": "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "upstream_notice": {
+    "notice_file": "NOTICE",
+    "notice_sha256": "207b1013e62c43a845a0cb2ae277fd17f04ad3213d0500a0ddc8eee816a72db9",
+    "origin": "crates.io time-core 0.1.9 (MIT OR Apache-2.0, Jacob Pratt et al.) plus Rust core helpers (MIT OR Apache-2.0)"
+  }
+}

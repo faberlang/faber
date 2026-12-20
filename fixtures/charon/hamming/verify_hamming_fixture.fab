@@ -1,0 +1,502 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Verifies the frozen strsim 0.11.1 hamming Charon fixture (#437):
+# - provenance records (schema v1), flags (--mono vs unspecialized), digests
+# - replay LLBC stripping, path redaction, and 256 KiB size budget
+# - live call-graph/type/body/opaque/intrinsic cross-checks vs inventory
+# - unspecialized generic contrast & no unresolved generic exposed as concrete API
+
+import from "norma:console"
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:process"
+
+import from "norma:value"
+
+const int MAX_TRACKED_BYTES = 262144
+
+const string PINNED_CHARON_VERSION = "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)"
+
+const string PINNED_RUSTC_TOOLCHAIN = "nightly-2026-11-25"
+
+class OkErrCounts {
+    let int ok_count
+    let int err_count
+}
+
+class ScanState {
+    mut int bodies = 0
+    mut int opaques = 0
+    mut int intrinsics = 0
+    mut list<int> f0_calls = []
+    mut list<int> f0_asserts = []
+    mut list<int> f2_calls = []
+    mut list<int> f2_asserts = []
+}
+
+fn fail(string msg) → never {
+    do {
+        console.warn_line("FAIL: §"(msg))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn check(bool cond, string msg) → void {
+    if ¬ cond then fail(msg)
+}
+
+fn read_text(string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail("failed reading §: §"(path, err))
+    }
+}
+
+fn parse_doc(string text, string label) → value {
+    do {
+        let json doc ← json.parse(text)
+        return doc ↦ value
+    }
+    catch err {
+        fail("failed parsing JSON for §: §"(label, err))
+    }
+}
+
+fn sha256_text_hex(string text) → string {
+    do {
+        let list<b8> bytes ↤ text
+        let list<b8> digest ← crypto.digest<via sha256>(bytes)
+        return encoding.hex(digest)
+    }
+    catch err {
+        fail("sha256 failed: §"(err))
+    }
+}
+
+fn find_str(value doc, string path) → string {
+    return value.find(doc, path) ↦ string ⊥ ""
+}
+
+fn find_int(value doc, string path) → int {
+    return value.find(doc, path) ↦ int ⊥ -1
+}
+
+fn find_bool(value doc, string path) → bool {
+    return value.find(doc, path) ↦ bool ⊥ false
+}
+
+fn get_str(value doc, string key) → string {
+    return value.get(doc, key) ↦ string ⊥ ""
+}
+
+fn get_int(value doc, string key) → int {
+    return value.get(doc, key) ↦ int ⊥ -1
+}
+
+fn get_bool(value doc, string key) → bool {
+    return value.get(doc, key) ↦ bool ⊥ false
+}
+
+fn str_list_contains(value list_val, string needle) → bool {
+    if list_val ⊭ list<value> then return false
+
+    let list<value> items ↤ list_val ⊥ []
+
+    for from items let item {
+        if item ⊨ string {
+            let string s ↤ item ⊥ ""
+
+            if s ≡ needle then return true
+        }
+    }
+
+    return false
+}
+
+fn list_len(value v) → int {
+    if v ⊭ list<value> then return 0
+
+    let list<value> items ↤ v ⊥ []
+    return items.length()
+}
+
+fn has_non_empty_list(value v, string key) → bool {
+    return list_len(value.get(v, key)) ≻ 0
+}
+
+fn int_list_count(list<int> xs, int target) → int {
+    mut int n ← 0
+
+    for from xs let x {
+        if x ≡ target then n ↑
+    }
+
+    return n
+}
+
+fn check_no_private_paths(string text, string label, string home_dir, string home_root) → void {
+    let string mac_users ← "/Use" + "rs/"
+    let string lane_marker ← "lan" + "es/"
+    check(¬ text.contains(mac_users), "§ contains private home prefix"(label))
+    check(¬ text.contains(lane_marker), "§ contains lane path marker"(label))
+
+    if home_dir.length() ≻ 1 then check(¬ text.contains(home_dir), "§ leaked home directory"(label))
+
+    if home_root.length() ≻ 2 then check(¬ text.contains(home_root), "§ leaked home parent directory"(label))
+}
+
+fn verify_dir_hygiene(string fixture_dir, string home_dir, string home_root) → void {
+    let list<string> entries ← fs.list_dir(fixture_dir) ⊥ []
+    check(entries.length() ≻ 0, "fixture directory is empty")
+
+    for from entries let name {
+        let string full ← fs.join([fixture_dir, name])
+
+        if fs.is_directory(full) then continue
+
+        let list<b8> raw ← fs.read_bytes(full) ⊥ []
+        check(raw.length() ≻ 0, "file is empty: §"(name))
+        check(raw.length() ≺ MAX_TRACKED_BYTES, "file § exceeds 256 KiB (§ bytes)"(name, raw.length()))
+        check_no_private_paths(read_text(full), name, home_dir, home_root)
+    }
+}
+
+fn verify_provenance_core(value rec, string label, string notice_sha) → void {
+    check(find_str(rec, "schema_version") ≡ "1", "§ schema_version must be 1"(label))
+    check(find_str(rec, "source.crate_name") ≡ "strsim", "§ crate_name must be strsim"(label))
+    check(find_str(rec, "tool_versions.charon_version") ≡ PINNED_CHARON_VERSION, "§ charon_version mismatch"(label))
+    check(find_str(rec, "tool_versions.rustc_toolchain") ≡ PINNED_RUSTC_TOOLCHAIN, "§ rustc_toolchain mismatch"(label))
+    check(find_str(rec, "upstream_notice.notice_file") ≡ "NOTICE", "§ notice_file must be NOTICE"(label))
+    check(find_str(rec, "upstream_notice.notice_sha256") ≡ notice_sha, "§ notice_sha256 mismatch"(label))
+}
+
+fn verify_provenance_opts(value rec, string label, bool expect_mono) → void {
+    check(find_str(rec, "charon_options.format") ≡ "json", "§ format must be json"(label))
+    check(find_str(rec, "charon_options.mir_stage") ≡ "elaborated", "§ mir_stage must be elaborated"(label))
+    check(find_str(rec, "charon_options.sysroot") ≡ "default", "§ sysroot must be default"(label))
+    check(find_bool(rec, "charon_options.no_dedup_serialized_ast"), "§ no_dedup_serialized_ast must be true"(label))
+    check(find_bool(rec, "charon_options.no_doc_comments"), "§ no_doc_comments must be true"(label))
+    check(find_bool(rec, "build.overflow_checks"), "§ build.overflow_checks must be true"(label))
+    check(find_bool(rec, "runtime_checks.overflow_checks"), "§ runtime_checks.overflow_checks must be true"(label))
+    check(str_list_contains(value.find(rec, "selection.start_from"), "crate::hamming"), "§ start_from must include crate::hamming"(label))
+    check(str_list_contains(value.find(rec, "charon_options.cli_flags"), "--mono") ≡ expect_mono, "§ --mono flag presence mismatch"(label))
+}
+
+fn count_ok_err(value decls) → OkErrCounts {
+    if decls ⊭ list<value> then return OkErrCounts { ok_count ← 0, err_count ← 0 }
+
+    let list<value> items ↤ decls ⊥ []
+    mut int ok_count ← 0
+    mut int err_count ← 0
+
+    for from items let entry {
+        if entry ⊨ map<string, value> {
+            let map<string, value> m ↤ entry ⊥ empty
+
+            if m.has("Ok") then ok_count ↑
+            elif m.has("Err") then err_count ↑
+        }
+    }
+
+    return OkErrCounts { ok_count ← ok_count, err_count ← err_count }
+}
+
+fn record_stmt_kind(value kind, mut list<int> call_targets, mut list<int> assert_targets) → void {
+    if kind ⊭ map<string, value> then return
+
+    let map<string, value> km ↤ kind ⊥ empty
+
+    if km.has("Call") {
+        let int fid ← find_int(km["Call"], "call.func.Regular.kind.Fun")
+
+        if fid ≽ 0 then call_targets.append(fid)
+    }
+    elif km.has("Assert") {
+        let int fid ← find_int(km["Assert"], "assert.call.func.Regular.kind.Fun")
+
+        if fid ≽ 0 then assert_targets.append(fid)
+    }
+}
+
+fn scan_stmt_refs(value node, mut list<int> call_targets, mut list<int> assert_targets) → void {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            scan_stmt_refs(item, mut call_targets, mut assert_targets)
+        }
+
+        return
+    }
+
+    if node ⊭ map<string, value> then return
+
+    let map<string, value> m ↤ node ⊥ empty
+
+    if m.has("kind") then record_stmt_kind(m["kind"], mut call_targets, mut assert_targets)
+
+    for from m.keys() let k {
+        scan_stmt_refs(m[k], mut call_targets, mut assert_targets)
+    }
+}
+
+fn verify_no_embedded_source(value llbc, string llbc_text) → void {
+    check(¬ llbc_text.contains("pub fn generic_hamming"), "replay LLBC leaked generic_hamming source")
+    check(¬ llbc_text.contains("pub fn hamming"), "replay LLBC leaked hamming source")
+    check(¬ llbc_text.contains("DocComment"), "replay LLBC leaked DocComment attribute")
+    check(¬ llbc_text.contains("doc_comment"), "replay LLBC leaked doc_comment attribute")
+
+    let value files_val ← value.find(llbc, "translated.files")
+    check(list_len(files_val) ≡ 15, "specialized LLBC must have 15 files")
+
+    if files_val ⊨ list<value> {
+        let list<value> files ↤ files_val ⊥ []
+
+        for from files let fi {
+            check(value.get(fi, "contents") ⊨ none, "translated.files[].contents must be null")
+        }
+    }
+}
+
+fn inspect_fun_decl(value fd, mut ScanState st) → void {
+    let value ok ← value.get(fd, "Ok")
+    check(ok ⊭ none, "unexpected Err in specialized fun_decls")
+    check(value.get(value.get(ok, "item_meta"), "source_text") ⊨ none, "item_meta.source_text must be null")
+
+    let int fid ← get_int(ok, "def_id")
+    let value gens ← value.get(ok, "generics")
+    check(¬ has_non_empty_list(gens, "types"), "specialized fun F[§] has unresolved type generics"(fid))
+    check(¬ has_non_empty_list(gens, "const_generics"), "specialized fun F[§] has unresolved const generics"(fid))
+    check(¬ has_non_empty_list(gens, "trait_clauses"), "specialized fun F[§] has unresolved trait clauses"(fid))
+
+    let value body ← value.get(ok, "body")
+
+    if body ⊨ string {
+        let string bs ↤ body ⊥ ""
+        check(bs ≡ "Opaque", "unexpected string body kind for F[§]: §"(fid, bs))
+        st.opaques ↑
+        return
+    }
+
+    if body ⊭ map<string, value> then fail("unexpected body shape for F[§]"(fid))
+
+    let map<string, value> bm ↤ body ⊥ empty
+
+    if bm.has("Structured") {
+        st.bodies ↑
+        let value stmt ← value.get(bm["Structured"], "body")
+
+        if fid ≡ 0 {
+            scan_stmt_refs(stmt, mut st.f0_calls, mut st.f0_asserts)
+        }
+        elif fid ≡ 2 {
+            check(¬ has_non_empty_list(gens, "regions"), "specialized generic_hamming must have 0 region generics")
+            scan_stmt_refs(stmt, mut st.f2_calls, mut st.f2_asserts)
+        }
+    }
+    elif bm.has("Intrinsic") {
+        st.intrinsics ↑
+        check(get_str(bm["Intrinsic"], "name") ≡ "add_with_overflow", "unexpected intrinsic name")
+    }
+    else {
+        fail("unexpected body variant for F[§]"(fid))
+    }
+}
+
+fn verify_specialized_calls(ScanState st) → void {
+    check(st.bodies ≡ 2, "expected 2 structured bodies, got §"(st.bodies))
+    check(st.opaques ≡ 6, "expected 6 opaque declarations, got §"(st.opaques))
+    check(st.intrinsics ≡ 1, "expected 1 intrinsic, got §"(st.intrinsics))
+    check(int_list_count(st.f0_calls, 1) ≡ 2, "hamming must call chars (F[1]) twice")
+    check(int_list_count(st.f0_calls, 2) ≡ 1, "hamming must call generic_hamming (F[2]) once")
+    check(st.f0_asserts.length() ≡ 0, "hamming must have 0 Assert statements")
+    check(int_list_count(st.f2_calls, 3) ≡ 2, "generic_hamming must call into_iter (F[3]) twice")
+    check(int_list_count(st.f2_calls, 5) ≡ 2, "generic_hamming must call next (F[5]) twice")
+    check(int_list_count(st.f2_calls, 6) ≡ 1, "generic_hamming must call char::ne (F[6]) once")
+    check(int_list_count(st.f2_calls, 7) ≡ 1, "generic_hamming must call add_with_overflow (F[7]) once")
+    check(int_list_count(st.f2_asserts, 8) ≡ 1, "generic_hamming must Assert with panic_const_add_overflow (F[8]) once")
+    check(int_list_count(st.f0_calls, 4) ≡ 0, "panic_in_cleanup (F[4]) must be unreferenced in F[0]")
+    check(int_list_count(st.f2_calls, 4) ≡ 0, "panic_in_cleanup (F[4]) must be unreferenced in F[2]")
+    check(int_list_count(st.f2_asserts, 4) ≡ 0, "panic_in_cleanup (F[4]) must be unreferenced by Assert in F[2]")
+}
+
+fn verify_specialized_types(value type_decls) → void {
+    check(find_str(type_decls, "2.Ok.kind.Enum.0.name") ≡ "Ok", "T[2] must be Result::Ok")
+    check(find_str(type_decls, "2.Ok.kind.Enum.1.name") ≡ "Err", "T[2] must be Result::Err")
+    check(find_str(type_decls, "3.Ok.kind.Enum.0.name") ≡ "DifferentLengthArgs", "T[3] must be StrSimError::DifferentLengthArgs")
+    check(find_str(type_decls, "4.Ok.kind") ≡ "Opaque", "T[4] (Chars) must be Opaque")
+    check(find_str(type_decls, "7.Ok.kind.Enum.0.name") ≡ "None", "T[7] must be Option::None")
+    check(find_str(type_decls, "7.Ok.kind.Enum.1.name") ≡ "Some", "T[7] must be Option::Some")
+
+    if type_decls ⊭ list<value> then return
+
+    let list<value> types ↤ type_decls ⊥ []
+
+    for from types let td {
+        let value ok ← value.get(td, "Ok")
+
+        if ok ⊨ none then continue
+
+        let int tid ← get_int(ok, "def_id")
+        let value gens ← value.get(ok, "generics")
+        check(¬ has_non_empty_list(gens, "types"), "specialized type T[§] has unresolved type generics"(tid))
+        check(¬ has_non_empty_list(gens, "const_generics"), "specialized type T[§] has unresolved const generics"(tid))
+        check(¬ has_non_empty_list(gens, "trait_clauses"), "specialized type T[§] has unresolved trait clauses"(tid))
+    }
+}
+
+fn verify_specialized_inventory(value spec_inv) → void {
+    check(find_int(spec_inv, "counts.fun_bodies") ≡ 2, "spec inventory fun_bodies must be 2")
+    check(find_int(spec_inv, "counts.fun_opaque_total") ≡ 6, "spec inventory fun_opaque_total must be 6")
+    check(find_int(spec_inv, "counts.fun_opaque_referenced") ≡ 5, "spec inventory fun_opaque_referenced must be 5")
+    check(find_int(spec_inv, "counts.fun_opaque_unreferenced") ≡ 1, "spec inventory fun_opaque_unreferenced must be 1")
+    check(find_int(spec_inv, "counts.fun_intrinsics") ≡ 1, "spec inventory fun_intrinsics must be 1")
+    check(¬ find_bool(spec_inv, "unresolved_generics_check.any_ok_fun_decl_has_unresolved_generics"), "spec inventory must have no unresolved generic fun_decls")
+    check(¬ find_bool(spec_inv, "unresolved_generics_check.any_unresolved_generic_exposed_as_concrete_api"), "spec inventory must expose no unresolved generic as concrete API")
+}
+
+fn verify_specialized_llbc(string llbc_text, value llbc, value spec_rec, value spec_inv) → void {
+    let list<b8> raw_bytes ↤ llbc_text
+    check(find_str(spec_rec, "artifacts.replay_llbc_sha256") ≡ sha256_text_hex(llbc_text), "specialized replay_llbc_sha256 mismatch")
+    check(find_int(spec_rec, "artifacts.replay_llbc_bytes") ≡ raw_bytes.length(), "specialized replay_llbc_bytes mismatch")
+    check(raw_bytes.length() ≺ MAX_TRACKED_BYTES, "specialized LLBC exceeds 256 KiB")
+    verify_no_embedded_source(llbc, llbc_text)
+    check(find_bool(llbc, "translated.runtime_checks.overflow_checks"), "specialized LLBC overflow_checks must be true")
+
+    let value fun_decls ← value.find(llbc, "translated.fun_decls")
+    let value type_decls ← value.find(llbc, "translated.type_decls")
+    let OkErrCounts fun_counts ← count_ok_err(fun_decls)
+    let OkErrCounts type_counts ← count_ok_err(type_decls)
+    let OkErrCounts trait_counts ← count_ok_err(value.find(llbc, "translated.trait_decls"))
+    let OkErrCounts impl_counts ← count_ok_err(value.find(llbc, "translated.trait_impls"))
+    check(fun_counts.ok_count ≡ 9 and fun_counts.err_count ≡ 0, "specialized fun_decls must be 9 Ok / 0 Err")
+    check(type_counts.ok_count ≡ 9 and type_counts.err_count ≡ 4, "specialized type_decls must be 9 Ok / 4 Err")
+    check(trait_counts.ok_count ≡ 8, "specialized trait_decls Ok must be 8")
+    check(impl_counts.ok_count ≡ 11, "specialized trait_impls Ok must be 11")
+
+    mut ScanState st ← ScanState {}
+
+    if fun_decls ⊨ list<value> {
+        let list<value> funs ↤ fun_decls ⊥ []
+
+        for from funs let fd {
+            inspect_fun_decl(fd, mut st)
+        }
+    }
+
+    verify_specialized_calls(st)
+    verify_specialized_types(type_decls)
+    verify_specialized_inventory(spec_inv)
+}
+
+fn verify_unspec_counts(value unspec_inv) → void {
+    check(¬ find_bool(unspec_inv, "monomorphized"), "unspec inventory monomorphized must be false")
+    check(find_int(unspec_inv, "counts.fun_bodies") ≡ 2, "unspec inventory fun_bodies must be 2")
+    check(find_int(unspec_inv, "counts.fun_opaque_total") ≡ 12, "unspec inventory fun_opaque_total must be 12")
+    check(find_int(unspec_inv, "counts.fun_intrinsics") ≡ 1, "unspec inventory fun_intrinsics must be 1")
+    check(find_int(unspec_inv, "counts.fun_decls_ok") ≡ 15, "unspec inventory fun_decls_ok must be 15")
+    check(find_int(unspec_inv, "counts.fun_decls_err") ≡ 107, "unspec inventory fun_decls_err must be 107")
+    check(find_int(unspec_inv, "counts.type_decls_ok") ≡ 39, "unspec inventory type_decls_ok must be 39")
+    check(find_int(unspec_inv, "counts.type_decls_err") ≡ 9, "unspec inventory type_decls_err must be 9")
+    check(find_int(unspec_inv, "counts.trait_decls_ok") ≡ 27, "unspec inventory trait_decls_ok must be 27")
+}
+
+fn verify_unspec_generic_hamming(value unspec_inv) → void {
+    check(find_bool(unspec_inv, "unresolved_generics_check.any_ok_fun_decl_has_unresolved_generics"), "unspec inventory must record unresolved generic fun_decls")
+    check(¬ find_bool(unspec_inv, "unresolved_generics_check.any_unresolved_generic_exposed_as_concrete_api"), "unspec inventory must NOT expose unresolved generics as concrete API")
+
+    mut bool saw_generic ← false
+    let value funs_val ← value.get(unspec_inv, "functions")
+
+    if funs_val ⊨ list<value> {
+        let list<value> funs ↤ funs_val ⊥ []
+
+        for from funs let fn_entry {
+            if get_str(fn_entry, "name") ≡ "strsim::generic_hamming" {
+                saw_generic ← true
+                check(find_int(fn_entry, "generics.types") ≡ 4, "unspec generic_hamming must have 4 type generics")
+                check(find_int(fn_entry, "generics.trait_clauses") ≡ 7, "unspec generic_hamming must have 7 trait clauses")
+                check(get_bool(fn_entry, "has_unresolved_generics"), "unspec generic_hamming must be marked has_unresolved_generics")
+                check(¬ get_bool(fn_entry, "concrete_api_exposed"), "unspec generic_hamming must NOT be exposed as concrete API")
+            }
+        }
+    }
+
+    check(saw_generic, "unspec inventory missing strsim::generic_hamming")
+
+    mut int trait_calls ← 0
+    let value gh_calls ← value.find(unspec_inv, "call_graph.strsim::generic_hamming")
+
+    if gh_calls ⊨ list<value> {
+        let list<value> calls ↤ gh_calls ⊥ []
+
+        for from calls let c {
+            if get_str(c, "kind") ≡ "call_trait_method" then trait_calls ↑
+        }
+    }
+
+    check(trait_calls ≡ 5, "unspec generic_hamming must have 5 unresolved trait-method calls")
+}
+
+main {
+    let string repo_root ← process.cwd()
+    let string fixture_dir ← fs.join([repo_root, "fixtures", "charon", "hamming"])
+    let string home_dir ← fs.home()
+    let string home_root ← fs.parent(home_dir) + "/"
+
+    verify_dir_hygiene(fixture_dir, home_dir, home_root)
+
+    let string notice_text ← read_text(fs.join([fixture_dir, "NOTICE"]))
+    check(notice_text.contains("strsim"), "NOTICE missing strsim")
+    check(notice_text.contains("0.11.1"), "NOTICE missing 0.11.1")
+    check(notice_text.contains("The MIT License"), "NOTICE missing MIT license text")
+    let string notice_sha ← sha256_text_hex(notice_text)
+
+    let string spec_rec_text ← read_text(fs.join([fixture_dir, "specialized.provenance.json"]))
+    let string unspec_rec_text ← read_text(fs.join([fixture_dir, "unspecialized.provenance.json"]))
+    let string spec_inv_text ← read_text(fs.join([fixture_dir, "specialized.inventory.json"]))
+    let string unspec_inv_text ← read_text(fs.join([fixture_dir, "unspecialized.inventory.json"]))
+    let string spec_llbc_text ← read_text(fs.join([fixture_dir, "specialized.llbc.json"]))
+
+    let value spec_rec ← parse_doc(spec_rec_text, "specialized.provenance.json")
+    let value unspec_rec ← parse_doc(unspec_rec_text, "unspecialized.provenance.json")
+    let value spec_inv ← parse_doc(spec_inv_text, "specialized.inventory.json")
+    let value unspec_inv ← parse_doc(unspec_inv_text, "unspecialized.inventory.json")
+    let value spec_llbc ← parse_doc(spec_llbc_text, "specialized.llbc.json")
+
+    verify_provenance_core(spec_rec, "specialized.provenance.json", notice_sha)
+    verify_provenance_opts(spec_rec, "specialized.provenance.json", true)
+    verify_provenance_core(unspec_rec, "unspecialized.provenance.json", notice_sha)
+    verify_provenance_opts(unspec_rec, "unspecialized.provenance.json", false)
+
+    check(find_str(spec_rec, "source.crate_manifest_sha256") ≡ find_str(unspec_rec, "source.crate_manifest_sha256"), "manifest sha256 mismatch between variants")
+    check(find_str(spec_rec, "source.crate_source_sha256") ≡ find_str(unspec_rec, "source.crate_source_sha256"), "source sha256 mismatch between variants")
+    check(find_str(spec_rec, "dependency_lock.sha256") ≡ find_str(unspec_rec, "dependency_lock.sha256"), "lockfile sha256 mismatch between variants")
+
+    verify_specialized_llbc(spec_llbc_text, spec_llbc, spec_rec, spec_inv)
+    verify_unspec_counts(unspec_inv)
+    verify_unspec_generic_hamming(unspec_inv)
+
+    do {
+        console.write_line("ok: hamming fixture verified (specialized: 2 bodies, 6 opaque [5 ref + 1 unref PanicInCleanup], 1 intrinsic; unspecialized contrast: 4T/7Tr generic, 0 exposed as concrete API)")
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
