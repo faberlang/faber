@@ -1,0 +1,280 @@
++++ toml
+locale = "en"
+
++++ faber
+# Boundary structural validation and import-rendering helpers for the unified
+# lowering core (Issue #743).
+# Keeps transparent foreign type/signature validation and deterministic
+# `import from "<pkg>:<mod>" let <alias>` generation out of `type_lower.fab`,
+# `body_lower.fab`, and `emit_faber.fab`.
+
+import from "./boundary"
+
+import from "./diagnostic"
+
+import from "./ir_decode"
+
+fn norm_ty(string raw) → string {
+    let string t ← raw.trim()
+
+    if t ≡ "void" or t ≡ "()" then return "()"
+
+    return t
+}
+
+fn sorted_unique_names(list<string> items) → list<string> {
+    mut map<string, bool> seen ← empty
+    mut list<string> out ← []
+
+    for from items let item {
+        let string trimmed ← item.trim()
+
+        if trimmed.length() ≻ 0 and ¬ seen.has(trimmed) {
+            seen[trimmed] ← true
+            out.append(trimmed)
+        }
+    }
+
+    return sort via asc from out
+}
+
+@ public
+fn format_ir_type_name(ir_decode.IrType ty, ir_decode.IrEnv env) → string {
+    if ty.kind ≡ "unit" then return "()"
+
+    if ty.kind ≡ "never" then return "!"
+
+    if ty.kind ≡ "scalar" then return ty.scalar_name
+
+    if ty.kind ≡ "ref" and ty.elem ≢ null {
+        let string inner ← format_ir_type_name(ty.elem, env)
+        return when ty.is_mut then "&mut §"(inner) else "&§"(inner)
+    }
+
+    if (ty.kind ≡ "slice" or ty.kind ≡ "array") and ty.elem ≢ null {
+        return "[§]"(format_ir_type_name(ty.elem, env))
+    }
+
+    if ty.kind ≡ "tuple" {
+        if ty.type_args.length() ≡ 0 then return "()"
+
+        mut list<string> parts ← []
+
+        for from ty.type_args let ta {
+            parts.append(format_ir_type_name(ta, env))
+        }
+
+        return "(§)"(parts.join(", "))
+    }
+
+    if ty.kind ≡ "adt" {
+        let string k ← "§"(ty.adt_def_id)
+
+        if env.type_paths.has(k) and env.type_paths[k].length() ≻ 0 {
+            return env.type_paths[k]
+        }
+
+        return "type:§"(ty.adt_def_id)
+    }
+
+    return "unknown"
+}
+
+fn check_ir_fields(string label, list<boundary.BoundaryFieldSpec> exp_fields, list<ir_decode.IrField> act_fields, ir_decode.IrEnv env) → diagnostic.Diagnostic ∪ none {
+    if exp_fields.length() ≢ act_fields.length() {
+        return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, label, null, "boundary field count mismatch for `§`: expected § field(s), LLBC declares §"(label, exp_fields.length(), act_fields.length()))
+    }
+
+    for exclusive exp_fields.length() let i {
+        let boundary.BoundaryFieldSpec ef ← exp_fields[i]
+        let ir_decode.IrField af ← act_fields[i]
+
+        if ¬ af.is_positional and ¬ ef.is_positional and ef.name ≢ af.rust_name {
+            return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, label, null, "boundary field name mismatch for `§` at index §: expected `§`, LLBC declares `§`"(label, i, ef.name, af.rust_name))
+        }
+
+        if ef.ty ≢ null {
+            let string exp_ty ← norm_ty(ef.ty)
+            let string act_ty ← norm_ty(format_ir_type_name(af.ty, env))
+
+            if exp_ty ≢ act_ty {
+                return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, label, null, "boundary field type mismatch for `§.§`: expected `§`, LLBC declares `§`"(label, ef.name, exp_ty, act_ty))
+            }
+        }
+    }
+
+    return null
+}
+
+@ public
+fn validate_ir_struct_binding(boundary.BoundaryBinding b, ir_decode.IrTypeDecl td, ir_decode.IrEnv env) → diagnostic.Diagnostic ∪ none {
+    if ¬ b.has_fields then return null
+
+    if td.kind ≢ "struct" {
+        return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary binding `§` expects a struct in LLBC, found `§`"(b.rust_symbol, td.kind))
+    }
+
+    return check_ir_fields(b.rust_symbol, b.fields, td.fields, env)
+}
+
+fn ir_variant_kind(ir_decode.IrVariant v) → string {
+    if v.fields.length() ≡ 0 then return "unit"
+
+    if v.fields[0].is_positional then return "tuple"
+
+    return "struct"
+}
+
+fn check_ir_variant_specs(boundary.BoundaryBinding b, list<ir_decode.IrVariant> act_vars, ir_decode.IrEnv env) → diagnostic.Diagnostic ∪ none {
+    if ¬ b.has_variant_specs then return null
+
+    mut map<string, ir_decode.IrVariant> by_name ← empty
+
+    for from act_vars let av {
+        by_name[av.rust_name] ← av
+    }
+
+    for from b.variant_specs let vs {
+        if ¬ by_name.has(vs.name) {
+            return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary enum variant `§::§` is missing from LLBC"(b.rust_symbol, vs.name))
+        }
+
+        let ir_decode.IrVariant av ← by_name[vs.name]
+        let string akind ← ir_variant_kind(av)
+
+        if vs.kind.length() ≻ 0 and vs.kind ≢ akind {
+            return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary enum variant kind mismatch for `§::§`: expected `§`, LLBC declares `§`"(b.rust_symbol, vs.name, vs.kind, akind))
+        }
+
+        if vs.has_fields {
+            let diagnostic.Diagnostic ∪ none ferr ← check_ir_fields("§::§"(b.rust_symbol, vs.name), vs.fields, av.fields, env)
+
+            if ferr ≢ null then return ferr
+        }
+    }
+
+    return null
+}
+
+@ public
+fn validate_ir_enum_binding(boundary.BoundaryBinding b, ir_decode.IrTypeDecl td, ir_decode.IrEnv env) → diagnostic.Diagnostic ∪ none {
+    if b.variants.length() ≡ 0 and ¬ b.has_variant_specs then return null
+
+    if td.kind ≢ "enum" {
+        return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary binding `§` expects an enum in LLBC, found `§`"(b.rust_symbol, td.kind))
+    }
+
+    if b.variants.length() ≻ 0 {
+        mut list<string> act_names ← []
+
+        for from td.variants let av {
+            act_names.append(av.rust_name)
+        }
+
+        let list<string> exp_sorted ← sorted_unique_names(b.variants)
+        let list<string> act_sorted ← sorted_unique_names(act_names)
+
+        if exp_sorted.join(",") ≢ act_sorted.join(",") {
+            return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary enum variants mismatch for `§`: expected `enum { § }`, LLBC declares `enum { § }`"(b.rust_symbol, exp_sorted.join(", "), act_sorted.join(", ")))
+        }
+    }
+
+    return check_ir_variant_specs(b, td.variants, env)
+}
+
+@ public
+fn validate_ir_fn_binding(boundary.BoundaryBinding b, ir_decode.IrFunDecl fd, ir_decode.IrEnv env) → diagnostic.Diagnostic ∪ none {
+    mut list<string> act_params ← []
+
+    for from fd.inputs let inp {
+        act_params.append(norm_ty(format_ir_type_name(inp, env)))
+    }
+
+    let string act_ret ← norm_ty(format_ir_type_name(fd.output, env))
+    let string act_sig ← "fn(§) → §"(act_params.join(", "), act_ret)
+    mut list<string> exp_params ← []
+
+    for from b.params let p {
+        exp_params.append(norm_ty(p))
+    }
+
+    let string exp_ret ← when b.ret ≢ null then norm_ty(b.ret) else act_ret
+    let string exp_sig ← "fn(§) → §"(when b.has_params then exp_params.join(", ") else act_params.join(", "), exp_ret)
+
+    if b.has_params {
+        if exp_params.length() ≢ act_params.length() {
+            return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary signature mismatch for `§`: expected `§` (§ param(s)), LLBC declares `§` (§ param(s))"(b.rust_symbol, exp_sig, exp_params.length(), act_sig, act_params.length()))
+        }
+
+        for exclusive exp_params.length() let i {
+            if exp_params[i] ≢ act_params[i] {
+                return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary signature mismatch for `§`: parameter § expected `§`, LLBC declares `§` (expected `§`, got `§`)"(b.rust_symbol, i, exp_params[i], act_params[i], exp_sig, act_sig))
+            }
+        }
+    }
+
+    if b.ret ≢ null and exp_ret ≢ act_ret {
+        return diagnostic.make_diagnostic(boundary.STAGE_BOUNDARY, boundary.REASON_SIGNATURE_MISMATCH, b.rust_symbol, null, "boundary signature mismatch for `§`: return expected `§`, LLBC declares `§` (expected `§`, got `§`)"(b.rust_symbol, exp_ret, act_ret, exp_sig, act_sig))
+    }
+
+    return null
+}
+
+@ public
+fn is_enum_all_unit(ir_decode.IrTypeDecl td) → bool {
+    if td.kind ≢ "enum" then return false
+
+    for from td.variants let v {
+        if v.fields.length() ≻ 0 then return false
+    }
+
+    return true
+}
+
+@ public
+fn render_boundary_imports(map<string, string> boundary_imports, string rendered_text) → list<string> {
+    if boundary_imports.keys().length() ≡ 0 then return []
+
+    let list<string> mods ← sort via asc from boundary_imports.keys()
+    mut list<string> lines ← []
+
+    for from mods let mod_path {
+        let string alias ← boundary_imports[mod_path]
+
+        if alias.length() ≻ 0 and rendered_text.contains(alias + ".") {
+            lines.append(«import from "§" let §»(mod_path, alias))
+        }
+    }
+
+    return lines
+}
+
+@ public
+fn is_boundary_refusal_reason(string reason) → bool {
+    return reason ≡ boundary.REASON_UNMAPPED_CALL or reason ≡ boundary.REASON_UNMAPPED_TYPE or reason ≡ boundary.REASON_SIGNATURE_MISMATCH or reason ≡ boundary.REASON_AMBIGUOUS_BINDING or reason ≡ boundary.REASON_MISSING_MANIFEST or reason ≡ boundary.REASON_INVALID_MANIFEST or reason ≡ boundary.REASON_DUPLICATE_SYMBOL or reason ≡ boundary.REASON_INVALID_KIND
+}
+
++++ faber test
+import from "./boundary"
+
+describe "boundary_lower helpers" {
+    test "renders deterministic sorted boundary imports filtered by usage" {
+        mut map<string, string> imports ← empty
+        imports["crate_b:ops"] ← "crate_b_ops"
+        imports["crate_a:types"] ← "crate_a_types"
+        imports["unused:mod"] ← "unused_mod"
+        let list<string> lines ← render_boundary_imports(imports, "fn f(crate_a_types.Prog p) → int { return crate_b_ops.run(p) }")
+        assert lines.length() ≡ 2
+        assert lines[0] ≡ «import from "crate_a:types" let crate_a_types»
+        assert lines[1] ≡ «import from "crate_b:ops" let crate_b_ops»
+    }
+
+    test "classifies boundary refusal reasons deterministically" {
+        assert is_boundary_refusal_reason(boundary.REASON_UNMAPPED_CALL)
+        assert is_boundary_refusal_reason(boundary.REASON_UNMAPPED_TYPE)
+        assert is_boundary_refusal_reason(boundary.REASON_SIGNATURE_MISMATCH)
+        assert is_boundary_refusal_reason(boundary.REASON_AMBIGUOUS_BINDING)
+        assert is_boundary_refusal_reason(boundary.REASON_DUPLICATE_SYMBOL)
+        assert ¬ is_boundary_refusal_reason("unsupported_enum_or_pattern")
+    }
+}

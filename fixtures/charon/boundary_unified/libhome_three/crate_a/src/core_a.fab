@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Coeff {
+    mut i32 gain
+    mut i32 offset
+}
+
+@ public
+union Act {
+    Id,
+    Clamp {
+        i32 f0
+    },
+    Scale {
+        i32 mul
+        i32 add
+    }
+}
+
+@ public
+fn apply_coeff(Coeff c, i32 x) → i32 {
+    let wrapping<i32> p ← x * c.gain
+    let wrapping<i32> t ← p + c.offset
+    return t ↦ i32
+}

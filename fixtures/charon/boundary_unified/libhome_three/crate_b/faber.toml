@@ -1,0 +1,17 @@
+[package]
+name = "crate-b-three"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "crate_b"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]
+
+[locale]
+locale = "en"

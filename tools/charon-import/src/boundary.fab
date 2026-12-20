@@ -57,6 +57,21 @@ const string REASON_SIGNATURE_MISMATCH = "boundary_signature_mismatch"
 const string REASON_AMBIGUOUS_BINDING = "boundary_ambiguous_binding"
 
 @ public
+class BoundaryFieldSpec {
+    let string name
+    let string ∪ none ty
+    let bool is_positional
+}
+
+@ public
+class BoundaryVariantSpec {
+    let string name
+    let string kind
+    let list<BoundaryFieldSpec> fields
+    let bool has_fields
+}
+
+@ public
 class BoundaryBinding {
     let string rust_crate
     let string rust_symbol
@@ -69,6 +84,11 @@ class BoundaryBinding {
     let list<string> variants
     let string ∪ none norma_backing
     let string status
+    let bool transparent = false
+    let list<BoundaryFieldSpec> fields = []
+    let bool has_fields = false
+    let list<BoundaryVariantSpec> variant_specs = []
+    let bool has_variant_specs = false
 }
 
 @ public
@@ -95,6 +115,9 @@ class BoundarySet {
     let map<string, bool> ambiguous_symbols
     let map<string, string> manifest_digest_by_symbol
     let string combined_sha256
+    let map<string, BoundaryBinding> bindings_by_symbol_kind = empty
+    let map<string, bool> ambiguous_symbol_kinds = empty
+    let map<string, string> manifest_digest_by_symbol_kind = empty
 }
 
 @ public
@@ -153,7 +176,23 @@ class BoundMergeState {
     mut map<string, BoundaryBinding> by_symbol = empty
     mut map<string, bool> ambiguous = empty
     mut map<string, string> digest_by_symbol = empty
+    mut map<string, BoundaryBinding> by_symbol_kind = empty
+    mut map<string, bool> ambiguous_sk = empty
+    mut map<string, string> digest_by_sk = empty
     mut list<string> manifest_digests = []
+}
+
+class BoundFieldListResult {
+    let list<BoundaryFieldSpec> fields
+    let bool present
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class BoundVariantParseResult {
+    let list<string> names
+    let list<BoundaryVariantSpec> specs
+    let bool has_specs
+    let diagnostic.Diagnostic ∪ none error
 }
 
 fn sha256_hex_text(string text) → string {
@@ -251,7 +290,17 @@ fn is_valid_binding_kind(string kind) → bool {
 
 @ public
 fn empty_boundary_set() → BoundarySet {
-    return BoundarySet { active ← false, manifests ← [], stop_crates ← [], stop_modules ← [], bindings_by_symbol ← empty, ambiguous_symbols ← empty, manifest_digest_by_symbol ← empty, combined_sha256 ← "" }
+    return BoundarySet { active ← false, manifests ← [], stop_crates ← [], stop_modules ← [], bindings_by_symbol ← empty, ambiguous_symbols ← empty, manifest_digest_by_symbol ← empty, combined_sha256 ← "", bindings_by_symbol_kind ← empty, ambiguous_symbol_kinds ← empty, manifest_digest_by_symbol_kind ← empty }
+}
+
+@ public
+fn is_transparent_type_binding(BoundaryBinding b) → bool {
+    return b.transparent or b.has_fields or b.has_variant_specs
+}
+
+@ public
+fn binding_symbol_kind_key(string rust_symbol, string kind) → string {
+    return "§|§"(rust_symbol, kind)
 }
 
 @ public
@@ -341,6 +390,179 @@ fn check_schema_and_format(value tree, string source_label) → diagnostic.Diagn
     return null
 }
 
+fn read_opt_bool(value obj, string key) → bool {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊨ bool {
+        return raw ↦ bool ⊥ false
+    }
+
+    return false
+}
+
+fn is_digits_only(string s) → bool {
+    if s.length() ≡ 0 then return false
+
+    for from s let ch {
+        if ¬ ch.digit() then return false
+    }
+
+    return true
+}
+
+fn parse_field_spec_list(value raw, string item_label, string field_key) → BoundFieldListResult {
+    if raw ⊨ none {
+        return BoundFieldListResult { fields ← [], present ← false, error ← null }
+    }
+
+    if raw ⊭ list<value> {
+        return BoundFieldListResult { fields ← [], present ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `§` must be a JSON array"(field_key)) }
+    }
+
+    let list<value> vals ↤ raw ⊥ []
+    mut list<BoundaryFieldSpec> out ← []
+    mut int idx ← 0
+
+    for from vals let v {
+        if v ⊨ string {
+            let string name ← (v ↦ string ⊥ "").trim()
+
+            if name.length() ≡ 0 {
+                return BoundFieldListResult { fields ← [], present ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `§[§]` must not be empty"(field_key, idx)) }
+            }
+
+            out.append(BoundaryFieldSpec { name ← name, ty ← null, is_positional ← is_digits_only(name) })
+        }
+        elif v ⊨ map<string, value> {
+            let BoundStrListResult nres ← read_req_string(v, "name", "§.§[§]"(item_label, field_key, idx), "field descriptor")
+
+            if nres.error ≢ null {
+                return BoundFieldListResult { fields ← [], present ← true, error ← nres.error }
+            }
+
+            let string fname ← nres.items[0]
+            let string ∪ none fty ← read_opt_string(v, "type")
+            let bool pos ← read_opt_bool(v, "positional") or is_digits_only(fname)
+            out.append(BoundaryFieldSpec { name ← fname, ty ← fty, is_positional ← pos })
+        }
+        else {
+            return BoundFieldListResult { fields ← [], present ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `§[§]` must be a string or object"(field_key, idx)) }
+        }
+
+        idx ↑
+    }
+
+    return BoundFieldListResult { fields ← out, present ← true, error ← null }
+}
+
+fn parse_variant_spec_entry(value v, string item_label, int idx) → BoundVariantParseResult {
+    let string vlabel ← "§.variants[§]"(item_label, idx)
+
+    if v ⊨ string {
+        let string s ← (v ↦ string ⊥ "").trim()
+
+        if s.length() ≡ 0 {
+            return BoundVariantParseResult { names ← [], specs ← [], has_specs ← false, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, vlabel, null, "boundary variant entry must not be empty") }
+        }
+
+        return BoundVariantParseResult { names ← [s], specs ← [BoundaryVariantSpec { name ← s, kind ← "", fields ← [], has_fields ← false }], has_specs ← false, error ← null }
+    }
+
+    if v ⊭ map<string, value> {
+        return BoundVariantParseResult { names ← [], specs ← [], has_specs ← false, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, vlabel, null, "boundary variant entry must be a string or object") }
+    }
+
+    let BoundStrListResult nres ← read_req_string(v, "name", vlabel, "variant descriptor")
+
+    if nres.error ≢ null {
+        return BoundVariantParseResult { names ← [], specs ← [], has_specs ← true, error ← nres.error }
+    }
+
+    let string vkind ← (read_opt_string(v, "kind") ⁇ "").trim()
+
+    if vkind.length() ≻ 0 and vkind ≢ "unit" and vkind ≢ "tuple" and vkind ≢ "struct" {
+        return BoundVariantParseResult { names ← [], specs ← [], has_specs ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, vlabel, null, "invalid boundary variant kind `§` (expected unit, tuple, or struct)"(vkind)) }
+    }
+
+    let BoundFieldListResult fres ← parse_field_spec_list(value.get(v, "fields"), vlabel, "fields")
+
+    if fres.error ≢ null {
+        return BoundVariantParseResult { names ← [], specs ← [], has_specs ← true, error ← fres.error }
+    }
+
+    return BoundVariantParseResult { names ← [nres.items[0]], specs ← [BoundaryVariantSpec { name ← nres.items[0], kind ← vkind, fields ← fres.fields, has_fields ← fres.present }], has_specs ← true, error ← null }
+}
+
+fn parse_variants_array(value entry, string item_label) → BoundVariantParseResult {
+    let value raw_v ← value.get(entry, "variants")
+    let value raw_vs ← value.get(entry, "variant_specs")
+    mut list<string> names ← []
+    mut list<BoundaryVariantSpec> specs ← []
+    mut bool has_specs ← false
+
+    if raw_v ⊭ none {
+        if raw_v ⊭ list<value> {
+            return BoundVariantParseResult { names ← [], specs ← [], has_specs ← false, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `variants` must be a JSON array") }
+        }
+
+        let list<value> items ↤ raw_v ⊥ []
+        mut int idx ← 0
+
+        for from items let v {
+            let BoundVariantParseResult pr ← parse_variant_spec_entry(v, item_label, idx)
+
+            if pr.error ≢ null then return pr
+
+            for from pr.names let nm {
+                names.append(nm)
+            }
+
+            for from pr.specs let sp {
+                specs.append(sp)
+            }
+
+            if pr.has_specs {
+                has_specs ← true
+            }
+
+            idx ↑
+        }
+    }
+
+    if raw_vs ⊭ none {
+        if raw_vs ⊭ list<value> {
+            return BoundVariantParseResult { names ← [], specs ← [], has_specs ← true, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, item_label, null, "boundary field `variant_specs` must be a JSON array") }
+        }
+
+        let list<value> sitems ↤ raw_vs ⊥ []
+        mut list<BoundaryVariantSpec> explicit_specs ← []
+        mut int sidx ← 0
+
+        for from sitems let sv {
+            let BoundVariantParseResult spr ← parse_variant_spec_entry(sv, item_label, sidx)
+
+            if spr.error ≢ null then return spr
+
+            for from spr.specs let sp {
+                explicit_specs.append(sp)
+            }
+
+            sidx ↑
+        }
+
+        specs ← explicit_specs
+        has_specs ← true
+
+        if names.length() ≡ 0 {
+            for from explicit_specs let sp {
+                names.append(sp.name)
+            }
+        }
+    }
+
+    return BoundVariantParseResult { names ← names, specs ← specs, has_specs ← has_specs, error ← null }
+}
+
 fn parse_binding_entry(value entry, int idx, string source_label) → BoundBindingResult {
     let string label ← "§:bindings[§]"(source_label, idx)
 
@@ -378,12 +600,17 @@ fn parse_binding_entry(value entry, int idx, string source_label) → BoundBindi
 
     if params_res.error ≢ null then return BoundBindingResult { binding ← null, error ← params_res.error }
 
-    let BoundStrListResult variants_res ← read_str_list(entry, "variants", label)
+    let BoundVariantParseResult variants_res ← parse_variants_array(entry, label)
 
     if variants_res.error ≢ null then return BoundBindingResult { binding ← null, error ← variants_res.error }
 
+    let BoundFieldListResult fields_res ← parse_field_spec_list(value.get(entry, "fields"), label, "fields")
+
+    if fields_res.error ≢ null then return BoundBindingResult { binding ← null, error ← fields_res.error }
+
+    let bool is_transp ← read_opt_bool(entry, "transparent") or fields_res.present or variants_res.has_specs
     let string status ← read_opt_string(entry, "status") ⁇ "bound"
-    let BoundaryBinding b ← BoundaryBinding { rust_crate ← crate_res.items[0], rust_symbol ← sym_res.items[0], kind ← kind, faber_module ← mod_res.items[0], faber_symbol ← fsym_res.items[0], params ← params_res.items, has_params ← params_res.present, ret ← read_opt_string(entry, "ret"), variants ← variants_res.items, norma_backing ← read_opt_string(entry, "norma_backing"), status ← status }
+    let BoundaryBinding b ← BoundaryBinding { rust_crate ← crate_res.items[0], rust_symbol ← sym_res.items[0], kind ← kind, faber_module ← mod_res.items[0], faber_symbol ← fsym_res.items[0], params ← params_res.items, has_params ← params_res.present, ret ← read_opt_string(entry, "ret"), variants ← variants_res.names, norma_backing ← read_opt_string(entry, "norma_backing"), status ← status, transparent ← is_transp, fields ← fields_res.fields, has_fields ← fields_res.present, variant_specs ← variants_res.specs, has_variant_specs ← variants_res.has_specs }
     return BoundBindingResult { binding ← b, error ← null }
 }
 
@@ -395,16 +622,17 @@ fn check_binding_uniqueness(BoundaryBinding b, bool allow_shared, mut map<string
     }
 
     seen_tuples[tuple_key] ← true
+    let string sk_key ← binding_symbol_kind_key(b.rust_symbol, b.kind)
 
-    if seen_symbols.has(b.rust_symbol) {
+    if seen_symbols.has(sk_key) {
         if ¬ allow_shared {
-            return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_DUPLICATE_SYMBOL, b.rust_symbol, null, "duplicate `rust_symbol` in boundary manifest: `§`"(b.rust_symbol))
+            return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_DUPLICATE_SYMBOL, b.rust_symbol, null, "duplicate `(rust_symbol, kind)` in boundary manifest: (`§`, `§`)"(b.rust_symbol, b.kind))
         }
 
-        shared_set[b.rust_symbol] ← true
+        shared_set[sk_key] ← true
     }
 
-    seen_symbols[b.rust_symbol] ← true
+    seen_symbols[sk_key] ← true
     return null
 }
 
@@ -559,16 +787,27 @@ fn merge_manifest_into_state(BoundaryManifest m, mut BoundMergeState st) → dia
     }
 
     for from m.shared_rust_symbols let sym {
-        st.ambiguous[sym] ← true
+        st.ambiguous_sk[sym] ← true
     }
 
     for from m.bindings let b {
-        if st.by_symbol.has(b.rust_symbol) {
-            return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_DUPLICATE_SYMBOL, b.rust_symbol, null, "duplicate `rust_symbol` across boundary manifests: `§`"(b.rust_symbol))
+        let string sk_key ← binding_symbol_kind_key(b.rust_symbol, b.kind)
+
+        if st.by_symbol_kind.has(sk_key) {
+            return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_DUPLICATE_SYMBOL, b.rust_symbol, null, "duplicate `(rust_symbol, kind)` across boundary manifests: (`§`, `§`)"(b.rust_symbol, b.kind))
         }
 
-        st.by_symbol[b.rust_symbol] ← b
-        st.digest_by_symbol[b.rust_symbol] ← m.sha256
+        st.by_symbol_kind[sk_key] ← b
+        st.digest_by_sk[sk_key] ← m.sha256
+
+        if st.by_symbol.has(b.rust_symbol) {
+            # Different `kind` sharing the same Rust path (e.g. struct + ctor fn): keep exact `(symbol, kind)` lookup unambiguous.
+            st.ambiguous[b.rust_symbol] ← true
+        }
+        else {
+            st.by_symbol[b.rust_symbol] ← b
+            st.digest_by_symbol[b.rust_symbol] ← m.sha256
+        }
     }
 
     return null
@@ -592,7 +831,7 @@ fn build_boundary_set(list<BoundaryManifest> manifests) → BoundarySetLoadResul
 
     let list<string> sorted_digests ← sort via asc from st.manifest_digests
     let string combined ← sha256_hex_text(sorted_digests.join("\n"))
-    let BoundarySet bs ← BoundarySet { active ← true, manifests ← st.manifests, stop_crates ← sort via asc from st.crate_set.keys(), stop_modules ← sort via asc from st.module_set.keys(), bindings_by_symbol ← st.by_symbol, ambiguous_symbols ← st.ambiguous, manifest_digest_by_symbol ← st.digest_by_symbol, combined_sha256 ← combined }
+    let BoundarySet bs ← BoundarySet { active ← true, manifests ← st.manifests, stop_crates ← sort via asc from st.crate_set.keys(), stop_modules ← sort via asc from st.module_set.keys(), bindings_by_symbol ← st.by_symbol, ambiguous_symbols ← st.ambiguous, manifest_digest_by_symbol ← st.digest_by_symbol, combined_sha256 ← combined, bindings_by_symbol_kind ← st.by_symbol_kind, ambiguous_symbol_kinds ← st.ambiguous_sk, manifest_digest_by_symbol_kind ← st.digest_by_sk }
     return BoundarySetLoadResult { boundary_set ← bs, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
@@ -639,6 +878,94 @@ fn find_matching_stop_prefix(BoundarySet bs, string rust_path) → string ∪ no
     }
 
     return null
+}
+
+fn candidate_binding_kinds(string entry_kind) → list<string> {
+    if entry_kind ≡ index.KIND_FUN or entry_kind ≡ "fn" {
+        return ["fn"]
+    }
+
+    if entry_kind ≡ index.KIND_TYPE or entry_kind ≡ "type" {
+        return ["struct", "enum", "union", "type", "trait"]
+    }
+
+    if entry_kind ≡ index.KIND_GLOBAL or entry_kind ≡ "const" {
+        return ["const"]
+    }
+
+    if is_valid_binding_kind(entry_kind) {
+        return [entry_kind]
+    }
+
+    return []
+}
+
+fn find_unique_kind_match(BoundarySet bs, string rust_path, string entry_kind) → BoundaryMatch ∪ none {
+    let list<string> kinds ← candidate_binding_kinds(entry_kind)
+    mut list<string> matched_keys ← []
+
+    for from kinds let k {
+        let string sk ← binding_symbol_kind_key(rust_path, k)
+
+        if bs.ambiguous_symbol_kinds.has(sk) {
+            return BoundaryMatch { is_boundary ← true, matched_prefix ← find_matching_stop_prefix(bs, rust_path), binding ← null, ambiguous ← true, manifest_sha256 ← null }
+        }
+
+        if bs.bindings_by_symbol_kind.has(sk) {
+            matched_keys.append(sk)
+        }
+    }
+
+    if matched_keys.length() ≻ 1 {
+        return BoundaryMatch { is_boundary ← true, matched_prefix ← find_matching_stop_prefix(bs, rust_path), binding ← null, ambiguous ← true, manifest_sha256 ← null }
+    }
+
+    if matched_keys.length() ≡ 1 {
+        let string sk ← matched_keys[0]
+        let string ∪ none sha ← when bs.manifest_digest_by_symbol_kind.has(sk) then bs.manifest_digest_by_symbol_kind[sk] else null
+        return BoundaryMatch { is_boundary ← true, matched_prefix ← find_matching_stop_prefix(bs, rust_path), binding ← bs.bindings_by_symbol_kind[sk], ambiguous ← false, manifest_sha256 ← sha }
+    }
+
+    return null
+}
+
+fn alt_impl_path(string rust_path) → string ∪ none {
+    if rust_path.contains("::<impl>::") {
+        return rust_path.replace("::<impl>::", "::Impl::")
+    }
+
+    if rust_path.contains("::Impl::") {
+        return rust_path.replace("::Impl::", "::<impl>::")
+    }
+
+    return null
+}
+
+@ public
+fn match_boundary_path_kind(BoundarySet bs, string rust_path, string entry_kind) → BoundaryMatch {
+    if ¬ bs.active or rust_path.length() ≡ 0 {
+        return BoundaryMatch { is_boundary ← false, matched_prefix ← null, binding ← null, ambiguous ← false, manifest_sha256 ← null }
+    }
+
+    let BoundaryMatch ∪ none exact ← find_unique_kind_match(bs, rust_path, entry_kind)
+
+    if exact ≢ null then return exact
+
+    let string ∪ none alt_path ← alt_impl_path(rust_path)
+
+    if alt_path ≢ null {
+        let BoundaryMatch ∪ none alt_hit ← find_unique_kind_match(bs, alt_path, entry_kind)
+
+        if alt_hit ≢ null then return alt_hit
+    }
+
+    let string ∪ none matched_prefix ← find_matching_stop_prefix(bs, rust_path)
+
+    if matched_prefix ≢ null {
+        return BoundaryMatch { is_boundary ← true, matched_prefix ← matched_prefix, binding ← null, ambiguous ← false, manifest_sha256 ← null }
+    }
+
+    return BoundaryMatch { is_boundary ← false, matched_prefix ← null, binding ← null, ambiguous ← false, manifest_sha256 ← null }
 }
 
 @ public
@@ -770,6 +1097,16 @@ fn decode_compound_type_name(value raw, index.DeclIndex decl_index) → string {
 
     if sl_val ⊭ none then return "[§]"(decode_llbc_type_name(sl_val, decl_index))
 
+    let value arr_val ← value.get(raw, "Array")
+
+    if arr_val ⊨ list<value> {
+        let list<value> parts ↤ arr_val ⊥ []
+
+        if parts.length() ≽ 1 {
+            return "[§]"(decode_llbc_type_name(parts[0], decl_index))
+        }
+    }
+
     return "unknown"
 }
 
@@ -858,38 +1195,149 @@ fn check_fn_binding_signature(BoundaryBinding binding, value ok_val, index.DeclI
     return BoundarySigCheck { ok ← true, reason ← "", expected ← expected_sig, actual ← actual_sig, message ← "" }
 }
 
-fn check_enum_binding_variants(BoundaryBinding binding, value ok_val) → BoundarySigCheck {
-    if binding.variants.length() ≡ 0 {
+fn check_field_list_against_llbc(string label, list<BoundaryFieldSpec> exp_fields, list<value> act_fields, index.DeclIndex decl_index) → BoundarySigCheck {
+    if exp_fields.length() ≢ act_fields.length() {
+        return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← "§ field(s)"(exp_fields.length()), actual ← "§ field(s)"(act_fields.length()), message ← "boundary field count mismatch for `§`: expected § field(s), LLBC declares §"(label, exp_fields.length(), act_fields.length()) }
+    }
+
+    for exclusive exp_fields.length() let i {
+        let BoundaryFieldSpec ef ← exp_fields[i]
+        let value af ← act_fields[i]
+        let value name_val ← value.get(af, "name")
+        let value pos_val ← value.get(af, "is_positional")
+        let bool act_pos ← pos_val ⊨ bool and pos_val ↦ bool ⊥ false
+        let bool act_named ← name_val ⊨ string and ¬ act_pos
+        let string act_name ← when name_val ⊨ string then name_val ↦ string ⊥ "" else "§"(i)
+
+        if act_named and ¬ ef.is_positional and ef.name ≢ act_name {
+            return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← ef.name, actual ← act_name, message ← "boundary field name mismatch for `§` at index §: expected `§`, LLBC declares `§`"(label, i, ef.name, act_name) }
+        }
+
+        if ef.ty ≢ null {
+            let string exp_ty ← normalize_type_name(ef.ty)
+            let string act_ty ← normalize_type_name(decode_llbc_type_name(value.get(af, "ty"), decl_index))
+
+            if exp_ty ≢ act_ty {
+                return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← "§: §"(ef.name, exp_ty), actual ← "§: §"(act_name, act_ty), message ← "boundary field type mismatch for `§.§`: expected `§`, LLBC declares `§`"(label, ef.name, exp_ty, act_ty) }
+            }
+        }
+    }
+
+    return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+}
+
+fn check_struct_binding_fields(BoundaryBinding binding, value ok_val, index.DeclIndex decl_index) → BoundarySigCheck {
+    if ¬ binding.has_fields {
+        return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+    }
+
+    let value struct_val ← value.get(value.get(ok_val, "kind"), "Struct")
+
+    if struct_val ⊭ list<value> {
+        return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← "struct", actual ← "non-struct", message ← "boundary binding `§` expects a struct in LLBC"(binding.rust_symbol) }
+    }
+
+    let list<value> raw_fields ↤ struct_val ⊥ []
+    return check_field_list_against_llbc(binding.rust_symbol, binding.fields, raw_fields, decl_index)
+}
+
+fn llbc_variant_kind(list<value> fields) → string {
+    if fields.length() ≡ 0 then return "unit"
+
+    let value first_pos ← value.get(fields[0], "is_positional")
+
+    if first_pos ⊨ bool {
+        return when first_pos ↦ bool ⊥ false then "tuple" else "struct"
+    }
+
+    let value first_name ← value.get(fields[0], "name")
+
+    if first_name ⊨ string {
+        let string fn_str ← first_name ↦ string ⊥ ""
+
+        if fn_str.length() ≻ 0 and ¬ fn_str.starts_with("_") then return "struct"
+    }
+
+    return "tuple"
+}
+
+fn check_enum_variant_specs(BoundaryBinding binding, list<value> raw_vars, index.DeclIndex decl_index) → BoundarySigCheck {
+    if ¬ binding.has_variant_specs {
+        return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+    }
+
+    mut map<string, value> by_name ← empty
+
+    for from raw_vars let rv {
+        let value nv ← value.get(rv, "name")
+
+        if nv ⊨ string {
+            by_name[nv ↦ string ⊥ ""] ← rv
+        }
+    }
+
+    for from binding.variant_specs let vs {
+        if ¬ by_name.has(vs.name) {
+            return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← vs.name, actual ← "missing", message ← "boundary enum variant `§::§` is missing from LLBC"(binding.rust_symbol, vs.name) }
+        }
+
+        let value fv ← value.get(by_name[vs.name], "fields")
+        let list<value> act_fields ← fv ↦ list<value> ⊥ []
+        let string act_kind ← llbc_variant_kind(act_fields)
+
+        if vs.kind.length() ≻ 0 and vs.kind ≢ act_kind {
+            return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← "§(§)"(vs.name, vs.kind), actual ← "§(§)"(vs.name, act_kind), message ← "boundary enum variant kind mismatch for `§::§`: expected `§`, LLBC declares `§`"(binding.rust_symbol, vs.name, vs.kind, act_kind) }
+        }
+
+        if vs.has_fields {
+            let BoundarySigCheck fchk ← check_field_list_against_llbc("§::§"(binding.rust_symbol, vs.name), vs.fields, act_fields, decl_index)
+
+            if ¬ fchk.ok then return fchk
+        }
+    }
+
+    return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+}
+
+fn check_enum_binding_variants(BoundaryBinding binding, value ok_val, index.DeclIndex decl_index) → BoundarySigCheck {
+    if binding.variants.length() ≡ 0 and ¬ binding.has_variant_specs {
         return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
     }
 
     let value enum_val ← value.get(value.get(ok_val, "kind"), "Enum")
 
     if enum_val ⊭ list<value> {
+        if binding.has_variant_specs {
+            return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← "enum", actual ← "non-enum", message ← "boundary binding `§` expects an enum in LLBC"(binding.rust_symbol) }
+        }
+
         return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
     }
 
     let list<value> raw_vars ↤ enum_val ⊥ []
-    mut list<string> actual_vars ← []
 
-    for from raw_vars let v {
-        let value nv ← value.get(v, "name")
+    if binding.variants.length() ≻ 0 {
+        mut list<string> actual_vars ← []
 
-        if nv ⊨ string {
-            actual_vars.append(nv ↦ string ⊥ "")
+        for from raw_vars let v {
+            let value nv ← value.get(v, "name")
+
+            if nv ⊨ string {
+                actual_vars.append(nv ↦ string ⊥ "")
+            }
+        }
+
+        let list<string> exp_sorted ← sorted_unique(binding.variants)
+        let list<string> act_sorted ← sorted_unique(actual_vars)
+
+        if exp_sorted.join(",") ≢ act_sorted.join(",") {
+            let string exp_s ← "enum { § }"(exp_sorted.join(", "))
+            let string act_s ← "enum { § }"(act_sorted.join(", "))
+            return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← exp_s, actual ← act_s, message ← "boundary enum variants mismatch for `§`: expected `§`, LLBC declares `§`"(binding.rust_symbol, exp_s, act_s) }
         }
     }
 
-    let list<string> exp_sorted ← sorted_unique(binding.variants)
-    let list<string> act_sorted ← sorted_unique(actual_vars)
-
-    if exp_sorted.join(",") ≢ act_sorted.join(",") {
-        let string exp_s ← "enum { § }"(exp_sorted.join(", "))
-        let string act_s ← "enum { § }"(act_sorted.join(", "))
-        return BoundarySigCheck { ok ← false, reason ← REASON_SIGNATURE_MISMATCH, expected ← exp_s, actual ← act_s, message ← "boundary enum variants mismatch for `§`: expected `§`, LLBC declares `§`"(binding.rust_symbol, exp_s, act_s) }
-    }
-
-    return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
+    return check_enum_variant_specs(binding, raw_vars, decl_index)
 }
 
 @ public
@@ -898,8 +1346,12 @@ fn check_binding_signature(BoundaryBinding binding, value ok_val, index.DeclInde
         return check_fn_binding_signature(binding, ok_val, decl_index)
     }
 
-    if binding.kind ≡ "enum" {
-        return check_enum_binding_variants(binding, ok_val)
+    if binding.kind ≡ "struct" {
+        return check_struct_binding_fields(binding, ok_val, decl_index)
+    }
+
+    if binding.kind ≡ "enum" or binding.kind ≡ "union" {
+        return check_enum_binding_variants(binding, ok_val, decl_index)
     }
 
     return BoundarySigCheck { ok ← true, reason ← "", expected ← "", actual ← "", message ← "" }
@@ -1059,6 +1511,77 @@ describe "boundary manifest loader and validator" {
                     assert bad_chk.reason ≡ REASON_SIGNATURE_MISMATCH
                 }
             }
+        }
+    }
+
+    test "disambiguates same rust_symbol by kind and rejects duplicate (symbol, kind)" {
+        let string ok_json ← «{"schema_version":1,"stop_crates":["crate_a"],"bindings":[{"rust_crate":"crate_a","rust_symbol":"crate_a::Tag","kind":"struct","faber_module":"crate_a:m","faber_symbol":"Tag"},{"rust_crate":"crate_a","rust_symbol":"crate_a::Tag","kind":"fn","faber_module":"crate_a:m","faber_symbol":"make_tag"},{"rust_crate":"crate_a","rust_symbol":"crate_a::Tag::fmt","kind":"fn","faber_module":"crate_a:m","faber_symbol":"tag_fmt"},{"rust_crate":"crate_a","rust_symbol":"crate_a::<impl Display for Tag>::fmt","kind":"fn","faber_module":"crate_a:m","faber_symbol":"tag_display_fmt"}]}»
+        let BoundaryLoadResult loaded ← parse_boundary_manifest_json(ok_json, "disambig.json", false)
+        assert loaded.error ≡ null
+        assert loaded.manifest ≢ null
+
+        if loaded.manifest ≢ null {
+            let BoundarySetLoadResult built ← build_boundary_set([loaded.manifest])
+            assert built.error ≡ null
+            let BoundarySet ∪ none bs_opt ← built.boundary_set
+            assert bs_opt ≢ null
+
+            if bs_opt ≢ null {
+                let BoundaryMatch t_hit ← match_boundary_path_kind(bs_opt, "crate_a::Tag", "type")
+                assert t_hit.is_boundary
+                assert ¬ t_hit.ambiguous
+                assert t_hit.binding ≢ null
+
+                if t_hit.binding ≢ null {
+                    assert t_hit.binding.faber_symbol ≡ "Tag"
+                }
+
+                let BoundaryMatch f_hit ← match_boundary_path_kind(bs_opt, "crate_a::Tag", "fun")
+                assert f_hit.is_boundary
+                assert ¬ f_hit.ambiguous
+                assert f_hit.binding ≢ null
+
+                if f_hit.binding ≢ null {
+                    assert f_hit.binding.faber_symbol ≡ "make_tag"
+                }
+
+                let BoundaryMatch inh_hit ← match_boundary_path_kind(bs_opt, "crate_a::Tag::fmt", "fun")
+                assert inh_hit.binding ≢ null
+
+                if inh_hit.binding ≢ null {
+                    assert inh_hit.binding.faber_symbol ≡ "tag_fmt"
+                }
+
+                let BoundaryMatch tr_hit ← match_boundary_path_kind(bs_opt, "crate_a::<impl Display for Tag>::fmt", "fun")
+                assert tr_hit.binding ≢ null
+
+                if tr_hit.binding ≢ null {
+                    assert tr_hit.binding.faber_symbol ≡ "tag_display_fmt"
+                }
+            }
+        }
+    }
+
+    test "validates transparent struct fields and enum variant payload specs" {
+        let string m_json ← «{"schema_version":1,"stop_crates":["crate_a"],"bindings":[{"rust_crate":"crate_a","rust_symbol":"crate_a::Pair","kind":"struct","transparent":true,"faber_module":"crate_a:m","faber_symbol":"Pair","fields":[{"name":"x","type":"i32"},{"name":"y","type":"i32"}]},{"rust_crate":"crate_a","rust_symbol":"crate_a::Shape","kind":"union","transparent":true,"faber_module":"crate_a:m","faber_symbol":"Shape","variants":[{"name":"Empty","kind":"unit"},{"name":"Circle","kind":"tuple","fields":[{"name":"0","type":"f64"}]},{"name":"Rect","kind":"struct","fields":[{"name":"w","type":"f64"},{"name":"h","type":"f64"}]}]}]}»
+        let BoundaryLoadResult loaded ← parse_boundary_manifest_json(m_json, "transp.json", false)
+        assert loaded.error ≡ null
+        assert loaded.manifest ≢ null
+
+        if loaded.manifest ≢ null {
+            let BoundaryManifest man ← loaded.manifest
+            let index.DeclIndex empty_idx ← index.build_index(parse_doc(«{"translated":{"fun_decls":[],"type_decls":[],"global_decls":[]}}»))
+            let BoundaryBinding sb ← man.bindings[0]
+            assert is_transparent_type_binding(sb)
+            let value good_s ← parse_doc(«{"kind":{"Struct":[{"name":"x","ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"name":"y","ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]}}»)
+            let value bad_s ← parse_doc(«{"kind":{"Struct":[{"name":"x","ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}},{"name":"z","ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]}}»)
+            assert check_binding_signature(sb, good_s, empty_idx).ok
+            assert check_binding_signature(sb, bad_s, empty_idx).reason ≡ REASON_SIGNATURE_MISMATCH
+            let BoundaryBinding eb ← man.bindings[1]
+            let value good_e ← parse_doc(«{"kind":{"Enum":[{"name":"Empty","fields":[]},{"name":"Circle","fields":[{"name":null,"ty":{"Untagged":{"Scalar":{"Float":"F64"}}}}]},{"name":"Rect","fields":[{"name":"w","ty":{"Untagged":{"Scalar":{"Float":"F64"}}}},{"name":"h","ty":{"Untagged":{"Scalar":{"Float":"F64"}}}}]}]}}»)
+            let value bad_e ← parse_doc(«{"kind":{"Enum":[{"name":"Empty","fields":[]},{"name":"Circle","fields":[{"name":null,"ty":{"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}}]},{"name":"Rect","fields":[{"name":"w","ty":{"Untagged":{"Scalar":{"Float":"F64"}}}},{"name":"h","ty":{"Untagged":{"Scalar":{"Float":"F64"}}}}]}]}}»)
+            assert check_binding_signature(eb, good_e, empty_idx).ok
+            assert check_binding_signature(eb, bad_e, empty_idx).reason ≡ REASON_SIGNATURE_MISMATCH
         }
     }
 }

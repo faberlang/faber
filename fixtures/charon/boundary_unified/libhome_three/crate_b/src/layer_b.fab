@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "crate_a:core_a" let crate_a_core_a
+
+@ public
+class Layer {
+    mut crate_a_core_a.Coeff coeff
+    mut crate_a_core_a.Act act
+}
+
+@ public
+fn run_layer(Layer l, i32 x) → i32 {
+    let i32 v ← crate_a_core_a.apply_coeff(l.coeff, x)
+
+    match l.act {
+        case crate_a_core_a.Act.Id {
+            return v
+        }
+        case crate_a_core_a.Act.Clamp let hi {
+            if v ≻ hi {
+                return hi
+            }
+
+            return v
+        }
+        case crate_a_core_a.Act.Scale let mul, add {
+            let wrapping<i32> p ← v * mul
+            let wrapping<i32> t ← p + add
+            return t ↦ i32
+        }
+    }
+}

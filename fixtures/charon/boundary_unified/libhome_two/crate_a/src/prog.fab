@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+enum Mode {
+    Fast,
+    Safe
+}
+
+@ public
+union Op {
+    Noop,
+    Add {
+        i32 f0
+    },
+    MulAdd {
+        i32 factor
+        i32 bias
+    }
+}
+
+@ public
+class Prog {
+    mut i32 base
+    mut i32 scale
+    mut Mode mode
+}
+
+@ public
+fn prog_score(Prog self_p, i32 x) → i32 {
+    let wrapping<i32> prod ← x * self_p.scale
+    let wrapping<i32> base_val ← self_p.base + prod
+    let i32 bv ← base_val ↦ i32
+
+    match self_p.mode {
+        case Mode.Fast {
+            return bv
+        }
+        case Mode.Safe {
+            if bv ≺ 0 {
+                return 0
+            }
+
+            return bv
+        }
+    }
+}
+
+@ public
+fn prog_bump_scale(mut Prog self_p, i32 delta) → void {
+    let wrapping<i32> next ← self_p.scale + delta
+    self_p.scale ← next ↦ i32
+}
+
+@ public
+fn helper_mix(i32 x, i32 y) → i32 {
+    let wrapping<i32> p ← x * 3
+    let wrapping<i32> t ← p + y
+    return t ↦ i32
+}
+
+@ public
+fn mismatch_fn(i32 a, i32 b) → i32 {
+    let wrapping<i32> d ← a - b
+    return d ↦ i32
+}

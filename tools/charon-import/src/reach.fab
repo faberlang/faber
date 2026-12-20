@@ -750,7 +750,7 @@ fn classify_global_entry(index.DeclEntry entry) → NodeClass {
 fn classify_boundary_entry(index.DeclEntry entry, boundary.BoundarySet ∪ none bs, mut ReachState state) → NodeClass ∪ none {
     if bs ≡ null or ¬ bs.active or entry.path.length() ≡ 0 then return null
 
-    let boundary.BoundaryMatch bm ← boundary.match_boundary_path(bs, entry.path)
+    let boundary.BoundaryMatch bm ← boundary.match_boundary_path_kind(bs, entry.path, entry.kind)
 
     if ¬ bm.is_boundary then return null
 
