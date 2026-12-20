@@ -827,7 +827,8 @@ impl ManagedCache {
             BlobStoreError::InvalidDigest(_)
             | BlobStoreError::LengthMismatch { .. }
             | BlobStoreError::DigestMismatch { .. }
-            | BlobStoreError::UnsafePath { .. } => Err(MaintenanceError::BlobStore(error)),
+            | BlobStoreError::UnsafePath { .. }
+            | BlobStoreError::Envelope(_) => Err(MaintenanceError::BlobStore(error)),
         }
     }
 

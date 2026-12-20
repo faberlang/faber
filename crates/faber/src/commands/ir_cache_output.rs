@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use radix::program::ir_cache::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobReadOutcome, BlobStore, PackageRouteKind, PayloadDigest,
-    PayloadEncoding, Sha256Hex, V2HeadRoute, V2Store,
+    PayloadEncoding, Sha256Hex, V2HeadRoute, V2Store, encode_v2_envelope,
 };
 use serde::{Deserialize, Serialize};
 
@@ -426,7 +426,7 @@ pub(super) fn try_load_verified_output(
         .map_err(|err| format!("invalid emitted output index JSON: {err}"))?;
     pointer.validate(&key.digest)?;
 
-    let blob_store = BlobStore::new(&outputs_root);
+    let blob_store = BlobStore::new_v2(&outputs_root);
     let record_bytes = match blob_store
         .read_verified(&pointer.record_blob_digest)
         .map_err(|err| err.to_string())?
@@ -492,14 +492,53 @@ pub(super) fn publish_emitted_output(
     key.verify_integrity()?;
     let outputs_root = outputs_store_root(cache_root);
 
+    let blob_store = BlobStore::new_v2(&outputs_root);
+    let mut prepared_files = Vec::with_capacity(files.len());
+    let mut file_records = Vec::with_capacity(files.len());
     let mut incoming_bytes = 0u64;
     for file in files {
         validate_relative_output_path(file.rel_path)?;
-        incoming_bytes = incoming_bytes.saturating_add(file.bytes.len() as u64);
+        // Opaque emitted bytes (for example `.wasm`) use `Bfab` as the binary blob envelope tag;
+        // verification always checks exact logical `byte_len` and SHA-256.
+        let digest = PayloadDigest::compute(file.bytes, PayloadEncoding::Bfab);
+        let prepared = encode_v2_envelope(file.bytes).map_err(|err| err.to_string())?;
+        if !matches!(blob_store.has_verified(&digest), Ok(true)) {
+            incoming_bytes = incoming_bytes.saturating_add(prepared.stored_len());
+        }
+        file_records.push(EmittedOutputFile {
+            rel_path: file.rel_path.to_owned(),
+            digest: digest.clone(),
+            unix_mode: file.unix_mode,
+        });
+        prepared_files.push((digest, prepared));
     }
-    if let Some(bundle) = bundle_stdout {
-        incoming_bytes = incoming_bytes.saturating_add(bundle.len() as u64);
+
+    let prepared_bundle = match bundle_stdout {
+        Some(bytes) => {
+            let digest = PayloadDigest::compute(bytes, PayloadEncoding::Text);
+            let prepared = encode_v2_envelope(bytes).map_err(|err| err.to_string())?;
+            if !matches!(blob_store.has_verified(&digest), Ok(true)) {
+                incoming_bytes = incoming_bytes.saturating_add(prepared.stored_len());
+            }
+            Some((digest, prepared))
+        }
+        None => None,
+    };
+
+    let record = EmittedOutputRecord::build(
+        key.clone(),
+        file_records,
+        prepared_bundle.as_ref().map(|(digest, _)| digest.clone()),
+        primary_rel_path.map(str::to_owned),
+    )?;
+    let record_json = serde_json::to_vec(&record)
+        .map_err(|err| format!("cannot serialize emitted output record: {err}"))?;
+    let record_blob_digest = PayloadDigest::compute(&record_json, PayloadEncoding::Text);
+    let prepared_record = encode_v2_envelope(&record_json).map_err(|err| err.to_string())?;
+    if !matches!(blob_store.has_verified(&record_blob_digest), Ok(true)) {
+        incoming_bytes = incoming_bytes.saturating_add(prepared_record.stored_len());
     }
+
     let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
     let protected_route = match key.options.route {
         PackageRouteKind::Build => V2HeadRoute::wasm_build(),
@@ -511,40 +550,18 @@ pub(super) fn publish_emitted_output(
         .reserve_budget(budget, incoming_bytes, &[protected_route])
         .map_err(|err| err.to_string())?;
 
-    let blob_store = BlobStore::new(&outputs_root);
-    let mut file_records = Vec::with_capacity(files.len());
-    for file in files {
-        // Opaque emitted bytes (for example `.wasm`) use `Bfab` as the binary blob envelope tag;
-        // verification always checks exact `byte_len` and SHA-256.
-        let (digest, _outcome) = blob_store
-            .publish_bytes(file.bytes, PayloadEncoding::Bfab)
+    for (digest, prepared) in &prepared_files {
+        blob_store
+            .publish_prepared_v2(digest, prepared)
             .map_err(|err| err.to_string())?;
-        file_records.push(EmittedOutputFile {
-            rel_path: file.rel_path.to_owned(),
-            digest,
-            unix_mode: file.unix_mode,
-        });
     }
-    let bundle_digest = match bundle_stdout {
-        Some(bytes) => {
-            let (digest, _outcome) = blob_store
-                .publish_bytes(bytes, PayloadEncoding::Text)
-                .map_err(|err| err.to_string())?;
-            Some(digest)
-        }
-        None => None,
-    };
-
-    let record = EmittedOutputRecord::build(
-        key.clone(),
-        file_records,
-        bundle_digest,
-        primary_rel_path.map(str::to_owned),
-    )?;
-    let record_json = serde_json::to_vec(&record)
-        .map_err(|err| format!("cannot serialize emitted output record: {err}"))?;
-    let (record_blob_digest, _outcome) = blob_store
-        .publish_bytes(&record_json, PayloadEncoding::Text)
+    if let Some((digest, prepared)) = &prepared_bundle {
+        blob_store
+            .publish_prepared_v2(digest, prepared)
+            .map_err(|err| err.to_string())?;
+    }
+    blob_store
+        .publish_prepared_v2(&record_blob_digest, &prepared_record)
         .map_err(|err| err.to_string())?;
 
     let pointer = OutputIndexPointer {
@@ -699,7 +716,7 @@ fn collect_output_index_entries(
     outputs_root: &Path,
 ) -> Result<Vec<OutputIndexEntry>, String> {
     let mut entries = Vec::new();
-    let blob_store = BlobStore::new(outputs_root);
+    let blob_store = BlobStore::new_v2(outputs_root);
     let read_dir =
         fs::read_dir(index_dir).map_err(|err| format!("read `{}`: {err}", index_dir.display()))?;
     for item in read_dir {

@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+mod blob_envelope;
 mod blob_store;
 mod combined_invalidation;
 mod comptime_reads;
@@ -52,6 +53,14 @@ mod transport_reuse;
 #[cfg(feature = "hir-fhir")]
 mod unit_reconstruct;
 
+pub use blob_envelope::{
+    BlobCodec, BlobEnvelopeError, BlobEnvelopeHeader, BlobEnvelopeLimits, BlobStorageFormat,
+    DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UNCOMPRESSED_BYTES, ENVELOPE_FLAGS_NONE,
+    ENVELOPE_HEADER_LEN, ENVELOPE_MAGIC, ENVELOPE_SCHEMA_VERSION, MAX_ZSTD_WINDOW_LOG,
+    MIN_COMPRESS_INPUT_BYTES, PreparedV2Blob, ZSTD_COMPRESSION_LEVEL, decode_v2_header,
+    decode_v2_to_vec, encode_v2_envelope, inspect_v2_envelope_file, stream_decode_v2_reader,
+    validate_v2_header_bounds,
+};
 pub use blob_store::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BlobMissReason, BlobPublishOutcome, BlobReadOutcome, BlobStore,
     BlobStoreError, BlobVerifyOutcome, TMP_DIR_NAME,
