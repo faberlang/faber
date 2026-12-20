@@ -10,15 +10,17 @@
 //! 1. Validated input (module source digest and validated HIR digest).
 //! 2. Imported nominal layouts digest (ordered struct fields, types, modifiers, visibility, enum
 //!    variants, shared `commune` fields, and type snapshot).
-//! 3. Direct imported-interface digests and resolved import bindings.
-//! 4. Helper inference policy (`infer_kernel_helpers`, derived from `DeviceMode`), kernel lowering
+//! 3. Imported callable parameter metadata digest (sorted callee `DefId`, declaration-order
+//!    optionality, transplanted parameter types / access markers, and default expressions).
+//! 4. Direct imported-interface digests and resolved import bindings.
+//! 5. Helper inference policy (`infer_kernel_helpers`, derived from `DeviceMode`), kernel lowering
 //!    mode, `air_lanes_as_host`, `no_fuse`, and extra lowering switches.
-//! 5. MIR wire schema version (schema 4) and producer/profile identity.
+//! 6. MIR wire schema version (schema 4) and producer/profile identity.
 //!
 //! Generic declarations (functions, structs, methods, enums), device/kernel units, eligible device
-//! helpers, tensor-edge-policy providers, CLI programs, imported function parameter overrides,
-//! AIR backward bundles, imported device interfaces, and unproven/omitted sidecars fail closed as
-//! ineligible and stay cold.
+//! helpers, tensor-edge-policy providers, CLI programs, uncanonicalizable imported function
+//! parameter metadata, AIR backward bundles, imported device interfaces, and unproven/omitted
+//! sidecars fail closed as ineligible and stay cold.
 //!
 //! Every cache lookup enforces three independent fail-closed gates before exposing bytes:
 //! 1. Exact `(module, ArtifactTier::Mir, tier_profile, derivation_key, metadata_digest)` match
@@ -63,6 +65,9 @@ const HOST_MIR_POLICY_DOMAIN_V2: &[u8] = b"faber.ir-cache.host-mir.policy.v2\0";
 const HOST_MIR_IMPORTS_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.imports.v1\0";
 #[cfg(feature = "package-mir")]
 const HOST_MIR_LAYOUTS_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.nominal-layouts.v1\0";
+#[cfg(feature = "package-mir")]
+const HOST_MIR_IMPORTED_PARAMS_DOMAIN_V1: &[u8] =
+    b"faber.ir-cache.host-mir.imported-function-params.v1\0";
 #[cfg(feature = "package-mir")]
 const HOST_MIR_HIR_DOMAIN_V1: &[u8] = b"faber.ir-cache.host-mir.validated-hir.v1\0";
 
@@ -273,7 +278,7 @@ pub enum HostMirIneligibilityReason {
     HasGenericDeclaration,
     /// Unit carries a CLI program requiring entry record/dispatch rewriting.
     HasCliProgram,
-    /// Unit carries transplanted imported callable parameter/default overrides.
+    /// Unit carries imported callable parameter metadata that cannot be canonicalized.
     HasImportedFunctionParams,
     /// Unit participates in AIR backward-bundle preparation or forward imports.
     HasAirBackwardBundle,
@@ -315,7 +320,7 @@ impl fmt::Display for HostMirIneligibilityReason {
                 f.write_str("unit carries a CLI program ineligible for plain-host MIR reuse")
             }
             Self::HasImportedFunctionParams => {
-                f.write_str("unit has imported callable parameter overrides")
+                f.write_str("unit has non-canonicalizable imported callable parameter metadata")
             }
             Self::HasAirBackwardBundle => {
                 f.write_str("unit participates in AIR backward-bundle lowering")
@@ -379,6 +384,9 @@ pub struct HostMirCacheKeyInputs {
     pub validated_hir_digest: Sha256Hex,
     /// Canonical SHA-256 digest over imported nominal layouts (fields, order, types, variants).
     pub imported_nominal_layouts_digest: Sha256Hex,
+    /// Canonical SHA-256 digest over imported callable parameter metadata (order, optionality,
+    /// transplanted parameter types / access markers, and default expressions).
+    pub imported_function_params_digest: Sha256Hex,
     /// Direct imported-interface digests keyed by canonical import binding/target key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub imported_interface_digests: BTreeMap<String, Sha256Hex>,
@@ -420,6 +428,9 @@ impl HostMirCacheKeyInputs {
             .map_err(HostMirCacheKeyError::Contract)?;
         self.imported_nominal_layouts_digest
             .validate("host_mir.imported_nominal_layouts_digest")
+            .map_err(HostMirCacheKeyError::Contract)?;
+        self.imported_function_params_digest
+            .validate("host_mir.imported_function_params_digest")
             .map_err(HostMirCacheKeyError::Contract)?;
         for (key, digest) in &self.imported_interface_digests {
             validate_field_non_empty("host_mir.imported_interface_digests.key", key)?;
@@ -553,6 +564,10 @@ impl HostMirCacheKey {
             "__nominal_layouts__={}",
             inputs.imported_nominal_layouts_digest.as_str()
         ));
+        stamp_digests.push(format!(
+            "__imported_function_params__={}",
+            inputs.imported_function_params_digest.as_str()
+        ));
         let portable_mir_stamp = radix_module::driver::portable_mir_freshness_stamp(
             inputs.source_digest.as_str(),
             &stamp_digests,
@@ -587,6 +602,10 @@ impl HostMirCacheKey {
         semantic_options.insert(
             "host_mir.imported_nominal_layouts_digest".to_owned(),
             inputs.imported_nominal_layouts_digest.as_str().to_owned(),
+        );
+        semantic_options.insert(
+            "host_mir.imported_function_params_digest".to_owned(),
+            inputs.imported_function_params_digest.as_str().to_owned(),
         );
         semantic_options.insert(
             "host_mir.resolved_imports_digest".to_owned(),
@@ -642,6 +661,7 @@ impl HostMirCacheKey {
         hash_len_prefixed_str(&mut hasher, inputs.source_digest.as_str());
         hash_len_prefixed_str(&mut hasher, inputs.validated_hir_digest.as_str());
         hash_len_prefixed_str(&mut hasher, inputs.imported_nominal_layouts_digest.as_str());
+        hash_len_prefixed_str(&mut hasher, inputs.imported_function_params_digest.as_str());
         hash_digest_map(&mut hasher, &inputs.imported_interface_digests);
         hash_len_prefixed_str(&mut hasher, resolved_imports_digest.as_str());
         hash_len_prefixed_str(&mut hasher, &portable_mir_stamp);
@@ -1733,8 +1753,127 @@ pub fn compute_imported_nominal_layouts_digest(
     Ok(Sha256Hex::from_hasher(hasher))
 }
 
+/// Compute a canonical SHA-256 digest over the imported callable parameter metadata consumed when
+/// lowering a local unit.
+///
+/// Entries are sorted by synthetic callee `DefId` while each callee's parameter slice stays in
+/// declaration order. Every field read by MIR call lowering is bound: parameter count,
+/// `optional`, transplanted `ty` (`TypeId`, peeled [`radix_types::AccessMarker`], payload
+/// `TypeId`, and serialized [`radix_types::Type`]), and full transplanted default expression
+/// ([`radix_module::hir::HirExpression`], including span and const/path references).
+///
+/// # Errors
+///
+/// Returns an error string when a parameter references a `TypeId` outside `types` or when
+/// canonical serialization fails (for example, non-finite float literals in a default).
+#[cfg(feature = "package-mir")]
+pub fn compute_imported_function_params_digest(
+    types: &radix_types::TypeTable,
+    imported_function_params: &std::collections::HashMap<
+        radix_types::DefId,
+        Vec<radix_mir_lower::lower::ImportedCallableParam>,
+    >,
+) -> Result<Sha256Hex, String> {
+    let mut entries: Vec<_> = imported_function_params.iter().collect();
+    entries.sort_unstable_by_key(|(def_id, _)| def_id.0);
+
+    let type_count = types.type_count();
+    let mut hasher = handroll::Sha256::new();
+    hasher.update(HOST_MIR_IMPORTED_PARAMS_DOMAIN_V1);
+    hasher.update(&(entries.len() as u64).to_be_bytes());
+    for (def_id, params) in entries {
+        hasher.update(&def_id.0.to_be_bytes());
+        hasher.update(&(params.len() as u64).to_be_bytes());
+        for param in params {
+            hasher.update(&[u8::from(param.optional)]);
+            match param.ty {
+                Some(ty_id) => {
+                    if (ty_id.0 as usize) >= type_count {
+                        return Err(format!(
+                            "imported param type id {} out of bounds (type_count={type_count})",
+                            ty_id.0
+                        ));
+                    }
+                    hasher.update(&[1]);
+                    hasher.update(&ty_id.0.to_be_bytes());
+                    let (marker, payload) = types.peel_access_marker(ty_id);
+                    let marker_tag = match marker {
+                        None => 0u8,
+                        Some(radix_types::AccessMarker::Ref) => 1u8,
+                        Some(radix_types::AccessMarker::Mut) => 2u8,
+                        Some(radix_types::AccessMarker::Own) => 3u8,
+                        Some(radix_types::AccessMarker::Copy) => 4u8,
+                    };
+                    hasher.update(&[marker_tag]);
+                    hasher.update(&payload.0.to_be_bytes());
+                    hash_type_json(&mut hasher, types.get(ty_id))?;
+                }
+                None => hasher.update(&[0]),
+            }
+            match &param.default {
+                Some(expr) => {
+                    check_default_expr_canonical(expr)?;
+                    hasher.update(&[1]);
+                    let expr_bytes = serde_json::to_vec(expr).map_err(|error| {
+                        format!("serialize imported param default expression: {error}")
+                    })?;
+                    hasher.update(&(expr_bytes.len() as u64).to_be_bytes());
+                    hasher.update(&expr_bytes);
+                }
+                None => hasher.update(&[0]),
+            }
+        }
+    }
+    Ok(Sha256Hex::from_hasher(hasher))
+}
+
+#[cfg(feature = "package-mir")]
+fn check_default_expr_canonical(expr: &radix_module::hir::HirExpression) -> Result<(), String> {
+    use radix_module::hir::visit::{HirVisitor, walk_expr};
+    use radix_module::hir::{HirExpression, HirExpressionKind, HirLiteral};
+
+    struct FiniteFloatCheck {
+        error: Option<&'static str>,
+    }
+
+    impl HirVisitor for FiniteFloatCheck {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.error.is_some() {
+                return;
+            }
+            if let HirExpressionKind::Literal(
+                HirLiteral::Float(value) | HirLiteral::FloatText { value, .. },
+            ) = &expr.kind
+                && !value.is_finite()
+            {
+                self.error = Some("non-finite float literal in imported param default");
+                return;
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut check = FiniteFloatCheck { error: None };
+    check.visit_expr(expr);
+    if let Some(err) = check.error {
+        return Err(err.to_owned());
+    }
+    Ok(())
+}
+
 #[cfg(feature = "package-mir")]
 fn hash_type_json(hasher: &mut handroll::Sha256, ty: &radix_types::Type) -> Result<(), String> {
+    if let radix_types::Type::Record(fields) = ty {
+        let mut items: Vec<(u32, u32)> = fields.iter().map(|(k, v)| (k.0, v.0)).collect();
+        items.sort_unstable();
+        hasher.update(b"record\0");
+        hasher.update(&(items.len() as u64).to_be_bytes());
+        for (k, v) in items {
+            hasher.update(&k.to_be_bytes());
+            hasher.update(&v.to_be_bytes());
+        }
+        return Ok(());
+    }
     let bytes = serde_json::to_vec(ty).map_err(|error| format!("serialize type: {error}"))?;
     hasher.update(&(bytes.len() as u64).to_be_bytes());
     hasher.update(&bytes);
