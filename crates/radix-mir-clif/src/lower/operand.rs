@@ -211,9 +211,6 @@ impl FunctionLower<'_, '_> {
         })?;
         let mut current = self.builder.use_var(variable);
         let mut current_rep = rep;
-        if self.is_packed_byte_list_slot(slot) && !place.projections.is_empty() {
-            return self.read_packed_byte_list_place(place, current);
-        }
         for projection in &place.projections {
             if current_rep == Rep::ByteRef {
                 let (MirProjection::Index(index) | MirProjection::ProvenIndex(index)) = projection
@@ -328,6 +325,20 @@ impl FunctionLower<'_, '_> {
                         .call_runtime(&abi::LIST_RANGE, &[current, index])?
                         .ok_or_else(|| Decline::new("list window result"))?;
                     current_rep = Rep::List;
+                    continue;
+                }
+            }
+            if let (
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index),
+                Rep::PackedBytes,
+            ) = (projection, current_rep)
+            {
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep == Rep::Tuple {
+                    current = self
+                        .call_runtime(&abi::PACKED_BYTE_LIST_RANGE, &[current, index])?
+                        .ok_or_else(|| Decline::new("packed byte list window result"))?;
+                    current_rep = Rep::PackedBytes;
                     continue;
                 }
             }
@@ -878,10 +889,11 @@ impl FunctionLower<'_, '_> {
         }
         let (handle, rep) = self.scalar(operand)?;
         let kind = match rep {
-            Rep::List => 0,
-            Rep::Text => 1,
+            Rep::List => abi::BYTE_LIST_CARRIER_LIST,
+            Rep::Text => abi::BYTE_LIST_CARRIER_TEXT,
             // A checked sized view is a `WINDOW` descriptor over its source's backing.
-            Rep::ByteView => 2,
+            Rep::ByteView => abi::BYTE_LIST_CARRIER_WINDOW,
+            Rep::PackedBytes => abi::BYTE_LIST_CARRIER_PACKED,
             _ => return Err(Decline::new("byte-list carrier source")),
         };
         let kind = self.builder.ins().iconst(types::I64, kind);

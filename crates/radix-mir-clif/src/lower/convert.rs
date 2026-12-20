@@ -1929,22 +1929,14 @@ impl FunctionLower<'_, '_> {
                 )
             }
             Seq::Retag { tag, capacity } => {
-                let tag = self.builder.ins().iconst(types::I32, tag);
-                let retagged = self
-                    .call_runtime(&abi::LIST_RETAG, &[value, tag])?
-                    .ok_or_else(|| Decline::new("retag result"))?;
-                let failed = self.over_capacity(
-                    value,
-                    capacity,
-                    Failure::Site {
-                        message: trap_text::LIST_TO_BOUNDED_FAILED,
-                        variant: "Failed",
-                        from: label::LIST,
-                        to: label::LIST,
-                    },
-                )?;
-                (retagged, failed, Rep::List)
+                self.sequence_retag(conversion, value, rep, tag, capacity)?
             }
+            Seq::Encode(8) => (
+                self.call_runtime(&abi::TEXT_ENCODE_PACKED, &[value])?
+                    .ok_or_else(|| Decline::new("encode result"))?,
+                None,
+                Rep::PackedBytes,
+            ),
             Seq::Encode(width) => {
                 let width = self.builder.ins().iconst(types::I32, i64::from(width));
                 (
@@ -1957,8 +1949,13 @@ impl FunctionLower<'_, '_> {
             Seq::Decode(mode) => {
                 let failure = decode_failure(mode);
                 let mode = self.builder.ins().iconst(types::I32, i64::from(mode));
+                let decode_sym = if rep == Rep::PackedBytes {
+                    &abi::PACKED_BYTE_LIST_DECODE
+                } else {
+                    &abi::LIST_DECODE
+                };
                 let decoded = self
-                    .call_runtime(&abi::LIST_DECODE, &[value, mode])?
+                    .call_runtime(decode_sym, &[value, mode])?
                     .ok_or_else(|| Decline::new("decode result"))?;
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let failed = self.builder.ins().icmp(IntCC::Equal, decoded, zero);
@@ -1969,66 +1966,29 @@ impl FunctionLower<'_, '_> {
                 signed,
                 float,
                 capacity,
-            } => {
-                let is_inf = width == 0;
-                let width = self.builder.ins().iconst(types::I32, i64::from(width));
-                let result = if is_inf {
-                    self.call_runtime(&abi::LIST_CONVERT_INF, &[value])?
-                } else if float {
-                    self.call_runtime(&abi::LIST_CONVERT_FLOAT, &[value, width])?
-                } else {
-                    let signed = self.builder.ins().iconst(types::I32, i64::from(signed));
-                    self.call_runtime(&abi::LIST_CONVERT_INTEGER, &[value, width, signed])?
-                }
-                .ok_or_else(|| Decline::new("numeric list result"))?;
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let mut failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
-                if let Some((over, _)) = self.over_capacity(
-                    value,
-                    capacity,
-                    Failure::Site {
-                        message: trap_text::LIST_TO_BOUNDED_FAILED,
-                        variant: "Failed",
-                        from: label::LIST,
-                        to: label::LIST,
-                    },
-                )? {
-                    failed = self.builder.ins().bor(failed, over);
-                }
-                let failure = if capacity.is_some() {
-                    Failure::Site {
-                        message: trap_text::LIST_TO_BOUNDED_FAILED,
-                        variant: "Failed",
-                        from: label::LIST,
-                        to: label::LIST,
-                    }
-                } else {
-                    Failure::conversion("Failed", "valor", "lista")
-                };
-                (result, Some((failed, failure)), Rep::List)
-            }
+            } => self.sequence_elements(conversion, value, rep, width, signed, float, capacity)?,
             Seq::Rewidth { from, to, kind } => {
-                self.sequence_rewidth(conversion, value, from, to, kind)?
+                self.sequence_rewidth(conversion, value, rep, from, to, kind)?
             }
             Seq::BoundedReinterpret {
                 width,
                 kind,
                 capacity,
             } => {
-                let (result, failure, rep) =
-                    self.sequence_rewidth(conversion, value, width, width, kind)?;
-                let (over, _) = self
-                    .over_capacity(
-                        value,
-                        Some(capacity),
-                        Failure::Site {
-                            message: trap_text::LIST_TO_BOUNDED_FAILED,
-                            variant: "Failed",
-                            from: label::LIST,
-                            to: label::LIST,
-                        },
-                    )?
-                    .ok_or_else(|| Decline::new("capacity"))?;
+                let (result, failure, out_rep) =
+                    self.sequence_rewidth(conversion, value, rep, width, width, kind)?;
+                let bound_failure = Failure::Site {
+                    message: trap_text::LIST_TO_BOUNDED_FAILED,
+                    variant: "Failed",
+                    from: label::LIST,
+                    to: label::LIST,
+                };
+                let (over, _) = if rep == Rep::PackedBytes {
+                    self.over_packed_capacity(value, Some(capacity), bound_failure)?
+                } else {
+                    self.over_capacity(value, Some(capacity), bound_failure)?
+                }
+                .ok_or_else(|| Decline::new("capacity"))?;
                 let (invalid, _) = failure.ok_or_else(|| Decline::new("regroup failure"))?;
                 let failed = self.builder.ins().bor(over, invalid);
                 (
@@ -2042,14 +2002,14 @@ impl FunctionLower<'_, '_> {
                             to: label::LIST,
                         },
                     )),
-                    rep,
+                    out_rep,
                 )
             }
             Seq::ReadScalar {
                 bytes,
                 signed,
                 float,
-            } => self.sequence_read_scalar(conversion, value, bytes, signed, float)?,
+            } => self.sequence_read_scalar(conversion, value, rep, bytes, signed, float)?,
             Seq::ViewReadScalar {
                 bytes,
                 signed,
@@ -2066,9 +2026,9 @@ impl FunctionLower<'_, '_> {
                 }
                 let size = self.static_byte_view_size(conversion, "byte view copy")?;
                 let copied = self
-                    .call_runtime(&abi::BYTE_VIEW_BYTES, &[value, size])?
+                    .call_runtime(&abi::BYTE_VIEW_PACKED_BYTES, &[value, size])?
                     .ok_or_else(|| Decline::new("byte view copy result"))?;
-                (copied, None, Rep::List)
+                (copied, None, Rep::PackedBytes)
             }
             Seq::WriteScalar { bytes, float } => {
                 self.sequence_write_scalar(conversion, value, bytes, float)?
@@ -2090,23 +2050,28 @@ impl FunctionLower<'_, '_> {
                 let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
                 let flags = self.builder.ins().iconst(types::I32, flags);
                 let encoded = self
-                    .call_runtime(&abi::LIST_ENCODE_BYTES, &[value, width, flags])?
+                    .call_runtime(&abi::PACKED_BYTE_LIST_ENCODE_BYTES, &[value, width, flags])?
                     .ok_or_else(|| Decline::new("list encode result"))?;
-                (encoded, None, Rep::List)
+                (encoded, None, Rep::PackedBytes)
             }
             Seq::InfBytes => {
                 let big = self.byte_order_flag(conversion, "inf encode without a byte order")?;
                 let big = self.builder.ins().iconst(types::I32, big);
                 let bytes = self
-                    .call_runtime(&abi::INF_TO_BYTES, &[value, big])?
+                    .call_runtime(&abi::INF_TO_PACKED_BYTES, &[value, big])?
                     .ok_or_else(|| Decline::new("inf byte write result"))?;
-                (bytes, None, Rep::List)
+                (bytes, None, Rep::PackedBytes)
             }
             Seq::BytesInf => {
                 let big = self.byte_order_flag(conversion, "inf read without a byte order")?;
                 let big = self.builder.ins().iconst(types::I32, big);
+                let sym = if rep == Rep::PackedBytes {
+                    &abi::INF_FROM_PACKED_BYTES
+                } else {
+                    &abi::INF_FROM_BYTES
+                };
                 let integer = self
-                    .call_runtime(&abi::INF_FROM_BYTES, &[value, big])?
+                    .call_runtime(sym, &[value, big])?
                     .ok_or_else(|| Decline::new("inf byte read result"))?;
                 (integer, None, Rep::Inf)
             }
@@ -2125,52 +2090,9 @@ impl FunctionLower<'_, '_> {
             }
             Seq::BoundText { capacity } => self.sequence_bound_text(conversion, value, capacity)?,
             Seq::Pack { capacity } => self.sequence_pack(conversion, value, capacity)?,
-            Seq::Copy { capacity } => {
-                let start = self.builder.ins().iconst(types::I64, 0);
-                let end = self.builder.ins().iconst(types::I64, i64::MAX);
-                let copied = self
-                    .call_runtime(&abi::LIST_SLICE, &[value, start, end])?
-                    .ok_or_else(|| Decline::new("copy result"))?;
-                let bounded_bytes_failure = matches!(
-                    resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                    Type::BoundedBytes { .. }
-                ) && matches!(
-                    resolve(
-                        self.state.input.types,
-                        conversion.source_ty.semantic_id()
-                    ),
-                    Type::Array(element) | Type::BoundedArray { element, .. }
-                        if matches!(
-                            resolve(self.state.input.types, *element),
-                            Type::Bits(BitsWidth::B8)
-                        )
-                );
-                let failure = if bounded_bytes_failure {
-                    Failure::Site {
-                        message: trap_text::BYTES_TO_BOUNDED_FAILED,
-                        variant: "Failed",
-                        from: "bytes",
-                        to: "bounded bytes",
-                    }
-                } else {
-                    Failure::Site {
-                        message: trap_text::LIST_TO_BOUNDED_FAILED,
-                        variant: "Failed",
-                        from: label::LIST,
-                        to: label::LIST,
-                    }
-                };
-                let failed = self.over_capacity(value, capacity, failure)?;
-                (copied, failed, Rep::List)
-            }
+            Seq::Copy { capacity } => self.sequence_copy(conversion, value, rep, capacity)?,
             Seq::RangedCopy { min, max } => {
-                let start = self.builder.ins().iconst(types::I64, 0);
-                let end = self.builder.ins().iconst(types::I64, i64::MAX);
-                let copied = self
-                    .call_runtime(&abi::LIST_SLICE, &[value, start, end])?
-                    .ok_or_else(|| Decline::new("copy result"))?;
-                let failed = self.outside_ranged_length(value, min, max)?;
-                (copied, failed, Rep::List)
+                self.sequence_ranged_copy(conversion, value, rep, min, max)?
             }
         };
         let converted = self.finish_conversion(converted, failed, recovery, want, region)?;
@@ -2201,20 +2123,28 @@ impl FunctionLower<'_, '_> {
                     .builder
                     .ins()
                     .iconst(types::I32, Self::pack_float_format(format));
-                self.call_runtime(&abi::COMPLEX_LIST_TO_BYTES, &[list, format, big])?
+                self.call_runtime(&abi::COMPLEX_LIST_TO_PACKED_BYTES, &[list, format, big])?
             }
             TensorBytes::Packed { .. } => {
                 let big = self
                     .byte_order_flag(conversion, "tensor byte conversion without a byte order")?;
                 let big = self.builder.ins().iconst(types::I32, big);
-                self.call_runtime(&abi::device::PACKED_TENSOR_TO_BYTES, &[tensor, big])?
+                let raw = self
+                    .call_runtime(&abi::device::PACKED_TENSOR_TO_BYTES, &[tensor, big])?
+                    .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
+                self.call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[raw])?
             }
             TensorBytes::Dense {
                 element,
                 bytes,
                 float,
                 wide,
-            } => self.dense_tensor_bytes_call(conversion, tensor, element, bytes, float, wide)?,
+            } => {
+                let raw = self
+                    .dense_tensor_bytes_call(conversion, tensor, element, bytes, float, wide)?
+                    .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
+                self.call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[raw])?
+            }
         }
         .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
         if complex {
@@ -2225,10 +2155,11 @@ impl FunctionLower<'_, '_> {
             };
             let failure =
                 self.complex_target_bound_failure(bytes, conversion.target_ty.semantic_id())?;
-            let result = self.finish_conversion(bytes, failure, recovery, Rep::List, region)?;
-            self.define_result(destination, Some(result), Rep::List)
+            let result =
+                self.finish_conversion(bytes, failure, recovery, Rep::PackedBytes, region)?;
+            self.define_result(destination, Some(result), Rep::PackedBytes)
         } else {
-            self.define_result(destination, Some(bytes), Rep::List)
+            self.define_result(destination, Some(bytes), Rep::PackedBytes)
         }
     }
 
@@ -2334,7 +2265,7 @@ impl FunctionLower<'_, '_> {
             _ => None,
         };
         let (bytes, rep) = self.scalar(argument)?;
-        if rep != Rep::List {
+        if !matches!(rep, Rep::PackedBytes | Rep::List) {
             return Err(Decline::new("tensor from bytes source"));
         }
         let big = match plan {
@@ -2361,8 +2292,13 @@ impl FunctionLower<'_, '_> {
                     .ins()
                     .iconst(types::I32, Self::pack_float_format(format));
                 let big = self.builder.ins().iconst(types::I32, big);
+                let sym = if rep == Rep::PackedBytes {
+                    &abi::COMPLEX_LIST_FROM_PACKED_BYTES
+                } else {
+                    &abi::COMPLEX_LIST_FROM_BYTES
+                };
                 let list = self
-                    .call_runtime(&abi::COMPLEX_LIST_FROM_BYTES, &[bytes, format, big])?
+                    .call_runtime(sym, &[bytes, format, big])?
                     .ok_or_else(|| Decline::new("complex tensor byte decoding result"))?;
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
@@ -2388,6 +2324,12 @@ impl FunctionLower<'_, '_> {
                 Some(self.builder.block_params(done)[0])
             }
             BytesTensor::Dense { kind, .. } => {
+                let bytes = if rep == Rep::PackedBytes {
+                    self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[bytes])?
+                        .ok_or_else(|| Decline::new("packed byte list expansion"))?
+                } else {
+                    bytes
+                };
                 let kind = self.builder.ins().iconst(types::I64, kind);
                 let flags = self.builder.ins().iconst(types::I32, big);
                 self.call_runtime(
@@ -2396,6 +2338,12 @@ impl FunctionLower<'_, '_> {
                 )?
             }
             BytesTensor::Packed { bits, signed } => {
+                let bytes = if rep == Rep::PackedBytes {
+                    self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[bytes])?
+                        .ok_or_else(|| Decline::new("packed byte list expansion"))?
+                } else {
+                    bytes
+                };
                 let bits = self.builder.ins().iconst(types::I64, i64::from(bits));
                 let signed = self.builder.ins().iconst(types::I32, i64::from(signed));
                 let big = self.builder.ins().iconst(types::I32, big);
@@ -2405,6 +2353,12 @@ impl FunctionLower<'_, '_> {
                 )?
             }
             BytesTensor::Record { element } => {
+                let bytes = if rep == Rep::PackedBytes {
+                    self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[bytes])?
+                        .ok_or_else(|| Decline::new("packed byte list expansion"))?
+                } else {
+                    bytes
+                };
                 let element = self.builder.ins().iconst(types::I64, i64::from(element.0));
                 self.call_runtime(
                     &abi::device::TENSOR_FROM_RECORD_BYTES,
@@ -2642,13 +2596,14 @@ impl FunctionLower<'_, '_> {
             ));
         }
         let (list, rep) = self.scalar(argument)?;
-        if rep != Rep::List {
+        if !matches!(rep, Rep::PackedBytes | Rep::List) {
             return Err(crate::lower::decline_not_yet!(
                 "byte_list_read_as_u64_from",
                 format!("byte list read as u64 from {rep:?}")
             ));
         }
-        let (bits, failure, _) = self.sequence_read_scalar(conversion, list, 8, false, false)?;
+        let (bits, failure, _) =
+            self.sequence_read_scalar(conversion, list, rep, 8, false, false)?;
         let bits = self.finish_conversion(bits, failure, None, Rep::Int, None)?;
         let exact = self.builder.ins().uextend(types::I128, bits);
         let (variable, _) = self.place_slot(destination)?;
@@ -3043,6 +2998,7 @@ impl FunctionLower<'_, '_> {
             (Some(operand), None) => Some(self.scalar(operand)?),
             _ => None,
         };
+        let target_rep = rep_of(self.state.input.types, conversion.target_ty)?;
         let list = self.unbox_open_list(value, conversion.target_ty)?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
@@ -3050,7 +3006,7 @@ impl FunctionLower<'_, '_> {
             list,
             Some((failed, Failure::conversion("Failed", "valor", "lista"))),
             recovery,
-            Rep::List,
+            target_rep,
             region,
         )?;
         self.builder.def_var(variable, converted);
@@ -3628,13 +3584,12 @@ impl FunctionLower<'_, '_> {
                 // decoding rejects every non-ASCII scalar without inspecting only the first one.
                 // Substitute a valid empty handle before the calls on absent/wrong-kind fields.
                 let bits = self.builder.ins().select(present, payload_bits, empty);
-                let width = self.builder.ins().iconst(types::I32, 8);
                 let encoded = self
-                    .call_runtime(&abi::TEXT_ENCODE, &[bits, width])?
+                    .call_runtime(&abi::TEXT_ENCODE_PACKED, &[bits])?
                     .ok_or_else(|| Decline::new("struct ascii encoding result"))?;
                 let mode = self.builder.ins().iconst(types::I32, 1);
                 let decoded = self
-                    .call_runtime(&abi::LIST_DECODE, &[encoded, mode])?
+                    .call_runtime(&abi::PACKED_BYTE_LIST_DECODE, &[encoded, mode])?
                     .ok_or_else(|| Decline::new("struct ascii validation result"))?;
                 let invalid = self.builder.ins().icmp(IntCC::Equal, decoded, zero_bits);
                 let invalid = self.builder.ins().band(invalid, present);
@@ -3952,10 +3907,19 @@ impl FunctionLower<'_, '_> {
         &mut self,
         conversion: &MirConversion,
         value: Value,
+        source_rep: Rep,
         from: u32,
         to: u32,
         kind: i64,
     ) -> Lowered<SequenceValue> {
+        let target_rep = rep_of(self.state.input.types, conversion.target_ty)?;
+        if source_rep == Rep::PackedBytes && target_rep == Rep::PackedBytes && from == 8 && to == 8
+        {
+            let cloned = self
+                .call_runtime(&abi::PACKED_BYTE_LIST_CLONE, &[value])?
+                .ok_or_else(|| Decline::new("packed byte list clone result"))?;
+            return Ok((cloned, None, Rep::PackedBytes));
+        }
         Ok({
             let big = if from == to {
                 0
@@ -3965,11 +3929,36 @@ impl FunctionLower<'_, '_> {
             let from = self.builder.ins().iconst(types::I32, i64::from(from));
             let to = self.builder.ins().iconst(types::I32, i64::from(to));
             let flags = self.builder.ins().iconst(types::I32, big | (kind << 1));
-            let regrouped = self
-                .call_runtime(&abi::LIST_REWIDTH, &[value, from, to, flags])?
-                .ok_or_else(|| Decline::new("regroup result"))?;
+            let regrouped = if source_rep == Rep::PackedBytes {
+                self.call_runtime(&abi::PACKED_BYTE_LIST_REWIDTH, &[value, to, flags])?
+            } else {
+                self.call_runtime(&abi::LIST_REWIDTH, &[value, from, to, flags])?
+            }
+            .ok_or_else(|| Decline::new("regroup result"))?;
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::Equal, regrouped, zero);
+            let (regrouped, out_rep) = if target_rep == Rep::PackedBytes {
+                let good = self.builder.create_block();
+                let bad = self.builder.create_block();
+                let done = self.builder.create_block();
+                self.builder.append_block_param(done, types::I64);
+                self.builder.ins().brif(failed, bad, &[], good, &[]);
+                self.builder.switch_to_block(good);
+                let packed = self
+                    .call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[regrouped])?
+                    .ok_or_else(|| Decline::new("packed rewidth result"))?;
+                self.builder
+                    .ins()
+                    .jump(done, &[cranelift_codegen::ir::BlockArg::Value(packed)]);
+                self.builder.switch_to_block(bad);
+                self.builder
+                    .ins()
+                    .jump(done, &[cranelift_codegen::ir::BlockArg::Value(zero)]);
+                self.builder.switch_to_block(done);
+                (self.builder.block_params(done)[0], Rep::PackedBytes)
+            } else {
+                (regrouped, Rep::List)
+            };
             (
                 regrouped,
                 Some((
@@ -3981,7 +3970,7 @@ impl FunctionLower<'_, '_> {
                         to: "bits list",
                     },
                 )),
-                Rep::List,
+                out_rep,
             )
         })
     }
@@ -3992,11 +3981,12 @@ impl FunctionLower<'_, '_> {
         &mut self,
         conversion: &MirConversion,
         value: Value,
+        source_rep: Rep,
         bytes: u32,
         signed: bool,
         float: bool,
     ) -> Lowered<SequenceValue> {
-        self.sequence_read_scalar_flags(conversion, value, bytes, signed, float, 0)
+        self.sequence_read_scalar_flags(conversion, value, source_rep, bytes, signed, float, 0)
     }
 
     fn sequence_view_read_scalar(
@@ -4166,6 +4156,9 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// Emit a packed byte-list length failure flag for an inclusive range.
+    /// (Implementation in `convert_bytes.rs`.)
+
     /// Emit a list-length failure flag for an inclusive range.
     pub(super) fn outside_ranged_length(
         &mut self,
@@ -4176,6 +4169,15 @@ impl FunctionLower<'_, '_> {
         let length = self
             .call_runtime(&abi::LIST_LEN, &[list])?
             .ok_or_else(|| Decline::new("length result"))?;
+        self.outside_ranged_from_length(length, min, max)
+    }
+
+    pub(super) fn outside_ranged_from_length(
+        &mut self,
+        length: Value,
+        min: u64,
+        max: Option<u64>,
+    ) -> Lowered<Option<(Value, Failure)>> {
         let below = if min > i64::MAX as u64 {
             Some(self.builder.ins().iconst(types::I8, 1))
         } else if min == 0 {
@@ -4209,6 +4211,9 @@ impl FunctionLower<'_, '_> {
             Failure::conversion("Failed", "lista", "ranged lista"),
         )))
     }
+
+    /// Emit a packed byte-list length failure flag for a literal bound; `None` means unbounded.
+    /// (Implementation in `convert_bytes.rs`.)
 
     /// Emit a list-length failure flag for a literal bound; `None` means an unbounded target.
     ///
@@ -5969,6 +5974,14 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
             MemberTest::Tag(abi::TAG_INS)
         }
         Type::Primitive(Primitive::String | Primitive::Ascii) => MemberTest::Tag(abi::TAG_TEXT),
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
+            MemberTest::Tag(abi::TAG_PACKED_BYTES)
+        }
+        Type::Array(element) | Type::BoundedArray { element, .. }
+            if matches!(resolve(table, *element), Type::Bits(BitsWidth::B8)) =>
+        {
+            MemberTest::Tag(abi::TAG_PACKED_BYTES)
+        }
         Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
         Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
         Type::Struct(def) => MemberTest::Struct(*def),
@@ -6246,9 +6259,9 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I64, i64::from(width.bits() / 8));
                 let be = self.words_big_endian(&conversion.params);
                 let sym = if width.is_wide() {
-                    &abi::BITS_WIDE_TO_B8_LIST
+                    &abi::BITS_WIDE_TO_PACKED_B8
                 } else {
-                    &abi::BITS_SMALL_TO_B8_LIST
+                    &abi::BITS_SMALL_TO_PACKED_B8
                 };
                 let list = self
                     .call_runtime(sym, &[raw_value, byte_count, be])?
@@ -6265,13 +6278,16 @@ impl FunctionLower<'_, '_> {
                 let words = if width.is_wide() {
                     let out = self.wide_dest_stack_addr(destination, width.bits_u16());
                     self.call_runtime(
-                        &abi::BITS_WIDE_FROM_B8_LIST,
+                        &abi::BITS_WIDE_FROM_PACKED_B8,
                         &[raw_value, byte_count, be, out],
                     )?
                     .ok_or_else(|| Decline::new("words from b8 list result"))?
                 } else {
-                    self.call_runtime(&abi::BITS_SMALL_FROM_B8_LIST, &[raw_value, byte_count, be])?
-                        .ok_or_else(|| Decline::new("words from b8 list result"))?
+                    self.call_runtime(
+                        &abi::BITS_SMALL_FROM_PACKED_B8,
+                        &[raw_value, byte_count, be],
+                    )?
+                    .ok_or_else(|| Decline::new("words from b8 list result"))?
                 };
                 let status = self.parse_status()?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
@@ -6332,7 +6348,7 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I64, i64::from(width.bits() / 8));
                 let be = self.words_big_endian(&conversion.params);
                 let list = self
-                    .call_runtime(&abi::LIST_BITS_TO_B8_LIST, &[raw_value, byte_count, be])?
+                    .call_runtime(&abi::LIST_BITS_TO_PACKED_B8, &[raw_value, byte_count, be])?
                     .ok_or_else(|| Decline::new("list words to b8 list result"))?;
                 self.builder.def_var(variable, list);
                 Ok(())
@@ -6344,7 +6360,7 @@ impl FunctionLower<'_, '_> {
                     .iconst(types::I64, i64::from(width.bits() / 8));
                 let be = self.words_big_endian(&conversion.params);
                 let list = self
-                    .call_runtime(&abi::B8_LIST_TO_LIST_BITS, &[raw_value, byte_count, be])?
+                    .call_runtime(&abi::PACKED_B8_TO_LIST_BITS, &[raw_value, byte_count, be])?
                     .ok_or_else(|| Decline::new("b8 list to list words result"))?;
                 let status = self.parse_status()?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
@@ -6578,7 +6594,7 @@ impl FunctionLower<'_, '_> {
             PagesPlan::PagesToB8List => {
                 let be = self.words_big_endian(&conversion.params);
                 let list = self
-                    .call_runtime(&abi::PAGES_TO_B8_LIST, &[raw_value, be])?
+                    .call_runtime(&abi::PAGES_TO_PACKED_B8, &[raw_value, be])?
                     .ok_or_else(|| Decline::new("pages to b8 list result"))?;
                 self.builder.def_var(variable, list);
                 Ok(())
@@ -6587,7 +6603,7 @@ impl FunctionLower<'_, '_> {
                 let count = self.builder.ins().iconst(types::I64, n as i64);
                 let be = self.words_big_endian(&conversion.params);
                 let pages = self
-                    .call_runtime(&abi::PAGES_FROM_B8_LIST, &[raw_value, count, be])?
+                    .call_runtime(&abi::PAGES_FROM_PACKED_B8, &[raw_value, count, be])?
                     .ok_or_else(|| Decline::new("pages from b8 list result"))?;
                 let status = self.parse_status()?;
                 let zero = self.builder.ins().iconst(types::I32, 0);

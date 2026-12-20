@@ -61,15 +61,15 @@ fn byte_list_carrier_param_rep_classification() {
         super::carrier_param_rep(&types, mode, radix_mir::MirType::semantic(id)).unwrap()
     };
     assert_eq!(rep(MirParamMode::Ref, immutable_ref), Rep::ByteRef);
-    // Owned and mutable references keep the list representation; immutable bounded
+    // Owned and mutable references keep the packed byte representation; immutable bounded
     // byte references share the two-word `ByteRef` carrier with unbounded ones.
-    assert_eq!(rep(MirParamMode::Owned, byte_list), Rep::List);
+    assert_eq!(rep(MirParamMode::Owned, byte_list), Rep::PackedBytes);
     assert_eq!(rep(MirParamMode::Ref, byte_list), Rep::ByteRef);
-    assert_eq!(rep(MirParamMode::MutRef, mutable_ref), Rep::List);
-    assert_eq!(rep(MirParamMode::Ref, mutable_ref), Rep::List);
-    assert_eq!(rep(MirParamMode::Move, byte_list), Rep::List);
+    assert_eq!(rep(MirParamMode::MutRef, mutable_ref), Rep::PackedBytes);
+    assert_eq!(rep(MirParamMode::Ref, mutable_ref), Rep::PackedBytes);
+    assert_eq!(rep(MirParamMode::Move, byte_list), Rep::PackedBytes);
     assert_eq!(rep(MirParamMode::Ref, bounded_ref), Rep::ByteRef);
-    assert_eq!(rep(MirParamMode::Owned, _bounded), Rep::List);
+    assert_eq!(rep(MirParamMode::Owned, _bounded), Rep::PackedBytes);
     // Non-`b8` element lists and scalar referents never become carriers.
     assert_eq!(rep(MirParamMode::Ref, wide_list), Rep::List);
     assert_eq!(rep(MirParamMode::Ref, scalar_ref), Rep::Bits(BitsWidth::B8));
@@ -114,7 +114,7 @@ fn byte_list_carrier_function_value_formals_match_direct_representations() {
     for (id, expected) in [
         (shapes[1], Rep::ByteRef),
         (shapes[2], Rep::ByteRef),
-        (shapes[3], Rep::List),
+        (shapes[3], Rep::PackedBytes),
         (shapes[6], Rep::ByteRef),
     ] {
         let formal = ParamType {
@@ -206,7 +206,161 @@ mod execution {
     ) {
         std::process::exit(92)
     }
-    thread_local! { static LISTS: std::cell::RefCell<Vec<Box<Vec<i64>>>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    thread_local! {
+        static LISTS: std::cell::RefCell<Vec<Box<Vec<i64>>>> = const { std::cell::RefCell::new(Vec::new()) };
+        static PACKED: std::cell::RefCell<Vec<Box<StubPacked>>> = const { std::cell::RefCell::new(Vec::new()) };
+        static PACKED_BUFS: std::cell::RefCell<Vec<Box<[u8]>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    #[repr(C)]
+    struct StubPacked {
+        items: *mut u8,
+        len: usize,
+        cap: usize,
+    }
+    unsafe fn packed_slice<'a>(handle: i64) -> &'a [u8] {
+        let header = unsafe { &*(handle as *const StubPacked) };
+        unsafe { std::slice::from_raw_parts(header.items, header.len) }
+    }
+    fn alloc_packed(bytes: &[u8]) -> i64 {
+        let cap = bytes.len().max(8);
+        let mut backing = vec![0_u8; cap].into_boxed_slice();
+        backing[..bytes.len()].copy_from_slice(bytes);
+        let items = backing.as_mut_ptr();
+        PACKED_BUFS.with(|bufs| bufs.borrow_mut().push(backing));
+        PACKED.with(|lists| {
+            let mut header = Box::new(StubPacked {
+                items,
+                len: bytes.len(),
+                cap,
+            });
+            let ptr = (&mut *header as *mut StubPacked) as i64;
+            lists.borrow_mut().push(header);
+            ptr
+        })
+    }
+    unsafe extern "C" fn packed_new(_: *const c_void) -> i64 {
+        alloc_packed(&[])
+    }
+    unsafe extern "C" fn packed_with_capacity(_: *const c_void, cap: i64) -> i64 {
+        let cap = usize::try_from(cap).unwrap_or(0).max(8);
+        let mut backing = vec![0_u8; cap].into_boxed_slice();
+        let items = backing.as_mut_ptr();
+        PACKED_BUFS.with(|bufs| bufs.borrow_mut().push(backing));
+        PACKED.with(|lists| {
+            let mut header = Box::new(StubPacked { items, len: 0, cap });
+            let ptr = (&mut *header as *mut StubPacked) as i64;
+            lists.borrow_mut().push(header);
+            ptr
+        })
+    }
+    unsafe extern "C" fn packed_push(_: *const c_void, ptr: *mut StubPacked, byte: i8) {
+        let header = unsafe { &mut *ptr };
+        if header.len == header.cap {
+            let new_cap = header.cap.max(8) * 2;
+            let mut backing = vec![0_u8; new_cap].into_boxed_slice();
+            let old = unsafe { std::slice::from_raw_parts(header.items, header.len) };
+            backing[..header.len].copy_from_slice(old);
+            header.items = backing.as_mut_ptr();
+            header.cap = new_cap;
+            PACKED_BUFS.with(|bufs| bufs.borrow_mut().push(backing));
+        }
+        unsafe { *header.items.add(header.len) = byte as u8 };
+        header.len += 1;
+    }
+    unsafe extern "C" fn packed_len(_: *const c_void, ptr: *const StubPacked) -> i64 {
+        unsafe { (*ptr).len as i64 }
+    }
+    unsafe extern "C" fn packed_get(_: *const c_void, ptr: *const StubPacked, index: i64) -> i64 {
+        let bytes = unsafe { packed_slice(ptr as i64) };
+        match usize::try_from(index).ok().and_then(|i| bytes.get(i)) {
+            Some(b) => i64::from(*b),
+            None => std::process::exit(91),
+        }
+    }
+    unsafe extern "C" fn packed_get_opt(
+        _: *const c_void,
+        ptr: *const StubPacked,
+        index: i64,
+    ) -> i64 {
+        let bytes = unsafe { packed_slice(ptr as i64) };
+        match usize::try_from(index).ok().and_then(|i| bytes.get(i)) {
+            Some(b) => i64::from(*b),
+            None => 0,
+        }
+    }
+    unsafe extern "C" fn packed_from_list(_: *const c_void, list: *const Vec<i64>) -> i64 {
+        let bytes: Vec<u8> = unsafe { &*list }.iter().map(|v| *v as u8).collect();
+        alloc_packed(&bytes)
+    }
+    unsafe extern "C" fn packed_to_list(arena: *const c_void, ptr: *const StubPacked) -> i64 {
+        let bytes = unsafe { packed_slice(ptr as i64) };
+        let list = unsafe { list_new(arena) };
+        unsafe { &mut *(list as *mut Vec<i64>) }.extend(bytes.iter().map(|b| i64::from(*b)));
+        list
+    }
+    unsafe extern "C" fn packed_decode(_: *const c_void, ptr: *const StubPacked, mode: i32) -> i64 {
+        assert_eq!(unsafe { packed_slice(ptr as i64) }, b"hello");
+        assert_eq!(mode, 8);
+        note_helper(2048);
+        777
+    }
+    unsafe extern "C" fn packed_to_text(_: *const c_void, ptr: *const StubPacked, _: i32) -> i64 {
+        assert_eq!(unsafe { packed_slice(ptr as i64) }, &[1, 2, 3]);
+        777
+    }
+    unsafe extern "C" fn packed_slice_carrier(
+        _: *const c_void,
+        kind: i64,
+        handle: i64,
+        start: i64,
+        end: i64,
+    ) -> i64 {
+        assert_eq!(unsafe { text_bytes(kind, handle) }, b"hello");
+        let bit = match (start, end) {
+            (1, 4) => 4,
+            (0, 2) => 32,
+            (3, 5) => 64,
+            (2, 5) => 128,
+            (0, i64::MAX) => 1024,
+            _ => panic!("bad slice"),
+        };
+        note_helper(bit);
+        if bit == 1024 {
+            alloc_packed(b"hello")
+        } else {
+            alloc_packed(&[])
+        }
+    }
+    unsafe extern "C" fn packed_reversed_carrier(_: *const c_void, kind: i64, handle: i64) -> i64 {
+        if kind == 1 {
+            assert_eq!(unsafe { text_bytes(kind, handle) }, b"hello");
+            note_helper(256);
+            return alloc_packed(&[]);
+        }
+        assert_eq!(kind, abi::BYTE_LIST_CARRIER_PACKED);
+        let bytes: Vec<u8> = unsafe { packed_slice(handle) }
+            .iter()
+            .copied()
+            .rev()
+            .collect();
+        alloc_packed(&bytes)
+    }
+    unsafe extern "C" fn packed_sorted_carrier(_: *const c_void, kind: i64, handle: i64) -> i64 {
+        assert_eq!(unsafe { text_bytes(kind, handle) }, b"hello");
+        note_helper(8);
+        alloc_packed(&[])
+    }
+    unsafe extern "C" fn packed_appended_carrier(
+        _: *const c_void,
+        kind: i64,
+        handle: i64,
+        byte: i64,
+    ) -> i64 {
+        assert_eq!(unsafe { text_bytes(kind, handle) }, b"hello");
+        assert_eq!(byte, i64::from(b'e'));
+        note_helper(16);
+        alloc_packed(&[])
+    }
     unsafe extern "C" fn list_new(_: *const c_void) -> i64 {
         LISTS.with(|lists| {
             let mut list = Box::new(Vec::new());
@@ -230,6 +384,13 @@ mod execution {
             TEXT_GET_CALLED.with(|called| called.set(true));
             return i64::from(bytes[index as usize]);
         }
+        if kind == abi::BYTE_LIST_CARRIER_PACKED {
+            let bytes = unsafe { packed_slice(handle) };
+            return match usize::try_from(index).ok().and_then(|i| bytes.get(i)) {
+                Some(value) => i64::from(*value),
+                None => std::process::exit(91),
+            };
+        }
         assert_eq!(kind, 0);
         let list = unsafe { &*(handle as *const Vec<i64>) };
         match usize::try_from(index).ok().and_then(|i| list.get(i)) {
@@ -242,6 +403,16 @@ mod execution {
             assert_eq!(unsafe { text_bytes(kind, handle) }, b"hello");
             assert_eq!(index, 99);
             note_helper(512);
+            return 0;
+        }
+        if kind == abi::BYTE_LIST_CARRIER_PACKED {
+            let bytes = unsafe { packed_slice(handle) };
+            assert!(
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|i| bytes.get(i))
+                    .is_none()
+            );
             return 0;
         }
         assert_eq!(kind, 0);
@@ -291,6 +462,14 @@ mod execution {
             assert_eq!(bytes, b"\x07\0\0\0\0\0\0\0");
             return 7;
         }
+        if kind == abi::BYTE_LIST_CARRIER_PACKED {
+            let bytes = unsafe { packed_slice(handle) };
+            return bytes
+                .iter()
+                .take(8)
+                .enumerate()
+                .fold(0_i64, |v, (i, byte)| v | (i64::from(*byte) << (8 * i)));
+        }
         assert_eq!(kind, 0);
         let list = unsafe { &*(handle as *const Vec<i64>) };
         list.iter()
@@ -316,7 +495,10 @@ mod execution {
         1
     }
     unsafe extern "C" fn byte_len(_: *const c_void, kind: i64, handle: i64) -> i64 {
-        if kind == 0 {
+        if kind == abi::BYTE_LIST_CARRIER_PACKED {
+            assert_ne!(handle, 0);
+            unsafe { (*(handle as *const StubPacked)).len as i64 }
+        } else if kind == 0 {
             assert_ne!(handle, 0);
             (unsafe { &*(handle as *const Vec<i64>) }).len() as i64
         } else {
@@ -527,6 +709,50 @@ mod execution {
             (abi::BYTE_LIST_SORTED.name, byte_sorted as *const u8),
             (abi::BYTE_LIST_APPENDED.name, byte_appended as *const u8),
             (abi::BYTE_LIST_READ_SCALAR.name, byte_read as *const u8),
+            (abi::PACKED_BYTE_LIST_NEW.name, packed_new as *const u8),
+            (
+                abi::PACKED_BYTE_LIST_WITH_CAPACITY.name,
+                packed_with_capacity as *const u8,
+            ),
+            (abi::PACKED_BYTE_LIST_PUSH.name, packed_push as *const u8),
+            (abi::PACKED_BYTE_LIST_LEN.name, packed_len as *const u8),
+            (abi::PACKED_BYTE_LIST_GET.name, packed_get as *const u8),
+            (
+                abi::PACKED_BYTE_LIST_GET_OPT.name,
+                packed_get_opt as *const u8,
+            ),
+            (
+                abi::PACKED_BYTE_LIST_FROM_LIST.name,
+                packed_from_list as *const u8,
+            ),
+            (
+                abi::PACKED_BYTE_LIST_TO_LIST.name,
+                packed_to_list as *const u8,
+            ),
+            (
+                abi::PACKED_BYTE_LIST_DECODE.name,
+                packed_decode as *const u8,
+            ),
+            (
+                abi::PACKED_BYTE_LIST_TO_TEXT.name,
+                packed_to_text as *const u8,
+            ),
+            (
+                abi::BYTE_LIST_SLICE_PACKED.name,
+                packed_slice_carrier as *const u8,
+            ),
+            (
+                abi::BYTE_LIST_REVERSED_PACKED.name,
+                packed_reversed_carrier as *const u8,
+            ),
+            (
+                abi::BYTE_LIST_SORTED_PACKED.name,
+                packed_sorted_carrier as *const u8,
+            ),
+            (
+                abi::BYTE_LIST_APPENDED_PACKED.name,
+                packed_appended_carrier as *const u8,
+            ),
             (abi::TEXT_FROM_LIST.name, text_from_list as *const u8),
             (abi::SERMO_OPEN.name, open_console as *const u8),
             (abi::SERMO_SEND.name, send_text as *const u8),
@@ -1860,7 +2086,6 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         protocol: ProtocolState::default(),
         wide_stack_slots: Default::default(),
         scalar_pairs: Default::default(),
-        packed_byte_lists: FxHashSet::default(),
     };
     assert_eq!(
         lower.element_bits(word, Rep::ByteRef).unwrap_err().shape,

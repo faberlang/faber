@@ -115,7 +115,7 @@ impl FunctionLower<'_, '_> {
             self.call_runtime(&abi::device::TENSOR_DUPLICATE, &[value])?
         } else if matches!(
             rep,
-            Rep::List | Rep::Record | Rep::Map | Rep::Set | Rep::Opt
+            Rep::List | Rep::PackedBytes | Rep::Record | Rep::Map | Rep::Set | Rep::Opt
         ) {
             let tag = self
                 .builder

@@ -1200,10 +1200,15 @@ impl FunctionLower<'_, '_> {
         self.publish_tensors();
         self.builder.ins().call(reference, &values);
         let (variable, slot_rep) = self.place_slot(destination)?;
-        if slot_rep != Rep::List {
+        let result = if slot_rep == Rep::PackedBytes {
+            self.call_runtime(&abi::PACKED_BYTE_LIST_FROM_LIST, &[list])?
+                .ok_or_else(|| Decline::new("packed byte cursor stream result"))?
+        } else if slot_rep == Rep::List {
+            list
+        } else {
             return Err(Decline::new("cursor stream destination"));
-        }
-        self.define_slot(variable, list);
+        };
+        self.define_slot(variable, result);
         Ok(())
     }
 
@@ -2830,7 +2835,13 @@ impl FunctionLower<'_, '_> {
                 self.coerce_call_operand(arg, value, have, want, param_tys.get(index).copied())?;
             let value = if matches!(
                 want,
-                Rep::List | Rep::Record | Rep::Map | Rep::Set | Rep::Opt | Rep::Tuple
+                Rep::List
+                    | Rep::PackedBytes
+                    | Rep::Record
+                    | Rep::Map
+                    | Rep::Set
+                    | Rep::Opt
+                    | Rep::Tuple
             ) {
                 let tag = self
                     .builder
@@ -2951,12 +2962,19 @@ impl FunctionLower<'_, '_> {
             .collect()
     }
 
-    /// Unbox an open-data (`value`/`json`) box into a typed runtime list, returning a nullable
-    /// `*mut List` (null when the box is absent, not a list, or contains a mismatched element).
+    /// Unbox an open-data (`value`/`json`) box into a typed runtime list or packed byte list,
+    /// returning a nullable pointer (null when absent, not a list, or mismatched element).
     pub(super) fn unbox_open_list(&mut self, value: Value, target_ty: MirType) -> Lowered<Value> {
-        let (Type::Array(element) | Type::BoundedArray { element, .. }) =
-            resolve(self.state.input.types, target_ty.semantic_id())
-        else {
+        let resolved = resolve(self.state.input.types, target_ty.semantic_id());
+        if matches!(
+            resolved,
+            Type::Primitive(radix_types::Primitive::Bytes) | Type::BoundedBytes { .. }
+        ) {
+            return self
+                .call_runtime(&abi::DYN_PACKED_BYTES, &[value])?
+                .ok_or_else(|| Decline::new("open packed bytes result"));
+        }
+        let (Type::Array(element) | Type::BoundedArray { element, .. }) = resolved else {
             return Err(Decline::new("open list target"));
         };
         match resolve(self.state.input.types, *element) {
@@ -2964,8 +2982,8 @@ impl FunctionLower<'_, '_> {
                 .call_runtime(&abi::DYN_LIST, &[value])?
                 .ok_or_else(|| Decline::new("open list result")),
             Type::Bits(radix_types::BitsWidth::B8) => self
-                .call_runtime(&abi::DYN_BYTES, &[value])?
-                .ok_or_else(|| Decline::new("open bytes result")),
+                .call_runtime(&abi::DYN_PACKED_BYTES, &[value])?
+                .ok_or_else(|| Decline::new("open packed bytes result")),
             Type::Struct(def) => {
                 let name = self
                     .state
@@ -3051,7 +3069,7 @@ impl FunctionLower<'_, '_> {
         param_ty: Option<MirType>,
     ) -> Lowered<Value> {
         if have == Rep::Opt
-            && matches!(want, Rep::List | Rep::Map)
+            && matches!(want, Rep::List | Rep::PackedBytes | Rep::Map)
             && let Some(target_ty) = param_ty
             && self.operand_type(arg).is_ok_and(|source| {
                 matches!(
@@ -3060,7 +3078,7 @@ impl FunctionLower<'_, '_> {
                 )
             })
         {
-            let unboxed = if want == Rep::List {
+            let unboxed = if matches!(want, Rep::List | Rep::PackedBytes) {
                 self.unbox_open_list(value, target_ty)?
             } else {
                 self.unbox_open_map(value, target_ty)?
