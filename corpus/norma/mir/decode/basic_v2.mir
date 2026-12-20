@@ -1,0 +1,1109 @@
++++ sexp mir
+(
+  mir
+  (schema 2)
+  (
+    program
+    (
+      (
+        functions
+        (
+          (
+            (
+              blocks
+              (
+                (
+                  (id 0)
+                  (span ((end 149) (start 30)))
+                  (
+                    statements
+                    (
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Local (newtype 1)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 0)
+                                    (
+                                      kind
+                                      (
+                                        Operand
+                                        (
+                                          newtype
+                                          (
+                                            Constant
+                                            (newtype (Int (newtype +0)))
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 53) (start 52)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 53) (start 52)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Local (newtype 2)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 1)
+                                    (
+                                      kind
+                                      (
+                                        Operand
+                                        (
+                                          newtype
+                                          (
+                                            Constant
+                                            (newtype (Int (newtype +0)))
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 70) (start 69)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 70) (start 69)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Local (newtype 3)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 2)
+                                    (
+                                      kind
+                                      (
+                                        Operand
+                                        (
+                                          newtype
+                                          (
+                                            Place
+                                            (
+                                              newtype
+                                              (
+                                                (
+                                                  base
+                                                  (Local (newtype 0))
+                                                )
+                                                (projections ())
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 76) (start 75)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 76) (start 75)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Local (newtype 4)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 3)
+                                    (
+                                      kind
+                                      (
+                                        Operand
+                                        (
+                                          newtype
+                                          (
+                                            Constant
+                                            (newtype (Int (newtype +1)))
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 125) (start 124)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 125) (start 124)))
+                      )
+                    )
+                  )
+                  (
+                    terminator
+                    (
+                      (kind (Goto (newtype 1)))
+                      (span ((end 125) (start 124)))
+                    )
+                  )
+                )
+                (
+                  (id 1)
+                  (span ((end 125) (start 124)))
+                  (
+                    statements
+                    (
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Temp (newtype 0)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 4)
+                                    (
+                                      kind
+                                      (
+                                        Binary
+                                        (
+                                          struct
+                                          (
+                                            (
+                                              lhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 2)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                            (op Lt)
+                                            (
+                                              rhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 3)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 125) (start 124)))
+                                    (ty ((layout #nil) (semantic 3)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 125) (start 124)))
+                      )
+                    )
+                  )
+                  (
+                    terminator
+                    (
+                      (
+                        kind
+                        (
+                          Branch
+                          (
+                            struct
+                            (
+                              (condition (Temp (newtype 0)))
+                              (else_block 4)
+                              (then_block 2)
+                            )
+                          )
+                        )
+                      )
+                      (span ((end 125) (start 124)))
+                    )
+                  )
+                )
+                (
+                  (id 2)
+                  (span ((end 131) (start 100)))
+                  (
+                    statements
+                    (
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Temp (newtype 1)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 5)
+                                    (
+                                      kind
+                                      (
+                                        Binary
+                                        (
+                                          struct
+                                          (
+                                            (
+                                              lhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 1)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                            (op Lt)
+                                            (
+                                              rhs
+                                              (
+                                                Constant
+                                                (
+                                                  newtype
+                                                  (Int (newtype +10))
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 99) (start 89)))
+                                    (ty ((layout #nil) (semantic 3)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 99) (start 89)))
+                      )
+                    )
+                  )
+                  (
+                    terminator
+                    (
+                      (
+                        kind
+                        (
+                          Branch
+                          (
+                            struct
+                            (
+                              (condition (Temp (newtype 1)))
+                              (else_block 4)
+                              (then_block 5)
+                            )
+                          )
+                        )
+                      )
+                      (span ((end 99) (start 89)))
+                    )
+                  )
+                )
+                (
+                  (id 3)
+                  (span ((end 125) (start 124)))
+                  (
+                    statements
+                    (
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Temp (newtype 4)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 8)
+                                    (
+                                      kind
+                                      (
+                                        Binary
+                                        (
+                                          struct
+                                          (
+                                            (
+                                              lhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 2)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                            (op Add)
+                                            (
+                                              rhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 4)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 125) (start 124)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 125) (start 124)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Local (newtype 2)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 9)
+                                    (
+                                      kind
+                                      (
+                                        Operand
+                                        (newtype (Temp (newtype 4)))
+                                      )
+                                    )
+                                    (span ((end 125) (start 124)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 125) (start 124)))
+                      )
+                    )
+                  )
+                  (
+                    terminator
+                    (
+                      (kind (Goto (newtype 1)))
+                      (span ((end 125) (start 124)))
+                    )
+                  )
+                )
+                (
+                  (id 4)
+                  (span ((end 125) (start 124)))
+                  (statements ())
+                  (
+                    terminator
+                    (
+                      (
+                        kind
+                        (
+                          Return
+                          (
+                            newtype
+                            (
+                              Place
+                              (
+                                newtype
+                                (
+                                  (base (Local (newtype 1)))
+                                  (projections ())
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                      (span ((end 147) (start 137)))
+                    )
+                  )
+                )
+                (
+                  (id 5)
+                  (span ((end 131) (start 100)))
+                  (
+                    statements
+                    (
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Temp (newtype 2)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 6)
+                                    (
+                                      kind
+                                      (
+                                        Binary
+                                        (
+                                          struct
+                                          (
+                                            (
+                                              lhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 1)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                            (op Add)
+                                            (
+                                              rhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 2)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 125) (start 118)))
+                                    (ty ((layout #nil) (semantic 34)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 125) (start 118)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            RuntimeCall
+                            (
+                              struct
+                              (
+                                (
+                                  call
+                                  (
+                                    (args ((Temp (newtype 2))))
+                                    (
+                                      intrinsic
+                                      (
+                                        Convert
+                                        (
+                                          newtype
+                                          (
+                                            (flavor Runtime)
+                                            (params ())
+                                            (recovery #nil)
+                                            (recovery_block #nil)
+                                            (
+                                              source_ty
+                                              (
+                                                (layout #nil)
+                                                (semantic 34)
+                                              )
+                                            )
+                                            (
+                                              store
+                                              (
+                                                (inferred_from #nil)
+                                                (inferred_text #nil)
+                                                (kind Assignment)
+                                                (slot 5)
+                                              )
+                                            )
+                                            (struct_defaults ())
+                                            (
+                                              target_ty
+                                              (
+                                                (layout #nil)
+                                                (semantic 1)
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (
+                                      return_ty
+                                      ((layout #nil) (semantic 1))
+                                    )
+                                  )
+                                )
+                                (
+                                  destination
+                                  (
+                                    (base (Temp (newtype 3)))
+                                    (projections ())
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 125) (start 118)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Local (newtype 1)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 7)
+                                    (
+                                      kind
+                                      (
+                                        Operand
+                                        (newtype (Temp (newtype 3)))
+                                      )
+                                    )
+                                    (span ((end 125) (start 118)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 125) (start 118)))
+                      )
+                    )
+                  )
+                  (
+                    terminator
+                    (
+                      (kind (Goto (newtype 3)))
+                      (span ((end 125) (start 124)))
+                    )
+                  )
+                )
+              )
+            )
+            (error_ty #nil)
+            (id 0)
+            (is_arena #false)
+            (is_async #false)
+            (is_generator #false)
+            (
+              locals
+              (
+                (
+                  (id 0)
+                  (mutable #false)
+                  (name 3)
+                  (span ((end 20) (start 15)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+                (
+                  (id 1)
+                  (mutable #true)
+                  (name 5)
+                  (span ((end 53) (start 36)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+                (
+                  (id 2)
+                  (mutable #true)
+                  (name 9)
+                  (span ((end 125) (start 124)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+                (
+                  (id 3)
+                  (mutable #false)
+                  (name #nil)
+                  (span ((end 125) (start 124)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+                (
+                  (id 4)
+                  (mutable #false)
+                  (name #nil)
+                  (span ((end 125) (start 124)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+              )
+            )
+            (name 1)
+            (
+              params
+              (
+                (
+                  (local 0)
+                  (mode Owned)
+                  (name 3)
+                  (span ((end 20) (start 15)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+              )
+            )
+            (return_ty ((layout #nil) (semantic 1)))
+            (shader_stage #nil)
+            (source 4096)
+            (span ((end 149) (start 0)))
+            (
+              temps
+              (
+                (
+                  (id 0)
+                  (span ((end 125) (start 124)))
+                  (ty ((layout #nil) (semantic 3)))
+                )
+                (
+                  (id 1)
+                  (span ((end 99) (start 89)))
+                  (ty ((layout #nil) (semantic 3)))
+                )
+                (
+                  (id 2)
+                  (span ((end 125) (start 118)))
+                  (ty ((layout #nil) (semantic 34)))
+                )
+                (
+                  (id 3)
+                  (span ((end 125) (start 118)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+                (
+                  (id 4)
+                  (span ((end 125) (start 124)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+              )
+            )
+          )
+          (
+            (
+              blocks
+              (
+                (
+                  (id 0)
+                  (span ((end 212) (start 156)))
+                  (
+                    statements
+                    (
+                      (
+                        (
+                          kind
+                          (
+                            Call
+                            (
+                              struct
+                              (
+                                (
+                                  args
+                                  (
+                                    (
+                                      Constant
+                                      (newtype (Int (newtype +6)))
+                                    )
+                                  )
+                                )
+                                (
+                                  callee
+                                  (
+                                    Definition
+                                    (
+                                      struct
+                                      ((source 4096) (type_args ()))
+                                    )
+                                  )
+                                )
+                                (
+                                  destination
+                                  (
+                                    (base (Temp (newtype 0)))
+                                    (projections ())
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 190) (start 176)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Local (newtype 0)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 0)
+                                    (
+                                      kind
+                                      (
+                                        Operand
+                                        (newtype (Temp (newtype 0)))
+                                      )
+                                    )
+                                    (span ((end 190) (start 176)))
+                                    (ty ((layout #nil) (semantic 1)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 190) (start 176)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            Assign
+                            (
+                              struct
+                              (
+                                (
+                                  place
+                                  (
+                                    (base (Temp (newtype 1)))
+                                    (projections ())
+                                  )
+                                )
+                                (
+                                  value
+                                  (
+                                    (id 1)
+                                    (
+                                      kind
+                                      (
+                                        Binary
+                                        (
+                                          struct
+                                          (
+                                            (
+                                              lhs
+                                              (
+                                                Place
+                                                (
+                                                  newtype
+                                                  (
+                                                    (
+                                                      base
+                                                      (
+                                                        Local
+                                                        (newtype 0)
+                                                      )
+                                                    )
+                                                    (projections ())
+                                                  )
+                                                )
+                                              )
+                                            )
+                                            (op Eq)
+                                            (
+                                              rhs
+                                              (
+                                                Constant
+                                                (
+                                                  newtype
+                                                  (Int (newtype +10))
+                                                )
+                                              )
+                                            )
+                                          )
+                                        )
+                                      )
+                                    )
+                                    (span ((end 210) (start 202)))
+                                    (ty ((layout #nil) (semantic 3)))
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 210) (start 202)))
+                      )
+                      (
+                        (
+                          kind
+                          (
+                            RuntimeCall
+                            (
+                              struct
+                              (
+                                (
+                                  call
+                                  (
+                                    (args ((Temp (newtype 1))))
+                                    (intrinsic Assert)
+                                    (
+                                      return_ty
+                                      ((layout #nil) (semantic 5))
+                                    )
+                                  )
+                                )
+                                (destination #nil)
+                              )
+                            )
+                          )
+                        )
+                        (span ((end 210) (start 208)))
+                      )
+                    )
+                  )
+                  (
+                    terminator
+                    (
+                      (kind (Return (newtype #nil)))
+                      (span ((end 212) (start 156)))
+                    )
+                  )
+                )
+              )
+            )
+            (error_ty #nil)
+            (id 1)
+            (is_arena #false)
+            (is_async #false)
+            (is_generator #false)
+            (
+              locals
+              (
+                (
+                  (id 0)
+                  (mutable #false)
+                  (name 13)
+                  (span ((end 190) (start 162)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+              )
+            )
+            (name #nil)
+            (params ())
+            (return_ty ((layout #nil) (semantic 5)))
+            (shader_stage #nil)
+            (source #nil)
+            (span ((end 212) (start 156)))
+            (
+              temps
+              (
+                (
+                  (id 0)
+                  (span ((end 190) (start 176)))
+                  (ty ((layout #nil) (semantic 1)))
+                )
+                (
+                  (id 1)
+                  (span ((end 210) (start 202)))
+                  (ty ((layout #nil) (semantic 3)))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+)

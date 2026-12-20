@@ -1,0 +1,455 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical typed MIR program model matching crates/radix-mir/src/nodes.rs.
+#
+# Covers functions, params, locals, temps, blocks, statements, terminators,
+# values, operands, places, projections, constants, callees, runtime calls,
+# conversions, and aggregates.
+import from "norma:mir/types"
+
+@ public
+enum MirParamMode {
+    Owned,
+    Ref,
+    MutRef,
+    Move,
+    Lane,
+    LaneInherited
+}
+
+@ public
+class MirProgram {
+    let list<MirFunction> functions
+}
+
+@ public
+class MirFunction {
+    let int id
+    let int ∪ none source
+    let int ∪ none name
+    let list<MirParam> params
+    let list<MirLocal> locals
+    let list<MirTemp> temps
+    let list<MirBlock> blocks
+    let types.MirTypeRef return_ty
+    let types.MirTypeRef ∪ none error_ty
+    let bool is_async
+    let bool is_generator
+    let bool is_arena
+    let string ∪ none shader_stage
+    let types.MirSpan span
+}
+
+@ public
+class MirParam {
+    let int local
+    let int ∪ none name
+    let types.MirTypeRef ty
+    let MirParamMode mode
+    let types.MirSpan span
+}
+
+@ public
+class MirLocal {
+    let int id
+    let int ∪ none name
+    let types.MirTypeRef ty
+    let bool mutable
+    let types.MirSpan span
+}
+
+@ public
+class MirTemp {
+    let int id
+    let types.MirTypeRef ty
+    let types.MirSpan span
+}
+
+@ public
+class MirBlock {
+    let int id
+    let list<MirStatement> statements
+    let MirTerminator terminator
+    let types.MirSpan span
+}
+
+@ public
+class MirStatement {
+    let MirStatementKind kind
+    let types.MirSpan span
+}
+
+@ public
+union MirStatementKind {
+    Assign {
+        MirPlace place
+        MirValue value
+    },
+    Call {
+        MirPlace ∪ none destination
+        MirCallee callee
+        list<MirOperand> args
+    },
+    RuntimeCall {
+        MirPlace ∪ none destination
+        MirRuntimeCall call
+    },
+    Construct {
+        MirPlace destination
+        MirAggregate aggregate
+    }
+}
+
+@ public
+class MirTerminator {
+    let MirTerminatorKind kind
+    let types.MirSpan span
+}
+
+@ public
+class MirSwitchCase {
+    let MirConstant value
+    let int target
+}
+
+@ public
+union MirTerminatorKind {
+    Return {
+        MirOperand ∪ none value
+    },
+    ReturnError {
+        MirOperand value
+    },
+    TryCall {
+        MirPlace ∪ none destination
+        MirCallee callee
+        list<MirOperand> args
+        int ok_block
+        MirPlace error_place
+        int error_block
+    },
+    Goto {
+        int target
+    },
+    Branch {
+        MirOperand condition
+        int then_block
+        int else_block
+    },
+    Switch {
+        MirOperand value
+        list<MirSwitchCase> cases
+        int default_block
+    },
+    Unreachable
+}
+
+@ public
+class MirValue {
+    let int id
+    let MirValueKind kind
+    let types.MirTypeRef ty
+    let types.MirSpan span
+}
+
+@ public
+union MirValueKind {
+    Operand {
+        MirOperand operand
+    },
+    Closure {
+        int function
+        MirOperand environment
+        int environment_id
+    },
+    Unary {
+        string op
+        MirOperand operand
+    },
+    Binary {
+        string op
+        string ∪ none word_width
+        MirOperand lhs
+        MirOperand rhs
+    },
+    Option {
+        MirOptionOp op
+    },
+    TensorExtent {
+        MirOperand tensor
+        int axis
+    }
+}
+
+@ public
+union MirOptionOp {
+    None,
+    Some {
+        MirOperand value
+    },
+    IsNil {
+        MirOperand value
+    },
+    IsNotNil {
+        MirOperand value
+    },
+    Unwrap {
+        MirOperand value
+        string mode
+    },
+    Coalesce {
+        MirOperand value
+        MirOperand fallback
+    },
+    Chain {
+        MirOperand base
+        MirOptionChainLink link
+    }
+}
+
+@ public
+union MirOptionChainLink {
+    Field {
+        int symbol
+    },
+    VariantField {
+        int variant
+        int field
+    },
+    Index {
+        MirOperand operand
+    },
+    Call {
+        MirCallee callee
+        list<MirOperand> args
+    }
+}
+
+@ public
+union MirOperand {
+    Place {
+        MirPlace place
+    },
+    Temp {
+        int id
+    },
+    Value {
+        int id
+    },
+    Constant {
+        MirConstant value
+    }
+}
+
+@ public
+class MirPlace {
+    let MirPlaceBase base
+    let list<MirProjection> projections
+}
+
+@ public
+union MirPlaceBase {
+    Local {
+        int id
+    },
+    Temp {
+        int id
+    }
+}
+
+@ public
+union MirProjection {
+    Field {
+        int symbol
+    },
+    VariantField {
+        int variant
+        int field
+    },
+    ClosureCapture {
+        int environment
+        int source
+    },
+    SharedCell,
+    Index {
+        MirOperand operand
+    },
+    ProvenIndex {
+        MirOperand operand
+    },
+    VectorLane {
+        int lane
+    },
+    MatrixCell {
+        int row
+        int column
+    },
+    ComplexPart {
+        string part
+    }
+}
+
+@ public
+union MirConstant {
+    Int {
+        string text
+    },
+    UInt {
+        string text
+    },
+    Float {
+        string bits
+    },
+    String {
+        int symbol
+    },
+    Ascii {
+        int symbol
+    },
+    Bool {
+        bool value
+    },
+    Nil,
+    Unit,
+    Bytes {
+        list<int> octets
+    },
+    Regex {
+        int pattern
+        int ∪ none flags
+    },
+    Function {
+        int id
+    },
+    ShapeSize {
+        int shape
+        string ∪ none axis
+    },
+    Magnus {
+        string digits
+    },
+    Decimal {
+        string carrier
+        int bits
+        int scale
+    },
+    Rational {
+        string numerator
+        string denominator
+    }
+}
+
+@ public
+union MirCallee {
+    Function {
+        int id
+    },
+    Definition {
+        int source
+        list<types.MirTypeRef> type_args
+    },
+    Closure {
+        int function
+        MirOperand environment
+        int environment_id
+    },
+    Value {
+        MirOperand operand
+    }
+}
+
+@ public
+class MirConversion {
+    let string flavor
+    let types.MirTypeRef source_ty
+    let types.MirTypeRef target_ty
+    let list<int> params
+    let MirOperand ∪ none recovery
+    let int ∪ none recovery_block
+    let list<MirOperand> default_operands
+    let list<int> default_symbols
+}
+
+@ public
+class MirRuntimeCall {
+    let string intrinsic_tag
+    let list<MirOperand> args
+    let types.MirTypeRef return_ty
+    let MirConversion ∪ none conversion
+    let int ∪ none referenced_function
+    let list<types.MirTypeRef> type_refs
+    let list<int> index_refs
+    let list<int> symbol_refs
+    let list<MirOperand> extra_operands
+}
+
+@ public
+class MirAggregate {
+    let string kind_tag
+    let int ∪ none definition
+    let int ∪ none environment
+    let bool interval_inclusive
+    let types.MirTypeRef ty
+    let list<MirAggregateEntry> fields
+}
+
+@ public
+union MirAggregateEntry {
+    Ordered {
+        MirOperand value
+        bool spread
+    },
+    Named {
+        int name
+        MirOperand value
+    },
+    Keyed {
+        MirOperand key
+        MirOperand value
+    }
+}
+
+@ public
+fn param_mode_name(MirParamMode mode) → string {
+    match mode {
+        case MirParamMode.Owned then return "owned"
+        case MirParamMode.Ref then return "ref"
+        case MirParamMode.MutRef then return "mut-ref"
+        case MirParamMode.Move then return "move"
+        case MirParamMode.Lane then return "lane"
+        case MirParamMode.LaneInherited then return "lane-inherited"
+    }
+}
+
+@ public
+fn terminator_kind_name(MirTerminatorKind kind) → string {
+    match kind {
+        case Return let ? then return "return"
+        case ReturnError let ? then return "return_error"
+        case TryCall let ?, ?, ?, ?, ?, ? then return "try_call"
+        case Goto let ? then return "goto"
+        case Branch let ?, ?, ? then return "branch"
+        case Switch let ?, ?, ? then return "switch"
+        case Unreachable then return "unreachable"
+    }
+}
+
+@ public
+fn find_function(MirProgram program, int id) → MirFunction ∪ none {
+    for from program.functions let func {
+        if func.id ≡ id then return func
+    }
+
+    return null
+}
+
+@ public
+fn find_block(MirFunction func, int id) → MirBlock ∪ none {
+    for from func.blocks let blk {
+        if blk.id ≡ id then return blk
+    }
+
+    return null
+}

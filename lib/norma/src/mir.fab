@@ -1,0 +1,134 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical schema-2 (bare MirProgram) and schema-4 (self-contained arena)
+# MIR facade: S-expression decoder, structural/arena/cycle validator, and
+# cross-module package resolution.
+#
+# Public import: import from "faber:mir" let mir (or "norma:mir")
+# Depends on: norma:mir/{types,ir,arena,decode,validate,package},
+#             norma:ir/{document,wire,package}, norma:sexp
+import from "norma:mir/types" public let types
+import from "norma:mir/ir" public let ir
+import from "norma:mir/arena" public let arena
+import from "norma:mir/decode" let decoder
+import from "norma:mir/validate" let validator
+import from "norma:mir/package" public let package
+
+@ public
+const int SCHEMA_VERSION = 2
+
+@ public
+const int ARENA_SCHEMA_VERSION = 4
+
+@ public
+fn default_limits() → types.MirLimits {
+    return types.default_limits()
+}
+
+@ public
+fn decode(string text) → arena.MirDocument ⇥ types.CodecError {
+    return decoder.decode(text)
+}
+
+@ public
+fn decode_bounded(list<b8> raw, types.MirLimits limits) → arena.MirDocument ⇥ types.CodecError {
+    return decoder.decode_bounded(raw, limits)
+}
+
+@ public
+fn decode_program(string text) → ir.MirProgram ⇥ types.CodecError {
+    return decoder.decode_program(text)
+}
+
+@ public
+fn decode_program_bounded(list<b8> raw, types.MirLimits limits) → ir.MirProgram ⇥ types.CodecError {
+    return decoder.decode_program_bounded(raw, limits)
+}
+
+@ public
+fn decode_arena(string text) → arena.ArenaDocument ⇥ types.CodecError {
+    return decoder.decode_arena(text)
+}
+
+@ public
+fn decode_arena_bounded(list<b8> raw, types.MirLimits limits) → arena.ArenaDocument ⇥ types.CodecError {
+    return decoder.decode_arena_bounded(raw, limits)
+}
+
+@ public
+fn validate(arena.MirDocument doc) → list<validator.ValidationError> {
+    return validator.validate(doc)
+}
+
+@ public
+fn validate_program(ir.MirProgram program) → list<validator.ValidationError> {
+    return validator.validate_program(program)
+}
+
+@ public
+fn validate_arena(arena.ArenaDocument doc) → list<validator.ValidationError> {
+    return validator.validate_arena(doc)
+}
+
+@ public
+fn validate_proof(arena.MirDocument doc) → validator.ValidatedMir ⇥ list<validator.ValidationError> {
+    return validator.validate_proof(doc)
+}
+
+@ public
+fn decode_validated(string text) → validator.ValidatedMir ⇥ string {
+    let arena.MirDocument doc
+
+    do {
+        doc ← decoder.decode(text)
+    }
+    catch err {
+        throw types.format_codec_error(err)
+    }
+
+    let list<validator.ValidationError> errs ← validator.validate(doc)
+
+    if errs.length() ≻ 0 then throw validator.format_error(errs[0])
+
+    return validator.ValidatedMir { document ← doc }
+}
+
+@ public
+fn decode_validated_bounded(list<b8> raw, types.MirLimits limits) → validator.ValidatedMir ⇥ string {
+    let arena.MirDocument doc
+
+    do {
+        doc ← decoder.decode_bounded(raw, limits)
+    }
+    catch err {
+        throw types.format_codec_error(err)
+    }
+
+    let list<validator.ValidationError> errs ← validator.validate(doc)
+
+    if errs.length() ≻ 0 then throw validator.format_error(errs[0])
+
+    return validator.ValidatedMir { document ← doc }
+}
+
+@ public
+fn error_name(validator.ValidationError err) → string {
+    return validator.error_name(err)
+}
+
+@ public
+fn format_error(validator.ValidationError err) → string {
+    return validator.format_error(err)
+}
+
+@ public
+fn codec_error_name(types.CodecError err) → string {
+    return types.codec_error_name(err)
+}
+
+@ public
+fn format_codec_error(types.CodecError err) → string {
+    return types.format_codec_error(err)
+}
