@@ -858,7 +858,7 @@ fn source_edit_invalidates_warm_cache_and_serves_updated_document() {
 }
 
 #[test]
-fn warning_bearing_build_is_not_published() {
+fn warning_bearing_build_publishes_and_replays_exact_warnings() {
     let dir = tempfile::tempdir().unwrap();
     let pkg = dir.path().join("pkg");
     let src = pkg.join("src");
@@ -877,21 +877,178 @@ fn warning_bearing_build_is_not_published() {
     fs::create_dir_all(&plugin_dir).unwrap();
     write_wasm_plugin(&plugin_dir, &MockPluginOpts::default());
 
-    let counts_path = dir.path().join("warn.json");
-    let out = faber_cmd(&plugin_dir)
+    let bypass_out = faber_cmd(&plugin_dir)
         .env(IR_CACHE_ENV, "1")
-        .env(PHASE_COUNTS_ENV, &counts_path)
+        .env(IR_CACHE_BYPASS_ENV, "1")
         .args(["emit", "--target", "wasm", "--package"])
         .arg(&pkg)
         .output()
         .unwrap();
-    assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("warning"));
+    assert!(bypass_out.status.success());
+    assert!(!bypass_out.stderr.is_empty());
     assert!(!cache_root(&pkg).join("head.json").exists());
-    let counts = read_counts(&counts_path);
-    assert_eq!(counts["ir_cache"]["enabled"], true);
-    assert_eq!(counts["ir_cache"]["generations_published"], 0);
-    assert_eq!(counts["ir_cache"]["exact_hits"], 0);
+
+    let cold_counts = dir.path().join("warn-cold.json");
+    let cold_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &cold_counts)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(cold_out.status.success());
+    assert_eq!(cold_out.stdout, bypass_out.stdout);
+    assert_eq!(cold_out.stderr, bypass_out.stderr);
+    assert!(cache_root(&pkg).join("head.json").exists());
+    let cold = read_counts(&cold_counts);
+    assert_eq!(cold["ir_cache"]["enabled"], true);
+    assert_eq!(cold["ir_cache"]["generations_published"], 1);
+    assert_eq!(cold["ir_cache"]["exact_hits"], 0);
+
+    let warm_counts = dir.path().join("warn-warm.json");
+    let warm_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &warm_counts)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(warm_out.status.success());
+    assert_eq!(warm_out.stdout, bypass_out.stdout);
+    assert_eq!(warm_out.stderr, bypass_out.stderr);
+    let warm = read_counts(&warm_counts);
+    assert_eq!(warm["ir_cache"]["exact_hits"], 1);
+    assert_eq!(warm["preflight"]["analyses"], 0);
+    assert_eq!(warm["prepare"]["analyses"], 0);
+}
+
+#[test]
+fn w0046_warning_bearing_exact_hit_incremental_skip_and_corrupt_replay_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let src = pkg.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        pkg.join("faber.toml"),
+        "[package]\nname = \"w0046pkg\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[check]\ncomplexity-budget = 0\n",
+    )
+    .unwrap();
+    let shared_src = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int n) → int {\n  if n ≻ 0 { return n + 1 }\n  if n ≺ 0 { return n - 1 }\n  return 2\n}\n";
+    let left_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn left_val() → int { return shared.base(2) + 1 }\n";
+    let right_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base(3) + 3 }\n";
+    let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"./left\" let left\nimport from \"./right\" let right\nimport from \"norma:console\" let console\nmain {\n  let int total ← left.left_val() + right.right_val()\n  console.print(\"§\"(total))\n}\n";
+    fs::write(src.join("shared.fab"), shared_src).unwrap();
+    fs::write(src.join("left.fab"), left_src).unwrap();
+    fs::write(src.join("right.fab"), right_src).unwrap();
+    fs::write(src.join("main.fab"), main_src).unwrap();
+
+    let plugin_dir = dir.path().join("bin");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    write_wasm_plugin(&plugin_dir, &MockPluginOpts::default());
+
+    let clean_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(IR_CACHE_BYPASS_ENV, "1")
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(clean_out.status.success());
+    assert!(String::from_utf8_lossy(&clean_out.stderr).contains("W0046"));
+
+    // Cold populate publishes warning-bearing generation with replay blob.
+    let cold_counts = dir.path().join("w0046-cold.json");
+    let cold_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &cold_counts)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(cold_out.status.success());
+    assert_eq!(cold_out.stderr, clean_out.stderr);
+    assert_eq!(cold_out.stdout, clean_out.stdout);
+    let cold = read_counts(&cold_counts);
+    assert_eq!(cold["ir_cache"]["generations_published"], 1);
+
+    // Warm exact hit replays W0046 identically with zero analyses.
+    let warm_counts = dir.path().join("w0046-warm.json");
+    let warm_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &warm_counts)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(warm_out.status.success());
+    assert_eq!(warm_out.stderr, clean_out.stderr);
+    assert_eq!(warm_out.stdout, clean_out.stdout);
+    let warm = read_counts(&warm_counts);
+    assert_eq!(warm["ir_cache"]["exact_hits"], 1);
+    assert_eq!(warm["preflight"]["analyses"], 0);
+    assert_eq!(warm["prepare"]["analyses"], 0);
+
+    // Corrupt replay blob -> fails closed to cold analysis with byte-identical warnings.
+    let store = radix::program::ir_cache::GenerationStore::new(cache_root(&pkg));
+    let pinned = store.open_pinned_generation().unwrap().unwrap();
+    let meta = radix::program::ir_cache::load_validated_package_metadata(&pinned).unwrap();
+    let replay_digest = meta
+        .admission_record
+        .diagnostic_replay_digest
+        .clone()
+        .expect("diagnostic replay digest persisted");
+    drop(pinned);
+    let shard = &replay_digest.sha256.as_str()[..2];
+    let blob_path = cache_root(&pkg)
+        .join("blobs")
+        .join(shard)
+        .join(format!("{}.blob", replay_digest.sha256));
+    fs::write(&blob_path, b"corrupt-replay").unwrap();
+
+    let recover_counts = dir.path().join("w0046-recover.json");
+    let recover_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &recover_counts)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(recover_out.status.success());
+    assert_eq!(recover_out.stderr, clean_out.stderr);
+    assert_eq!(recover_out.stdout, clean_out.stdout);
+    let recover = read_counts(&recover_counts);
+    assert_eq!(recover["ir_cache"]["exact_hits"], 0);
+    assert_eq!(recover["ir_cache"]["exact_misses"], 1);
+    assert_eq!(recover["ir_cache"]["generations_published"], 1);
+
+    // Incremental skipped unit: edit body of right.fab (clean sibling) while shared.fab stays
+    // unchanged with W0046.
+    fs::write(
+        src.join("right.fab"),
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"./shared\" let shared\n@ public\nfn right_val() → int { return shared.base(4) + 5 }\n",
+    )
+    .unwrap();
+    let clean_inc = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(IR_CACHE_BYPASS_ENV, "1")
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(clean_inc.status.success());
+    assert!(String::from_utf8_lossy(&clean_inc.stderr).contains("W0046"));
+
+    let inc_counts = dir.path().join("w0046-inc.json");
+    let inc_out = faber_cmd(&plugin_dir)
+        .env(IR_CACHE_ENV, "1")
+        .env(PHASE_COUNTS_ENV, &inc_counts)
+        .args(["emit", "--target", "wasm", "--package"])
+        .arg(&pkg)
+        .output()
+        .unwrap();
+    assert!(inc_out.status.success());
+    assert_eq!(inc_out.stdout, clean_inc.stdout);
+    assert_eq!(inc_out.stderr, clean_inc.stderr);
 }
 
 #[test]

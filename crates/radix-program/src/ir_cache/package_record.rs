@@ -26,6 +26,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::diagnostic_replay::DiagnosticReplayRecord;
 use super::frontend_skip::{FrontendSkipLibraryFacts, FrontendSkipModuleEvidence};
 use super::transport_reuse::TransportReuseEvidence;
 use super::{
@@ -37,7 +38,7 @@ use super::{
     PayloadEncoding, PinnedGeneration, ProviderCarriageMode, STORE_SCHEMA_VERSION, Sha256Hex,
     StoreContractError, TierPolicy, TierProfile, WASM_TARGET_NAME, WholePackageBuildOutcome,
     WholePackageMissReason, WholePackagePublishEligibility, WholePackageReuseRequest,
-    evaluate_publish_eligibility, hash_len_prefixed_str, validate_non_empty_field,
+    evaluate_publish_eligibility_with_replay, hash_len_prefixed_str, validate_non_empty_field,
     validate_normalized_source_path,
 };
 
@@ -53,7 +54,14 @@ pub const ADMISSION_RECORD_SOURCE_PATH: &str = "package-admission-record.json";
 /// Display name tag identifying the dedicated admission-record artifact in a [`GenerationManifest`].
 pub const ADMISSION_RECORD_DISPLAY_NAME: &str = "__faber_package_admission_record_v1__";
 
+/// Reserved source path inside the synthetic metadata package instance for diagnostic replay facts.
+pub const DIAGNOSTIC_REPLAY_SOURCE_PATH: &str = "diagnostic-replay-record.json";
+
+/// Display name tag identifying the dedicated diagnostic replay artifact in a [`GenerationManifest`].
+pub const DIAGNOSTIC_REPLAY_DISPLAY_NAME: &str = "__faber_diagnostic_replay_record_v1__";
+
 const ADMISSION_RECORD_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:admission-record:";
+const DIAGNOSTIC_REPLAY_SOURCE_ID_PREFIX: &str = "faber-ir-cache-meta:diagnostic-replay:";
 const PACKAGE_RECORD_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.package-admission-record.v1\0";
 const PACKAGE_DOCUMENT_EXTENSION: &str = ".fab";
 const WASM_BINARY_MAGIC: &[u8] = b"\0asm";
@@ -556,6 +564,13 @@ impl PreflightAdmissionFacts {
     /// Collect every reason these admission facts are incomplete for publication or reuse.
     #[must_use]
     pub fn incomplete_reasons(&self) -> Vec<String> {
+        self.incomplete_reasons_with_replay(false)
+    }
+
+    /// Collect every reason these admission facts are incomplete, allowing warning-bearing
+    /// counts only when `has_verified_replay` is `true`.
+    #[must_use]
+    pub fn incomplete_reasons_with_replay(&self, has_verified_replay: bool) -> Vec<String> {
         let mut reasons = Vec::new();
         if self.error_count > 0 {
             reasons.push(format!(
@@ -563,17 +578,20 @@ impl PreflightAdmissionFacts {
                 self.error_count
             ));
         }
-        if self.warning_count > 0 {
+        if self.warning_count > 0 && !has_verified_replay {
             reasons.push(format!(
                 "preparation reported {} warning(s)",
                 self.warning_count
             ));
         }
-        if !self.warning_free {
+        if !self.warning_free && !has_verified_replay {
             reasons.push("warning_free is false".to_owned());
         }
         if self.warning_free && self.warning_count > 0 {
             reasons.push("warning_free contradicts non-zero warning_count".to_owned());
+        }
+        if has_verified_replay && !self.warning_free && self.warning_count == 0 {
+            reasons.push("warning_free is false with zero warning_count".to_owned());
         }
         if !self.hir_validated {
             reasons.push("hir_validated is false".to_owned());
@@ -633,6 +651,10 @@ pub struct PersistedPackageAdmissionRecord {
     /// Optional persisted library route facts and declaration summaries for frontend skipping (`#339`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
+    /// Optional content-addressed digest of a persisted [`DiagnosticReplayRecord`] (`#348`, `#600`)
+    /// admitting warning-bearing package hits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic_replay_digest: Option<PayloadDigest>,
     /// Domain-separated SHA-256 digest binding all fields above.
     pub record_digest: Sha256Hex,
 }
@@ -650,12 +672,13 @@ impl PersistedPackageAdmissionRecord {
         manifest_metadata: PackageManifestMetadata,
         admission: PreflightAdmissionFacts,
     ) -> Result<Self, StoreContractError> {
-        Self::build_with_frontend_skip_library_facts(
+        Self::build_with_optional_metadata(
             exact_key,
             input_fingerprint,
             policy,
             manifest_metadata,
             admission,
+            None,
             None,
         )
     }
@@ -674,6 +697,33 @@ impl PersistedPackageAdmissionRecord {
         admission: PreflightAdmissionFacts,
         frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
     ) -> Result<Self, StoreContractError> {
+        Self::build_with_optional_metadata(
+            exact_key,
+            input_fingerprint,
+            policy,
+            manifest_metadata,
+            admission,
+            frontend_skip_library_facts,
+            None,
+        )
+    }
+
+    /// Construct a validated [`PersistedPackageAdmissionRecord`] binding optional frontend-skip
+    /// library facts and an optional diagnostic replay blob digest (`#339`, `#348`, `#600`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreContractError`] if any field fails validation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_optional_metadata(
+        exact_key: ExactPackageKey,
+        input_fingerprint: PackageInputFingerprint,
+        policy: PersistedPolicySummary,
+        manifest_metadata: PackageManifestMetadata,
+        admission: PreflightAdmissionFacts,
+        frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
+        diagnostic_replay_digest: Option<PayloadDigest>,
+    ) -> Result<Self, StoreContractError> {
         let record_digest = compute_record_digest(
             PACKAGE_RECORD_SCHEMA_VERSION,
             &exact_key,
@@ -682,6 +732,7 @@ impl PersistedPackageAdmissionRecord {
             &manifest_metadata,
             &admission,
             frontend_skip_library_facts.as_ref(),
+            diagnostic_replay_digest.as_ref(),
         );
         let record = Self {
             schema_version: PACKAGE_RECORD_SCHEMA_VERSION,
@@ -691,6 +742,7 @@ impl PersistedPackageAdmissionRecord {
             manifest_metadata,
             admission,
             frontend_skip_library_facts,
+            diagnostic_replay_digest,
             record_digest,
         };
         record.validate()?;
@@ -708,6 +760,7 @@ impl PersistedPackageAdmissionRecord {
             &self.manifest_metadata,
             &self.admission,
             self.frontend_skip_library_facts.as_ref(),
+            self.diagnostic_replay_digest.as_ref(),
         )
     }
 
@@ -764,6 +817,9 @@ impl PersistedPackageAdmissionRecord {
         self.admission.validate_structure()?;
         if let Some(lib_facts) = &self.frontend_skip_library_facts {
             lib_facts.validate()?;
+        }
+        if let Some(replay_digest) = &self.diagnostic_replay_digest {
+            replay_digest.validate("package_record.diagnostic_replay_digest.sha256")?;
         }
         Ok(())
     }
@@ -1192,13 +1248,52 @@ pub fn publish_validated_package(
     outcome: &WholePackageBuildOutcome,
     package_input: &ValidatedPackagePublishInput,
 ) -> Result<PublishPackageResult, PublishPackageError> {
-    let exact_key = match evaluate_publish_eligibility(
+    publish_validated_package_with_diagnostic_replay(
+        store,
+        request,
+        initial_input,
+        ctx,
+        initial_policy,
+        current_policy,
+        outcome,
+        package_input,
+        None,
+    )
+}
+
+/// Atomically validate, deduplicate, persist, and commit a prepared whole-package generation,
+/// optionally persisting a verified [`DiagnosticReplayRecord`] blob alongside it so
+/// warning-bearing (but error-free) builds can hit safely (`#348`, `#600`).
+///
+/// # Errors
+///
+/// Returns [`PublishPackageError`] if publication is refused, replay facts are incomplete or
+/// error-bearing, admission facts are incomplete, metadata/payload checks fail, or persistence fails.
+#[allow(clippy::too_many_arguments)]
+pub fn publish_validated_package_with_diagnostic_replay(
+    store: &GenerationStore,
+    request: &WholePackageReuseRequest,
+    initial_input: &PackageInputFingerprint,
+    ctx: &InputCaptureContext<'_>,
+    initial_policy: &EffectivePolicyFingerprint,
+    current_policy: &EffectivePolicyFingerprint,
+    outcome: &WholePackageBuildOutcome,
+    package_input: &ValidatedPackagePublishInput,
+    diagnostic_replay: Option<&DiagnosticReplayRecord>,
+) -> Result<PublishPackageResult, PublishPackageError> {
+    let has_verified_replay = diagnostic_replay.is_some();
+    if let Some(replay) = diagnostic_replay {
+        validate_diagnostic_replay_for_publish(replay, &package_input.admission, outcome)?;
+    }
+
+    let exact_key = match evaluate_publish_eligibility_with_replay(
         request,
         outcome,
         initial_input,
         initial_policy,
         ctx,
         current_policy,
+        has_verified_replay,
     ) {
         WholePackagePublishEligibility::Eligible { key } => key,
         WholePackagePublishEligibility::Refused { reasons } => {
@@ -1206,7 +1301,12 @@ pub fn publish_validated_package(
         }
     };
 
-    check_admission_completeness_for_publish(&package_input.admission, request, outcome)?;
+    check_admission_completeness_for_publish(
+        &package_input.admission,
+        request,
+        outcome,
+        has_verified_replay,
+    )?;
 
     let derivation_key = DerivationKey::parse(
         "package_record.derivation_key",
@@ -1361,13 +1461,23 @@ pub fn publish_validated_package(
         tier_profile: current_policy.tier_lowering.profile.clone(),
         plugin_compatibility: exact_key.capabilities.plugin_compatibility.clone(),
     };
-    let record = PersistedPackageAdmissionRecord::build_with_frontend_skip_library_facts(
+    let replay_blob = match diagnostic_replay {
+        Some(replay) => {
+            let json = replay.to_canonical_json()?;
+            let bytes = json.into_bytes();
+            let digest = PayloadDigest::compute(&bytes, PayloadEncoding::CompactText);
+            Some((digest, bytes))
+        }
+        None => None,
+    };
+    let record = PersistedPackageAdmissionRecord::build_with_optional_metadata(
         exact_key.clone(),
         initial_input.clone(),
         policy_summary,
         manifest_metadata,
         package_input.admission.clone(),
         package_input.frontend_skip_library_facts.clone(),
+        replay_blob.as_ref().map(|(digest, _)| digest.clone()),
     )?;
     if record.manifest_metadata.target != WASM_TARGET_NAME {
         return Err(PublishPackageError::InvalidPackageMetadata {
@@ -1382,7 +1492,8 @@ pub fn publish_validated_package(
     let record_bytes = record_json.as_bytes();
     let admission_blob_digest = PayloadDigest::compute(record_bytes, PayloadEncoding::CompactText);
 
-    // Publish every module blob first, then the admission record blob, before committing head.
+    // Publish every module blob first, then any diagnostic replay blob, then the admission record
+    // blob, before committing head.
     let mut module_blob_stats = BlobPublishStats::default();
     for entry in &record.manifest_metadata.modules {
         let Some((bytes, digest)) = payload_by_source.get(&entry.source) else {
@@ -1392,6 +1503,9 @@ pub fn publish_validated_package(
         };
         let publish_outcome = store.publish_blob(digest, bytes)?;
         module_blob_stats.record(&publish_outcome);
+    }
+    if let Some((replay_digest, replay_bytes)) = &replay_blob {
+        store.publish_blob(replay_digest, replay_bytes)?;
     }
     let admission_blob_outcome = store.publish_blob(&admission_blob_digest, record_bytes)?;
 
@@ -1405,6 +1519,14 @@ pub fn publish_validated_package(
             artifact
         })
         .collect();
+    if let Some((replay_digest, _)) = &replay_blob {
+        manifest_artifacts.push(build_diagnostic_replay_artifact_record(
+            &exact_key.package,
+            &derivation_key,
+            replay_digest,
+            &record.record_digest,
+        )?);
+    }
     manifest_artifacts.push(build_admission_artifact_record(
         &exact_key.package,
         &derivation_key,
@@ -1503,11 +1625,38 @@ pub fn load_validated_package_metadata(
     verify_manifest_matches_record(manifest, &record)?;
 
     let mut manifest_modules: BTreeMap<&str, &ModuleArtifactRecord> = BTreeMap::new();
+    let mut replay_artifact: Option<&ModuleArtifactRecord> = None;
     for artifact in &manifest.artifacts {
         if is_admission_artifact(artifact, &manifest.package) {
             continue;
         }
+        if is_diagnostic_replay_artifact(artifact, &manifest.package) {
+            if replay_artifact.is_some() {
+                return Err(PackageRecordMissReason::ManifestMismatch {
+                    detail: "pinned generation contains multiple diagnostic replay artifacts"
+                        .to_owned(),
+                });
+            }
+            replay_artifact = Some(artifact);
+            continue;
+        }
         manifest_modules.insert(artifact.module.source_path.as_str(), artifact);
+    }
+    match (&record.diagnostic_replay_digest, replay_artifact) {
+        (Some(_), Some(_)) | (None, None) => {}
+        (Some(_), None) => {
+            return Err(PackageRecordMissReason::ManifestMismatch {
+                detail: "pinned generation is missing its diagnostic replay artifact".to_owned(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(PackageRecordMissReason::ManifestMismatch {
+                detail: "manifest contains unexpected diagnostic replay artifact".to_owned(),
+            });
+        }
+    }
+    if let Some(replay) = load_diagnostic_replay_record(pinned, &record)? {
+        verify_loaded_diagnostic_replay(&replay, &record)?;
     }
     for entry in &record.manifest_metadata.modules {
         let Some(manifest_artifact) = manifest_modules.remove(entry.source.as_str()) else {
@@ -1554,7 +1703,9 @@ pub fn load_validated_package(
     let manifest = pinned.manifest();
     let mut manifest_modules: BTreeMap<&str, &ModuleArtifactRecord> = BTreeMap::new();
     for artifact in &manifest.artifacts {
-        if is_admission_artifact(artifact, &manifest.package) {
+        if is_admission_artifact(artifact, &manifest.package)
+            || is_diagnostic_replay_artifact(artifact, &manifest.package)
+        {
             continue;
         }
         manifest_modules.insert(artifact.module.source_path.as_str(), artifact);
@@ -1604,12 +1755,144 @@ pub fn load_validated_package(
     })
 }
 
+/// Load and cryptographically verify the persisted [`DiagnosticReplayRecord`] associated with
+/// `record` from `pinned`, returning `Ok(None)` when `record.diagnostic_replay_digest` is `None`.
+///
+/// # Errors
+///
+/// Returns [`PackageRecordMissReason`] if the diagnostic replay artifact is missing, duplicated,
+/// unbound, unreadable, corrupted, or fails schema/digest validation.
+pub fn load_diagnostic_replay_record(
+    pinned: &PinnedGeneration,
+    record: &PersistedPackageAdmissionRecord,
+) -> Result<Option<DiagnosticReplayRecord>, PackageRecordMissReason> {
+    let Some(expected_digest) = &record.diagnostic_replay_digest else {
+        return Ok(None);
+    };
+    let artifact = find_diagnostic_replay_artifact(pinned.manifest())?;
+    if artifact.derivation_key.as_str() != record.exact_key.derivation_digest.as_str() {
+        return Err(PackageRecordMissReason::InvalidAdmissionArtifact {
+            detail: "diagnostic replay artifact derivation_key does not match exact_key".to_owned(),
+        });
+    }
+    if artifact.metadata_digest.as_ref() != Some(&record.record_digest) {
+        return Err(PackageRecordMissReason::InvalidAdmissionArtifact {
+            detail: "diagnostic replay artifact metadata_digest does not match record_digest"
+                .to_owned(),
+        });
+    }
+    if &artifact.payload_digest != expected_digest {
+        return Err(PackageRecordMissReason::ManifestMismatch {
+            detail: "diagnostic replay artifact payload_digest disagrees with admission record"
+                .to_owned(),
+        });
+    }
+    let raw_bytes = match pinned.read_artifact(artifact) {
+        Ok(BlobReadOutcome::Hit(bytes)) => bytes,
+        Ok(BlobReadOutcome::Miss(reason)) => {
+            return Err(PackageRecordMissReason::AdmissionBlobMiss(reason));
+        }
+        Err(error) => {
+            return Err(PackageRecordMissReason::AdmissionBlobReadFailed {
+                detail: error.to_string(),
+            });
+        }
+    };
+    let raw_text = std::str::from_utf8(&raw_bytes).map_err(|error| {
+        PackageRecordMissReason::InvalidEncoding {
+            detail: format!("diagnostic replay blob is not valid UTF-8: {error}"),
+        }
+    })?;
+    let replay = DiagnosticReplayRecord::from_canonical_json(raw_text).map_err(|error| {
+        PackageRecordMissReason::ContractInvalid {
+            detail: format!("invalid diagnostic replay record: {error}"),
+        }
+    })?;
+    Ok(Some(replay))
+}
+
+fn validate_diagnostic_replay_for_publish(
+    replay: &DiagnosticReplayRecord,
+    admission: &PreflightAdmissionFacts,
+    outcome: &WholePackageBuildOutcome,
+) -> Result<(), PublishPackageError> {
+    replay.validate()?;
+    let mut reasons = Vec::new();
+    if !replay.suppressed_facts_complete {
+        reasons.push("diagnostic replay suppressed_facts_complete is false".to_owned());
+    }
+    if replay.provider_failures.has_failures() {
+        reasons.push("diagnostic replay records provider failure(s)".to_owned());
+    }
+    if replay.provider_failures.untracked_dependencies_observed {
+        reasons.push("diagnostic replay records untracked dependency(ies)".to_owned());
+    }
+    if replay.error_count() > 0 || admission.error_count > 0 || outcome.error_count > 0 {
+        reasons.push("error-bearing builds cannot publish diagnostic replay records".to_owned());
+    }
+    if replay.diagnostics.iter().any(|fact| fact.has_fixes) {
+        reasons.push("diagnostic replay does not preserve structured fixes".to_owned());
+    }
+    let non_error_count = replay.warning_count() + replay.info_count();
+    if non_error_count as u64 != admission.warning_count || non_error_count != outcome.warning_count
+    {
+        reasons.push(format!(
+            "diagnostic replay non-error count ({non_error_count}) disagrees with admission ({}) / outcome ({})",
+            admission.warning_count, outcome.warning_count
+        ));
+    }
+    if admission.warning_free && non_error_count > 0 {
+        reasons.push("admission warning_free contradicts non-empty replay diagnostics".to_owned());
+    }
+    if !admission.warning_free && non_error_count == 0 {
+        reasons.push("admission warning_free is false with empty replay diagnostics".to_owned());
+    }
+    if !reasons.is_empty() {
+        return Err(PublishPackageError::IncompleteAdmission { reasons });
+    }
+    Ok(())
+}
+
+fn verify_loaded_diagnostic_replay(
+    replay: &DiagnosticReplayRecord,
+    record: &PersistedPackageAdmissionRecord,
+) -> Result<(), PackageRecordMissReason> {
+    let mut reasons = Vec::new();
+    if !replay.suppressed_facts_complete {
+        reasons.push("diagnostic replay suppressed_facts_complete is false".to_owned());
+    }
+    if replay.provider_failures.has_failures() {
+        reasons.push("diagnostic replay records provider failure(s)".to_owned());
+    }
+    if replay.provider_failures.untracked_dependencies_observed {
+        reasons.push("diagnostic replay records untracked dependency(ies)".to_owned());
+    }
+    if replay.error_count() > 0 {
+        reasons.push("diagnostic replay contains error diagnostics".to_owned());
+    }
+    if replay.diagnostics.iter().any(|fact| fact.has_fixes) {
+        reasons.push("diagnostic replay contains unpreserved fixes".to_owned());
+    }
+    let non_error_count = replay.warning_count() + replay.info_count();
+    if non_error_count as u64 != record.admission.warning_count {
+        reasons.push(format!(
+            "diagnostic replay non-error count ({non_error_count}) disagrees with admission warning_count ({})",
+            record.admission.warning_count
+        ));
+    }
+    if !reasons.is_empty() {
+        return Err(PackageRecordMissReason::IncompleteAdmissionFacts { reasons });
+    }
+    Ok(())
+}
+
 fn check_admission_completeness_for_publish(
     admission: &PreflightAdmissionFacts,
     request: &WholePackageReuseRequest,
     outcome: &WholePackageBuildOutcome,
+    has_verified_replay: bool,
 ) -> Result<(), PublishPackageError> {
-    let mut reasons = admission.incomplete_reasons();
+    let mut reasons = admission.incomplete_reasons_with_replay(has_verified_replay);
     if admission.rational_supported != request.capabilities.supports_rational {
         reasons.push(format!(
             "rational_supported ({}) disagrees with request capability supports_rational ({})",
@@ -1684,7 +1967,9 @@ fn verify_record_internal_bindings(
             detail: "manifest_metadata target/route does not match exact_key".to_owned(),
         });
     }
-    let mut incomplete = record.admission.incomplete_reasons();
+    let mut incomplete = record
+        .admission
+        .incomplete_reasons_with_replay(record.diagnostic_replay_digest.is_some());
     if record.admission.rational_supported != record.exact_key.capabilities.supports_rational {
         incomplete.push(
             "rational_supported disagrees with exact_key.capabilities.supports_rational".to_owned(),
@@ -1903,6 +2188,75 @@ fn check_no_wasm_magic(source: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn diagnostic_replay_package_id(
+    owner: &PackageInstanceId,
+) -> Result<PackageInstanceId, StoreContractError> {
+    PackageInstanceId::new(
+        owner.name.clone(),
+        owner.version.clone(),
+        format!("{DIAGNOSTIC_REPLAY_SOURCE_ID_PREFIX}{}", owner.source_id),
+    )
+}
+
+fn is_diagnostic_replay_artifact(
+    artifact: &ModuleArtifactRecord,
+    owner: &PackageInstanceId,
+) -> bool {
+    let expected_source_id = format!("{DIAGNOSTIC_REPLAY_SOURCE_ID_PREFIX}{}", owner.source_id);
+    artifact.module.package.name == owner.name
+        && artifact.module.package.version == owner.version
+        && artifact.module.package.source_id == expected_source_id
+        && artifact.module.source_path == DIAGNOSTIC_REPLAY_SOURCE_PATH
+        && artifact.display_name.as_deref() == Some(DIAGNOSTIC_REPLAY_DISPLAY_NAME)
+}
+
+fn find_diagnostic_replay_artifact(
+    manifest: &GenerationManifest,
+) -> Result<&ModuleArtifactRecord, PackageRecordMissReason> {
+    let mut found: Option<&ModuleArtifactRecord> = None;
+    for artifact in &manifest.artifacts {
+        if is_diagnostic_replay_artifact(artifact, &manifest.package) {
+            if found.is_some() {
+                return Err(PackageRecordMissReason::ManifestMismatch {
+                    detail: "pinned generation contains multiple diagnostic replay artifacts"
+                        .to_owned(),
+                });
+            }
+            found = Some(artifact);
+        }
+    }
+    found.ok_or_else(|| PackageRecordMissReason::ManifestMismatch {
+        detail: "pinned generation is missing its diagnostic replay artifact".to_owned(),
+    })
+}
+
+fn build_diagnostic_replay_artifact_record(
+    owner: &PackageInstanceId,
+    derivation_key: &DerivationKey,
+    payload_digest: &PayloadDigest,
+    record_digest: &Sha256Hex,
+) -> Result<ModuleArtifactRecord, StoreContractError> {
+    let module = LogicalModuleId::new(
+        diagnostic_replay_package_id(owner)?,
+        DIAGNOSTIC_REPLAY_SOURCE_PATH,
+    )?;
+    Ok(ModuleArtifactRecord {
+        module,
+        display_name: Some(DIAGNOSTIC_REPLAY_DISPLAY_NAME.to_owned()),
+        tier: ArtifactTier::Iface,
+        profile: TierProfile {
+            schema_version: PACKAGE_RECORD_SCHEMA_VERSION,
+            provider_carriage: ProviderCarriageMode::NotApplicable,
+            policy: TierPolicy::Iface {
+                include_locale_metadata: false,
+            },
+        },
+        derivation_key: derivation_key.clone(),
+        payload_digest: payload_digest.clone(),
+        metadata_digest: Some(record_digest.clone()),
+    })
+}
+
 fn compute_record_digest(
     schema_version: u32,
     exact_key: &ExactPackageKey,
@@ -1911,6 +2265,7 @@ fn compute_record_digest(
     manifest_metadata: &PackageManifestMetadata,
     admission: &PreflightAdmissionFacts,
     frontend_skip_library_facts: Option<&FrontendSkipLibraryFacts>,
+    diagnostic_replay_digest: Option<&PayloadDigest>,
 ) -> Sha256Hex {
     let mut hasher = handroll::Sha256::new();
     hasher.update(PACKAGE_RECORD_DIGEST_DOMAIN_V1);
@@ -1935,6 +2290,10 @@ fn compute_record_digest(
     if let Some(lib_facts) = frontend_skip_library_facts {
         hasher.update(&[1]);
         lib_facts.hash_into(&mut hasher);
+    }
+    if let Some(replay_digest) = diagnostic_replay_digest {
+        hasher.update(&[2]);
+        hash_payload_digest(&mut hasher, replay_digest);
     }
     Sha256Hex::from_hasher(hasher)
 }
