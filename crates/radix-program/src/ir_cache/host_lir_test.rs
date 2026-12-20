@@ -518,3 +518,45 @@ fn host_lir_cache_honors_bypass_and_fail_open_degradation() {
     ));
     assert_eq!(degraded.bytes(), payload.as_slice());
 }
+
+#[test]
+fn host_lir_read_artifact_io_error_honors_fault_policy() {
+    let io_err =
+        crate::ir_cache::GenerationStoreError::BlobStore(crate::ir_cache::BlobStoreError::Io {
+            path: std::path::PathBuf::from("blobs/aa/fake.blob"),
+            operation: "read",
+            detail: "input/output error".to_owned(),
+        });
+    assert!(matches!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::FailOpen,
+            "read host LIR artifact",
+            io_err.clone()
+        ),
+        Ok(CacheDegradationReason::IoFailure { .. })
+    ));
+    assert!(matches!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::Strict,
+            "read host LIR artifact",
+            io_err
+        ),
+        Err(crate::ir_cache::MaintenanceError::BlobStore(
+            crate::ir_cache::BlobStoreError::Io { .. }
+        ))
+    ));
+
+    let unsafe_err = crate::ir_cache::GenerationStoreError::UnsafePath {
+        path: std::path::PathBuf::from("blobs/aa/link.blob"),
+        detail: "symlink refused".to_owned(),
+    };
+    assert!(
+        super::classify_read_artifact_error(
+            StoreFaultPolicy::FailOpen,
+            "read host LIR artifact",
+            unsafe_err
+        )
+        .is_err(),
+        "unsafe path errors must never fail open"
+    );
+}

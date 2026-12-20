@@ -110,6 +110,7 @@ fn make_request<'a>(
         source_name,
         raw_source,
         producer_version: "1.40.0",
+        producer_build_identity: Some("git:0123456789abcdef"),
         edition: "balbus",
         transform_profile,
         dependency_evidence,
@@ -166,6 +167,7 @@ fn transform_mutations_produce_distinct_derivation_keys() {
         &module,
         &source_digest,
         "1.40.0",
+        "git:0123456789abcdef",
         "balbus",
         &base,
         &base_policy,
@@ -196,6 +198,7 @@ fn transform_mutations_produce_distinct_derivation_keys() {
             &module,
             &source_digest,
             "1.40.0",
+            "git:0123456789abcdef",
             "balbus",
             &mutated,
             &mut_policy,
@@ -549,6 +552,7 @@ fn corrupted_or_invalid_cached_section_is_rejected_and_recomputed() {
         &module,
         &source_digest,
         "1.40.0",
+        "git:0123456789abcdef",
         "balbus",
         &profile,
         &policy_digest,
@@ -569,6 +573,7 @@ fn corrupted_or_invalid_cached_section_is_rejected_and_recomputed() {
         source_digest: source_digest.clone(),
         dependency_digests: BTreeMap::new(),
         transform_profile: profile.clone(),
+        producer_build_identity: "git:0123456789abcdef".to_owned(),
         payload_digest: bad_payload.clone(),
         admission: StandaloneAirAdmissionFacts {
             air_codec_available: true,
@@ -583,11 +588,6 @@ fn corrupted_or_invalid_cached_section_is_rejected_and_recomputed() {
         .publish_blob_bytes(meta_json.as_bytes(), PayloadEncoding::Text)
         .expect("publish meta");
     let meta_module = super::metadata_module_id(&module, &profile.digest()).expect("meta module");
-    let mut pkg_opts = BTreeMap::new();
-    pkg_opts.insert(
-        "source_digest".to_owned(),
-        source_digest.as_str().to_owned(),
-    );
     let pkg_digest = compute_package_derivation_inputs_digest(&PackageDerivationInputs {
         store_schema_version: STORE_SCHEMA_VERSION,
         package: module.package.clone(),
@@ -595,16 +595,16 @@ fn corrupted_or_invalid_cached_section_is_rejected_and_recomputed() {
         edition: "balbus".to_owned(),
         manifest_digest: None,
         lockfile_digest: None,
-        semantic_options: pkg_opts,
+        semantic_options: BTreeMap::new(),
         dependency_digests: BTreeMap::new(),
     })
     .expect("pkg digest");
     let manifest = GenerationManifest::build(
         module.package.clone(),
         EntryMetadata {
-            entry_module: Some(module.clone()),
+            entry_module: None,
             edition: "balbus".to_owned(),
-            package_kind: Some("standalone-air".to_owned()),
+            package_kind: Some("ir-cache".to_owned()),
         },
         pkg_digest,
         vec![
@@ -846,4 +846,256 @@ fn unsupported_inputs_and_admission_refusals_fail_closed() {
         other => panic!("unexpected error: {other:?}"),
     }
     assert!(store.read_head().expect("read head").is_none());
+}
+
+#[test]
+fn producer_build_identity_keys_and_validates_standalone_air() {
+    let module = test_module("src/kernel.fab");
+    let source_digest = Sha256Hex::of_bytes(STANDALONE_RECORD_SOURCE.as_bytes());
+    let deps = BTreeMap::new();
+    let profile = StandaloneAirTransformProfile::canonical(StandaloneAirMode::StrictModule, 1);
+    let policy_digest = policy_for_profile(&profile)
+        .compute_digest()
+        .expect("digest");
+
+    let (key_a, _) = derive_standalone_air_key(
+        &module,
+        &source_digest,
+        "1.40.0",
+        "git:1111111111111111",
+        "balbus",
+        &profile,
+        &policy_digest,
+        &deps,
+    )
+    .expect("key a");
+    let (key_b, _) = derive_standalone_air_key(
+        &module,
+        &source_digest,
+        "1.40.0",
+        "git:2222222222222222",
+        "balbus",
+        &profile,
+        &policy_digest,
+        &deps,
+    )
+    .expect("key b");
+    assert_ne!(
+        key_a, key_b,
+        "different producer_build_identity must produce distinct derivation keys"
+    );
+
+    for bad_id in ["", "   ", "unknown", "UNKNOWN", "git:abc\0def"] {
+        assert!(
+            derive_standalone_air_key(
+                &module,
+                &source_digest,
+                "1.40.0",
+                bad_id,
+                "balbus",
+                &profile,
+                &policy_digest,
+                &deps,
+            )
+            .is_err(),
+            "invalid producer_build_identity `{bad_id:?}` must be rejected"
+        );
+    }
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn config_and_build_identity_mismatches_compute_uncached() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = GenerationStore::new(dir.path().join("cache"));
+    let module = test_module("src/loss.fab");
+    let config = Config::default().with_dev_locale_root();
+    let profile = StandaloneAirTransformProfile::for_config(
+        StandaloneAirMode::StrictModule,
+        &config,
+        air_validation::SCHEMA,
+    );
+    let policy = policy_for_profile(&profile);
+
+    // Mismatched driver config flags vs transform profile (`no_fuse`).
+    let mut bad_no_fuse = config.clone();
+    bad_no_fuse.no_fuse = true;
+    let req_no_fuse = make_request(
+        module.clone(),
+        "loss.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        bad_no_fuse,
+    );
+    let res = emit_or_load_standalone_air(&store, &req_no_fuse).expect("uncached");
+    assert!(matches!(
+        res.outcome,
+        StandaloneAirCacheOutcome::ComputedUncached {
+            reason: StandaloneAirMissReason::ProfilePolicyMismatch { .. },
+            ..
+        }
+    ));
+
+    // Mismatched `deterministic_kernels`.
+    let mut bad_det = config.clone();
+    bad_det.deterministic_kernels = true;
+    let req_det = make_request(
+        module.clone(),
+        "loss.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        bad_det,
+    );
+    let res = emit_or_load_standalone_air(&store, &req_det).expect("uncached");
+    assert!(matches!(
+        res.outcome,
+        StandaloneAirCacheOutcome::ComputedUncached {
+            reason: StandaloneAirMissReason::ProfilePolicyMismatch { .. },
+            ..
+        }
+    ));
+
+    // Mismatched `deny_kernel_tiers`.
+    let mut bad_safe = config.clone();
+    bad_safe.deny_kernel_tiers = true;
+    let req_safe = make_request(
+        module.clone(),
+        "loss.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        bad_safe,
+    );
+    let res = emit_or_load_standalone_air(&store, &req_safe).expect("uncached");
+    assert!(matches!(
+        res.outcome,
+        StandaloneAirCacheOutcome::ComputedUncached {
+            reason: StandaloneAirMissReason::ProfilePolicyMismatch { .. },
+            ..
+        }
+    ));
+
+    // Missing or mismatched request.producer_build_identity.
+    let mut missing_id_req = make_request(
+        module.clone(),
+        "loss.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    missing_id_req.producer_build_identity = None;
+    let res = emit_or_load_standalone_air(&store, &missing_id_req).expect("uncached");
+    assert!(matches!(
+        res.outcome,
+        StandaloneAirCacheOutcome::ComputedUncached {
+            reason: StandaloneAirMissReason::PolicyReuseDisabled(
+                crate::ir_cache::PolicyDisableReason::UnknownProducerBuildIdentity
+            ),
+            ..
+        }
+    ));
+
+    let mut wrong_id_req = make_request(
+        module.clone(),
+        "loss.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    wrong_id_req.producer_build_identity = Some("git:deadbeefdeadbeef");
+    let res = emit_or_load_standalone_air(&store, &wrong_id_req).expect("uncached");
+    assert!(matches!(
+        res.outcome,
+        StandaloneAirCacheOutcome::ComputedUncached {
+            reason: StandaloneAirMissReason::ProfilePolicyMismatch { .. },
+            ..
+        }
+    ));
+
+    let mut nul_id_req = make_request(
+        module,
+        "loss.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile,
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config,
+    );
+    nul_id_req.producer_build_identity = Some("git:abc\0def");
+    assert!(matches!(
+        emit_or_load_standalone_air(&store, &nul_id_req),
+        Err(StandaloneAirCacheError::InvalidProfile { .. })
+    ));
+    assert!(store.read_head().expect("read head").is_none());
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn distinct_standalone_air_modules_coexist_in_shared_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = GenerationStore::new(dir.path().join("cache"));
+    let config = Config::default().with_dev_locale_root();
+    let profile = StandaloneAirTransformProfile::for_config(
+        StandaloneAirMode::StrictModule,
+        &config,
+        air_validation::SCHEMA,
+    );
+    let policy = policy_for_profile(&profile);
+    let module_a = test_module("src/mod_a.fab");
+    let module_b = test_module("src/mod_b.fab");
+
+    let req_a = make_request(
+        module_a,
+        "mod_a.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile.clone(),
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config.clone(),
+    );
+    let req_b = make_request(
+        module_b,
+        "mod_b.fab",
+        STANDALONE_RECORD_SOURCE,
+        profile,
+        StandaloneAirDependencyEvidence::Complete(BTreeMap::new()),
+        &policy,
+        config,
+    );
+
+    let first_a = emit_or_load_standalone_air(&store, &req_a).expect("emit a");
+    assert!(matches!(
+        first_a.outcome,
+        StandaloneAirCacheOutcome::MissAndPublished { .. }
+    ));
+
+    let first_b = emit_or_load_standalone_air(&store, &req_b).expect("emit b");
+    assert!(matches!(
+        first_b.outcome,
+        StandaloneAirCacheOutcome::MissAndPublished {
+            reason: StandaloneAirMissReason::ArtifactMissing,
+            ..
+        }
+    ));
+
+    // Caching module B must not wipe module A from the shared store head.
+    let hit_a = emit_or_load_standalone_air(&store, &req_a).expect("hit a");
+    assert!(matches!(
+        hit_a.outcome,
+        StandaloneAirCacheOutcome::Hit { .. }
+    ));
+    let hit_b = emit_or_load_standalone_air(&store, &req_b).expect("hit b");
+    assert!(matches!(
+        hit_b.outcome,
+        StandaloneAirCacheOutcome::Hit { .. }
+    ));
 }

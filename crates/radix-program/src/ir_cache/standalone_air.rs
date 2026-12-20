@@ -548,6 +548,8 @@ pub struct StandaloneAirCacheRecord {
     pub dependency_digests: BTreeMap<String, Sha256Hex>,
     /// Explicit transform profile used to produce this projection.
     pub transform_profile: StandaloneAirTransformProfile,
+    /// Producer build identity bound to this cached artifact.
+    pub producer_build_identity: String,
     /// Digest of the full `+++ sexp air` document blob.
     pub payload_digest: PayloadDigest,
     /// Proven admission checks performed during emission.
@@ -573,6 +575,7 @@ impl StandaloneAirCacheRecord {
             hash_len_prefixed_str(&mut hasher, digest.as_str());
         }
         hash_len_prefixed_str(&mut hasher, self.transform_profile.digest().as_str());
+        hash_len_prefixed_str(&mut hasher, &self.producer_build_identity);
         hash_len_prefixed_str(&mut hasher, self.payload_digest.sha256.as_str());
         hasher.update(&self.payload_digest.byte_len.to_be_bytes());
         hash_len_prefixed_str(&mut hasher, self.payload_digest.encoding.as_str());
@@ -609,6 +612,7 @@ impl StandaloneAirCacheRecord {
         }
         self.derivation_key
             .validate("standalone_air.record.derivation_key")?;
+        validate_producer_build_identity(&self.producer_build_identity)?;
         self.policy_fingerprint_digest
             .validate("standalone_air.record.policy_fingerprint_digest")?;
         self.source_digest
@@ -831,6 +835,9 @@ pub struct StandaloneAirCacheRequest<'a> {
     pub raw_source: &'a str,
     /// Producer/compiler version string participating in derivation.
     pub producer_version: &'a str,
+    /// Concrete producer build identity (for example git commit or build hash).
+    /// Must be non-empty, not `"unknown"`, and contain no NUL bytes to enable caching.
+    pub producer_build_identity: Option<&'a str>,
     /// Active Faber language edition name.
     pub edition: &'a str,
     /// Explicit transform profile governing the standalone projection.
@@ -876,11 +883,13 @@ pub fn derive_standalone_air_key(
     module: &LogicalModuleId,
     source_digest: &Sha256Hex,
     producer_version: &str,
+    producer_build_identity: &str,
     edition: &str,
     transform_profile: &StandaloneAirTransformProfile,
     policy_fingerprint_digest: &Sha256Hex,
     dependency_digests: &BTreeMap<String, Sha256Hex>,
 ) -> Result<(DerivationKey, TierProfile), StandaloneAirCacheError> {
+    validate_producer_build_identity(producer_build_identity)?;
     let tier_profile = transform_profile.to_tier_profile()?;
     let mut semantic_options = BTreeMap::new();
     semantic_options.insert(
@@ -894,6 +903,10 @@ pub fn derive_standalone_air_key(
     semantic_options.insert(
         "math_policy".to_owned(),
         transform_profile.math_policy.as_str().to_owned(),
+    );
+    semantic_options.insert(
+        "producer_build_identity".to_owned(),
+        producer_build_identity.to_owned(),
     );
     semantic_options.insert(
         "standalone_mode".to_owned(),
@@ -1090,6 +1103,15 @@ where
         });
     }
 
+    // Reject embedded NUL bytes in producer_build_identity before consulting or bypassing cache.
+    if let Some(build_id) = request.producer_build_identity
+        && build_id.contains('\0')
+    {
+        return Err(StandaloneAirCacheError::InvalidProfile {
+            detail: "producer_build_identity must not contain NUL bytes".to_owned(),
+        });
+    }
+
     // Validate profile invariants before considering any cached entry.
     let profile_id = request.transform_profile.profile_id()?;
     let tier_profile = request.transform_profile.to_tier_profile()?;
@@ -1131,6 +1153,50 @@ where
         }
     };
 
+    let Some(producer_build_identity) = request
+        .producer_build_identity
+        .filter(|value| is_known_build_identity(value))
+    else {
+        let fresh = emit_fn(request)?;
+        return Ok(StandaloneAirCacheResult {
+            text: fresh.text,
+            payload: fresh.payload,
+            schema_version: fresh.schema_version,
+            diagnostics: fresh.diagnostics,
+            outcome: StandaloneAirCacheOutcome::ComputedUncached {
+                reason: StandaloneAirMissReason::PolicyReuseDisabled(
+                    PolicyDisableReason::UnknownProducerBuildIdentity,
+                ),
+                degraded: None,
+            },
+            derivation_key: None,
+            profile_id: Some(profile_id),
+        });
+    };
+    if request
+        .policy_fingerprint
+        .producer
+        .build_identity
+        .as_deref()
+        != Some(producer_build_identity)
+    {
+        let fresh = emit_fn(request)?;
+        return Ok(StandaloneAirCacheResult {
+            text: fresh.text,
+            payload: fresh.payload,
+            schema_version: fresh.schema_version,
+            diagnostics: fresh.diagnostics,
+            outcome: StandaloneAirCacheOutcome::ComputedUncached {
+                reason: StandaloneAirMissReason::ProfilePolicyMismatch {
+                    detail: "request producer_build_identity disagrees with effective policy fingerprint".to_owned(),
+                },
+                degraded: None,
+            },
+            derivation_key: None,
+            profile_id: Some(profile_id),
+        });
+    }
+
     let dependency_digests = match &request.dependency_evidence {
         StandaloneAirDependencyEvidence::Complete(digests) => digests,
         StandaloneAirDependencyEvidence::Unknown { reason } => {
@@ -1157,6 +1223,7 @@ where
         &request.module,
         &source_digest,
         request.producer_version,
+        producer_build_identity,
         request.edition,
         &request.transform_profile,
         &policy_digest,
@@ -1172,6 +1239,7 @@ where
             tier_profile: &tier_profile,
             meta_module: &meta_module,
             expected_key: &derivation_key,
+            expected_producer_build_identity: producer_build_identity,
             expected_policy_digest: &policy_digest,
             expected_source_digest: &source_digest,
             expected_dependencies: dependency_digests,
@@ -1248,6 +1316,7 @@ where
         &tier_profile,
         &meta_module,
         &derivation_key,
+        producer_build_identity,
         &policy_digest,
         &source_digest,
         dependency_digests,
@@ -1332,6 +1401,16 @@ fn preflight_eligibility(
             detail: "effective policy fingerprint lowering switches disagree with standalone AIR transform profile".to_owned(),
         });
     }
+    if request.config.no_fuse != request.transform_profile.no_fuse
+        || request.config.deterministic_kernels != request.transform_profile.deterministic_kernels
+        || request.config.deny_kernel_tiers != request.transform_profile.deny_kernel_tiers
+    {
+        return Some(StandaloneAirMissReason::ProfilePolicyMismatch {
+            detail:
+                "driver config lowering switches disagree with standalone AIR transform profile"
+                    .to_owned(),
+        });
+    }
     None
 }
 
@@ -1358,6 +1437,7 @@ struct ReadCheck<'a> {
     tier_profile: &'a TierProfile,
     meta_module: &'a LogicalModuleId,
     expected_key: &'a DerivationKey,
+    expected_producer_build_identity: &'a str,
     expected_policy_digest: &'a Sha256Hex,
     expected_source_digest: &'a Sha256Hex,
     expected_dependencies: &'a BTreeMap<String, Sha256Hex>,
@@ -1542,6 +1622,11 @@ fn verify_metadata_record(
             detail: "record derivation_key mismatch".to_owned(),
         });
     }
+    if record.producer_build_identity != check.expected_producer_build_identity {
+        return Some(StandaloneAirMissReason::MetadataMismatch {
+            detail: "record producer_build_identity mismatch".to_owned(),
+        });
+    }
     if &record.policy_fingerprint_digest != check.expected_policy_digest {
         return Some(StandaloneAirMissReason::MetadataMismatch {
             detail: "record policy_fingerprint_digest mismatch".to_owned(),
@@ -1570,12 +1655,14 @@ fn verify_metadata_record(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish_standalone_air(
     store: &GenerationStore,
     request: &StandaloneAirCacheRequest<'_>,
     tier_profile: &TierProfile,
     meta_module: &LogicalModuleId,
     derivation_key: &DerivationKey,
+    producer_build_identity: &str,
     policy_digest: &Sha256Hex,
     source_digest: &Sha256Hex,
     dependency_digests: &BTreeMap<String, Sha256Hex>,
@@ -1593,6 +1680,7 @@ fn publish_standalone_air(
         source_digest: source_digest.clone(),
         dependency_digests: dependency_digests.clone(),
         transform_profile: request.transform_profile.clone(),
+        producer_build_identity: producer_build_identity.to_owned(),
         payload_digest: payload_digest.clone(),
         admission: StandaloneAirAdmissionFacts {
             air_codec_available: radix_module::services::air_validation::AVAILABLE,
@@ -1628,14 +1716,10 @@ fn publish_standalone_air(
         metadata_digest: None,
     };
 
-    // Keep package-level inputs profile-independent so disjoint transform profiles for the same
-    // source and dependencies merge cleanly into one generation manifest while source/dependency
-    // edits replace the stale generation atomically.
-    let mut semantic_options = BTreeMap::new();
-    semantic_options.insert(
-        "source_digest".to_owned(),
-        source_digest.as_str().to_owned(),
-    );
+    // Keep package-level inputs tier-, module-, and profile-independent so sibling tiers,
+    // modules, and transform profiles merge cleanly into one generation manifest when sharing a
+    // store root. Individual slot staleness is enforced via per-artifact derivation keys and
+    // companion metadata records.
     let package_inputs = PackageDerivationInputs {
         store_schema_version: STORE_SCHEMA_VERSION,
         package: request.module.package.clone(),
@@ -1643,15 +1727,15 @@ fn publish_standalone_air(
         edition: request.edition.to_owned(),
         manifest_digest: None,
         lockfile_digest: None,
-        semantic_options,
-        dependency_digests: dependency_digests.clone(),
+        semantic_options: BTreeMap::new(),
+        dependency_digests: BTreeMap::new(),
     };
     let derivation_inputs_digest = compute_package_derivation_inputs_digest(&package_inputs)?;
 
     let entry = EntryMetadata {
-        entry_module: Some(request.module.clone()),
+        entry_module: None,
         edition: request.edition.to_owned(),
-        package_kind: Some("standalone-air".to_owned()),
+        package_kind: Some("ir-cache".to_owned()),
     };
     let manifest = GenerationManifest::build(
         request.module.package.clone(),
@@ -1696,6 +1780,25 @@ fn classify_store_degradation(
             detail: other.to_string(),
         },
     }
+}
+
+fn is_known_build_identity(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("unknown")
+}
+
+fn validate_producer_build_identity(value: &str) -> Result<(), StandaloneAirCacheError> {
+    if !is_known_build_identity(value) {
+        return Err(StandaloneAirCacheError::InvalidProfile {
+            detail: "producer_build_identity must be non-empty and not `unknown`".to_owned(),
+        });
+    }
+    if value.contains('\0') {
+        return Err(StandaloneAirCacheError::InvalidProfile {
+            detail: "producer_build_identity must not contain NUL bytes".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn hash_opt_str(hasher: &mut handroll::Sha256, value: Option<&str>) {

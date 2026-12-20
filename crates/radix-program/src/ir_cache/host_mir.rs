@@ -37,13 +37,13 @@ use serde::{Deserialize, Serialize};
 
 use super::digest::{hash_digest_map, hash_str_map};
 use super::{
-    ArtifactTier, BlobMissReason, BlobReadOutcome, CacheDegradationReason, CacheOpOutcome,
-    CommitOutcome, DerivationInputs, DerivationKey, EntryMetadata, GenerationManifest,
-    GenerationMissReason, GenerationOpenOutcome, GenerationStoreError, LogicalModuleId,
-    MaintenanceError, ManagedCache, MergeConflictPolicy, ModuleArtifactRecord,
+    ArtifactTier, BlobMissReason, BlobReadOutcome, BlobStoreError, CacheDegradationReason,
+    CacheOpOutcome, CommitOutcome, DerivationInputs, DerivationKey, EntryMetadata,
+    GenerationManifest, GenerationMissReason, GenerationOpenOutcome, GenerationStoreError,
+    LogicalModuleId, MaintenanceError, ManagedCache, MergeConflictPolicy, ModuleArtifactRecord,
     PackageDerivationInputs, PackageInstanceId, PayloadDigest, PayloadEncoding,
-    ProviderCarriageMode, STORE_SCHEMA_VERSION, Sha256Hex, StoreContractError, TierPolicy,
-    TierProfile, compute_package_derivation_inputs_digest, hash_len_prefixed_str,
+    ProviderCarriageMode, STORE_SCHEMA_VERSION, Sha256Hex, StoreContractError, StoreFaultPolicy,
+    TierPolicy, TierProfile, compute_package_derivation_inputs_digest, hash_len_prefixed_str,
     validate_non_empty_field,
 };
 
@@ -1155,16 +1155,18 @@ impl HostMirCache {
                     reason,
                 }));
             }
-            Err(GenerationStoreError::BlobStore(error)) => {
-                return Err(HostMirCacheError::Maintenance(MaintenanceError::BlobStore(
-                    error,
-                )));
-            }
-            Err(error) => {
-                return Err(HostMirCacheError::Maintenance(
-                    MaintenanceError::GenerationStore(error),
-                ));
-            }
+            Err(error) => match classify_read_artifact_error(
+                self.cache.fault_policy(),
+                "read host MIR artifact",
+                error,
+            ) {
+                Ok(reason) => {
+                    return Ok(HostMirLookupOutcome::Miss(HostMirMissReason::Degraded {
+                        reason,
+                    }));
+                }
+                Err(maintenance) => return Err(HostMirCacheError::Maintenance(maintenance)),
+            },
         };
 
         if let Err(detail) = validator(&bytes) {
@@ -1193,20 +1195,9 @@ impl HostMirCache {
             CacheOpOutcome::Completed((digest, _)) => digest,
         };
 
-        let mut semantic_options = BTreeMap::new();
-        semantic_options.insert(
-            "host_mir.cache_schema_version".to_owned(),
-            HOST_MIR_CACHE_SCHEMA_VERSION.to_string(),
-        );
-        semantic_options.insert(
-            "host_mir.mir_schema_version".to_owned(),
-            key.mir_schema_version.to_string(),
-        );
-        semantic_options.insert("host_mir.profile_id".to_owned(), key.profile_id.clone());
-        semantic_options.insert(
-            "host_mir.producer_build_identity".to_owned(),
-            key.producer_build_identity.clone(),
-        );
+        // Keep package-level inputs tier-, module-, and profile-independent so sibling tiers,
+        // modules, and MIR profiles merge cleanly into one generation manifest when sharing a
+        // store root. Individual slot staleness is enforced via per-artifact derivation keys.
         let derivation_inputs_digest =
             compute_package_derivation_inputs_digest(&PackageDerivationInputs {
                 store_schema_version: STORE_SCHEMA_VERSION,
@@ -1215,7 +1206,7 @@ impl HostMirCache {
                 edition: key.edition.clone(),
                 manifest_digest: None,
                 lockfile_digest: None,
-                semantic_options,
+                semantic_options: BTreeMap::new(),
                 dependency_digests: BTreeMap::new(),
             })?;
 
@@ -1233,7 +1224,7 @@ impl HostMirCache {
             EntryMetadata {
                 entry_module: None,
                 edition: key.edition.clone(),
-                package_kind: Some("host-mir".to_owned()),
+                package_kind: Some("ir-cache".to_owned()),
             },
             derivation_inputs_digest,
             vec![record],
@@ -1265,6 +1256,46 @@ fn compute_resolved_imports_digest(
         resolved.hash_into(&mut hasher);
     }
     Sha256Hex::from_hasher(hasher)
+}
+
+fn classify_read_artifact_error(
+    fault_policy: StoreFaultPolicy,
+    operation: &'static str,
+    error: GenerationStoreError,
+) -> Result<CacheDegradationReason, MaintenanceError> {
+    if fault_policy == StoreFaultPolicy::Strict {
+        return Err(match error {
+            GenerationStoreError::BlobStore(err) => MaintenanceError::BlobStore(err),
+            other => MaintenanceError::GenerationStore(other),
+        });
+    }
+    match &error {
+        GenerationStoreError::Io { detail, .. }
+        | GenerationStoreError::BlobStore(BlobStoreError::Io { detail, .. }) => {
+            Ok(CacheDegradationReason::IoFailure {
+                operation,
+                detail: detail.clone(),
+            })
+        }
+        GenerationStoreError::LockTimeout { .. }
+        | GenerationStoreError::CommitRetryExhausted { .. }
+        | GenerationStoreError::TempFileAllocationFailed { .. }
+        | GenerationStoreError::BlobStore(BlobStoreError::TempFileAllocationFailed { .. }) => {
+            Ok(CacheDegradationReason::IoFailure {
+                operation,
+                detail: error.to_string(),
+            })
+        }
+        GenerationStoreError::InvalidContract(_)
+        | GenerationStoreError::BlobStore(_)
+        | GenerationStoreError::MissingOrCorruptBlob { .. }
+        | GenerationStoreError::MergeConflict { .. }
+        | GenerationStoreError::ArtifactNotInGeneration { .. }
+        | GenerationStoreError::UnsafePath { .. } => Err(match error {
+            GenerationStoreError::BlobStore(err) => MaintenanceError::BlobStore(err),
+            other => MaintenanceError::GenerationStore(other),
+        }),
+    }
 }
 
 fn is_known_build_identity(value: &str) -> bool {
