@@ -161,6 +161,41 @@ main {
     let string cyc_types ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Option (newtype 1)) (Option (newtype 0)))) (unspecified_shape §))»(f, n)
     expect_validation_err(wrap_v4(ok_fn, cyc_types, "((by_type ()) (kinds ()))", empty_meta(), "()"), "arena-cycle")
 
+    # Out-of-range arena IndexId and Symbol references inside Type and IndexExpr.
+    let string bad_idx_type ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (BoundedArray (struct ((capacity 9) (element 0)))))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, bad_idx_type, ok_layouts, empty_meta(), "()"), "invalid-index-ref")
+
+    let string bad_witness_idx ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (WitnessRangedInt (struct ((hi 8) (lo 0) (policy Trapping) (width I64)))))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, bad_witness_idx, ok_layouts, empty_meta(), "()"), "invalid-index-ref")
+
+    let string bad_sym_type ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (Param (newtype 5)))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, bad_sym_type, ok_layouts, empty_meta(), "()"), "invalid-symbol-ref")
+
+    let string bad_idx_expr ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Affine (struct ((base 7) (offset -1)))))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, bad_idx_expr, ok_layouts, empty_meta(), "()"), "invalid-index-ref")
+
+    let string bad_rt_sym ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Runtime (newtype (TensorFieldAxis (struct ((axis 0) (binding 4096) (fields (4))))))))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
+    expect_validation_err(wrap_v4(ok_fn, bad_rt_sym, ok_layouts, empty_meta(), "()"), "invalid-symbol-ref")
+
+    # Malformed Type and IndexExpr variant payloads rejected at decode time.
+    let string bare_ranged_int ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types (RangedInt)) (unspecified_shape §))»(f, n)
+    expect_codec_err(wrap_v4(ok_fn, bare_ranged_int, "((by_type ()) (kinds ()))", empty_meta(), "()"), "malformed")
+
+    let string bare_policy_float ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types (PolicyFloat)) (unspecified_shape §))»(f, n)
+    expect_codec_err(wrap_v4(ok_fn, bare_policy_float, "((by_type ()) (kinds ()))", empty_meta(), "()"), "malformed")
+
+    let string bad_ranged_array ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (RangedArray (struct ((element 0) (max "bad") (min 0)))))) (unspecified_shape §))»(f, n)
+    expect_codec_err(wrap_v4(ok_fn, bad_ranged_array, ok_layouts, empty_meta(), "()"), "malformed")
+
+    let string bad_idx_lit ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Literal (newtype "abc")))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
+    expect_codec_err(wrap_v4(ok_fn, bad_idx_lit, ok_layouts, empty_meta(), "()"), "malformed")
+
+    let string bad_div_zero ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Literal (newtype 1)) (Divide (struct ((divisor 0) (numerator 0)))))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
+    expect_codec_err(wrap_v4(ok_fn, bad_div_zero, ok_layouts, empty_meta(), "()"), "out-of-range")
+
+    let string bad_affine_off ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Literal (newtype 1)) (Affine (struct ((base 0) (offset "bad")))))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
+    expect_codec_err(wrap_v4(ok_fn, bad_affine_off, ok_layouts, empty_meta(), "()"), "malformed")
+
     # Duplicate function id rejected.
     let string dup_funcs ← "(mir (schema 2) (program ((functions (" + ok_fn + " " + ok_fn + ")))))"
     expect_validation_err(dup_funcs, "duplicate-function")
