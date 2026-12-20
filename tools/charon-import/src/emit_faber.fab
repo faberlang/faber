@@ -253,6 +253,48 @@ fn append_block(mut list<string> dst, list<string> block) → void {
     }
 }
 
+fn is_ident_char_or_dot(string ch) → bool {
+    if ch ≡ "." or ch ≡ "_" then return true
+
+    let string s ← ch.slice(0, 1) ⊥ ""
+
+    if s.length() ≢ 1 then return false
+
+    return (s ≽ "0" and s ≼ "9") or (s ≽ "A" and s ≼ "Z") or (s ≽ "a" and s ≼ "z")
+}
+
+fn has_module_qualifier(string text, string mod_name) → bool {
+    let string needle ← "§."(mod_name)
+
+    if ¬ text.contains(needle) then return false
+
+    let int nlen ← needle.length()
+    let int tlen ← text.length()
+    mut int pos ← 0
+
+    for ∞ while pos + nlen ≼ tlen {
+        let string seg ← text.slice(pos, pos + nlen) ⊥ ""
+
+        if seg ≡ needle {
+            mut bool boundary_ok ← true
+
+            if pos ≻ 0 {
+                let string prev ← text.slice(pos - 1, pos) ⊥ ""
+
+                if is_ident_char_or_dot(prev) {
+                    boundary_ok ← false
+                }
+            }
+
+            if boundary_ok then return true
+        }
+
+        pos ↑
+    }
+
+    return false
+}
+
 fn collect_ordered_adts(type_lower.TypeRegistry reg) → list<type_lower.LoweredAdt> {
     mut list<type_lower.LoweredAdt> ordered ← []
     mut map<string, bool> seen ← empty
@@ -261,18 +303,20 @@ fn collect_ordered_adts(type_lower.TypeRegistry reg) → list<type_lower.Lowered
         for from grp.members let id {
             let string key ← "§"(id)
 
-            if reg.by_def_id.has(key) and ¬ seen.has(key) {
-                seen[key] ← true
-                ordered.append(reg.by_def_id[key])
+            if reg.by_def_id.has(key) {
+                let type_lower.LoweredAdt sadt ← reg.by_def_id[key]
+
+                if ¬ seen.has(sadt.faber_name) {
+                    seen[sadt.faber_name] ← true
+                    ordered.append(sadt)
+                }
             }
         }
     }
 
     for from reg.adts let adt {
-        let string key ← "§"(adt.def_id)
-
-        if ¬ seen.has(key) {
-            seen[key] ← true
+        if ¬ seen.has(adt.faber_name) {
+            seen[adt.faber_name] ← true
             ordered.append(adt)
         }
     }
@@ -451,6 +495,12 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
     }
 
     mut string primary_src ← ""
+    mut map<string, bool> emitted_fn_mods ← empty
+
+    for from cenv.fun_order let f {
+        let string fmk ← when f.module_key.length() ≻ 0 then f.module_key else "lib"
+        emitted_fn_mods[fmk] ← true
+    }
 
     for from mod_keys let mk {
         mut list<body_lower.LoweredFn> mfuncs ← []
@@ -480,7 +530,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             append_block(mut mlines, [bi])
         }
 
-        if has_shared_types and fn_text.contains("§."(types_alias)) {
+        if has_shared_types and has_module_qualifier(fn_text, types_alias) {
             if use_prov {
                 append_block(mut mlines, [«import from "§:types" let §»(library_provider, types_alias)])
             }
@@ -496,7 +546,7 @@ fn emit_multi_module(body_lower.CoreLowerEnv cenv, list<type_lower.LoweredAdt> a
             let string safe_omk ← when omk ≡ "types" then "types_ops" else omk
             let string fq ← alias_prefix + safe_omk
 
-            if fq.length() ≻ 0 and fq ≢ self_fq and ¬ imported_mods.has(fq) and fn_text.contains("§."(fq)) {
+            if fq.length() ≻ 0 and fq ≢ self_fq and ¬ imported_mods.has(fq) and emitted_fn_mods.has(omk) and has_module_qualifier(fn_text, fq) {
                 imported_mods[fq] ← true
 
                 if use_prov {

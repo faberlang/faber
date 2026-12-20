@@ -256,7 +256,7 @@ fn is_option_or_result_method(string p) → bool {
     }
 
     let string m ← method_tail_of(p)
-    return m ≡ "is_some" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone"
+    return m ≡ "is_some" or m ≡ "is_none" or m ≡ "is_ok" or m ≡ "is_err" or m ≡ "unwrap" or m ≡ "unwrap_or" or m ≡ "unwrap_or_else" or m ≡ "unwrap_or_default" or m ≡ "expect" or m ≡ "ok" or m ≡ "err" or m ≡ "ok_or" or m ≡ "ok_or_else" or m ≡ "map" or m ≡ "map_or" or m ≡ "map_err" or m ≡ "and_then" or m ≡ "filter" or m ≡ "cloned" or m ≡ "copied" or m ≡ "as_ref" or m ≡ "as_deref" or m ≡ "clone" or m ≡ "iter" or m ≡ "into_iter"
 }
 
 fn is_string_or_str_path(string p) → bool {
@@ -288,7 +288,7 @@ fn is_box_path(string p) → bool {
 }
 
 fn is_iter_path(string p) → bool {
-    return p.contains("core::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("core::slice::iter::") or p.contains("core::array::iter::") or p.contains("core::ops::range::") or p.contains("core::str::iter::")
+    return p.contains("core::iter::") or p.contains("alloc::vec::into_iter::") or p.contains("core::slice::iter::") or p.contains("core::array::iter::") or p.contains("core::ops::range::") or p.contains("core::str::iter::") or p.contains("core::option::Iter") or p.contains("core::option::IntoIter")
 }
 
 fn is_mem_path(string p) → bool {
@@ -700,6 +700,8 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
 
         if op ≡ "checked_add" or op ≡ "checked_sub" or op ≡ "checked_mul" or op ≡ "checked_shl" or op ≡ "checked_shr" {
             mut string ety ← "i64"
+            mut string min_s ← ""
+            mut string max_s ← ""
 
             if req.dest_ty ≢ null and req.dest_ty.elem_type ≢ null {
                 ety ← req.dest_ty.elem_type.faber_type
@@ -708,12 +710,60 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
                 ety ← req.arg_tys[0].faber_type
             }
 
+            if ety ≡ "u8" {
+                min_s ← "0"
+                max_s ← "255"
+            }
+            elif ety ≡ "u16" {
+                min_s ← "0"
+                max_s ← "65535"
+            }
+            elif ety ≡ "u32" {
+                min_s ← "0"
+                max_s ← "4294967295"
+            }
+            elif ety ≡ "u64" {
+                min_s ← "0"
+                max_s ← "18446744073709551615"
+            }
+            elif ety ≡ "i8" {
+                min_s ← "-128"
+                max_s ← "127"
+            }
+            elif ety ≡ "i16" {
+                min_s ← "-32768"
+                max_s ← "32767"
+            }
+            elif ety ≡ "i32" {
+                min_s ← "-2147483648"
+                max_s ← "2147483647"
+            }
+            elif ety ≡ "i64" {
+                min_s ← "-9223372036854775808"
+                max_s ← "9223372036854775807"
+            }
+
+            if req.dest_expr ≢ null and min_s.length() ≻ 0 and (op ≡ "checked_add" or op ≡ "checked_sub" or op ≡ "checked_mul") {
+                let string dest_e ← req.dest_expr
+                mut string bop ← "*"
+
+                if op ≡ "checked_add" {
+                    bop ← "+"
+                }
+                elif op ≡ "checked_sub" {
+                    bop ← "-"
+                }
+
+                let string cv ← "__chk_§"(req.dest_local_id)
+                return ok_lines_outcome(["§let _ § ← (§) § (§)"(sp, cv, args[0], bop, args[1]), "§if § ≽ § and § ≼ § {"(sp, cv, min_s, cv, max_s), "§    § ← § ↦ § ⊥ 0"(sp, dest_e, cv, ety), "§} else {"(sp), "§    § ← null"(sp, dest_e), "§}"(sp)], [], false)
+            }
+
             if op ≡ "checked_add" {
-                return assign_or_ignore(req, "((§) + (§)) ↦ trapping<§> ⊥ null"(args[0], args[1], ety), [], false)
+                return assign_or_ignore(req, "((§) + (§)) ↦ § ⊥ null"(args[0], args[1], ety), [], false)
             }
 
             if op ≡ "checked_sub" {
-                return assign_or_ignore(req, "((§) - (§)) ↦ trapping<§> ⊥ null"(args[0], args[1], ety), [], false)
+                return assign_or_ignore(req, "((§) - (§)) ↦ § ⊥ null"(args[0], args[1], ety), [], false)
             }
 
             if op ≡ "checked_mul" {
@@ -1195,8 +1245,25 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
     if is_btree and (op ≡ "iter" or op ≡ "into_iter") and args.length() ≽ 1 {
         let string sname ← "bs_items_§"(sid)
         let string idxname ← "bs_idx_§"(sid)
-        let string sty ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 then "list<§>"(req.arg_tys[0].tuple_elems[0].faber_type) else "_"
-        return CallOutcome { handled ← true, ok ← true, lines ← ["§let § § ← sort via asc from §"(sp, sty, sname, args[0]), "§mut int § ← 0"(sp, idxname)], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null, set_iter ← true, iter_list_expr ← sname, iter_idx_expr ← idxname }
+        mut string sort_expr ← "sort via asc from §"(args[0])
+
+        if req.arg_tys.length() ≽ 1 and req.arg_tys[0].tuple_elems.length() ≽ 1 {
+            let type_lower.FaberType ety ← req.arg_tys[0].tuple_elems[0]
+
+            if ety.tuple_elems.length() ≽ 2 {
+                mut list<string> kparts ← []
+                mut int ki ← 0
+
+                for from ety.tuple_elems {
+                    kparts.append("__sk.f§"(ki))
+                    ki ↑
+                }
+
+                sort_expr ← "sort via asc from § let __sk ∴ [§]"(args[0], kparts.join(", "))
+            }
+        }
+
+        return CallOutcome { handled ← true, ok ← true, lines ← ["§let _ § ← §"(sp, sname, sort_expr), "§mut int § ← 0"(sp, idxname)], helpers_needed ← [], set_alias ← true, alias_expr ← sname, set_fmt_arg ← false, fmt_state ← null, set_fmt_args ← false, saw_panic ← false, error ← null, set_iter ← true, iter_list_expr ← sname, iter_idx_expr ← idxname }
     }
 
     return unhandled_outcome()
