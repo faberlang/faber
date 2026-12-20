@@ -1130,13 +1130,51 @@ fn tally_entry(mut CountBuilder counts, DeclEntry entry) → void {
     }
 }
 
+fn zero_pad_20(int count) → string {
+    if count ≼ 0 then return ""
+
+    if count ≡ 1 then return "0"
+
+    if count ≡ 2 then return "00"
+
+    if count ≡ 3 then return "000"
+
+    if count ≡ 4 then return "0000"
+
+    if count ≡ 5 then return "00000"
+
+    if count ≡ 6 then return "000000"
+
+    if count ≡ 7 then return "0000000"
+
+    if count ≡ 8 then return "00000000"
+
+    if count ≡ 9 then return "000000000"
+
+    if count ≡ 10 then return "0000000000"
+
+    if count ≡ 11 then return "00000000000"
+
+    if count ≡ 12 then return "000000000000"
+
+    if count ≡ 13 then return "0000000000000"
+
+    if count ≡ 14 then return "00000000000000"
+
+    if count ≡ 15 then return "000000000000000"
+
+    if count ≡ 16 then return "0000000000000000"
+
+    if count ≡ 17 then return "00000000000000000"
+
+    if count ≡ 18 then return "000000000000000000"
+
+    return "0000000000000000000"
+}
+
 fn pad_sort_num(int n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
-    mut string zeros ← ""
-
-    for exclusive 20 - digits.length() {
-        zeros ← zeros + "0"
-    }
+    let string zeros ← zero_pad_20(20 - digits.length())
 
     if n ≺ 0 {
         return "0§§"(zeros, digits)

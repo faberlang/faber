@@ -1166,6 +1166,516 @@ fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, int depth) → string {
     return result
 }
 
+class RefCursor {
+    let int end_pos
+    mut int pos
+}
+
+fn rc_byte(ref list<b8> bv, int idx, int end_pos) → int {
+    if idx ≺ 0 or idx ≽ end_pos then return -1
+
+    return (bv[idx] ↦ u8) ↦ int
+}
+
+fn rc_skip_ws(ref list<b8> bv, mut RefCursor c) → void {
+    for ∞ while c.pos ≺ c.end_pos {
+        let int b ← (bv[c.pos] ↦ u8) ↦ int
+
+        if b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9 {
+            c.pos ↑
+        }
+        else {
+            return
+        }
+    }
+}
+
+fn rc_expect(ref list<b8> bv, mut RefCursor c, int ch) → bool {
+    rc_skip_ws(bv, mut c)
+
+    if c.pos ≺ c.end_pos and ((bv[c.pos] ↦ u8) ↦ int) ≡ ch {
+        c.pos ↑
+        return true
+    }
+
+    return false
+}
+
+fn rc_key_eq(ref list<b8> bv, int s, int e, string target) → bool {
+    ref list<b8> tb ← target.bytes()
+    let int tlen ← tb.length()
+
+    if e - s ≢ tlen then return false
+
+    mut int i ← 0
+
+    for ∞ while i ≺ tlen {
+        let int bi ← s + i
+
+        if ((bv[bi] ↦ u8) ↦ int) ≢ ((tb[i] ↦ u8) ↦ int) then return false
+
+        i ↑
+    }
+
+    return true
+}
+
+fn rc_read_str_span(ref list<b8> bv, mut RefCursor c) → int {
+    rc_skip_ws(bv, mut c)
+
+    if c.pos ≽ c.end_pos or ((bv[c.pos] ↦ u8) ↦ int) ≢ 34 then return -1
+
+    let int start ← c.pos + 1
+    c.pos ← start
+    mut bool esc ← false
+
+    for ∞ while c.pos ≺ c.end_pos {
+        let int b ← (bv[c.pos] ↦ u8) ↦ int
+        c.pos ↑
+
+        if esc {
+            esc ← false
+        }
+        elif b ≡ 92 {
+            esc ← true
+        }
+        elif b ≡ 34 {
+            return start
+        }
+    }
+
+    return -1
+}
+
+fn rc_read_string(ref list<b8> bv, mut RefCursor c) → string {
+    rc_skip_ws(bv, mut c)
+
+    if c.pos ≽ c.end_pos or ((bv[c.pos] ↦ u8) ↦ int) ≢ 34 then return ""
+
+    c.pos ↑
+    mut list<b8> buf ← []
+    mut bool esc ← false
+
+    for ∞ while c.pos ≺ c.end_pos {
+        let int b ← (bv[c.pos] ↦ u8) ↦ int
+        c.pos ↑
+
+        if esc {
+            esc ← false
+            buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif b ≡ 92 {
+            esc ← true
+        }
+        elif b ≡ 34 {
+            break
+        }
+        else {
+            buf.append((b ↦ u8 ⊥ 0) ↦ b8)
+        }
+    }
+
+    return buf ↦ string ⊥ ""
+}
+
+fn rc_read_int(ref list<b8> bv, mut RefCursor c) → int {
+    rc_skip_ws(bv, mut c)
+    mut int sign ← 1
+
+    if c.pos ≺ c.end_pos and ((bv[c.pos] ↦ u8) ↦ int) ≡ 45 {
+        sign ← -1
+        c.pos ↑
+    }
+
+    mut int acc ← 0
+
+    for ∞ while c.pos ≺ c.end_pos {
+        let int b ← (bv[c.pos] ↦ u8) ↦ int
+
+        if b ≽ 48 and b ≼ 57 {
+            acc ← acc * 10 + (b - 48)
+            c.pos ↑
+        }
+        else {
+            break
+        }
+    }
+
+    return sign * acc
+}
+
+fn rc_skip_value(ref list<b8> bv, mut RefCursor c) → void {
+    rc_skip_ws(bv, mut c)
+    mut int depth ← 0
+    mut bool in_str ← false
+    mut bool esc ← false
+
+    for ∞ while c.pos ≺ c.end_pos {
+        let int b ← (bv[c.pos] ↦ u8) ↦ int
+
+        if in_str {
+            c.pos ↑
+
+            if esc {
+                esc ← false
+            }
+            elif b ≡ 92 {
+                esc ← true
+            }
+            elif b ≡ 34 {
+                in_str ← false
+
+                if depth ≡ 0 then break
+            }
+        }
+        elif b ≡ 34 {
+            in_str ← true
+            c.pos ↑
+        }
+        elif b ≡ 123 or b ≡ 91 {
+            depth ↑
+            c.pos ↑
+        }
+        elif b ≡ 125 or b ≡ 93 {
+            if depth ≡ 0 then break
+
+            depth ↓
+            c.pos ↑
+
+            if depth ≡ 0 then break
+        }
+        elif depth ≡ 0 and b ≡ 44 {
+            break
+        }
+        else {
+            c.pos ↑
+        }
+    }
+}
+
+fn rc_read_int_after_marker(ref list<b8> bv, int start_pos, int end_pos, string marker) → int ∪ none {
+    ref list<b8> pat ← marker.bytes()
+    let int plen ← pat.length()
+
+    if plen ≡ 0 or start_pos + plen ≻ end_pos then return null
+
+    let int p0 ← (pat[0] ↦ u8) ↦ int
+    mut int i ← start_pos
+    let int limit ← end_pos - plen
+
+    for ∞ while i ≼ limit {
+        if ((bv[i] ↦ u8) ↦ int) ≢ p0 {
+            i ↑
+            continue
+        }
+
+        mut int j ← 1
+        mut bool matched ← true
+
+        for ∞ while j ≺ plen {
+            let int bi ← i + j
+
+            if ((bv[bi] ↦ u8) ↦ int) ≢ ((pat[j] ↦ u8) ↦ int) {
+                matched ← false
+                break
+            }
+
+            j ↑
+        }
+
+        if matched {
+            mut int p ← i + plen
+            mut int acc ← 0
+            mut bool saw_digit ← false
+
+            for ∞ while p ≺ end_pos {
+                let int d ← (bv[p] ↦ u8) ↦ int
+
+                if d ≽ 48 and d ≼ 57 {
+                    saw_digit ← true
+                    acc ← acc * 10 + (d - 48)
+                    p ↑
+                }
+                else {
+                    break
+                }
+            }
+
+            if saw_digit then return acc
+
+            return null
+        }
+
+        i ↑
+    }
+
+    return null
+}
+
+fn rc_has_marker(ref list<b8> bv, int start_pos, int end_pos, string marker) → bool {
+    ref list<b8> pat ← marker.bytes()
+    let int plen ← pat.length()
+
+    if plen ≡ 0 or start_pos + plen ≻ end_pos then return false
+
+    let int p0 ← (pat[0] ↦ u8) ↦ int
+    mut int i ← start_pos
+    let int limit ← end_pos - plen
+
+    for ∞ while i ≼ limit {
+        if ((bv[i] ↦ u8) ↦ int) ≢ p0 {
+            i ↑
+            continue
+        }
+
+        mut int j ← 1
+        mut bool matched ← true
+
+        for ∞ while j ≺ plen {
+            let int bi ← i + j
+
+            if ((bv[bi] ↦ u8) ↦ int) ≢ ((pat[j] ↦ u8) ↦ int) {
+                matched ← false
+                break
+            }
+
+            j ↑
+        }
+
+        if matched then return true
+
+        i ↑
+    }
+
+    return false
+}
+
+fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
+    rc_skip_ws(bv, mut c)
+    let int start ← c.pos
+
+    if rc_byte(bv, start, c.end_pos) ≢ 123 {
+        rc_skip_value(bv, mut c)
+        return "unknown"
+    }
+
+    c.pos ← start + 1
+    let int ks ← rc_read_str_span(bv, mut c)
+
+    if ks ≺ 0 {
+        c.pos ← start
+        rc_skip_value(bv, mut c)
+        return "unknown"
+    }
+
+    let int ke ← c.pos - 1
+    let bool ? ← rc_expect(bv, mut c, 58)
+    mut string result ← "unknown"
+
+    if rc_key_eq(bv, ks, ke, "Ident") {
+        let bool ? ← rc_expect(bv, mut c, 91)
+        let string ident ← rc_read_string(bv, mut c)
+        let bool ? ← rc_expect(bv, mut c, 44)
+        let int dis ← rc_read_int(bv, mut c)
+        let bool ? ← rc_expect(bv, mut c, 93)
+        result ← when dis ≢ 0 then "§#§"(ident, dis) else ident
+    }
+    elif rc_key_eq(bv, ks, ke, "Crate") {
+        result ← rc_read_string(bv, mut c)
+    }
+    elif rc_key_eq(bv, ks, ke, "Disambiguator") {
+        result ← "#§"(rc_read_int(bv, mut c))
+    }
+    elif rc_key_eq(bv, ks, ke, "Impl") {
+        let int vs ← c.pos
+        rc_skip_value(bv, mut c)
+        let int ve ← c.pos
+        mut RefCursor ic ← RefCursor { end_pos ← ve, pos ← vs }
+        rc_skip_ws(bv, mut ic)
+        mut int kind ← 0
+
+        if rc_byte(bv, ic.pos, ve) ≡ 123 {
+            ic.pos ↑
+            let int iks ← rc_read_str_span(bv, mut ic)
+
+            if iks ≽ 0 {
+                let int ike ← ic.pos - 1
+
+                if rc_key_eq(bv, iks, ike, "Inherent") or rc_key_eq(bv, iks, ike, "InherentImplBlock") or rc_key_eq(bv, iks, ike, "Ty") {
+                    kind ← 1
+                }
+                elif rc_key_eq(bv, iks, ike, "Trait") {
+                    kind ← 2
+                }
+            }
+        }
+
+        if kind ≡ 0 {
+            if rc_has_marker(bv, vs, ve, «"Inherent"») or rc_has_marker(bv, vs, ve, «"InherentImplBlock"») or rc_has_marker(bv, vs, ve, «"Ty"») {
+                kind ← 1
+            }
+            elif rc_has_marker(bv, vs, ve, «"Trait"») {
+                kind ← 2
+            }
+        }
+
+        if kind ≡ 1 {
+            let int ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"Adt":{"id":»)
+            result ← when tid ≢ null then "<impl type:§>"(tid) else "<impl>"
+        }
+        elif kind ≡ 2 {
+            let int ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"id":»)
+            result ← when tid ≢ null and tid ≽ 0 then "<impl trait:§>"(tid) else "<impl Trait>"
+        }
+        else {
+            result ← "Impl"
+        }
+    }
+    elif rc_key_eq(bv, ks, ke, "Builtin") {
+        rc_skip_value(bv, mut c)
+        result ← "Builtin"
+    }
+    elif rc_key_eq(bv, ks, ke, "Type") {
+        rc_skip_value(bv, mut c)
+        result ← "<impl>"
+    }
+    else {
+        rc_skip_value(bv, mut c)
+    }
+
+    let bool ? ← rc_expect(bv, mut c, 125)
+    return result
+}
+
+fn rc_parse_name_inner(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    rc_skip_ws(bv, mut c)
+
+    if rc_byte(bv, c.pos, c.end_pos) ≢ 123 then return ""
+
+    c.pos ↑
+    mut string parent_path ← ""
+    mut string elem_seg ← ""
+
+    for ∞ while c.pos ≺ c.end_pos {
+        rc_skip_ws(bv, mut c)
+
+        if rc_byte(bv, c.pos, c.end_pos) ≡ 125 {
+            c.pos ↑
+            break
+        }
+
+        let int ks ← rc_read_str_span(bv, mut c)
+
+        if ks ≺ 0 {
+            c.pos ↑
+            continue
+        }
+
+        let int ke ← c.pos - 1
+        let bool ? ← rc_expect(bv, mut c, 58)
+
+        if rc_key_eq(bv, ks, ke, "parent") {
+            rc_skip_ws(bv, mut c)
+
+            if rc_byte(bv, c.pos, c.end_pos) ≡ 110 {
+                c.pos ← c.pos + 4
+            }
+            else {
+                parent_path ← rc_parse_name(mut tbl, bv, mut c, depth + 1)
+            }
+        }
+        elif rc_key_eq(bv, ks, ke, "elem") {
+            elem_seg ← rc_parse_elem(bv, mut c)
+        }
+        else {
+            rc_skip_value(bv, mut c)
+        }
+
+        rc_skip_ws(bv, mut c)
+
+        if rc_byte(bv, c.pos, c.end_pos) ≡ 44 {
+            c.pos ↑
+        }
+    }
+
+    if parent_path.length() ≻ 0 and elem_seg.length() ≻ 0 {
+        return "§::§"(parent_path, elem_seg)
+    }
+
+    return elem_seg
+}
+
+fn rc_parse_name(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth) → string {
+    if depth ≻ MAX_RESOLVE_DEPTH then return "…"
+
+    rc_skip_ws(bv, mut c)
+    let int first ← rc_byte(bv, c.pos, c.end_pos)
+
+    if first ≡ 110 {
+        c.pos ← c.pos + 4
+        return ""
+    }
+
+    if first ≢ 123 then return ""
+
+    c.pos ↑
+    let int ks ← rc_read_str_span(bv, mut c)
+
+    if ks ≺ 0 then return ""
+
+    let int ke ← c.pos - 1
+    let bool ? ← rc_expect(bv, mut c, 58)
+    mut string result ← ""
+
+    if rc_key_eq(bv, ks, ke, "Untagged") {
+        tbl.stats.untagged_count ↑
+        result ← rc_parse_name_inner(mut tbl, bv, mut c, depth + 1)
+    }
+    elif rc_key_eq(bv, ks, ke, "Value") {
+        let bool ? ← rc_expect(bv, mut c, 91)
+        let int did ← rc_read_int(bv, mut c)
+        let bool ? ← rc_expect(bv, mut c, 44)
+        tbl.stats.value_def_count ↑
+        result ← rc_parse_name_inner(mut tbl, bv, mut c, depth + 1)
+        let bool ? ← rc_expect(bv, mut c, 93)
+        tbl.name_paths["§"(did)] ← result
+    }
+    elif rc_key_eq(bv, ks, ke, "Deduplicated") {
+        let int did ← rc_read_int(bv, mut c)
+        tbl.stats.backref_count ↑
+        let string ∪ none cached ← tbl.name_paths.get("§"(did))
+
+        if cached ≢ null {
+            tbl.stats.resolved_count ↑
+            result ← cached
+        }
+        else {
+            tbl.stats.unresolved_count ↑
+            result ← "name_ref:§"(did)
+        }
+    }
+    else {
+        rc_skip_value(bv, mut c)
+    }
+
+    let bool ? ← rc_expect(bv, mut c, 125)
+    return result
+}
+
+@ public
+fn register_raw_name_ref(mut DedupTable tbl, ref list<b8> raw_bytes, int start_pos, int end_pos) → string {
+    if start_pos ≺ 0 or end_pos ≼ start_pos or end_pos ≻ raw_bytes.length() then return ""
+
+    mut RefCursor c ← RefCursor { end_pos ← end_pos, pos ← start_pos }
+    rc_skip_ws(raw_bytes, mut c)
+
+    if c.pos ≽ end_pos then return ""
+
+    return rc_parse_name(mut tbl, raw_bytes, mut c, 0)
+}
+
 @ public
 fn register_raw_name_fast(mut DedupTable tbl, string raw_json) → string {
     let string trimmed ← raw_json.trim()

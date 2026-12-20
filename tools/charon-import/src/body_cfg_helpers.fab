@@ -333,6 +333,70 @@ fn block_always_terminates(ir_decode.IrBlock blk) → bool {
     return false
 }
 
+fn place_reads_variant_for(ir_decode.IrPlace ∪ none p, int local_id) → bool {
+    if p ≡ null or p.local_id ≢ local_id then return false
+
+    for from p.projs let pr {
+        if pr.kind ≡ "field" and pr.is_variant_field then return true
+    }
+
+    return false
+}
+
+fn op_reads_variant_for(ir_decode.IrOperand ∪ none op, int local_id) → bool {
+    if op ≡ null then return false
+
+    return place_reads_variant_for(op.place, local_id)
+}
+
+fn stmt_reads_variant_for(ir_decode.IrStmt s, int local_id) → bool {
+    if place_reads_variant_for(s.lhs, local_id) or place_reads_variant_for(s.switch_place, local_id) or place_reads_variant_for(s.drop_place, local_id) or op_reads_variant_for(s.cond, local_id) then return true
+
+    let ir_decode.IrRvalue ∪ none rv ← s.rhs
+
+    if rv ≢ null {
+        if place_reads_variant_for(rv.place, local_id) or op_reads_variant_for(rv.op1, local_id) or op_reads_variant_for(rv.op2, local_id) then return true
+
+        for from rv.agg_ops let a {
+            if op_reads_variant_for(a, local_id) then return true
+        }
+    }
+
+    let ir_decode.IrCallInfo ∪ none ci ← s.call
+
+    if ci ≢ null {
+        if place_reads_variant_for(ci.dest, local_id) then return true
+
+        for from ci.args let a {
+            if op_reads_variant_for(a, local_id) then return true
+        }
+    }
+
+    for from s.branches let br {
+        for from br.block.stmts let bs {
+            if stmt_reads_variant_for(bs, local_id) then return true
+        }
+    }
+
+    let ir_decode.IrBlock ∪ none fb ← s.fallback
+
+    if fb ≢ null {
+        for from fb.stmts let bs {
+            if stmt_reads_variant_for(bs, local_id) then return true
+        }
+    }
+
+    let ir_decode.IrBlock ∪ none lb ← s.loop_body
+
+    if lb ≢ null {
+        for from lb.stmts let bs {
+            if stmt_reads_variant_for(bs, local_id) then return true
+        }
+    }
+
+    return false
+}
+
 @ public
 fn maybe_hoist_fallthrough_switch(ir_decode.IrStmt st, list<ir_decode.IrStmt> rest) → ir_decode.IrStmt ∪ none {
     if st.kind ≢ "switch" or st.switch_place ≡ null or st.fallback ≢ null or rest.length() ≡ 0 {
@@ -340,6 +404,21 @@ fn maybe_hoist_fallthrough_switch(ir_decode.IrStmt st, list<ir_decode.IrStmt> re
     }
 
     if st.branches.length() ≺ 2 then return null
+
+    # Only hoist fallthrough statements into an empty arm when the tail reads a variant
+    # payload of the switched enum; otherwise hoisting a trailing `break` out of a unit-enum
+    # switch trips definite-init (E1578) on post-loop `return`.
+    let int sw_local ← st.switch_place.local_id
+    mut bool needs_variant_guard ← false
+
+    for from rest let rs {
+        if stmt_reads_variant_for(rs, sw_local) {
+            needs_variant_guard ← true
+            break
+        }
+    }
+
+    if ¬ needs_variant_guard then return null
 
     mut int empty_idx ← -1
     mut int bi ← 0

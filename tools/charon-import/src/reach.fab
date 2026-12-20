@@ -15,7 +15,11 @@ import from "./boundary"
 
 import from "./decl_table"
 
+import from "./dedup"
+
 import from "./index"
+
+import from "./json_tape"
 
 @ public
 const string CATEGORY_BODY = "body"
@@ -196,13 +200,51 @@ fn kind_rank(string kind) → int {
     return 4
 }
 
+fn zero_pad_20(int count) → string {
+    if count ≼ 0 then return ""
+
+    if count ≡ 1 then return "0"
+
+    if count ≡ 2 then return "00"
+
+    if count ≡ 3 then return "000"
+
+    if count ≡ 4 then return "0000"
+
+    if count ≡ 5 then return "00000"
+
+    if count ≡ 6 then return "000000"
+
+    if count ≡ 7 then return "0000000"
+
+    if count ≡ 8 then return "00000000"
+
+    if count ≡ 9 then return "000000000"
+
+    if count ≡ 10 then return "0000000000"
+
+    if count ≡ 11 then return "00000000000"
+
+    if count ≡ 12 then return "000000000000"
+
+    if count ≡ 13 then return "0000000000000"
+
+    if count ≡ 14 then return "00000000000000"
+
+    if count ≡ 15 then return "000000000000000"
+
+    if count ≡ 16 then return "0000000000000000"
+
+    if count ≡ 17 then return "00000000000000000"
+
+    if count ≡ 18 then return "000000000000000000"
+
+    return "0000000000000000000"
+}
+
 fn pad_sort_num(int n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
-    mut string zeros ← ""
-
-    for exclusive 20 - digits.length() {
-        zeros ← zeros + "0"
-    }
+    let string zeros ← zero_pad_20(20 - digits.length())
 
     if n ≺ 0 {
         return "0§§"(zeros, digits)
@@ -952,6 +994,938 @@ fn finalize_reach_graph(list<string> roots, ReachState state) → ReachGraph {
     return ReachGraph { roots ← roots, nodes ← nodes, edges ← edges, bodies ← bodies, blockers ← blockers, counts ← counts, complete ← blockers.length() ≡ 0, boundary_refs ← brefs }
 }
 
+class CachedDedupRefs {
+    let list<int> adt_ids
+    let list<int> fun_ids
+    let list<int> global_ids
+}
+
+class TapeReachCtx {
+    mut list<json_tape.JsonTape> scratch_tapes = []
+    mut int scratch_depth = 0
+    mut map<string, CachedDedupRefs> dedup_cache = empty
+    mut map<string, bool> in_progress = empty
+}
+
+fn acquire_reach_tape(mut TapeReachCtx tctx) → int {
+    let int idx ← tctx.scratch_depth
+    tctx.scratch_depth ← idx + 1
+
+    if idx ≽ tctx.scratch_tapes.length() {
+        tctx.scratch_tapes.append(json_tape.new_tape())
+    }
+
+    return idx
+}
+
+fn release_reach_tape(mut TapeReachCtx tctx) → void {
+    if tctx.scratch_depth ≻ 0 {
+        tctx.scratch_depth ← tctx.scratch_depth - 1
+    }
+}
+
+fn parse_decl_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, string typed_id) → int {
+    let string ∪ none full ← decl_table.ensure_cached_text(mut tbl)
+
+    if full ≢ null {
+        if ¬ decl_table.locate_decl_ok_slice(mut tbl, typed_id) then return -1
+
+        json_tape.set_cont_bytes(mut t, tbl.cached_cont_bytes)
+        return json_tape.parse_range_into_ascii(mut t, full, tbl.tmp_off, tbl.tmp_len, true, tbl.cached_cont_bytes.length() ≡ 0)
+    }
+
+    let string ∪ none slice ← decl_table.read_decl_ok_slice_text(mut tbl, typed_id)
+
+    if slice ≡ null then return -1
+
+    json_tape.set_cont_bytes(mut t, [])
+    return json_tape.parse_into(mut t, slice, true)
+}
+
+fn parse_dedup_tape(mut json_tape.JsonTape t, mut decl_table.DeclTable tbl, int ns_id, int did) → int {
+    let string ∪ none full ← decl_table.ensure_cached_text(mut tbl)
+
+    if full ≢ null {
+        if ¬ decl_table.locate_dedup_slice(mut tbl, ns_id, did) then return -1
+
+        json_tape.set_cont_bytes(mut t, tbl.cached_cont_bytes)
+        return json_tape.parse_range_into_ascii(mut t, full, tbl.tmp_off, tbl.tmp_len, true, tbl.cached_cont_bytes.length() ≡ 0)
+    }
+
+    let string ∪ none slice ← decl_table.read_dedup_slice_text(mut tbl, ns_id, did)
+
+    if slice ≡ null then return -1
+
+    json_tape.set_cont_bytes(mut t, [])
+    return json_tape.parse_into(mut t, slice, true)
+}
+
+fn tape_unwrap_untagged(json_tape.JsonTape t, int raw_node) → int {
+    mut int cur ← raw_node
+
+    for exclusive 16 {
+        if cur ≺ 0 or ¬ json_tape.is_obj(t, cur) or json_tape.obj_len(t, cur) ≢ 1 {
+            return cur
+        }
+
+        let int u ← json_tape.obj_get(t, cur, "Untagged")
+
+        if u ≽ 0 {
+            cur ← u
+            continue
+        }
+
+        let int v ← json_tape.obj_get(t, cur, "Value")
+
+        if v ≽ 0 and json_tape.is_arr(t, v) and json_tape.arr_len(t, v) ≡ 2 {
+            cur ← json_tape.arr_get(t, v, 1)
+            continue
+        }
+
+        return cur
+    }
+
+    return cur
+}
+
+fn tape_extract_int_id(json_tape.JsonTape t, int raw_node) → int ∪ none {
+    let int n ← tape_unwrap_untagged(t, raw_node)
+
+    if n ≺ 0 then return null
+
+    if json_tape.is_num(t, n) then return json_tape.as_int(t, n, -1)
+
+    if json_tape.is_obj(t, n) {
+        let int id_n ← json_tape.obj_get(t, n, "id")
+
+        if id_n ≽ 0 and json_tape.is_num(t, id_n) then return json_tape.as_int(t, id_n, -1)
+    }
+
+    return null
+}
+
+const int RK_OTHER = 0
+
+const int RK_SKIP = 1
+
+const int RK_ADT = 2
+
+const int RK_FUN = 3
+
+const int RK_GLOBAL = 4
+
+const int RK_TY = 5
+
+const int RK_DATA = 6
+
+const int RK_SKIP_BINDER = 7
+
+const int RK_ARRAY = 8
+
+const int RK_REF = 9
+
+const int RK_RAW_PTR = 10
+
+const int RK_TYPE_NS = 11
+
+const int RK_TDR_NS = 12
+
+const int RK_TREF_NS = 13
+
+const int RK_CONST_NS = 14
+
+const int RK_LAYOUT_NS = 15
+
+const int RK_BOOL_NS = 16
+
+const int RK_VALUE = 17
+
+const int RK_BRANCHES = 18
+
+const int RK_NAME = 19
+
+const int RK_SPAN = 20
+
+fn classify_reach_key(json_tape.JsonTape t, int kid) → int {
+    let int n ← json_tape.key_len(t, kid)
+
+    if n ≡ 2 {
+        if json_tape.key_is(t, kid, "ty") or json_tape.key_is(t, kid, "Ty") then return RK_TY
+
+        if json_tape.key_is(t, kid, "Or") then return RK_BOOL_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 3 {
+        if json_tape.key_is(t, kid, "Adt") then return RK_ADT
+
+        if json_tape.key_is(t, kid, "Fun") then return RK_FUN
+
+        if json_tape.key_is(t, kid, "Ref") then return RK_REF
+
+        if json_tape.key_is(t, kid, "Llo") then return RK_TYPE_NS
+
+        if json_tape.key_is(t, kid, "Max") then return RK_LAYOUT_NS
+
+        if json_tape.key_is(t, kid, "And") or json_tape.key_is(t, kid, "Not") then return RK_BOOL_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 4 {
+        if json_tape.key_is(t, kid, "span") then return RK_SPAN
+
+        if json_tape.key_is(t, kid, "name") then return RK_NAME
+
+        if json_tape.key_is(t, kid, "data") then return RK_DATA
+
+        if json_tape.key_is(t, kid, "Copy") then return RK_TREF_NS
+
+        if json_tape.key_is(t, kid, "Plus") or json_tape.key_is(t, kid, "base") then return RK_LAYOUT_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 5 {
+        if json_tape.key_is(t, kid, "types") or json_tape.key_is(t, kid, "Slice") then return RK_TYPE_NS
+
+        if json_tape.key_is(t, kid, "Array") then return RK_ARRAY
+
+        if json_tape.key_is(t, kid, "Trait") then return RK_TREF_NS
+
+        if json_tape.key_is(t, kid, "Const") then return RK_CONST_NS
+
+        if json_tape.key_is(t, kid, "value") then return RK_VALUE
+
+        return RK_OTHER
+    }
+
+    if n ≡ 6 {
+        if json_tape.key_is(t, kid, "Global") then return RK_GLOBAL
+
+        if json_tape.key_is(t, kid, "RawPtr") then return RK_RAW_PTR
+
+        if json_tape.key_is(t, kid, "output") or json_tape.key_is(t, kid, "inputs") or json_tape.key_is(t, kid, "Unsize") then return RK_TYPE_NS
+
+        if json_tape.key_is(t, kid, "VTable") then return RK_TREF_NS
+
+        if json_tape.key_is(t, kid, "Repeat") or json_tape.key_is(t, kid, "Length") then return RK_CONST_NS
+
+        if json_tape.key_is(t, kid, "chosen") then return RK_LAYOUT_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 7 {
+        if json_tape.key_is(t, kid, "self_ty") then return RK_TYPE_NS
+
+        if json_tape.key_is(t, kid, "AlignTo") or json_tape.key_is(t, kid, "AtLeast") then return RK_LAYOUT_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 8 {
+        if json_tape.key_is(t, kid, "comments") then return RK_SKIP
+
+        if json_tape.key_is(t, kid, "branches") then return RK_BRANCHES
+
+        if json_tape.key_is(t, kid, "Constant") then return RK_CONST_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 9 {
+        if json_tape.key_is(t, kid, "attr_info") or json_tape.key_is(t, kid, "item_meta") then return RK_SKIP
+
+        if json_tape.key_is(t, kid, "trait_ref") or json_tape.key_is(t, kid, "TraitType") then return RK_TREF_NS
+
+        if json_tape.key_is(t, kid, "guarantee") then return RK_LAYOUT_NS
+
+        if json_tape.key_is(t, kid, "inhabited") then return RK_BOOL_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 10 {
+        if json_tape.key_is(t, kid, "impl_trait") then return RK_TDR_NS
+
+        if json_tape.key_is(t, kid, "trait_refs") then return RK_TREF_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 11 {
+        if json_tape.key_is(t, kid, "source_text") then return RK_SKIP
+
+        if json_tape.key_is(t, kid, "skip_binder") then return RK_SKIP_BINDER
+
+        if json_tape.key_is(t, kid, "GenericType") then return RK_TYPE_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 12 {
+        if json_tape.key_is(t, kid, "ptr_metadata") then return RK_TYPE_NS
+
+        if json_tape.key_is(t, kid, "ParentClause") then return RK_TREF_NS
+
+        if json_tape.key_is(t, kid, "target_align") then return RK_LAYOUT_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 14 {
+        if json_tape.key_is(t, kid, "trait_decl_ref") then return RK_TDR_NS
+
+        if json_tape.key_is(t, kid, "const_generics") then return RK_CONST_NS
+
+        return RK_OTHER
+    }
+
+    if n ≡ 15 and json_tape.key_is(t, kid, "comments_before") then return RK_SKIP
+
+    if n ≡ 17 and json_tape.key_is(t, kid, "parent_trait_refs") then return RK_TREF_NS
+
+    if n ≡ 18 and json_tape.key_is(t, kid, "implied_trait_refs") then return RK_TREF_NS
+
+    if n ≡ 19 and json_tape.key_is(t, kid, "GuaranteedAlignment") then return RK_LAYOUT_NS
+
+    return RK_OTHER
+}
+
+fn child_ns_for_rtag(int parent_tag, int key_tag, int fallback_ns) → int {
+    if key_tag ≡ RK_NAME then return dedup.NS_ID_NAME
+
+    if key_tag ≡ RK_SPAN then return dedup.NS_ID_SPAN
+
+    if key_tag ≡ RK_TY or key_tag ≡ RK_TYPE_NS then return dedup.NS_ID_TYPE
+
+    if key_tag ≡ RK_TDR_NS then return dedup.NS_ID_TRAIT_DECL_REF
+
+    if key_tag ≡ RK_TREF_NS then return dedup.NS_ID_TRAIT_REF
+
+    if key_tag ≡ RK_CONST_NS then return dedup.NS_ID_CONST_EXPR
+
+    if key_tag ≡ RK_LAYOUT_NS then return dedup.NS_ID_LAYOUT_EXPR
+
+    if key_tag ≡ RK_BOOL_NS then return dedup.NS_ID_BOOL_EXPR
+
+    if key_tag ≡ RK_SKIP_BINDER {
+        if parent_tag ≡ RK_TY then return dedup.NS_ID_TYPE
+
+        return dedup.NS_ID_TRAIT_REF
+    }
+
+    if key_tag ≡ RK_VALUE {
+        if fallback_ns ≡ dedup.NS_ID_NAME then return dedup.NS_ID_NAME
+
+        if parent_tag ≡ RK_SKIP_BINDER then return dedup.NS_ID_TYPE
+
+        return dedup.NS_ID_CONST_EXPR
+    }
+
+    if key_tag ≡ RK_BRANCHES and parent_tag ≡ RK_DATA then return dedup.NS_ID_CONST_EXPR
+
+    return fallback_ns
+}
+
+fn child_ns_for_arr_rtag(int parent_tag, int arr_idx, int fallback_ns) → int {
+    if parent_tag ≡ RK_ARRAY {
+        if fallback_ns ≡ dedup.NS_ID_CONST_EXPR then return dedup.NS_ID_CONST_EXPR
+
+        if arr_idx ≡ 0 then return dedup.NS_ID_TYPE
+
+        if arr_idx ≡ 1 then return dedup.NS_ID_CONST_EXPR
+    }
+
+    if parent_tag ≡ RK_REF and arr_idx ≡ 1 then return dedup.NS_ID_TYPE
+
+    if parent_tag ≡ RK_RAW_PTR and arr_idx ≡ 0 then return dedup.NS_ID_TYPE
+
+    return fallback_ns
+}
+
+fn collect_dedup_refs(mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, int ns_id, int did) → CachedDedupRefs {
+    if ns_id ≡ dedup.NS_ID_SPAN or ns_id ≡ dedup.NS_ID_NAME or ns_id ≡ dedup.NS_ID_GENERIC {
+        return CachedDedupRefs { adt_ids ← [], fun_ids ← [], global_ids ← [] }
+    }
+
+    let string ck ← "§:§"(ns_id, did)
+
+    if tctx.dedup_cache.has(ck) then return tctx.dedup_cache[ck]
+
+    if tctx.in_progress.get(ck) ⁇ false {
+        return CachedDedupRefs { adt_ids ← [], fun_ids ← [], global_ids ← [] }
+    }
+
+    mut list<int> adt_ids ← []
+    mut list<int> fun_ids ← []
+    mut list<int> global_ids ← []
+    let int tidx ← acquire_reach_tape(mut tctx)
+    mut json_tape.JsonTape dt ← tctx.scratch_tapes[tidx]
+    let int root ← parse_dedup_tape(mut dt, mut tbl, ns_id, did)
+    tctx.scratch_tapes[tidx] ← dt
+
+    if root ≽ 0 {
+        tctx.in_progress[ck] ← true
+        collect_refs_node_tape(dt, root, RK_OTHER, ns_id, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
+        tctx.in_progress[ck] ← false
+    }
+
+    release_reach_tape(mut tctx)
+    let CachedDedupRefs res ← CachedDedupRefs { adt_ids ← adt_ids, fun_ids ← fun_ids, global_ids ← global_ids }
+    tctx.dedup_cache[ck] ← res
+    return res
+}
+
+fn collect_refs_node_tape(json_tape.JsonTape t, int node, int parent_tag, int ns_id, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut list<int> adt_ids, mut list<int> fun_ids, mut list<int> global_ids) → void {
+    if node ≺ 0 then return
+
+    if json_tape.is_arr(t, node) {
+        mut int cur ← json_tape.arr_first(t, node)
+        mut int i ← 0
+
+        for ∞ while cur ≽ 0 {
+            let int child_ns ← child_ns_for_arr_rtag(parent_tag, i, ns_id)
+            collect_refs_node_tape(t, cur, parent_tag, child_ns, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
+            cur ← json_tape.elem_next(t, cur)
+            i ↑
+        }
+
+        return
+    }
+
+    if ¬ json_tape.is_obj(t, node) then return
+
+    if json_tape.obj_len(t, node) ≡ 1 {
+        let int dedup_n ← json_tape.obj_get(t, node, "Deduplicated")
+
+        if dedup_n ≽ 0 {
+            let int did ← json_tape.as_int(t, dedup_n, -1)
+
+            if did ≽ 0 {
+                let CachedDedupRefs sub ← collect_dedup_refs(mut tctx, mut tbl, ns_id, did)
+
+                for from sub.adt_ids let aid {
+                    adt_ids.append(aid)
+                }
+
+                for from sub.fun_ids let fid {
+                    fun_ids.append(fid)
+                }
+
+                for from sub.global_ids let gid {
+                    global_ids.append(gid)
+                }
+            }
+
+            return
+        }
+
+        let int untag_n ← json_tape.obj_get(t, node, "Untagged")
+
+        if untag_n ≽ 0 {
+            collect_refs_node_tape(t, untag_n, parent_tag, ns_id, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
+            return
+        }
+
+        let int val_n ← json_tape.obj_get(t, node, "Value")
+
+        if val_n ≽ 0 and json_tape.is_arr(t, val_n) and json_tape.arr_len(t, val_n) ≡ 2 {
+            collect_refs_node_tape(t, json_tape.arr_get(t, val_n, 1), parent_tag, ns_id, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
+            return
+        }
+    }
+
+    mut int kid ← json_tape.obj_first_key_id(t, node)
+
+    for ∞ while kid ≽ 0 {
+        let int ktag ← classify_reach_key(t, kid)
+        let int val_id ← json_tape.obj_pair_val(t, kid)
+        kid ← json_tape.obj_pair_next(t, kid)
+
+        if ktag ≡ RK_SKIP or ktag ≡ RK_SPAN or ktag ≡ RK_NAME then continue
+
+        let int child_ns ← child_ns_for_rtag(parent_tag, ktag, ns_id)
+
+        if ktag ≡ RK_ADT {
+            let int vu ← tape_unwrap_untagged(t, val_id)
+
+            if vu ≽ 0 and json_tape.is_obj(t, vu) {
+                let int id_n ← json_tape.obj_get(t, vu, "id")
+
+                if id_n ≽ 0 and json_tape.is_num(t, id_n) {
+                    adt_ids.append(json_tape.as_int(t, id_n, -1))
+                }
+            }
+        }
+        elif ktag ≡ RK_FUN {
+            let int ∪ none fid ← tape_extract_int_id(t, val_id)
+
+            if fid ≢ null {
+                fun_ids.append(fid)
+            }
+        }
+        elif ktag ≡ RK_GLOBAL {
+            let int ∪ none gid ← tape_extract_int_id(t, val_id)
+
+            if gid ≢ null {
+                global_ids.append(gid)
+            }
+        }
+
+        collect_refs_node_tape(t, val_id, ktag, child_ns, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
+    }
+}
+
+fn walk_generic_refs_tape(json_tape.JsonTape t, int node, int parent_tag, int ns_id, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string adt_edge_kind, string adt_detail, string fun_edge_kind, string fun_detail, string global_detail) → void {
+    if node ≺ 0 then return
+
+    mut list<int> adt_ids ← []
+    mut list<int> fun_ids ← []
+    mut list<int> global_ids ← []
+    collect_refs_node_tape(t, node, parent_tag, ns_id, mut tctx, mut tbl, mut adt_ids, mut fun_ids, mut global_ids)
+
+    if adt_ids.length() ≡ 1 {
+        ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_TYPE, adt_ids[0]), edge_kind ← adt_edge_kind, detail ← adt_detail })
+    }
+    elif adt_ids.length() ≻ 1 {
+        mut map<int, bool> seen_a ← empty
+
+        for from adt_ids let aid {
+            if ¬ seen_a.has(aid) {
+                seen_a[aid] ← true
+                ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_TYPE, aid), edge_kind ← adt_edge_kind, detail ← adt_detail })
+            }
+        }
+    }
+
+    if fun_ids.length() ≡ 1 {
+        ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fun_ids[0]), edge_kind ← fun_edge_kind, detail ← fun_detail })
+    }
+    elif fun_ids.length() ≻ 1 {
+        mut map<int, bool> seen_f ← empty
+
+        for from fun_ids let fid {
+            if ¬ seen_f.has(fid) {
+                seen_f[fid] ← true
+                ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fid), edge_kind ← fun_edge_kind, detail ← fun_detail })
+            }
+        }
+    }
+
+    if global_ids.length() ≡ 1 {
+        ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_GLOBAL, global_ids[0]), edge_kind ← EDGE_GLOBAL, detail ← global_detail })
+    }
+    elif global_ids.length() ≻ 1 {
+        mut map<int, bool> seen_g ← empty
+
+        for from global_ids let gid {
+            if ¬ seen_g.has(gid) {
+                seen_g[gid] ← true
+                ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_GLOBAL, gid), edge_kind ← EDGE_GLOBAL, detail ← global_detail })
+            }
+        }
+    }
+}
+
+fn register_builtin_intrinsic_tape(json_tape.JsonTape t, int builtin_node, mut ScanContext ctx, string detail) → void {
+    let int bu ← tape_unwrap_untagged(t, builtin_node)
+    mut string bname ← "unknown"
+
+    if bu ≽ 0 {
+        if json_tape.is_str(t, bu) {
+            bname ← json_tape.as_str(t, bu, "unknown")
+        }
+        elif json_tape.is_obj(t, bu) {
+            let string k ← json_tape.obj_first_key(t, bu)
+
+            if k.length() ≻ 0 {
+                bname ← k
+            }
+        }
+    }
+
+    let string synth_id ← "intrinsic:builtin:§"(bname)
+    ctx.synthetics[synth_id] ← SyntheticNodeInfo { typed_id ← synth_id, kind ← "intrinsic", path ← "builtin::§"(bname), category ← CATEGORY_INTRINSIC, body_status ← "intrinsic", is_blocker ← false, blocker_reason ← null }
+    ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← synth_id, edge_kind ← EDGE_CALL, detail ← detail })
+}
+
+fn scan_regular_call_func_tape(json_tape.JsonTape t, int reg_node, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
+    let int gens ← json_tape.obj_get(t, reg_node, "generics")
+
+    if gens ≽ 0 {
+        walk_generic_refs_tape(t, gens, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_generic_type", EDGE_CALL, "call_generic_fun", "call_generic_global")
+    }
+
+    let int kind_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, reg_node, "kind"))
+
+    if kind_n ≽ 0 and json_tape.is_obj(t, kind_n) {
+        let int fun_n ← json_tape.obj_get(t, kind_n, "Fun")
+
+        if fun_n ≽ 0 {
+            let int ∪ none fid ← tape_extract_int_id(t, fun_n)
+
+            if fid ≢ null {
+                ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fid), edge_kind ← EDGE_CALL, detail ← detail })
+            }
+            else {
+                register_unsupported(mut ctx, "Fun", "unknown_callable_form:Fun", detail)
+            }
+
+            return
+        }
+
+        let int bi_n ← json_tape.obj_get(t, kind_n, "Builtin")
+
+        if bi_n ≽ 0 {
+            register_builtin_intrinsic_tape(t, bi_n, mut ctx, "builtin")
+            walk_generic_refs_tape(t, bi_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "builtin_arg_type", EDGE_CALL, "builtin_fun_ref", "builtin_global")
+            return
+        }
+
+        let int tm_n ← json_tape.obj_get(t, kind_n, "TraitMethod")
+
+        if tm_n ≽ 0 {
+            register_unsupported(mut ctx, "TraitMethod", "unsupported_trait_call", detail)
+            walk_generic_refs_tape(t, tm_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "trait_call_type", EDGE_CALL, "trait_call_fun", "trait_call_global")
+            return
+        }
+
+        let string k ← json_tape.obj_first_key(t, kind_n)
+        let string label ← when k.length() ≻ 0 then k else "Regular.kind"
+        register_unsupported(mut ctx, label, "unknown_callable_form:§"(label), detail)
+        walk_generic_refs_tape(t, kind_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_type", EDGE_CALL, "call_fun_ref", "call_global")
+        return
+    }
+
+    register_unsupported(mut ctx, "Regular", "unknown_callable_form:Regular", detail)
+}
+
+fn scan_call_func_tape(json_tape.JsonTape t, int raw_func, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
+    let int func ← tape_unwrap_untagged(t, raw_func)
+
+    if func ≺ 0 or ¬ json_tape.is_obj(t, func) {
+        let string label ← when func ≽ 0 and json_tape.is_str(t, func) then json_tape.as_str(t, func, "unknown") else "unknown"
+        register_unsupported(mut ctx, label, "unknown_callable_form:§"(label), detail)
+        return
+    }
+
+    let int reg_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, func, "Regular"))
+
+    if reg_n ≽ 0 and json_tape.is_obj(t, reg_n) {
+        scan_regular_call_func_tape(t, reg_n, mut tctx, mut tbl, mut ctx, detail)
+        return
+    }
+
+    let int bi_n ← json_tape.obj_get(t, func, "Builtin")
+
+    if bi_n ≽ 0 {
+        register_builtin_intrinsic_tape(t, bi_n, mut ctx, "builtin")
+        walk_generic_refs_tape(t, bi_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "builtin_arg_type", EDGE_CALL, "builtin_fun_ref", "builtin_global")
+        return
+    }
+
+    let int fp_n ← json_tape.obj_get(t, func, "FnPtr")
+
+    if fp_n ≽ 0 {
+        register_unsupported(mut ctx, "FnPtr", "indirect_fn_ptr", "fn_ptr")
+        walk_generic_refs_tape(t, fp_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "indirect_arg_type", EDGE_CALL, "indirect_fun_ref", "indirect_global")
+        return
+    }
+
+    let int dyn_n ← json_tape.obj_get(t, func, "Dynamic")
+
+    if dyn_n ≽ 0 {
+        register_unsupported(mut ctx, "Dynamic", "indirect_dynamic_call", "dynamic")
+        walk_generic_refs_tape(t, dyn_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "indirect_arg_type", EDGE_CALL, "indirect_fun_ref", "indirect_global")
+        return
+    }
+
+    let int cl_n ← json_tape.obj_get(t, func, "Closure")
+
+    if cl_n ≽ 0 {
+        register_unsupported(mut ctx, "Closure", "indirect_closure_call", "closure")
+        walk_generic_refs_tape(t, cl_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "closure_type", EDGE_CALL, "closure_fun_ref", "closure_global")
+        return
+    }
+
+    let int tr_n ← json_tape.obj_get(t, func, "Trait")
+
+    if tr_n ≽ 0 {
+        register_unsupported(mut ctx, "Trait", "unsupported_trait_call", "trait")
+        walk_generic_refs_tape(t, tr_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "trait_call_type", EDGE_CALL, "trait_call_fun", "trait_call_global")
+        return
+    }
+
+    let string k ← json_tape.obj_first_key(t, func)
+    let string label ← when k.length() ≻ 0 then k else "unknown"
+    register_unsupported(mut ctx, label, "unknown_callable_form:§"(label), detail)
+    walk_generic_refs_tape(t, func, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_type", EDGE_CALL, "call_fun_ref", "call_global")
+}
+
+fn scan_call_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx, string detail) → void {
+    if payload ≺ 0 or ¬ json_tape.is_obj(t, payload) then return
+
+    let int inner_call ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "call"))
+    let int call_obj ← when inner_call ≽ 0 and json_tape.is_obj(t, inner_call) then inner_call else payload
+    scan_call_func_tape(t, json_tape.obj_get(t, call_obj, "func"), mut tctx, mut tbl, mut ctx, detail)
+    walk_generic_refs_tape(t, json_tape.obj_get(t, call_obj, "args"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_arg_type", EDGE_CALL, "call_arg_fun", "call_arg_global")
+    walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "dest"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "call_dest_type", EDGE_CALL, "call_dest_fun", "call_dest_global")
+
+    let int on_unwind ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "on_unwind"))
+
+    if on_unwind ≽ 0 and json_tape.is_obj(t, on_unwind) {
+        scan_block_tape(t, on_unwind, mut tctx, mut tbl, mut ctx)
+    }
+}
+
+fn scan_assert_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+    if payload ≺ 0 or ¬ json_tape.is_obj(t, payload) then return
+
+    let int inner ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "assert"))
+    let int assert_obj ← when inner ≽ 0 and json_tape.is_obj(t, inner) then inner else payload
+    let int call_obj ← tape_unwrap_untagged(t, json_tape.obj_get(t, assert_obj, "call"))
+
+    if call_obj ≽ 0 and json_tape.is_obj(t, call_obj) {
+        scan_call_payload_tape(t, call_obj, mut tctx, mut tbl, mut ctx, "assert")
+    }
+
+    walk_generic_refs_tape(t, json_tape.obj_get(t, assert_obj, "cond"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "assert_cond_type", EDGE_CALL, "assert_cond_fun", "assert_cond_global")
+    walk_generic_refs_tape(t, json_tape.obj_get(t, assert_obj, "check_kind"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "assert_check_type", EDGE_CALL, "assert_check_fun", "assert_check_global")
+
+    let int on_unwind ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "on_unwind"))
+
+    if on_unwind ≽ 0 and json_tape.is_obj(t, on_unwind) {
+        scan_block_tape(t, on_unwind, mut tctx, mut tbl, mut ctx)
+    }
+}
+
+fn scan_switch_payload_tape(json_tape.JsonTape t, int payload, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+    if payload ≺ 0 or ¬ json_tape.is_obj(t, payload) then return
+
+    walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "data"), RK_DATA, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
+    walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "scrutinee"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
+    walk_generic_refs_tape(t, json_tape.obj_get(t, payload, "discriminant"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
+    let int branches_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, payload, "branches"))
+
+    if branches_n ≽ 0 and json_tape.is_arr(t, branches_n) {
+        mut int cur ← json_tape.arr_first(t, branches_n)
+
+        for ∞ while cur ≽ 0 {
+            scan_block_tape(t, cur, mut tctx, mut tbl, mut ctx)
+            cur ← json_tape.elem_next(t, cur)
+        }
+    }
+}
+
+fn scan_stmt_kind_tape(json_tape.JsonTape t, int raw_kind, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+    let int kind_n ← tape_unwrap_untagged(t, raw_kind)
+
+    if kind_n ≺ 0 or ¬ json_tape.is_obj(t, kind_n) then return
+
+    let int call_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Call"))
+
+    if call_n ≽ 0 and json_tape.is_obj(t, call_n) {
+        scan_call_payload_tape(t, call_n, mut tctx, mut tbl, mut ctx, "regular")
+        return
+    }
+
+    let int assert_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Assert"))
+
+    if assert_n ≽ 0 and json_tape.is_obj(t, assert_n) {
+        scan_assert_payload_tape(t, assert_n, mut tctx, mut tbl, mut ctx)
+        return
+    }
+
+    let int sw_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Switch"))
+
+    if sw_n ≽ 0 and json_tape.is_obj(t, sw_n) {
+        scan_switch_payload_tape(t, sw_n, mut tctx, mut tbl, mut ctx)
+        return
+    }
+
+    let int loop_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Loop"))
+
+    if loop_n ≽ 0 {
+        let int lu ← tape_unwrap_untagged(t, loop_n)
+
+        if lu ≽ 0 and json_tape.is_obj(t, lu) {
+            let int body_n ← json_tape.obj_get(t, lu, "body")
+
+            if body_n ≽ 0 {
+                scan_block_tape(t, body_n, mut tctx, mut tbl, mut ctx)
+                return
+            }
+
+            scan_block_tape(t, lu, mut tctx, mut tbl, mut ctx)
+        }
+
+        return
+    }
+
+    let int seq_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, kind_n, "Sequence"))
+
+    if seq_n ≽ 0 {
+        let int su ← tape_unwrap_untagged(t, seq_n)
+
+        if json_tape.is_arr(t, su) {
+            mut int cur ← json_tape.arr_first(t, su)
+
+            for ∞ while cur ≽ 0 {
+                scan_block_tape(t, cur, mut tctx, mut tbl, mut ctx)
+                cur ← json_tape.elem_next(t, cur)
+            }
+
+            return
+        }
+
+        if json_tape.is_obj(t, su) {
+            if json_tape.is_arr(t, tape_unwrap_untagged(t, json_tape.obj_get(t, su, "statements"))) {
+                scan_block_tape(t, su, mut tctx, mut tbl, mut ctx)
+                return
+            }
+
+            let int first_n ← json_tape.obj_get(t, su, "first")
+            let int second_n ← json_tape.obj_get(t, su, "second")
+
+            if first_n ≽ 0 or second_n ≽ 0 {
+                scan_block_tape(t, first_n, mut tctx, mut tbl, mut ctx)
+                scan_block_tape(t, second_n, mut tctx, mut tbl, mut ctx)
+                return
+            }
+
+            walk_generic_refs_tape(t, su, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "body_type", EDGE_CALL, "body_fun_ref", "body_global")
+        }
+
+        return
+    }
+
+    walk_generic_refs_tape(t, kind_n, RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "body_type", EDGE_CALL, "body_fun_ref", "body_global")
+}
+
+fn scan_block_tape(json_tape.JsonTape t, int raw_block, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+    let int block_n ← tape_unwrap_untagged(t, raw_block)
+
+    if block_n ≺ 0 then return
+
+    if json_tape.is_arr(t, block_n) {
+        mut int cur ← json_tape.arr_first(t, block_n)
+
+        for ∞ while cur ≽ 0 {
+            scan_block_tape(t, cur, mut tctx, mut tbl, mut ctx)
+            cur ← json_tape.elem_next(t, cur)
+        }
+
+        return
+    }
+
+    if ¬ json_tape.is_obj(t, block_n) then return
+
+    let int stmts_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, block_n, "statements"))
+
+    if stmts_n ≽ 0 and json_tape.is_arr(t, stmts_n) {
+        mut int scur ← json_tape.arr_first(t, stmts_n)
+
+        for ∞ while scur ≽ 0 {
+            let int su ← tape_unwrap_untagged(t, scur)
+
+            if su ≽ 0 and json_tape.is_obj(t, su) {
+                scan_stmt_kind_tape(t, json_tape.obj_get(t, su, "kind"), mut tctx, mut tbl, mut ctx)
+            }
+
+            scur ← json_tape.elem_next(t, scur)
+        }
+    }
+}
+
+fn scan_declaration_tape(index.DeclEntry entry, json_tape.JsonTape t, int ok_n, mut TapeReachCtx tctx, mut decl_table.DeclTable tbl, mut ScanContext ctx) → void {
+    if entry.kind ≡ index.KIND_FUN {
+        walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "signature"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_SIGNATURE, "signature_type", EDGE_SIGNATURE, "signature_fun", "signature_global")
+        walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "generics"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_SIGNATURE, "generic_type", EDGE_SIGNATURE, "generic_fun", "generic_global")
+        let int body_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "body"))
+        let int structured ← when body_n ≽ 0 and json_tape.is_obj(t, body_n) then tape_unwrap_untagged(t, json_tape.obj_get(t, body_n, "Structured")) else -1
+
+        if structured ≽ 0 and json_tape.is_obj(t, structured) {
+            walk_generic_refs_tape(t, json_tape.obj_get(t, structured, "locals"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "local_type", EDGE_CALL, "local_fun_ref", "local_global")
+            scan_block_tape(t, json_tape.obj_get(t, structured, "body"), mut tctx, mut tbl, mut ctx)
+        }
+
+        return
+    }
+
+    if entry.kind ≡ index.KIND_TYPE {
+        walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "generics"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "generic_type", EDGE_SIGNATURE, "type_fun", "type_global")
+        walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "kind"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "field_type", EDGE_SIGNATURE, "type_fun", "type_global")
+        return
+    }
+
+    walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "ty"), RK_TY, dedup.NS_ID_TYPE, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "global_type", EDGE_SIGNATURE, "global_fun", "global_ref")
+    walk_generic_refs_tape(t, json_tape.obj_get(t, ok_n, "generics"), RK_OTHER, dedup.NS_ID_GENERIC, mut tctx, mut tbl, mut ctx, EDGE_TYPE, "generic_type", EDGE_SIGNATURE, "global_fun", "global_ref")
+    let index.SignatureSummary ∪ none sig ← entry.signature
+    mut int ∪ none init_fid ← null
+
+    if sig ≢ null {
+        init_fid ← sig.global_init_fun_id
+    }
+    else {
+        let int init_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "init"))
+        let int body_n ← tape_unwrap_untagged(t, json_tape.obj_get(t, ok_n, "body"))
+
+        if init_n ≽ 0 and json_tape.is_num(t, init_n) {
+            init_fid ← json_tape.as_int(t, init_n, 0)
+        }
+        elif body_n ≽ 0 and json_tape.is_num(t, body_n) {
+            init_fid ← json_tape.as_int(t, body_n, 0)
+        }
+    }
+
+    if init_fid ≢ null and entry.opacity ≢ "missing" and entry.status ≢ "missing" {
+        ctx.edges.append(ReachEdge { from_id ← entry.typed_id, to_id ← index.format_typed_id(index.KIND_FUN, init_fid), edge_kind ← EDGE_GLOBAL, detail ← "global_init" })
+    }
+}
+
+fn commit_scanned_node(string current_id, ScanContext ctx, index.DeclIndex decl_index, boundary.BoundarySet ∪ none bs, mut ReachState state) → void {
+    let ReachNode current_node ← state.nodes_by_id[current_id]
+
+    for from ctx.synthetics.keys() let sid {
+        if ¬ state.all_synthetics.has(sid) {
+            state.all_synthetics[sid] ← ctx.synthetics[sid]
+        }
+    }
+
+    mut list<ReachEdge> unique_out ← []
+
+    for from ctx.edges let edge {
+        let string ekey ← "§|§|§|§"(edge.from_id, edge.edge_kind, edge.to_id, edge.detail)
+
+        if ¬ state.edge_seen.has(ekey) {
+            state.edge_seen[ekey] ← true
+            unique_out.append(edge)
+        }
+    }
+
+    let list<ReachEdge> sorted_out ← sort via asc from unique_out let e {
+        return edge_sort_key(e)
+    }
+
+    for from sorted_out let edge {
+        state.all_edges.append(edge)
+
+        if ¬ state.visited.has(edge.to_id) {
+            let NodeClass tcls ← classify_target(edge.to_id, decl_index, state.all_synthetics, bs, mut state)
+            let list<string> tpath ← copy_path_and_append(current_node.root_path, format_node_label(edge.to_id, tcls.path))
+            state.visited[edge.to_id] ← true
+            state.nodes_by_id[edge.to_id] ← make_node(edge.to_id, tcls, false, tpath)
+
+            if tcls.category ≡ CATEGORY_BODY {
+                state.queue.append(edge.to_id)
+            }
+        }
+    }
+}
+
 @ public
 fn trace_reachable_from_table(mut decl_table.DeclTable tbl, index.DeclIndex decl_index, list<string> resolved_root_ids, boundary.BoundarySet ∪ none boundaries) → ReachGraph {
     let list<string> roots ← unique_sorted_roots(resolved_root_ids)
@@ -968,6 +1942,8 @@ fn trace_reachable_from_table(mut decl_table.DeclTable tbl, index.DeclIndex decl
         }
     }
 
+    mut json_tape.JsonTape decl_tape ← json_tape.new_tape()
+    mut TapeReachCtx tctx ← TapeReachCtx {}
     mut int head ← 0
 
     for ∞ while head ≺ state.queue.length() {
@@ -977,11 +1953,17 @@ fn trace_reachable_from_table(mut decl_table.DeclTable tbl, index.DeclIndex decl
 
         if entry ≡ null then continue
 
-        let value ∪ none ok_val ← decl_table.decode_decl_ok_by_typed_id(mut tbl, current_id, false)
+        let int root_n ← parse_decl_tape(mut decl_tape, mut tbl, current_id)
 
-        if ok_val ≡ null then continue
+        if root_n ≺ 0 then continue
 
-        expand_decoded_node(current_id, entry, ok_val, decl_index, boundaries, mut state)
+        let int ok_n ← tape_unwrap_untagged(decl_tape, json_tape.obj_get(decl_tape, root_n, "Ok"))
+
+        if ok_n ≺ 0 or ¬ json_tape.is_obj(decl_tape, ok_n) then continue
+
+        mut ScanContext ctx ← ScanContext { from_id ← current_id }
+        scan_declaration_tape(entry, decl_tape, ok_n, mut tctx, mut tbl, mut ctx)
+        commit_scanned_node(current_id, ctx, decl_index, boundaries, mut state)
     }
 
     return finalize_reach_graph(roots, state)

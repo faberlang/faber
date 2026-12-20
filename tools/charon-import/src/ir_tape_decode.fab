@@ -1743,7 +1743,8 @@ fn decode_switch_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
             }
         }
 
-        mut map<string, list<ir_decode.IrScalarLit>> vals_by_bid ← empty
+        mut map<string, int> bid_slot ← empty
+        mut list<list<ir_decode.IrScalarLit>> vals_lists ← []
         mut list<string> bid_order ← []
         mut map<string, ir_decode.IrBlock> target_by_key ← empty
         mut int ecur ← json_tape.arr_first(t, json_tape.obj_get(t, data, "branches"))
@@ -1754,8 +1755,9 @@ fn decode_switch_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
                 let int bid ← json_tape.as_int(t, json_tape.arr_get(t, ecur, 1), -1)
                 let string bkey ← "§"(bid)
 
-                if ¬ vals_by_bid.has(bkey) {
-                    vals_by_bid[bkey] ← []
+                if ¬ bid_slot.has(bkey) {
+                    bid_slot[bkey] ← vals_lists.length()
+                    vals_lists.append([])
                     bid_order.append(bkey)
 
                     if bid ≽ 0 and bid ≺ block_list.length() {
@@ -1766,9 +1768,8 @@ fn decode_switch_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
                     }
                 }
 
-                mut list<ir_decode.IrScalarLit> cur_l ← copy vals_by_bid[bkey]
-                cur_l.append(lit)
-                vals_by_bid[bkey] ← cur_l
+                let int slot_i ← bid_slot[bkey]
+                vals_lists[slot_i].append(lit)
             }
 
             ecur ← json_tape.elem_next(t, ecur)
@@ -1776,7 +1777,7 @@ fn decode_switch_t(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, json
 
         for from bid_order let bkey {
             if target_by_key.has(bkey) {
-                branches.append(ir_decode.IrSwitchBranch { values ← vals_by_bid[bkey], block ← target_by_key[bkey] })
+                branches.append(ir_decode.IrSwitchBranch { values ← vals_lists[bid_slot[bkey]], block ← target_by_key[bkey] })
             }
         }
     }
@@ -2200,7 +2201,9 @@ fn build_env_from_table(mut decl_table.DeclTable tbl) → ir_decode.IrEnv {
     mut map<string, bool> iis_loc ← empty
     mut map<string, list<int>> imethods ← empty
     mut map<string, ir_decode.IrType> iself ← empty
-    mut map<string, list<int>> by_trait ← empty
+    mut map<string, int> by_trait_slot ← empty
+    mut list<list<int>> by_trait_lists ← []
+    mut list<string> by_trait_keys ← []
     mut map<string, bool> custom_ids ← empty
     mut map<string, bool> custom_paths ← empty
     mut int tii ← 0
@@ -2289,15 +2292,21 @@ fn build_env_from_table(mut decl_table.DeclTable tbl) → ir_decode.IrEnv {
         }
 
         let string bk ← "§"(trait_id)
-        mut list<int> lst ← []
 
-        if by_trait.has(bk) {
-            lst ← copy by_trait[bk]
+        if ¬ by_trait_slot.has(bk) {
+            by_trait_slot[bk] ← by_trait_lists.length()
+            by_trait_lists.append([])
+            by_trait_keys.append(bk)
         }
 
-        lst.append(iid)
-        by_trait[bk] ← lst
+        by_trait_lists[by_trait_slot[bk]].append(iid)
         tii ↑
+    }
+
+    mut map<string, list<int>> by_trait ← empty
+
+    for from by_trait_keys let bk {
+        by_trait[bk] ← by_trait_lists[by_trait_slot[bk]]
     }
 
     let ir_decode.IrDropIndex drops ← ir_decode.IrDropIndex { drop_trait_ids ← drop_trait_ids, custom_drop_type_ids ← custom_ids, custom_drop_type_paths ← custom_paths }
