@@ -34,9 +34,10 @@ use radix_lir::{
     StackSlot, Term, TrapKind, Ty, ValId, ValidationError, sexp, validate,
 };
 use radix_mir::{
-    MirBinOp, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirLocalId, MirOperand,
-    MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValidationContext,
-    MirValue, MirValueId, MirValueKind, ValidatedMir,
+    MirBinOp, MirBlockId, MirCallee, MirClosureEnvironment, MirClosureEnvironmentId, MirConstant,
+    MirFunction, MirFunctionId, MirLocalId, MirOperand, MirStatementKind, MirTempId,
+    MirTerminatorKind, MirType, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
+    ValidatedMir,
 };
 #[cfg(test)]
 use radix_mir::{MirPlace, MirPlaceBase};
@@ -268,10 +269,29 @@ pub(crate) fn classify_scalar_type(
         }
         Type::ModularWord(width) => classify_int_width(*width, true, false, context),
         Type::SaturatingWord(width) => classify_int_width(*width, false, true, context),
+        Type::RangedInt { policy, width, .. } => match policy {
+            radix_types::IntPolicy::Trapping => classify_int_width(*width, false, false, context),
+            radix_types::IntPolicy::Wrapping => classify_int_width(*width, true, false, context),
+            radix_types::IntPolicy::Saturating => classify_int_width(*width, false, true, context),
+        },
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         | Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32) => {
             Ok(scalar(Ty::F32, ScalarPolicy::Float, 32))
         }
+        Type::SizedNumeric(Primitive::Float, width)
+        | Type::PolicyFloat(_, width)
+        | Type::RangedFloat { width, .. } => match width.float_format() {
+            Some(radix_types::FloatFormat::F32) => Ok(scalar(Ty::F32, ScalarPolicy::Float, 32)),
+            Some(fmt) => Ok(scalar(
+                Ty::F64,
+                ScalarPolicy::Float,
+                u16::from(fmt.total_bits()),
+            )),
+            None => Err(LowerError::Unsupported {
+                feature: "non-native-float-width",
+                context: context.to_owned(),
+            }),
+        },
         Type::Bits(width) => classify_bits(*width, context),
         _ => Err(LowerError::Unsupported {
             feature: "non-scalar-type",
@@ -361,7 +381,7 @@ fn classify_int_width(
     Ok(scalar(ty, policy, bits))
 }
 
-fn zero_constant(ty: Ty) -> Constant {
+pub(crate) fn zero_constant(ty: Ty) -> Constant {
     match ty {
         Ty::I8 => Constant::I8(0),
         Ty::I16 => Constant::I16(0),
@@ -434,6 +454,8 @@ struct FnSigInfo {
     sig: Sig,
     /// Full MIR parameter representations in MIR parameter order (including erased `Void`).
     param_reprs: Vec<ValueRepr>,
+    /// Semantic parameter types in MIR parameter order (for monomorphized overload selection).
+    param_tys: Vec<TypeId>,
     ret_repr: ValueRepr,
     /// Physical aggregate returns are written into a caller-allocated trailing `OutParam` `Ptr`.
     ret_out: bool,
@@ -441,6 +463,10 @@ struct FnSigInfo {
     /// Error payload is written through a trailing `OutParam` `Ptr` (physical errors, or when
     /// both a register normal result and an error payload are present).
     err_out: bool,
+    /// Whether this function expects a hidden closure environment `Ptr` right after `arena`.
+    has_closure_env: bool,
+    /// Hidden environment local and descriptor ID when `has_closure_env` is true.
+    env_local: Option<(MirLocalId, MirClosureEnvironmentId)>,
 }
 
 /// Lower a [`ValidatedMir`] program to a validated [`Program`].
@@ -478,12 +504,22 @@ pub fn lower_program_with_config(
     let channel_handles = collect_channel_handle_types(mir.program(), mir_ctx);
 
     let mut fn_map: HashMap<MirFunctionId, FnSigInfo> = HashMap::new();
-    let mut def_index: HashMap<DefId, MirFunctionId> = HashMap::new();
+    let mut def_index: HashMap<DefId, Vec<MirFunctionId>> = HashMap::new();
     for func in &mir.program().functions {
         if let Some(source) = func.source {
-            def_index.insert(source, func.id);
+            def_index.entry(source).or_default().push(func.id);
         }
     }
+    let closure_envs: HashMap<MirClosureEnvironmentId, &MirClosureEnvironment> = mir_ctx
+        .closure_environments
+        .iter()
+        .map(|(&id, env)| (id, env))
+        .collect();
+    let env_by_fn: HashMap<MirFunctionId, &MirClosureEnvironment> = mir_ctx
+        .closure_environments
+        .values()
+        .map(|env| (env.function, env))
+        .collect();
     for (idx, func) in mir.program().functions.iter().enumerate() {
         let name = func_name(func, interner);
         if func.is_async {
@@ -507,7 +543,12 @@ pub fn lower_program_with_config(
 
         let mut params = Vec::new();
         let mut param_reprs = Vec::with_capacity(func.params.len());
+        let mut param_tys = Vec::with_capacity(func.params.len());
         if config.thread_arena {
+            params.push(Ty::Ptr);
+        }
+        let env_info = env_by_fn.get(&func.id).copied();
+        if env_info.is_some() {
             params.push(Ty::Ptr);
         }
         for param in &func.params {
@@ -521,6 +562,7 @@ pub fn lower_program_with_config(
                 }
             }
             param_reprs.push(repr);
+            param_tys.push(param.ty.semantic_id());
         }
 
         let ret_repr =
@@ -582,10 +624,13 @@ pub fn lower_program_with_config(
                     cc: CallConv::FaberFast,
                 },
                 param_reprs,
+                param_tys,
                 ret_repr,
                 ret_out,
                 err_repr,
                 err_out,
+                has_closure_env: env_info.is_some(),
+                env_local: env_info.map(|env| (env.environment_local, env.id)),
             },
         );
     }
@@ -596,6 +641,9 @@ pub fn lower_program_with_config(
     let mut data = DataTable::new();
     let mut imports = ImportTable::new(config.thread_arena);
     let mut functions = Vec::with_capacity(mir.program().functions.len());
+    let mut shim_map: HashMap<MirFunctionId, FuncId> = HashMap::new();
+    let mut pending_shims: Vec<MirFunctionId> = Vec::new();
+    let mut next_func_id = u32::try_from(mir.program().functions.len()).unwrap_or(u32::MAX);
     for func in &mir.program().functions {
         let sig_info = &fn_map[&func.id];
         let assigned_name = fn_names
@@ -608,6 +656,10 @@ pub fn lower_program_with_config(
             sig_info,
             &fn_map,
             &def_index,
+            &closure_envs,
+            &mut shim_map,
+            &mut pending_shims,
+            &mut next_func_id,
             &channel_handles,
             mir_ctx,
             types,
@@ -617,6 +669,17 @@ pub fn lower_program_with_config(
             config,
         )?;
         functions.push(lowered);
+    }
+    for mir_fn_id in pending_shims {
+        let shim_lir_id = shim_map[&mir_fn_id];
+        let target_sig = &fn_map[&mir_fn_id];
+        let target_name = fn_names.get(&mir_fn_id).map(String::as_str).unwrap_or("fn");
+        functions.push(closures::build_value_shim(
+            shim_lir_id,
+            target_sig,
+            target_name,
+            config,
+        ));
     }
 
     let entries = runtime::collect_entries(mir.program(), explicit_main, &fn_map, &fn_names);
@@ -653,7 +716,12 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) mir_ctx: &'a MirValidationContext<'a>,
     pub(crate) types: &'a TypeTable,
     pub(crate) fn_map: &'a HashMap<MirFunctionId, FnSigInfo>,
-    pub(crate) def_index: &'a HashMap<DefId, MirFunctionId>,
+    pub(crate) def_index: &'a HashMap<DefId, Vec<MirFunctionId>>,
+    pub(crate) closure_envs: &'a HashMap<MirClosureEnvironmentId, &'a MirClosureEnvironment>,
+    pub(crate) shim_map: &'a mut HashMap<MirFunctionId, FuncId>,
+    pub(crate) pending_shims: &'a mut Vec<MirFunctionId>,
+    pub(crate) next_func_id: &'a mut u32,
+    pub(crate) thread_arena: bool,
     pub(crate) channel_handles: &'a HashSet<TypeId>,
     pub(crate) interner: Option<&'a radix_lexer::Interner>,
     pub(crate) data: &'a mut DataTable,
@@ -669,6 +737,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) local_tys: HashMap<MirLocalId, TypeId>,
     pub(crate) temp_tys: HashMap<MirTempId, TypeId>,
     pub(crate) val_reprs: HashMap<MirValueId, ValueRepr>,
+    pub(crate) block_val_tys: HashMap<MirValueId, TypeId>,
     pub(crate) block_map: HashMap<MirBlockId, BlockId>,
     pub(crate) extra_blocks: Vec<Block>,
 }
@@ -720,11 +789,11 @@ impl FnLowerer<'_> {
         self.alloc_sized_slot(size, align, SlotKind::OutParam)
     }
 
-    fn alloc_slot(&mut self, ty: Ty) -> SlotId {
+    pub(crate) fn alloc_slot(&mut self, ty: Ty) -> SlotId {
         self.alloc_slot_kind(ty, SlotKind::Local)
     }
 
-    fn alloc_out_slot(&mut self, ty: Ty) -> SlotId {
+    pub(crate) fn alloc_out_slot(&mut self, ty: Ty) -> SlotId {
         self.alloc_slot_kind(ty, SlotKind::OutParam)
     }
 
@@ -749,7 +818,7 @@ impl FnLowerer<'_> {
         v
     }
 
-    fn load_slot(&mut self, insts: &mut Vec<Inst>, slot: SlotId, ty: Ty) -> ValId {
+    pub(crate) fn load_slot(&mut self, insts: &mut Vec<Inst>, slot: SlotId, ty: Ty) -> ValId {
         let addr = self.alloc_val();
         insts.push(Inst {
             results: vec![(addr, Ty::Ptr)],
@@ -1120,7 +1189,14 @@ impl FnLowerer<'_> {
             MirConstant::Regex { .. } => Err(refuse("constant-regex", &self.name)),
             MirConstant::Function(_) => Err(refuse("constant-function", &self.name)),
             MirConstant::ShapeSize { .. } => Err(refuse("constant-shape-size", &self.name)),
-            MirConstant::Magnus(_) => Err(refuse("constant-magnus", &self.name)),
+            MirConstant::Magnus(digits) => {
+                if let Some(info) = expected
+                    && let Some(constant) = crate::wide::parse_magnus_for_i128(digits, info)
+                {
+                    return Ok((self.emit_const(insts, constant), info));
+                }
+                Err(refuse("constant-magnus", &self.name))
+            }
             MirConstant::Rational { .. } => Err(refuse("constant-rational", &self.name)),
             MirConstant::Decimal { .. } => Err(refuse("constant-decimal", &self.name)),
         }
@@ -1139,6 +1215,9 @@ impl FnLowerer<'_> {
         }
         if let MirValueKind::Option(opt) = &value.kind {
             return self.lower_option_op(opt, &repr, cursor, completed_blocks);
+        }
+        if let MirValueKind::Closure(closure) = &value.kind {
+            return self.lower_closure_value(closure, value.ty, cursor, completed_blocks);
         }
         if let MirValueKind::Unary {
             op: op @ (MirUnOp::IsNil | MirUnOp::IsNotNil),
@@ -1179,7 +1258,12 @@ impl FnLowerer<'_> {
                 };
             }
             ValueRepr::Never => return Err(refuse("never-value", &self.name)),
-            ValueRepr::Physical(_) | ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
+            ValueRepr::Physical(ref layout) => {
+                if let Some(wide_val) =
+                    self.try_lower_wide_value(value, layout, cursor, completed_blocks)?
+                {
+                    return Ok(wide_val);
+                }
                 return match &value.kind {
                     MirValueKind::Operand(op) => {
                         let val =
@@ -1194,15 +1278,99 @@ impl FnLowerer<'_> {
                     _ => Err(refuse("non-scalar-value-op", &self.name)),
                 };
             }
+            ValueRepr::RuntimeArray(_) | ValueRepr::Handle(_) => {
+                return match &value.kind {
+                    MirValueKind::Operand(op) => {
+                        let val =
+                            self.lower_typed_operand(op, cursor, completed_blocks, Some(&repr))?;
+                        self.coerce_to_repr(val, &repr, cursor, completed_blocks)
+                    }
+                    MirValueKind::Unary { op, operand } => {
+                        if let ValueRepr::Handle(kind) = repr
+                            && numerics::is_numeric_handle(kind)
+                        {
+                            self.lower_numeric_handle_unary(
+                                *op,
+                                operand,
+                                kind,
+                                cursor,
+                                completed_blocks,
+                            )
+                        } else {
+                            Err(refuse("non-scalar-value-op", &self.name))
+                        }
+                    }
+                    MirValueKind::Binary { op, lhs, rhs } => {
+                        if let ValueRepr::Handle(kind) = repr
+                            && numerics::is_numeric_handle(kind)
+                        {
+                            self.lower_numeric_handle_binary(
+                                *op,
+                                lhs,
+                                rhs,
+                                kind,
+                                value.ty,
+                                cursor,
+                                completed_blocks,
+                            )
+                        } else {
+                            self.lower_handle_binary(*op, lhs, rhs, &repr, cursor, completed_blocks)
+                        }
+                    }
+                    MirValueKind::Closure(_) => Err(refuse("closure-value", &self.name)),
+                    MirValueKind::TensorExtent { .. } => Err(refuse("tensor-extent", &self.name)),
+                    _ => Err(refuse("non-scalar-value-op", &self.name)),
+                };
+            }
             ValueRepr::Scalar(info) => info,
         };
 
         let (val, info) = match &value.kind {
             MirValueKind::Operand(op) => {
-                let (v, src_info) =
-                    self.lower_scalar_operand(op, cursor, completed_blocks, Some(dst_info))?;
-                let v = self.finish_scalar_to_dst(cursor, completed_blocks, v, src_info, dst_info);
-                (v, dst_info)
+                let lowered = self.lower_typed_operand(
+                    op,
+                    cursor,
+                    completed_blocks,
+                    Some(&ValueRepr::Scalar(dst_info)),
+                )?;
+                match lowered {
+                    LoweredValue::Scalar(v, src_info) => {
+                        let v = self.finish_scalar_to_dst(
+                            cursor,
+                            completed_blocks,
+                            v,
+                            src_info,
+                            dst_info,
+                        );
+                        (v, dst_info)
+                    }
+                    LoweredValue::Physical {
+                        addr: src_ptr,
+                        layout,
+                        ..
+                    } if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
+                        let v = self.narrow_wide_to_scalar(
+                            src_ptr,
+                            dst_info,
+                            None,
+                            cursor,
+                            completed_blocks,
+                        )?;
+                        (v, dst_info)
+                    }
+                    other => {
+                        let LoweredValue::Scalar(v, info) = self.coerce_to_repr(
+                            other,
+                            &ValueRepr::Scalar(dst_info),
+                            cursor,
+                            completed_blocks,
+                        )?
+                        else {
+                            return Err(refuse("non-scalar-operand", &self.name));
+                        };
+                        (v, info)
+                    }
+                }
             }
             MirValueKind::Unary { op, operand } => {
                 let (src, src_info) =
@@ -1386,7 +1554,9 @@ impl FnLowerer<'_> {
                     MirUnOp::Tanh => Err(refuse("unary-math-tanh", &self.name)),
                     MirUnOp::Exp => Err(refuse("unary-math-exp", &self.name)),
                     MirUnOp::Log => Err(refuse("unary-math-log", &self.name)),
-                    MirUnOp::F16Round => return Err(refuse("unary-f16-round", &self.name)),
+                    MirUnOp::F16Round => {
+                        Ok(self.lower_f16_round(src, src_info, dst_info, cursor, completed_blocks))
+                    }
                 }?
             }
             MirValueKind::Binary { op, lhs, rhs } => {
@@ -1420,8 +1590,41 @@ impl FnLowerer<'_> {
             return Ok(res);
         }
         if let Some(res) =
+            self.try_lower_wide_cmp(base_op, lhs_op, rhs_op, dst_info, cursor, completed_blocks)?
+        {
+            return Ok(res);
+        }
+        if !matches!(
+            base_op,
+            MirBinOp::Eq
+                | MirBinOp::NotEq
+                | MirBinOp::Lt
+                | MirBinOp::Gt
+                | MirBinOp::LtEq
+                | MirBinOp::GtEq
+        ) && let Some(res) = self.try_lower_wide_binary_to_scalar(
+            base_op,
+            lhs_op,
+            rhs_op,
+            dst_info,
+            cursor,
+            completed_blocks,
+        )? {
+            return Ok(res);
+        }
+        if let Some(res) =
             self.try_lower_handle_eq(base_op, lhs_op, rhs_op, dst_info, cursor, completed_blocks)?
         {
+            return Ok(res);
+        }
+        if let Some(res) = self.try_lower_numeric_compare(
+            base_op,
+            lhs_op,
+            rhs_op,
+            dst_info,
+            cursor,
+            completed_blocks,
+        )? {
             return Ok(res);
         }
         let is_cmp = matches!(
@@ -2104,7 +2307,11 @@ fn lower_function(
     name: String,
     sig_info: &FnSigInfo,
     fn_map: &HashMap<MirFunctionId, FnSigInfo>,
-    def_index: &HashMap<DefId, MirFunctionId>,
+    def_index: &HashMap<DefId, Vec<MirFunctionId>>,
+    closure_envs: &HashMap<MirClosureEnvironmentId, &MirClosureEnvironment>,
+    shim_map: &mut HashMap<MirFunctionId, FuncId>,
+    pending_shims: &mut Vec<MirFunctionId>,
+    next_func_id: &mut u32,
     channel_handles: &HashSet<TypeId>,
     mir_ctx: &MirValidationContext<'_>,
     types: &TypeTable,
@@ -2113,43 +2320,39 @@ fn lower_function(
     imports: &mut ImportTable,
     config: LowerConfig,
 ) -> Result<Function, LowerError> {
-    // Diagnose unsupported operations before their operand storage is classified: callable,
-    // atomic, character, tensor, and similar locals can themselves be unsupported.
+    // Diagnose unsupported operations before their operand storage is classified: atomic,
+    // thread-reduce, scan, complex, and tensor-compare locals can themselves be unsupported.
     for block in &func.blocks {
         for stmt in &block.statements {
-            match &stmt.kind {
-                MirStatementKind::Call {
-                    callee: radix_mir::MirCallee::Value(_),
-                    ..
-                } => {
-                    return Err(refuse("indirect-call", &name));
-                }
-                MirStatementKind::RuntimeCall { call, .. }
-                    if matches!(
-                        call.intrinsic,
-                        radix_mir::MirIntrinsic::Atomic(_)
-                            | radix_mir::MirIntrinsic::Suspend
-                            | radix_mir::MirIntrinsic::ThreadReduce(_)
-                            | radix_mir::MirIntrinsic::Scan(_)
-                            | radix_mir::MirIntrinsic::Complex(_)
-                    ) || matches!(
-                        &call.intrinsic,
-                        radix_mir::MirIntrinsic::ShapedCompare(cmp)
-                            if matches!(cmp.family, radix_types::shaped_compare::ShapedFamily::Tensor)
-                    ) =>
-                {
-                    return Err(refuse(emit::intrinsic_family(&call.intrinsic), &name));
-                }
-                _ => {}
+            if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
+                && (matches!(
+                    call.intrinsic,
+                    radix_mir::MirIntrinsic::Atomic(_)
+                        | radix_mir::MirIntrinsic::Suspend
+                        | radix_mir::MirIntrinsic::ThreadReduce(_)
+                        | radix_mir::MirIntrinsic::Scan(_)
+                ) || matches!(
+                    &call.intrinsic,
+                    radix_mir::MirIntrinsic::ShapedCompare(cmp)
+                        if matches!(cmp.family, radix_types::shaped_compare::ShapedFamily::Tensor)
+                ))
+            {
+                return Err(refuse(emit::intrinsic_family(&call.intrinsic), &name));
             }
         }
     }
+    let special_slots = closures::scan_special_slots(func, sig_info.env_local);
     let mut lowerer = FnLowerer {
         name: name.clone(),
         mir_ctx,
         types,
         fn_map,
         def_index,
+        closure_envs,
+        shim_map,
+        pending_shims,
+        next_func_id,
+        thread_arena: config.thread_arena,
         channel_handles,
         interner,
         data,
@@ -2164,6 +2367,7 @@ fn lower_function(
         temp_storage: HashMap::new(),
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
+        block_val_tys: HashMap::new(),
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
         extra_blocks: vec![],
@@ -2193,8 +2397,12 @@ fn lower_function(
         if lowerer.local_storage.contains_key(&local.id) {
             continue;
         }
-        let repr = classify_repr_with_channels(mir_ctx, local.ty, &name, channel_handles)?;
-        let storage = alloc_storage(&mut lowerer, &repr, &name)?;
+        let storage = closures::alloc_slot_with_override(
+            &mut lowerer,
+            special_slots.get_local(local.id),
+            local.ty,
+            &name,
+        )?;
         lowerer.local_storage.insert(local.id, storage);
     }
     for temp in &func.temps {
@@ -2202,8 +2410,12 @@ fn lower_function(
         if fusion_plan.fused_temps.contains(&temp.id) {
             continue;
         }
-        let repr = classify_repr_with_channels(mir_ctx, temp.ty, &name, channel_handles)?;
-        let storage = alloc_storage(&mut lowerer, &repr, &name)?;
+        let storage = closures::alloc_slot_with_override(
+            &mut lowerer,
+            special_slots.get_temp(temp.id),
+            temp.ty,
+            &name,
+        )?;
         lowerer.temp_storage.insert(temp.id, storage);
     }
 
@@ -2216,6 +2428,7 @@ fn lower_function(
     let mut completed_blocks = Vec::with_capacity(func.blocks.len());
 
     for (block_idx, mir_block) in func.blocks.iter().enumerate() {
+        lowerer.block_val_tys.clear();
         let referenced_vals = &referenced_per_block[&mir_block.id];
         let mut cursor = BlockCursor {
             cur_bb_id: lowerer.resolve_block(mir_block.id)?,
@@ -2229,6 +2442,15 @@ fn lower_function(
                 let arena = lowerer.alloc_val();
                 cursor.cur_bb_params.push((arena, Ty::Ptr));
                 lowerer.arena_val = Some(arena);
+            }
+            if let Some((env_local, _)) = sig_info.env_local {
+                let env_param = lowerer.alloc_val();
+                cursor.cur_bb_params.push((env_param, Ty::Ptr));
+                if let Some(LocalStorage::Handle { slot, .. }) =
+                    lowerer.local_storage.get(&env_local).cloned()
+                {
+                    lowerer.store_slot(&mut cursor.insts, slot, env_param);
+                }
             }
             for param in &func.params {
                 let storage = lowerer.local_storage[&param.local].clone();
@@ -2311,6 +2533,17 @@ fn lower_function(
                     ) {
                         lowerer.val_reprs.insert(value.id, vr);
                     }
+                    lowerer
+                        .block_val_tys
+                        .insert(value.id, value.ty.semantic_id());
+                    if lowerer.try_write_complex_part(
+                        place,
+                        &lowered,
+                        &mut cursor,
+                        &mut completed_blocks,
+                    )? {
+                        continue;
+                    }
                     let dest =
                         lowerer.resolve_place_typed(place, &mut cursor, &mut completed_blocks)?;
                     lowerer.write_resolved_place(
@@ -2325,8 +2558,39 @@ fn lower_function(
                     callee,
                     args,
                 } => {
-                    let callee_id =
-                        emit::resolve_callee(callee, lowerer.def_index, false, &lowerer.name)?;
+                    let callee_id = match callee {
+                        MirCallee::Closure(closure) => {
+                            lowerer.lower_closure_call(
+                                destination.as_ref(),
+                                closure,
+                                args,
+                                &mut cursor,
+                                &mut completed_blocks,
+                            )?;
+                            continue;
+                        }
+                        MirCallee::Value(callee_op) => {
+                            lowerer.lower_indirect_call(
+                                destination.as_ref(),
+                                callee_op,
+                                args,
+                                &mut cursor,
+                                &mut completed_blocks,
+                            )?;
+                            continue;
+                        }
+                        MirCallee::Function(id) => *id,
+                        MirCallee::Definition { source, type_args } => {
+                            closures::resolve_definition_callee(
+                                *source,
+                                type_args,
+                                args,
+                                lowerer.def_index,
+                                lowerer.fn_map,
+                                &lowerer,
+                            )?
+                        }
+                    };
                     let callee_sig = lowerer
                         .fn_map
                         .get(&callee_id)
@@ -2741,8 +3005,59 @@ fn lower_function(
                 error_place,
                 error_block,
             } => {
-                let callee_id =
-                    emit::resolve_callee(callee, lowerer.def_index, true, &lowerer.name)?;
+                let callee_id = match callee {
+                    MirCallee::Closure(closure) => {
+                        let term = lowerer.lower_closure_try_call(
+                            destination.as_ref(),
+                            closure,
+                            args,
+                            *ok_block,
+                            error_place,
+                            *error_block,
+                            &mut cursor,
+                            &mut completed_blocks,
+                        )?;
+                        completed_blocks.push(Block {
+                            id: cursor.cur_bb_id,
+                            hint: BlockHint::Normal,
+                            params: cursor.cur_bb_params,
+                            insts: cursor.insts,
+                            term,
+                        });
+                        continue;
+                    }
+                    MirCallee::Value(callee_op) => {
+                        let term = lowerer.lower_indirect_try_call(
+                            destination.as_ref(),
+                            callee_op,
+                            args,
+                            *ok_block,
+                            error_place,
+                            *error_block,
+                            &mut cursor,
+                            &mut completed_blocks,
+                        )?;
+                        completed_blocks.push(Block {
+                            id: cursor.cur_bb_id,
+                            hint: BlockHint::Normal,
+                            params: cursor.cur_bb_params,
+                            insts: cursor.insts,
+                            term,
+                        });
+                        continue;
+                    }
+                    MirCallee::Function(id) => *id,
+                    MirCallee::Definition { source, type_args } => {
+                        closures::resolve_definition_callee(
+                            *source,
+                            type_args,
+                            args,
+                            lowerer.def_index,
+                            lowerer.fn_map,
+                            &lowerer,
+                        )?
+                    }
+                };
                 let callee_sig = lowerer
                     .fn_map
                     .get(&callee_id)
@@ -3064,7 +3379,7 @@ fn lower_function(
     })
 }
 
-fn alloc_storage(
+pub(crate) fn alloc_storage(
     lowerer: &mut FnLowerer<'_>,
     repr: &ValueRepr,
     context: &str,
@@ -3100,7 +3415,7 @@ fn alloc_storage(
 
 /// Lower MIR call arguments aligned to the unfiltered `param_reprs` list so
 /// erased `Void` parameters never drift subsequent argument indices.
-fn lower_call_args(
+pub(crate) fn lower_call_args(
     lowerer: &mut FnLowerer<'_>,
     args: &[MirOperand],
     param_reprs: &[ValueRepr],
@@ -3181,14 +3496,17 @@ fn lower_call_args(
 
 mod adt;
 mod aggregate;
+mod closures;
 mod collections;
 mod containers;
 mod emit;
 mod fusion;
 mod layout;
+mod numerics;
 mod option;
 mod provider;
 mod runtime;
+mod wide;
 
 #[cfg(test)]
 #[path = "lib_test.rs"]

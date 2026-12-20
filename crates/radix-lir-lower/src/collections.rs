@@ -104,6 +104,17 @@ impl FnLowerer<'_> {
             ) if *dst_kind == val_kind => {
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, ptr, Ty::I64))
             }
+            (ValueRepr::Handle(dst_kind), other)
+                if crate::numerics::is_numeric_handle(*dst_kind) =>
+            {
+                if let Some(ptr) =
+                    self.try_coerce_to_numeric_handle(&other, *dst_kind, &mut cursor.insts)?
+                {
+                    Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, ptr, Ty::I64))
+                } else {
+                    Err(refuse("runtime-array-element-repr-mismatch", &self.name))
+                }
+            }
             (ValueRepr::Handle(HandleKind::Value), other) => {
                 let boxed = self.box_to_value(other, &mut cursor.insts)?;
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64))
@@ -731,6 +742,16 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        if self.try_lower_numeric_collection_op(
+            destination,
+            op,
+            args,
+            return_ty,
+            cursor,
+            completed,
+        )? {
+            return Ok(());
+        }
         let Some(recv_op) = args.first() else {
             return Err(refuse("runtime-call-collection", &self.name));
         };
@@ -1997,6 +2018,14 @@ impl FnLowerer<'_> {
                         | HandleKind::Match
                         | HandleKind::BoxedStruct(_)
                         | HandleKind::BoxedEnum(_)
+                        | HandleKind::Closure
+                        | HandleKind::ClosureEnv
+                        | HandleKind::SharedCell
+                        | HandleKind::Inf
+                        | HandleKind::Decimal
+                        | HandleKind::Rational
+                        | HandleKind::Complex
+                        | HandleKind::Interval
                 )
         ) || matches!(repr, ValueRepr::Scalar(s) if s.ty == Ty::I128)
     }
@@ -2104,6 +2133,9 @@ impl FnLowerer<'_> {
         let spec_id = self.data.intern_text(spec);
         let spec_ptr = self.emit_data_addr(&mut cursor.insts, spec_id);
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        if let Some(txt) = self.try_render_wide_with_spec(&val, spec_ptr, cursor) {
+            return Ok(txt);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,
@@ -2531,6 +2563,9 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
+            return Ok(txt);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,

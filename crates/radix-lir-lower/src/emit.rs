@@ -12,8 +12,8 @@ use radix_lir::{
     SwitchCase, Term, TrapKind, Ty, ValId,
 };
 use radix_mir::{
-    MirBinOp, MirBlockId, MirCallee, MirConstant, MirConversionFlavor, MirFunctionId, MirIntrinsic,
-    MirOperand, MirPlace, MirRuntimeCall, MirSwitchCase,
+    MirBinOp, MirBlockId, MirConstant, MirConversionFlavor, MirIntrinsic, MirOperand, MirPlace,
+    MirRuntimeCall, MirSwitchCase,
 };
 use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeId};
 
@@ -497,7 +497,7 @@ impl FnLowerer<'_> {
         }
         let wide = lhs_info.bit_width.max(rhs_info.bit_width);
         let Some(ty) = carrier_ty(wide) else {
-            return Err(refuse("wide-int-width", &self.name));
+            return self.wide_cmp_scalars(op, lhs, lhs_info, rhs, rhs_info, insts);
         };
         lhs = self.fit_extend(insts, lhs, lhs_info, ty);
         rhs = self.fit_extend(insts, rhs, rhs_info, ty);
@@ -536,7 +536,7 @@ impl FnLowerer<'_> {
         };
         let wide_bits = s_info.bit_width.max(u_info.bit_width);
         let Some(ty) = carrier_ty(wide_bits) else {
-            return Err(refuse("wide-int-width", &self.name));
+            return self.wide_cmp_scalars(op, lhs, lhs_info, rhs, rhs_info, insts);
         };
         let s_w = self.fit_extend(insts, signed, s_info, ty);
         let u_w = self.fit_extend(insts, unsigned, u_info, ty);
@@ -591,6 +591,11 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<Term, LowerError> {
+        if let Some(term) =
+            self.try_lower_numeric_switch(value, cases, default, cursor, completed)?
+        {
+            return Ok(term);
+        }
         let (mut scrut, info) = self.lower_scalar_operand(value, cursor, completed, None)?;
         let default_bb = self.resolve_block(default)?;
         if info.ty.is_float() {
@@ -751,6 +756,14 @@ impl FnLowerer<'_> {
             MirIntrinsic::ShapedCompare(cmp) => {
                 self.lower_shaped_compare(destination, cmp, &call.args, cursor, completed)
             }
+            MirIntrinsic::Complex(op) => self.lower_complex_intrinsic(
+                destination,
+                *op,
+                call.return_ty,
+                &call.args,
+                cursor,
+                completed,
+            ),
             other => Err(refuse(intrinsic_family(other), &self.name)),
         }
     }
@@ -788,6 +801,12 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        if self.try_lower_wide_convert(destination, conv, args, cursor, completed)? {
+            return Ok(());
+        }
+        if self.try_lower_numeric_convert(destination, conv, args, cursor, completed)? {
+            return Ok(());
+        }
         if self.try_lower_extended_convert(destination, conv, args, cursor, completed)? {
             return Ok(());
         }
@@ -867,7 +886,7 @@ impl FnLowerer<'_> {
         Ok(())
     }
 
-    fn store_target_marker(&self, target_ty: TypeId, dst_info: ScalarInfo) -> String {
+    pub(crate) fn store_target_marker(&self, target_ty: TypeId, dst_info: ScalarInfo) -> String {
         let resolved = peel_aliases(self.mir_ctx, target_ty).unwrap_or(target_ty);
         match self.types.get(resolved) {
             Type::SizedNumeric(Primitive::Int | Primitive::Float, width)
@@ -947,7 +966,7 @@ impl FnLowerer<'_> {
         self.emit_float_store_trap_branch(cursor, completed, failed, raw_val, raw_info, suffix);
     }
 
-    fn emit_scalar_convert(
+    pub(super) fn emit_scalar_convert(
         &mut self,
         insts: &mut Vec<Inst>,
         src: ValId,
@@ -1013,7 +1032,10 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn param_names(&self, params: &[radix_lexer::Symbol]) -> Result<Vec<String>, LowerError> {
+    pub(crate) fn param_names(
+        &self,
+        params: &[radix_lexer::Symbol],
+    ) -> Result<Vec<String>, LowerError> {
         if params.is_empty() {
             return Ok(Vec::new());
         }
@@ -1110,42 +1132,6 @@ pub(super) fn constant_in_range(
         });
     }
     Ok(encode_constant(info.ty, value))
-}
-
-pub(super) fn resolve_callee(
-    callee: &MirCallee,
-    def_index: &std::collections::HashMap<radix_hir::DefId, MirFunctionId>,
-    try_call: bool,
-    name: &str,
-) -> Result<MirFunctionId, LowerError> {
-    match callee {
-        MirCallee::Function(id) => Ok(*id),
-        MirCallee::Definition { source, type_args } => {
-            if !type_args.is_empty() {
-                return Err(refuse("generic-definition-call", name));
-            }
-            def_index
-                .get(source)
-                .copied()
-                .ok_or_else(|| refuse("external-definition-call", name))
-        }
-        MirCallee::Closure(_) => Err(refuse(
-            if try_call {
-                "closure-try-call"
-            } else {
-                "closure-call"
-            },
-            name,
-        )),
-        MirCallee::Value(_) => Err(refuse(
-            if try_call {
-                "indirect-try-call"
-            } else {
-                "indirect-call"
-            },
-            name,
-        )),
-    }
 }
 
 pub(super) fn intrinsic_family(intrinsic: &MirIntrinsic) -> &'static str {

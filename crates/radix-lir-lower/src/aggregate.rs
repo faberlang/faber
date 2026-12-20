@@ -469,6 +469,7 @@ impl FnLowerer<'_> {
         };
 
         let mut static_offset: u32 = 0;
+        let mut capture_content_ty: Option<radix_types::TypeId> = None;
 
         for (proj_idx, proj) in place.projections.iter().enumerate() {
             let is_last = proj_idx + 1 == place.projections.len();
@@ -742,11 +743,37 @@ impl FnLowerer<'_> {
                         .ok_or_else(|| refuse("place-projection-offset-overflow", &self.name))?;
                     current_repr = field_repr;
                 }
-                MirProjection::ClosureCapture { .. } => {
-                    return Err(refuse("place-projection-closure-capture", &self.name));
+                MirProjection::ClosureCapture {
+                    environment,
+                    source,
+                } => {
+                    let (env_ptr, field_off, field_repr, content_ty) = self
+                        .project_closure_capture(
+                            addr,
+                            static_offset,
+                            &current_repr,
+                            *environment,
+                            *source,
+                            cursor,
+                        )?;
+                    addr = env_ptr;
+                    static_offset = field_off;
+                    current_repr = field_repr;
+                    capture_content_ty = Some(content_ty);
                 }
                 MirProjection::SharedCell => {
-                    return Err(refuse("place-projection-shared-cell", &self.name));
+                    let (cell_ptr, cell_off, content_repr) = self.project_shared_cell(
+                        addr,
+                        static_offset,
+                        &current_repr,
+                        &place.base,
+                        capture_content_ty,
+                        cursor,
+                    )?;
+                    addr = cell_ptr;
+                    static_offset = cell_off;
+                    current_repr = content_repr;
+                    capture_content_ty = None;
                 }
                 MirProjection::VectorLane(_) => {
                     return Err(refuse("place-projection-vector-lane", &self.name));
@@ -981,6 +1008,26 @@ impl FnLowerer<'_> {
                 Ok(())
             }
             (
+                ResolvedPlace::Scalar { addr, offset, info },
+                LoweredValue::Physical {
+                    addr: src_ptr,
+                    layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(&layout).is_some() && !info.ty.is_float() => {
+                let val = self.narrow_wide_to_scalar(src_ptr, info, None, cursor, completed)?;
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
                 ResolvedPlace::Physical {
                     addr: dst_addr,
                     layout: dst_layout,
@@ -1050,10 +1097,42 @@ impl FnLowerer<'_> {
                 },
                 LoweredValue::Physical {
                     addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                },
+            ) if crate::wide::wide_spec(&dst_layout).is_none()
+                || crate::wide::wide_spec(&dst_layout) == crate::wide::wide_spec(&src_layout) =>
+            {
+                self.copy_physical(
+                    &mut cursor.insts,
+                    dst_addr,
+                    Some(dst_base),
+                    src_addr,
+                    src_base,
+                    &dst_layout,
+                );
+                Ok(())
+            }
+            (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    base: dst_base,
+                },
+                val,
+            ) if crate::wide::wide_spec(&dst_layout).is_some() => {
+                let Some(spec) = crate::wide::wide_spec(&dst_layout) else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
+                let converted = self.coerce_to_wide(val, spec, cursor, completed)?;
+                let LoweredValue::Physical {
+                    addr: src_addr,
                     base_place: src_base,
                     ..
-                },
-            ) => {
+                } = converted
+                else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
@@ -1148,6 +1227,24 @@ impl FnLowerer<'_> {
                 });
                 Ok(())
             }
+            (ResolvedPlace::HandleSlot { addr, offset, kind }, val)
+                if crate::numerics::is_numeric_handle(kind) =>
+            {
+                let Some(ptr) = self.try_coerce_to_numeric_handle(&val, kind, &mut cursor.insts)?
+                else {
+                    return Err(refuse("value-repr-mismatch", &self.name));
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
             (
                 ResolvedPlace::MapEntry {
                     map_ptr,
@@ -1192,6 +1289,21 @@ impl FnLowerer<'_> {
     ) -> Result<LoweredValue, LowerError> {
         match op {
             MirOperand::Place(place) => {
+                if let [MirProjection::ComplexPart(part)] = place.projections.as_slice() {
+                    let base = MirPlace {
+                        base: place.base.clone(),
+                        projections: Vec::new(),
+                    };
+                    let resolved = self.resolve_place_typed(&base, cursor, completed)?;
+                    let LoweredValue::Handle {
+                        ptr,
+                        kind: HandleKind::Complex,
+                    } = self.read_resolved_place(resolved, cursor)
+                    else {
+                        return Err(refuse("place-projection-complex-part", &self.name));
+                    };
+                    return Ok(self.lower_complex_part_read(ptr, *part, cursor));
+                }
                 let resolved = self.resolve_place_typed(place, cursor, completed)?;
                 Ok(self.read_resolved_place(resolved, cursor))
             }
@@ -1216,7 +1328,37 @@ impl FnLowerer<'_> {
             MirOperand::Constant(MirConstant::Regex { pattern, flags }) => {
                 self.lower_regex_constant(*pattern, *flags, &mut cursor.insts)
             }
+            MirOperand::Constant(MirConstant::Function(fn_id)) => {
+                self.lower_function_value(*fn_id, cursor)
+            }
+            MirOperand::Constant(
+                c @ (MirConstant::Magnus(_)
+                | MirConstant::Decimal { .. }
+                | MirConstant::Rational { .. }),
+            ) => {
+                if let MirConstant::Magnus(_) = c {
+                    if let Some(ValueRepr::Physical(layout)) = expected
+                        && let Some(spec) = crate::wide::wide_spec(layout)
+                    {
+                        return self.lower_wide_constant(c, spec, &mut cursor.insts);
+                    }
+                    if let Some(ValueRepr::Scalar(info)) = expected
+                        && !matches!(info.ty, Ty::F32 | Ty::F64)
+                    {
+                        let (val, actual) =
+                            self.lower_constant(c, &mut cursor.insts, Some(*info))?;
+                        return Ok(LoweredValue::Scalar(val, actual));
+                    }
+                }
+                self.try_lower_numeric_constant(c, &mut cursor.insts)
+                    .ok_or_else(|| refuse("constant-numeric", &self.name))
+            }
             MirOperand::Constant(c) => {
+                if let Some(ValueRepr::Physical(layout)) = expected
+                    && let Some(spec) = crate::wide::wide_spec(layout)
+                {
+                    return self.lower_wide_constant(c, spec, &mut cursor.insts);
+                }
                 let scalar_hint = match expected {
                     Some(ValueRepr::Scalar(info)) => Some(*info),
                     Some(ValueRepr::Physical(PhysicalLayout {
@@ -1286,6 +1428,21 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
+        match aggregate.kind {
+            MirAggregateKind::SharedCell => {
+                return self.lower_construct_shared_cell(destination, aggregate, cursor, completed);
+            }
+            MirAggregateKind::ClosureEnvironment(env_id) => {
+                return self.lower_construct_closure_env(
+                    destination,
+                    env_id,
+                    aggregate,
+                    cursor,
+                    completed,
+                );
+            }
+            _ => {}
+        }
         let repr = crate::layout::classify_repr_with_channels(
             self.mir_ctx,
             aggregate.ty,
@@ -1566,6 +1723,16 @@ impl FnLowerer<'_> {
             (MirAggregateKind::Set, _, ValueRepr::Handle(HandleKind::Set)) => {
                 self.lower_set_construct(destination, aggregate, cursor, completed)
             }
+            (MirAggregateKind::Complex, _, ValueRepr::Handle(HandleKind::Complex)) => {
+                self.lower_complex_construct(destination, aggregate, cursor, completed)
+            }
+            (
+                MirAggregateKind::Interval { inclusive },
+                _,
+                ValueRepr::Handle(HandleKind::Interval),
+            ) => {
+                self.lower_interval_construct(destination, aggregate, *inclusive, cursor, completed)
+            }
             (kind, _, _) => Err(refuse(unsupported_construct_feature(kind), &self.name)),
         }
     }
@@ -1583,6 +1750,33 @@ impl FnLowerer<'_> {
             (ValueRepr::Void, LoweredValue::Void) | (ValueRepr::Nil, LoweredValue::Nil) => Ok(()),
             (ValueRepr::Scalar(info), LoweredValue::Scalar(v, v_info)) => {
                 let v = self.finish_scalar_to_dst(cursor, completed, v, v_info, *info);
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: v,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ValueRepr::Scalar(dst_info),
+                LoweredValue::Physical {
+                    addr: src_ptr,
+                    layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
+                let v = self.narrow_wide_to_scalar(src_ptr, *dst_info, None, cursor, completed)?;
                 let (addr, off) = match i32::try_from(offset) {
                     Ok(o) => (base_addr, o),
                     Err(_) => (
@@ -1631,7 +1825,28 @@ impl FnLowerer<'_> {
                 )?;
                 self.store_into_offset(base_addr, offset, dst_repr, narrowed, cursor, completed)
             }
-            (ValueRepr::Physical(layout), LoweredValue::Physical { addr: src_addr, .. }) => {
+            (
+                ValueRepr::Physical(layout),
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(layout).is_none()
+                || crate::wide::wide_spec(layout) == crate::wide::wide_spec(&src_layout) =>
+            {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.emit_mem_copy(&mut cursor.insts, dst_addr, src_addr, layout.size);
+                Ok(())
+            }
+            (ValueRepr::Physical(layout), val) if crate::wide::wide_spec(layout).is_some() => {
+                let Some(spec) = crate::wide::wide_spec(layout) else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
+                let converted = self.coerce_to_wide(val, spec, cursor, completed)?;
+                let LoweredValue::Physical { addr: src_addr, .. } = converted else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
                 let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
                 self.emit_mem_copy(&mut cursor.insts, dst_addr, src_addr, layout.size);
                 Ok(())
@@ -1696,6 +1911,32 @@ impl FnLowerer<'_> {
                     kind: val_kind,
                 },
             ) if *kind == val_kind => {
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (ValueRepr::Handle(dst_kind), other)
+                if crate::numerics::is_numeric_handle(*dst_kind) =>
+            {
+                let Some(ptr) =
+                    self.try_coerce_to_numeric_handle(&other, *dst_kind, &mut cursor.insts)?
+                else {
+                    return Err(refuse("aggregate-field-repr-mismatch", &self.name));
+                };
                 let (addr, off) = match i32::try_from(offset) {
                     Ok(o) => (base_addr, o),
                     Err(_) => (
