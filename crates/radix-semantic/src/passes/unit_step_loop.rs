@@ -27,16 +27,20 @@
 //! silence is not a proof that no loop could be bounded.
 
 use crate::locale::LocalePack;
-use crate::{SemanticError, SemanticErrorKind, Type, TypeTable, error::WarningKind};
+use crate::{
+    Primitive, Resolver, SemanticError, SemanticErrorKind, SemanticParamMode, SymbolKind, Type,
+    TypeId, TypeTable, error::WarningKind,
+};
 use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_stmt};
 use radix_hir::{
     DefId, HirArgMarker, HirBinOp, HirBlock, HirCallArg, HirExpression, HirExpressionKind,
-    HirIncDecOp, HirLiteral, HirLoopGuard, HirLoopGuardPolarity, HirModule, HirStatement,
-    HirStatementKind,
+    HirIncDecOp, HirItemKind, HirLiteral, HirLoopGuard, HirLoopGuardPolarity, HirModule,
+    HirParamMode, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Symbol};
+use radix_types::NumericWidth;
 
 /// Warn on every unit-step `for ∞` counter loop in `hir`.
 ///
@@ -44,14 +48,18 @@ use radix_lexer::{Interner, Symbol};
 /// uses the canonical Latin keywords.
 pub(crate) fn check(
     hir: &HirModule,
+    resolver: &Resolver,
     types: &TypeTable,
     interner: &Interner,
     locale_pack: Option<&LocalePack>,
 ) -> Vec<SemanticError> {
     let mut pass = UnitStepLoops {
+        hir,
+        resolver,
         types,
         interner,
         locale_pack,
+        method_index: None,
         names: FxHashMap::default(),
         findings: Vec::new(),
     };
@@ -60,9 +68,12 @@ pub(crate) fn check(
 }
 
 struct UnitStepLoops<'a> {
+    hir: &'a HirModule,
+    resolver: &'a Resolver,
     types: &'a TypeTable,
     interner: &'a Interner,
     locale_pack: Option<&'a LocalePack>,
+    method_index: Option<MethodIndex>,
     /// Declaration spellings, so start and end render back to source names.
     names: FxHashMap<DefId, Symbol>,
     findings: Vec<SemanticError>,
@@ -92,10 +103,15 @@ struct CounterBound<'h> {
 }
 
 impl UnitStepLoops<'_> {
+    fn method_index(&mut self) -> &MethodIndex {
+        self.method_index
+            .get_or_insert_with(|| MethodIndex::build(self.hir, self.resolver))
+    }
+
     /// Build the W0072 finding when `statements[index]` is a unit-step `for ∞`
     /// loop over a counter declared earlier in the same statement run.
     fn finding_at(
-        &self,
+        &mut self,
         statements: &[HirStatement],
         index: usize,
         stmt: &HirStatement,
@@ -104,6 +120,7 @@ impl UnitStepLoops<'_> {
             return None;
         };
         let HirExpressionKind::For {
+            coordinates,
             filum: None,
             binding,
             iter,
@@ -116,7 +133,8 @@ impl UnitStepLoops<'_> {
         else {
             return None;
         };
-        if !is_plain_unbounded_range(iter) {
+        // WHY: `for range` / `for inclusive` cannot carry `at [...]` coordinates.
+        if !coordinates.is_empty() || !is_plain_unbounded_range(iter) {
             return None;
         }
         let bound = counter_bound(guard)?;
@@ -133,7 +151,12 @@ impl UnitStepLoops<'_> {
         if body.expr.is_some() || !is_unit_increment(last, bound.counter) {
             return None;
         }
-        let mut body_effects = Effects::new(self.types);
+        let resolver = self.resolver;
+        let types = self.types;
+        let interner = self.interner;
+        let locale_pack = self.locale_pack;
+        let methods = self.method_index();
+        let mut body_effects = Effects::new(resolver, types, interner, locale_pack, methods);
         for stmt in rest {
             body_effects.visit_stmt(stmt);
         }
@@ -147,7 +170,7 @@ impl UnitStepLoops<'_> {
             return None;
         }
 
-        let mut between = Effects::new(self.types);
+        let mut between = Effects::new(resolver, types, interner, locale_pack, methods);
         for stmt in &statements[decl_index + 1..index] {
             between.visit_stmt(stmt);
         }
@@ -172,7 +195,7 @@ impl UnitStepLoops<'_> {
         )
     }
 
-    /// The initializer of the `mut` integer local `counter`, declared in
+    /// The initializer of the `mut` plain-`int` local `counter`, declared in
     /// `statements` before `loop_index`, with its statement index.
     fn counter_declaration<'s>(
         &self,
@@ -188,8 +211,7 @@ impl UnitStepLoops<'_> {
                 HirStatementKind::Local(local) if local.def_id == counter => {
                     let init = local.init.as_ref()?;
                     let ty = local.ty.or(init.ty)?;
-                    (local.mutable && radix_types::is_integer_index_scalar(self.types, ty))
-                        .then_some((index, init))
+                    (local.mutable && is_plain_int_counter(self.types, ty)).then_some((index, init))
                 }
                 _ => None,
             })
@@ -337,10 +359,231 @@ fn is_unit_increment(stmt: &HirStatement, counter: DefId) -> bool {
     }
 }
 
+/// Whether `ty` is plain `int` (`Primitive::Int`, `Primitive::Signed`, or
+/// `NumericWidth::I64`, following aliases), whose binding type and overflow
+/// semantics are preserved by `for range` / `for inclusive`.
+fn is_plain_int_counter(types: &TypeTable, ty: TypeId) -> bool {
+    let mut current = ty;
+    let mut seen = FxHashSet::default();
+    while let Type::Alias(_, inner) = types.get(current) {
+        if !seen.insert(current) {
+            return false;
+        }
+        current = *inner;
+    }
+    matches!(
+        types.get(current),
+        Type::Primitive(Primitive::Int | Primitive::Signed)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+    )
+}
+
+/// Per-argument `mut` parameter flags for struct/interface methods and callable
+/// struct fields, covering both local declarations and imported file interfaces.
+struct MethodIndex {
+    methods: FxHashMap<(DefId, Symbol), Vec<bool>>,
+    callable_fields: FxHashMap<(DefId, Symbol), TypeId>,
+}
+
+enum MethodCallParams {
+    Resolved(Vec<bool>),
+    KnownIntrinsic,
+    Unknown,
+}
+
+impl MethodIndex {
+    fn build(hir: &HirModule, resolver: &Resolver) -> Self {
+        let mut methods = FxHashMap::default();
+        let mut callable_fields = FxHashMap::default();
+
+        for (struct_def, fields, imported_methods, _) in resolver.imported_file_structs() {
+            for field in fields {
+                callable_fields.insert((struct_def, field.name), field.ty);
+            }
+            for method in imported_methods {
+                let flags: Vec<bool> = method
+                    .sig
+                    .params
+                    .iter()
+                    .map(|param| param.mode == SemanticParamMode::MutRef)
+                    .collect();
+                methods.insert((struct_def, method.surface_name), flags.clone());
+                methods.insert((struct_def, method.name), flags);
+            }
+        }
+        for (iface_def, imported_methods) in resolver.imported_file_interfaces() {
+            for method in imported_methods {
+                let flags: Vec<bool> = method
+                    .sig
+                    .params
+                    .iter()
+                    .map(|param| param.mode == SemanticParamMode::MutRef)
+                    .collect();
+                methods.insert((iface_def, method.surface_name), flags.clone());
+                methods.insert((iface_def, method.name), flags);
+            }
+        }
+
+        // Local declarations overwrite imported entries if they share a key.
+        for item in &hir.items {
+            match &item.kind {
+                HirItemKind::Struct(strukt) => {
+                    for field in &strukt.fields {
+                        callable_fields.insert((item.def_id, field.name), field.ty);
+                    }
+                    for method in &strukt.methods {
+                        let flags = method
+                            .func
+                            .params
+                            .iter()
+                            .map(|param| param.mode == HirParamMode::Mut)
+                            .collect();
+                        methods.insert((item.def_id, method.func.name), flags);
+                    }
+                }
+                HirItemKind::Interface(iface) => {
+                    for method in &iface.methods {
+                        let flags = method
+                            .params
+                            .iter()
+                            .map(|param| param.mode == HirParamMode::Mut)
+                            .collect();
+                        methods.insert((item.def_id, method.name), flags);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Self {
+            methods,
+            callable_fields,
+        }
+    }
+
+    fn resolve_call(
+        &self,
+        resolver: &Resolver,
+        types: &TypeTable,
+        interner: &Interner,
+        locale_pack: Option<&LocalePack>,
+        receiver: &HirExpression,
+        method: Symbol,
+        arg_count: usize,
+    ) -> MethodCallParams {
+        if let HirExpressionKind::Path(def_id) = &receiver.kind
+            && let Some(sym) = resolver.get_symbol(*def_id)
+            && sym.kind == SymbolKind::Module
+        {
+            return match resolver.namespace_file_function_canonical(sym.name, method) {
+                Some(sig) => MethodCallParams::Resolved(
+                    sig.params
+                        .iter()
+                        .map(|param| param.mode == SemanticParamMode::MutRef)
+                        .collect(),
+                ),
+                None => MethodCallParams::Unknown,
+            };
+        }
+        let Some(receiver_ty) = receiver.ty else {
+            return MethodCallParams::Unknown;
+        };
+        let mut seen = FxHashSet::default();
+        if let Some(flags) = self.resolve_type_method(types, receiver_ty, method, &mut seen) {
+            return MethodCallParams::Resolved(flags);
+        }
+        if is_known_intrinsic_method(types, interner, locale_pack, receiver_ty, method, arg_count) {
+            return MethodCallParams::KnownIntrinsic;
+        }
+        MethodCallParams::Unknown
+    }
+
+    fn resolve_type_method(
+        &self,
+        types: &TypeTable,
+        ty: TypeId,
+        method: Symbol,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> Option<Vec<bool>> {
+        if !seen.insert(ty) {
+            return None;
+        }
+        match types.get(ty) {
+            Type::Struct(def) => {
+                if let Some(flags) = self.methods.get(&(*def, method)) {
+                    return Some(flags.clone());
+                }
+                let field_ty = *self.callable_fields.get(&(*def, method))?;
+                match types.get(field_ty) {
+                    Type::Func(sig) => Some(
+                        sig.params
+                            .iter()
+                            .map(|param| param.mode == SemanticParamMode::MutRef)
+                            .collect(),
+                    ),
+                    _ => None,
+                }
+            }
+            Type::Interface(def) => self.methods.get(&(*def, method)).cloned(),
+            Type::Ref(_, inner) | Type::Alias(_, inner) => {
+                self.resolve_type_method(types, *inner, method, seen)
+            }
+            Type::Applied(base, _) => self.resolve_type_method(types, *base, method, seen),
+            Type::Union(members) => {
+                let mut combined = Vec::new();
+                for member in members {
+                    let member_flags = self.resolve_type_method(types, *member, method, seen)?;
+                    if combined.len() < member_flags.len() {
+                        combined.resize(member_flags.len(), false);
+                    }
+                    for (slot, is_mut) in combined.iter_mut().zip(member_flags) {
+                        *slot |= is_mut;
+                    }
+                }
+                (!members.is_empty()).then_some(combined)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn is_known_intrinsic_method(
+    types: &TypeTable,
+    interner: &Interner,
+    locale_pack: Option<&LocalePack>,
+    receiver_ty: TypeId,
+    method: Symbol,
+    arg_count: usize,
+) -> bool {
+    let resolved = types.peel_access_marker(receiver_ty).1;
+    let raw = interner.resolve(method);
+    let spelling = raw.strip_prefix("__faber_glyph_round:").unwrap_or(raw);
+    if matches!(
+        spelling,
+        "__faber_glyph_transpose" | "__faber_glyph_imaginary"
+    ) {
+        return true;
+    }
+    radix_intrinsics::receivers_for_type_id(resolved, types)
+        .iter()
+        .any(|family| {
+            radix_intrinsics::lookup_method(*family, spelling, arg_count).is_some()
+                || locale_pack
+                    .and_then(|pack| pack.intrinsic_canonical(*family, spelling))
+                    .is_some_and(|canonical| {
+                        radix_intrinsics::lookup_method(*family, canonical, arg_count).is_some()
+                    })
+        })
+}
+
 /// Names a statement run mentions and writes, and whether it continues the
 /// enclosing loop. Nested loops and closures own their `continue`s.
 struct Effects<'a> {
+    resolver: &'a Resolver,
     types: &'a TypeTable,
+    interner: &'a Interner,
+    locale_pack: Option<&'a LocalePack>,
+    methods: &'a MethodIndex,
     mentioned: FxHashSet<DefId>,
     written: FxHashSet<DefId>,
     continues: bool,
@@ -348,9 +591,19 @@ struct Effects<'a> {
 }
 
 impl<'a> Effects<'a> {
-    fn new(types: &'a TypeTable) -> Self {
+    fn new(
+        resolver: &'a Resolver,
+        types: &'a TypeTable,
+        interner: &'a Interner,
+        locale_pack: Option<&'a LocalePack>,
+        methods: &'a MethodIndex,
+    ) -> Self {
         Self {
+            resolver,
             types,
+            interner,
+            locale_pack,
+            methods,
             mentioned: FxHashSet::default(),
             written: FxHashSet::default(),
             continues: false,
@@ -365,12 +618,12 @@ impl<'a> Effects<'a> {
     }
 
     /// `mut` markers and `mut` parameter positions write their argument place.
-    fn write_mut_args(&mut self, callee_ty: Option<crate::TypeId>, args: &[HirCallArg]) {
+    fn write_mut_args(&mut self, callee_ty: Option<TypeId>, args: &[HirCallArg]) {
         let mut_params: Vec<bool> = match callee_ty.map(|ty| self.types.get(ty)) {
             Some(Type::Func(sig)) => sig
                 .params
                 .iter()
-                .map(|param| param.mode == crate::SemanticParamMode::MutRef)
+                .map(|param| param.mode == SemanticParamMode::MutRef)
                 .collect(),
             _ => Vec::new(),
         };
@@ -378,6 +631,39 @@ impl<'a> Effects<'a> {
             let mut_param = mut_params.get(position).copied().unwrap_or(false);
             if mut_param || arg.marker == Some(HirArgMarker::Mut) {
                 self.write(&arg.expr);
+            }
+        }
+    }
+
+    fn write_method_args(&mut self, receiver: &HirExpression, method: Symbol, args: &[HirCallArg]) {
+        match self.methods.resolve_call(
+            self.resolver,
+            self.types,
+            self.interner,
+            self.locale_pack,
+            receiver,
+            method,
+            args.len(),
+        ) {
+            MethodCallParams::Resolved(mut_params) => {
+                for (position, arg) in args.iter().enumerate() {
+                    let mut_param = mut_params.get(position).copied().unwrap_or(false);
+                    if mut_param || arg.marker == Some(HirArgMarker::Mut) {
+                        self.write(&arg.expr);
+                    }
+                }
+            }
+            MethodCallParams::KnownIntrinsic => {
+                for arg in args {
+                    if arg.marker == Some(HirArgMarker::Mut) {
+                        self.write(&arg.expr);
+                    }
+                }
+            }
+            MethodCallParams::Unknown => {
+                for arg in args {
+                    self.write(&arg.expr);
+                }
             }
         }
     }
@@ -403,7 +689,9 @@ impl HirVisitor for Effects<'_> {
             | HirExpressionKind::Ref(_, target) => self.write(target),
             HirExpressionKind::ShapedConversionAssign(assign) => self.write(&assign.target),
             HirExpressionKind::Call(callee, _, args, _) => self.write_mut_args(callee.ty, args),
-            HirExpressionKind::MethodCall(_, _, _, args, _) => self.write_mut_args(None, args),
+            HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+                self.write_method_args(receiver, *method, args);
+            }
             _ => {}
         }
         let owns_continue = matches!(
