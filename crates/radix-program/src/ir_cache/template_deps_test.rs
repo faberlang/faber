@@ -1227,3 +1227,194 @@ fn body_hash_distinguishes_semantic_payloads_and_fails_closed_on_non_canonical_t
         "TypeCheck with non-canonicalizable target type must fail closed"
     );
 }
+
+#[test]
+fn package_template_deps_canonical_json_round_trip_and_schema_guard() {
+    let pkg = test_package_id("json_round_trip");
+    let consumer = module_id(&pkg, "src/main.fab");
+    let provider = module_id(&pkg, "src/provider.fab");
+    let key = TemplateInstantiationKey::build(
+        provider,
+        "apply_template".to_owned(),
+        None,
+        TemplateDepKind::GenericFunction,
+        vec![ConcreteArgWitness::Type("int".to_owned())],
+        Some(policy_digest("policy-v1")),
+    )
+    .expect("key");
+    let rec = TemplateDepRecord::build(key, policy_digest("own-v1"), BTreeMap::new()).expect("rec");
+    let mod_deps =
+        ModuleTemplateDeps::build(consumer.clone(), BTreeSet::new(), vec![rec], Vec::new())
+            .expect("mod_deps");
+    let mut modules = BTreeMap::new();
+    modules.insert(consumer, mod_deps);
+    let snapshot =
+        PackageTemplateDeps::build(Some(policy_digest("policy-v1")), modules, BTreeMap::new())
+            .expect("snapshot");
+
+    let json = snapshot.to_canonical_json().expect("serialize");
+    let decoded = PackageTemplateDeps::from_canonical_json(&json).expect("deserialize");
+    assert_eq!(decoded, snapshot);
+    assert!(!decoded.has_conservative_miss());
+
+    // Unsupported schema version fails closed with typed error.
+    let mut raw: serde_json::Value = serde_json::from_str(&json).expect("parse value");
+    raw["schema_version"] = serde_json::json!(TEMPLATE_DEPS_SCHEMA_VERSION + 99);
+    let bad_ver = raw.to_string();
+    assert!(matches!(
+        PackageTemplateDeps::from_canonical_json(&bad_ver),
+        Err(super::TemplateDepsError::UnsupportedSchemaVersion { found, expected })
+            if found == TEMPLATE_DEPS_SCHEMA_VERSION + 99
+                && expected == TEMPLATE_DEPS_SCHEMA_VERSION
+    ));
+
+    // Tampered package digest fails closed.
+    let mut tampered: serde_json::Value = serde_json::from_str(&json).expect("parse value");
+    tampered["package_digest"] = serde_json::json!(policy_digest("wrong").as_str());
+    assert!(PackageTemplateDeps::from_canonical_json(&tampered.to_string()).is_err());
+}
+
+#[test]
+fn project_template_deps_tracks_comment_helper_and_missing_body_fail_closed() {
+    use super::project_template_deps_for_incremental;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("pkg");
+    let pkg = test_package_id("proj_inval");
+    let policy = policy_digest("policy-v1");
+
+    let provider_v1 = r"@ privata
+functio leaf_bias(numerus n) → numerus {
+    redde n + 1
+}
+
+@ publica
+functio apply_template<T>(T item, numerus n) → numerus {
+    redde leaf_bias(n) * 2
+}
+
+@ publica
+functio ordinary_add(numerus a, numerus b) → numerus {
+    redde a + b
+}
+";
+    let template_consumer = r#"importa ex "./provider" prov
+
+@ publica
+functio run_template() → numerus {
+    redde prov.apply_template(42, 3)
+}
+"#;
+    let ordinary_consumer = r#"importa ex "./provider" prov
+
+@ publica
+functio run_ordinary() → numerus {
+    redde prov.ordinary_add(2, 5)
+}
+"#;
+    let main_src = r#"importa ex "./template_consumer" tc
+importa ex "./ordinary_consumer" oc
+
+@ publica
+functio main_val() → numerus {
+    redde tc.run_template() + oc.run_ordinary()
+}
+"#;
+
+    write_pkg_files(
+        &root,
+        "proj_inval",
+        &[
+            ("provider.fab", provider_v1),
+            ("template_consumer.fab", template_consumer),
+            ("ordinary_consumer.fab", ordinary_consumer),
+            ("main.fab", main_src),
+        ],
+    );
+
+    let prog_v1 = analyze_temp_package(&root);
+    let baseline =
+        capture_template_deps_from_analyzed_program(pkg.clone(), &prog_v1, Some(policy.clone()))
+            .expect("capture baseline");
+    let tc_id = module_id(&pkg, "src/template_consumer.fab");
+    let oc_id = module_id(&pkg, "src/ordinary_consumer.fab");
+
+    let project_provider = |prog: &crate::analyze::AnalyzedProgram| {
+        let mut fresh = BTreeMap::new();
+        for (mod_id, node) in &prog.nodes {
+            if node.path.ends_with("provider.fab") {
+                fresh.insert(
+                    mod_id.clone(),
+                    (
+                        node.path.as_path(),
+                        &node.analysis,
+                        prog.imports.local_edges(mod_id),
+                        node.expanded_library_imports.as_slice(),
+                    ),
+                );
+            }
+        }
+        project_template_deps_for_incremental(&pkg, &baseline, &root, &fresh, Some(&policy))
+            .expect("project")
+    };
+
+    // 1. Comment-only edit in private helper -> both consumers remain Reusable.
+    fs::write(
+        root.join("src/provider.fab"),
+        provider_v1.replace("redde n + 1", "# note\n    redde n + 1"),
+    )
+    .expect("write comment edit");
+    let prog_comment = analyze_temp_package(&root);
+    let proj_comment = project_provider(&prog_comment);
+    let comment_verdicts = evaluate_package_template_reuse(Some(&baseline), &proj_comment);
+    assert_eq!(comment_verdicts[&tc_id], TemplateReuseVerdict::Reusable);
+    assert_eq!(comment_verdicts[&oc_id], TemplateReuseVerdict::Reusable);
+
+    // 2. Helper body edit -> template_consumer Invalidated, ordinary_consumer Reusable.
+    fs::write(
+        root.join("src/provider.fab"),
+        provider_v1.replace("redde n + 1", "redde n + 99"),
+    )
+    .expect("write helper edit");
+    let prog_helper = analyze_temp_package(&root);
+    let proj_helper = project_provider(&prog_helper);
+    let helper_verdicts = evaluate_package_template_reuse(Some(&baseline), &proj_helper);
+    assert!(helper_verdicts[&tc_id].is_invalidated());
+    assert_eq!(helper_verdicts[&oc_id], TemplateReuseVerdict::Reusable);
+
+    // 3. Removing the template from provider -> ConservativeMiss (fail-closed cold path).
+    let provider_no_tmpl =
+        "@ publica\nfunctio ordinary_add(numerus a, numerus b) → numerus {\n    redde a + b\n}\n";
+    let mut fresh_only_prov = BTreeMap::new();
+    let prov_path = root.join("src/provider.fab");
+    fs::write(&prov_path, provider_no_tmpl).expect("write provider without template");
+    // Analyze provider alone via a minimal package with just provider as entry.
+    let single_dir = tempfile::tempdir().expect("single tempdir");
+    let single_root = single_dir.path().join("pkg");
+    write_pkg_files(
+        &single_root,
+        "proj_inval",
+        &[("main.fab", provider_no_tmpl)],
+    );
+    let single_prog = analyze_temp_package(&single_root);
+    let (only_id, only_node) = single_prog.nodes.iter().next().expect("single node");
+    fresh_only_prov.insert(
+        only_id.clone(),
+        (
+            prov_path.as_path(),
+            &only_node.analysis,
+            single_prog.imports.local_edges(only_id),
+            only_node.expanded_library_imports.as_slice(),
+        ),
+    );
+    let proj_missing = project_template_deps_for_incremental(
+        &pkg,
+        &baseline,
+        &root,
+        &fresh_only_prov,
+        Some(&policy),
+    )
+    .expect("project missing");
+    let missing_verdicts = evaluate_package_template_reuse(Some(&baseline), &proj_missing);
+    assert!(missing_verdicts[&tc_id].is_conservative_miss());
+}

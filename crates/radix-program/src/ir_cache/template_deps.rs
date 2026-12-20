@@ -775,6 +775,134 @@ impl PackageTemplateDeps {
         }
         Ok(())
     }
+
+    /// Serialize this snapshot to deterministic canonical JSON after validating invariants.
+    ///
+    /// Uses a wire envelope with sorted entry lists because `serde_json` requires string map keys
+    /// while [`PackageTemplateDeps`] keys its maps by structured [`LogicalModuleId`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemplateDepsError`] if validation or JSON serialization fails.
+    pub fn to_canonical_json(&self) -> Result<String, TemplateDepsError> {
+        self.validate()?;
+        let wire = PersistedPackageTemplateDepsWire {
+            schema_version: self.schema_version,
+            policy_digest: self.policy_digest.clone(),
+            modules: self.modules.values().cloned().collect(),
+            provider_bodies: self.provider_bodies.values().cloned().collect(),
+            package_digest: self.package_digest.clone(),
+        };
+        serde_json::to_string(&wire).map_err(|error| TemplateDepsError::InvalidRecord {
+            detail: format!("failed to serialize package template deps: {error}"),
+        })
+    }
+
+    /// Deserialize and strictly validate a canonical JSON [`PackageTemplateDeps`].
+    ///
+    /// Checks `schema_version` before full struct decoding so unsupported versions always report
+    /// [`TemplateDepsError::UnsupportedSchemaVersion`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemplateDepsError`] on malformed JSON, unknown fields, duplicate keys, unsupported
+    /// schema version, or failed digest/invariant verification.
+    pub fn from_canonical_json(input: &str) -> Result<Self, TemplateDepsError> {
+        let value: serde_json::Value =
+            serde_json::from_str(input).map_err(|error| TemplateDepsError::InvalidRecord {
+                detail: format!("invalid package template deps JSON: {error}"),
+            })?;
+        let object = value
+            .as_object()
+            .ok_or_else(|| TemplateDepsError::InvalidRecord {
+                detail: "package template deps root must be a JSON object".to_owned(),
+            })?;
+        let raw_version =
+            object
+                .get("schema_version")
+                .ok_or_else(|| TemplateDepsError::InvalidRecord {
+                    detail: "package template deps missing `schema_version`".to_owned(),
+                })?;
+        let version_u64 = raw_version
+            .as_u64()
+            .ok_or_else(|| TemplateDepsError::InvalidRecord {
+                detail: format!("invalid `schema_version`: {raw_version}"),
+            })?;
+        let found = u32::try_from(version_u64).map_err(|_| TemplateDepsError::InvalidRecord {
+            detail: format!("`schema_version` {version_u64} exceeds u32::MAX"),
+        })?;
+        if found != TEMPLATE_DEPS_SCHEMA_VERSION {
+            return Err(TemplateDepsError::UnsupportedSchemaVersion {
+                found,
+                expected: TEMPLATE_DEPS_SCHEMA_VERSION,
+            });
+        }
+        let wire: PersistedPackageTemplateDepsWire =
+            serde_json::from_value(value).map_err(|error| TemplateDepsError::InvalidRecord {
+                detail: format!("failed to decode package template deps: {error}"),
+            })?;
+        let mut modules = BTreeMap::new();
+        for entry in wire.modules {
+            let key = entry.consumer.clone();
+            if modules.insert(key.clone(), entry).is_some() {
+                return Err(TemplateDepsError::InvalidRecord {
+                    detail: format!(
+                        "duplicate module entry `{}` in persisted template deps",
+                        key.canonical_label()
+                    ),
+                });
+            }
+        }
+        let mut provider_bodies = BTreeMap::new();
+        for entry in wire.provider_bodies {
+            let key = entry.module.clone();
+            if provider_bodies.insert(key.clone(), entry).is_some() {
+                return Err(TemplateDepsError::InvalidRecord {
+                    detail: format!(
+                        "duplicate provider body entry `{}` in persisted template deps",
+                        key.canonical_label()
+                    ),
+                });
+            }
+        }
+        let pkg = Self {
+            schema_version: wire.schema_version,
+            policy_digest: wire.policy_digest,
+            modules,
+            provider_bodies,
+            package_digest: wire.package_digest,
+        };
+        pkg.validate()?;
+        Ok(pkg)
+    }
+
+    /// Returns `true` when any module in the snapshot recorded a conservative miss reason.
+    #[must_use]
+    pub fn has_conservative_miss(&self) -> bool {
+        self.modules
+            .values()
+            .any(ModuleTemplateDeps::has_conservative_miss)
+    }
+
+    /// Return the first recorded conservative miss reason across all modules, if any.
+    #[must_use]
+    pub fn first_miss_reason(&self) -> Option<&TemplateMissReason> {
+        self.modules
+            .values()
+            .find_map(|deps| deps.miss_reasons.first())
+    }
+}
+
+/// JSON-compatible canonical wire representation of [`PackageTemplateDeps`].
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedPackageTemplateDepsWire {
+    schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy_digest: Option<Sha256Hex>,
+    modules: Vec<ModuleTemplateDeps>,
+    provider_bodies: Vec<ProviderTemplateBodies>,
+    package_digest: Sha256Hex,
 }
 
 /// Typed reason explaining why a consumer's template/default reuse was invalidated.
@@ -1043,6 +1171,7 @@ struct IndexedModule<'a> {
     methods_by_def: BTreeMap<u32, (String, String, &'a HirFunction)>,
     structs_by_name: BTreeMap<String, &'a HirStruct>,
     enums_by_name: BTreeMap<String, &'a HirEnum>,
+    aliases_by_name: BTreeMap<String, &'a HirTypeAlias>,
     constants_by_def: BTreeMap<u32, (String, &'a HirConst)>,
     import_bindings: BTreeMap<u32, ImportTarget>,
     bodies: ProviderTemplateBodies,
@@ -1057,6 +1186,9 @@ enum ImportTarget {
         target: ModuleId,
         export_name: String,
     },
+    /// Verified external library import (already fingerprinted via `selected_libraries` /
+    /// `norma_identity` in `PackageInputFingerprint`).
+    ExternalLibrary,
     Unresolved {
         binding: String,
     },
@@ -1092,7 +1224,12 @@ pub fn capture_template_deps_from_analyzed_program(
             continue;
         };
         let local_edges = program.imports.local_edges(mod_id);
-        let entry = index_module(logical, &node.analysis, local_edges);
+        let entry = index_module(
+            logical,
+            &node.analysis,
+            local_edges,
+            &node.expanded_library_imports,
+        );
         indexed.insert(mod_id.clone(), entry);
     }
 
@@ -1130,6 +1267,7 @@ fn index_module<'a>(
     logical: LogicalModuleId,
     analysis: &'a AnalyzedModule,
     local_edges: &[(String, ModuleId)],
+    expanded_library_imports: &[crate::LibraryImportBinding],
 ) -> IndexedModule<'a> {
     let identity = canonical_interface_identity_for_module(&logical);
     let interner = &analysis.interner;
@@ -1205,12 +1343,22 @@ fn index_module<'a>(
                             })
                             .map(|(_, mod_id)| mod_id.clone())
                     };
+                    let is_external_lib = target.is_none()
+                        && expanded_library_imports.iter().any(|lib| {
+                            if imp.selective {
+                                lib.selective && lib.binding == import_path
+                            } else {
+                                !lib.selective
+                                    && (lib.binding == local_name || lib.binding == import_path)
+                            }
+                        });
                     let entry = match target {
                         Some(target) if imp.selective => ImportTarget::Selective {
                             target,
                             export_name: interner.resolve(binding.name).to_owned(),
                         },
                         Some(target) => ImportTarget::Namespace { target },
+                        None if is_external_lib => ImportTarget::ExternalLibrary,
                         None => ImportTarget::Unresolved {
                             binding: local_name.to_owned(),
                         },
@@ -1336,10 +1484,376 @@ fn index_module<'a>(
         methods_by_def,
         structs_by_name,
         enums_by_name,
+        aliases_by_name,
         constants_by_def,
         import_bindings,
         bodies,
     }
+}
+
+/// Project a baseline [`PackageTemplateDeps`] against freshly analyzed local provider modules
+/// during incremental planning (`#602`).
+///
+/// For each consumer module in `baseline`, refreshes `own_body_digest` and transitive
+/// `helper_digests` for any dependency whose owning provider (or helper owner) appears in
+/// `fresh_providers`. Missing, bodyless, or unhashable templates, defaults, or helpers attach
+/// explicit [`TemplateMissReason`] entries so [`evaluate_package_template_reuse`] returns
+/// [`TemplateReuseVerdict::ConservativeMiss`].
+///
+/// # Errors
+///
+/// Returns [`TemplateDepsError`] if a path cannot be normalized or a constructed record fails
+/// self-validation.
+#[allow(clippy::too_many_lines)]
+pub fn project_template_deps_for_incremental(
+    package: &PackageInstanceId,
+    baseline: &PackageTemplateDeps,
+    package_root: &std::path::Path,
+    fresh_providers: &BTreeMap<
+        ModuleId,
+        (
+            &std::path::Path,
+            &AnalyzedModule,
+            &[(String, ModuleId)],
+            &[crate::LibraryImportBinding],
+        ),
+    >,
+    policy_digest: Option<&Sha256Hex>,
+) -> Result<PackageTemplateDeps, TemplateDepsError> {
+    let mut fresh_indexed: BTreeMap<ModuleId, IndexedModule<'_>> = BTreeMap::new();
+    let mut fresh_by_logical: BTreeMap<LogicalModuleId, ModuleId> = BTreeMap::new();
+    let mut fresh_label_to_id: BTreeMap<String, ModuleId> = BTreeMap::new();
+
+    for (mod_id, (path, analysis, local_edges, expanded_libs)) in fresh_providers {
+        let rel = rel_path_string(package_root, path)?;
+        let logical = LogicalModuleId::new(package.clone(), rel).map_err(|err| {
+            TemplateDepsError::InvalidModuleIdentity {
+                path: path.display().to_string(),
+                detail: err.to_string(),
+            }
+        })?;
+        let idx = index_module(logical.clone(), analysis, local_edges, expanded_libs);
+        fresh_label_to_id.insert(logical.canonical_label(), mod_id.clone());
+        fresh_by_logical.insert(logical, mod_id.clone());
+        fresh_indexed.insert(mod_id.clone(), idx);
+    }
+
+    let mut projected_bodies = baseline.provider_bodies.clone();
+    for idx in fresh_indexed.values() {
+        projected_bodies.insert(idx.logical.clone(), idx.bodies.clone());
+    }
+
+    let mut projected_modules = BTreeMap::new();
+    for (consumer_logical, base_mod) in &baseline.modules {
+        if base_mod.has_conservative_miss() {
+            projected_modules.insert(consumer_logical.clone(), base_mod.clone());
+            continue;
+        }
+        let mut next_deps = Vec::with_capacity(base_mod.template_deps.len());
+        let mut next_misses = Vec::new();
+
+        for rec in &base_mod.template_deps {
+            let mut key = rec.key.clone();
+            if key.policy_digest.as_ref() != policy_digest {
+                key.policy_digest = policy_digest.cloned();
+                key.key_digest = key.compute_digest();
+            }
+
+            if let Some(provider_mod_id) = fresh_by_logical.get(&rec.key.provider) {
+                let Some(provider_idx) = fresh_indexed.get(provider_mod_id) else {
+                    next_misses.push(TemplateMissReason::UnresolvedProvider {
+                        binding: rec.key.provider.canonical_label(),
+                    });
+                    continue;
+                };
+                match refresh_dep_from_live_provider(
+                    rec,
+                    key,
+                    provider_mod_id,
+                    provider_idx,
+                    &fresh_indexed,
+                ) {
+                    Ok((updated, helper_misses)) => {
+                        next_misses.extend(helper_misses);
+                        next_deps.push(updated);
+                    }
+                    Err(miss) => next_misses.push(miss),
+                }
+            } else {
+                // Provider itself was untouched, but verify whether any transitively referenced
+                // helper belongs to a freshly analyzed module.
+                let mut helper_digests = rec.helper_digests.clone();
+                for (helper_key, digest) in &mut helper_digests {
+                    let Some((owner_label, item_key)) = helper_key.split_once("::") else {
+                        continue;
+                    };
+                    let Some(helper_mod_id) = fresh_label_to_id.get(owner_label) else {
+                        continue;
+                    };
+                    let Some(helper_idx) = fresh_indexed.get(helper_mod_id) else {
+                        continue;
+                    };
+                    match lookup_live_helper_digest(helper_idx, item_key) {
+                        Ok(new_digest) => *digest = new_digest,
+                        Err(detail) => {
+                            next_misses.push(TemplateMissReason::UnresolvedHelperCallee {
+                                provider: rec.key.provider.clone(),
+                                export_name: rec.key.export_name.clone(),
+                                detail,
+                            });
+                        }
+                    }
+                }
+                next_deps.push(TemplateDepRecord::build(
+                    key,
+                    rec.own_body_digest.clone(),
+                    helper_digests,
+                )?);
+            }
+        }
+
+        let built = ModuleTemplateDeps::build(
+            consumer_logical.clone(),
+            base_mod.ordinary_deps.clone(),
+            next_deps,
+            next_misses,
+        )?;
+        projected_modules.insert(consumer_logical.clone(), built);
+    }
+
+    PackageTemplateDeps::build(policy_digest.cloned(), projected_modules, projected_bodies)
+}
+
+fn refresh_dep_from_live_provider(
+    base_rec: &TemplateDepRecord,
+    key: TemplateInstantiationKey,
+    provider_mod_id: &ModuleId,
+    provider_idx: &IndexedModule<'_>,
+    fresh_indexed: &BTreeMap<ModuleId, IndexedModule<'_>>,
+) -> Result<(TemplateDepRecord, Vec<TemplateMissReason>), TemplateMissReason> {
+    let provider_logical = &base_rec.key.provider;
+    let export_name = &base_rec.key.export_name;
+
+    let (own_digest, refs) = match base_rec.key.kind {
+        TemplateDepKind::GenericFunction | TemplateDepKind::FieldWalkTemplate => {
+            let Some(func) = provider_idx.functions_by_name.get(export_name).copied() else {
+                return Err(TemplateMissReason::TemplateBodyUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                });
+            };
+            if func.body.is_none()
+                || (base_rec.key.kind == TemplateDepKind::FieldWalkTemplate
+                    && !func.field_walk_template)
+            {
+                return Err(TemplateMissReason::TemplateBodyUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                });
+            }
+            hash_function_body(
+                func,
+                provider_idx.analysis,
+                &provider_idx.local_def_names,
+                &provider_idx.identity,
+            )
+            .map_err(|detail| TemplateMissReason::UnsupportedSpecializationPath {
+                provider: provider_logical.clone(),
+                export_name: export_name.clone(),
+                detail,
+            })?
+        }
+        TemplateDepKind::GenericType => {
+            if let Some(strukt) = provider_idx.structs_by_name.get(export_name).copied() {
+                if strukt.type_params.is_empty() {
+                    return Err(TemplateMissReason::TemplateBodyUnavailable {
+                        provider: provider_logical.clone(),
+                        export_name: export_name.clone(),
+                    });
+                }
+                hash_struct_body(
+                    strukt,
+                    provider_idx.analysis,
+                    &provider_idx.local_def_names,
+                    &provider_idx.identity,
+                )
+                .map_err(|detail| {
+                    TemplateMissReason::UnsupportedSpecializationPath {
+                        provider: provider_logical.clone(),
+                        export_name: export_name.clone(),
+                        detail,
+                    }
+                })?
+            } else if let Some(enm) = provider_idx.enums_by_name.get(export_name).copied() {
+                if enm.type_params.is_empty() {
+                    return Err(TemplateMissReason::TemplateBodyUnavailable {
+                        provider: provider_logical.clone(),
+                        export_name: export_name.clone(),
+                    });
+                }
+                hash_enum_body(
+                    enm,
+                    provider_idx.analysis,
+                    &provider_idx.local_def_names,
+                    &provider_idx.identity,
+                )
+                .map_err(|detail| {
+                    TemplateMissReason::UnsupportedSpecializationPath {
+                        provider: provider_logical.clone(),
+                        export_name: export_name.clone(),
+                        detail,
+                    }
+                })?
+            } else if let Some(alias) = provider_idx.aliases_by_name.get(export_name).copied() {
+                if alias.type_params.is_empty() {
+                    return Err(TemplateMissReason::TemplateBodyUnavailable {
+                        provider: provider_logical.clone(),
+                        export_name: export_name.clone(),
+                    });
+                }
+                let digest = hash_alias_body(alias, provider_idx.analysis, &provider_idx.identity)
+                    .map_err(|detail| TemplateMissReason::UnsupportedSpecializationPath {
+                        provider: provider_logical.clone(),
+                        export_name: export_name.clone(),
+                        detail,
+                    })?;
+                (digest, BTreeSet::new())
+            } else {
+                return Err(TemplateMissReason::TemplateBodyUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                });
+            }
+        }
+        TemplateDepKind::StructFieldDefault => {
+            let member_name = base_rec.key.member_name.as_deref().unwrap_or("");
+            let Some(strukt) = provider_idx.structs_by_name.get(export_name).copied() else {
+                return Err(TemplateMissReason::DefaultExprUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                    member_name: member_name.to_owned(),
+                });
+            };
+            let Some(field) = strukt
+                .fields
+                .iter()
+                .find(|f| provider_idx.analysis.interner.resolve(f.name) == member_name)
+            else {
+                return Err(TemplateMissReason::DefaultExprUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                    member_name: member_name.to_owned(),
+                });
+            };
+            let Some(init_expr) = &field.init else {
+                return Err(TemplateMissReason::DefaultExprUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                    member_name: member_name.to_owned(),
+                });
+            };
+            hash_expr_body(
+                init_expr,
+                provider_idx.analysis,
+                &provider_idx.local_def_names,
+                &provider_idx.identity,
+            )
+            .map_err(|detail| TemplateMissReason::UnsupportedSpecializationPath {
+                provider: provider_logical.clone(),
+                export_name: export_name.clone(),
+                detail,
+            })?
+        }
+        TemplateDepKind::ParamDefault => {
+            let member_name = base_rec.key.member_name.as_deref().unwrap_or("");
+            let Some(func) = provider_idx.functions_by_name.get(export_name).copied() else {
+                return Err(TemplateMissReason::DefaultExprUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                    member_name: member_name.to_owned(),
+                });
+            };
+            let Some(param) = func
+                .params
+                .iter()
+                .find(|p| provider_idx.analysis.interner.resolve(p.name) == member_name)
+            else {
+                return Err(TemplateMissReason::DefaultExprUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                    member_name: member_name.to_owned(),
+                });
+            };
+            let Some(default_expr) = &param.default else {
+                return Err(TemplateMissReason::DefaultExprUnavailable {
+                    provider: provider_logical.clone(),
+                    export_name: export_name.clone(),
+                    member_name: member_name.to_owned(),
+                });
+            };
+            hash_expr_body(
+                default_expr,
+                provider_idx.analysis,
+                &provider_idx.local_def_names,
+                &provider_idx.identity,
+            )
+            .map_err(|detail| TemplateMissReason::UnsupportedSpecializationPath {
+                provider: provider_logical.clone(),
+                export_name: export_name.clone(),
+                detail,
+            })?
+        }
+    };
+
+    let (helper_digests, helper_misses) = collect_transitive_helpers(
+        provider_mod_id,
+        refs,
+        fresh_indexed,
+        provider_logical,
+        export_name,
+    );
+    let updated = TemplateDepRecord::build(key, own_digest, helper_digests).map_err(|err| {
+        TemplateMissReason::InvalidRecord {
+            detail: err.to_string(),
+        }
+    })?;
+    Ok((updated, helper_misses))
+}
+
+fn lookup_live_helper_digest(idx: &IndexedModule<'_>, item_key: &str) -> Result<Sha256Hex, String> {
+    if let Some(fname) = item_key.strip_prefix("fn:") {
+        return idx
+            .bodies
+            .functions
+            .get(item_key)
+            .cloned()
+            .ok_or_else(|| format!("helper function `fn:{fname}` missing or unhashable"));
+    }
+    if let Some(cname) = item_key.strip_prefix("const:") {
+        return idx
+            .bodies
+            .constants
+            .get(item_key)
+            .cloned()
+            .ok_or_else(|| format!("helper constant `const:{cname}` missing or unhashable"));
+    }
+    if let Some(rest) = item_key.strip_prefix("method:")
+        && let Some((sname, mname)) = rest.split_once('.')
+        && let Some(strukt) = idx.structs_by_name.get(sname)
+        && let Some(method) = strukt
+            .methods
+            .iter()
+            .find(|m| idx.analysis.interner.resolve(m.func.name) == mname)
+    {
+        return hash_function_body(
+            &method.func,
+            idx.analysis,
+            &idx.local_def_names,
+            &idx.identity,
+        )
+        .map(|(digest, _)| digest);
+    }
+    Err(format!("helper `{item_key}` unavailable"))
 }
 
 /// Resolve transitive private and public helper body digests reachable from a root set of local
@@ -1502,6 +2016,13 @@ fn collect_transitive_helpers(
                 }
                 ImportTarget::Namespace { .. } => {
                     // Namespace symbol itself is resolved at the enclosing Field/Call site.
+                }
+                ImportTarget::ExternalLibrary => {
+                    miss_reasons.push(TemplateMissReason::UnresolvedHelperCallee {
+                        provider: root_provider.clone(),
+                        export_name: root_export.to_owned(),
+                        detail: "template body references an external library helper".to_owned(),
+                    });
                 }
                 ImportTarget::Unresolved { binding } => {
                     miss_reasons.push(TemplateMissReason::UnresolvedHelperCallee {

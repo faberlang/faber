@@ -39,17 +39,18 @@ use radix::program::ir_cache::{
     GenerationStore, HirInitMode, InputCaptureContext, LogicalModuleId, ManagedCache,
     ModeAndLintPolicy, ModuleDiagnosticState, NegotiatedCapabilities,
     POLICY_FINGERPRINT_SCHEMA_VERSION, PackageLinkKind, PackageLinkRecord, PackageRouteKind,
-    PayloadDigest, PayloadEncoding, PersistedProviderBinding, PreflightAdmissionFacts,
-    ProducerIdentity, ProviderCarriageMode, ProviderFailureState, PublishPackageResult,
-    ReaderPackFingerprint, RecordedDeprecationState, RecordedDirectiveLevel, RecordedScopedPolicy,
-    ReplayedDiagnosticFact, SourcePolicyInputs, StorageBudget, StoreFaultPolicy,
-    TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile, TierSchemaSpec,
-    TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict, ValidatedModuleDocument,
-    ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
-    collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
+    PackageTemplateDeps, PayloadDigest, PayloadEncoding, PersistedProviderBinding,
+    PreflightAdmissionFacts, ProducerIdentity, ProviderCarriageMode, ProviderFailureState,
+    PublishPackageResult, ReaderPackFingerprint, RecordedDeprecationState, RecordedDirectiveLevel,
+    RecordedScopedPolicy, ReplayedDiagnosticFact, SourcePolicyInputs, StorageBudget,
+    StoreFaultPolicy, TargetPolicyInputs, TierLoweringPolicy, TierPolicy, TierProfile,
+    TierSchemaSpec, TransportReuseEvidence, TransportReuseKey, TransportReuseVerdict,
+    ValidatedModuleDocument, ValidatedPackagePublishInput, WholePackageBuildOutcome,
+    WholePackageReuseRequest, capture_template_deps_from_analyzed_program, collect_garbage,
+    compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
     evaluate_combined_eligibility, evaluate_exact_hit, evaluate_module_transport_reuse,
-    load_diagnostic_replay_record, load_validated_package_metadata, maybe_collect_garbage,
-    measure_store_bytes_if_exists, publish_validated_package_with_diagnostic_replay,
+    load_diagnostic_replay_record, load_template_deps_record, load_validated_package_metadata,
+    maybe_collect_garbage, measure_store_bytes_if_exists, publish_validated_package_with_metadata,
     read_reusable_module_blob, replay_diagnostics_for_hit,
 };
 use radix::program::ir_cache::{
@@ -202,6 +203,8 @@ pub(super) struct PreparedCacheCapture {
     pub(super) initial_policy: Option<EffectivePolicyFingerprint>,
     pub(super) frontend_skip_library_facts: Option<FrontendSkipLibraryFacts>,
     pub(super) diagnostic_replay: Option<DiagnosticReplayRecord>,
+    pub(super) template_deps: Option<PackageTemplateDeps>,
+    pub(super) policy_digest: Option<Sha256Hex>,
 }
 
 #[cfg(feature = "hir-fhir")]
@@ -235,6 +238,8 @@ impl PreparedCacheCapture {
             initial_policy: None,
             frontend_skip_library_facts: None,
             diagnostic_replay: None,
+            template_deps: None,
+            policy_digest: None,
         }
     }
 }
@@ -1291,6 +1296,11 @@ fn evaluate_exact_hit_candidate(
         }
     };
 
+    if let Some(reason) = verify_template_deps_for_exact_hit(&pinned, &metadata.admission_record) {
+        drop(pinned);
+        return ExactHitCandidate::Miss { reason };
+    }
+
     if let Err(failure) = check_cached_output_collisions(
         &spec.package_root,
         &resolver,
@@ -1477,6 +1487,15 @@ pub(super) fn finalize_initial_snapshot(
     };
     if current_policy != pre.initial_policy {
         return;
+    }
+    if let (Some(deps), Ok(policy_digest)) =
+        (&capture.template_deps, current_policy.compute_digest())
+        && deps
+            .policy_digest
+            .as_ref()
+            .is_some_and(|d| *d != policy_digest)
+    {
+        capture.template_deps = None;
     }
     let capture_ctx = InputCaptureContext {
         package: &package_id,
@@ -1707,7 +1726,7 @@ fn publish_after_cold_prepare_inner(
         untracked_reads_observed: untracked_comptime.is_some(),
         untracked_reads_detail: untracked_comptime,
     };
-    let result = publish_validated_package_with_diagnostic_replay(
+    let result = publish_validated_package_with_metadata(
         &store,
         &reuse_request,
         initial_input,
@@ -1717,6 +1736,7 @@ fn publish_after_cold_prepare_inner(
         &outcome,
         &publish_input,
         capture.diagnostic_replay.as_ref(),
+        capture.template_deps.as_ref(),
     )
     .map_err(|err| err.to_string())?;
     drop(maybe_collect_garbage(&store, budget, output_bytes));
@@ -2356,6 +2376,7 @@ pub(super) struct PinnedFrontendSkip {
     pub(super) config: radix::Config,
     pub(super) replayed_diagnostics: Vec<String>,
     pub(super) diagnostic_replay: Option<DiagnosticReplayRecord>,
+    pub(super) template_deps: Option<PackageTemplateDeps>,
 }
 
 /// Outcome of attempting summary-backed frontend skipping (`#339`).
@@ -2366,6 +2387,51 @@ pub(super) enum FrontendSkipLookup {
     Hit(Box<PinnedFrontendSkip>),
     /// Fail-closed miss; caller must run full `preflight_external_input`.
     Fallback { reason: String },
+}
+
+/// Capture a [`PackageTemplateDeps`] snapshot from a completed [`AnalyzedProgram`] (`#346`,
+/// `#602`). Fail-open: returns `None` if capture fails validation.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn capture_template_deps(
+    package_id: PackageInstanceId,
+    program: &radix::program::analyze::AnalyzedProgram,
+    policy_digest: Option<Sha256Hex>,
+) -> Option<PackageTemplateDeps> {
+    capture_template_deps_from_analyzed_program(package_id, program, policy_digest).ok()
+}
+
+/// Verify the persisted [`PackageTemplateDeps`] blob for exact-hit reuse, returning a miss reason
+/// if missing/corrupt or if any module recorded a conservative miss (`#346`, `#602`).
+#[cfg(feature = "hir-fhir")]
+fn verify_template_deps_for_exact_hit(
+    pinned: &radix::program::ir_cache::PinnedGeneration,
+    admission_record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+) -> Option<String> {
+    match load_template_deps_record(pinned, admission_record) {
+        Ok(Some(deps)) => deps
+            .first_miss_reason()
+            .map(|reason| format!("template dependency conservative miss: {reason}")),
+        Ok(None) => None,
+        Err(err) => Some(err.to_string()),
+    }
+}
+
+/// Load and fail-closed check the persisted [`PackageTemplateDeps`] baseline for frontend skipping.
+#[cfg(feature = "hir-fhir")]
+fn load_template_deps_for_frontend_skip(
+    pinned: &radix::program::ir_cache::PinnedGeneration,
+    admission_record: &radix::program::ir_cache::PersistedPackageAdmissionRecord,
+) -> Result<Option<PackageTemplateDeps>, String> {
+    match load_template_deps_record(pinned, admission_record) {
+        Ok(Some(deps)) => {
+            if let Some(reason) = deps.first_miss_reason() {
+                return Err(format!("template dependency conservative miss: {reason}"));
+            }
+            Ok(Some(deps))
+        }
+        Ok(None) => Ok(None),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 /// Derive the [`PackageInstanceId`] for a discovered package input path.
@@ -2473,8 +2539,16 @@ pub(super) fn try_analyze_with_frontend_skip(
             });
         }
     };
+    let baseline_template_deps =
+        match load_template_deps_for_frontend_skip(&baseline_meta.pinned, record) {
+            Ok(deps) => deps,
+            Err(reason) => {
+                drop(baseline_meta);
+                return Ok(FrontendSkipLookup::Fallback { reason });
+            }
+        };
     let baseline_replay_verified = baseline_replay.is_some();
-    let baseline = match FrontendSkipBaseline::from_pinned_record_with_replay(
+    let baseline = match FrontendSkipBaseline::from_pinned_record_with_replay_and_template_deps(
         &baseline_meta.pinned,
         &record.input_fingerprint,
         &policy_digest,
@@ -2490,6 +2564,7 @@ pub(super) fn try_analyze_with_frontend_skip(
         record.admission.rational_supported,
         &record.manifest_metadata.modules,
         record.frontend_skip_library_facts.as_ref(),
+        baseline_template_deps,
     ) {
         Ok(baseline) => baseline,
         Err(reason) => {
@@ -2667,6 +2742,7 @@ pub(super) fn try_analyze_with_frontend_skip(
         });
     }
 
+    let updated_template_deps = incremental.template_deps.clone();
     Ok(FrontendSkipLookup::Hit(Box::new(PinnedFrontendSkip {
         pinned: baseline_meta.pinned,
         incremental,
@@ -2677,6 +2753,7 @@ pub(super) fn try_analyze_with_frontend_skip(
         config,
         replayed_diagnostics,
         diagnostic_replay: updated_replay,
+        template_deps: updated_template_deps,
     })))
 }
 
