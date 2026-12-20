@@ -26,6 +26,7 @@ import os
 import pathlib
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -460,6 +461,50 @@ class BfabWasmPilotTests(unittest.TestCase):
         doc_path.write_bytes(blob)
         refusal = self._run_plugin_expect_refusal(dst)
         self.assertIn("unsupported HIR schema version: 167", refusal["message"])
+
+        # 11. Non-canonical ULEB128 inside a skipped (span ...) fast-path tuple
+        # (F4 80 00 20 must fail with non_canonical_varint, not consume 0x20).
+        def encode_raw_hir(strings: list[str], stream: bytes, item_index: list[int] | None = None) -> bytes:
+            offsets = [0]
+            str_data = bytearray()
+            for s in strings:
+                str_data.extend(s.encode("utf-8"))
+                offsets.append(len(str_data))
+            flags = 1 if item_index is not None else 0
+            idx_list = item_index or []
+            idx_bytes = b"".join(struct.pack("<I", x) for x in idx_list)
+            sec_hdr = struct.pack("<IIII", len(strings), len(str_data), len(stream), len(idx_list))
+            off_bytes = b"".join(struct.pack("<I", x) for x in offsets)
+            payload = sec_hdr + off_bytes + bytes(str_data) + stream + idx_bytes
+            payload_sha = hashlib.sha256(payload).digest()
+            sec_off = 56 + 72
+            toc = struct.pack("<B15sIIQQ", 3, b"hir".ljust(15, b"\x00"), 169, flags, sec_off, len(payload)) + payload_sha
+            hdr = struct.pack("<4sHHIIQ", b"BFAB", 1, 0, 1, 0, sec_off + len(payload))
+            return hdr + hashlib.sha256(hdr + toc).digest() + toc + payload
+
+        dst, meta = clone_pkg("bad_noncanon_uleb_in_span")
+        doc_path = dst / meta["modules"][0]["document"]
+        # (artifact (header 169) (span (non-canon uint 0: F4 80 00) 0))
+        stream = bytes([0x03, 0x70, 0x02, 0x71, 0x30, 0xA9, 0x03, 0x72, 0xF4, 0x80, 0x00, 0x20])
+        doc_path.write_bytes(encode_raw_hir(["artifact", "header", "span"], stream))
+        refusal = self._run_plugin_expect_refusal(dst)
+        self.assertIn("non_canonical_varint", refusal["message"])
+
+        # 12. Invalid opcode inside a skipped (span ...) tuple.
+        dst, meta = clone_pkg("bad_opcode_in_span")
+        doc_path = dst / meta["modules"][0]["document"]
+        stream = bytes([0x03, 0x70, 0x02, 0x71, 0x30, 0xA9, 0x03, 0x72, 0xFF, 0x20])
+        doc_path.write_bytes(encode_raw_hir(["artifact", "header", "span"], stream))
+        refusal = self._run_plugin_expect_refusal(dst)
+        self.assertIn("invalid_opcode", refusal["message"])
+
+        # 13. Invalid item_index offset inside a skipped (span ...) tuple at depth 2.
+        dst, meta = clone_pkg("bad_item_index_in_span")
+        doc_path = dst / meta["modules"][0]["document"]
+        stream = bytes([0x02, 0x70, 0x03, 0x71, 0x20, 0x30, 0xA9])
+        doc_path.write_bytes(encode_raw_hir(["artifact", "span"], stream, [1, 2, 3, 4, 6]))
+        refusal = self._run_plugin_expect_refusal(dst)
+        self.assertIn("invalid_item_index", refusal["message"])
 
     def test_single_file_emit_remains_text_and_unchanged(self) -> None:
         root = pathlib.Path(self._tmpdir.name)

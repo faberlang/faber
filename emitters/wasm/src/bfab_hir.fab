@@ -307,8 +307,10 @@ fn skip_fast_uint(list<b8> data, int pos, int stream_end) → int {
         if pos + 2 ≺ stream_end {
             let int b1 ← byte_at(data, pos + 2)
 
-            if b1 ∧ 0x80 ≡ 0 and b1 ≢ 0 {
-                return pos + 3
+            if b1 ∧ 0x80 ≡ 0 {
+                if b1 ≢ 0 then return pos + 3
+
+                return -1
             }
 
             if pos + 3 ≺ stream_end {
