@@ -311,11 +311,12 @@ fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, int ns_id, value n
             return node
         }
 
+        let int cg_before ← tbl.stats.cycle_guards
         tbl.in_progress[ck] ← true
         let value inner ← resolve_node_rec(mut tbl, parent_key, eff_ns, pair[1], resolve_spans, depth + 1)
         tbl.in_progress[ck] ← false
 
-        if did ≽ 0 and eff_ns ≢ dedup.NS_ID_GENERIC {
+        if did ≽ 0 and eff_ns ≢ dedup.NS_ID_GENERIC and depth ≺ dedup.MAX_RESOLVE_DEPTH and tbl.stats.cycle_guards ≡ cg_before {
             tbl.resolved_cache[ck] ← inner
         }
 
@@ -654,8 +655,7 @@ fn build_subset_llbc_value(mut DeclTable tbl, list<string> reachable_ids) → va
     translated["type_decls"] ← build_subset_section(mut tbl, "type", want, false)
     translated["global_decls"] ← build_subset_section(mut tbl, "global", want, false)
     translated["trait_decls"] ← build_subset_section(mut tbl, "trait_decl", want, true)
-    mut list<value> empty_impls ← []
-    translated["trait_impls"] ← empty_impls ↦ value
+    translated["trait_impls"] ← build_subset_section(mut tbl, "trait_impl", want, true)
     mut map<string, value> root ← empty
     root["charon_version"] ← tbl.charon_version ↦ value
     root["has_errors"] ← tbl.has_errors ↦ value
