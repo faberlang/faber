@@ -2,7 +2,8 @@
 locale = "en"
 
 +++ faber
-# Schema-169 HIR reader; implementation lives in the nested modules.
+# HIR reader supporting canonical format 1 and legacy schema 169;
+# implementation lives in the nested modules.
 import from "norma:hir/envelope"
 import from "norma:hir/types"
 import from "norma:hir/module"
@@ -14,8 +15,38 @@ fn schema_version() → int {
 }
 
 @ public
+fn canonical_format_version() → int {
+    return envelope.canonical_format_version()
+}
+
+@ public
 fn shape_hash() → string {
     return envelope.shape_hash()
+}
+
+@ public
+fn is_canonical(envelope.Envelope artifact) → bool {
+    return envelope.is_canonical(artifact)
+}
+
+@ public
+fn wire_family(envelope.Envelope artifact) → string {
+    return envelope.wire_family(artifact)
+}
+
+@ public
+fn format_version(envelope.Envelope artifact) → int {
+    return envelope.format_version(artifact)
+}
+
+@ public
+fn requires(envelope.Envelope artifact) → list<string> {
+    return envelope.requires(artifact)
+}
+
+@ public
+fn valid_feature_tag(string tag) → bool {
+    return envelope.valid_feature_tag(tag)
 }
 
 @ public

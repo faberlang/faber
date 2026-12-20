@@ -1,0 +1,258 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical HIR format 1 proof suite covering:
+# - live `(hir (format 1) (requires ()) ...)` fixtures (plain and arena)
+# - `(requires (rational-v1))` and multi-tag sorting/dedup/syntax validation
+# - `(meta (is-arena true))` on free functions and struct methods
+# - forward-compatibility skipping for unknown advisory `(meta ...)` tags
+# - duplicate-tag and depth-limit rejection inside `(meta ...)`
+# - canonical `(libraries ...)` omitting retired Rust-runtime placeholder slots
+# - canonical target-neutral `(kernel-requirements (kernel ... (facts ...) ...))`
+#   and rejection of legacy `(reports ...)` nodes
+# - backward-compatible legacy schema-169 envelope metadata accessors
+import from "norma:hir" let hir
+import from "norma:hir/envelope" let envelope
+import from "norma:hir/module" let module
+import from "norma:hir/body" let body
+import from "norma:sexp" let sexp
+import from "norma:fs" let fs
+
+fn test_limits() → envelope.Limits {
+    let sexp.Limits wire ← sexp.Limits { bytes = 131072, nodes = 65536, children = 65536, atom_bytes = 8192, depth = 128 }
+    return envelope.Limits { wire = wire, sections = 16 }
+}
+
+fn read_fixture(string name) → string {
+    mut string path ← name
+
+    if ¬ fs.exists(path) then path ← "corpus/norma/hir/canonical/" + name
+
+    let string contents ← fs.read_file(path) ⊥ ""
+    assert contents.length() ≻ 0
+    return contents
+}
+
+fn decode_outcome(string source) → string {
+    do {
+        let envelope.Envelope ? ← hir.decode(source ↦ list<b8>, envelope.OwnerId { value = 1 }, test_limits())
+        return "ok"
+    }
+    catch err {
+        match err {
+            case Malformed let ?, ? { return "malformed" }
+            case UnsupportedSchema let ? { return "schema" }
+            case UnsupportedShape let ? { return "shape" }
+            case LimitExceeded let ? { return "limit" }
+            case InvalidReference let ? { return "reference" }
+            case AliasCycle let ? { return "cycle" }
+            case WrongOwner let ? { return "owner" }
+            case UnsupportedConstruct let ? { return "construct" }
+        }
+    }
+}
+
+fn test_accessors_and_tags() → void {
+    assert hir.canonical_format_version() ≡ 1
+    assert hir.schema_version() ≡ 169
+    assert hir.valid_feature_tag("rational-v1")
+    assert hir.valid_feature_tag("targeted-break-v12")
+    assert hir.valid_feature_tag("a-b-v2-v1")
+    assert ¬ hir.valid_feature_tag("")
+    assert ¬ hir.valid_feature_tag("rational")
+    assert ¬ hir.valid_feature_tag("rational-v0")
+    assert ¬ hir.valid_feature_tag("rational-v01")
+    assert ¬ hir.valid_feature_tag("Rational-v1")
+    assert ¬ hir.valid_feature_tag("-v1")
+    assert ¬ hir.valid_feature_tag("0a-v1")
+    assert ¬ hir.valid_feature_tag("a_b-v1")
+}
+
+fn test_live_plain_and_arena(string plain_src, string arena_src) → void ⇥ envelope.HirError {
+    let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+    let envelope.Envelope plain_env ← hir.decode(plain_src ↦ list<b8>, owner, test_limits())
+    assert hir.is_canonical(plain_env)
+    assert hir.wire_family(plain_env) ≡ "canonical"
+    assert hir.format_version(plain_env) ≡ 1
+    assert hir.requires(plain_env).length() ≡ 0
+    assert envelope.wire_family(plain_env) ≡ "canonical"
+    assert envelope.format_version(plain_env) ≡ 1
+    assert envelope.requires(plain_env).length() ≡ 0
+
+    let module.Module plain_mod ← hir.decode_module(plain_env, 2, 4)
+    let module.Unit plain_unit ← plain_mod.units[0]
+    assert plain_unit.functions.length() ≡ 1
+    assert plain_unit.functions[0].flags.length() ≡ 9
+    assert ¬ plain_unit.functions[0].is_arena
+    assert plain_unit.structs.length() ≡ 1
+    assert plain_unit.structs[0].methods.length() ≡ 1
+    assert plain_unit.structs[0].methods[0].func.flags.length() ≡ 9
+    assert ¬ plain_unit.structs[0].methods[0].func.is_arena
+    let body.Block plain_entry ← hir.decode_block(plain_unit.tables, plain_unit.entry_body)
+    assert hir.walk_block(plain_unit.tables, plain_entry, 64).length() ≻ 0
+
+    # Folded-span text decoding produces matching canonical metadata and declarations.
+    let envelope.Envelope folded_env ← hir.decode_text_folded(plain_src, owner, test_limits())
+    assert hir.is_canonical(folded_env)
+    assert hir.format_version(folded_env) ≡ 1
+    let module.Module folded_mod ← hir.decode_module(folded_env, 2, 4)
+    assert folded_mod.units[0].functions.length() ≡ 1
+    assert folded_mod.units[0].structs[0].methods.length() ≡ 1
+
+    let envelope.Envelope arena_env ← hir.decode(arena_src ↦ list<b8>, owner, test_limits())
+    assert hir.is_canonical(arena_env)
+    assert hir.requires(arena_env).length() ≡ 0
+    let module.Module arena_mod ← hir.decode_module(arena_env, 2, 4)
+    let module.Unit arena_unit ← arena_mod.units[0]
+    assert arena_unit.functions.length() ≡ 1
+    assert arena_unit.functions[0].flags.length() ≡ 9
+    assert arena_unit.functions[0].is_arena
+    assert arena_unit.structs.length() ≡ 1
+    assert arena_unit.structs[0].methods.length() ≡ 1
+    assert arena_unit.structs[0].methods[0].func.flags.length() ≡ 9
+    assert arena_unit.structs[0].methods[0].func.is_arena
+}
+
+fn test_requires_and_header_validation(string plain_src) → void ⇥ envelope.HirError {
+    let string rat_src ← plain_src.replace("(requires ())", "(requires (rational-v1))")
+    assert rat_src ≢ plain_src
+    let envelope.Envelope rat_env ← hir.decode(rat_src ↦ list<b8>, envelope.OwnerId { value = 2 }, test_limits())
+    assert hir.is_canonical(rat_env)
+    let list<string> rat_reqs ← hir.requires(rat_env)
+    assert rat_reqs.length() ≡ 1
+    assert rat_reqs[0] ≡ "rational-v1"
+
+    let string multi_src ← plain_src.replace("(requires ())", "(requires (rational-v1 targeted-break-v1))")
+    let envelope.Envelope multi_env ← hir.decode(multi_src ↦ list<b8>, envelope.OwnerId { value = 3 }, test_limits())
+    let list<string> multi_reqs ← hir.requires(multi_env)
+    assert multi_reqs.length() ≡ 2
+    assert multi_reqs[0] ≡ "rational-v1"
+    assert multi_reqs[1] ≡ "targeted-break-v1"
+
+    assert decode_outcome(plain_src.replace("(format 1)", "(format 2)")) ≡ "schema"
+    assert decode_outcome(plain_src.replace("(format 1)", "(format 0)")) ≡ "malformed"
+    assert decode_outcome(plain_src.replace("(requires ())", "(requires (targeted-break-v1 rational-v1))")) ≡ "malformed"
+    assert decode_outcome(plain_src.replace("(requires ())", "(requires (rational-v1 rational-v1))")) ≡ "malformed"
+    assert decode_outcome(plain_src.replace("(requires ())", "(requires (Rational-v1))")) ≡ "malformed"
+    assert decode_outcome(plain_src.replace("(requires ())", "(requires (rational-v0))")) ≡ "malformed"
+    assert decode_outcome(plain_src.replace("(requires ())", "(requires (\"rational-v1\"))")) ≡ "malformed"
+    assert decode_outcome(plain_src.replace("(requires ())", "(requires (|rational-v1|))")) ≡ "malformed"
+    assert decode_outcome(plain_src.replace("(format 1)", "(header 169 8636301201451487047)")) ≡ "malformed"
+}
+
+fn append_root_meta(string source, string meta_node) → string {
+    let string needle ← "(local-constant-facts)\n)"
+    let string replacement ← "(local-constant-facts)\n  " + meta_node + "\n)"
+    let string out ← source.replace(needle, replacement)
+    assert out ≢ source
+    return out
+}
+
+fn test_meta_forward_compat_and_rejection(string arena_src) → void ⇥ envelope.HirError {
+    let string t ← "#true"
+    let string f ← "#false"
+    let string fn_meta_needle ← "(meta (is-arena §))"(t)
+    let string ext_fn_meta ← "(meta (doc-hint \"future\") (is-arena §) (future-hint (42 \"ok\") (span \"not-a-uint\") (def bad)))"(t)
+    let string with_unknown ← append_root_meta(arena_src.replace(fn_meta_needle, ext_fn_meta), "(meta (future-root-hint §))"(t))
+    assert with_unknown ≢ arena_src
+
+    let envelope.Envelope ext_env ← hir.decode(with_unknown ↦ list<b8>, envelope.OwnerId { value = 4 }, test_limits())
+    let module.Module ext_mod ← hir.decode_module(ext_env, 2, 4)
+    assert ext_mod.units[0].functions[0].is_arena
+    assert ext_mod.units[0].structs[0].methods[0].func.is_arena
+
+    # Duplicate advisory tags must be rejected at root and on functions/methods.
+    assert decode_outcome(append_root_meta(arena_src, "(meta (a §) (a §))"(t, f))) ≡ "malformed"
+    assert decode_outcome(arena_src.replace(fn_meta_needle, "(meta (doc-hint \"a\") (doc-hint \"b\"))")) ≡ "malformed"
+    assert decode_outcome(arena_src.replace(fn_meta_needle, "(meta (is-arena §) (is-arena §))"(t, f))) ≡ "malformed"
+    assert decode_outcome(arena_src.replace(fn_meta_needle, "(meta (is-arena))")) ≡ "malformed"
+    assert decode_outcome(arena_src.replace(fn_meta_needle, "(meta (is-arena \"yes\"))")) ≡ "malformed"
+
+    # Deeply nested unknown advisory tag exceeding depth 64 must be rejected.
+    mut string deep ← "1"
+
+    for range 0 ‥ 80 {
+        deep ← "(x " + deep + ")"
+    }
+
+    assert decode_outcome(append_root_meta(arena_src, "(meta (deep-hint " + deep + "))")) ≡ "limit"
+}
+
+fn test_canonical_libraries_and_kernel_requirements(string plain_src) → void ⇥ envelope.HirError {
+    let string f ← "#false"
+    let string n ← "#nil"
+    let string empty_libs ← "(libraries (bindings) (items) (exports) (reexports))"
+    let string canon_libs ← "(libraries (bindings (binding (def user 50) (def user 50) (identity (builtin \"norma\") (path \"json\")))) (items (item (def user 51) (def user 51) (identity (builtin \"norma\") (path \"json\")) \"JsonValue\" struct § §)) (exports (export (def user 50) (names \"JsonValue\"))) (reexports (reexport (def user 50) \"JsonValue\" \"norma:json\")))"(f, f)
+    let string with_libs ← plain_src.replace(empty_libs, canon_libs)
+    assert with_libs ≢ plain_src
+    let envelope.Envelope lib_env ← hir.decode(with_libs ↦ list<b8>, envelope.OwnerId { value = 5 }, test_limits())
+    let module.Module lib_mod ← hir.decode_module(lib_env, 2, 4)
+    assert lib_mod.libraries.bindings.length() ≡ 1
+    assert ¬ lib_mod.libraries.bindings[0].has_rust_runtime_module
+    assert lib_mod.libraries.bindings[0].rust_runtime_module ≡ ""
+    assert lib_mod.libraries.items.length() ≡ 1
+    assert lib_mod.libraries.items[0].name ≡ "JsonValue"
+    assert ¬ lib_mod.libraries.items[0].has_rust_runtime_type
+    assert ¬ lib_mod.libraries.items[0].elide_rust_decl
+    assert lib_mod.libraries.reexports.length() ≡ 1
+
+    # Legacy 6-slot binding / 10-slot item must be rejected in canonical format 1.
+    let string legacy_libs ← "(libraries (bindings (binding (def user 50) (def user 50) (identity (builtin \"norma\") (path \"json\")) § (methods))) (items) (exports) (reexports))"(n)
+    assert decode_outcome(plain_src.replace(empty_libs, legacy_libs)) ≡ "malformed"
+
+    # Canonical target-neutral `(facts ...)` kernel requirements are accepted.
+    let string empty_kreq ← "(kernel-requirements)"
+    let string facts_kreq ← "(kernel-requirements (kernel (def user 0) \"k\" (facts § (callees) (widths) (extents) (traps) (failures) (wide)) (carried)))"(f)
+    let string with_facts ← plain_src.replace(empty_kreq, facts_kreq)
+    assert with_facts ≢ plain_src
+    assert decode_outcome(with_facts) ≡ "ok"
+
+    # Legacy per-target `(reports ...)` nodes must be rejected in canonical format 1.
+    let string amd_kreq ← "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-amd § § (callees) (widths) (extents) (traps) (failures))) (carried)))"(f, f)
+    let string metal_kreq ← "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-metal § § (callees) (widths) (extents) (traps) (failures))) (carried)))"(f, f)
+    assert decode_outcome(plain_src.replace(empty_kreq, amd_kreq)) ≡ "malformed"
+    assert decode_outcome(plain_src.replace(empty_kreq, metal_kreq)) ≡ "malformed"
+}
+
+fn test_legacy_metadata() → void ⇥ envelope.HirError {
+    mut string path ← "../envelope/console.fhir"
+
+    if ¬ fs.exists(path) then path ← "corpus/norma/hir/envelope/console.fhir"
+
+    let string legacy_src ← fs.read_file(path) ⊥ ""
+    assert legacy_src.length() ≻ 0
+    let envelope.Envelope legacy_env ← hir.decode(legacy_src ↦ list<b8>, envelope.OwnerId { value = 6 }, test_limits())
+    assert ¬ hir.is_canonical(legacy_env)
+    assert hir.wire_family(legacy_env) ≡ "legacy"
+    assert hir.format_version(legacy_env) ≡ 169
+    assert hir.requires(legacy_env).length() ≡ 0
+}
+
+main {
+    let string plain_src ← read_fixture("plain.fhir")
+    let string arena_src ← read_fixture("arena.fhir")
+    test_accessors_and_tags()
+
+    do {
+        test_live_plain_and_arena(plain_src, arena_src)
+        test_requires_and_header_validation(plain_src)
+        test_meta_forward_compat_and_rejection(arena_src)
+        test_canonical_libraries_and_kernel_requirements(plain_src)
+        test_legacy_metadata()
+    }
+    catch err {
+        match err {
+            case Malformed let reason, ? { panic "malformed: " + reason }
+            case UnsupportedSchema let reason { panic "schema: " + reason }
+            case UnsupportedShape let reason { panic "shape: " + reason }
+            case LimitExceeded let reason { panic "limit: " + reason }
+            case InvalidReference let reason { panic "reference: " + reason }
+            case AliasCycle let reason { panic "cycle: " + reason }
+            case WrongOwner let reason { panic "owner: " + reason }
+            case UnsupportedConstruct let reason { panic "construct: " + reason }
+        }
+    }
+}
+
++++ text stdout
