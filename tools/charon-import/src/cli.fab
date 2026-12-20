@@ -7,12 +7,20 @@ locale = "en"
 import from "./diagnostic"
 
 @ public
+const int DEFAULT_MAX_BYTES = 67108864
+
+@ public
+const int DEFAULT_MAX_DEPTH = 256
+
+@ public
 class CliOptions {
     let string command
     let string input
     let list<string> roots
     let string dest
     let string ∪ none record
+    let int max_bytes
+    let int max_depth
 }
 
 @ public
@@ -31,13 +39,17 @@ class ArgBuilder {
     mut bool has_dest = false
     mut string ∪ none record = null
     mut bool has_record = false
+    mut int max_bytes = DEFAULT_MAX_BYTES
+    mut bool has_max_bytes = false
+    mut int max_depth = DEFAULT_MAX_DEPTH
+    mut bool has_max_depth = false
     mut bool wants_help = false
     mut diagnostic.Diagnostic ∪ none error = null
 }
 
 @ public
 fn usage_text() → string {
-    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] --dest <fresh-dir> [--record <provenance-json>]"
+    return "usage: charon-import <inspect|translate|import> --input <llbc-json> --root <item> [--root <item>...] --dest <fresh-dir> [--record <provenance-json>] [--max-bytes <bytes>] [--max-depth <depth>]"
 }
 
 fn is_blank(string s) → bool {
@@ -50,7 +62,7 @@ fn fail_cli(string reason, string ∪ none item, string message) → ParseResult
 }
 
 fn help_result() → ParseResult {
-    let CliOptions opts ← CliOptions { command ← "help", input ← "", roots ← [], dest ← "", record ← null }
+    let CliOptions opts ← CliOptions { command ← "help", input ← "", roots ← [], dest ← "", record ← null, max_bytes ← DEFAULT_MAX_BYTES, max_depth ← DEFAULT_MAX_DEPTH }
     return ParseResult { options ← opts, error ← null }
 }
 
@@ -113,6 +125,60 @@ fn apply_record(mut ArgBuilder b, string value_text) → void {
     b.has_record ← true
 }
 
+fn parse_positive_int(string text) → int ∪ none {
+    if text.length() ≡ 0 then return null
+
+    for from text let ch {
+        if ¬ ch.digit() then return null
+    }
+
+    do {
+        let int parsed ↤ text
+
+        if parsed ≺ 1 then return null
+
+        return parsed
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn apply_max_bytes(mut ArgBuilder b, string value_text) → void {
+    if b.has_max_bytes {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--max-bytes` flag")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(value_text)
+
+    if parsed ≡ null {
+        set_error(mut b, "invalid_arguments", value_text, "`--max-bytes` must be a positive integer")
+        return
+    }
+
+    b.max_bytes ← parsed
+    b.has_max_bytes ← true
+}
+
+fn apply_max_depth(mut ArgBuilder b, string value_text) → void {
+    if b.has_max_depth {
+        set_error(mut b, "invalid_arguments", null, "duplicate `--max-depth` flag")
+        return
+    }
+
+    let int ∪ none parsed ← parse_positive_int(value_text)
+
+    if parsed ≡ null {
+        set_error(mut b, "invalid_arguments", value_text, "`--max-depth` must be a positive integer")
+        return
+    }
+
+    b.max_depth ← parsed
+    b.has_max_depth ← true
+}
+
 fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
     if flag ≡ "--input" {
         apply_input(mut b, value_text)
@@ -129,21 +195,33 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string value_text) → void {
         return
     }
 
+    if flag ≡ "--max-bytes" {
+        apply_max_bytes(mut b, value_text)
+        return
+    }
+
+    if flag ≡ "--max-depth" {
+        apply_max_depth(mut b, value_text)
+        return
+    }
+
     apply_record(mut b, value_text)
 }
 
 fn is_value_flag(string arg) → bool {
-    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--dest" or arg ≡ "--record"
+    return arg ≡ "--input" or arg ≡ "--root" or arg ≡ "--dest" or arg ≡ "--record" or arg ≡ "--max-bytes" or arg ≡ "--max-depth"
 }
 
 fn split_inline_flag(string arg) → list<string> ∪ none {
-    if arg.starts_with("--input=") then return ["--input", arg.slice(8, arg.length()) ⊥ ""]
+    let list<string> flags ← ["--input", "--root", "--dest", "--record", "--max-bytes", "--max-depth"]
 
-    if arg.starts_with("--root=") then return ["--root", arg.slice(7, arg.length()) ⊥ ""]
+    for from flags let flag {
+        let string prefix ← flag + "="
 
-    if arg.starts_with("--dest=") then return ["--dest", arg.slice(7, arg.length()) ⊥ ""]
-
-    if arg.starts_with("--record=") then return ["--record", arg.slice(9, arg.length()) ⊥ ""]
+        if arg.starts_with(prefix) {
+            return [flag, arg.slice(prefix.length(), arg.length()) ⊥ ""]
+        }
+    }
 
     return null
 }
@@ -204,7 +282,7 @@ fn finalize_builder(ArgBuilder b) → ParseResult {
         return fail_cli("invalid_arguments", null, "missing required `--dest` path")
     }
 
-    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, dest ← b.dest, record ← b.record }
+    let CliOptions opts ← CliOptions { command ← b.command, input ← b.input, roots ← b.roots, dest ← b.dest, record ← b.record, max_bytes ← b.max_bytes, max_depth ← b.max_depth }
     return ParseResult { options ← opts, error ← null }
 }
 
@@ -261,7 +339,34 @@ describe "CLI argument parsing" {
             if rec ≢ null {
                 assert rec ≡ "prov.json"
             }
+
+            assert opts.max_bytes ≡ DEFAULT_MAX_BYTES
+            assert opts.max_depth ≡ DEFAULT_MAX_DEPTH
         }
+    }
+
+    test "parses limit flags and rejects invalid limit values" {
+        let ParseResult ok ← parse_args(["inspect", "--input", "a.json", "--root", "foo::bar", "--dest", "out", "--max-bytes", "1024", "--max-depth=64"])
+        assert ok.error ⊨ none
+        let CliOptions ∪ none opts ← ok.options
+        assert opts ≢ null
+
+        if opts ≢ null {
+            assert opts.max_bytes ≡ 1024
+            assert opts.max_depth ≡ 64
+        }
+
+        let ParseResult zero_bytes ← parse_args(["inspect", "--input", "a.json", "--root", "foo::bar", "--dest", "out", "--max-bytes", "0"])
+        assert zero_bytes.error ⊭ none
+
+        let ParseResult neg_depth ← parse_args(["inspect", "--input", "a.json", "--root", "foo::bar", "--dest", "out", "--max-depth=-5"])
+        assert neg_depth.error ⊭ none
+
+        let ParseResult bad_depth ← parse_args(["inspect", "--input", "a.json", "--root", "foo::bar", "--dest", "out", "--max-depth=abc"])
+        assert bad_depth.error ⊭ none
+
+        let ParseResult dup_bytes ← parse_args(["inspect", "--input", "a.json", "--root", "foo::bar", "--dest", "out", "--max-bytes", "10", "--max-bytes", "20"])
+        assert dup_bytes.error ⊭ none
     }
 
     test "rejects empty root selection" {

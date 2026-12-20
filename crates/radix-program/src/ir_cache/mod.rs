@@ -36,6 +36,7 @@ mod semantic_digest;
 mod standalone_air;
 #[cfg(feature = "hir-fhir")]
 mod standalone_export;
+mod transport_reuse;
 #[cfg(feature = "hir-fhir")]
 mod unit_reconstruct;
 
@@ -143,11 +144,12 @@ pub use package_checks::{
 };
 pub use package_record::{
     ADMISSION_RECORD_DISPLAY_NAME, ADMISSION_RECORD_SOURCE_PATH, BlobPublishStats,
-    LoadedPackageRecord, PACKAGE_JSON_VERSION, PACKAGE_RECORD_SCHEMA_VERSION,
-    PackageManifestMetadata, PackageRecordMissReason, PersistedModuleEntry,
-    PersistedPackageAdmissionRecord, PersistedPolicySummary, PersistedProviderBinding,
-    PreflightAdmissionFacts, PublishPackageError, PublishPackageResult, ValidatedModuleDocument,
-    ValidatedPackagePublishInput, load_validated_package, publish_validated_package,
+    LoadedPackageMetadata, LoadedPackageRecord, PACKAGE_JSON_VERSION,
+    PACKAGE_RECORD_SCHEMA_VERSION, PackageManifestMetadata, PackageRecordMissReason,
+    PersistedModuleEntry, PersistedPackageAdmissionRecord, PersistedPolicySummary,
+    PersistedProviderBinding, PreflightAdmissionFacts, PublishPackageError, PublishPackageResult,
+    ValidatedModuleDocument, ValidatedPackagePublishInput, load_validated_package,
+    load_validated_package_metadata, publish_validated_package,
 };
 pub use policy_fingerprint::{
     CommandMode, DiagnosticCapPolicy, DiagnosticLevelPolicy, DiagnosticPolicyRule,
@@ -198,6 +200,13 @@ pub use standalone_export::{
     StandaloneExportedDocument, StandaloneModuleSpec, StandaloneProviderTarget,
     export_standalone_hir_document, export_standalone_hir_to_path, standalone_export_support,
 };
+pub use transport_reuse::{
+    TRANSPORT_REUSE_SCHEMA_VERSION, TransportReuseEvidence, TransportReuseKey,
+    TransportReuseMissReason, TransportReuseVerdict, evaluate_module_transport_reuse,
+    read_reusable_module_blob,
+};
+#[cfg(feature = "hir-fhir")]
+pub use transport_reuse::{compute_own_unit_wire_digest, compute_retained_provider_closure_digest};
 #[cfg(feature = "hir-fhir")]
 pub use unit_reconstruct::{
     ReconstructedUnit, UnitReconstructContext, UnitReconstructMissReason, UnitReconstructOutcome,

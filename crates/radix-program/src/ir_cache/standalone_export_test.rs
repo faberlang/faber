@@ -324,6 +324,7 @@ fn build_and_cache_package(
             encoding: PayloadEncoding::Text,
             profile: profile.clone(),
             providers: Vec::new(),
+            transport_reuse: None,
         });
         tables.insert(
             (*source_path).to_owned(),

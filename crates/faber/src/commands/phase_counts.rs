@@ -129,6 +129,9 @@ pub(super) struct IrCacheCounts {
     pub(super) exact_hits: u64,
     /// Number of exact-hit checks that missed, were ineligible, or fell back.
     pub(super) exact_misses: u64,
+    /// Number of individual module transport documents reused directly from a pinned cache
+    /// generation after fresh package analysis (`#338`).
+    pub(super) transport_modules_reused: u64,
     /// Number of validated whole-package generations newly committed on a cold miss.
     pub(super) generations_published: u64,
     /// Cache payload and admission blobs newly written or replaced atomically.
@@ -388,6 +391,11 @@ pub(super) fn record_ir_cache_miss(reason: impl Into<String>) {
         report.ir_cache.exact_misses += 1;
         report.ir_cache.last_miss_reason = Some(reason);
     });
+}
+
+#[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]
+pub(super) fn record_ir_cache_transport_reused() {
+    update(|report| report.ir_cache.transport_modules_reused += 1);
 }
 
 #[cfg_attr(not(feature = "hir-fhir"), allow(dead_code))]

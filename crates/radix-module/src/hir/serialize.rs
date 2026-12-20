@@ -94,6 +94,16 @@ fn from_analyzed_inner(
     relative_path: &str,
     omitted_providers: Option<&BTreeSet<String>>,
 ) -> HirArtifact {
+    let provider_units = provider_units_wire_filtered(&unit.provider_units, omitted_providers);
+    from_analyzed_with_provider_map(unit, content_hash, relative_path, provider_units)
+}
+
+fn from_analyzed_with_provider_map(
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    relative_path: &str,
+    provider_units: BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire>,
+) -> HirArtifact {
     // HIR finalization can change type witnesses without rewriting presentation. Reconcile first,
     // then restore named size arguments against those final witnesses, so the validator and the
     // source re-emitter see the same types without losing the authored child forms.
@@ -135,7 +145,7 @@ fn from_analyzed_inner(
             .map(|(def_id, builtin)| (*def_id, gpu_builtin_to_wire(*builtin)))
             .collect(),
         capability_provenance: provenance_table_to_wire(&unit.provenance),
-        provider_units: provider_units_wire_filtered(&unit.provider_units, omitted_providers),
+        provider_units,
         local_constant_facts: local_constant_facts_wire(&unit.local_constant_facts),
         shape_obligations: shape_obligations_wire(&unit.shape_obligations),
         contract_roles: contract_roles_wire(&unit.types),
@@ -155,6 +165,140 @@ fn from_analyzed_inner(
         discard_binding_exprs: unit.discard_binding_exprs.clone(),
         deprecations: unit.deprecations.clone(),
     }
+}
+
+struct Sha256Flavor(handroll::Sha256);
+
+impl Sha256Flavor {
+    fn new(domain: &[u8]) -> Self {
+        let mut hasher = handroll::Sha256::new();
+        hasher.update(domain);
+        Self(hasher)
+    }
+}
+
+impl postcard::ser_flavors::Flavor for Sha256Flavor {
+    type Output = String;
+
+    #[inline]
+    fn try_extend(&mut self, data: &[u8]) -> postcard::Result<()> {
+        self.0.update(data);
+        Ok(())
+    }
+
+    #[inline]
+    fn try_push(&mut self, data: u8) -> postcard::Result<()> {
+        self.0.update(&[data]);
+        Ok(())
+    }
+
+    fn finalize(self) -> postcard::Result<Self::Output> {
+        Ok(self.0.finalize_hex())
+    }
+}
+
+const OWN_MODULE_WIRE_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.own-module-wire.v1\0";
+const PROVIDER_UNIT_WIRE_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.provider-unit-wire.v1\0";
+const PROVIDER_CLOSURE_WIRE_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.provider-closure-wire.v1\0";
+
+/// Compute a deterministic SHA-256 hex digest over a module's own serialized
+/// [`HirArtifact`] fields with `analysis_stamp` zeroed and `provider_units`
+/// empty.
+///
+/// Streams directly through `postcard` into `handroll::Sha256` without
+/// formatting S-expression text or cloning carried provider graphs.
+///
+/// # Errors
+///
+/// Returns an error string if postcard serialization fails.
+pub fn own_module_wire_digest(
+    unit: &AnalyzedModule,
+    content_hash: &str,
+    relative_path: &str,
+) -> Result<String, String> {
+    let mut artifact = from_analyzed_with_provider_map(unit, content_hash, relative_path, BTreeMap::new());
+    artifact.analysis_stamp = 0;
+    postcard::serialize_with_flavor(&artifact, Sha256Flavor::new(OWN_MODULE_WIRE_DIGEST_DOMAIN_V1))
+        .map_err(|error| error.to_string())
+}
+
+/// Compute a deterministic SHA-256 hex digest over the exact retained provider
+/// payload closure that would be serialized for `view` under
+/// `omitted_top_level`.
+///
+/// `omitted_top_level` applies strictly to top-level `CarriedProviderUnit::Unit`
+/// entries; nested graphs of retained providers are always hashed in full, and
+/// `CarriedProviderUnit::Failed` entries are never omitted. `memo` caches
+/// per-provider-unit digests keyed by `Arc::as_ptr` within a single analysis
+/// pass so shared providers (such as an external library imported by many
+/// modules) are converted and hashed at most once.
+///
+/// # Errors
+///
+/// Returns an error string if postcard serialization of any retained provider
+/// unit fails.
+pub fn provider_closure_wire_digest(
+    view: &crate::driver::ProviderUnitView,
+    omitted_top_level: Option<&BTreeSet<String>>,
+    memo: &mut BTreeMap<usize, String>,
+) -> Result<String, String> {
+    let mut hasher = handroll::Sha256::new();
+    hasher.update(PROVIDER_CLOSURE_WIRE_DIGEST_DOMAIN_V1);
+    for (import_path, carried) in &view.units {
+        match carried {
+            crate::driver::CarriedProviderUnit::Failed { message } => {
+                hasher.update(&[0]);
+                hasher.update(&(import_path.len() as u64).to_be_bytes());
+                hasher.update(import_path.as_bytes());
+                hasher.update(&(message.len() as u64).to_be_bytes());
+                hasher.update(message.as_bytes());
+            }
+            crate::driver::CarriedProviderUnit::Unit(unit) => {
+                if omitted_top_level.is_some_and(|omitted| omitted.contains(import_path)) {
+                    continue;
+                }
+                let unit_digest = single_provider_unit_closure_digest(unit, memo)?;
+                hasher.update(&[1]);
+                hasher.update(&(import_path.len() as u64).to_be_bytes());
+                hasher.update(import_path.as_bytes());
+                hasher.update(&(unit_digest.len() as u64).to_be_bytes());
+                hasher.update(unit_digest.as_bytes());
+            }
+        }
+    }
+    Ok(hasher.finalize_hex())
+}
+
+fn single_provider_unit_closure_digest(
+    shared: &std::sync::Arc<std::sync::Mutex<crate::driver::ProviderUnit>>,
+    memo: &mut BTreeMap<usize, String>,
+) -> Result<String, String> {
+    let key = std::sync::Arc::as_ptr(shared) as usize;
+    if let Some(existing) = memo.get(&key) {
+        return Ok(existing.clone());
+    }
+    let (wire_without_nested, nested_view) = {
+        let provider = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            provider_unit_to_wire_with_nested(&provider, BTreeMap::new()),
+            provider.nested.clone(),
+        )
+    };
+    let nested_digest = provider_closure_wire_digest(&nested_view, None, memo)?;
+    let flavor = Sha256Flavor::new(PROVIDER_UNIT_WIRE_DIGEST_DOMAIN_V1);
+    let own_digest =
+        postcard::serialize_with_flavor(&wire_without_nested, flavor).map_err(|error| error.to_string())?;
+    let mut combined = handroll::Sha256::new();
+    combined.update(PROVIDER_UNIT_WIRE_DIGEST_DOMAIN_V1);
+    combined.update(&(own_digest.len() as u64).to_be_bytes());
+    combined.update(own_digest.as_bytes());
+    combined.update(&(nested_digest.len() as u64).to_be_bytes());
+    combined.update(nested_digest.as_bytes());
+    let digest = combined.finalize_hex();
+    memo.insert(key, digest.clone());
+    Ok(digest)
 }
 
 /// The arena alone cannot distinguish inferred wide widths from widths written in source.
@@ -755,33 +899,40 @@ fn provider_units_wire_filtered(
                     let provider = unit
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    radix_hir_fhir::ProviderCarriageEntryWire::Unit(Box::new(radix_hir_fhir::ProviderUnitWire {
-                        hir: provider.hir.clone(),
-                        types: provider.types.snapshot_with_resolved_policies(),
-                        authored_wide_int: authored_wide_int_wire(&provider.types),
-                        resolved_generic_calls: provider.types.resolved_generic_calls.clone(),
-                        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(
-                            &provider.hir,
-                            &provider.types,
-                        ),
-                        interner: provider.interner.to_string_table(),
-                        resolver: provider.resolver.to_snapshot(),
-                        conversation_constructor: provider.resolver.builtin_sermo_def_id(),
-                        tensor_edge_policies: tensor_edge_policies_wire(&provider.tensor_edge_policies),
-                        shape_obligations: shape_obligations_wire(&provider.shape_obligations),
-                        radix_lanes: radix_lanes_wire(&provider.radix_lanes),
-                        kernel_eligibility: kernel_eligibility_wire(&provider.kernel_eligibility),
-                        // EDGE: Omission applies strictly to the importer's top-level carried
-                        // entries; retained providers keep their full nested graph even when a
-                        // nested raw spelling matches an omitted top-level key.
-                        nested: provider_units_wire(&provider.nested),
-                        local_constant_facts: local_constant_facts_wire(&provider.local_constant_facts),
-                    }))
+                    // EDGE: Omission applies strictly to the importer's top-level carried
+                    // entries; retained providers keep their full nested graph even when a
+                    // nested raw spelling matches an omitted top-level key.
+                    let nested = provider_units_wire(&provider.nested);
+                    radix_hir_fhir::ProviderCarriageEntryWire::Unit(Box::new(provider_unit_to_wire_with_nested(
+                        &provider, nested,
+                    )))
                 }
             };
             Some((import_path.clone(), entry))
         })
         .collect()
+}
+
+fn provider_unit_to_wire_with_nested(
+    provider: &crate::driver::ProviderUnit,
+    nested: BTreeMap<String, radix_hir_fhir::ProviderCarriageEntryWire>,
+) -> radix_hir_fhir::ProviderUnitWire {
+    radix_hir_fhir::ProviderUnitWire {
+        hir: provider.hir.clone(),
+        types: provider.types.snapshot_with_resolved_policies(),
+        authored_wide_int: authored_wide_int_wire(&provider.types),
+        resolved_generic_calls: provider.types.resolved_generic_calls.clone(),
+        conversion_policy_verdicts: radix_hir_fhir::conversion_policy_verdicts(&provider.hir, &provider.types),
+        interner: provider.interner.to_string_table(),
+        resolver: provider.resolver.to_snapshot(),
+        conversation_constructor: provider.resolver.builtin_sermo_def_id(),
+        tensor_edge_policies: tensor_edge_policies_wire(&provider.tensor_edge_policies),
+        shape_obligations: shape_obligations_wire(&provider.shape_obligations),
+        radix_lanes: radix_lanes_wire(&provider.radix_lanes),
+        kernel_eligibility: kernel_eligibility_wire(&provider.kernel_eligibility),
+        nested,
+        local_constant_facts: local_constant_facts_wire(&provider.local_constant_facts),
+    }
 }
 
 // ── Capability provenance wire conversions ────────────────────────────────
