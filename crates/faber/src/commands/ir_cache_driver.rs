@@ -47,7 +47,7 @@ use radix::program::ir_cache::{
     ValidatedPackagePublishInput, WholePackageBuildOutcome, WholePackageReuseRequest,
     collect_garbage, compute_own_unit_wire_digest, compute_retained_provider_closure_digest,
     evaluate_exact_hit, evaluate_module_transport_reuse, load_diagnostic_replay_record,
-    load_validated_package_metadata, measure_store_bytes_if_exists,
+    load_validated_package_metadata, maybe_collect_garbage, measure_store_bytes_if_exists,
     publish_validated_package_with_diagnostic_replay, read_reusable_module_blob,
     replay_diagnostics_for_hit,
 };
@@ -1461,9 +1461,12 @@ fn publish_after_cold_prepare_inner(
     };
 
     let store = GenerationStore::new(cache_store_root(&capture.spec.package_root));
+    let budget = StorageBudget::default();
+    let output_bytes = super::clean::measure_outputs_bytes_if_exists(store.root()).unwrap_or(0);
     ensure_publish_budget(
         &store,
-        StorageBudget::default(),
+        budget,
+        output_bytes,
         publish_input.admission.emitted_module_digests.values(),
     )?;
     let capture_ctx = InputCaptureContext {
@@ -1494,6 +1497,7 @@ fn publish_after_cold_prepare_inner(
         capture.diagnostic_replay.as_ref(),
     )
     .map_err(|err| err.to_string())?;
+    drop(maybe_collect_garbage(&store, budget, output_bytes));
     phase_counts::record_ir_cache_published();
     let (adm_written, adm_deduped, adm_replaced) = match &result.admission_blob_outcome {
         radix::program::ir_cache::BlobPublishOutcome::Published { .. } => (1u64, 0u64, 0u64),
@@ -1519,12 +1523,14 @@ fn publish_after_cold_prepare_inner(
     Ok((result, exact_key, capture.spec.package_root.clone()))
 }
 
-/// Ensure `store` has room for `incoming_digests` under `budget`, deduplicating already-present
-/// verified blobs and invoking [`collect_garbage`] once before refusing publication.
+/// Ensure `store` has room for `incoming_digests` under `budget` (accounting for `extra_bytes`
+/// from sibling cache subtrees such as `outputs/`), deduplicating already-present verified blobs
+/// and invoking [`collect_garbage`] once before refusing publication.
 #[cfg(feature = "hir-fhir")]
 fn ensure_publish_budget<'a>(
     store: &GenerationStore,
     budget: StorageBudget,
+    extra_bytes: u64,
     incoming_digests: impl IntoIterator<Item = &'a PayloadDigest>,
 ) -> Result<(), String> {
     let mut seen = BTreeSet::new();
@@ -1539,24 +1545,40 @@ fn ensure_publish_budget<'a>(
 
     let current_bytes =
         measure_store_bytes_if_exists(store.root()).map_err(|err| err.to_string())?;
-    if current_bytes.saturating_add(raw_incoming_bytes) <= budget.max_bytes {
+    if current_bytes
+        .saturating_add(extra_bytes)
+        .saturating_add(raw_incoming_bytes)
+        <= budget.max_bytes
+    {
         return Ok(());
     }
 
     // Account for deduplicated blobs that are already present and verified before triggering GC.
     let new_bytes = estimate_new_blob_bytes(store, &unique_digests);
-    if current_bytes.saturating_add(new_bytes) <= budget.max_bytes {
+    if current_bytes
+        .saturating_add(extra_bytes)
+        .saturating_add(new_bytes)
+        <= budget.max_bytes
+    {
         return Ok(());
     }
 
     let gc_budget = StorageBudget::new(
-        budget.max_bytes.saturating_sub(new_bytes),
+        budget
+            .max_bytes
+            .saturating_sub(extra_bytes)
+            .saturating_sub(new_bytes),
         budget.stale_tmp_age,
     );
     let report = collect_garbage(store, gc_budget).map_err(|err| err.to_string())?;
     // Re-measure incoming growth in case GC evicted an unreferenced blob matching an incoming digest.
     let post_gc_new_bytes = estimate_new_blob_bytes(store, &unique_digests);
-    if report.bytes_after.saturating_add(post_gc_new_bytes) > budget.max_bytes {
+    if report
+        .bytes_after
+        .saturating_add(extra_bytes)
+        .saturating_add(post_gc_new_bytes)
+        > budget.max_bytes
+    {
         return Err("cache storage budget exceeded".to_owned());
     }
     Ok(())

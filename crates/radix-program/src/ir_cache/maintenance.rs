@@ -69,6 +69,14 @@ impl StorageBudget {
             stale_tmp_age,
         }
     }
+
+    /// Return the opportunistic GC trigger threshold (80% of [`Self::max_bytes`]).
+    ///
+    /// Computed without overflow so callers may pass `u64::MAX`.
+    #[must_use]
+    pub const fn gc_high_water_bytes(self) -> u64 {
+        self.max_bytes - (self.max_bytes / 5)
+    }
 }
 
 impl Default for StorageBudget {
@@ -101,6 +109,15 @@ pub struct GcReport {
     /// Number of pin files under `pins/` that could not be parsed as valid v1 [`ReaderPin`]s
     /// (retained without deletion).
     pub unreadable_pins: usize,
+}
+
+/// Summary of an optional cache-scoped cleanup hook executed under `commit.lock`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CleanHookReport {
+    /// Bytes removed by the hook from cache-owned subdirectories.
+    pub bytes_removed: u64,
+    /// Remaining bytes in cache-owned subdirectories managed by the hook.
+    pub bytes_remaining: u64,
 }
 
 /// Summary of an operator cache clean pass.
@@ -910,6 +927,31 @@ pub fn collect_garbage_at(
     })
 }
 
+/// Variant of [`collect_garbage`] that triggers collection opportunistically only when total
+/// store bytes (including `extra_bytes` from sibling cache subtrees such as `outputs/`) reach or
+/// exceed [`StorageBudget::gc_high_water_bytes`].
+///
+/// Strictly fail-open: returns `None` when the store is below the high-water mark, does not exist,
+/// or if measurement or collection fails.
+#[must_use]
+pub fn maybe_collect_garbage(
+    store: &GenerationStore,
+    budget: StorageBudget,
+    extra_bytes: u64,
+) -> Option<GcReport> {
+    let current_bytes = measure_store_bytes_if_exists(store.root()).ok()?;
+    let high_water = budget.gc_high_water_bytes();
+    if current_bytes.saturating_add(extra_bytes) < high_water {
+        return None;
+    }
+    let target_bytes = high_water.saturating_sub(extra_bytes);
+    collect_garbage(
+        store,
+        StorageBudget::new(target_bytes, budget.stale_tmp_age),
+    )
+    .ok()
+}
+
 /// Safely clean all unpinned entries inside `store` without disturbing active readers or sibling
 /// build products outside `store.root()`.
 ///
@@ -934,6 +976,29 @@ pub fn clean_store(
     clean_store_at(store, stale_tmp_age, SystemTime::now())
 }
 
+/// Variant of [`clean_store`] that runs `hook(canonical_root, all_unpinned)` while holding
+/// `commit.lock`.
+///
+/// `all_unpinned` is `true` only when zero active pins and zero unreadable pins are present under
+/// `pins/`. The hook is skipped when `store.root()` does not exist (no directories are created).
+/// Hooks must remain strictly scoped to `canonical_root`, refuse symlinks, and never unlink
+/// `commit.lock`.
+///
+/// # Errors
+///
+/// Returns [`MaintenanceError`] if a symlinked container or containment escape is detected, the
+/// commit lock times out, the hook returns an error, or an unexpected filesystem I/O error occurs.
+pub fn clean_store_with_hook<F>(
+    store: &GenerationStore,
+    stale_tmp_age: Duration,
+    hook: F,
+) -> Result<CleanReport, MaintenanceError>
+where
+    F: FnOnce(&Path, bool) -> Result<CleanHookReport, MaintenanceError>,
+{
+    clean_store_at_with_hook(store, stale_tmp_age, SystemTime::now(), hook)
+}
+
 /// Variant of [`clean_store`] accepting an explicit reference timestamp for deterministic
 /// staleness checks.
 ///
@@ -946,6 +1011,27 @@ pub fn clean_store_at(
     stale_tmp_age: Duration,
     now: SystemTime,
 ) -> Result<CleanReport, MaintenanceError> {
+    clean_store_at_with_hook(store, stale_tmp_age, now, |_, _| {
+        Ok(CleanHookReport::default())
+    })
+}
+
+/// Variant of [`clean_store_with_hook`] accepting an explicit reference timestamp for
+/// deterministic staleness checks.
+///
+/// # Errors
+///
+/// Returns [`MaintenanceError`] if a symlinked container or containment escape is detected, the
+/// commit lock times out, the hook returns an error, or an unexpected filesystem I/O error occurs.
+pub fn clean_store_at_with_hook<F>(
+    store: &GenerationStore,
+    stale_tmp_age: Duration,
+    now: SystemTime,
+    hook: F,
+) -> Result<CleanReport, MaintenanceError>
+where
+    F: FnOnce(&Path, bool) -> Result<CleanHookReport, MaintenanceError>,
+{
     let Some(canonical_root) = canonical_existing_root(store.root())? else {
         return Ok(CleanReport::default());
     };
@@ -953,7 +1039,7 @@ pub fn clean_store_at(
 
     let pins = collect_active_pins(store, &canonical_root)?;
     let snapshot = scan_store_entries(store.root(), &canonical_root)?;
-    let bytes_before = snapshot.total_bytes;
+    let mut bytes_before = snapshot.total_bytes;
     let mut bytes_after = bytes_before;
 
     let head_is_pinned = match store.read_head() {
@@ -1002,6 +1088,13 @@ pub fn clean_store_at(
             bytes_after = bytes_after.saturating_sub(entry.byte_len);
         }
     }
+
+    let all_unpinned = pins.generation_ids.is_empty() && pins.unreadable_pins == 0;
+    let hook_report = hook(&canonical_root, all_unpinned)?;
+    bytes_before = bytes_before
+        .saturating_add(hook_report.bytes_removed)
+        .saturating_add(hook_report.bytes_remaining);
+    bytes_after = bytes_after.saturating_add(hook_report.bytes_remaining);
 
     Ok(CleanReport {
         bytes_before,
