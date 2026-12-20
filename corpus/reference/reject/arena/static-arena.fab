@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena function cannot combine with static, async, or generator posture."
+syntax = "fn f() static arena → int"
+related = ["generis", "fiet"]
+no_expected = "rejects"
+diagnostics = ["E1969"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn f() static arena → int {
+    return 1
+}
+
+main {}

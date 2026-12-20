@@ -8652,3 +8652,35 @@ help = "`{arena}` a signatura clausurae remove"
 [diagnostics.E1968]
 message = "`{arena}` in typis functionum non licet"
 help = "`{arena}` a signatura typi functionis remove"
+
+[diagnostics.E1969]
+message = "`{arena}` cum `{modifier}` coniungi non potest"
+help = "`{arena}` aut `{modifier}` ab hac declaratione remove"
+
+[diagnostics.E1970]
+message = "`{arena}` in declarationibus genericis non sustinetur"
+help = "`{arena}` remove aut parametra generica typis concretis substitue"
+
+[diagnostics.E1971]
+message = "parametrum `mut` `{param}` typi `{type}` in functione `{arena}` non licet"
+help = "parametrum scalare `mut` trade aut novum valorem redde vice `{param}` mutandi"
+
+[diagnostics.E1972]
+message = "methodus `{arena}` `{method}` receptorem suum mutare non potest"
+help = "`{arena}` remove aut novum valorem redde vice receptoris mutandi"
+
+[diagnostics.E1973]
+message = "ingressus `{arena}` `{name}` typi `{type}` `{reason}` transitive ferre potest"
+help = "`{reason}` a typo ingressus remove aut `{arena}` ab hac declaratione tollito"
+
+[diagnostics.E1974]
+message = "typus exitus `{arena}` ({channel}) `{type}` promoveri non potest: {reason}"
+help = "redde typum valoris promovibilem sine `{reason}` aut `{arena}` ab hac declaratione remove"
+
+[diagnostics.E1975]
+message = "executio `filum` intra corpus `{arena}` non licet"
+help = "move iterum `filum` extra functionem `{arena}` aut `{arena}` remove"
+
+[diagnostics.E1976]
+message = "`fac machina` intra corpus `{arena}` non licet"
+help = "move truncum `fac machina` extra functionem `{arena}` aut `{arena}` remove"

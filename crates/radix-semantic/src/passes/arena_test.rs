@@ -1,0 +1,867 @@
+//! Semantic soundness tests for `arena` functions and `genus` methods (#518).
+
+use std::collections::HashSet;
+
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
+use radix_hir::{
+    DefId, HirBlock, HirFunction, HirItem, HirItemKind, HirMethod, HirReceiver, HirStruct,
+};
+use radix_lexer::{Interner, Span};
+use radix_syntax::CallablePosture;
+use radix_types::{BitsWidth, NumericWidth, SemanticMutability};
+
+use super::arena::{self, is_arena_boundary_scalar, is_arena_promotable};
+use crate::locale::LocalePack;
+use crate::test_support::{analyze_source_la, analyze_source_with_config};
+use crate::{PassConfig, Primitive, Resolver, SemanticError, Type, TypeTable};
+
+fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
+    let mut config = PassConfig::base();
+    config.locale_pack =
+        Some(LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap());
+    analyze_source_with_config(source, config)
+}
+
+fn assert_ok_en(source: &str) {
+    let fixture = analyze_en(source);
+    let errors: Vec<_> = fixture
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
+}
+
+fn assert_diagnostic_en(source: &str, expected: DiagnosticId) {
+    let fixture = analyze_en(source);
+    assert!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .any(|d| d.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+fn assert_diagnostic_with_arg_en(
+    source: &str,
+    expected: DiagnosticId,
+    key: &'static str,
+    value: &str,
+) {
+    let fixture = analyze_en(source);
+    let matching: Vec<&SemanticError> = fixture
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error() && d.diagnostic_id == Some(expected))
+        .collect();
+    assert!(
+        !matching.is_empty(),
+        "expected diagnostic {expected:?}, got: {:?}",
+        fixture.result.diagnostics
+    );
+    let expected_arg = DiagnosticArg::new(key, value);
+    assert!(
+        matching.iter().any(|d| d.args.contains(&expected_arg)),
+        "expected {expected:?} with arg {key}={value}, got: {matching:?}"
+    );
+}
+
+fn assert_diagnostic_la(source: &str, expected: DiagnosticId) {
+    let fixture = analyze_source_la(source);
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .any(|d| d.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
+        fixture.diagnostics
+    );
+}
+
+fn check_synthetic_arena_return(
+    build_ty: impl FnOnce(&mut TypeTable) -> crate::TypeId,
+) -> Vec<SemanticError> {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let ret_ty = build_ty(&mut types);
+    let func = HirFunction {
+        name: interner.intern("f"),
+        type_params: Vec::new(),
+        params: Vec::new(),
+        cli_args: None,
+        ret_ty: Some(ret_ty),
+        err_ty: None,
+        body: Some(HirBlock::simple(Vec::new(), None, Span::default())),
+        posture: CallablePosture::default(),
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+        is_arena: true,
+        is_kernel: false,
+        test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
+    };
+    let hir = radix_hir::HirModule {
+        items: vec![HirItem {
+            id: radix_types::HirId(1),
+            def_id: DefId(10),
+            annotations: Vec::new(),
+            kind: HirItemKind::Function(Box::new(func)),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    arena::check(&hir, &resolver, &types, &interner)
+}
+
+#[test]
+fn boundary_scalar_predicate_matches_phase_1_contract() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+
+    for prim in [
+        Primitive::Void,
+        Primitive::Never,
+        Primitive::Bool,
+        Primitive::Int,
+        Primitive::Signed,
+        Primitive::Unsigned,
+        Primitive::Float,
+    ] {
+        let ty = types.primitive(prim);
+        assert!(
+            is_arena_boundary_scalar(&types, ty),
+            "{prim:?} should be scalar"
+        );
+    }
+
+    for (prim, width) in [
+        (Primitive::Int, NumericWidth::I8),
+        (Primitive::Int, NumericWidth::I16),
+        (Primitive::Int, NumericWidth::I32),
+        (Primitive::Int, NumericWidth::I64),
+        (Primitive::Signed, NumericWidth::SignedBits(24)),
+        (Primitive::Unsigned, NumericWidth::U8),
+        (Primitive::Unsigned, NumericWidth::U16),
+        (Primitive::Unsigned, NumericWidth::U32),
+        (Primitive::Unsigned, NumericWidth::U64),
+        (Primitive::Unsigned, NumericWidth::UnsignedBits(12)),
+        (Primitive::Float, NumericWidth::F16),
+        (Primitive::Float, NumericWidth::BF16),
+        (Primitive::Float, NumericWidth::F32),
+        (Primitive::Float, NumericWidth::F64),
+    ] {
+        let ty = types.intern(Type::SizedNumeric(prim, width));
+        assert!(
+            is_arena_boundary_scalar(&types, ty),
+            "{prim:?}/{width:?} should be scalar"
+        );
+    }
+
+    for bits in [
+        BitsWidth::B8,
+        BitsWidth::B16,
+        BitsWidth::B32,
+        BitsWidth::B64,
+        BitsWidth::Width(17),
+    ] {
+        let ty = types.intern(Type::Bits(bits));
+        assert!(
+            is_arena_boundary_scalar(&types, ty),
+            "{bits:?} should be scalar"
+        );
+    }
+
+    let alias_int = types.intern(Type::Alias(DefId(1), types.primitive(Primitive::Int)));
+    assert!(is_arena_boundary_scalar(&types, alias_int));
+
+    for (prim, width) in [
+        (Primitive::Int, NumericWidth::SignedBits(128)),
+        (Primitive::Unsigned, NumericWidth::UnsignedBits(128)),
+        (Primitive::Int, NumericWidth::Inf),
+        (Primitive::Decimal, NumericWidth::D64),
+    ] {
+        let ty = types.intern(Type::SizedNumeric(prim, width));
+        assert!(
+            !is_arena_boundary_scalar(&types, ty),
+            "{prim:?}/{width:?} must not be scalar"
+        );
+    }
+
+    let b128 = types.intern(Type::Bits(BitsWidth::Width(128)));
+    assert!(!is_arena_boundary_scalar(&types, b128));
+
+    let str_ty = types.primitive(Primitive::String);
+    let instant_ty = types.primitive(Primitive::Instant);
+    let decimal_ty = types.primitive(Primitive::Decimal);
+    let list_ty = types.intern(Type::Array(types.primitive(Primitive::Int)));
+    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let complex_ty = types.intern(Type::Complex(f32_ty));
+    let enum_ty = types.intern(Type::Enum(DefId(2)));
+    let struct_ty = types.intern(Type::Struct(DefId(3)));
+    let n4 = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vec_ty = types.intern(Type::Vector(f32_ty, n4));
+    let tensor_ty = types.intern(Type::Tensor(f32_ty, n4));
+    let pages_ty = types.intern(Type::Pages { count: n4 });
+    let error_ty = types.intern(Type::Error);
+    let param_ty = types.intern(Type::Param(interner.intern("T")));
+
+    for non_scalar in [
+        str_ty, instant_ty, decimal_ty, list_ty, complex_ty, enum_ty, struct_ty, vec_ty, tensor_ty,
+        pages_ty, error_ty, param_ty,
+    ] {
+        assert!(!is_arena_boundary_scalar(&types, non_scalar));
+    }
+}
+
+#[test]
+fn promotable_predicate_classifies_structural_types() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let str_ty = types.primitive(Primitive::String);
+    let b8_ty = types.intern(Type::Bits(BitsWidth::B8));
+    let b128_ty = types.intern(Type::Bits(BitsWidth::Width(128)));
+    let i128_ty = types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    ));
+    let inf_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::Inf));
+    let d64_ty = types.intern(Type::SizedNumeric(Primitive::Decimal, NumericWidth::D64));
+    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let n4 = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let list_b8 = types.intern(Type::Array(b8_ty));
+
+    for ok_ty in [
+        types.primitive(Primitive::Void),
+        types.primitive(Primitive::Never),
+        types.primitive(Primitive::Bool),
+        types.primitive(Primitive::String),
+        types.primitive(Primitive::Ascii),
+        types.primitive(Primitive::Bytes),
+        types.primitive(Primitive::Instant),
+        types.primitive(Primitive::Decimal),
+        b128_ty,
+        i128_ty,
+        inf_ty,
+        d64_ty,
+        types.intern(Type::Complex(f32_ty)),
+        types.intern(Type::Option(int_ty)),
+        types.intern(Type::Array(int_ty)),
+        types.intern(Type::Map(str_ty, int_ty)),
+        types.intern(Type::Ledger(str_ty, int_ty)),
+        types.intern(Type::Set(int_ty)),
+        types.intern(Type::Tuple(vec![int_ty, str_ty])),
+        types.intern(Type::Vector(f32_ty, n4)),
+        types.intern(Type::Matrix(f32_ty, n4)),
+        types.intern(Type::Tensor(f32_ty, n4)),
+        types.intern(Type::Pages { count: n4 }),
+        types.intern(Type::BoundedString { capacity: n4 }),
+        types.intern(Type::BoundedAscii { capacity: n4 }),
+        types.intern(Type::BoundedBytes { capacity: n4 }),
+        list_b8,
+    ] {
+        assert!(
+            is_arena_promotable(&types, ok_ty, &mut HashSet::new()),
+            "{:?} should be promotable",
+            types.get(ok_ty)
+        );
+    }
+
+    let func_ty = types.intern(Type::Func(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret: int_ty,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    }));
+    let byte_view = types.intern(Type::Ref(SemanticMutability::Immutable, list_b8));
+    for bad_ty in [
+        func_ty,
+        types.intern(Type::Interface(DefId(5))),
+        types.primitive(Primitive::Unknown),
+        types.primitive(Primitive::Value),
+        types.primitive(Primitive::Json),
+        types.primitive(Primitive::Regex),
+        types.primitive(Primitive::Match),
+        types.intern(Type::Rational),
+        types.intern(Type::Cursor(int_ty)),
+        types.intern(Type::AsyncCursor(int_ty, str_ty)),
+        types.intern(Type::Promise(int_ty)),
+        types.intern(Type::PromiseFailable(int_ty, str_ty)),
+        types.intern(Type::Param(interner.intern("T"))),
+        types.intern(Type::Error),
+        byte_view,
+    ] {
+        assert!(
+            !is_arena_promotable(&types, bad_ty, &mut HashSet::new()),
+            "{:?} must not be promotable",
+            types.get(bad_ty)
+        );
+    }
+}
+
+#[test]
+fn arena_accepts_scalars_aggregates_recursive_types_and_local_closures() {
+    assert_ok_en(
+        r#"
+union ParseFault {
+    BadSyntax { string msg }
+}
+
+class Node {
+    let int value
+    let Node ∪ none next
+}
+
+fn plain_helper(int x) → int {
+    return x + 1
+}
+
+fn scalar_int(mut int x) arena → int {
+    x ← plain_helper(x)
+    return x
+}
+
+fn scalar_bool(bool b) arena → bool {
+    return ¬b
+}
+
+fn scalar_float(f64 x) arena → f64 {
+    return x + 1.0
+}
+
+fn scalar_bits(b32 x) arena → b32 {
+    return x
+}
+
+fn scalar_void() arena → void {
+    pass
+}
+
+fn opt_int(int x) arena → int ∪ none {
+    if x ≻ 0 {
+        return x
+    }
+    return null
+}
+
+fn make_decimal(d64 x) arena → d64 {
+    return x
+}
+
+fn make_complex(cf64 z) arena → cf64 {
+    return z
+}
+
+fn make_enum() arena → ParseFault {
+    return variant BadSyntax { msg ← "oops" }
+}
+
+fn make_vector(vector<f32, [4]> v) arena → vector<f32, [4]> {
+    return v
+}
+
+fn make_matrix(matrix<f32, [2, 2]> m) arena → matrix<f32, [2, 2]> {
+    return m
+}
+
+fn make_map(int n) arena → map<string, int> {
+    mut map<string, int> m ← {}
+    m["n"] ← n
+    return m
+}
+
+fn make_node(int v) arena → Node {
+    return Node { value ← v, next ← null }
+}
+
+fn make_pages(pages[1] p) arena → pages[1] {
+    return p
+}
+
+fn make_inf(inf n) arena → inf {
+    return n
+}
+
+fn make_tensor(tensor<f32, [4]> t) arena → tensor<f32, [4]> {
+    return t
+}
+
+fn local_mut_and_closure(int bias) arena → int {
+    mut list<int> xs ← [1, 2, 3]
+    xs.append(4)
+    let _ f ← fn (int v) capture → int {
+        return v + bias
+    }
+    return f(xs[0])
+}
+
+fn pure_arena_fn(int x) pure arena → int {
+    return x * 2
+}
+
+fn readonly_arena_fn(list<int> xs) readonly arena → int {
+    return xs.length()
+}
+
+fn failable_arena(int x) arena → int ⇥ ParseFault {
+    if x ≺ 0 {
+        throw variant BadSyntax { msg ← "neg" }
+    }
+    return x
+}
+
+fn non_capturing_param(int x, (int) → int f) arena → int {
+    return f(x)
+}
+
+fn pure_capturing_param(int x, (int) capture pure → int f) arena → int {
+    return f(x)
+}
+
+class Point {
+    let int x
+    let int y
+
+    fn sum() arena → int {
+        return self.x + self.y
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn arena_rejects_mut_non_scalar_param_and_mut_receiver() {
+    assert_diagnostic_en(
+        r#"
+fn mutate_list(mut list<int> xs) arena → int {
+    xs.append(1)
+    return xs.length()
+}
+"#,
+        DiagnosticId::ArenaMutNonScalarParam,
+    );
+
+    assert_diagnostic_en(
+        r#"
+class Counter {
+    mut int n
+
+    fn bump() arena → void {
+        self.n ← self.n + 1
+    }
+}
+"#,
+        DiagnosticId::ArenaMutReceiverForbidden,
+    );
+
+    // Explicit HirReceiver::MutRef must also be rejected even without body writes.
+    let mut interner = Interner::new();
+    let types = TypeTable::new();
+    let resolver = Resolver::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let method = HirMethod {
+        def_id: DefId(21),
+        func: HirFunction {
+            name: interner.intern("read"),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            cli_args: None,
+            ret_ty: Some(int_ty),
+            err_ty: None,
+            body: Some(HirBlock::simple(Vec::new(), None, Span::default())),
+            posture: CallablePosture::default(),
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+            is_arena: true,
+            is_kernel: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+        },
+        annotations: Vec::new(),
+        receiver: HirReceiver::MutRef,
+        span: Span::default(),
+    };
+    let hir = radix_hir::HirModule {
+        items: vec![HirItem {
+            id: radix_types::HirId(1),
+            def_id: DefId(20),
+            annotations: Vec::new(),
+            kind: HirItemKind::Struct(HirStruct {
+                name: interner.intern("Box"),
+                type_params: Vec::new(),
+                fields: Vec::new(),
+                methods: vec![method],
+                implements: Vec::new(),
+            }),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let diags = arena::check(&hir, &resolver, &types, &interner);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaMutReceiverForbidden)),
+        "expected ArenaMutReceiverForbidden, got: {diags:?}"
+    );
+}
+
+#[test]
+fn arena_rejects_forbidden_input_types_transitively() {
+    // Non-pure capturing closure parameter.
+    assert_diagnostic_en(
+        r#"
+fn with_capture((int) capture → int f) arena → int {
+    return f(1)
+}
+"#,
+        DiagnosticId::ArenaInputTypeForbidden,
+    );
+
+    // Non-pure capturing closure nested in a struct parameter.
+    assert_diagnostic_en(
+        r#"
+class Holder {
+    let (int) capture → int cb
+}
+
+fn with_holder(Holder h) arena → int {
+    return 1
+}
+"#,
+        DiagnosticId::ArenaInputTypeForbidden,
+    );
+
+    // Non-pure capturing closure nested in a genus receiver field.
+    assert_diagnostic_en(
+        r#"
+class Service {
+    let (int) capture → int hook
+
+    fn run() arena → int {
+        return 1
+    }
+}
+"#,
+        DiagnosticId::ArenaInputTypeForbidden,
+    );
+
+    // Interface parameter.
+    assert_diagnostic_en(
+        r#"
+interface Drawable {
+    fn draw() → void
+}
+
+fn with_iface(Drawable d) arena → void {
+    pass
+}
+"#,
+        DiagnosticId::ArenaInputTypeForbidden,
+    );
+
+    // value / unknown parameter.
+    assert_diagnostic_en(
+        r#"
+fn with_value(value v) arena → int {
+    return 1
+}
+"#,
+        DiagnosticId::ArenaInputTypeForbidden,
+    );
+
+    // sermo parameter (Latin).
+    assert_diagnostic_la(
+        r#"
+functio cum_sermone(sermo s) arena → numerus {
+    redde 1
+}
+"#,
+        DiagnosticId::ArenaInputTypeForbidden,
+    );
+}
+
+#[test]
+fn arena_rejects_non_promotable_return_and_error_types() {
+    // Direct closure return.
+    assert_diagnostic_en(
+        r#"
+fn ret_closure() arena → (int) → int {
+    return fn (int x) → int { return x }
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Closure nested inside returned struct.
+    assert_diagnostic_en(
+        r#"
+class WrappedFn {
+    let (int) → int cb
+}
+
+fn ret_struct_with_fn() arena → WrappedFn {
+    return WrappedFn { cb ← fn (int x) → int { return x } }
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Closure nested inside returned list.
+    assert_diagnostic_en(
+        r#"
+fn ret_list_of_fn() arena → list<(int) → int> {
+    return []
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Closure nested inside returned map.
+    assert_diagnostic_en(
+        r#"
+fn ret_map_of_fn() arena → map<string, (int) → int> {
+    return {}
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Non-promotable error channel.
+    assert_diagnostic_en(
+        r#"
+fn bad_err() arena → int ⇥ (int) → int {
+    return 1
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Interface, value, regex, rational returns.
+    assert_diagnostic_en(
+        r#"
+interface Item {
+    fn id() → int
+}
+
+fn ret_iface(Item x) arena → Item {
+    return x
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    assert_diagnostic_en(
+        r#"
+fn ret_value(value x) arena → value {
+    return x
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    assert_diagnostic_en(
+        r#"
+fn ret_regex(regex r) arena → regex {
+    return r
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    assert_diagnostic_en(
+        r#"
+fn ret_rational(rational q) arena → rational {
+    return q
+}
+"#,
+        DiagnosticId::ArenaExitTypeNotPromotable,
+    );
+
+    // Synthetic checks for internal-only `match` and `ref list<b8>` (ByteView) returns.
+    let match_diags = check_synthetic_arena_return(|types| types.primitive(Primitive::Match));
+    assert!(
+        match_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected ArenaExitTypeNotPromotable for Match, got: {match_diags:?}"
+    );
+
+    let byte_view_diags = check_synthetic_arena_return(|types| {
+        let b8 = types.intern(Type::Bits(BitsWidth::B8));
+        let list_b8 = types.intern(Type::Array(b8));
+        types.intern(Type::Ref(SemanticMutability::Immutable, list_b8))
+    });
+    assert!(
+        byte_view_diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ArenaExitTypeNotPromotable)),
+        "expected ArenaExitTypeNotPromotable for ByteView, got: {byte_view_diags:?}"
+    );
+}
+
+#[test]
+fn arena_rejects_forbidden_postures_and_generics() {
+    assert_diagnostic_with_arg_en(
+        r#"
+fn f() static arena → int {
+    return 1
+}
+"#,
+        DiagnosticId::ArenaPostureForbidden,
+        "modifier",
+        "static",
+    );
+
+    assert_diagnostic_with_arg_en(
+        r#"
+fn f() arena async → int {
+    return 1
+}
+"#,
+        DiagnosticId::ArenaPostureForbidden,
+        "modifier",
+        "async",
+    );
+
+    assert_diagnostic_with_arg_en(
+        r#"
+fn f() arena generator → int {
+    yield 1
+}
+"#,
+        DiagnosticId::ArenaPostureForbidden,
+        "modifier",
+        "generator",
+    );
+
+    // External / bodyless arena function.
+    let mut interner = Interner::new();
+    let types = TypeTable::new();
+    let resolver = Resolver::new();
+    let func = HirFunction {
+        name: interner.intern("ext"),
+        type_params: Vec::new(),
+        params: Vec::new(),
+        cli_args: None,
+        ret_ty: Some(types.primitive(Primitive::Int)),
+        err_ty: None,
+        body: None,
+        posture: CallablePosture::default(),
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+        is_arena: true,
+        is_kernel: false,
+        test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
+    };
+    let hir = radix_hir::HirModule {
+        items: vec![HirItem {
+            id: radix_types::HirId(1),
+            def_id: DefId(30),
+            annotations: Vec::new(),
+            kind: HirItemKind::Function(Box::new(func)),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let diags = arena::check(&hir, &resolver, &types, &interner);
+    assert!(
+        diags.iter().any(|d| {
+            d.diagnostic_id == Some(DiagnosticId::ArenaPostureForbidden)
+                && d.args.contains(&DiagnosticArg::new("modifier", "external"))
+        }),
+        "expected ArenaPostureForbidden(external), got: {diags:?}"
+    );
+
+    // Generic arena function.
+    assert_diagnostic_en(
+        r#"
+fn identity<T>(T x) arena → T {
+    return x
+}
+"#,
+        DiagnosticId::ArenaGenericForbidden,
+    );
+
+    // Arena method on generic genus.
+    assert_diagnostic_en(
+        r#"
+class Wrap<T> {
+    let T item
+
+    fn get() arena → int {
+        return 1
+    }
+}
+"#,
+        DiagnosticId::ArenaGenericForbidden,
+    );
+}
+
+#[test]
+fn arena_rejects_thread_and_do_device_in_body() {
+    assert_diagnostic_en(
+        r#"
+fn with_thread(list<int> xs) arena → int {
+    mut int total ← 0
+    for from xs thread lane let x {
+        total ← total + x
+    }
+    return total
+}
+"#,
+        DiagnosticId::ArenaThreadForbidden,
+    );
+
+    assert_diagnostic_en(
+        r#"
+fn with_do_device() arena → int {
+    do device {
+        pass
+    }
+    return 1
+}
+"#,
+        DiagnosticId::ArenaDoDeviceForbidden,
+    );
+}

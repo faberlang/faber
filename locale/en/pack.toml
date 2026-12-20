@@ -8968,3 +8968,35 @@ help = "remove `{arena}` from the closure signature"
 [diagnostics.E1968]
 message = "`{arena}` is not allowed on function types"
 help = "remove `{arena}` from the function type signature"
+
+[diagnostics.E1969]
+message = "`{arena}` cannot be combined with `{modifier}`"
+help = "remove `{arena}` or `{modifier}` from this declaration"
+
+[diagnostics.E1970]
+message = "`{arena}` is not supported on generic declarations"
+help = "remove `{arena}` or replace the generic parameters with concrete types"
+
+[diagnostics.E1971]
+message = "`mut` parameter `{param}` of type `{type}` is not allowed on an `{arena}` function"
+help = "pass a scalar `mut` parameter or return a new value instead of mutating `{param}`"
+
+[diagnostics.E1972]
+message = "`{arena}` method `{method}` cannot mutate its receiver"
+help = "remove `{arena}` or return a new value instead of mutating the receiver"
+
+[diagnostics.E1973]
+message = "`{arena}` input `{name}` of type `{type}` may transitively carry `{reason}`"
+help = "remove `{reason}` from the input type or drop `{arena}` from this declaration"
+
+[diagnostics.E1974]
+message = "`{arena}` {channel} type `{type}` is not promotable: {reason}"
+help = "return a promotable value type without `{reason}` or remove `{arena}` from this declaration"
+
+[diagnostics.E1975]
+message = "`thread` execution is not allowed inside an `{arena}` body"
+help = "move the `thread` loop outside the `{arena}` function or remove `{arena}`"
+
+[diagnostics.E1976]
+message = "`do device` is not allowed inside an `{arena}` body"
+help = "move the `do device` block outside the `{arena}` function or remove `{arena}`"

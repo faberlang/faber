@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "genus_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "An arena method cannot mutate its parent-owned receiver."
+syntax = "fn bump() arena → void"
+related = ["genus"]
+no_expected = "rejects"
+diagnostics = ["E1972"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Counter {
+    mut int n
+
+    fn bump() arena → void {
+        self.n ← self.n + 1
+    }
+}
+
+main {}

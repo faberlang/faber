@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier", "itera_stmt"]
+category = "function"
+canonical = false
+summary = "An arena body cannot launch parallel thread lanes."
+syntax = "for from xs thread lane let x { ... }"
+related = ["filum"]
+no_expected = "rejects"
+diagnostics = ["E1975"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn sum_parallel(list<int> xs) arena → int {
+    mut int total ← 0
+
+    for from xs thread lane let x {
+        total ← total + x
+    }
+
+    return total
+}
+
+main {}

@@ -2049,3 +2049,11 @@ E1965	ArenaOnKernelDecl	Error	PARSE001	arena_on_kernel_decl	active
 E1966	ArenaOnAnswerDecl	Error	PARSE001	arena_on_answer_decl	active
 E1967	ArenaOnClosure	Error	PARSE001	arena_on_closure	active
 E1968	ArenaOnFunctionType	Error	PARSE001	arena_on_function_type	active
+E1969	ArenaPostureForbidden	Error	SEM018	arena_posture_forbidden	active
+E1970	ArenaGenericForbidden	Error	SEM018	arena_generic_forbidden	active
+E1971	ArenaMutNonScalarParam	Error	SEM018	arena_mut_non_scalar_param	active
+E1972	ArenaMutReceiverForbidden	Error	SEM018	arena_mut_receiver_forbidden	active
+E1973	ArenaInputTypeForbidden	Error	SEM018	arena_input_type_forbidden	active
+E1974	ArenaExitTypeNotPromotable	Error	SEM018	arena_exit_type_not_promotable	active
+E1975	ArenaThreadForbidden	Error	SEM018	arena_thread_forbidden	active
+E1976	ArenaDoDeviceForbidden	Error	SEM018	arena_do_device_forbidden	active

@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+term = "arena"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "func_modifier", "fac_stmt"]
+category = "function"
+canonical = false
+summary = "An arena body cannot contain a do device region."
+syntax = "do device { pass }"
+related = ["machina"]
+no_expected = "rejects"
+diagnostics = ["E1976"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn launch_in_arena() arena → int {
+    do device {
+        pass
+    }
+
+    return 1
+}
+
+main {}
