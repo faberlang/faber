@@ -322,7 +322,7 @@ fn quarantine_partial(string staging_path, report.RunReport rep) → report.RunR
     }
 
     let report.Artifacts updated_artifacts ← report.Artifacts { out_path ← rep.artifacts.out_path, staging_path ← staging_path, unusable_path ← moved_path, marker_path ← marker_path, prior_output_preserved ← rep.artifacts.prior_output_preserved }
-    let report.RunReport updated ← report.RunReport { stop_reason ← rep.stop_reason, usable ← false, retry_performed ← false, message ← rep.message, budgets ← rep.budgets, observed ← rep.observed, artifacts ← updated_artifacts, platform_limitations ← rep.platform_limitations }
+    let report.RunReport updated ← report.RunReport { profile ← rep.profile, stop_reason ← rep.stop_reason, usable ← false, retry_performed ← false, message ← rep.message, budgets ← rep.budgets, observed ← rep.observed, artifacts ← updated_artifacts, platform_limitations ← rep.platform_limitations }
     let string marker_json ← report.unusable_marker_to_json(updated)
 
     do {
@@ -331,7 +331,7 @@ fn quarantine_partial(string staging_path, report.RunReport rep) → report.RunR
     catch err {
         let _ ? ← err
         let report.Artifacts no_marker ← report.Artifacts { out_path ← rep.artifacts.out_path, staging_path ← staging_path, unusable_path ← moved_path, marker_path ← null, prior_output_preserved ← rep.artifacts.prior_output_preserved }
-        return report.RunReport { stop_reason ← rep.stop_reason, usable ← false, retry_performed ← false, message ← rep.message, budgets ← rep.budgets, observed ← rep.observed, artifacts ← no_marker, platform_limitations ← rep.platform_limitations }
+        return report.RunReport { profile ← rep.profile, stop_reason ← rep.stop_reason, usable ← false, retry_performed ← false, message ← rep.message, budgets ← rep.budgets, observed ← rep.observed, artifacts ← no_marker, platform_limitations ← rep.platform_limitations }
     }
 
     return updated
@@ -344,7 +344,7 @@ fn make_budgets(cli.CliOptions opts) → report.Budgets {
 fn spawn_error_report(cli.CliOptions opts, string staging_path, bool had_prior_out, string message) → report.RunReport {
     let report.Observed obs ← report.Observed { wall_time_ms ← 0, peak_rss_bytes ← 0, output_bytes ← 0, samples ← 0, exit_code ← null, child_pgid ← null, group_cleaned ← true, remaining_group_processes ← 0 }
     let report.Artifacts art ← report.Artifacts { out_path ← opts.out_path, staging_path ← staging_path, unusable_path ← null, marker_path ← null, prior_output_preserved ← had_prior_out }
-    return report.RunReport { stop_reason ← "process_error", usable ← false, retry_performed ← false, message ← message, budgets ← make_budgets(opts), observed ← obs, artifacts ← art, platform_limitations ← report.default_platform_limitations() }
+    return report.RunReport { profile ← opts.profile_name, stop_reason ← "process_error", usable ← false, retry_performed ← false, message ← message, budgets ← make_budgets(opts), observed ← obs, artifacts ← art, platform_limitations ← report.default_platform_limitations() }
 }
 
 class LimitBreach {
@@ -557,7 +557,7 @@ fn run_bounded(cli.CliOptions opts) → report.RunReport {
     let bool usable ← decision.stop_reason ≡ "completed"
     let report.Observed obs ← report.Observed { wall_time_ms ← final_wall_ms, peak_rss_bytes ← poll.peak_rss_bytes, output_bytes ← peak_output_bytes, samples ← poll.samples, exit_code ← reaped.exit_code, child_pgid ← pgid, group_cleaned ← reaped.remaining ≡ 0, remaining_group_processes ← reaped.remaining }
     let report.Artifacts art ← report.Artifacts { out_path ← opts.out_path, staging_path ← staging_path, unusable_path ← null, marker_path ← null, prior_output_preserved ← when usable then false else had_prior_out }
-    let report.RunReport base_report ← report.RunReport { stop_reason ← decision.stop_reason, usable ← usable, retry_performed ← false, message ← decision.message, budgets ← make_budgets(opts), observed ← obs, artifacts ← art, platform_limitations ← report.default_platform_limitations() }
+    let report.RunReport base_report ← report.RunReport { profile ← opts.profile_name, stop_reason ← decision.stop_reason, usable ← usable, retry_performed ← false, message ← decision.message, budgets ← make_budgets(opts), observed ← obs, artifacts ← art, platform_limitations ← report.default_platform_limitations() }
 
     if ¬ usable {
         return quarantine_partial(staging_path, base_report)

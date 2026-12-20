@@ -63,6 +63,7 @@ class Artifacts {
 
 @ public
 class RunReport {
+    let string ∪ none profile
     let string stop_reason
     let bool usable
     let bool retry_performed
@@ -175,6 +176,12 @@ fn monitoring_to_value(int poll_interval_ms, list<string> limitations) → value
 @ public
 fn report_to_json(RunReport report) → string {
     mut map<string, value> obj ← empty
+    let string ∪ none prof ← report.profile
+
+    if prof ≢ null {
+        obj["profile"] ← prof ↦ value
+    }
+
     obj["stop_reason"] ← report.stop_reason ↦ value
     obj["usable"] ← report.usable ↦ value
     obj["retry_performed"] ← report.retry_performed ↦ value
@@ -227,7 +234,7 @@ describe "charon-extract report serialization" {
         let Budgets b ← Budgets { max_wall_ms ← 5000, max_rss_bytes ← 67108864, max_output_bytes ← 4096, poll_interval_ms ← 50 }
         let Observed o ← Observed { wall_time_ms ← 120, peak_rss_bytes ← 1048576, output_bytes ← 512, samples ← 3, exit_code ← 0, child_pgid ← 4242, group_cleaned ← true, remaining_group_processes ← 0 }
         let Artifacts a ← Artifacts { out_path ← "out.json", staging_path ← "out.json.staging", unusable_path ← null, marker_path ← null, prior_output_preserved ← false }
-        let RunReport rep ← RunReport { stop_reason ← "completed", usable ← true, retry_performed ← false, message ← "extraction completed cleanly", budgets ← b, observed ← o, artifacts ← a, platform_limitations ← ["lim1"] }
+        let RunReport rep ← RunReport { profile ← null, stop_reason ← "completed", usable ← true, retry_performed ← false, message ← "extraction completed cleanly", budgets ← b, observed ← o, artifacts ← a, platform_limitations ← ["lim1"] }
         let string wire ← report_to_json(rep)
         assert wire.contains(«"stop_reason":"completed"»)
         assert wire.contains(«"usable":true»)
@@ -244,7 +251,9 @@ describe "charon-extract report serialization" {
         let Budgets b ← Budgets { max_wall_ms ← 400, max_rss_bytes ← null, max_output_bytes ← 1024, poll_interval_ms ← 50 }
         let Observed o ← Observed { wall_time_ms ← 450, peak_rss_bytes ← 2048, output_bytes ← 128, samples ← 9, exit_code ← -1, child_pgid ← 5555, group_cleaned ← true, remaining_group_processes ← 0 }
         let Artifacts a ← Artifacts { out_path ← "out.json", staging_path ← "out.json.staging", unusable_path ← "out.json.staging.unusable", marker_path ← "out.json.staging.unusable.meta.json", prior_output_preserved ← true }
-        let RunReport rep ← RunReport { stop_reason ← "timeout", usable ← false, retry_performed ← false, message ← "wall-time budget exceeded", budgets ← b, observed ← o, artifacts ← a, platform_limitations ← ["lim1"] }
+        let RunReport rep ← RunReport { profile ← "charon-clean", stop_reason ← "timeout", usable ← false, retry_performed ← false, message ← "wall-time budget exceeded", budgets ← b, observed ← o, artifacts ← a, platform_limitations ← ["lim1"] }
+        let string wire ← report_to_json(rep)
+        assert wire.contains(«"profile":"charon-clean"»)
         let string marker ← unusable_marker_to_json(rep)
         assert marker.contains(«"usable":false»)
         assert marker.contains(«"reason":"timeout"»)

@@ -1,0 +1,219 @@
++++ toml
+locale = "en"
+
++++ faber
+# Canonical Charon extraction profiles for `charon-extract`.
+# Codifies the verified zero-error Charon 0.1.343 profile that avoids
+# `--preset aeneas` control-flow duplication and avoids marking matched
+# foreign enum crates `--opaque` (foreign function bodies stay opaque by
+# default while matched foreign enum types remain transparent).
+
+import from "norma:json" let json_codec
+
+@ public
+const string PINNED_CHARON_VERSION = "0.1.343"
+
+@ public
+const string PROFILE_CHARON_CLEAN = "charon-clean"
+
+@ public
+class ExtractionProfile {
+    let string name
+    let string charon_version
+    let list<string> charon_flags
+    let list<string> default_cargo_args
+    let string description
+}
+
+@ public
+fn available_profiles() → list<string> {
+    return [PROFILE_CHARON_CLEAN]
+}
+
+fn charon_clean_flags() → list<string> {
+    return ["cargo", "--sysroot", "default", "--no-code-duplication", "--no-doc-comments", "--hide-marker-traits", "--hide-allocator", "--erase-body-lifetimes", "--treat-box-as-builtin", "--reconstruct-matches", "--reconstruct-fallible-operations", "--reconstruct-panic-calls", "--reconstruct-asserts", "--consts", "values", "--mir", "elaborated", "--format", "json"]
+}
+
+@ public
+fn lookup_profile(string name) → ExtractionProfile ∪ none {
+    if name ≡ PROFILE_CHARON_CLEAN {
+        return ExtractionProfile { name ← PROFILE_CHARON_CLEAN, charon_version ← PINNED_CHARON_VERSION, charon_flags ← charon_clean_flags(), default_cargo_args ← ["--lib"], description ← "Clean Charon 0.1.343 profile without --preset aeneas or foreign --opaque flags; keeps foreign function bodies opaque by default and matched foreign enum types transparent." }
+    }
+
+    return null
+}
+
+@ public
+fn profile_flags(string name) → list<string> ∪ none {
+    let ExtractionProfile ∪ none p ← lookup_profile(name)
+
+    if p ≡ null then return null
+
+    return p.charon_flags
+}
+
+fn is_cargo_target_selector(string arg) → bool {
+    let list<string> exact ← ["--lib", "--bin", "--bins", "--example", "--examples", "--test", "--tests", "--all-targets"]
+
+    if exact.contains(arg) then return true
+
+    return arg.starts_with("--bin=") or arg.starts_with("--example=") or arg.starts_with("--test=")
+}
+
+fn has_cargo_target_selector(list<string> cargo_args) → bool {
+    for from cargo_args let arg {
+        if is_cargo_target_selector(arg) then return true
+    }
+
+    return false
+}
+
+@ public
+fn resolve_cargo_args(ExtractionProfile p, list<string> extra_cargo_args) → list<string> {
+    mut list<string> args ← []
+
+    if ¬ has_cargo_target_selector(extra_cargo_args) {
+        for from p.default_cargo_args let a {
+            args.append(a)
+        }
+    }
+
+    for from extra_cargo_args let a {
+        args.append(a)
+    }
+
+    return args
+}
+
+@ public
+fn build_charon_command(string profile_name, string charon_bin, string ∪ none dest_file, list<string> extra_charon_args, list<string> extra_cargo_args) → list<string> ∪ none {
+    let ExtractionProfile ∪ none p ← lookup_profile(profile_name)
+
+    if p ≡ null then return null
+
+    mut list<string> cmd ← [charon_bin]
+
+    for from p.charon_flags let f {
+        cmd.append(f)
+    }
+
+    for from extra_charon_args let a {
+        cmd.append(a)
+    }
+
+    if dest_file ≢ null and dest_file.trim().length() ≻ 0 {
+        cmd.append("--dest-file")
+        cmd.append(dest_file)
+    }
+
+    cmd.append("--")
+
+    for from resolve_cargo_args(p, extra_cargo_args) let a {
+        cmd.append(a)
+    }
+
+    return cmd
+}
+
+@ public
+fn format_command_text(list<string> cmd) → string {
+    return cmd.join(" ")
+}
+
+fn strings_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+@ public
+fn profile_to_json(ExtractionProfile p, list<string> cmd) → string {
+    mut map<string, value> obj ← empty
+    obj["profile"] ← p.name ↦ value
+    obj["charon_version"] ← p.charon_version ↦ value
+    obj["charon_flags"] ← strings_to_value(p.charon_flags)
+    obj["default_cargo_args"] ← strings_to_value(p.default_cargo_args)
+    obj["command"] ← strings_to_value(cmd)
+    obj["description"] ← p.description ↦ value
+
+    do {
+        let json doc ↤ obj ↦ value
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-extract: failed to serialize profile JSON: §"(err)
+    }
+}
+
++++ faber test
+describe "charon-extract canonical extraction profile" {
+    test "emits exact canonical Charon 0.1.343 charon-clean command without bloat or opaque flags" {
+        let list<string> names ← available_profiles()
+        assert names.length() ≡ 1
+        assert names[0] ≡ "charon-clean"
+        let list<string> ∪ none cmd ← build_charon_command("charon-clean", "charon", null, [], [])
+        assert cmd ≢ null
+
+        if cmd ≢ null {
+            assert format_command_text(cmd) ≡ "charon cargo --sysroot default --no-code-duplication --no-doc-comments --hide-marker-traits --hide-allocator --erase-body-lifetimes --treat-box-as-builtin --reconstruct-matches --reconstruct-fallible-operations --reconstruct-panic-calls --reconstruct-asserts --consts values --mir elaborated --format json -- --lib"
+            assert ¬ cmd.contains("--preset")
+            assert ¬ cmd.contains("aeneas")
+            assert ¬ cmd.contains("--opaque")
+            assert ¬ cmd.contains("--extract-opaque-bodies")
+            assert ¬ cmd.contains("--ullbc")
+            assert ¬ cmd.contains("--no-dedup-serialized-ast")
+        }
+    }
+
+    test "supports dest-file placeholder, extra charon args, and cargo target overrides" {
+        let list<string> ∪ none staged ← build_charon_command("charon-clean", "/opt/bin/charon", "{out}", ["--start-from", "crate::analysis"], ["--locked"])
+        assert staged ≢ null
+
+        if staged ≢ null {
+            assert staged[0] ≡ "/opt/bin/charon"
+            assert staged.contains("--start-from")
+            assert staged.contains("crate::analysis")
+            assert staged.contains("--dest-file")
+            assert staged.contains("{out}")
+            assert format_command_text(staged).ends_with("--dest-file {out} -- --lib --locked")
+        }
+
+        let list<string> ∪ none explicit_lib ← build_charon_command("charon-clean", "charon", "{out}", [], ["--lib", "--package", "radix-kir"])
+        assert explicit_lib ≢ null
+
+        if explicit_lib ≢ null {
+            assert format_command_text(explicit_lib).ends_with("--dest-file {out} -- --lib --package radix-kir")
+        }
+
+        let list<string> ∪ none explicit_bin ← build_charon_command("charon-clean", "charon", "{out}", [], ["--bin=tool"])
+        assert explicit_bin ≢ null
+
+        if explicit_bin ≢ null {
+            assert format_command_text(explicit_bin).ends_with("--dest-file {out} -- --bin=tool")
+            assert ¬ explicit_bin.contains("--lib")
+        }
+    }
+
+    test "rejects unknown profile names and serializes deterministic JSON" {
+        assert lookup_profile("unknown") ⊨ none
+        assert profile_flags("aeneas") ⊨ none
+        assert build_charon_command("aeneas", "charon", "{out}", [], []) ⊨ none
+        let ExtractionProfile ∪ none p ← lookup_profile("charon-clean")
+        let list<string> ∪ none cmd ← build_charon_command("charon-clean", "charon", null, [], [])
+        assert p ≢ null
+        assert cmd ≢ null
+
+        if p ≢ null and cmd ≢ null {
+            let string wire ← profile_to_json(p, cmd)
+            assert wire.contains(«"profile":"charon-clean"»)
+            assert wire.contains(«"charon_version":"0.1.343"»)
+            assert wire.contains(«"--no-code-duplication"»)
+            assert wire.contains(«"--reconstruct-matches"»)
+            assert wire.contains(«"default_cargo_args":["--lib"]»)
+        }
+    }
+}

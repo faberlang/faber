@@ -19,6 +19,8 @@ import from "./cli"
 
 import from "./monitor"
 
+import from "./profile"
+
 import from "./report"
 
 fn fail_usage(string message) → never {
@@ -79,6 +81,42 @@ main {
     if opts.mode ≡ "help" {
         do {
             console.write_line(cli.usage_text())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(report.EXIT_OK)
+    }
+
+    if opts.mode ≡ "profile" {
+        if opts.profile_format ≡ "list" {
+            for from profile.available_profiles() let name {
+                do {
+                    console.write_line(name)
+                }
+                catch err {
+                    let _ ? ← err
+                    process.exit_process(1)
+                }
+            }
+
+            process.exit_process(report.EXIT_OK)
+        }
+
+        let string selected ← opts.profile_name ⁇ profile.PROFILE_CHARON_CLEAN
+        let profile.ExtractionProfile ∪ none p ← profile.lookup_profile(selected)
+        let list<string> ∪ none cmd ← profile.build_charon_command(selected, "charon", null, [], [])
+
+        if p ≡ null or cmd ≡ null {
+            fail_usage("unknown `--profile` value `§`"(selected))
+        }
+
+        let string output ← when opts.profile_format ≡ "json" then profile.profile_to_json(p, cmd) else profile.format_command_text(cmd)
+
+        do {
+            console.write_line(output)
         }
         catch err {
             let _ ? ← err

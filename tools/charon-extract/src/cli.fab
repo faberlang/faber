@@ -4,6 +4,8 @@ locale = "en"
 +++ faber
 # Command-line parser and budget validation for `charon-extract`.
 
+import from "./profile"
+
 @ public
 const int DEFAULT_POLL_INTERVAL_MS = 50
 
@@ -17,6 +19,8 @@ const int BYTES_PER_MIB = 1048576
 class CliOptions {
     let string mode
     let string out_path
+    let string ∪ none profile_name
+    let string profile_format
     let string ∪ none staging_path
     let string ∪ none report_path
     let string ∪ none cancel_file
@@ -37,6 +41,13 @@ class ParseResult {
 class ArgBuilder {
     mut string out_path = ""
     mut bool has_out = false
+    mut string ∪ none profile_name = null
+    mut bool has_profile = false
+    mut string charon_bin = "charon"
+    mut bool has_charon_bin = false
+    mut string profile_format = "text"
+    mut bool has_profile_format = false
+    mut bool wants_profile_list = false
     mut string ∪ none staging_path = null
     mut bool has_staging = false
     mut string ∪ none report_path = null
@@ -65,7 +76,7 @@ class ArgBuilder {
 
 @ public
 fn usage_text() → string {
-    return "usage: charon-extract [run] --out <path> [--report <json>] [--staging <path>] [--cwd <dir>] [--cancel-file <path>] [--timeout-ms <ms> | --max-seconds <s>] [--max-rss-bytes <bytes> | --max-rss-mib <mib>] [--max-output-bytes <bytes>] [--poll-interval-ms <ms>] (--exec <cmd> [--arg <val>...] | -- <cmd> [args...])"
+    return "usage: charon-extract [run] --out <path> [--report <json>] [--staging <path>] [--cwd <dir>] [--cancel-file <path>] [--timeout-ms <ms> | --max-seconds <s>] [--max-rss-bytes <bytes> | --max-rss-mib <mib>] [--max-output-bytes <bytes>] [--poll-interval-ms <ms>] (--profile <name> [--charon-bin <path>] [--arg <charon-flag>...] [-- <cargo-args...>] | --exec <cmd> [--arg <val>...] | -- <cmd> [args...]) | charon-extract profile [<name> | --list] [--format text|json]"
 }
 
 fn is_blank(string s) → bool {
@@ -77,7 +88,7 @@ fn fail_msg(string message) → ParseResult {
 }
 
 fn help_result() → ParseResult {
-    let CliOptions opts ← CliOptions { mode ← "help", out_path ← "", staging_path ← null, report_path ← null, cancel_file ← null, cwd ← null, max_wall_ms ← null, max_rss_bytes ← null, max_output_bytes ← null, poll_interval_ms ← DEFAULT_POLL_INTERVAL_MS, command ← [] }
+    let CliOptions opts ← CliOptions { mode ← "help", out_path ← "", profile_name ← null, profile_format ← "text", staging_path ← null, report_path ← null, cancel_file ← null, cwd ← null, max_wall_ms ← null, max_rss_bytes ← null, max_output_bytes ← null, poll_interval_ms ← DEFAULT_POLL_INTERVAL_MS, command ← [] }
     return ParseResult { options ← opts, error_message ← null }
 }
 
@@ -308,6 +319,41 @@ fn apply_poll_interval(mut ArgBuilder b, string val) → void {
     b.has_poll_interval ← true
 }
 
+fn apply_profile(mut ArgBuilder b, string val) → void {
+    if b.has_profile {
+        set_error(mut b, "duplicate `--profile` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--profile` value must not be empty")
+        return
+    }
+
+    if profile.lookup_profile(val) ⊨ none {
+        set_error(mut b, "unknown `--profile` value `§`; available profiles: §"(val, profile.available_profiles().join(", ")))
+        return
+    }
+
+    b.profile_name ← val
+    b.has_profile ← true
+}
+
+fn apply_charon_bin(mut ArgBuilder b, string val) → void {
+    if b.has_charon_bin {
+        set_error(mut b, "duplicate `--charon-bin` flag")
+        return
+    }
+
+    if is_blank(val) {
+        set_error(mut b, "`--charon-bin` value must not be empty")
+        return
+    }
+
+    b.charon_bin ← val
+    b.has_charon_bin ← true
+}
+
 fn apply_exec(mut ArgBuilder b, string val) → void {
     if b.has_exec {
         set_error(mut b, "duplicate `--exec` flag")
@@ -391,6 +437,16 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string val) → void {
 
     if apply_budget_flag(mut b, flag, val) then return
 
+    if flag ≡ "--profile" {
+        apply_profile(mut b, val)
+        return
+    }
+
+    if flag ≡ "--charon-bin" {
+        apply_charon_bin(mut b, val)
+        return
+    }
+
     if flag ≡ "--exec" {
         apply_exec(mut b, val)
         return
@@ -400,7 +456,7 @@ fn apply_flag_value(mut ArgBuilder b, string flag, string val) → void {
 }
 
 fn is_value_flag(string arg) → bool {
-    let list<string> flags ← ["--out", "--staging", "--report", "--cancel-file", "--cwd", "--timeout-ms", "--max-seconds", "--max-rss-bytes", "--max-rss-mib", "--max-output-bytes", "--poll-interval-ms", "--exec", "--arg"]
+    let list<string> flags ← ["--out", "--staging", "--report", "--cancel-file", "--cwd", "--timeout-ms", "--max-seconds", "--max-rss-bytes", "--max-rss-mib", "--max-output-bytes", "--poll-interval-ms", "--profile", "--charon-bin", "--exec", "--arg"]
 
     for from flags let flag {
         if arg ≡ flag then return true
@@ -410,7 +466,7 @@ fn is_value_flag(string arg) → bool {
 }
 
 fn split_inline_flag(string arg) → list<string> ∪ none {
-    let list<string> prefixes ← ["--out=", "--staging=", "--report=", "--cancel-file=", "--cwd=", "--timeout-ms=", "--max-seconds=", "--max-rss-bytes=", "--max-rss-mib=", "--max-output-bytes=", "--poll-interval-ms=", "--exec=", "--arg="]
+    let list<string> prefixes ← ["--out=", "--staging=", "--report=", "--cancel-file=", "--cwd=", "--timeout-ms=", "--max-seconds=", "--max-rss-bytes=", "--max-rss-mib=", "--max-output-bytes=", "--poll-interval-ms=", "--profile=", "--charon-bin=", "--exec=", "--arg="]
 
     for from prefixes let prefix {
         if arg.starts_with(prefix) {
@@ -471,9 +527,32 @@ class CommandBuild {
     let string ∪ none error_message
 }
 
+fn build_profile_command_vector(ArgBuilder b, string profile_name) → CommandBuild {
+    if b.has_exec {
+        return CommandBuild { command ← [], error_message ← "cannot combine `--profile` with `--exec`" }
+    }
+
+    let list<string> ∪ none built ← profile.build_charon_command(profile_name, b.charon_bin, "{out}", b.exec_args, b.tail_command)
+
+    if built ≡ null {
+        return CommandBuild { command ← [], error_message ← "unknown `--profile` value `§`"(profile_name) }
+    }
+
+    return CommandBuild { command ← built, error_message ← null }
+}
+
 fn build_command_vector(ArgBuilder b) → CommandBuild {
     mut list<string> cmd ← []
+    let string ∪ none profile_name ← b.profile_name
     let string ∪ none exec_cmd ← b.exec_cmd
+
+    if b.has_profile and profile_name ≢ null {
+        return build_profile_command_vector(b, profile_name)
+    }
+
+    if b.has_charon_bin {
+        return CommandBuild { command ← [], error_message ← "`--charon-bin` requires `--profile`" }
+    }
 
     if b.has_exec and exec_cmd ≢ null {
         if b.tail_command.length() ≻ 0 {
@@ -521,7 +600,91 @@ fn finalize_builder(ArgBuilder b) → ParseResult {
         return fail_msg(built.error_message)
     }
 
-    let CliOptions opts ← CliOptions { mode ← "run", out_path ← b.out_path, staging_path ← b.staging_path, report_path ← b.report_path, cancel_file ← b.cancel_file, cwd ← b.cwd, max_wall_ms ← b.max_wall_ms, max_rss_bytes ← b.max_rss_bytes, max_output_bytes ← b.max_output_bytes, poll_interval_ms ← b.poll_interval_ms, command ← built.command }
+    let CliOptions opts ← CliOptions { mode ← "run", out_path ← b.out_path, profile_name ← b.profile_name, profile_format ← "text", staging_path ← b.staging_path, report_path ← b.report_path, cancel_file ← b.cancel_file, cwd ← b.cwd, max_wall_ms ← b.max_wall_ms, max_rss_bytes ← b.max_rss_bytes, max_output_bytes ← b.max_output_bytes, poll_interval_ms ← b.poll_interval_ms, command ← built.command }
+    return ParseResult { options ← opts, error_message ← null }
+}
+
+fn apply_profile_format(mut ArgBuilder b, string val) → void {
+    if b.has_profile_format {
+        set_error(mut b, "duplicate `--format` flag")
+        return
+    }
+
+    if val ≢ "text" and val ≢ "json" {
+        set_error(mut b, "`--format` must be `text` or `json`")
+        return
+    }
+
+    b.profile_format ← val
+    b.has_profile_format ← true
+}
+
+fn step_profile_arg(mut ArgBuilder b, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+
+    if arg ≡ "--help" or arg ≡ "-h" {
+        b.wants_help ← true
+        return idx + 1
+    }
+
+    if arg ≡ "--list" {
+        b.wants_profile_list ← true
+        return idx + 1
+    }
+
+    if arg ≡ "--format" {
+        let string ∪ none next_val ← take_next_value(mut b, args, idx + 1, arg)
+
+        if next_val ≢ null {
+            apply_profile_format(mut b, next_val)
+            return idx + 2
+        }
+
+        return args.length()
+    }
+
+    if arg.starts_with("--format=") {
+        let string val ← arg.slice(9, arg.length()) ⊥ ""
+        apply_profile_format(mut b, val)
+        return idx + 1
+    }
+
+    if arg.starts_with("-") {
+        set_error(mut b, "unknown flag for `profile`: " + arg)
+        return args.length()
+    }
+
+    apply_profile(mut b, arg)
+    return idx + 1
+}
+
+fn parse_profile_args(list<string> args) → ParseResult {
+    mut ArgBuilder b ← ArgBuilder {}
+    mut int i ← 1
+
+    for ∞ while i ≺ args.length() and b.error_message ⊨ none and ¬ b.wants_help {
+        i ← step_profile_arg(mut b, args, i)
+    }
+
+    if b.error_message ≢ null {
+        return fail_msg(b.error_message)
+    }
+
+    if b.wants_help {
+        return help_result()
+    }
+
+    if b.wants_profile_list {
+        if b.has_profile {
+            return fail_msg("cannot combine `--list` with a profile name")
+        }
+
+        let CliOptions opts ← CliOptions { mode ← "profile", out_path ← "", profile_name ← null, profile_format ← "list", staging_path ← null, report_path ← null, cancel_file ← null, cwd ← null, max_wall_ms ← null, max_rss_bytes ← null, max_output_bytes ← null, poll_interval_ms ← DEFAULT_POLL_INTERVAL_MS, command ← [] }
+        return ParseResult { options ← opts, error_message ← null }
+    }
+
+    let string selected ← b.profile_name ⁇ profile.PROFILE_CHARON_CLEAN
+    let CliOptions opts ← CliOptions { mode ← "profile", out_path ← "", profile_name ← selected, profile_format ← b.profile_format, staging_path ← null, report_path ← null, cancel_file ← null, cwd ← null, max_wall_ms ← null, max_rss_bytes ← null, max_output_bytes ← null, poll_interval_ms ← DEFAULT_POLL_INTERVAL_MS, command ← [] }
     return ParseResult { options ← opts, error_message ← null }
 }
 
@@ -535,6 +698,10 @@ fn parse_args(list<string> args) → ParseResult {
 
     if first ≡ "help" or first ≡ "--help" or first ≡ "-h" {
         return help_result()
+    }
+
+    if first ≡ "profile" {
+        return parse_profile_args(args)
     }
 
     mut int start_idx ← 0
@@ -609,5 +776,72 @@ describe "charon-extract CLI parsing" {
         assert missing_cmd.error_message ≢ null
         let ParseResult arg_without_exec ← parse_args(["--out", "a", "--arg", "x"])
         assert arg_without_exec.error_message ≢ null
+    }
+
+    test "parses --profile charon-clean in run mode with extra charon and cargo args" {
+        let ParseResult res ← parse_args(["run", "--out", "out.llbc.json", "--profile", "charon-clean", "--charon-bin", "/opt/charon", "--arg", "--start-from", "--arg", "crate::analysis", "--", "--locked"])
+        assert res.error_message ⊨ none
+        let CliOptions ∪ none opts ← res.options
+        assert opts ≢ null
+
+        if opts ≢ null {
+            assert opts.mode ≡ "run"
+            assert (opts.profile_name ⁇ "") ≡ "charon-clean"
+            assert opts.command[0] ≡ "/opt/charon"
+            assert opts.command.contains("--no-code-duplication")
+            assert opts.command.contains("--reconstruct-matches")
+            assert opts.command.contains("--start-from")
+            assert opts.command.contains("crate::analysis")
+            assert opts.command.contains("--dest-file")
+            assert opts.command.contains("{out}")
+            assert ¬ opts.command.contains("--preset")
+            assert ¬ opts.command.contains("--opaque")
+            assert opts.command[opts.command.length() - 2] ≡ "--lib"
+            assert opts.command[opts.command.length() - 1] ≡ "--locked"
+        }
+    }
+
+    test "rejects unknown profile, --profile with --exec, and --charon-bin without --profile" {
+        let ParseResult unknown ← parse_args(["--out", "a.json", "--profile", "aeneas"])
+        assert unknown.error_message ≢ null
+        let ParseResult conflict ← parse_args(["--out", "a.json", "--profile", "charon-clean", "--exec", "charon"])
+        assert conflict.error_message ≢ null
+        let ParseResult orphan_bin ← parse_args(["--out", "a.json", "--charon-bin", "charon", "--", "true"])
+        assert orphan_bin.error_message ≢ null
+    }
+
+    test "parses profile subcommand in text, json, and list modes" {
+        let ParseResult def_res ← parse_args(["profile"])
+        assert def_res.error_message ⊨ none
+        let CliOptions ∪ none def_opts ← def_res.options
+        assert def_opts ≢ null
+
+        if def_opts ≢ null {
+            assert def_opts.mode ≡ "profile"
+            assert (def_opts.profile_name ⁇ "") ≡ "charon-clean"
+            assert def_opts.profile_format ≡ "text"
+        }
+
+        let ParseResult json_res ← parse_args(["profile", "charon-clean", "--format=json"])
+        assert json_res.error_message ⊨ none
+        let CliOptions ∪ none json_opts ← json_res.options
+        assert json_opts ≢ null
+
+        if json_opts ≢ null {
+            assert json_opts.profile_format ≡ "json"
+        }
+
+        let ParseResult list_res ← parse_args(["profile", "--list"])
+        assert list_res.error_message ⊨ none
+        let CliOptions ∪ none list_opts ← list_res.options
+        assert list_opts ≢ null
+
+        if list_opts ≢ null {
+            assert list_opts.profile_format ≡ "list"
+        }
+
+        assert parse_args(["profile", "bad"]).error_message ≢ null
+        assert parse_args(["profile", "--list", "charon-clean"]).error_message ≢ null
+        assert parse_args(["profile", "--format", "yaml"]).error_message ≢ null
     }
 }
