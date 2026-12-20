@@ -1,0 +1,1226 @@
++++ toml
+locale = "en"
+
++++ faber
+# Root-to-item reachability tracer and dependency reporter for `charon-import`.
+# Walks signatures, generics, types, globals, and structured bodies (including nested
+# Switch, Loop, Sequence, Assert, and on_unwind blocks) from resolved roots, classifying
+# every reachable dependency and terminating cleanly on diamonds and cycles.
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./index"
+
+@ public
+const string CATEGORY_BODY = "body"
+
+@ public
+const string CATEGORY_EXTERNAL_OBLIGATION = "external_obligation"
+
+@ public
+const string CATEGORY_INTRINSIC = "intrinsic"
+
+@ public
+const string CATEGORY_MISSING_DEFINITION = "missing_definition"
+
+@ public
+const string CATEGORY_UNSUPPORTED_REFERENCE = "unsupported_reference"
+
+@ public
+const string EDGE_CALL = "call"
+
+@ public
+const string EDGE_TYPE = "type"
+
+@ public
+const string EDGE_GLOBAL = "global"
+
+@ public
+const string EDGE_SIGNATURE = "signature"
+
+@ public
+const string EDGE_INDIRECT_CALL = "indirect_call"
+
+@ public
+class ReachNode {
+    let string typed_id
+    let string kind
+    let string path
+    let string category
+    let string origin
+    let string body_status
+    let bool is_root
+    let bool is_blocker
+    let string ∪ none blocker_reason
+    let list<string> root_path
+}
+
+@ public
+class ReachEdge {
+    let string from_id
+    let string to_id
+    let string edge_kind
+    let string detail
+}
+
+@ public
+class ReachCounts {
+    let int body_count
+    let int external_obligation_count
+    let int intrinsic_count
+    let int missing_definition_count
+    let int unsupported_reference_count
+    let int blocker_count
+    let int node_count
+    let int edge_count
+}
+
+@ public
+class ReachGraph {
+    let list<string> roots
+    let list<ReachNode> nodes
+    let list<ReachEdge> edges
+    let list<string> bodies
+    let list<ReachNode> blockers
+    let ReachCounts counts
+    let bool complete
+}
+
+class SyntheticNodeInfo {
+    let string typed_id
+    let string kind
+    let string path
+    let string category
+    let string body_status
+    let bool is_blocker
+    let string ∪ none blocker_reason
+}
+
+class ScanContext {
+    let string from_id
+    mut int indirect_seq = 0
+    mut list<ReachEdge> edges = []
+    mut map<string, SyntheticNodeInfo> synthetics = empty
+}
+
+class NodeClass {
+    let string kind
+    let string path
+    let string category
+    let string origin
+    let string body_status
+    let bool is_blocker
+    let string ∪ none blocker_reason
+}
+
+class CountAcc {
+    mut int body_count = 0
+    mut int external_obligation_count = 0
+    mut int intrinsic_count = 0
+    mut int missing_definition_count = 0
+    mut int unsupported_reference_count = 0
+    mut int blocker_count = 0
+}
+
+fn unwrap_untagged(value node) → value {
+    if node ⊨ map<string, value> {
+        let value inner ← value.get(node, "Untagged")
+
+        if inner ⊭ none then return inner
+    }
+
+    return node
+}
+
+fn map_first_key(value node) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    if keys.length() ≡ 0 then return null
+
+    return keys[0]
+}
+
+fn should_skip_ref_key(string key) → bool {
+    return key ≡ "span" or key ≡ "attr_info" or key ≡ "comments" or key ≡ "comments_before" or key ≡ "source_text" or key ≡ "name" or key ≡ "item_meta"
+}
+
+fn kind_from_typed_id(string typed_id) → string {
+    if typed_id.starts_with("fun:") then return index.KIND_FUN
+
+    if typed_id.starts_with("type:") then return index.KIND_TYPE
+
+    if typed_id.starts_with("global:") then return index.KIND_GLOBAL
+
+    if typed_id.starts_with("intrinsic:") then return "intrinsic"
+
+    return "indirect"
+}
+
+fn kind_rank(string kind) → int {
+    if kind ≡ index.KIND_FUN then return 0
+
+    if kind ≡ index.KIND_TYPE then return 1
+
+    if kind ≡ index.KIND_GLOBAL then return 2
+
+    if kind ≡ "intrinsic" then return 3
+
+    return 4
+}
+
+fn pad_sort_num(int n) → string {
+    let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
+    mut string zeros ← ""
+
+    for exclusive 20 - digits.length() {
+        zeros ← zeros + "0"
+    }
+
+    if n ≺ 0 {
+        return "0§§"(zeros, digits)
+    }
+
+    return "1§§"(zeros, digits)
+}
+
+fn parse_id_suffix(string typed_id) → int ∪ none {
+    let list<string> parts ← typed_id.split(":")
+
+    if parts.length() ≺ 2 then return null
+
+    let string tail ← parts[1]
+
+    if tail.length() ≡ 0 then return null
+
+    do {
+        let int parsed ↤ tail
+        return parsed
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn typed_id_sort_key(string typed_id) → string {
+    let string kind ← kind_from_typed_id(typed_id)
+    let int ∪ none maybe_id ← parse_id_suffix(typed_id)
+
+    if maybe_id ≢ null {
+        return "§|§|§"(kind_rank(kind), pad_sort_num(maybe_id), typed_id)
+    }
+
+    return "§|9|§"(kind_rank(kind), typed_id)
+}
+
+fn format_node_label(string typed_id, string path) → string {
+    if path.length() ≻ 0 {
+        return "§ (§)"(typed_id, path)
+    }
+
+    return typed_id
+}
+
+fn copy_path_and_append(list<string> base, string item) → list<string> {
+    mut list<string> next ← []
+
+    for from base let step {
+        next.append(step)
+    }
+
+    next.append(item)
+    return next
+}
+
+fn collect_raw_decls_section(value translated, string field_name, string kind, mut map<string, value> raw_by_id) → void {
+    let value decls_val ← value.get(translated, field_name)
+
+    if decls_val ⊭ list<value> then return
+
+    let list<value> items ↤ decls_val ⊥ []
+    mut int slot ← 0
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊨ map<string, value> {
+            let value id_val ← value.get(ok_val, "def_id")
+            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let string tid ← index.format_typed_id(kind, did)
+
+            if ¬ raw_by_id.has(tid) {
+                raw_by_id[tid] ← ok_val
+            }
+        }
+
+        slot ↑
+    }
+}
+
+fn build_raw_decl_map(value llbc_tree) → map<string, value> {
+    mut map<string, value> raw_by_id ← empty
+    let value translated ← value.get(llbc_tree, "translated")
+
+    if translated ⊭ map<string, value> then return raw_by_id
+
+    collect_raw_decls_section(translated, "fun_decls", index.KIND_FUN, mut raw_by_id)
+    collect_raw_decls_section(translated, "type_decls", index.KIND_TYPE, mut raw_by_id)
+    collect_raw_decls_section(translated, "global_decls", index.KIND_GLOBAL, mut raw_by_id)
+    return raw_by_id
+}
+
+fn extract_int_id(value v) → int ∪ none {
+    if v ⊨ int then return v ↦ int ⊥ -1
+
+    if v ⊨ map<string, value> {
+        let value id_val ← value.get(v, "id")
+
+        if id_val ⊨ int then return id_val ↦ int ⊥ -1
+    }
+
+    return null
+}
+
+fn register_unsupported(mut ScanContext ctx, string path, string reason, string detail) → void {
+    let string synth_id ← "indirect:§#§"(ctx.from_id, ctx.indirect_seq)
+    ctx.indirect_seq ↑
+    ctx.synthetics[synth_id] ← SyntheticNodeInfo { typed_id ← synth_id, kind ← "indirect", path ← path, category ← CATEGORY_UNSUPPORTED_REFERENCE, body_status ← "unsupported", is_blocker ← true, blocker_reason ← reason }
+    ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← synth_id, edge_kind ← EDGE_INDIRECT_CALL, detail ← detail })
+}
+
+fn extract_builtin_label(value builtin_val) → string {
+    if builtin_val ⊨ string then return builtin_val ↦ string ⊥ "unknown"
+
+    if builtin_val ⊨ map<string, value> {
+        let string ∪ none k ← map_first_key(builtin_val)
+
+        if k ≢ null then return k
+    }
+
+    return "unknown"
+}
+
+fn register_builtin_intrinsic(mut ScanContext ctx, value builtin_val, string detail) → void {
+    let string bname ← extract_builtin_label(builtin_val)
+    let string synth_id ← "intrinsic:builtin:§"(bname)
+    ctx.synthetics[synth_id] ← SyntheticNodeInfo { typed_id ← synth_id, kind ← "intrinsic", path ← "builtin::§"(bname), category ← CATEGORY_INTRINSIC, body_status ← "intrinsic", is_blocker ← false, blocker_reason ← null }
+    ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← synth_id, edge_kind ← EDGE_CALL, detail ← detail })
+}
+
+fn record_generic_ref(string key, value v, mut ScanContext ctx, string adt_edge_kind, string adt_detail, string fun_edge_kind, string fun_detail, string global_detail) → void {
+    if key ≡ "Adt" and v ⊨ map<string, value> {
+        let value id_val ← value.get(v, "id")
+
+        if id_val ⊨ int {
+            let string target ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+            ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← target, edge_kind ← adt_edge_kind, detail ← adt_detail })
+        }
+
+        return
+    }
+
+    if key ≡ "Fun" {
+        let int ∪ none fid ← extract_int_id(v)
+
+        if fid ≢ null {
+            ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fid), edge_kind ← fun_edge_kind, detail ← fun_detail })
+        }
+
+        return
+    }
+
+    if key ≡ "Global" {
+        let int ∪ none gid ← extract_int_id(v)
+
+        if gid ≢ null {
+            ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_GLOBAL, gid), edge_kind ← EDGE_GLOBAL, detail ← global_detail })
+        }
+    }
+}
+
+fn walk_generic_refs(value node, mut ScanContext ctx, string adt_edge_kind, string adt_detail, string fun_edge_kind, string fun_detail, string global_detail) → void {
+    if node ⊨ list<value> {
+        let list<value> items ↤ node ⊥ []
+
+        for from items let item {
+            walk_generic_refs(item, mut ctx, adt_edge_kind, adt_detail, fun_edge_kind, fun_detail, global_detail)
+        }
+
+        return
+    }
+
+    if node ⊭ map<string, value> then return
+
+    let map<string, value> m ↤ node ⊥ empty
+    let list<string> keys ← sort via asc from m.keys()
+
+    for from keys let key {
+        if should_skip_ref_key(key) then continue
+
+        let value v ← m.get(key)
+        record_generic_ref(key, v, mut ctx, adt_edge_kind, adt_detail, fun_edge_kind, fun_detail, global_detail)
+        walk_generic_refs(v, mut ctx, adt_edge_kind, adt_detail, fun_edge_kind, fun_detail, global_detail)
+    }
+}
+
+fn scan_regular_call_func(value reg_val, mut ScanContext ctx, string detail) → void {
+    let value generics ← value.get(reg_val, "generics")
+    walk_generic_refs(generics, mut ctx, EDGE_TYPE, "call_generic_type", EDGE_CALL, "call_generic_fun", "call_generic_global")
+    let value kind_val ← value.get(reg_val, "kind")
+
+    if kind_val ⊨ map<string, value> {
+        let value fun_val ← value.get(kind_val, "Fun")
+
+        if fun_val ⊭ none {
+            let int ∪ none fid ← extract_int_id(fun_val)
+
+            if fid ≢ null {
+                ctx.edges.append(ReachEdge { from_id ← ctx.from_id, to_id ← index.format_typed_id(index.KIND_FUN, fid), edge_kind ← EDGE_CALL, detail ← detail })
+            }
+            else {
+                register_unsupported(mut ctx, "Fun", "unknown_callable_form:Fun", detail)
+            }
+
+            return
+        }
+
+        let value builtin_val ← value.get(kind_val, "Builtin")
+
+        if builtin_val ⊭ none {
+            register_builtin_intrinsic(mut ctx, builtin_val, "builtin")
+            walk_generic_refs(builtin_val, mut ctx, EDGE_TYPE, "builtin_arg_type", EDGE_CALL, "builtin_fun_ref", "builtin_global")
+            return
+        }
+
+        let value trait_method_val ← value.get(kind_val, "TraitMethod")
+
+        if trait_method_val ⊭ none {
+            register_unsupported(mut ctx, "TraitMethod", "unsupported_trait_call", detail)
+            walk_generic_refs(trait_method_val, mut ctx, EDGE_TYPE, "trait_call_type", EDGE_CALL, "trait_call_fun", "trait_call_global")
+            return
+        }
+
+        let string ∪ none k ← map_first_key(kind_val)
+        let string label ← when k ≢ null then k else "Regular.kind"
+        register_unsupported(mut ctx, label, "unknown_callable_form:§"(label), detail)
+        walk_generic_refs(kind_val, mut ctx, EDGE_TYPE, "call_type", EDGE_CALL, "call_fun_ref", "call_global")
+        return
+    }
+
+    register_unsupported(mut ctx, "Regular", "unknown_callable_form:Regular", detail)
+}
+
+fn scan_call_func(value raw_func, mut ScanContext ctx, string detail) → void {
+    let value func ← unwrap_untagged(raw_func)
+
+    if func ⊭ map<string, value> {
+        let string label ← when func ⊨ string then func ↦ string ⊥ "unknown" else "unknown"
+        register_unsupported(mut ctx, label, "unknown_callable_form:§"(label), detail)
+        return
+    }
+
+    let value reg_val ← value.get(func, "Regular")
+
+    if reg_val ⊨ map<string, value> {
+        scan_regular_call_func(reg_val, mut ctx, detail)
+        return
+    }
+
+    let value builtin_val ← value.get(func, "Builtin")
+
+    if builtin_val ⊭ none {
+        register_builtin_intrinsic(mut ctx, builtin_val, "builtin")
+        walk_generic_refs(builtin_val, mut ctx, EDGE_TYPE, "builtin_arg_type", EDGE_CALL, "builtin_fun_ref", "builtin_global")
+        return
+    }
+
+    let value fn_ptr_val ← value.get(func, "FnPtr")
+
+    if fn_ptr_val ⊭ none {
+        register_unsupported(mut ctx, "FnPtr", "indirect_fn_ptr", "fn_ptr")
+        walk_generic_refs(fn_ptr_val, mut ctx, EDGE_TYPE, "indirect_arg_type", EDGE_CALL, "indirect_fun_ref", "indirect_global")
+        return
+    }
+
+    let value dyn_val ← value.get(func, "Dynamic")
+
+    if dyn_val ⊭ none {
+        register_unsupported(mut ctx, "Dynamic", "indirect_dynamic_call", "dynamic")
+        walk_generic_refs(dyn_val, mut ctx, EDGE_TYPE, "indirect_arg_type", EDGE_CALL, "indirect_fun_ref", "indirect_global")
+        return
+    }
+
+    let value closure_val ← value.get(func, "Closure")
+
+    if closure_val ⊭ none {
+        register_unsupported(mut ctx, "Closure", "indirect_closure_call", "closure")
+        walk_generic_refs(closure_val, mut ctx, EDGE_TYPE, "closure_type", EDGE_CALL, "closure_fun_ref", "closure_global")
+        return
+    }
+
+    let value trait_val ← value.get(func, "Trait")
+
+    if trait_val ⊭ none {
+        register_unsupported(mut ctx, "Trait", "unsupported_trait_call", "trait")
+        walk_generic_refs(trait_val, mut ctx, EDGE_TYPE, "trait_call_type", EDGE_CALL, "trait_call_fun", "trait_call_global")
+        return
+    }
+
+    let string ∪ none k ← map_first_key(func)
+    let string label ← when k ≢ null then k else "unknown"
+    register_unsupported(mut ctx, label, "unknown_callable_form:§"(label), detail)
+    walk_generic_refs(func, mut ctx, EDGE_TYPE, "call_type", EDGE_CALL, "call_fun_ref", "call_global")
+}
+
+fn scan_call_payload(value payload, mut ScanContext ctx, string detail) → void {
+    if payload ⊭ map<string, value> then return
+
+    let value inner_call ← value.get(payload, "call")
+    let value call_obj ← when inner_call ⊨ map<string, value> then inner_call else payload
+    scan_call_func(value.get(call_obj, "func"), mut ctx, detail)
+    walk_generic_refs(value.get(call_obj, "args"), mut ctx, EDGE_TYPE, "call_arg_type", EDGE_CALL, "call_arg_fun", "call_arg_global")
+    walk_generic_refs(value.get(payload, "dest"), mut ctx, EDGE_TYPE, "call_dest_type", EDGE_CALL, "call_dest_fun", "call_dest_global")
+    let value on_unwind ← value.get(payload, "on_unwind")
+
+    if on_unwind ⊨ map<string, value> {
+        scan_block(on_unwind, mut ctx)
+    }
+}
+
+fn scan_assert_payload(value payload, mut ScanContext ctx) → void {
+    if payload ⊭ map<string, value> then return
+
+    let value inner ← value.get(payload, "assert")
+    let value assert_obj ← when inner ⊨ map<string, value> then inner else payload
+    let value call_obj ← value.get(assert_obj, "call")
+
+    if call_obj ⊨ map<string, value> {
+        scan_call_payload(call_obj, mut ctx, "assert")
+    }
+
+    walk_generic_refs(value.get(assert_obj, "cond"), mut ctx, EDGE_TYPE, "assert_cond_type", EDGE_CALL, "assert_cond_fun", "assert_cond_global")
+    walk_generic_refs(value.get(assert_obj, "check_kind"), mut ctx, EDGE_TYPE, "assert_check_type", EDGE_CALL, "assert_check_fun", "assert_check_global")
+    let value on_unwind ← value.get(payload, "on_unwind")
+
+    if on_unwind ⊨ map<string, value> {
+        scan_block(on_unwind, mut ctx)
+    }
+}
+
+fn scan_switch_payload(value payload, mut ScanContext ctx) → void {
+    if payload ⊭ map<string, value> then return
+
+    walk_generic_refs(value.get(payload, "data"), mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
+    walk_generic_refs(value.get(payload, "scrutinee"), mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
+    walk_generic_refs(value.get(payload, "discriminant"), mut ctx, EDGE_TYPE, "switch_type", EDGE_CALL, "switch_fun", "switch_global")
+    let value branches_val ← value.get(payload, "branches")
+
+    if branches_val ⊨ list<value> {
+        let list<value> branches ↤ branches_val ⊥ []
+
+        for from branches let branch {
+            scan_block(branch, mut ctx)
+        }
+    }
+}
+
+fn scan_loop_payload(value payload, mut ScanContext ctx) → void {
+    if payload ⊭ map<string, value> then return
+
+    let value body_val ← value.get(payload, "body")
+
+    if body_val ⊭ none {
+        scan_block(body_val, mut ctx)
+        return
+    }
+
+    scan_block(payload, mut ctx)
+}
+
+fn scan_sequence_payload(value payload, mut ScanContext ctx) → void {
+    if payload ⊨ list<value> {
+        let list<value> parts ↤ payload ⊥ []
+
+        for from parts let part {
+            scan_block(part, mut ctx)
+        }
+
+        return
+    }
+
+    if payload ⊭ map<string, value> then return
+
+    if value.get(payload, "statements") ⊨ list<value> {
+        scan_block(payload, mut ctx)
+        return
+    }
+
+    let value first_val ← value.get(payload, "first")
+    let value second_val ← value.get(payload, "second")
+
+    if first_val ⊭ none or second_val ⊭ none {
+        scan_block(first_val, mut ctx)
+        scan_block(second_val, mut ctx)
+        return
+    }
+
+    walk_generic_refs(payload, mut ctx, EDGE_TYPE, "body_type", EDGE_CALL, "body_fun_ref", "body_global")
+}
+
+fn scan_stmt_kind(value kind_val, mut ScanContext ctx) → void {
+    if kind_val ⊭ map<string, value> then return
+
+    let value call_val ← value.get(kind_val, "Call")
+
+    if call_val ⊨ map<string, value> {
+        scan_call_payload(call_val, mut ctx, "regular")
+        return
+    }
+
+    let value assert_val ← value.get(kind_val, "Assert")
+
+    if assert_val ⊨ map<string, value> {
+        scan_assert_payload(assert_val, mut ctx)
+        return
+    }
+
+    let value switch_val ← value.get(kind_val, "Switch")
+
+    if switch_val ⊨ map<string, value> {
+        scan_switch_payload(switch_val, mut ctx)
+        return
+    }
+
+    let value loop_val ← value.get(kind_val, "Loop")
+
+    if loop_val ⊭ none {
+        scan_loop_payload(loop_val, mut ctx)
+        return
+    }
+
+    let value seq_val ← value.get(kind_val, "Sequence")
+
+    if seq_val ⊭ none {
+        scan_sequence_payload(seq_val, mut ctx)
+        return
+    }
+
+    walk_generic_refs(kind_val, mut ctx, EDGE_TYPE, "body_type", EDGE_CALL, "body_fun_ref", "body_global")
+}
+
+fn scan_block(value block_val, mut ScanContext ctx) → void {
+    if block_val ⊨ list<value> {
+        let list<value> items ↤ block_val ⊥ []
+
+        for from items let item {
+            scan_block(item, mut ctx)
+        }
+
+        return
+    }
+
+    if block_val ⊭ map<string, value> then return
+
+    let value stmts_val ← value.get(block_val, "statements")
+
+    if stmts_val ⊨ list<value> {
+        let list<value> stmts ↤ stmts_val ⊥ []
+
+        for from stmts let stmt {
+            if stmt ⊨ map<string, value> {
+                scan_stmt_kind(value.get(stmt, "kind"), mut ctx)
+            }
+        }
+    }
+}
+
+fn scan_declaration(index.DeclEntry entry, value ok_val, mut ScanContext ctx) → void {
+    if entry.kind ≡ index.KIND_FUN {
+        walk_generic_refs(value.get(ok_val, "signature"), mut ctx, EDGE_SIGNATURE, "signature_type", EDGE_SIGNATURE, "signature_fun", "signature_global")
+        walk_generic_refs(value.get(ok_val, "generics"), mut ctx, EDGE_SIGNATURE, "generic_type", EDGE_SIGNATURE, "generic_fun", "generic_global")
+        let value structured ← value.get(value.get(ok_val, "body"), "Structured")
+
+        if structured ⊨ map<string, value> {
+            walk_generic_refs(value.get(structured, "locals"), mut ctx, EDGE_TYPE, "local_type", EDGE_CALL, "local_fun_ref", "local_global")
+            scan_block(value.get(structured, "body"), mut ctx)
+        }
+
+        return
+    }
+
+    if entry.kind ≡ index.KIND_TYPE {
+        walk_generic_refs(value.get(ok_val, "generics"), mut ctx, EDGE_TYPE, "generic_type", EDGE_SIGNATURE, "type_fun", "type_global")
+        walk_generic_refs(value.get(ok_val, "kind"), mut ctx, EDGE_TYPE, "field_type", EDGE_SIGNATURE, "type_fun", "type_global")
+        return
+    }
+
+    walk_generic_refs(value.get(ok_val, "ty"), mut ctx, EDGE_TYPE, "global_type", EDGE_SIGNATURE, "global_fun", "global_ref")
+    walk_generic_refs(value.get(ok_val, "generics"), mut ctx, EDGE_TYPE, "generic_type", EDGE_SIGNATURE, "global_fun", "global_ref")
+    let index.SignatureSummary ∪ none sig ← entry.signature
+
+    if sig ≢ null {
+        let int ∪ none init_fid ← sig.global_init_fun_id
+
+        if init_fid ≢ null and entry.opacity ≢ "missing" and entry.status ≢ "missing" {
+            ctx.edges.append(ReachEdge { from_id ← entry.typed_id, to_id ← index.format_typed_id(index.KIND_FUN, init_fid), edge_kind ← EDGE_GLOBAL, detail ← "global_init" })
+        }
+    }
+}
+
+fn classify_fun_entry(index.DeclEntry entry) → NodeClass {
+    if entry.body_status ≡ "intrinsic" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_INTRINSIC, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← false, blocker_reason ← null }
+    }
+
+    if entry.body_status ≡ "structured" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_BODY, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← false, blocker_reason ← null }
+    }
+
+    if entry.body_status ≡ "opaque" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_EXTERNAL_OBLIGATION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← "opaque_function" }
+    }
+
+    return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← "missing_body" }
+}
+
+fn classify_type_entry(index.DeclEntry entry) → NodeClass {
+    if entry.body_status ≡ "structured" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_BODY, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← false, blocker_reason ← null }
+    }
+
+    if entry.body_status ≡ "opaque" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_EXTERNAL_OBLIGATION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← "opaque_type" }
+    }
+
+    return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← "missing_type_definition" }
+}
+
+fn classify_global_entry(index.DeclEntry entry) → NodeClass {
+    if entry.body_status ≡ "structured" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_BODY, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← false, blocker_reason ← null }
+    }
+
+    if entry.body_status ≡ "opaque" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_EXTERNAL_OBLIGATION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← "opaque_global" }
+    }
+
+    return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← "missing_global_definition" }
+}
+
+fn classify_target(string typed_id, index.DeclIndex decl_index, map<string, SyntheticNodeInfo> synthetics) → NodeClass {
+    if synthetics.has(typed_id) {
+        let SyntheticNodeInfo info ← synthetics[typed_id]
+        return NodeClass { kind ← info.kind, path ← info.path, category ← info.category, origin ← "unknown", body_status ← info.body_status, is_blocker ← info.is_blocker, blocker_reason ← info.blocker_reason }
+    }
+
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, typed_id)
+
+    if entry ≡ null {
+        return NodeClass { kind ← kind_from_typed_id(typed_id), path ← "", category ← CATEGORY_MISSING_DEFINITION, origin ← "unknown", body_status ← "missing", is_blocker ← true, blocker_reason ← "missing_declaration" }
+    }
+
+    if entry.status ≡ "missing" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← "missing", is_blocker ← true, blocker_reason ← "missing_slot" }
+    }
+
+    if entry.status ≡ "error" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← "error", is_blocker ← true, blocker_reason ← entry.error_reason ⁇ "declaration_error" }
+    }
+
+    if entry.status ≡ "skipped" {
+        return NodeClass { kind ← entry.kind, path ← entry.path, category ← CATEGORY_MISSING_DEFINITION, origin ← entry.origin, body_status ← entry.body_status, is_blocker ← true, blocker_reason ← entry.error_reason ⁇ "skipped_declaration" }
+    }
+
+    if entry.kind ≡ index.KIND_FUN then return classify_fun_entry(entry)
+
+    if entry.kind ≡ index.KIND_TYPE then return classify_type_entry(entry)
+
+    return classify_global_entry(entry)
+}
+
+fn edge_sort_key(ReachEdge edge) → string {
+    return "§\t§\t§\t§"(typed_id_sort_key(edge.from_id), edge.edge_kind, typed_id_sort_key(edge.to_id), edge.detail)
+}
+
+fn unique_sorted_roots(list<string> resolved_root_ids) → list<string> {
+    mut map<string, bool> seen ← empty
+    mut list<string> out ← []
+
+    for from resolved_root_ids let rid {
+        if ¬ seen.has(rid) {
+            seen[rid] ← true
+            out.append(rid)
+        }
+    }
+
+    return sort via asc from out let rid {
+        return typed_id_sort_key(rid)
+    }
+}
+
+fn tally_node(mut CountAcc acc, ReachNode node) → void {
+    if node.category ≡ CATEGORY_BODY {
+        acc.body_count ↑
+    }
+    elif node.category ≡ CATEGORY_EXTERNAL_OBLIGATION {
+        acc.external_obligation_count ↑
+    }
+    elif node.category ≡ CATEGORY_INTRINSIC {
+        acc.intrinsic_count ↑
+    }
+    elif node.category ≡ CATEGORY_MISSING_DEFINITION {
+        acc.missing_definition_count ↑
+    }
+    elif node.category ≡ CATEGORY_UNSUPPORTED_REFERENCE {
+        acc.unsupported_reference_count ↑
+    }
+
+    if node.is_blocker {
+        acc.blocker_count ↑
+    }
+}
+
+fn make_node(string typed_id, NodeClass cls, bool is_root, list<string> root_path) → ReachNode {
+    return ReachNode { typed_id ← typed_id, kind ← cls.kind, path ← cls.path, category ← cls.category, origin ← cls.origin, body_status ← cls.body_status, is_root ← is_root, is_blocker ← cls.is_blocker, blocker_reason ← cls.blocker_reason, root_path ← root_path }
+}
+
+class ReachState {
+    mut map<string, bool> visited = empty
+    mut map<string, ReachNode> nodes_by_id = empty
+    mut map<string, bool> edge_seen = empty
+    mut list<ReachEdge> all_edges = []
+    mut map<string, SyntheticNodeInfo> all_synthetics = empty
+    mut list<string> queue = []
+}
+
+fn expand_current_node(string current_id, index.DeclIndex decl_index, map<string, value> raw_by_id, mut ReachState state) → void {
+    let ReachNode current_node ← state.nodes_by_id[current_id]
+    let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, current_id)
+
+    if entry ≡ null or ¬ raw_by_id.has(current_id) then return
+
+    mut ScanContext ctx ← ScanContext { from_id ← current_id }
+    scan_declaration(entry, raw_by_id[current_id], mut ctx)
+
+    for from ctx.synthetics.keys() let sid {
+        if ¬ state.all_synthetics.has(sid) {
+            state.all_synthetics[sid] ← ctx.synthetics[sid]
+        }
+    }
+
+    let list<ReachEdge> sorted_out ← sort via asc from ctx.edges let e {
+        return edge_sort_key(e)
+    }
+
+    for from sorted_out let edge {
+        let string ekey ← "§|§|§|§"(edge.from_id, edge.edge_kind, edge.to_id, edge.detail)
+
+        if ¬ state.edge_seen.has(ekey) {
+            state.edge_seen[ekey] ← true
+            state.all_edges.append(edge)
+        }
+
+        if ¬ state.visited.has(edge.to_id) {
+            let NodeClass tcls ← classify_target(edge.to_id, decl_index, state.all_synthetics)
+            let list<string> tpath ← copy_path_and_append(current_node.root_path, format_node_label(edge.to_id, tcls.path))
+            state.visited[edge.to_id] ← true
+            state.nodes_by_id[edge.to_id] ← make_node(edge.to_id, tcls, false, tpath)
+
+            if tcls.category ≡ CATEGORY_BODY {
+                state.queue.append(edge.to_id)
+            }
+        }
+    }
+}
+
+fn finalize_reach_graph(list<string> roots, ReachState state) → ReachGraph {
+    let list<string> node_keys ← sort via asc from state.nodes_by_id.keys() let k {
+        return typed_id_sort_key(k)
+    }
+    mut list<ReachNode> nodes ← []
+    mut list<string> bodies ← []
+    mut list<ReachNode> blockers ← []
+    mut CountAcc acc ← CountAcc {}
+
+    for from node_keys let k {
+        let ReachNode n ← state.nodes_by_id[k]
+        nodes.append(n)
+        tally_node(mut acc, n)
+
+        if n.category ≡ CATEGORY_BODY {
+            bodies.append(n.typed_id)
+        }
+
+        if n.is_blocker {
+            blockers.append(n)
+        }
+    }
+
+    let list<ReachEdge> edges ← sort via asc from state.all_edges let e {
+        return edge_sort_key(e)
+    }
+    let ReachCounts counts ← ReachCounts { body_count ← acc.body_count, external_obligation_count ← acc.external_obligation_count, intrinsic_count ← acc.intrinsic_count, missing_definition_count ← acc.missing_definition_count, unsupported_reference_count ← acc.unsupported_reference_count, blocker_count ← acc.blocker_count, node_count ← nodes.length(), edge_count ← edges.length() }
+    return ReachGraph { roots ← roots, nodes ← nodes, edges ← edges, bodies ← bodies, blockers ← blockers, counts ← counts, complete ← blockers.length() ≡ 0 }
+}
+
+@ public
+fn trace_reachable(value llbc_tree, index.DeclIndex decl_index, list<string> resolved_root_ids) → ReachGraph {
+    let map<string, value> raw_by_id ← build_raw_decl_map(llbc_tree)
+    let list<string> roots ← unique_sorted_roots(resolved_root_ids)
+    mut ReachState state ← ReachState {}
+
+    for from roots let root_id {
+        let NodeClass cls ← classify_target(root_id, decl_index, state.all_synthetics)
+        let list<string> rpath ← [format_node_label(root_id, cls.path)]
+        state.visited[root_id] ← true
+        state.nodes_by_id[root_id] ← make_node(root_id, cls, true, rpath)
+
+        if cls.category ≡ CATEGORY_BODY {
+            state.queue.append(root_id)
+        }
+    }
+
+    mut int head ← 0
+
+    for ∞ while head ≺ state.queue.length() {
+        let string current_id ← state.queue[head]
+        head ↑
+        expand_current_node(current_id, decl_index, raw_by_id, mut state)
+    }
+
+    return finalize_reach_graph(roots, state)
+}
+
+fn opt_str_value(string ∪ none s) → value {
+    if s ≢ null then return s ↦ value
+
+    return null
+}
+
+fn str_list_to_value(list<string> items) → value {
+    mut list<value> out ← []
+
+    for from items let s {
+        out.append(s ↦ value)
+    }
+
+    return out ↦ value
+}
+
+fn node_to_value(ReachNode node) → value {
+    mut map<string, value> obj ← empty
+    obj["typed_id"] ← node.typed_id ↦ value
+    obj["kind"] ← node.kind ↦ value
+    obj["path"] ← node.path ↦ value
+    obj["category"] ← node.category ↦ value
+    obj["origin"] ← node.origin ↦ value
+    obj["body_status"] ← node.body_status ↦ value
+    obj["is_root"] ← node.is_root ↦ value
+    obj["is_blocker"] ← node.is_blocker ↦ value
+    obj["blocker_reason"] ← opt_str_value(node.blocker_reason)
+    obj["root_path"] ← str_list_to_value(node.root_path)
+    return obj ↦ value
+}
+
+fn edge_to_value(ReachEdge edge) → value {
+    mut map<string, value> obj ← empty
+    obj["from"] ← edge.from_id ↦ value
+    obj["to"] ← edge.to_id ↦ value
+    obj["edge_kind"] ← edge.edge_kind ↦ value
+    obj["detail"] ← edge.detail ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn reach_to_value(ReachGraph graph) → value {
+    mut list<value> node_vals ← []
+
+    for from graph.nodes let n {
+        node_vals.append(node_to_value(n))
+    }
+
+    mut list<value> edge_vals ← []
+
+    for from graph.edges let e {
+        edge_vals.append(edge_to_value(e))
+    }
+
+    mut list<value> blocker_vals ← []
+
+    for from graph.blockers let b {
+        blocker_vals.append(node_to_value(b))
+    }
+
+    mut map<string, value> counts ← empty
+    counts["body"] ← graph.counts.body_count ↦ value
+    counts["external_obligation"] ← graph.counts.external_obligation_count ↦ value
+    counts["intrinsic"] ← graph.counts.intrinsic_count ↦ value
+    counts["missing_definition"] ← graph.counts.missing_definition_count ↦ value
+    counts["unsupported_reference"] ← graph.counts.unsupported_reference_count ↦ value
+    counts["blocker"] ← graph.counts.blocker_count ↦ value
+    counts["node"] ← graph.counts.node_count ↦ value
+    counts["edge"] ← graph.counts.edge_count ↦ value
+    mut map<string, value> obj ← empty
+    obj["roots"] ← str_list_to_value(graph.roots)
+    obj["nodes"] ← node_vals ↦ value
+    obj["edges"] ← edge_vals ↦ value
+    obj["bodies"] ← str_list_to_value(graph.bodies)
+    obj["blockers"] ← blocker_vals ↦ value
+    obj["counts"] ← counts ↦ value
+    obj["complete"] ← graph.complete ↦ value
+    return obj ↦ value
+}
+
+@ public
+fn reach_to_json(ReachGraph graph) → string {
+    do {
+        let json doc ↤ reach_to_value(graph)
+        return json_codec.stringify(doc)
+    }
+    catch err {
+        panic "charon-import: failed to serialize reachability JSON: §"(err)
+    }
+}
+
++++ faber test
+import from "norma:json" let json_codec
+
+import from "./index"
+
+fn parse_doc(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        panic "failed to parse test JSON: §"(err)
+    }
+}
+
+fn find_node(ReachGraph graph, string typed_id) → ReachNode ∪ none {
+    for from graph.nodes let n {
+        if n.typed_id ≡ typed_id then return n
+    }
+
+    return null
+}
+
+describe "reachability tracer" {
+    test "handles diamond graph without duplicating shared body" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["a", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 1}, "generics": {}}}, "args": []}, "dest": {}}}}, {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 2}, "generics": {}}}, "args": []}, "dest": {}}}}]}}}}},
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["b", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 3}, "generics": {}}}, "args": []}, "dest": {}}}}]}}}}},
+      {"Ok": {"def_id": 2, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["c", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 3}, "generics": {}}}, "args": []}, "dest": {}}}}]}}}}},
+      {"Ok": {"def_id": 3, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["d", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": []}}}}}
+    ]
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let ReachGraph g ← trace_reachable(doc, idx, ["fun:0"])
+        assert g.complete
+        assert g.bodies.length() ≡ 4
+        assert g.counts.node_count ≡ 4
+        assert g.counts.edge_count ≡ 4
+        assert g.counts.blocker_count ≡ 0
+        let ReachNode ∪ none d_node ← find_node(g, "fun:3")
+        assert d_node ≢ null
+
+        if d_node ≢ null {
+            assert d_node.root_path.length() ≡ 3
+            assert d_node.root_path[0] ≡ "fun:0 (a)"
+            assert d_node.root_path[1] ≡ "fun:1 (b)"
+            assert d_node.root_path[2] ≡ "fun:3 (d)"
+        }
+    }
+
+    test "terminates cleanly on self-recursion and mutual recursion" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["a", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 0}, "generics": {}}}, "args": []}, "dest": {}}}}, {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 1}, "generics": {}}}, "args": []}, "dest": {}}}}]}}}}},
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["b", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 0}, "generics": {}}}, "args": []}, "dest": {}}}}]}}}}}
+    ]
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let ReachGraph g ← trace_reachable(doc, idx, ["fun:0"])
+        assert g.complete
+        assert g.bodies.length() ≡ 2
+        assert g.counts.node_count ≡ 2
+        assert g.counts.edge_count ≡ 3
+    }
+
+    test "records opaque helper, indirect FnPtr, and nested Loop/Sequence/Switch refs" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["entry", 0]}, "parent": null}}},
+          "signature": {"inputs": [], "output": null},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {},
+              "body": {
+                "statements": [
+                  {
+                    "kind": {
+                      "Loop": {
+                        "body": {
+                          "statements": [
+                            {
+                              "kind": {
+                                "Sequence": [
+                                  {
+                                    "statements": [
+                                      {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 1}, "generics": {}}}, "args": []}, "dest": {}}}}
+                                    ]
+                                  },
+                                  {
+                                    "statements": [
+                                      {
+                                        "kind": {
+                                          "Switch": {
+                                            "branches": [
+                                              {
+                                                "statements": [
+                                                  {"kind": {"Call": {"call": {"func": {"FnPtr": {"Local": 1}}, "args": []}, "dest": {}}}}
+                                                ]
+                                              }
+                                            ],
+                                            "data": {}
+                                          }
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": false, "opacity": "Foreign", "name": {"Untagged": {"elem": {"Ident": ["opaque_fn", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": "Opaque"}}
+    ]
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let ReachGraph g ← trace_reachable(doc, idx, ["fun:0"])
+        assert ¬ g.complete
+        assert g.counts.body_count ≡ 1
+        assert g.counts.external_obligation_count ≡ 1
+        assert g.counts.unsupported_reference_count ≡ 1
+        assert g.counts.blocker_count ≡ 2
+    }
+
+    test "classifies builtin intrinsic, trait method, unknown callable, type, global, and missing ref" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["Cfg", 0]}, "parent": null}}}, "generics": {}, "kind": {"Struct": []}}}
+    ],
+    "global_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["SCALE", 0]}, "parent": null}}}, "generics": {}, "ty": {"Untagged": {"Adt": {"id": 0}}}, "init": 1}}
+    ],
+    "fun_decls": [
+      {
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["root", 0]}, "parent": null}}},
+          "signature": {"inputs": [{"Untagged": {"Adt": {"id": 0}}}], "output": null},
+          "generics": {},
+          "body": {
+            "Structured": {
+              "locals": {},
+              "body": {
+                "statements": [
+                  {"kind": {"Assign": [{}, {"Global": 0}]}},
+                  {"kind": {"Call": {"call": {"func": {"Builtin": {"ArrayRepeat": {}}}, "args": []}, "dest": {}}}},
+                  {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"TraitMethod": {}}, "generics": {}}}, "args": []}, "dest": {}}}},
+                  {"kind": {"Call": {"call": {"func": {"MysteryOp": {}}, "args": []}, "dest": {}}}},
+                  {"kind": {"Call": {"call": {"func": {"Regular": {"kind": {"Fun": 99}, "generics": {}}}, "args": []}, "dest": {}}}}
+                ]
+              }
+            }
+          }
+        }
+      },
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["init_scale", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": []}}}}}
+    ]
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let ReachGraph g ← trace_reachable(doc, idx, ["fun:0"])
+        assert ¬ g.complete
+        assert g.counts.body_count ≡ 4
+        assert g.counts.intrinsic_count ≡ 1
+        assert g.counts.missing_definition_count ≡ 1
+        assert g.counts.unsupported_reference_count ≡ 2
+        assert g.counts.blocker_count ≡ 3
+        let ReachNode ∪ none missing ← find_node(g, "fun:99")
+        assert missing ≢ null
+
+        if missing ≢ null {
+            assert missing.category ≡ CATEGORY_MISSING_DEFINITION
+            assert missing.is_blocker
+            assert (missing.blocker_reason ⁇ "") ≡ "missing_declaration"
+        }
+    }
+
+    test "isolates unreachable unsupported functions from valid root" {
+        let string raw ← «{
+  "charon_version": "0.1.343",
+  "has_errors": false,
+  "translated": {
+    "type_decls": [],
+    "global_decls": [],
+    "fun_decls": [
+      {"Ok": {"def_id": 0, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["clean", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": []}}}}},
+      {"Ok": {"def_id": 1, "item_meta": {"is_local": true, "opacity": "Transparent", "name": {"Untagged": {"elem": {"Ident": ["bad_dead", 0]}, "parent": null}}}, "signature": {"inputs": [], "output": null}, "generics": {}, "body": {"Structured": {"locals": {}, "body": {"statements": [{"kind": {"Call": {"call": {"func": {"FnPtr": {"Local": 0}}, "args": []}, "dest": {}}}}]}}}}}
+    ]
+  }
+}»
+        let value doc ← parse_doc(raw)
+        let index.DeclIndex idx ← index.build_index(doc)
+        let ReachGraph g ← trace_reachable(doc, idx, ["fun:0"])
+        assert g.complete
+        assert g.counts.body_count ≡ 1
+        assert g.counts.blocker_count ≡ 0
+        assert g.counts.unsupported_reference_count ≡ 0
+    }
+}

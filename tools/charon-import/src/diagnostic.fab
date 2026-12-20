@@ -185,6 +185,48 @@ fn indexed_inspection_to_json(string input, string input_kind, list<string> root
 }
 
 @ public
+fn reach_inspection_to_json(string input, string input_kind, list<string> roots, list<string> resolved_roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, int pointer_width, bool overflow_checks, int fun_decl_count, int type_decl_count, int global_decl_count, int byte_length, int max_depth_seen, string sha256, bool digest_verified, value inventory, value reachability) → string {
+    mut list<value> root_values ← []
+
+    for from roots let root {
+        root_values.append(root ↦ value)
+    }
+
+    mut list<value> resolved_values ← []
+
+    for from resolved_roots let rid {
+        resolved_values.append(rid ↦ value)
+    }
+
+    mut map<string, value> obj ← empty
+    obj["ok"] ← true ↦ value
+    obj["stage"] ← "validate" ↦ value
+    obj["command"] ← "inspect" ↦ value
+    obj["input"] ← input ↦ value
+    obj["input_kind"] ← input_kind ↦ value
+    obj["roots"] ← root_values ↦ value
+    obj["resolved_roots"] ← resolved_values ↦ value
+    obj["dest"] ← dest ↦ value
+    obj["record"] ← optional_string_to_value(record)
+    obj["translation"] ← "not_implemented" ↦ value
+    obj["charon_version"] ← charon_version ↦ value
+    obj["schema_version"] ← optional_string_to_value(schema_version)
+    obj["target"] ← target ↦ value
+    obj["pointer_width"] ← pointer_width ↦ value
+    obj["overflow_checks"] ← overflow_checks ↦ value
+    obj["fun_decl_count"] ← fun_decl_count ↦ value
+    obj["type_decl_count"] ← type_decl_count ↦ value
+    obj["global_decl_count"] ← global_decl_count ↦ value
+    obj["byte_length"] ← byte_length ↦ value
+    obj["max_depth_seen"] ← max_depth_seen ↦ value
+    obj["sha256"] ← sha256 ↦ value
+    obj["digest_verified"] ← digest_verified ↦ value
+    obj["inventory"] ← inventory
+    obj["reachability"] ← reachability
+    return stringify_map(obj)
+}
+
+@ public
 fn write_diagnostic(Diagnostic diag) → void {
     let string line ← diagnostic_to_json(diag)
 

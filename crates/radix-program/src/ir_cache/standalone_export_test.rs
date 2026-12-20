@@ -325,6 +325,7 @@ fn build_and_cache_package(
             profile: profile.clone(),
             providers: Vec::new(),
             transport_reuse: None,
+            frontend_skip: None,
         });
         tables.insert(
             (*source_path).to_owned(),
@@ -350,6 +351,7 @@ fn build_and_cache_package(
             output_collision_checked: true,
             emitted_module_digests,
         },
+        frontend_skip_library_facts: None,
     };
     let outcome = WholePackageBuildOutcome {
         error_count: 0,
