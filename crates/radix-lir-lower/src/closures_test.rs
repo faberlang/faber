@@ -42,6 +42,11 @@ impl RuntimeHost for ArenaHost {
             let al = usize::try_from(align.max(1)).unwrap_or(1);
             return Ok(Some(Scalar::Ptr(memory.alloc_bytes(sz, al))));
         }
+        if import.name == radix_abi::SYMBOL_CALL_ENTER
+            || import.name == radix_abi::SYMBOL_CALL_LEAVE
+        {
+            return Ok(None);
+        }
         Err(TrapKind::ProgramLogic)
     }
 }

@@ -9,8 +9,8 @@ use radix_lir::semantics::{
     eval_int_ovf, eval_int_sat,
 };
 use radix_lir::{
-    BlockId, CANONICAL_PTR_BYTES, Constant, DataId, FuncId, Import, Op, SlotId, Target, Term,
-    TrapKind, ValId, ValidatedLir,
+    AtomicOp, BlockId, CANONICAL_PTR_BYTES, Constant, DataId, FuncId, Import, Op, SlotId, Target,
+    Term, TrapKind, ValId, ValidatedLir,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -575,7 +575,80 @@ fn exec_function(
                         trapped @ Outcome::Trapped { .. } => return Ok(trapped),
                     }
                 }
-                Op::Atomic { .. } => return Err(OracleError::UnsupportedOp("atomic")),
+                Op::Atomic {
+                    op,
+                    addr,
+                    val,
+                    expected,
+                    ordering: _,
+                } => {
+                    let Scalar::Ptr(base) = get(*addr)? else {
+                        return Err(OracleError::TypeMismatch);
+                    };
+                    let eff = narrow_addr(base, ptr_bytes);
+                    match op {
+                        AtomicOp::Load => {
+                            let (res_id, res_ty) = inst.results[0];
+                            let len = usize::try_from(res_ty.byte_size(ptr_bytes)).unwrap_or(0);
+                            let raw = memory.read(eff, len)?;
+                            let v = Scalar::from_le_bytes(res_ty, raw)
+                                .ok_or(OracleError::TypeMismatch)?;
+                            env.insert(res_id, v);
+                        }
+                        AtomicOp::Store => {
+                            let src = val.ok_or(OracleError::TypeMismatch)?;
+                            let raw = get(src)?.to_le_bytes(ptr_bytes);
+                            memory.write(eff, &raw)?;
+                        }
+                        AtomicOp::Add => {
+                            let src = val.ok_or(OracleError::TypeMismatch)?;
+                            let rhs = get(src)?;
+                            let (res_id, res_ty) = inst.results[0];
+                            let len = usize::try_from(res_ty.byte_size(ptr_bytes)).unwrap_or(0);
+                            let raw = memory.read(eff, len)?;
+                            let old = Scalar::from_le_bytes(res_ty, raw)
+                                .ok_or(OracleError::TypeMismatch)?;
+                            let next = match (old, rhs) {
+                                (Scalar::I8(l), Scalar::I8(r)) => Scalar::I8(l.wrapping_add(r)),
+                                (Scalar::I16(l), Scalar::I16(r)) => Scalar::I16(l.wrapping_add(r)),
+                                (Scalar::I32(l), Scalar::I32(r)) => Scalar::I32(l.wrapping_add(r)),
+                                (Scalar::I64(l), Scalar::I64(r)) => Scalar::I64(l.wrapping_add(r)),
+                                (Scalar::I128(l), Scalar::I128(r)) => {
+                                    Scalar::I128(l.wrapping_add(r))
+                                }
+                                _ => return Err(OracleError::TypeMismatch),
+                            };
+                            memory.write(eff, &next.to_le_bytes(ptr_bytes))?;
+                            env.insert(res_id, old);
+                        }
+                        AtomicOp::Exchange => {
+                            let src = val.ok_or(OracleError::TypeMismatch)?;
+                            let next = get(src)?;
+                            let (res_id, res_ty) = inst.results[0];
+                            let len = usize::try_from(res_ty.byte_size(ptr_bytes)).unwrap_or(0);
+                            let raw = memory.read(eff, len)?;
+                            let old = Scalar::from_le_bytes(res_ty, raw)
+                                .ok_or(OracleError::TypeMismatch)?;
+                            memory.write(eff, &next.to_le_bytes(ptr_bytes))?;
+                            env.insert(res_id, old);
+                        }
+                        AtomicOp::CompareExchange => {
+                            let src = val.ok_or(OracleError::TypeMismatch)?;
+                            let exp_id = expected.ok_or(OracleError::TypeMismatch)?;
+                            let next = get(src)?;
+                            let exp = get(exp_id)?;
+                            let (res_id, res_ty) = inst.results[0];
+                            let len = usize::try_from(res_ty.byte_size(ptr_bytes)).unwrap_or(0);
+                            let raw = memory.read(eff, len)?;
+                            let old = Scalar::from_le_bytes(res_ty, raw)
+                                .ok_or(OracleError::TypeMismatch)?;
+                            if old == exp {
+                                memory.write(eff, &next.to_le_bytes(ptr_bytes))?;
+                            }
+                            env.insert(res_id, old);
+                        }
+                    }
+                }
             }
         }
 

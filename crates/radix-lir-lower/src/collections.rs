@@ -752,6 +752,11 @@ impl FnLowerer<'_> {
         )? {
             return Ok(());
         }
+        if matches!(op, MirCollectionOp::Length)
+            && self.try_lower_stepped_length(destination, args, cursor, completed)?
+        {
+            return Ok(());
+        }
         let Some(recv_op) = args.first() else {
             return Err(refuse("runtime-call-collection", &self.name));
         };
@@ -2026,6 +2031,7 @@ impl FnLowerer<'_> {
                         | HandleKind::Rational
                         | HandleKind::Complex
                         | HandleKind::Interval
+                        | HandleKind::AtomicCell
                 )
         ) || matches!(repr, ValueRepr::Scalar(s) if s.ty == Ty::I128)
     }

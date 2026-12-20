@@ -2012,8 +2012,8 @@ fn word_division_and_remainder_parity() {
 #[test]
 fn remaining_classified_refusals() {
     use radix_mir::{
-        MirClosureEnvironment, MirClosureEnvironmentId, MirDeviceBlockOp, MirEligibilityScopeOp,
-        MirIntrinsic, MirProvider, MirProviderKind, MirRuntimeCall, MirShapeExpr,
+        MirClosureEnvironment, MirClosureEnvironmentId, MirDeviceBlockOp, MirIntrinsic,
+        MirProvider, MirProviderKind, MirRuntimeCall, MirShapeExpr,
     };
     let mut types = TypeTable::new();
     let int = MirType::semantic(types.primitive(Primitive::Int));
@@ -2377,18 +2377,6 @@ fn remaining_classified_refusals() {
             "runtime-call-type-check",
         ),
         (
-            MirIntrinsic::Atomic(radix_mir::MirAtomicOp::Load),
-            vec![MirOperand::Place(place(2))],
-            u32ty,
-            "runtime-call-atomic",
-        ),
-        (
-            MirIntrinsic::Suspend,
-            vec![MirOperand::Place(place(2))],
-            int,
-            "runtime-call-suspend",
-        ),
-        (
             MirIntrinsic::ShapedCompare(radix_mir::MirShapedCompare {
                 op: radix_types::shaped_compare::ShapedCompareOp::Below,
                 family: radix_types::shaped_compare::ShapedFamily::Tensor,
@@ -2440,15 +2428,6 @@ fn remaining_classified_refusals() {
             "runtime-call-thread",
         ),
         (
-            MirIntrinsic::CursorStream(radix_mir::MirCursorStream {
-                callee: radix_hir::DefId(999),
-                stepped: false,
-            }),
-            vec![],
-            array,
-            "runtime-call-cursor",
-        ),
-        (
             MirIntrinsic::Gradient(radix_mir::MirGradientOp::Zero),
             vec![MirOperand::Place(place(2))],
             void,
@@ -2471,12 +2450,6 @@ fn remaining_classified_refusals() {
             vec![],
             void,
             "runtime-call-device",
-        ),
-        (
-            MirIntrinsic::EligibilityScope(MirEligibilityScopeOp::Enter),
-            vec![],
-            void,
-            "runtime-call-eligibility",
         ),
         (
             MirIntrinsic::TensorShapeSize(MirShapeExpr::Literal(2)),

@@ -764,6 +764,14 @@ impl FnLowerer<'_> {
                 cursor,
                 completed,
             ),
+            MirIntrinsic::Suspend => self.lower_suspend(destination, &call.args, cursor, completed),
+            MirIntrinsic::CursorStream(stream) => {
+                self.lower_cursor_stream(destination, stream, &call.args, cursor, completed)
+            }
+            MirIntrinsic::EligibilityScope(op) => self.lower_eligibility_scope(*op, cursor),
+            MirIntrinsic::Atomic(op) => {
+                self.lower_atomic(destination, *op, &call.args, cursor, completed)
+            }
             other => Err(refuse(intrinsic_family(other), &self.name)),
         }
     }

@@ -13,27 +13,30 @@ pub(crate) use radix_abi::{
     ARRAY_RANGE_TAKE as RT_ARRAY_RANGE_TAKE, ARRAY_RANGE_TAKE_LAST as RT_ARRAY_RANGE_TAKE_LAST,
 };
 use radix_abi::{
-    SYMBOL_ARENA_ALLOC, SYMBOL_ARGUMENTS, SYMBOL_ARRAY_APPEND_IMM, SYMBOL_ARRAY_COMPARE,
+    SYMBOL_ARENA_ALLOC, SYMBOL_ARENA_DETACH, SYMBOL_ARENA_ENTER, SYMBOL_ARENA_PROMOTE,
+    SYMBOL_ARENA_RELEASE, SYMBOL_ARGUMENTS, SYMBOL_ARRAY_APPEND_IMM, SYMBOL_ARRAY_COMPARE,
     SYMBOL_ARRAY_CONTAINS, SYMBOL_ARRAY_DUPLICATE, SYMBOL_ARRAY_EXTEND, SYMBOL_ARRAY_GET,
     SYMBOL_ARRAY_IS_EMPTY, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_OPT_OUT,
     SYMBOL_ARRAY_PUSH, SYMBOL_ARRAY_RANGE, SYMBOL_ARRAY_REVERSE, SYMBOL_ARRAY_REVERSE_IN_PLACE,
     SYMBOL_ARRAY_SET, SYMBOL_ARRAY_SORT, SYMBOL_ARRAY_SORT_BY_KEYS, SYMBOL_ARRAY_SUM,
     SYMBOL_ARRAY_SUM_F64, SYMBOL_ASCII_EQ, SYMBOL_ASCII_FROM_TEXT, SYMBOL_ASCII_NE,
-    SYMBOL_BOUNDED_ARRAY_TRAP, SYMBOL_BYTES_FROM_TEXT, SYMBOL_CHAR_CLASS, SYMBOL_CLI_DISPATCH,
-    SYMBOL_CLI_ENTRY_RECORD, SYMBOL_CLI_HELP, SYMBOL_CLI_RECORD_FIELD_ARRAY,
-    SYMBOL_CLI_RECORD_FIELD_BITS, SYMBOL_CLI_RECORD_FIELD_BYTES, SYMBOL_CLI_RECORD_FIELD_OPT_BITS,
-    SYMBOL_CLI_RECORD_FIELD_OPT_TAG, SYMBOL_CLI_RECORD_FIELD_TAG, SYMBOL_CLI_SUBCOMMAND_RECORD,
+    SYMBOL_BOUNDED_ARRAY_TRAP, SYMBOL_BYTES_FROM_TEXT, SYMBOL_CALL_ENTER, SYMBOL_CALL_LEAVE,
+    SYMBOL_CHAR_CLASS, SYMBOL_CLI_DISPATCH, SYMBOL_CLI_ENTRY_RECORD, SYMBOL_CLI_HELP,
+    SYMBOL_CLI_RECORD_FIELD_ARRAY, SYMBOL_CLI_RECORD_FIELD_BITS, SYMBOL_CLI_RECORD_FIELD_BYTES,
+    SYMBOL_CLI_RECORD_FIELD_OPT_BITS, SYMBOL_CLI_RECORD_FIELD_OPT_TAG, SYMBOL_CLI_RECORD_FIELD_TAG,
+    SYMBOL_CLI_SUBCOMMAND_RECORD, SYMBOL_ELIGIBILITY_ENTER, SYMBOL_ELIGIBILITY_EXIT,
     SYMBOL_FORMAT_FLOAT_SPEC, SYMBOL_FORMAT_INT_SPEC, SYMBOL_FORMAT_TEXT_SPEC,
     SYMBOL_LAST_REGEX_ERROR, SYMBOL_LEDGER_EQ, SYMBOL_LEDGER_NEW, SYMBOL_LIST_TO_SET,
     SYMBOL_MAP_CONTAINS, SYMBOL_MAP_DELETE, SYMBOL_MAP_DUPLICATE, SYMBOL_MAP_EQ, SYMBOL_MAP_GET,
     SYMBOL_MAP_GET_OPT_OUT, SYMBOL_MAP_IS_EMPTY, SYMBOL_MAP_KEYS, SYMBOL_MAP_LENGTH,
     SYMBOL_MAP_NEW, SYMBOL_MAP_PUT, SYMBOL_MAP_TEXT, SYMBOL_MAP_VALUES, SYMBOL_MATCH_END,
     SYMBOL_MATCH_GROUP, SYMBOL_MATCH_NAMED, SYMBOL_MATCH_START, SYMBOL_MATCH_TEXT,
-    SYMBOL_PARSE_STATUS, SYMBOL_POW_F64, SYMBOL_PROVIDER_CALL, SYMBOL_PROVIDER_CALL_F64_OR,
-    SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR, SYMBOL_PROVIDER_CALL_TEXT_OR,
-    SYMBOL_READ_ALL, SYMBOL_REGEX_FIND, SYMBOL_REGEX_FIND_ALL, SYMBOL_REGEX_FROM_TEXT,
-    SYMBOL_REGEX_GET_TEXT, SYMBOL_REGEX_LITERAL_1_PTR_TO_PTR, SYMBOL_REGEX_MATCHES,
-    SYMBOL_REGEX_REPLACE, SYMBOL_REGEX_REPLACE_EACH, SYMBOL_REGEX_SPLIT,
+    SYMBOL_PARSE_STATUS, SYMBOL_POW_F64, SYMBOL_PRODUCER_FAIL, SYMBOL_PRODUCER_FINISH,
+    SYMBOL_PRODUCER_NEXT, SYMBOL_PRODUCER_START, SYMBOL_PRODUCER_YIELD, SYMBOL_PROVIDER_CALL,
+    SYMBOL_PROVIDER_CALL_F64_OR, SYMBOL_PROVIDER_CALL_I1_OR, SYMBOL_PROVIDER_CALL_I64_OR,
+    SYMBOL_PROVIDER_CALL_TEXT_OR, SYMBOL_READ_ALL, SYMBOL_REGEX_FIND, SYMBOL_REGEX_FIND_ALL,
+    SYMBOL_REGEX_FROM_TEXT, SYMBOL_REGEX_GET_TEXT, SYMBOL_REGEX_LITERAL_1_PTR_TO_PTR,
+    SYMBOL_REGEX_MATCHES, SYMBOL_REGEX_REPLACE, SYMBOL_REGEX_REPLACE_EACH, SYMBOL_REGEX_SPLIT,
     SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN,
     SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_SET_ADD, SYMBOL_SET_ALGEBRA,
     SYMBOL_SET_CONTAINS, SYMBOL_SET_DELETE, SYMBOL_SET_DUPLICATE, SYMBOL_SET_NEW,
@@ -120,6 +123,8 @@ pub(crate) enum HandleKind {
     Complex,
     /// Opaque runtime-owned integer interval (`range<T>` / `intervallum<T, S>`).
     Interval,
+    /// Pointer to an addressable `atomic<T>` storage cell (`Ty::Ptr`).
+    AtomicCell,
 }
 
 /// Lowering-private representation classification for a MIR type.
@@ -1326,6 +1331,62 @@ impl ImportTable {
     pub(crate) fn parse_status(&mut self) -> ImportId {
         self.intern(SYMBOL_PARSE_STATUS, vec![], vec![Ty::I32])
     }
+
+    pub(crate) fn call_enter(&mut self) -> ImportId {
+        self.intern(SYMBOL_CALL_ENTER, vec![], vec![])
+    }
+
+    pub(crate) fn call_leave(&mut self) -> ImportId {
+        self.intern(SYMBOL_CALL_LEAVE, vec![], vec![])
+    }
+
+    pub(crate) fn arena_enter(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARENA_ENTER, vec![], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn arena_detach(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARENA_DETACH, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn arena_promote(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_ARENA_PROMOTE,
+            vec![Ty::Ptr, Ty::I32, Ty::I64],
+            vec![Ty::I64],
+        )
+    }
+
+    pub(crate) fn arena_release(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARENA_RELEASE, vec![Ty::Ptr], vec![])
+    }
+
+    pub(crate) fn producer_start(&mut self) -> ImportId {
+        self.intern(SYMBOL_PRODUCER_START, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I64])
+    }
+
+    pub(crate) fn producer_next(&mut self) -> ImportId {
+        self.intern(SYMBOL_PRODUCER_NEXT, vec![Ty::I64, Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn producer_yield(&mut self) -> ImportId {
+        self.intern(SYMBOL_PRODUCER_YIELD, vec![Ty::I64], vec![Ty::I8])
+    }
+
+    pub(crate) fn producer_fail(&mut self) -> ImportId {
+        self.intern(SYMBOL_PRODUCER_FAIL, vec![Ty::I64], vec![])
+    }
+
+    pub(crate) fn producer_finish(&mut self) -> ImportId {
+        self.intern(SYMBOL_PRODUCER_FINISH, vec![Ty::I64], vec![])
+    }
+
+    pub(crate) fn eligibility_enter(&mut self) -> ImportId {
+        self.intern(SYMBOL_ELIGIBILITY_ENTER, vec![], vec![])
+    }
+
+    pub(crate) fn eligibility_exit(&mut self) -> ImportId {
+        self.intern(SYMBOL_ELIGIBILITY_EXIT, vec![], vec![])
+    }
 }
 
 /// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.
@@ -1560,8 +1621,24 @@ fn classify_type_id(
         Type::BoundedArray { element, capacity } => {
             classify_bounded_array(ctx, *element, *capacity, context, visiting, channel_handles)
         }
-        Type::Array(elem) | Type::RangedArray { element: elem, .. } => {
+        Type::Array(elem)
+        | Type::RangedArray { element: elem, .. }
+        | Type::Cursor(elem)
+        | Type::AsyncCursor(elem, _) => {
             classify_runtime_array(ctx, *elem, context, visiting, channel_handles)
+        }
+        Type::Promise(inner) => classify_type_id(
+            ctx,
+            *inner,
+            context,
+            visiting,
+            channel_handles,
+            in_aggregate,
+        ),
+        Type::PromiseFailable(_, _) => Ok(ValueRepr::Handle(HandleKind::Closure)),
+        Type::Atomic(elem) => {
+            classify_scalar_type(types, *elem, context)?;
+            Ok(ValueRepr::Handle(HandleKind::AtomicCell))
         }
         Type::Ref(radix_types::SemanticMutability::Immutable, inner) if matches!(types.get(*inner), Type::Array(elem) if matches!(types.get(*elem), Type::Bits(radix_types::BitsWidth::B8))) =>
         {
@@ -1580,9 +1657,7 @@ fn classify_type_id(
         Type::Set(_) => Ok(ValueRepr::Handle(HandleKind::Set)),
         Type::BoundedString { .. } => Ok(ValueRepr::Handle(HandleKind::Text)),
         Type::BoundedAscii { .. } => Ok(ValueRepr::Handle(HandleKind::Ascii)),
-        Type::Func(sig) if !sig.is_async && !sig.is_generator => {
-            Ok(ValueRepr::Handle(HandleKind::Closure))
-        }
+        Type::Func(sig) if !sig.is_generator => Ok(ValueRepr::Handle(HandleKind::Closure)),
         Type::Applied(_, _) => Err(refuse("applied-type", context)),
         _ => Err(refuse("non-scalar-type", context)),
     }
