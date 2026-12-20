@@ -12,9 +12,12 @@ across:
   3. Warning-bearing packages and `--deny-warnings`
   4. Signed `.fab` inputs (`+++ signature` valid, tampered, and malformed)
   5. Concurrent multi-process builds & checks on a shared package store
-  6. Sustained edit loop disk growth tracking + `faber clean --ir-cache` audit
+  6. Sustained edit loop disk growth tracking + `faber cache <status|doctor|gc|clean>` audit
   7. Fault injection (`head.json`, generation manifest, HIR blob, L1 output
      blob/index, L3 wasm fragment, and read-only store)
+  8. Warm-hit write-trace verification (zero cache mutations inside
+     `target/faber/ir/v2/`, reporting L2 staging, output materialization, and
+     phase-counts instrumentation separately)
 
 All executions use isolated temporary `HOME` directories and never modify
 authored repository files or `~/.faber/`.
@@ -1255,11 +1258,25 @@ def _run_section_sustained_edits_and_clean(
 
     settled_bytes = snapshots[-1]["total"] if snapshots else 0
 
-    # Also populate check/ and test/ subtrees before calling clean --ir-cache
+    # Also populate check and test route heads before auditing with `faber cache`.
     _measure_cmd(faber_bin, ["check", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_f)
     _measure_cmd(faber_bin, ["test", "--library-home", str(vendor), str(pkg)], pkg, home_dir, {IR_CACHE_ENV: "1"}, phase_f)
 
-    # Plant unexpected files and symlinks inside cache subtrees to verify clean safety.
+    status_before_res = _measure_cmd(faber_bin, ["cache", "status", "--json", str(pkg)], pkg, home_dir, {}, phase_f)
+    doctor_before_res = _measure_cmd(faber_bin, ["cache", "doctor", "--json", str(pkg)], pkg, home_dir, {}, phase_f)
+    gc_res = _measure_cmd(
+        faber_bin,
+        ["cache", "gc", "--json", str(pkg)],
+        pkg,
+        home_dir,
+        {INTERNAL_MAX_BYTES_ENV: str(max_bytes_override)},
+        phase_f,
+    )
+    status_before = json.loads(status_before_res["stdout"]) if status_before_res["exit_code"] == 0 else {}
+    doctor_before = json.loads(doctor_before_res["stdout"]) if doctor_before_res["exit_code"] == 0 else {}
+    gc_payload = json.loads(gc_res["stdout"]) if gc_res["exit_code"] == 0 else {}
+
+    # Plant unexpected disposable regular files and symlinks inside cache subtrees to verify clean safety.
     outside_sentinel = tmp / "gc_outside_sentinel.txt"
     outside_sentinel.write_text("must-survive-clean", encoding="utf-8")
     frag_root = store / "wasm-fragments"
@@ -1287,27 +1304,19 @@ def _run_section_sustained_edits_and_clean(
     before_clean = _store_breakdown(store)
     before_clean_sources = _snapshot_fab_sources(pkg)
 
-    clean_res = _measure_cmd(faber_bin, ["clean", "--ir-cache", str(pkg)], pkg, home_dir, {}, phase_f)
+    clean_res = _measure_cmd(faber_bin, ["cache", "clean", "--json", str(pkg)], pkg, home_dir, {}, phase_f)
+    clean_payload = json.loads(clean_res["stdout"]) if clean_res["exit_code"] == 0 else {}
     after_clean = _store_breakdown(store)
     after_clean_sources = _snapshot_fab_sources(pkg)
 
-    # Measure leftover cache-owned subtrees excluding intentionally planted unexpected regular files.
-    unexpected_preserved = all(p.is_file() for p in unexpected_paths)
+    # Quiescent `faber cache clean` sweeps all disposable entries (including unexpected regular
+    # files), leaving zero payload bytes while preserving symlinks and external targets.
+    unexpected_swept = all(not p.exists() for p in unexpected_paths)
     symlinks_preserved = all(p.is_symlink() for p in symlink_paths)
     sentinel_intact = outside_sentinel.read_text(encoding="utf-8") == "must-survive-clean"
-    frag_planted = sum(p.stat().st_size for p in unexpected_paths if frag_root in p.parents and p.is_file())
-    out_planted = sum(p.stat().st_size for p in unexpected_paths if (store / "outputs") in p.parents and p.is_file())
     leftover_subtrees: dict[str, int] = {}
-    for k, adj in [
-        ("blobs", 0),
-        ("generations", 0),
-        ("outputs", out_planted),
-        ("wasm_fragments", frag_planted),
-        ("check", 0),
-        ("test", 0),
-        ("head_json", 0),
-    ]:
-        rem = max(0, after_clean[k] - adj)
+    for k in ("blobs", "generations", "outputs", "wasm_fragments", "check", "test", "head_json", "tmp"):
+        rem = after_clean[k]
         if rem > 0:
             leftover_subtrees[k] = rem
 
@@ -1315,16 +1324,22 @@ def _run_section_sustained_edits_and_clean(
     # - multiple real eviction cycles occurred (when iterations >= 6)
     # - peak bytes stayed bounded (<= 1.5x budget to allow transient in-flight fragment/output write)
     # - settled bytes stayed <= max_bytes_override
-    # - clean left zero cache-owned payload bytes across all subtrees
+    # - clean left zero payload bytes across all subtrees
     min_evictions = 3 if iterations >= 6 else 0
     gc_bounded = peak_bytes <= int(max_bytes_override * 1.5) and settled_bytes <= max_bytes_override
     ok = (
-        clean_res["exit_code"] == 0
+        status_before_res["exit_code"] == 0
+        and doctor_before_res["exit_code"] == 0
+        and bool(doctor_before.get("healthy", False))
+        and gc_res["exit_code"] == 0
+        and clean_res["exit_code"] == 0
+        and clean_payload.get("bytes_after") == 0
         and before_clean_sources == after_clean_sources == sources_before
         and evicted_gens >= min_evictions
         and gc_bounded
+        and after_clean["total"] == 0
         and len(leftover_subtrees) == 0
-        and unexpected_preserved
+        and unexpected_swept
         and symlinks_preserved
         and sentinel_intact
     )
@@ -1336,13 +1351,16 @@ def _run_section_sustained_edits_and_clean(
         "settled_bytes": settled_bytes,
         "evicted_generations": evicted_gens,
         "gc_bounded": gc_bounded,
+        "status_before": status_before,
+        "doctor_before": {"healthy": doctor_before.get("healthy"), "error_count": doctor_before.get("error_count")},
+        "gc_result": gc_payload,
         "snapshots": snapshots,
         "before_clean": before_clean,
         "after_clean": after_clean,
         "clean_exit": clean_res["exit_code"],
-        "clean_stdout": clean_res["stdout"].strip(),
+        "clean_result": clean_payload,
         "sources_untouched": before_clean_sources == after_clean_sources == sources_before,
-        "unexpected_preserved": unexpected_preserved,
+        "unexpected_swept": unexpected_swept,
         "symlinks_preserved": symlinks_preserved,
         "sentinel_intact": sentinel_intact,
         "leftover_subtrees": leftover_subtrees,
@@ -1577,6 +1595,181 @@ def _run_section_fault_injection(
     return results, false_hits
 
 
+def _snapshot_tree_stats(root: pathlib.Path) -> dict[str, tuple[int, int, int]]:
+    stats: dict[str, tuple[int, int, int]] = {}
+    if not root.exists():
+        return stats
+    for cur, _dirs, files in os.walk(root):
+        for name in files:
+            fp = pathlib.Path(cur) / name
+            st = fp.lstat()
+            stats[fp.relative_to(root).as_posix()] = (st.st_size, st.st_ino, st.st_mtime_ns)
+    return stats
+
+
+def _set_tree_readonly(root: pathlib.Path) -> list[tuple[pathlib.Path, int]]:
+    saved: list[tuple[pathlib.Path, int]] = []
+    dirs: list[tuple[pathlib.Path, int]] = []
+    files: list[tuple[pathlib.Path, int]] = []
+    for cur, dirnames, filenames in os.walk(root):
+        cur_p = pathlib.Path(cur)
+        dirs.append((cur_p, stat.S_IMODE(cur_p.lstat().st_mode)))
+        for name in filenames:
+            fp = cur_p / name
+            st = fp.lstat()
+            if stat.S_ISREG(st.st_mode):
+                files.append((fp, stat.S_IMODE(st.st_mode)))
+        _ = dirnames
+    for fp, mode in files:
+        saved.append((fp, mode))
+        os.chmod(fp, 0o444)
+    dirs.sort(key=lambda item: len(item[0].parts), reverse=True)
+    for dp, mode in dirs:
+        saved.append((dp, mode))
+        os.chmod(dp, 0o555)
+    return saved
+
+
+def _restore_tree_modes(saved: list[tuple[pathlib.Path, int]]) -> None:
+    dirs = [item for item in saved if item[0].is_dir()]
+    dirs.sort(key=lambda item: len(item[0].parts))
+    for dp, mode in dirs:
+        try:
+            os.chmod(dp, mode)
+        except OSError:
+            pass
+    for fp, mode in saved:
+        try:
+            os.chmod(fp, mode)
+        except OSError:
+            pass
+
+
+def _run_section_warm_hit_write_trace(
+    faber_bin: pathlib.Path,
+    tmp: pathlib.Path,
+    home_dir: pathlib.Path,
+) -> dict[str, Any]:
+    work = tmp / "warm_trace"
+    pkg, vendor, _ = d5._create_synthetic_package(work, module_count=6, fanout=2)
+    store = pkg / CACHE_REL_ROOT
+    phase_f = tmp / "warm_trace_phase.json"
+    out_cold = work / "out_cold"
+    out_ro = work / "out_ro"
+    out_cold.mkdir(parents=True, exist_ok=True)
+    out_ro.mkdir(parents=True, exist_ok=True)
+
+    cold = _measure_cmd(
+        faber_bin,
+        ["build", "-t", "wasm", "--package", "--library-home", str(vendor), "-o", str(out_cold), str(pkg)],
+        pkg,
+        home_dir,
+        {IR_CACHE_ENV: "1"},
+        phase_f,
+    )
+    if cold["exit_code"] != 0:
+        return {"ok": False, "error": f"cold seed failed: {cold['stderr']}"}
+
+    before_stats = _snapshot_tree_stats(store)
+    saved_modes = _set_tree_readonly(store)
+    strace_bin = shutil.which("strace")
+    strace_mutations: int | None = None
+    strace_lines: list[str] = []
+    try:
+        warm_cmd = [
+            str(faber_bin),
+            "build",
+            "-t",
+            "wasm",
+            "--package",
+            "--library-home",
+            str(vendor),
+            "-o",
+            str(out_ro),
+            str(pkg),
+        ]
+        if strace_bin is not None:
+            trace_log = work / "warm.strace"
+            env = os.environ.copy()
+            env["HOME"] = str(home_dir)
+            env[PHASE_COUNTS_ENV] = str(phase_f)
+            env[IR_CACHE_ENV] = "1"
+            env.pop(IR_CACHE_BYPASS_ENV, None)
+            if phase_f.exists():
+                phase_f.unlink()
+            proc = subprocess.run(
+                [
+                    strace_bin,
+                    "-f",
+                    "-e",
+                    "trace=openat,open,creat,rename,renameat,renameat2,unlink,unlinkat,mkdir,mkdirat,fsync,fdatasync",
+                    "-o",
+                    str(trace_log),
+                    *warm_cmd,
+                ],
+                cwd=str(pkg),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=180.0,
+            )
+            phases = json.loads(phase_f.read_text(encoding="utf-8")) if phase_f.is_file() else {}
+            warm = {
+                "exit_code": proc.returncode,
+                "stderr": proc.stderr,
+                "phases": phases,
+            }
+            store_str = str(store)
+            write_flags = ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND")
+            mutating_ops = ("creat(", "rename", "unlink", "mkdir")
+            for line in trace_log.read_text(encoding="utf-8", errors="replace").splitlines():
+                if store_str not in line:
+                    continue
+                if any(op in line for op in mutating_ops) or any(flag in line for flag in write_flags):
+                    strace_lines.append(line)
+            strace_mutations = len(strace_lines)
+        else:
+            warm = _measure_cmd(
+                faber_bin,
+                warm_cmd[1:],
+                pkg,
+                home_dir,
+                {IR_CACHE_ENV: "1"},
+                phase_f,
+            )
+    finally:
+        _restore_tree_modes(saved_modes)
+
+    after_stats = _snapshot_tree_stats(store)
+    metrics = _phase_metrics(warm["phases"])
+    output_bytes = _dir_bytes(out_ro)
+    output_files = _count_files(out_ro)
+    phase_bytes = phase_f.stat().st_size if phase_f.is_file() else 0
+    cache_store_mutations = 0 if before_stats == after_stats else -1
+    if strace_mutations is not None and strace_mutations != 0:
+        cache_store_mutations = strace_mutations
+
+    ok = (
+        warm["exit_code"] == 0
+        and metrics["exact_hits"] == 1
+        and metrics["plugin_launches"] == 0
+        and before_stats == after_stats
+        and (strace_mutations is None or strace_mutations == 0)
+    )
+    return {
+        "ok": ok,
+        "method": "readonly_store+strace" if strace_bin is not None else "readonly_store+stat_snapshot",
+        "warm_exit": warm["exit_code"],
+        "cache_store_mutations": cache_store_mutations,
+        "strace_mutations": strace_mutations,
+        "strace_sample": strace_lines[:10],
+        "output_materialization": {"files": output_files, "bytes": output_bytes},
+        "l2_transport_staging": {"document_writes": metrics["doc_writes"]},
+        "instrumentation": {"phase_counts_bytes": phase_bytes},
+        "metrics": metrics,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--faber", type=pathlib.Path, required=True)
@@ -1603,6 +1796,7 @@ def main(argv: list[str] | None = None) -> int:
         concurrency = _run_section_concurrency(faber_bin, tmp, home_dir)
         sustained = _run_section_sustained_edits_and_clean(faber_bin, tmp, home_dir, args.gc_iterations)
         faults, fh_faults = _run_section_fault_injection(faber_bin, plugin_bin, tmp, home_dir)
+        warm_trace = _run_section_warm_hit_write_trace(faber_bin, tmp, home_dir)
 
     total_false_hits = fh_routes + fh_signed + fh_faults
     report = {
@@ -1611,6 +1805,7 @@ def main(argv: list[str] | None = None) -> int:
         "concurrency": concurrency,
         "sustained_gc_and_clean": sustained,
         "fault_injection": faults,
+        "warm_hit_write_trace": warm_trace,
         "summary": {
             "routes_passed": sum(1 for r in routes if r["ok"]),
             "routes_total": len(routes),
@@ -1620,6 +1815,7 @@ def main(argv: list[str] | None = None) -> int:
             "sustained_gc_and_clean_ok": sustained["ok"],
             "faults_passed": sum(1 for r in faults if r["ok"]),
             "faults_total": len(faults),
+            "warm_hit_write_trace_ok": warm_trace["ok"],
             "false_hits": total_false_hits,
         },
     }
@@ -1636,6 +1832,7 @@ def main(argv: list[str] | None = None) -> int:
         and concurrency["ok"]
         and sustained["ok"]
         and report["summary"]["faults_passed"] == report["summary"]["faults_total"]
+        and warm_trace["ok"]
     )
     return 0 if all_ok else 1
 

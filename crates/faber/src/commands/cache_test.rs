@@ -1,18 +1,64 @@
-//! Unit tests for `clean_ir_cache_at`, wasm fragment trimming, and symlink/unexpected-file safety.
+//! Unit tests for legacy `clean_ir_cache_at`, wasm fragment trimming, and `cache_doctor::audit_cache`.
 
 use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use radix::program::ir_cache::{
-    GenerationStore, MaintenanceError, PINS_DIR_NAME, STORE_RELATIVE_ROOT,
+    ArtifactTier, DerivationKey, EntryMetadata, GenerationManifest, GenerationStore, HirInitMode,
+    LogicalModuleId, MaintenanceError, ModuleArtifactRecord, PINS_DIR_NAME, PackageInstanceId,
+    PayloadEncoding, ProviderCarriageMode, STORE_RELATIVE_ROOT, STORE_V2_RELATIVE_ROOT, Sha256Hex,
+    TierPolicy, TierProfile, V2HeadRoute, V2Store, WASM_FRAG_STAGE_DIR_PREFIX,
 };
 
+use super::cache_doctor::{DoctorSeverity, audit_cache};
 use super::{
     CHECK_DIR_NAME, TEST_DIR_NAME, WASM_FRAGMENTS_DIR_NAME, clean_ir_cache_at,
     measure_wasm_fragments_bytes_if_exists, trim_wasm_fragments_to_budget,
 };
 
 const EMITTER_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn seed_valid_v2_store(package_root: &std::path::Path) -> V2Store {
+    let store = V2Store::for_package(package_root);
+    let pkg = PackageInstanceId::new("doctor_demo", "0.1.0", "root").unwrap();
+    let profile = TierProfile {
+        schema_version: 1,
+        provider_carriage: ProviderCarriageMode::IncludeCarried,
+        policy: TierPolicy::Hir {
+            host_float_widen: false,
+            init_mode: HirInitMode::Eager,
+        },
+    };
+    let (digest, _) = store
+        .publish_blob_bytes(b"(hir valid payload)", PayloadEncoding::Text)
+        .unwrap();
+    let module = LogicalModuleId::new(pkg.clone(), "src/main.fab").unwrap();
+    let record = ModuleArtifactRecord {
+        module: module.clone(),
+        display_name: Some("src/main.fab".to_owned()),
+        tier: ArtifactTier::Hir,
+        profile,
+        derivation_key: DerivationKey::parse("k", Sha256Hex::of_bytes(b"seed").as_str()).unwrap(),
+        payload_digest: digest,
+        metadata_digest: None,
+    };
+    let manifest = GenerationManifest::build(
+        pkg,
+        EntryMetadata {
+            entry_module: Some(module),
+            edition: "balbus".to_owned(),
+            package_kind: Some("bin".to_owned()),
+        },
+        Sha256Hex::of_bytes(b"inputs"),
+        vec![record],
+        Vec::new(),
+    )
+    .unwrap();
+    store
+        .commit_generation_for(&V2HeadRoute::wasm_build(), &manifest)
+        .unwrap();
+    store
+}
 
 #[test]
 fn clean_removes_wasm_fragments_check_and_test_while_preserving_unexpected_and_symlinks() {
@@ -157,6 +203,101 @@ fn trim_wasm_fragments_evicts_oldest_entries_only() {
     assert!(!older.exists());
     assert!(newer.is_file());
     assert_eq!(fs::read(&unexpected).unwrap(), b"keep-me");
-    // Ensure unused store import check stays clean:
     let _ = GenerationStore::new(&store_root);
+}
+
+#[test]
+fn doctor_reports_absent_and_healthy_v2_stores() {
+    let tmp = tempfile::tempdir().unwrap();
+    let absent = audit_cache(tmp.path());
+    assert!(!absent.exists);
+    assert!(absent.healthy);
+    assert_eq!(absent.error_count, 0);
+    assert!(!tmp.path().join(STORE_V2_RELATIVE_ROOT).exists());
+
+    let _store = seed_valid_v2_store(tmp.path());
+    let healthy = audit_cache(tmp.path());
+    assert!(healthy.exists);
+    assert!(healthy.healthy, "findings: {:?}", healthy.findings);
+    assert_eq!(healthy.error_count, 0);
+    assert_eq!(healthy.checked_heads, 1);
+    assert_eq!(healthy.checked_generations, 1);
+    assert_eq!(healthy.checked_blobs, 1);
+}
+
+#[test]
+fn doctor_detects_corrupt_blob_bad_head_orphan_stage_and_bad_budget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = seed_valid_v2_store(tmp.path());
+
+    // Corrupt a real blob file by flipping its final byte.
+    let blobs_dir = store.root().join("blobs");
+    let mut blob_path = None;
+    for shard in fs::read_dir(&blobs_dir).unwrap().flatten() {
+        for entry in fs::read_dir(shard.path()).unwrap().flatten() {
+            blob_path = Some(entry.path());
+        }
+    }
+    let blob_path = blob_path.expect("seeded blob");
+    let mut data = fs::read(&blob_path).unwrap();
+    let last = data.len() - 1;
+    data[last] ^= 0xff;
+    fs::write(&blob_path, data).unwrap();
+
+    // Plant a mismatched route head pointing to a missing generation.
+    fs::write(
+        store.heads_dir().join("check.json"),
+        format!(
+            r#"{{"schema_version":2,"sequence":1,"generation_id":"{}","route":"run"}}"#,
+            EMITTER_SHA
+        ),
+    )
+    .unwrap();
+
+    // Plant corrupt budget-state.json.
+    fs::write(store.root().join("budget-state.json"), b"{not-json").unwrap();
+
+    // Plant an orphaned wasm fragment staging directory (warning, not error).
+    fs::create_dir_all(
+        store
+            .root()
+            .join("tmp")
+            .join(format!("{WASM_FRAG_STAGE_DIR_PREFIX}999-1")),
+    )
+    .unwrap();
+
+    let report = audit_cache(tmp.path());
+    assert!(!report.healthy);
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.area == "blobs" && f.severity == DoctorSeverity::Error),
+        "expected blob error: {:?}",
+        report.findings
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.area == "heads" && f.severity == DoctorSeverity::Error),
+        "expected head error: {:?}",
+        report.findings
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.area == "budget_state" && f.severity == DoctorSeverity::Error),
+        "expected budget_state error: {:?}",
+        report.findings
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.area == "tmp" && f.severity == DoctorSeverity::Warning),
+        "expected orphan stage dir warning: {:?}",
+        report.findings
+    );
 }
