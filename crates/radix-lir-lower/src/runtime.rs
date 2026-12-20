@@ -473,7 +473,14 @@ impl FnLowerer<'_> {
             self.peek_operand_repr(rhs_op, &cursor.block_vals),
         ) {
             (Some(ValueRepr::Handle(k)), _) | (_, Some(ValueRepr::Handle(k)))
-                if matches!(k, HandleKind::Text | HandleKind::Ascii) =>
+                if matches!(
+                    k,
+                    HandleKind::Text
+                        | HandleKind::Ascii
+                        | HandleKind::Map
+                        | HandleKind::Ledger
+                        | HandleKind::Set
+                ) =>
             {
                 k
             }
@@ -536,6 +543,12 @@ impl FnLowerer<'_> {
                 };
                 self.emit_cmp(&mut cursor.insts, pred, ord, zero)
             }
+            (k @ (HandleKind::Map | HandleKind::Ledger | HandleKind::Set), eq_op) => {
+                let Some(res) = self.lower_container_eq(eq_op, k, lp, rp, &mut cursor.insts) else {
+                    return Ok(None);
+                };
+                res
+            }
             _ => return Ok(None),
         };
         Ok(Some((out, dst_info)))
@@ -556,6 +569,12 @@ impl FnLowerer<'_> {
         val: LoweredValue,
         cursor: &mut BlockCursor,
     ) -> Result<ValId, LowerError> {
+        if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
+            return Ok(txt);
+        }
+        if let Some(ptr) = self.try_render_numeric_handle_to_text(&val, cursor) {
+            return Ok(ptr);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,
@@ -610,6 +629,9 @@ impl FnLowerer<'_> {
                 let import = self.imports.text_from_bytes();
                 Ok(self.call_rt_import_val(&mut cursor.insts, import, &[ptr], Ty::Ptr))
             }
+            LoweredValue::Handle { ptr, kind } => self
+                .format_container_handle(ptr, kind, &mut cursor.insts)
+                .ok_or_else(|| refuse("runtime-call-format", &self.name)),
             _ => Err(refuse("runtime-call-format", &self.name)),
         }
     }
@@ -1366,18 +1388,20 @@ impl FnLowerer<'_> {
         let Some(peeled) = peel_aliases(self.mir_ctx, aggregate.ty.semantic_id()) else {
             return Err(refuse("recursive-type-alias", &self.name));
         };
-        let Type::Map(key_ty, val_ty) = self.types.get(peeled) else {
-            return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
+        let (key_ty, val_ty, is_ledger) = match self.types.get(peeled) {
+            Type::Map(k, v) => (*k, *v, false),
+            Type::Ledger(k, v) => (*k, *v, true),
+            _ => return Err(refuse("aggregate-construct-kind-mismatch", &self.name)),
         };
         let key_repr = classify_repr_with_channels(
             self.mir_ctx,
-            MirType::semantic(*key_ty),
+            MirType::semantic(key_ty),
             &self.name,
             self.channel_handles,
         )?;
         let val_repr = classify_repr_with_channels(
             self.mir_ctx,
-            MirType::semantic(*val_ty),
+            MirType::semantic(val_ty),
             &self.name,
             self.channel_handles,
         )?;
@@ -1389,7 +1413,11 @@ impl FnLowerer<'_> {
             &mut cursor.insts,
             Constant::I32(i32::try_from(repr_abi_value_kind(&val_repr)).unwrap_or(0)),
         );
-        let new_imp = self.imports.map_new();
+        let new_imp = if is_ledger {
+            self.imports.ledger_new()
+        } else {
+            self.imports.map_new()
+        };
         let mut handle =
             self.call_rt_import_val(&mut cursor.insts, new_imp, &[k_kind, v_kind], Ty::Ptr);
 
@@ -1422,7 +1450,11 @@ impl FnLowerer<'_> {
             dest,
             LoweredValue::Handle {
                 ptr: handle,
-                kind: HandleKind::Map,
+                kind: if is_ledger {
+                    HandleKind::Ledger
+                } else {
+                    HandleKind::Map
+                },
             },
             cursor,
             completed,

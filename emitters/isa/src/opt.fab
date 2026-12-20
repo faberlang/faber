@@ -2437,16 +2437,34 @@ fn allocate_baseline(lir.LirFunc f) → AllocPlan {
 
     for from f.blocks let b {
         for range 0 ‥ b.param_names.length() let i {
-            val_types[b.param_names[i]] ← b.param_tys[i]
-            val_stack[b.param_names[i]] ← cursor
-            cursor ← cursor + 8
+            let string pty ← b.param_tys[i]
+            val_types[b.param_names[i]] ← pty
+
+            if lir.is_v128_ty(pty) {
+                cursor ← lir.align_up(cursor, 16)
+                val_stack[b.param_names[i]] ← cursor
+                cursor ← cursor + 16
+            }
+            else {
+                val_stack[b.param_names[i]] ← cursor
+                cursor ← cursor + 8
+            }
         }
 
         for from b.insts let inst {
             for range 0 ‥ inst.res_names.length() let i {
-                val_types[inst.res_names[i]] ← inst.res_tys[i]
-                val_stack[inst.res_names[i]] ← cursor
-                cursor ← cursor + 8
+                let string rty ← inst.res_tys[i]
+                val_types[inst.res_names[i]] ← rty
+
+                if lir.is_v128_ty(rty) {
+                    cursor ← lir.align_up(cursor, 16)
+                    val_stack[inst.res_names[i]] ← cursor
+                    cursor ← cursor + 16
+                }
+                else {
+                    val_stack[inst.res_names[i]] ← cursor
+                    cursor ← cursor + 8
+                }
             }
         }
     }
@@ -2812,6 +2830,13 @@ fn allocate_optimized(lir.LirFunc f, list<int> block_order, list<int> reg_pool, 
     mut map<string, int> val_stack ← {}
 
     for from interval_vals let v {
+        if lir.is_v128_ty(val_types[v]) {
+            cursor ← lir.align_up(cursor, 16)
+            val_stack[v] ← cursor
+            cursor ← cursor + 16
+            continue
+        }
+
         let int st ← first_pos[v]
         let int en ← when last_use[v] ≻ st then last_use[v] else st
         mut list<int> next_end ← []

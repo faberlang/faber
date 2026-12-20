@@ -169,7 +169,7 @@ pub use host_lir::{
     HOST_LIR_DISPLAY_NAME, HOST_LIR_PROFILE_CLIF_HOST, HostLirAbiProfile, HostLirCache,
     HostLirCacheError, HostLirCacheKey, HostLirCacheKeyError, HostLirCacheKeyInputs,
     HostLirCachedArtifact, HostLirComputeOutcome, HostLirEndian, HostLirLookupOutcome,
-    HostLirLoweringSettings, HostLirMissReason, HostLirPublishOutcome,
+    HostLirLoweringSettings, HostLirMissReason, HostLirPublishOutcome, HostLirWireFamily,
 };
 pub use host_mir::{
     HOST_MIR_CACHE_SCHEMA_VERSION, HOST_MIR_DISPLAY_NAME, HOST_MIR_PROFILE_PLAIN_HOST,

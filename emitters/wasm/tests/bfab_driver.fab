@@ -128,7 +128,7 @@ fn read_file_text_or_die(string path) → string {
     }
 }
 
-fn format_node_json(ref list<b8> data, bfab.BfabSection sec, bfab.BfabTree tree, int root_id) → string ⇥ bfab.BfabError {
+fn format_node_json(list<b8> data, bfab.BfabSection sec, bfab.BfabTree tree, int root_id) → string ⇥ bfab.BfabError {
     # Iterative post-order/state-machine JSON serializer (safe at depth 1024).
     mut list<string> out ← []
     mut list<int> st_node ← [root_id]

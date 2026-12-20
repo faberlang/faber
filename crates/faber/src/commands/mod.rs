@@ -936,6 +936,14 @@ fn dispatch(command: Command) {
                 );
                 exit_status::exit_usage();
             }
+            if args.internal_lir_canonical
+                && (target != crate::cli::FaberCliTarget::LirDocument || args.cache)
+            {
+                eprintln!(
+                    "error: internal LIR canonical option requires `--target lir` without `--cache`"
+                );
+                exit_status::exit_usage();
+            }
             if args.cache
                 && target != crate::cli::FaberCliTarget::HirDocument
                 && target != crate::cli::FaberCliTarget::AirDocument

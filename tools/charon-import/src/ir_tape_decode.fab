@@ -863,33 +863,134 @@ fn decode_const_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, j
     if raw_mem ≽ 0 {
         let int rm_arr ← unwrap_node(t, raw_mem)
 
-        if json_tape.is_arr(t, rm_arr) and json_tape.arr_len(t, rm_arr) ≡ 16 {
-            let int b0 ← unwrap_node(t, json_tape.arr_get(t, rm_arr, 0))
-            let int prov_n ← unwrap_node(t, json_tape.obj_get(t, b0, "Provenance"))
+        if json_tape.is_arr(t, rm_arr) {
+            let int rm_len ← json_tape.arr_len(t, rm_arr)
 
-            if prov_n ≽ 0 and json_tape.is_obj(t, prov_n) {
-                let int inner_p ← unwrap_node(t, json_tape.obj_get(t, prov_n, "provenance"))
-                let int gp ← unwrap_node(t, json_tape.obj_get(t, inner_p, "Global"))
-                let int gid ← when gp ≽ 0 and json_tape.is_obj(t, gp) then json_tape.as_int(t, json_tape.obj_get(t, gp, "id"), -1) else -1
+            if rm_len ≡ 0 {
+                return ir_decode.IrConstExpr { kind ← "raw_memory", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "RawMemoryEmpty" }
+            }
 
-                if gid ≽ 0 {
-                    mut bool tail_vals ← true
+            if rm_len ≡ 8 or rm_len ≡ 16 {
+                let int b0 ← unwrap_node(t, json_tape.arr_get(t, rm_arr, 0))
+                let int prov_n ← unwrap_node(t, json_tape.obj_get(t, b0, "Provenance"))
+
+                if prov_n ≽ 0 and json_tape.is_obj(t, prov_n) {
+                    let int inner_p ← unwrap_node(t, json_tape.obj_get(t, prov_n, "provenance"))
+                    let int gp ← unwrap_node(t, json_tape.obj_get(t, inner_p, "Global"))
+                    let int gid ← when gp ≽ 0 and json_tape.is_obj(t, gp) then json_tape.as_int(t, json_tape.obj_get(t, gp, "id"), -1) else -1
+
+                    if gid ≽ 0 {
+                        mut bool ok_ptr ← true
+
+                        if rm_len ≡ 16 {
+                            mut int ti ← 8
+
+                            for ∞ while ti ≺ 16 {
+                                let int bt ← unwrap_node(t, json_tape.arr_get(t, rm_arr, ti))
+
+                                if json_tape.obj_get(t, bt, "Value") ≺ 0 {
+                                    ok_ptr ← false
+                                }
+
+                                ti ↑
+                            }
+                        }
+
+                        if ok_ptr {
+                            return ir_decode.IrConstExpr { kind ← "global", lit ← null, global_def_id ← gid, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "RawMemoryPtr" }
+                        }
+                    }
+                }
+            }
+
+            # Array of 16-byte fat pointers (e.g. `&[&str]` promoted static tables).
+            if rm_len ≻ 16 and rm_len % 16 ≡ 0 {
+                mut list<ir_decode.IrConstExpr> ptr_elems ← []
+                mut bool all_fat_ptrs ← true
+                mut int off ← 0
+
+                for ∞ while off ≺ rm_len and all_fat_ptrs {
+                    let int b0 ← unwrap_node(t, json_tape.arr_get(t, rm_arr, off))
+                    let int prov_n ← unwrap_node(t, json_tape.obj_get(t, b0, "Provenance"))
+
+                    if prov_n ≺ 0 or ¬ json_tape.is_obj(t, prov_n) {
+                        all_fat_ptrs ← false
+                        break
+                    }
+
+                    let int inner_p ← unwrap_node(t, json_tape.obj_get(t, prov_n, "provenance"))
+                    let int gp ← unwrap_node(t, json_tape.obj_get(t, inner_p, "Global"))
+                    let int gid ← when gp ≽ 0 and json_tape.is_obj(t, gp) then json_tape.as_int(t, json_tape.obj_get(t, gp, "id"), -1) else -1
+
+                    if gid ≺ 0 {
+                        all_fat_ptrs ← false
+                        break
+                    }
+
                     mut int ti ← 8
 
                     for ∞ while ti ≺ 16 {
-                        let int bt ← unwrap_node(t, json_tape.arr_get(t, rm_arr, ti))
+                        let int bt ← unwrap_node(t, json_tape.arr_get(t, rm_arr, off + ti))
 
                         if json_tape.obj_get(t, bt, "Value") ≺ 0 {
-                            tail_vals ← false
+                            all_fat_ptrs ← false
+                            break
                         }
 
                         ti ↑
                     }
 
-                    if tail_vals {
-                        return ir_decode.IrConstExpr { kind ← "global", lit ← null, global_def_id ← gid, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "RawMemoryPtr" }
+                    if all_fat_ptrs {
+                        ptr_elems.append(ir_decode.IrConstExpr { kind ← "global", lit ← null, global_def_id ← gid, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← null, raw_kind ← "RawMemoryPtr" })
+                    }
+
+                    off ← off + 16
+                }
+
+                if all_fat_ptrs and ptr_elems.length() ≻ 0 {
+                    return ir_decode.IrConstExpr { kind ← "array", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← ptr_elems, ty ← ty, raw_kind ← "RawMemoryPtrArray" }
+                }
+            }
+
+            # Pure byte blob (`Value(u8)` and optional `Uninit` padding bytes, no provenance).
+            mut list<ir_decode.IrConstExpr> byte_elems ← []
+            mut bool all_bytes ← true
+            mut bool saw_uninit ← false
+            mut int cur_b ← json_tape.arr_first(t, rm_arr)
+
+            for ∞ while cur_b ≽ 0 and all_bytes {
+                let int bn ← unwrap_node(t, cur_b)
+
+                if json_tape.is_str(t, bn) and json_tape.as_str(t, bn, "") ≡ "Uninit" {
+                    saw_uninit ← true
+                    let ir_decode.IrScalarLit blit ← ir_decode.IrScalarLit { kind ← "uint", scalar_name ← "u8", text ← "0", bits_text ← "", bool_val ← false, char_code ← 0 }
+                    byte_elems.append(ir_decode.IrConstExpr { kind ← "literal", lit ← blit, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← null, raw_kind ← "Scalar" })
+                }
+                else {
+                    let int bv_n ← json_tape.obj_get(t, bn, "Value")
+
+                    if bv_n ≽ 0 {
+                        let int bv ← json_tape.as_int(t, bv_n, -1)
+
+                        if bv ≽ 0 and bv ≼ 255 {
+                            let ir_decode.IrScalarLit blit ← ir_decode.IrScalarLit { kind ← "uint", scalar_name ← "u8", text ← "§"(bv), bits_text ← "", bool_val ← false, char_code ← 0 }
+                            byte_elems.append(ir_decode.IrConstExpr { kind ← "literal", lit ← blit, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← null, raw_kind ← "Scalar" })
+                        }
+                        else {
+                            all_bytes ← false
+                        }
+                    }
+                    else {
+                        all_bytes ← false
                     }
                 }
+
+                cur_b ← json_tape.elem_next(t, cur_b)
+            }
+
+            if all_bytes and byte_elems.length() ≻ 0 {
+                let string rtag ← when saw_uninit then "RawMemoryBytesUninit" else "RawMemoryBytes"
+                return ir_decode.IrConstExpr { kind ← "raw_memory_bytes", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← byte_elems, ty ← ty, raw_kind ← rtag }
             }
         }
 
@@ -900,6 +1001,14 @@ fn decode_const_inner(mut TapeDecodeCache cache, mut decl_table.DeclTable tbl, j
 
     if fn_ptr ≽ 0 {
         return ir_decode.IrConstExpr { kind ← "fn_ptr", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "FnPtr" }
+    }
+
+    let int fn_def ← json_tape.obj_get(t, kind, "FnDef")
+
+    if fn_def ≽ 0 {
+        let int fk ← json_tape.obj_get(t, fn_def, "kind")
+        let int fid ← when fk ≽ 0 then json_tape.as_int(t, json_tape.obj_get(t, fk, "Fun"), -1) else -1
+        return ir_decode.IrConstExpr { kind ← "fn_ptr", lit ← null, global_def_id ← -1, fun_def_id ← fid, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← "FnDef" }
     }
 
     return ir_decode.IrConstExpr { kind ← "unknown", lit ← null, global_def_id ← -1, fun_def_id ← -1, adt_def_id ← -1, variant_id ← -1, elements ← cache.empty_ces, ty ← ty, raw_kind ← json_tape.obj_first_key(t, kind) }
