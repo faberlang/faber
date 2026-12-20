@@ -1,0 +1,344 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Fast offline verifier for `fixtures/charon/scale/measurements.json` (Issue #465).
+# Checks schema completeness, separated extraction vs inspection metrics, equal
+# budgets across mode comparisons, exact decline diagnostics, forced low-budget
+# stop receipt, size limit (< 256 KiB), zero private paths, and a tiny offline
+# control replay against `tools/charon-import/src/main.fab`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+const int MAX_TRACKED_BYTES = 262144
+
+const string RECEIPT_PATH = "fixtures/charon/scale/measurements.json"
+
+fn die(string message) → never {
+    do {
+        console.warn_line("verify_scale_receipt: FAIL: §"(message))
+    }
+    catch err {
+        let _ ? ← err
+    }
+
+    process.exit_process(1)
+}
+
+fn expect(bool cond, string message) → void {
+    if ¬ cond {
+        die(message)
+    }
+}
+
+fn get_val(value ∪ none obj, string key) → value ∪ none {
+    if obj ≡ null then return null
+
+    return value.get(obj, key)
+}
+
+fn get_str(value ∪ none obj, string key) → string {
+    let value ∪ none v ← get_val(obj, key)
+
+    if v ≡ null then return ""
+
+    do {
+        let string s ↤ v
+        return s
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+fn get_int(value ∪ none obj, string key) → int ∪ none {
+    let value ∪ none v ← get_val(obj, key)
+
+    if v ≡ null then return null
+
+    do {
+        let int n ↤ v
+        return n
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn get_bool(value ∪ none obj, string key) → bool ∪ none {
+    let value ∪ none v ← get_val(obj, key)
+
+    if v ≡ null then return null
+
+    do {
+        let bool b ↤ v
+        return b
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn has_key(value ∪ none obj, string key) → bool {
+    if obj ≡ null then return false
+
+    return value.get(obj, key) ≢ null
+}
+
+fn find_fsh() → string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+    expect(res ≢ null, "could not locate fsh on PATH")
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+    expect(status ≡ 0 and out.length() ≻ 0, "which fsh failed")
+    return out
+}
+
+fn verify_private_paths(string raw) → void {
+    let list<string> forbidden ← ["/Users/", "/home/", "/var/folders/", "lanes/"]
+
+    for from forbidden let needle {
+        expect(¬ raw.contains(needle), "receipt contains forbidden path substring: §"(needle))
+    }
+
+    let string home_dir ← fs.home()
+
+    if home_dir.length() ≻ 1 {
+        expect(¬ raw.contains(home_dir), "receipt contains caller home directory")
+    }
+}
+
+fn verify_toolchain_and_scope(value doc) → void {
+    expect(get_str(doc, "schema_version") ≡ "1", "expected schema_version == 1")
+    expect(get_str(doc, "issue") ≡ "#465", "expected issue == #465")
+    expect(get_str(doc, "epic") ≡ "#430", "expected epic == #430")
+    let value ∪ none tc ← get_val(doc, "toolchain")
+    expect(tc ≢ null, "missing toolchain section")
+    expect(get_str(tc, "charon_version").contains("0.1.343"), "expected charon 0.1.343")
+    expect(get_str(tc, "rustc_toolchain") ≡ "nightly-2026-11-25", "expected rustc_toolchain nightly-2026-11-25")
+    expect(get_str(tc, "target").length() ≻ 0, "missing toolchain.target")
+    let value ∪ none scope ← get_val(doc, "scope")
+    expect(scope ≢ null, "missing scope section")
+    expect(get_str(scope, "repo_revision").length() ≻ 0, "missing scope.repo_revision")
+    expect(get_str(scope, "emitter_crate") ≡ "crates/radix-hir-faber", "expected emitter_crate crates/radix-hir-faber")
+    expect(get_str(scope, "control_crate") ≡ "fixtures/charon/scalar", "expected control_crate fixtures/charon/scalar")
+    let bool bulk_committed ← get_bool(scope, "bulk_outputs_committed") ⁇ true
+    expect(¬ bulk_committed, "bulk_outputs_committed must be false")
+}
+
+fn verify_run_shape(value run, string ctx) → void {
+    let value ∪ none ext ← get_val(run, "extraction")
+    let value ∪ none st ← get_val(run, "structure")
+    let value ∪ none insp ← get_val(run, "inspection")
+    expect(ext ≢ null, "§: missing extraction section"(ctx))
+    expect(st ≢ null, "§: missing structure section"(ctx))
+    expect(insp ≢ null, "§: missing inspection section"(ctx))
+    expect(get_str(ext, "stop_reason").length() ≻ 0, "§: missing extraction.stop_reason"(ctx))
+    expect(get_bool(ext, "usable") ≢ null, "§: missing extraction.usable"(ctx))
+    expect(get_int(ext, "wall_time_ms") ≢ null, "§: missing extraction.wall_time_ms"(ctx))
+    expect(get_int(ext, "peak_rss_bytes") ≢ null, "§: missing extraction.peak_rss_bytes"(ctx))
+    expect(get_int(ext, "output_bytes") ≢ null, "§: missing extraction.output_bytes"(ctx))
+    expect(get_str(ext, "cache_state").length() ≻ 0, "§: missing extraction.cache_state"(ctx))
+    expect(has_key(ext, "flags"), "§: missing extraction.flags"(ctx))
+    expect(get_int(st, "fun_decl_count") ≢ null, "§: missing structure.fun_decl_count"(ctx))
+    expect(get_int(st, "ok_fun_count") ≢ null, "§: missing structure.ok_fun_count"(ctx))
+    expect(get_int(st, "err_fun_count") ≢ null, "§: missing structure.err_fun_count"(ctx))
+    expect(get_int(st, "type_decl_count") ≢ null, "§: missing structure.type_decl_count"(ctx))
+    expect(get_int(st, "global_decl_count") ≢ null, "§: missing structure.global_decl_count"(ctx))
+    expect(get_int(st, "local_body_count") ≢ null, "§: missing structure.local_body_count"(ctx))
+    expect(get_int(st, "opaque_body_count") ≢ null, "§: missing structure.opaque_body_count"(ctx))
+    expect(get_int(st, "statement_count") ≢ null, "§: missing structure.statement_count"(ctx))
+    expect(get_bool(insp, "invoked") ≢ null, "§: missing inspection.invoked"(ctx))
+    expect(get_str(insp, "status").length() ≻ 0, "§: missing inspection.status"(ctx))
+    expect(get_int(insp, "input_bytes") ≢ null, "§: missing inspection.input_bytes"(ctx))
+}
+
+fn verify_run_mode_semantics(value run, string suite_id, string mode, string cache) → void {
+    let string ctx ← "§/§/§"(suite_id, cache, mode)
+    verify_run_shape(run, ctx)
+    let value ∪ none ext ← get_val(run, "extraction")
+    let value ∪ none st ← get_val(run, "structure")
+    let value ∪ none insp ← get_val(run, "inspection")
+    expect(get_str(ext, "stop_reason") ≡ "completed", "§: expected extraction completed"(ctx))
+    expect(get_bool(ext, "usable") ⁇ false, "§: expected extraction usable=true"(ctx))
+
+    if mode ≡ "ullbc" {
+        expect(get_int(st, "block_count") ≢ null, "§: expected ULLBC block_count"(ctx))
+    }
+    else {
+        expect(get_int(st, "loop_count") ≢ null, "§: expected structured loop_count"(ctx))
+    }
+
+    if suite_id ≡ "radix_hir_faber_large_api" {
+        expect(get_str(insp, "status") ≡ "declined", "§: expected importer decline on >64 MiB input"(ctx))
+        expect(get_str(insp, "decline_stage") ≡ "intake", "§: expected stage=intake"(ctx))
+        expect(get_str(insp, "decline_reason") ≡ "file_too_large", "§: expected reason=file_too_large"(ctx))
+    }
+    elif mode ≡ "ullbc" {
+        expect(get_str(insp, "status") ≡ "declined", "§: expected importer decline on ULLBC"(ctx))
+        expect(get_str(insp, "decline_stage") ≡ "validate", "§: expected stage=validate"(ctx))
+        expect(get_str(insp, "decline_reason") ≡ "unstructured_llbc_unsupported", "§: expected reason=unstructured_llbc_unsupported"(ctx))
+    }
+    else {
+        expect(get_str(insp, "status") ≡ "accepted", "§: expected importer acceptance"(ctx))
+        expect(get_int(insp, "wall_time_ms") ≢ null, "§: expected inspection wall_time_ms"(ctx))
+        expect(get_int(insp, "peak_rss_bytes") ≢ null, "§: expected inspection peak_rss_bytes"(ctx))
+    }
+}
+
+fn verify_budgets_equal(value a, value b, string ctx) → void {
+    let value ∪ none ba ← get_val(get_val(a, "extraction"), "budgets")
+    let value ∪ none bb ← get_val(get_val(b, "extraction"), "budgets")
+    expect(get_int(ba, "max_wall_ms") ≡ get_int(bb, "max_wall_ms"), "§: mismatched extract max_wall_ms"(ctx))
+    expect(get_int(ba, "max_rss_bytes") ≡ get_int(bb, "max_rss_bytes"), "§: mismatched extract max_rss_bytes"(ctx))
+    expect(get_int(ba, "max_output_bytes") ≡ get_int(bb, "max_output_bytes"), "§: mismatched extract max_output_bytes"(ctx))
+    let value ∪ none ia ← get_val(get_val(a, "inspection"), "budgets")
+    let value ∪ none ib ← get_val(get_val(b, "inspection"), "budgets")
+    expect(get_int(ia, "max_bytes") ≡ get_int(ib, "max_bytes"), "§: mismatched inspect max_bytes"(ctx))
+    expect(get_int(ia, "max_depth") ≡ get_int(ib, "max_depth"), "§: mismatched inspect max_depth"(ctx))
+}
+
+fn verify_suite_triad(list<value> runs, string suite_id, string cache) → void {
+    let list<string> needed ← ["default_structured", "no_code_duplication", "ullbc"]
+    mut value ∪ none baseline ← null
+    mut int found ← 0
+
+    for from needed let mode {
+        mut bool matched ← false
+
+        for from runs let run {
+            if get_str(run, "suite_id") ≡ suite_id and get_str(run, "cache_state") ≡ cache and get_str(run, "mode") ≡ mode {
+                verify_run_mode_semantics(run, suite_id, mode, cache)
+
+                if baseline ≡ null {
+                    baseline ← run
+                }
+                else {
+                    verify_budgets_equal(baseline, run, "§/§"(suite_id, mode))
+                }
+
+                matched ← true
+                found ← found + 1
+                break
+            }
+        }
+
+        expect(matched, "missing run: § / § / §"(suite_id, cache, mode))
+    }
+
+    expect(found ≡ 3, "expected 3 modes for § / §"(suite_id, cache))
+}
+
+fn verify_cold_run(list<value> runs, string suite_id) → void {
+    mut bool matched ← false
+
+    for from runs let run {
+        if get_str(run, "suite_id") ≡ suite_id and get_str(run, "cache_state") ≡ "cold" and get_str(run, "mode") ≡ "default_structured" {
+            verify_run_mode_semantics(run, suite_id, "default_structured", "cold")
+            matched ← true
+            break
+        }
+    }
+
+    expect(matched, "missing cold baseline run for §"(suite_id))
+}
+
+fn verify_forced_stop(value doc) → void {
+    let value ∪ none fs_run ← get_val(doc, "forced_stop")
+    expect(fs_run ≢ null, "missing forced_stop receipt")
+    let value ∪ none ext ← get_val(fs_run, "extraction")
+    let value ∪ none insp ← get_val(fs_run, "inspection")
+    expect(get_str(ext, "stop_reason") ≡ "output_size_limit", "expected forced_stop stop_reason=output_size_limit")
+    expect(¬ (get_bool(ext, "usable") ⁇ true), "expected forced_stop usable=false")
+    expect(¬ (get_bool(ext, "retry_performed") ⁇ true), "expected forced_stop retry_performed=false")
+    expect(get_bool(ext, "group_cleaned") ⁇ false, "expected forced_stop group_cleaned=true")
+    expect(get_bool(ext, "marker_present") ⁇ false, "expected forced_stop marker_present=true")
+    expect(¬ (get_bool(insp, "invoked") ⁇ true), "expected forced_stop inspection.invoked=false")
+}
+
+fn verify_recommendation(value doc) → void {
+    let value ∪ none rec ← get_val(doc, "recommendation")
+    expect(rec ≢ null, "missing recommendation section")
+    expect(get_str(rec, "default_mode") ≡ "default_structured", "expected recommendation.default_mode=default_structured")
+    expect(get_str(rec, "summary").length() ≻ 20, "recommendation.summary is too short")
+    let value ∪ none rationale ← get_val(rec, "rationale")
+    expect(rationale ≢ null, "missing recommendation.rationale")
+}
+
+fn verify_offline_control(string fsh_bin) → void {
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon_scale_verify_§"(process.pid())])
+    let string tight_dest ← fs.join([tmp_dir, "tight_dest"])
+    let string ok_dest ← fs.join([tmp_dir, "ok_dest"])
+    let value tight_res ← process.capture([fsh_bin, "tools/charon-import/src/main.fab", "inspect", "--input", "fixtures/charon/scalar/scalar.llbc.json", "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", tight_dest, "--max-bytes", "1024"]) ⊥ null
+    expect(tight_res ≢ null, "failed to invoke charon-import tight control")
+    expect(value.get(tight_res, "status") ↦ int ⊥ -1 ≡ 65, "expected tight --max-bytes control exit 65")
+    let string tight_err ← value.get(tight_res, "stderr") ↦ string ⊥ ""
+    expect(tight_err.contains("file_too_large"), "expected file_too_large in tight control stderr")
+    let value ok_res ← process.capture([fsh_bin, "tools/charon-import/src/main.fab", "inspect", "--input", "fixtures/charon/scalar/scalar.llbc.json", "--root", "charon_scalar_fixture::add_pair", "--root", "charon_scalar_fixture::clamp_u8", "--dest", ok_dest, "--max-bytes", "67108864"]) ⊥ null
+    expect(ok_res ≢ null, "failed to invoke charon-import ok control")
+    expect(value.get(ok_res, "status") ↦ int ⊥ -1 ≡ 0, "expected ok control exit 0")
+    let string ok_out ← value.get(ok_res, "stdout") ↦ string ⊥ ""
+    expect(ok_out.contains(«"ok":true»), "expected ok:true in control stdout")
+    expect(¬ fs.exists(tight_dest) and ¬ fs.exists(ok_dest), "inspect must not create --dest")
+}
+
+main {
+    expect(fs.exists(RECEIPT_PATH), "missing §"(RECEIPT_PATH))
+    let int byte_len ← fs.byte_length(RECEIPT_PATH) ⊥ -1
+    expect(byte_len ≻ 0 and byte_len ≺ MAX_TRACKED_BYTES, "receipt size § outside (0, §)"(byte_len, MAX_TRACKED_BYTES))
+    let string raw ← fs.read_file<string>(RECEIPT_PATH) ⊥ ""
+    expect(raw.length() ≻ 0, "failed to read §"(RECEIPT_PATH))
+    verify_private_paths(raw)
+    mut value ∪ none parsed ← null
+
+    do {
+        let json doc ← json_codec.parse(raw)
+        parsed ← doc ↦ value
+    }
+    catch err {
+        die("invalid JSON in §: §"(RECEIPT_PATH, err))
+    }
+
+    expect(parsed ≢ null, "parsed receipt is null")
+    verify_toolchain_and_scope(parsed)
+    let value ∪ none runs_val ← get_val(parsed, "runs")
+    expect(runs_val ≢ null, "missing runs array")
+    mut list<value> runs ← []
+
+    do {
+        runs ↤ runs_val
+    }
+    catch err {
+        let _ ? ← err
+        die("runs must be a JSON array")
+    }
+
+    verify_cold_run(runs, "scalar_control")
+    verify_suite_triad(runs, "scalar_control", "warm")
+    verify_cold_run(runs, "radix_hir_faber_small_api")
+    verify_suite_triad(runs, "radix_hir_faber_small_api", "warm")
+    verify_suite_triad(runs, "radix_hir_faber_large_api", "warm")
+    verify_forced_stop(parsed)
+    verify_recommendation(parsed)
+    let string fsh_bin ← find_fsh()
+    verify_offline_control(fsh_bin)
+
+    do {
+        console.write_line("verify_scale_receipt: PASS (§ bytes, § runs + forced_stop + offline control)"(byte_len, runs.length()))
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
