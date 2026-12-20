@@ -579,6 +579,8 @@ fn values_and_dynamic_handle_packed_bytes_without_expansion() {
         );
         let as_ints = __faber_clif_v1_dyn_list_convert(a, boxed_packed, TAG_INT, std::ptr::null());
         assert_eq!(list_ref(as_ints).items[2], (TAG_INT, 128));
+        let as_bits = __faber_clif_v1_dyn_list_convert(a, boxed_packed, TAG_BITS, std::ptr::null());
+        assert_eq!(list_ref(as_bits).items[2], (TAG_BITS, 128));
     }
 }
 
@@ -600,6 +602,14 @@ fn codec_interop_with_text_bits_complex_inf_and_pages() {
             0x0102_0304
         );
         assert_eq!(PARSE_STATUS.load(Ordering::Relaxed), 0);
+        // Oversized byte_count clamps cleanly instead of shifting >= 64.
+        let clamped = __faber_clif_v1_bits_small_to_packed_b8(a, 0x0102_0304_0506_0708, 12, 1);
+        assert_eq!(read_bytes(clamped), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(
+            __faber_clif_v1_bits_small_from_packed_b8(a, clamped, 12, 1),
+            0
+        );
+        assert_eq!(PARSE_STATUS.load(Ordering::Relaxed), 1);
 
         let mut wide_slot = [0u64; 3]; // header + 2 limbs for bits[128]
         let wide_ptr = wide_slot.as_mut_ptr().cast::<u8>();

@@ -425,7 +425,7 @@ pub extern "C" fn __faber_clif_v1_bits_small_to_packed_b8(
     byte_count: i64,
     big_endian: i8,
 ) -> *mut PackedByteList {
-    let n = usize::try_from(byte_count).unwrap_or(0);
+    let n = usize::try_from(byte_count).unwrap_or(0).min(8);
     let raw = value as u64;
     let mut bytes = Vec::with_capacity(n);
     for idx in 0..n {
@@ -463,7 +463,7 @@ pub extern "C" fn __faber_clif_v1_bits_small_from_packed_b8(
 ) -> i64 {
     let n = usize::try_from(byte_count).unwrap_or(0);
     let bytes = unsafe { packed_ref(list) }.items.as_slice();
-    if bytes.len() != n {
+    if n > 8 || bytes.len() != n {
         PARSE_STATUS.store(1, Ordering::Relaxed);
         return 0;
     }

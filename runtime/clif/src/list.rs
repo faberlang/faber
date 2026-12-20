@@ -395,6 +395,8 @@ impl ByteListView<'_> {
     }
 
     /// Materialize a reversed or sorted packed byte list (1 B/byte), leaving the backing unchanged.
+    ///
+    /// Callers guarantee `List`/`Window` carriers hold `b8` cells; payloads narrow to their low byte.
     pub(crate) fn ordered_copy_packed(
         &self,
         arena: *const Arena,
@@ -431,6 +433,8 @@ impl ByteListView<'_> {
     }
 
     /// Materialize the clamped half-open range into a packed byte list (1 B/byte).
+    ///
+    /// Callers guarantee `List`/`Window` carriers hold `b8` cells; payloads narrow to their low byte.
     pub(crate) fn slice_packed(
         &self,
         arena: *const Arena,
@@ -710,6 +714,8 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_list_sorted_packed(
 }
 
 /// Materialize a byte-list carrier with one byte appended into a packed byte list.
+///
+/// Callers guarantee `List`/`Window` carriers hold `b8` cells; payloads narrow to their low byte.
 ///
 /// # Safety
 /// `kind` and `handle` must identify a live immutable byte-list backing.

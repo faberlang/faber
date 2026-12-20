@@ -253,6 +253,7 @@ unsafe fn convert_dyn_list_item(target: i32, tag: i32, bits: i64, name: *const u
         }
         TAG_FLOAT32 if tag == TAG_INT => Some(narrow_int_to_f32_carrier(bits)),
         TAG_BOOL if tag == TAG_BOOL => Some(bits),
+        TAG_BITS if tag == TAG_BITS => Some(bits),
         TAG_TEXT if tag == TAG_TEXT => Some(bits),
         TAG_CHAR if tag == TAG_CHAR => Some(bits),
         TAG_STRUCT if tag == TAG_STRUCT && !name.is_null() => {
