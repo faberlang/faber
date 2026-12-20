@@ -500,6 +500,57 @@ impl TransportReuseSession {
         self.comptime_plan = Some(plan);
     }
 
+    /// Whether attempting per-module L2 transport reuse before encoding can pay off for this
+    /// package.
+    ///
+    /// Returns `false` when no baseline generation is pinned or when the package has at most one
+    /// module (where an exact-hit miss already showed the sole module cannot match unmodified).
+    #[must_use]
+    pub(super) const fn can_attempt_reuse_for_package(&self, module_count: usize) -> bool {
+        self.baseline.is_some() && module_count > 1
+    }
+
+    /// Build [`TransportReuseEvidence`] directly from pre-widening wire digests computed while
+    /// preparing the module's single [`radix::module::hir::HirArtifact`].
+    pub(super) fn build_module_evidence_from_wire_digests(
+        &self,
+        source_path: &str,
+        omitted_providers: &BTreeSet<String>,
+        local_edges: BTreeMap<String, String>,
+        external_providers: Vec<PersistedProviderBinding>,
+        own_unit_hex: &str,
+        retained_provider_closure_hex: &str,
+    ) -> Option<TransportReuseEvidence> {
+        let relative_path = portable_relative_path(source_path);
+        let own_unit_digest =
+            Sha256Hex::parse("transport_reuse.own_unit_digest", own_unit_hex).ok()?;
+        let retained_provider_closure_digest = Sha256Hex::parse(
+            "transport_reuse.retained_provider_closure_digest",
+            retained_provider_closure_hex,
+        )
+        .ok()?;
+        let key = TransportReuseKey {
+            schema_version: radix::program::ir_cache::TRANSPORT_REUSE_SCHEMA_VERSION,
+            encoding: self.encoding,
+            tier: ArtifactTier::Hir,
+            hir_schema_version: self.hir_schema_version,
+            wire_shape_hash: self.wire_shape_hash,
+            host_float_widen: self.host_float_widen,
+            init_mode: self.init_mode,
+            supports_rational: self.supports_rational,
+            policy_digest: self.policy_digest.clone(),
+            carriage_mode: self.carriage_mode,
+            omitted_providers: omitted_providers.clone(),
+            source_path: source_path.to_owned(),
+            relative_path,
+            local_edges,
+            external_providers,
+            own_unit_digest,
+            retained_provider_closure_digest,
+        };
+        TransportReuseEvidence::build(key).ok()
+    }
+
     /// Compute complete [`TransportReuseEvidence`] for one freshly analyzed module.
     pub(super) fn compute_module_evidence(
         &mut self,
@@ -2748,8 +2799,28 @@ pub(super) fn package_instance_id_for_input(input: &Path) -> Option<PackageInsta
 /// Output collisions are checked for ALL nodes (fresh and skipped). Any missing evidence, policy
 /// mismatch, unsupported construct, warning, or fallback forces clean full analysis.
 #[cfg(feature = "hir-fhir")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn try_analyze_with_frontend_skip(
     ctx: &ExactHitContext<'_>,
+) -> Result<FrontendSkipLookup, Failure> {
+    try_analyze_with_frontend_skip_inner(ctx, true)
+}
+
+/// Variant called immediately after [`try_serve_exact_hit_or_output`] returned `Miss`.
+///
+/// A single-module baseline cannot skip its sole module after an exact-hit miss, so return
+/// `Fallback` before loading replay/template/device records or parsing/analyzing the file.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn try_analyze_with_frontend_skip_after_exact_miss(
+    ctx: &ExactHitContext<'_>,
+) -> Result<FrontendSkipLookup, Failure> {
+    try_analyze_with_frontend_skip_inner(ctx, false)
+}
+
+#[cfg(feature = "hir-fhir")]
+fn try_analyze_with_frontend_skip_inner(
+    ctx: &ExactHitContext<'_>,
+    allow_single_module: bool,
 ) -> Result<FrontendSkipLookup, Failure> {
     if !is_v1_route_candidate(ctx.target, ctx.package_mode, false, false, false, false)
         || !ctx.caps.package_omit_local_providers
@@ -2829,6 +2900,19 @@ pub(super) fn try_analyze_with_frontend_skip(
             reason: "no compatible pinned baseline generation".to_owned(),
         });
     };
+    if !allow_single_module
+        && baseline_meta
+            .admission_record
+            .manifest_metadata
+            .modules
+            .len()
+            <= 1
+    {
+        drop(baseline_meta);
+        return Ok(FrontendSkipLookup::Fallback {
+            reason: "single-module package cannot skip on exact miss".to_owned(),
+        });
+    }
     let record = &baseline_meta.admission_record;
     let baseline_replay = match load_diagnostic_replay_record(&baseline_meta.pinned, record) {
         Ok(replay) => replay,

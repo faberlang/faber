@@ -1760,7 +1760,7 @@ fn emit_with_artifact(
                             && caps.package_omit_local_providers
                             && super::ir_cache_driver::is_hir_only_capabilities(&caps)
                         {
-                            super::ir_cache_driver::try_analyze_with_frontend_skip(
+                            super::ir_cache_driver::try_analyze_with_frontend_skip_after_exact_miss(
                                 &super::ir_cache_driver::ExactHitContext {
                                     input,
                                     target,

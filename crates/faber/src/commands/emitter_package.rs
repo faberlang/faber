@@ -1932,21 +1932,31 @@ fn prepare_with_options_inner(
             }
         } else if hir || !supports_rational {
             let mut reused_from_cache = false;
-            if hir
-                && warning_free
-                && !local_edges_ambiguous
+            let omitted_spellings: Option<BTreeSet<String>> =
+                if hir && warning_free && !local_edges_ambiguous && transport_reuse.is_some() {
+                    Some(
+                        local_selection
+                            .as_ref()
+                            .and_then(|sel| sel.omittable_spellings(&source))
+                            .map(|spellings| spellings.keys().cloned().collect())
+                            .unwrap_or_default(),
+                    )
+                } else {
+                    None
+                };
+            let attempt_pre_encode_reuse = omitted_spellings.is_some()
+                && transport_reuse.as_deref().is_some_and(|session| {
+                    session.can_attempt_reuse_for_package(package.nodes.len())
+                });
+            if attempt_pre_encode_reuse
+                && let Some(omitted_spellings) = omitted_spellings.as_ref()
                 && let Some(session) = transport_reuse.as_deref_mut()
             {
-                let omitted_spellings: BTreeSet<String> = local_selection
-                    .as_ref()
-                    .and_then(|sel| sel.omittable_spellings(&source))
-                    .map(|spellings| spellings.keys().cloned().collect())
-                    .unwrap_or_default();
                 let evidence = session.compute_module_evidence(
                     &source,
                     &node.analysis,
-                    &omitted_spellings,
-                    local_edges_map,
+                    omitted_spellings,
+                    local_edges_map.clone(),
                     persisted_providers.clone(),
                 );
                 if let Some(evidence) = evidence {
@@ -1977,14 +1987,58 @@ fn prepare_with_options_inner(
             }
             if !reused_from_cache {
                 let prepared_text = {
-                    let prepared = prepare_package_module_hir_with_layout(
-                        &source,
-                        &node.analysis,
-                        &config,
-                        host_float_widen,
-                        local_selection.as_ref(),
-                        hir_layout,
-                    )?;
+                    let needs_single_pass_digests = module_transport_reuse.is_none()
+                        && omitted_spellings.is_some()
+                        && matches!(
+                            hir_layout,
+                            PackageHirLayout::Pretty | PackageHirLayout::Compact
+                        );
+                    let prepared = if needs_single_pass_digests
+                        && let Some(omitted_ref) = omitted_spellings.as_ref()
+                    {
+                        if phase_counts::is_active() {
+                            let filter = (!omitted_ref.is_empty()).then_some(omitted_ref);
+                            let provider_snapshots = count_carried_provider_snapshots(
+                                &node.analysis.provider_units,
+                                filter,
+                            );
+                            phase_counts::record_hir_snapshot_encoded(
+                                provider_snapshots,
+                                omitted_ref.len() as u64,
+                            );
+                        }
+                        let with_digests =
+                            radix::services::prepare_portable_hir_package_document_with_wire_digests(
+                                &source,
+                                &node.analysis,
+                                &config,
+                                host_float_widen,
+                                (!omitted_ref.is_empty()).then_some(omitted_ref),
+                                matches!(hir_layout, PackageHirLayout::Compact),
+                            )
+                            .map_err(diagnostics)?;
+                        if let Some(session) = transport_reuse.as_deref() {
+                            module_transport_reuse = session
+                                .build_module_evidence_from_wire_digests(
+                                    &source,
+                                    omitted_ref,
+                                    local_edges_map,
+                                    persisted_providers.clone(),
+                                    &with_digests.own_unit_digest,
+                                    &with_digests.retained_provider_closure_digest,
+                                );
+                        }
+                        with_digests.document
+                    } else {
+                        prepare_package_module_hir_with_layout(
+                            &source,
+                            &node.analysis,
+                            &config,
+                            host_float_widen,
+                            local_selection.as_ref(),
+                            hir_layout,
+                        )?
+                    };
                     if hir_layout.is_canonical() && !supports_rational {
                         let reqs = radix_hir_fhir::compute_required_features(&prepared.artifact);
                         radix_codegen_shared::emitter_operation::check_required_features(

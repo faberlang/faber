@@ -549,8 +549,6 @@ fn analyze_package_with_frontend_skip_inner(
     let mut reloaded_lazy_count = 0usize;
     let mut edited_sources_with_local_imports = Vec::new();
     let mut template_invalidated_sources: BTreeSet<String> = BTreeSet::new();
-    let mut analyzed_nodes_for_route_fallback: BTreeMap<ModuleId, AnalyzedProgramNode> =
-        BTreeMap::new();
 
     for file in package_analysis_order(&spec, &files, &files_by_path, &library_resolver) {
         let source_path = relative_source_path(&spec.package_root, &file.path);
@@ -1281,9 +1279,6 @@ fn analyze_package_with_frontend_skip_inner(
             expanded_library_imports,
             locale_pack: file.locale_pack.clone(),
         };
-        if skipped_count == 0 && reloaded_lazy_count == 0 {
-            analyzed_nodes_for_route_fallback.insert(module_id.clone(), program_node.clone());
-        }
         nodes.insert(
             module_id,
             IncrementalPackageNode::Analyzed(Box::new(program_node)),
@@ -1291,9 +1286,18 @@ fn analyze_package_with_frontend_skip_inner(
     }
 
     // If zero modules were skipped or lazily reloaded (e.g., provider public signature changed so
-    // every caller was freshly analyzed in this exact pass!), finish route checking on the real
-    // analyzed nodes and return exact errors/diagnostics without double-analyzing any module!
+    // every caller was freshly analyzed in this exact pass!), finish route checking by moving the
+    // real analyzed nodes out of `nodes` without deep-cloning them.
     if skipped_count == 0 && reloaded_lazy_count == 0 {
+        let analyzed_nodes_for_route_fallback: BTreeMap<ModuleId, AnalyzedProgramNode> = nodes
+            .into_iter()
+            .filter_map(|(id, node)| match node {
+                IncrementalPackageNode::Analyzed(analyzed) => Some((id, *analyzed)),
+                IncrementalPackageNode::Skipped(_) | IncrementalPackageNode::ReloadedLazy(_) => {
+                    None
+                }
+            })
+            .collect();
         let routes = match program_route_table(
             &analyzed_nodes_for_route_fallback,
             package_name.as_ref(),
