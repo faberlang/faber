@@ -1,0 +1,1066 @@
++++ toml
+locale = "en"
+
++++ faber
+# Input-limit, LLBC version, representation, target, overflow, digest, and root validation for `charon-import`.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:value"
+
+import from "./diagnostic"
+
+@ public
+const string SUPPORTED_CHARON_VERSION = "0.1.343"
+
+@ public
+const string SUPPORTED_SCHEMA_VERSION = "1"
+
+@ public
+const string SUPPORTED_REPRESENTATION = "structured_llbc"
+
+@ public
+const int DEFAULT_MAX_BYTES = 67108864
+
+@ public
+const int DEFAULT_MAX_DEPTH = 256
+
+const int MAX_SHA256_BYTES = 67108864
+
+@ public
+class JsonScanResult {
+    let int max_depth_seen
+    let diagnostic.Diagnostic ∪ none error
+}
+
+@ public
+class ValidatedInput {
+    let string input_kind
+    let string charon_version
+    let string ∪ none schema_version
+    let string target
+    let int pointer_width
+    let bool overflow_checks
+    let int fun_decl_count
+    let int type_decl_count
+    let int byte_length
+    let int max_depth_seen
+    let string sha256
+    let bool digest_verified
+}
+
+@ public
+class ValidationResult {
+    let ValidatedInput ∪ none summary
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class ScanState {
+    let string path
+    let int max_depth
+    mut int depth = 0
+    mut int max_seen = 0
+    mut bool in_string = false
+    mut bool escaped = false
+    mut int line = 1
+    mut int col = 1
+    mut diagnostic.Diagnostic ∪ none error = null
+}
+
+class LoadedJson {
+    let value ∪ none tree
+    let int byte_length
+    let int max_depth_seen
+    let string sha256
+    let diagnostic.Diagnostic ∪ none error
+    let int exit_code
+}
+
+class TargetFacts {
+    let string target
+    let int pointer_width
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class RuntimeFacts {
+    let bool overflow_checks
+    let bool ∪ none ub_checks
+    let bool ∪ none contract_checks
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class LlbcFacts {
+    let string charon_version
+    let string target
+    let int pointer_width
+    let bool overflow_checks
+    let bool ∪ none ub_checks
+    let bool ∪ none contract_checks
+    let int fun_decl_count
+    let int type_decl_count
+    let diagnostic.Diagnostic ∪ none error
+}
+
+class RecordCheck {
+    let string ∪ none schema_version
+    let diagnostic.Diagnostic ∪ none error
+}
+
+fn fail_result(string stage, string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → ValidationResult {
+    let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, item, source, message)
+    return ValidationResult { summary ← null, error ← diag, exit_code ← exit_code }
+}
+
+fn load_fail(string stage, string reason, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → LoadedJson {
+    let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, null, source, message)
+    return LoadedJson { tree ← null, byte_length ← 0, max_depth_seen ← 0, sha256 ← "", error ← diag, exit_code ← exit_code }
+}
+
+fn ascii_lower(string s) → string {
+    let list<b8> src ↤ s
+    mut list<b8> out ← []
+
+    for from src let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw_byte)
+        }
+    }
+
+    return out ↦ string ⊥ s
+}
+
+fn parse_error_position(string message) → int ∪ none {
+    let list<string> parts ← message.split("at position ")
+
+    if parts.length() ≺ 2 then return null
+
+    let string tail ← parts[1]
+    mut string digits ← ""
+
+    for from tail let ch {
+        if ch.digit() {
+            let string s ← ch
+            digits ← digits + s
+        }
+        else {
+            break
+        }
+    }
+
+    if digits.length() ≡ 0 then return null
+
+    do {
+        let int pos ↤ digits
+        return pos
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn location_from_byte_offset(string path, list<b8> bytes, int ∪ none maybe_offset) → diagnostic.SourceLocation {
+    if maybe_offset ≡ null {
+        return diagnostic.source_location(path, 1, 1)
+    }
+
+    mut int line ← 1
+    mut int col ← 1
+    mut int i ← 0
+
+    for ∞ while i ≺ maybe_offset and i ≺ bytes.length() {
+        let int b ← (bytes[i] ↦ u8) ↦ int
+
+        if b ≡ 10 {
+            line ↑
+            col ← 1
+        }
+        else {
+            col ↑
+        }
+
+        i ↑
+    }
+
+    return diagnostic.source_location(path, line, col)
+}
+
+fn scan_error(mut ScanState s, string reason, string message) → void {
+    let diagnostic.SourceLocation loc ← diagnostic.source_location(s.path, s.line, s.col)
+    s.error ← diagnostic.make_diagnostic("intake", reason, null, loc, message)
+}
+
+fn step_string_byte(mut ScanState s, int b) → void {
+    if s.escaped {
+        s.escaped ← false
+    }
+    elif b ≡ 92 {
+        s.escaped ← true
+    }
+    elif b ≡ 34 {
+        s.in_string ← false
+    }
+}
+
+fn step_structural_byte(mut ScanState s, int b) → void {
+    if b ≡ 34 {
+        s.in_string ← true
+        return
+    }
+
+    if b ≡ 123 or b ≡ 91 {
+        s.depth ↑
+
+        if s.depth ≻ s.max_seen {
+            s.max_seen ← s.depth
+        }
+
+        if s.depth ≻ s.max_depth {
+            let int depth ← s.depth
+            let int limit ← s.max_depth
+            scan_error(mut s, "nesting_depth_exceeded", "JSON nesting depth § exceeds configured limit §"(depth, limit))
+        }
+
+        return
+    }
+
+    if b ≡ 125 or b ≡ 93 {
+        s.depth ↓
+
+        if s.depth ≺ 0 {
+            scan_error(mut s, "invalid_json", "unexpected closing delimiter in JSON input")
+        }
+    }
+}
+
+fn advance_cursor(mut ScanState s, int b) → void {
+    if b ≡ 10 {
+        s.line ↑
+        s.col ← 1
+        return
+    }
+
+    s.col ↑
+}
+
+@ public
+fn scan_json_limits(string path, list<b8> raw_bytes, int max_depth) → JsonScanResult {
+    mut ScanState s ← ScanState { path ← path, max_depth ← max_depth }
+
+    for from raw_bytes let raw_byte {
+        let int b ← (raw_byte ↦ u8) ↦ int
+
+        if s.in_string {
+            step_string_byte(mut s, b)
+        }
+        else {
+            step_structural_byte(mut s, b)
+        }
+
+        if s.error ⊭ none {
+            return JsonScanResult { max_depth_seen ← s.max_seen, error ← s.error }
+        }
+
+        advance_cursor(mut s, b)
+    }
+
+    if s.in_string {
+        scan_error(mut s, "invalid_json", "truncated JSON input: unterminated string")
+    }
+    elif s.depth ≢ 0 {
+        let int depth ← s.depth
+        scan_error(mut s, "invalid_json", "truncated JSON input: unclosed container (depth §)"(depth))
+    }
+
+    return JsonScanResult { max_depth_seen ← s.max_seen, error ← s.error }
+}
+
+fn check_file_accessible(string path, int max_bytes, string label) → LoadedJson ∪ none {
+    if ¬ fs.exists(path) {
+        return load_fail("intake", "missing_input", null, "§ file does not exist: §"(label, path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    if fs.is_directory(path) {
+        return load_fail("intake", "invalid_input", null, "§ path is a directory, expected a JSON file: §"(label, path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    if ¬ fs.is_readable(path) {
+        return load_fail("intake", "unreadable_input", null, "§ file is not readable: §"(label, path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    do {
+        let int disk_bytes ← fs.byte_length(path)
+
+        if disk_bytes ≻ max_bytes {
+            return load_fail("intake", "file_too_large", null, "§ size § bytes exceeds configured limit § bytes: §"(label, disk_bytes, max_bytes, path), diagnostic.EXIT_DATA_ERR)
+        }
+    }
+    catch err {
+        let _ ? ← err
+        return load_fail("intake", "unreadable_input", null, "failed to inspect § file size: §"(label, path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    return null
+}
+
+fn compute_sha256_or_error(list<b8> raw_bytes, string label, string path) → LoadedJson {
+    if raw_bytes.length() ≻ MAX_SHA256_BYTES {
+        return load_fail("intake", "file_too_large", null, "§ size § bytes exceeds SHA-256 verification limit § bytes: §"(label, raw_bytes.length(), MAX_SHA256_BYTES, path), diagnostic.EXIT_DATA_ERR)
+    }
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(raw_bytes)
+        return LoadedJson { tree ← null, byte_length ← raw_bytes.length(), max_depth_seen ← 0, sha256 ← encoding.hex(digest), error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+    catch err {
+        return load_fail("intake", "file_too_large", null, "failed to compute SHA-256 for §: §"(label, err), diagnostic.EXIT_DATA_ERR)
+    }
+}
+
+fn parse_utf8_json(string path, list<b8> raw_bytes, int max_depth_seen, string digest_hex, string label) → LoadedJson {
+    mut string raw_text ← ""
+
+    do {
+        raw_text ← raw_bytes ↦ string
+    }
+    catch err {
+        let _ ? ← err
+        return load_fail("intake", "invalid_json", diagnostic.source_location(path, 1, 1), "§ is not valid UTF-8: §"(label, path), diagnostic.EXIT_DATA_ERR)
+    }
+
+    do {
+        let json doc ← json_codec.parse(raw_text)
+        let value tree ← doc ↦ value
+        return LoadedJson { tree ← tree, byte_length ← raw_bytes.length(), max_depth_seen ← max_depth_seen, sha256 ← digest_hex, error ← null, exit_code ← diagnostic.EXIT_OK }
+    }
+    catch err {
+        let diagnostic.SourceLocation loc ← location_from_byte_offset(path, raw_bytes, parse_error_position(err))
+        return load_fail("intake", "invalid_json", loc, "failed to parse § JSON: §"(label, err), diagnostic.EXIT_DATA_ERR)
+    }
+}
+
+fn read_bounded_json(string path, int max_bytes, int max_depth, string label, bool compute_digest) → LoadedJson {
+    let LoadedJson ∪ none access_err ← check_file_accessible(path, max_bytes, label)
+
+    if access_err ≢ null then return access_err
+
+    mut list<b8> raw_bytes ← []
+
+    do {
+        raw_bytes ← fs.read_bytes(path)
+    }
+    catch err {
+        let _ ? ← err
+        return load_fail("intake", "unreadable_input", null, "failed to read § file: §"(label, path), diagnostic.EXIT_NO_INPUT)
+    }
+
+    if raw_bytes.length() ≻ max_bytes {
+        return load_fail("intake", "file_too_large", null, "§ size § bytes exceeds configured limit § bytes: §"(label, raw_bytes.length(), max_bytes, path), diagnostic.EXIT_DATA_ERR)
+    }
+
+    let JsonScanResult scan ← scan_json_limits(path, raw_bytes, max_depth)
+
+    if scan.error ⊭ none {
+        return LoadedJson { tree ← null, byte_length ← raw_bytes.length(), max_depth_seen ← scan.max_depth_seen, sha256 ← "", error ← scan.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut string digest_hex ← ""
+
+    if compute_digest {
+        let LoadedJson hashed ← compute_sha256_or_error(raw_bytes, label, path)
+
+        if hashed.error ⊭ none then return hashed
+
+        digest_hex ← hashed.sha256
+    }
+
+    return parse_utf8_json(path, raw_bytes, scan.max_depth_seen, digest_hex, label)
+}
+
+fn map_has_key(value node, string key) → bool {
+    if node ⊭ map<string, value> then return false
+
+    let map<string, value> m ↤ node ⊥ empty
+    return m.has(key)
+}
+
+fn has_any_key(value node, list<string> keys) → string ∪ none {
+    if node ⊭ map<string, value> then return null
+
+    let map<string, value> m ↤ node ⊥ empty
+
+    for from keys let key {
+        if m.has(key) then return key
+    }
+
+    return null
+}
+
+fn check_untagged_wrapper(value wrapper, string context) → diagnostic.Diagnostic ∪ none {
+    if wrapper ⊭ map<string, value> then return null
+
+    let list<string> dedup_keys ← ["Dedup", "Tagged", "Shared", "Cached", "Interned", "BackRef", "Id"]
+    let string ∪ none bad_key ← has_any_key(wrapper, dedup_keys)
+
+    if bad_key ≢ null {
+        return diagnostic.make_diagnostic("validate", "unsupported_dedup_encoding", null, null, "unsupported deduplicated AST marker `§` in §; extract with --no-dedup-serialized-ast"(bad_key, context))
+    }
+
+    if ¬ map_has_key(wrapper, "Untagged") {
+        return diagnostic.make_diagnostic("validate", "unsupported_dedup_encoding", null, null, "expected `Untagged` AST encoding in §; extract with --no-dedup-serialized-ast"(context))
+    }
+
+    return null
+}
+
+fn mentions_unstructured(string raw) → bool {
+    let string lower ← ascii_lower(raw)
+    return lower.contains("ullbc") or lower.contains("unstructured")
+}
+
+fn top_dedup_keys() → list<string> {
+    return ["dedup", "dedup_table", "dedup_data", "shared", "shared_ast", "hash_consed", "serialized_ast_dedup"]
+}
+
+fn llbc_err(string reason, string message) → LlbcFacts {
+    let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic("validate", reason, null, null, message)
+    return LlbcFacts { charon_version ← "", target ← "", pointer_width ← 0, overflow_checks ← false, ub_checks ← null, contract_checks ← null, fun_decl_count ← 0, type_decl_count ← 0, error ← diag }
+}
+
+fn llbc_from_diag(diagnostic.Diagnostic diag) → LlbcFacts {
+    return LlbcFacts { charon_version ← "", target ← "", pointer_width ← 0, overflow_checks ← false, ub_checks ← null, contract_checks ← null, fun_decl_count ← 0, type_decl_count ← 0, error ← diag }
+}
+
+fn check_item_meta_wrappers(value ok_val, string section_name) → diagnostic.Diagnostic ∪ none {
+    let value item_meta ← value.get(ok_val, "item_meta")
+
+    if item_meta ⊭ map<string, value> then return null
+
+    let diagnostic.Diagnostic ∪ none name_err ← check_untagged_wrapper(value.get(item_meta, "name"), section_name + ".Ok.item_meta.name")
+
+    if name_err ≢ null then return name_err
+
+    return check_untagged_wrapper(value.get(item_meta, "span"), section_name + ".Ok.item_meta.span")
+}
+
+fn check_fun_body_wrapper(value ok_val) → diagnostic.Diagnostic ∪ none {
+    let value body_val ← value.get(ok_val, "body")
+
+    if body_val ⊭ map<string, value> then return null
+
+    if map_has_key(body_val, "Unstructured") {
+        return diagnostic.make_diagnostic("validate", "unstructured_llbc_unsupported", null, null, "unstructured LLBC (ULLBC) function body is not supported; extract structured LLBC")
+    }
+
+    let value sbody ← value.get(value.get(body_val, "Structured"), "body")
+
+    if sbody ⊨ map<string, value> {
+        return check_untagged_wrapper(value.get(sbody, "span"), "translated.fun_decls.Ok.body.Structured.body.span")
+    }
+
+    return null
+}
+
+fn check_decl_wrappers(value decls, string section_name, bool check_bodies) → diagnostic.Diagnostic ∪ none {
+    let list<value> items ↤ decls ⊥ []
+
+    for from items let entry {
+        let value ok_val ← value.get(entry, "Ok")
+
+        if ok_val ⊭ map<string, value> then continue
+
+        let diagnostic.Diagnostic ∪ none meta_err ← check_item_meta_wrappers(ok_val, section_name)
+
+        if meta_err ≢ null then return meta_err
+
+        if check_bodies {
+            let diagnostic.Diagnostic ∪ none body_err ← check_fun_body_wrapper(ok_val)
+
+            if body_err ≢ null then return body_err
+        }
+    }
+
+    return null
+}
+
+fn check_field_not_unstructured(value obj, string field_name, string label) → diagnostic.Diagnostic ∪ none {
+    let value field_val ← value.get(obj, field_name)
+
+    if field_val ⊭ string then return null
+
+    let string text ← field_val ↦ string ⊥ ""
+
+    if mentions_unstructured(text) {
+        return diagnostic.make_diagnostic("validate", "unstructured_llbc_unsupported", null, null, "unstructured LLBC § `§` is not supported"(label, text))
+    }
+
+    return null
+}
+
+fn check_root_markers(value root) → diagnostic.Diagnostic ∪ none {
+    let string ∪ none top_dedup ← has_any_key(root, top_dedup_keys())
+
+    if top_dedup ≢ null {
+        return diagnostic.make_diagnostic("validate", "unsupported_dedup_encoding", null, null, "unsupported top-level deduplication field `§`; extract with --no-dedup-serialized-ast"(top_dedup))
+    }
+
+    let string ∪ none top_ullbc ← has_any_key(root, ["ullbc", "unstructured"])
+
+    if top_ullbc ≢ null {
+        return diagnostic.make_diagnostic("validate", "unstructured_llbc_unsupported", null, null, "unstructured LLBC (ULLBC) field `§` is not supported"(top_ullbc))
+    }
+
+    let diagnostic.Diagnostic ∪ none fmt_err ← check_field_not_unstructured(root, "format", "format")
+
+    if fmt_err ≢ null then return fmt_err
+
+    return check_field_not_unstructured(root, "representation", "representation")
+}
+
+fn check_llbc_version_and_errors(value root) → diagnostic.Diagnostic ∪ none {
+    let value ver_val ← value.get(root, "charon_version")
+
+    if ver_val ⊭ string {
+        return diagnostic.make_diagnostic("validate", "unsupported_charon_version", null, null, "missing or non-string `charon_version`; expected `§`"(SUPPORTED_CHARON_VERSION))
+    }
+
+    let string charon_ver ← ver_val ↦ string ⊥ ""
+
+    if charon_ver ≢ SUPPORTED_CHARON_VERSION {
+        return diagnostic.make_diagnostic("validate", "unsupported_charon_version", null, null, "unsupported Charon version `§`; expected `§`"(charon_ver, SUPPORTED_CHARON_VERSION))
+    }
+
+    let value has_errors_val ← value.get(root, "has_errors")
+
+    if has_errors_val ⊨ bool and has_errors_val ↦ bool ⊥ false {
+        return diagnostic.make_diagnostic("validate", "llbc_has_errors", null, null, "LLBC input reports extraction errors (`has_errors: true`)")
+    }
+
+    return null
+}
+
+fn check_translated_markers(value translated) → diagnostic.Diagnostic ∪ none {
+    let string ∪ none tr_dedup ← has_any_key(translated, top_dedup_keys())
+
+    if tr_dedup ≢ null {
+        return diagnostic.make_diagnostic("validate", "unsupported_dedup_encoding", null, null, "unsupported deduplication field `translated.§`; extract with --no-dedup-serialized-ast"(tr_dedup))
+    }
+
+    let string ∪ none tr_ullbc ← has_any_key(translated, ["ullbc", "unstructured"])
+
+    if tr_ullbc ≢ null {
+        return diagnostic.make_diagnostic("validate", "unstructured_llbc_unsupported", null, null, "unstructured LLBC field `translated.§` is not supported"(tr_ullbc))
+    }
+
+    return check_field_not_unstructured(translated, "preset", "preset")
+}
+
+fn target_err(string message) → TargetFacts {
+    return TargetFacts { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, message) }
+}
+
+fn extract_target_facts(value translated) → TargetFacts {
+    let value target_info_val ← value.get(translated, "target_information")
+
+    if target_info_val ⊭ list<value> {
+        return target_err("LLBC input missing `translated.target_information` array")
+    }
+
+    let list<value> target_info ↤ target_info_val ⊥ []
+
+    if target_info.length() ≡ 0 {
+        return target_err("LLBC input has empty `translated.target_information` array")
+    }
+
+    let value first_target ← target_info[0]
+    let value target_key_val ← value.get(first_target, "key")
+    let value target_obj_val ← value.get(first_target, "value")
+
+    if target_key_val ⊭ string or target_obj_val ⊭ map<string, value> {
+        return target_err("LLBC `translated.target_information[0]` missing target key or value object")
+    }
+
+    let string target ← target_key_val ↦ string ⊥ ""
+
+    if target.trim().length() ≡ 0 {
+        return target_err("LLBC `translated.target_information[0].key` must not be empty")
+    }
+
+    let value ptr_size_val ← value.get(target_obj_val, "target_pointer_size")
+
+    if ptr_size_val ⊭ int {
+        return target_err("LLBC target information missing integer `target_pointer_size`")
+    }
+
+    let int ptr_bytes ← ptr_size_val ↦ int ⊥ 0
+
+    if ptr_bytes ≺ 1 {
+        return target_err("LLBC `target_pointer_size` must be positive, got §"(ptr_bytes))
+    }
+
+    return TargetFacts { target ← target, pointer_width ← ptr_bytes * 8, error ← null }
+}
+
+fn runtime_err(string message) → RuntimeFacts {
+    return RuntimeFacts { overflow_checks ← false, ub_checks ← null, contract_checks ← null, error ← diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, message) }
+}
+
+fn optional_bool_field(value obj, string key) → bool ∪ none {
+    let value raw ← value.get(obj, key)
+
+    if raw ⊨ bool then return raw ↦ bool ⊥ false
+
+    return null
+}
+
+fn extract_runtime_checks(value translated) → RuntimeFacts {
+    let value rc_val ← value.get(translated, "runtime_checks")
+
+    if rc_val ⊭ map<string, value> {
+        return runtime_err("LLBC input missing `translated.runtime_checks` object")
+    }
+
+    let value overflow_val ← value.get(rc_val, "overflow_checks")
+
+    if overflow_val ⊭ bool {
+        return runtime_err("LLBC `translated.runtime_checks.overflow_checks` must be a boolean")
+    }
+
+    return RuntimeFacts { overflow_checks ← overflow_val ↦ bool ⊥ false, ub_checks ← optional_bool_field(rc_val, "ub_checks"), contract_checks ← optional_bool_field(rc_val, "contract_checks"), error ← null }
+}
+
+fn check_translated_decls(value translated) → diagnostic.Diagnostic ∪ none {
+    let value fun_decls_val ← value.get(translated, "fun_decls")
+
+    if fun_decls_val ⊭ list<value> {
+        return diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "LLBC input missing `translated.fun_decls` array")
+    }
+
+    let value type_decls_val ← value.get(translated, "type_decls")
+
+    if type_decls_val ⊭ list<value> {
+        return diagnostic.make_diagnostic("validate", "invalid_llbc_structure", null, null, "LLBC input missing `translated.type_decls` array")
+    }
+
+    let diagnostic.Diagnostic ∪ none fun_err ← check_decl_wrappers(fun_decls_val, "translated.fun_decls", true)
+
+    if fun_err ≢ null then return fun_err
+
+    return check_decl_wrappers(type_decls_val, "translated.type_decls", false)
+}
+
+fn validate_llbc_document(value root) → LlbcFacts {
+    if root ⊭ map<string, value> {
+        return llbc_err("invalid_llbc_structure", "LLBC root must be a JSON object")
+    }
+
+    let diagnostic.Diagnostic ∪ none marker_err ← check_root_markers(root)
+
+    if marker_err ≢ null then return llbc_from_diag(marker_err)
+
+    let diagnostic.Diagnostic ∪ none ver_err ← check_llbc_version_and_errors(root)
+
+    if ver_err ≢ null then return llbc_from_diag(ver_err)
+
+    let value translated ← value.get(root, "translated")
+
+    if translated ⊭ map<string, value> {
+        return llbc_err("invalid_llbc_structure", "LLBC input missing `translated` object")
+    }
+
+    let diagnostic.Diagnostic ∪ none tr_err ← check_translated_markers(translated)
+
+    if tr_err ≢ null then return llbc_from_diag(tr_err)
+
+    let diagnostic.Diagnostic ∪ none decl_err ← check_translated_decls(translated)
+
+    if decl_err ≢ null then return llbc_from_diag(decl_err)
+
+    let TargetFacts target_facts ← extract_target_facts(translated)
+
+    if target_facts.error ⊭ none then return llbc_from_diag(target_facts.error)
+
+    let RuntimeFacts rc_facts ← extract_runtime_checks(translated)
+
+    if rc_facts.error ⊭ none then return llbc_from_diag(rc_facts.error)
+
+    let value fun_decls_val ← value.get(translated, "fun_decls")
+    let value type_decls_val ← value.get(translated, "type_decls")
+    let list<value> fun_decls ↤ fun_decls_val ⊥ []
+    let list<value> type_decls ↤ type_decls_val ⊥ []
+    return LlbcFacts { charon_version ← SUPPORTED_CHARON_VERSION, target ← target_facts.target, pointer_width ← target_facts.pointer_width, overflow_checks ← rc_facts.overflow_checks, ub_checks ← rc_facts.ub_checks, contract_checks ← rc_facts.contract_checks, fun_decl_count ← fun_decls.length(), type_decl_count ← type_decls.length(), error ← null }
+}
+
+@ public
+fn charon_version_matches_pinned(string version_text) → bool {
+    return version_text ≡ SUPPORTED_CHARON_VERSION or version_text.starts_with(SUPPORTED_CHARON_VERSION + " ")
+}
+
+fn list_contains_string(value list_val, string needle) → bool {
+    if list_val ⊭ list<value> then return false
+
+    let list<value> items ↤ list_val ⊥ []
+
+    for from items let entry {
+        if entry ⊨ string and entry ↦ string ⊥ "" ≡ needle then return true
+    }
+
+    return false
+}
+
+fn record_err(string reason, string ∪ none item, string message) → RecordCheck {
+    return RecordCheck { schema_version ← null, error ← diagnostic.make_diagnostic("validate", reason, item, null, message) }
+}
+
+fn check_record_versions(value record_root) → RecordCheck {
+    let value schema_val ← value.get(record_root, "schema_version")
+
+    if schema_val ⊭ string {
+        return record_err("unsupported_schema_version", null, "provenance record missing string `schema_version`; expected `§`"(SUPPORTED_SCHEMA_VERSION))
+    }
+
+    let string schema_ver ← schema_val ↦ string ⊥ ""
+
+    if schema_ver ≢ SUPPORTED_SCHEMA_VERSION {
+        return record_err("unsupported_schema_version", null, "unsupported provenance `schema_version` `§`; expected `§`"(schema_ver, SUPPORTED_SCHEMA_VERSION))
+    }
+
+    let value tools_val ← value.get(record_root, "tool_versions")
+
+    if tools_val ⊭ map<string, value> {
+        return record_err("invalid_provenance_record", null, "provenance record missing `tool_versions` object")
+    }
+
+    let value rec_charon_val ← value.get(tools_val, "charon_version")
+
+    if rec_charon_val ⊭ string {
+        return record_err("unsupported_charon_version", null, "provenance record missing `tool_versions.charon_version` string")
+    }
+
+    let string rec_charon_ver ← rec_charon_val ↦ string ⊥ ""
+
+    if ¬ charon_version_matches_pinned(rec_charon_ver) {
+        return record_err("unsupported_charon_version", null, "unsupported provenance Charon version `§`; expected `§`"(rec_charon_ver, SUPPORTED_CHARON_VERSION))
+    }
+
+    return RecordCheck { schema_version ← schema_ver, error ← null }
+}
+
+fn check_record_options(value record_root) → diagnostic.Diagnostic ∪ none {
+    let value opts_val ← value.get(record_root, "charon_options")
+
+    if opts_val ⊭ map<string, value> {
+        return diagnostic.make_diagnostic("validate", "invalid_provenance_record", null, null, "provenance record missing `charon_options` object")
+    }
+
+    let value repr_val ← value.get(opts_val, "representation")
+
+    if repr_val ⊭ string {
+        return diagnostic.make_diagnostic("validate", "unsupported_representation", null, null, "provenance record missing `charon_options.representation` string")
+    }
+
+    let string repr ← repr_val ↦ string ⊥ ""
+
+    if mentions_unstructured(repr) {
+        return diagnostic.make_diagnostic("validate", "unstructured_llbc_unsupported", null, null, "provenance representation `§` is unstructured ULLBC and is not supported"(repr))
+    }
+
+    if repr ≢ SUPPORTED_REPRESENTATION {
+        return diagnostic.make_diagnostic("validate", "unsupported_representation", null, null, "unsupported provenance representation `§`; expected `§`"(repr, SUPPORTED_REPRESENTATION))
+    }
+
+    let value no_dedup_val ← value.get(opts_val, "no_dedup_serialized_ast")
+
+    if no_dedup_val ⊭ bool or ¬ (no_dedup_val ↦ bool ⊥ false) {
+        return diagnostic.make_diagnostic("validate", "unsupported_dedup_encoding", null, null, "provenance record requires `charon_options.no_dedup_serialized_ast: true`")
+    }
+
+    let value cli_flags_val ← value.get(opts_val, "cli_flags")
+
+    if cli_flags_val ⊨ list<value> {
+        if list_contains_string(cli_flags_val, "--ullbc") {
+            return diagnostic.make_diagnostic("validate", "unstructured_llbc_unsupported", null, null, "provenance `charon_options.cli_flags` includes unsupported `--ullbc` flag")
+        }
+
+        if ¬ list_contains_string(cli_flags_val, "--no-dedup-serialized-ast") {
+            return diagnostic.make_diagnostic("validate", "unsupported_dedup_encoding", null, null, "provenance `charon_options.cli_flags` missing required `--no-dedup-serialized-ast` flag")
+        }
+    }
+
+    return null
+}
+
+fn check_record_digest(value record_root, int llbc_byte_length, string llbc_sha256) → diagnostic.Diagnostic ∪ none {
+    let value artifacts_val ← value.get(record_root, "artifacts")
+
+    if artifacts_val ⊭ map<string, value> {
+        return diagnostic.make_diagnostic("validate", "invalid_provenance_record", null, null, "provenance record missing `artifacts` object")
+    }
+
+    let value expected_sha_val ← value.get(artifacts_val, "replay_llbc_sha256")
+
+    if expected_sha_val ⊭ string {
+        return diagnostic.make_diagnostic("validate", "digest_mismatch", null, null, "provenance record missing string `artifacts.replay_llbc_sha256`")
+    }
+
+    let string expected_sha ← ascii_lower(expected_sha_val ↦ string ⊥ "")
+    let string actual_sha ← ascii_lower(llbc_sha256)
+
+    if expected_sha.length() ≡ 0 or actual_sha ≢ expected_sha {
+        return diagnostic.make_diagnostic("validate", "digest_mismatch", null, null, "LLBC SHA-256 digest mismatch: expected `§`, got `§`"(expected_sha, actual_sha))
+    }
+
+    let value expected_bytes_val ← value.get(artifacts_val, "replay_llbc_bytes")
+
+    if expected_bytes_val ⊨ int and expected_bytes_val ↦ int ⊥ -1 ≢ llbc_byte_length {
+        return diagnostic.make_diagnostic("validate", "digest_mismatch", null, null, "LLBC byte length mismatch: expected §, got §"(expected_bytes_val ↦ int ⊥ -1, llbc_byte_length))
+    }
+
+    return null
+}
+
+fn check_record_target(value record_root, LlbcFacts facts) → diagnostic.Diagnostic ∪ none {
+    let value build_val ← value.get(record_root, "build")
+
+    if build_val ⊭ map<string, value> {
+        return diagnostic.make_diagnostic("validate", "invalid_provenance_record", null, null, "provenance record missing `build` object")
+    }
+
+    let value rec_target_val ← value.get(build_val, "target")
+
+    if rec_target_val ⊭ string {
+        return diagnostic.make_diagnostic("validate", "target_mismatch", null, null, "provenance record missing string `build.target`")
+    }
+
+    let string rec_target ← rec_target_val ↦ string ⊥ ""
+
+    if rec_target ≢ facts.target {
+        return diagnostic.make_diagnostic("validate", "target_mismatch", null, null, "target mismatch: LLBC reports `§`, provenance record expects `§`"(facts.target, rec_target))
+    }
+
+    let value rec_pw_val ← value.get(build_val, "pointer_width")
+
+    if rec_pw_val ⊭ int {
+        return diagnostic.make_diagnostic("validate", "pointer_width_mismatch", null, null, "provenance record missing integer `build.pointer_width`")
+    }
+
+    let int rec_pw ← rec_pw_val ↦ int ⊥ 0
+
+    if rec_pw ≢ facts.pointer_width {
+        return diagnostic.make_diagnostic("validate", "pointer_width_mismatch", null, null, "pointer width mismatch: LLBC reports §-bit, provenance record expects §-bit"(facts.pointer_width, rec_pw))
+    }
+
+    return null
+}
+
+fn check_optional_runtime_flag(value rec_rc_val, string key, bool ∪ none llbc_flag) → diagnostic.Diagnostic ∪ none {
+    let value rec_val ← value.get(rec_rc_val, key)
+
+    if rec_val ⊨ bool and llbc_flag ≢ null {
+        let bool actual ← rec_val ↦ bool ⊥ false
+
+        if actual ≢ llbc_flag {
+            return diagnostic.make_diagnostic("validate", "runtime_checks_mismatch", null, null, "§ mismatch: LLBC reports `§`, provenance record expects `§`"(key, llbc_flag, actual))
+        }
+    }
+
+    return null
+}
+
+fn check_record_runtime_checks(value record_root, LlbcFacts facts) → diagnostic.Diagnostic ∪ none {
+    let value rec_rc_val ← value.get(record_root, "runtime_checks")
+
+    if rec_rc_val ⊭ map<string, value> {
+        return diagnostic.make_diagnostic("validate", "overflow_mode_mismatch", null, null, "provenance record missing `runtime_checks` object")
+    }
+
+    let value rec_ov_val ← value.get(rec_rc_val, "overflow_checks")
+
+    if rec_ov_val ⊭ bool {
+        return diagnostic.make_diagnostic("validate", "overflow_mode_mismatch", null, null, "provenance record missing boolean `runtime_checks.overflow_checks`")
+    }
+
+    let bool rec_ov ← rec_ov_val ↦ bool ⊥ false
+
+    if rec_ov ≢ facts.overflow_checks {
+        return diagnostic.make_diagnostic("validate", "overflow_mode_mismatch", null, null, "overflow mode mismatch: LLBC reports `§`, provenance record expects `§`"(facts.overflow_checks, rec_ov))
+    }
+
+    let value build_ov_val ← value.get(value.get(record_root, "build"), "overflow_checks")
+
+    if build_ov_val ⊨ bool and build_ov_val ↦ bool ⊥ false ≢ facts.overflow_checks {
+        return diagnostic.make_diagnostic("validate", "overflow_mode_mismatch", null, null, "overflow mode mismatch: LLBC reports `§`, provenance `build.overflow_checks` expects `§`"(facts.overflow_checks, build_ov_val ↦ bool ⊥ false))
+    }
+
+    let diagnostic.Diagnostic ∪ none ub_err ← check_optional_runtime_flag(rec_rc_val, "ub_checks", facts.ub_checks)
+
+    if ub_err ≢ null then return ub_err
+
+    return check_optional_runtime_flag(rec_rc_val, "contract_checks", facts.contract_checks)
+}
+
+fn check_record_roots(value record_root, list<string> requested_roots) → diagnostic.Diagnostic ∪ none {
+    let value sel_val ← value.get(record_root, "selection")
+
+    if sel_val ⊭ map<string, value> {
+        return diagnostic.make_diagnostic("validate", "invalid_provenance_record", null, null, "provenance record missing `selection` object")
+    }
+
+    let value start_from_val ← value.get(sel_val, "start_from")
+
+    if start_from_val ⊭ list<value> {
+        return diagnostic.make_diagnostic("validate", "invalid_provenance_record", null, null, "provenance record missing `selection.start_from` array")
+    }
+
+    for from requested_roots let root_name {
+        if ¬ list_contains_string(start_from_val, root_name) {
+            return diagnostic.make_diagnostic("validate", "root_selection_mismatch", root_name, null, "requested root `§` is not present in provenance `selection.start_from`"(root_name))
+        }
+    }
+
+    return null
+}
+
+fn validate_against_record(value record_root, LlbcFacts facts, int llbc_byte_length, string llbc_sha256, list<string> requested_roots) → RecordCheck {
+    if record_root ⊭ map<string, value> {
+        return record_err("invalid_provenance_record", null, "provenance record root must be a JSON object")
+    }
+
+    let RecordCheck ver_check ← check_record_versions(record_root)
+
+    if ver_check.error ⊭ none then return ver_check
+
+    let diagnostic.Diagnostic ∪ none opt_err ← check_record_options(record_root)
+
+    if opt_err ≢ null then return RecordCheck { schema_version ← null, error ← opt_err }
+
+    let diagnostic.Diagnostic ∪ none dig_err ← check_record_digest(record_root, llbc_byte_length, llbc_sha256)
+
+    if dig_err ≢ null then return RecordCheck { schema_version ← null, error ← dig_err }
+
+    let diagnostic.Diagnostic ∪ none target_err_val ← check_record_target(record_root, facts)
+
+    if target_err_val ≢ null then return RecordCheck { schema_version ← null, error ← target_err_val }
+
+    let diagnostic.Diagnostic ∪ none rc_err ← check_record_runtime_checks(record_root, facts)
+
+    if rc_err ≢ null then return RecordCheck { schema_version ← null, error ← rc_err }
+
+    let diagnostic.Diagnostic ∪ none root_err ← check_record_roots(record_root, requested_roots)
+
+    if root_err ≢ null then return RecordCheck { schema_version ← null, error ← root_err }
+
+    return ver_check
+}
+
+@ public
+fn validate_inputs(string input_path, string ∪ none record_path, list<string> roots, int max_bytes, int max_depth) → ValidationResult {
+    let LoadedJson llbc ← read_bounded_json(input_path, max_bytes, max_depth, "LLBC input", true)
+
+    if llbc.error ⊭ none {
+        return ValidationResult { summary ← null, error ← llbc.error, exit_code ← llbc.exit_code }
+    }
+
+    let value ∪ none llbc_tree ← llbc.tree
+
+    if llbc_tree ≡ null {
+        return fail_result("intake", "invalid_json", null, null, "failed to load LLBC JSON", diagnostic.EXIT_DATA_ERR)
+    }
+
+    let LlbcFacts facts ← validate_llbc_document(llbc_tree)
+
+    if facts.error ⊭ none {
+        return ValidationResult { summary ← null, error ← facts.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+    }
+
+    mut string ∪ none schema_ver ← null
+    mut bool digest_verified ← false
+
+    if record_path ≢ null {
+        let LoadedJson rec ← read_bounded_json(record_path, max_bytes, max_depth, "provenance record", false)
+
+        if rec.error ⊭ none {
+            return ValidationResult { summary ← null, error ← rec.error, exit_code ← rec.exit_code }
+        }
+
+        let value ∪ none rec_tree ← rec.tree
+
+        if rec_tree ≡ null {
+            return fail_result("intake", "invalid_json", null, null, "failed to load provenance record JSON", diagnostic.EXIT_DATA_ERR)
+        }
+
+        let RecordCheck rec_check ← validate_against_record(rec_tree, facts, llbc.byte_length, llbc.sha256, roots)
+
+        if rec_check.error ⊭ none {
+            return ValidationResult { summary ← null, error ← rec_check.error, exit_code ← diagnostic.EXIT_DATA_ERR }
+        }
+
+        schema_ver ← rec_check.schema_version
+        digest_verified ← true
+    }
+
+    let ValidatedInput summary ← ValidatedInput { input_kind ← "object", charon_version ← facts.charon_version, schema_version ← schema_ver, target ← facts.target, pointer_width ← facts.pointer_width, overflow_checks ← facts.overflow_checks, fun_decl_count ← facts.fun_decl_count, type_decl_count ← facts.type_decl_count, byte_length ← llbc.byte_length, max_depth_seen ← llbc.max_depth_seen, sha256 ← llbc.sha256, digest_verified ← digest_verified }
+    return ValidationResult { summary ← summary, error ← null, exit_code ← diagnostic.EXIT_OK }
+}
+
++++ faber test
+import from "./diagnostic"
+
+describe "JSON pre-scan depth and truncation bounds" {
+    test "accepts balanced nested JSON within limit and ignores brackets inside strings" {
+        let list<b8> raw ↤ «{"a":"[[[{{{","b":[{"c":1}]}»
+        let JsonScanResult res ← scan_json_limits("test.json", raw, 3)
+        assert res.error ⊨ none
+        assert res.max_depth_seen ≡ 3
+
+        let list<b8> escaped ↤ «{"a":"\"[[[{{{","b":1}»
+        let JsonScanResult res2 ← scan_json_limits("escaped.json", escaped, 1)
+        assert res2.error ⊨ none
+        assert res2.max_depth_seen ≡ 1
+    }
+
+    test "rejects nesting exceeding configured depth limit" {
+        let list<b8> raw ↤ «{"a":{"b":{"c":1}}}»
+        let JsonScanResult res ← scan_json_limits("deep.json", raw, 2)
+        let diagnostic.Diagnostic ∪ none err ← res.error
+        assert err ≢ null
+
+        if err ≢ null {
+            assert err.stage ≡ "intake"
+            assert err.reason ≡ "nesting_depth_exceeded"
+        }
+    }
+
+    test "rejects truncated JSON input" {
+        let list<b8> raw ↤ «{"charon_version":"0.1.343","translated":[»
+        let JsonScanResult res ← scan_json_limits("trunc.json", raw, 16)
+        let diagnostic.Diagnostic ∪ none err ← res.error
+        assert err ≢ null
+
+        if err ≢ null {
+            assert err.stage ≡ "intake"
+            assert err.reason ≡ "invalid_json"
+        }
+    }
+}
+
+describe "Charon version matching" {
+    test "matches exact pinned version and commit-annotated version only" {
+        assert charon_version_matches_pinned("0.1.343")
+        assert charon_version_matches_pinned("0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)")
+        assert ¬ charon_version_matches_pinned("0.1.342")
+        assert ¬ charon_version_matches_pinned("0.1.3430")
+    }
+}

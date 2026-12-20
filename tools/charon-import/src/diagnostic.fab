@@ -112,6 +112,38 @@ fn inspection_to_json(string input, string input_kind, list<string> roots, strin
 }
 
 @ public
+fn validated_inspection_to_json(string input, string input_kind, list<string> roots, string dest, string ∪ none record, string charon_version, string ∪ none schema_version, string target, int pointer_width, bool overflow_checks, int fun_decl_count, int type_decl_count, int byte_length, int max_depth_seen, string sha256, bool digest_verified) → string {
+    mut list<value> root_values ← []
+
+    for from roots let root {
+        root_values.append(root ↦ value)
+    }
+
+    mut map<string, value> obj ← empty
+    obj["ok"] ← true ↦ value
+    obj["stage"] ← "validate" ↦ value
+    obj["command"] ← "inspect" ↦ value
+    obj["input"] ← input ↦ value
+    obj["input_kind"] ← input_kind ↦ value
+    obj["roots"] ← root_values ↦ value
+    obj["dest"] ← dest ↦ value
+    obj["record"] ← optional_string_to_value(record)
+    obj["translation"] ← "not_implemented" ↦ value
+    obj["charon_version"] ← charon_version ↦ value
+    obj["schema_version"] ← optional_string_to_value(schema_version)
+    obj["target"] ← target ↦ value
+    obj["pointer_width"] ← pointer_width ↦ value
+    obj["overflow_checks"] ← overflow_checks ↦ value
+    obj["fun_decl_count"] ← fun_decl_count ↦ value
+    obj["type_decl_count"] ← type_decl_count ↦ value
+    obj["byte_length"] ← byte_length ↦ value
+    obj["max_depth_seen"] ← max_depth_seen ↦ value
+    obj["sha256"] ← sha256 ↦ value
+    obj["digest_verified"] ← digest_verified ↦ value
+    return stringify_map(obj)
+}
+
+@ public
 fn write_diagnostic(Diagnostic diag) → void {
     let string line ← diagnostic_to_json(diag)
 
@@ -139,5 +171,10 @@ describe "diagnostic JSON envelope" {
     test "serializes deterministic inspection envelope" {
         let string wire ← inspection_to_json("llbc.json", "object", ["demo::a", "demo::b"], "out", null)
         assert wire ≡ «{"command":"inspect","dest":"out","input":"llbc.json","input_kind":"object","ok":true,"record":null,"roots":["demo::a","demo::b"],"stage":"intake","translation":"not_implemented"}»
+    }
+
+    test "serializes validated inspection envelope" {
+        let string wire ← validated_inspection_to_json("llbc.json", "object", ["demo::a"], "out", "prov.json", "0.1.343", "1", "aarch64-apple-darwin", 64, true, 7, 3, 67375, 42, "abc", true)
+        assert wire ≡ «{"byte_length":67375,"charon_version":"0.1.343","command":"inspect","dest":"out","digest_verified":true,"fun_decl_count":7,"input":"llbc.json","input_kind":"object","max_depth_seen":42,"ok":true,"overflow_checks":true,"pointer_width":64,"record":"prov.json","roots":["demo::a"],"schema_version":"1","sha256":"abc","stage":"validate","target":"aarch64-apple-darwin","translation":"not_implemented","type_decl_count":3}»
     }
 }
