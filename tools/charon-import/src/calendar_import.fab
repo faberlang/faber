@@ -686,6 +686,11 @@ fn lower_assign_stmt(mut CalCtx ctx, value assign_val, diagnostic.SourceLocation
 
     let string dst_key ← "§"(target.local_id)
     let LocalState dst ← ctx.states[dst_key]
+
+    if dst.life ≡ "dead" {
+        return cal_diag("dead_local_write", ctx.typed_id, source, "write to dead local slot `§` after StorageDead"(dst.local_id))
+    }
+
     let diagnostic.Diagnostic ∪ none err ← lower_assign_rvalue(mut ctx, pair[1], dst, source)
 
     if err ≢ null then return err
@@ -785,6 +790,10 @@ fn lower_call_stmt(mut CalCtx ctx, value call_wrap, diagnostic.SourceLocation �
 
     let string dst_key ← "§"(target.local_id)
     mut LocalState dst ← ctx.states[dst_key]
+
+    if dst.life ≡ "dead" {
+        return cal_diag("dead_local_write", ctx.typed_id, source, "write to dead local slot `§` after StorageDead"(dst.local_id))
+    }
 
     if sig.output.name ≢ dst.ty.name {
         return cal_diag("incompatible_type", callee_id, source, "call result `§` does not match destination `§`"(sig.output.name, dst.ty.name))

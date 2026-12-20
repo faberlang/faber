@@ -134,6 +134,29 @@ main {
         die("faber check --lower failed on generated pkg:\n§"(cerr))
     }
 
+    # Regression (#589): import_noncapturing_closure must enforce admission.admitted
+    let string adm_driver ← fs.join([stage_dir, "regression_589.fab"])
+    let string adm_code ← «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:fs"↵import from "norma:json" let json_codec↵import from "norma:process"↵import from "norma:value"↵import from "./diagnostic"↵import from "./lower_closure"↵↵fn fail(string msg) → never {↵    let void ? ← console.warn_line("ADM REG FAIL: §"(msg)) ⊥ pass↵    process.exit_process(1)↵}↵↵fn patch_unsafe_root(string src_llbc, string dst_llbc) → void {↵    do {↵        let string raw ← fs.read_file<string>(src_llbc)↵        let json doc ← json_codec.parse(raw)↵        let value root ↤ doc↵        let value translated ← value.get(root, "translated")↵        let value fds_val ← value.get(translated, "fun_decls")↵        let list<value> fds ↤ fds_val ⊥ []↵        mut list<value> next_fds ← []↵        mut bool patched ← false↵        for from fds let entry {↵            let value ok_val ← value.get(entry, "Ok")↵            if ok_val ⊨ map<string, value> and (value.get(ok_val, "def_id") ↦ int ⊥ -1) ≡ 0 {↵                let map<string, value> ok_map ↤ ok_val ⊥ empty↵                let value sig_val ← value.get(ok_val, "signature")↵                let map<string, value> sig_map ↤ sig_val ⊥ empty↵                mut map<string, value> next_sig ← empty↵                for from sig_map.keys() let k {↵                    next_sig[k] ← sig_map[k]↵                }↵                next_sig["is_unsafe"] ← true ↦ value↵                mut map<string, value> next_ok ← empty↵                for from ok_map.keys() let k {↵                    if k ≡ "signature" { next_ok[k] ← next_sig ↦ value } else { next_ok[k] ← ok_map[k] }↵                }↵                mut map<string, value> wrapped ← empty↵                wrapped["Ok"] ← next_ok ↦ value↵                next_fds.append(wrapped ↦ value)↵                patched ← true↵                continue↵            }↵            next_fds.append(entry)↵        }↵        if ¬ patched then fail("failed to mark fun:0 unsafe")↵        let map<string, value> t_map ↤ translated ⊥ empty↵        mut map<string, value> next_t ← empty↵        for from t_map.keys() let k {↵            if k ≡ "fun_decls" { next_t[k] ← next_fds ↦ value } else { next_t[k] ← t_map[k] }↵        }↵        let map<string, value> r_map ↤ root ⊥ empty↵        mut map<string, value> next_r ← empty↵        for from r_map.keys() let k {↵            if k ≡ "translated" { next_r[k] ← next_t ↦ value } else { next_r[k] ← r_map[k] }↵        }↵        let json out_doc ↤ next_r ↦ value↵        fs.write_file(dst_llbc, json_codec.stringify(out_doc))↵    }↵    catch err {↵        fail("patch_unsafe_root failed: §"(err))↵    }↵}↵↵main {↵    let list<string> args ← process.argv()↵    let string patched_llbc ← fs.join([args[1], "unsafe_root.llbc.json"])↵    let string dest ← fs.join([args[1], "unsafe-pkg"])↵    patch_unsafe_root(args[0], patched_llbc)↵    let lower_closure.ClosureImportResult res ← lower_closure.import_noncapturing_closure(patched_llbc, null, dest, "charon-closure-unsafe", "charon_closures_fixture::double_plus_one_twice", "faber")↵    if res.ok then fail("unsafe root must be refused by admission gate")↵    if res.exit_code ≢ diagnostic.EXIT_DATA_ERR then fail("expected exit 65, got §"(res.exit_code))↵    if res.error ≡ null or res.error.reason ≢ "unsafe_item" then fail("expected unsafe_item refusal")↵    if fs.exists(dest) then fail("partial package leaked on admission refusal")↵    let void ? ← console.write_line("ADMISSION GATE OK: unsafe_item refused") ⊥ pass↵}↵»
+
+    do {
+        fs.write_file(adm_driver, adm_code)
+    }
+    catch err {
+        cleanup_dir(work_dir)
+        die("failed to write regression_589.fab: §"(err))
+    }
+
+    let value adm_res ← run_capture(["fsh", adm_driver, pos_llbc, work_dir], repo_root)
+    let int adm_status ← value.get(adm_res, "status") ↦ int ⊥ -1
+
+    if adm_status ≢ 0 {
+        let string aerr ← (value.get(adm_res, "stderr") ↦ string ⊥ "") + (value.get(adm_res, "stdout") ↦ string ⊥ "")
+        cleanup_dir(work_dir)
+        die("admission gate regression (#589) failed:\n§"(aerr))
+    }
+
+    let void ? ← console.write_line((value.get(adm_res, "stdout") ↦ string ⊥ "").trim()) ⊥ pass
+
     # Print generated source for visibility
     do {
         let string gen_src ← fs.read_file<string>(gen_path)
