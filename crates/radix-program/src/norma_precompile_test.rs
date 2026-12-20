@@ -142,7 +142,7 @@ fn norma_precompile_stamps_hir_and_mir_and_hits_both_caches() {
     // All four console-closure modules carry stamped `+++ sexp hir`; plain-host eligible modules
     // (`fault`, `sink`, `value`) also carry stamped `+++ sexp mir`, while tracked in-tree authoring
     // files remain clean (`console.fab` injects generic builtin `scrinium<T>` for `call` routes so
-    // `plain_host_library_lowering` keeps it HIR-only).
+    // `is_cacheable_plain_host_library_mir` keeps it HIR-only).
     for (rel, expect_mir) in [
         ("console.fab", false),
         ("fault.fab", true),
@@ -226,14 +226,14 @@ fn norma_precompile_stamps_hir_and_mir_and_hits_both_caches() {
     );
     let _ = take_mir_section_cache_hits();
 
-    // Device kernel lowering must bypass cached MIR sections and still lower cleanly.
+    // Device kernel lowering must reuse cached plain-host MIR sections identically.
     let device_config = Config::default().with_library_home(lib_home);
     with_interpreted_lowered_package_mir(&device_config, &entry, &seams, |_| ())
-        .unwrap_or_else(|diags| panic!("device-lowering fallback failed: {diags:?}"));
-    assert_eq!(
-        take_mir_section_cache_hits(),
-        0,
-        "device kernel lowering must not reuse host-stamped MIR sections"
+        .unwrap_or_else(|diags| panic!("device-lowering reuse failed: {diags:?}"));
+    let device_mir_hits = take_mir_section_cache_hits();
+    assert!(
+        device_mir_hits >= 1,
+        "device kernel lowering must reuse cached plain-host MIR sections, got {device_mir_hits}"
     );
     let _ = take_hir_section_cache_hits();
 }

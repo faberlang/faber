@@ -82,7 +82,7 @@ use library_prune::{
 };
 #[cfg(test)]
 pub(crate) use package::build_local_unit_host_mir_key_inputs_for_test;
-pub(crate) use package::plain_host_library_lowering;
+pub(crate) use package::is_cacheable_plain_host_library_mir;
 use package::remap_symbol;
 pub use package::take_local_host_mir_cache_hits;
 pub use package::take_local_host_mir_lowering_calls;
