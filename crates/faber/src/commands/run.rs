@@ -80,6 +80,7 @@ pub(super) fn cmd_run(
             crate::cli::RunTarget::Go
                 | crate::cli::RunTarget::Swift
                 | crate::cli::RunTarget::Python
+                | crate::cli::RunTarget::Isa
         )
     );
     #[cfg(feature = "hir-fhir")]
@@ -167,6 +168,7 @@ pub(super) fn cmd_run(
             Some(crate::cli::RunTarget::Go) => eprintln!("engine: compiled (go)"),
             Some(crate::cli::RunTarget::Swift) => eprintln!("engine: compiled (swift)"),
             Some(crate::cli::RunTarget::Python) => eprintln!("engine: compiled (python)"),
+            Some(crate::cli::RunTarget::Isa) => eprintln!("engine: compiled (isa)"),
             _ => {}
         }
     }
@@ -198,6 +200,9 @@ pub(super) fn cmd_run(
         Some(crate::cli::RunTarget::Python) => {
             super::emitter_plugin::dispatch_external_run("python", args, &input_path, ir_cache_mode)
         }
+        Some(crate::cli::RunTarget::Isa) => {
+            super::emitter_plugin::dispatch_external_run("isa", args, &input_path, ir_cache_mode)
+        }
         _ => {}
     }
 
@@ -228,6 +233,9 @@ pub(super) fn cmd_run(
         }
         Some(crate::cli::RunTarget::Python) => {
             super::emitter_plugin::dispatch_external_run("python", args, &input_path, ir_cache_mode)
+        }
+        Some(crate::cli::RunTarget::Isa) => {
+            super::emitter_plugin::dispatch_external_run("isa", args, &input_path, ir_cache_mode)
         }
         #[cfg(feature = "mir-clif")]
         // Returning means a package-prepared unit (CLI entry, sibling imports) failed to prepare
@@ -688,6 +696,7 @@ fn enforce_run_diagnostic_policy(
         Some(crate::cli::RunTarget::Go) => "go",
         Some(crate::cli::RunTarget::Swift) => "swift",
         Some(crate::cli::RunTarget::Python) => "python",
+        Some(crate::cli::RunTarget::Isa) => "isa",
         Some(crate::cli::RunTarget::ClifJit) => "clif",
         Some(crate::cli::RunTarget::Interpreter) => "stepper",
         None => match args.device {

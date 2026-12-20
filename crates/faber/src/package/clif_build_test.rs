@@ -1085,3 +1085,203 @@ main {
         "kernel package must not populate plain-host MIR cache"
     );
 }
+
+fn minimal_macho_arm64_header(cputype: u32, filetype: u32) -> Vec<u8> {
+    let mut bytes = vec![0u8; 32];
+    bytes[0..4].copy_from_slice(&0xfeed_facf_u32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&cputype.to_le_bytes());
+    bytes[12..16].copy_from_slice(&filetype.to_le_bytes());
+    bytes
+}
+
+fn minimal_elf64_header(class: u8, data: u8, e_type: u16, e_machine: u16) -> Vec<u8> {
+    let mut bytes = vec![0u8; 64];
+    bytes[0..4].copy_from_slice(b"\x7fELF");
+    bytes[4] = class;
+    bytes[5] = data;
+    bytes[16..18].copy_from_slice(&e_type.to_le_bytes());
+    bytes[18..20].copy_from_slice(&e_machine.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn isa_target_triple_selection_accepts_darwin_arm64_and_linux_x86_64_only() {
+    assert_eq!(
+        isa_target_triple_for_host("aarch64", "macos").expect("darwin arm64"),
+        "aarch64-apple-darwin"
+    );
+    assert_eq!(
+        isa_target_triple_for_host("x86_64", "linux").expect("linux x86_64"),
+        "x86_64-unknown-linux-gnu"
+    );
+    for (arch, os) in [
+        ("x86_64", "macos"),
+        ("aarch64", "linux"),
+        ("x86_64", "windows"),
+        ("riscv64", "linux"),
+    ] {
+        let diag = isa_target_triple_for_host(arch, os).expect_err("unsupported host must fail");
+        assert!(diagnostic_has_arg(
+            &diag,
+            "issue",
+            "isa_unsupported_host_triple"
+        ));
+    }
+}
+
+#[test]
+fn validate_object_for_triple_accepts_matching_headers_and_rejects_mismatches() {
+    let arm64_macho = minimal_macho_arm64_header(0x0100_000c, 1);
+    let x86_64_elf = minimal_elf64_header(2, 1, 1, 62);
+
+    validate_object_for_triple(&arm64_macho, "aarch64-apple-darwin").expect("valid arm64 Mach-O");
+    validate_object_for_triple(&x86_64_elf, "x86_64-unknown-linux-gnu")
+        .expect("valid x86-64 ELF64");
+
+    // Truncated headers fail closed.
+    let err = validate_object_for_triple(&arm64_macho[..16], "aarch64-apple-darwin").unwrap_err();
+    assert!(diagnostic_has_arg(
+        &err,
+        "issue",
+        "isa_object_arch_mismatch"
+    ));
+    assert!(diagnostic_has_arg(&err, "reason", "truncated"));
+
+    let err =
+        validate_object_for_triple(&x86_64_elf[..32], "x86_64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(
+        &err,
+        "issue",
+        "isa_object_arch_mismatch"
+    ));
+    assert!(diagnostic_has_arg(&err, "reason", "truncated"));
+
+    // Cross-format objects fail closed.
+    let err = validate_object_for_triple(&x86_64_elf, "aarch64-apple-darwin").unwrap_err();
+    assert!(diagnostic_has_arg(
+        &err,
+        "issue",
+        "isa_object_arch_mismatch"
+    ));
+    assert!(diagnostic_has_arg(&err, "reason", "magic_mismatch"));
+
+    let err = validate_object_for_triple(&arm64_macho, "x86_64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(
+        &err,
+        "issue",
+        "isa_object_arch_mismatch"
+    ));
+    assert!(diagnostic_has_arg(&err, "reason", "magic_mismatch"));
+
+    // Wrong CPU architectures fail closed.
+    let x86_macho = minimal_macho_arm64_header(0x0100_0007, 1);
+    let err = validate_object_for_triple(&x86_macho, "aarch64-apple-darwin").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "cpu_mismatch"));
+
+    let arm_elf = minimal_elf64_header(2, 1, 1, 183);
+    let err = validate_object_for_triple(&arm_elf, "x86_64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "cpu_mismatch"));
+
+    // Non-relocatable files fail closed.
+    let exec_macho = minimal_macho_arm64_header(0x0100_000c, 2);
+    let err = validate_object_for_triple(&exec_macho, "aarch64-apple-darwin").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "filetype_mismatch"));
+
+    let exec_elf = minimal_elf64_header(2, 1, 2, 62);
+    let err = validate_object_for_triple(&exec_elf, "x86_64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "filetype_mismatch"));
+
+    // Wrong ELF class/endianness fails closed.
+    let elf32 = minimal_elf64_header(1, 1, 1, 62);
+    let err = validate_object_for_triple(&elf32, "x86_64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "class_mismatch"));
+
+    // Unsupported triple fails closed.
+    let err = validate_object_for_triple(&arm64_macho, "riscv64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(
+        &err,
+        "issue",
+        "isa_unsupported_host_triple"
+    ));
+}
+
+#[test]
+fn link_isa_executable_rejects_mismatched_arch_before_writing_or_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let wrong_elf = minimal_elf64_header(2, 1, 1, 62);
+    let err = link_isa_executable(&wrong_elf, dir.path(), "mismatch", "aarch64-apple-darwin")
+        .unwrap_err();
+    assert!(diagnostic_has_arg(
+        &err,
+        "issue",
+        "isa_object_arch_mismatch"
+    ));
+    assert!(
+        !dir.path().join("mismatch.o").exists(),
+        "object must not be written when header validation fails"
+    );
+}
+
+#[test]
+fn link_native_object_rejects_missing_runtime_archive_before_writing_or_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let valid_macho = minimal_macho_arm64_header(0x0100_000c, 1);
+    let missing_archive = dir.path().join("does-not-exist.a");
+    let err = link_native_object(&NativeLinkRequest {
+        object: &valid_macho,
+        out_dir: dir.path(),
+        stem: "missing-rt",
+        target_triple: "aarch64-apple-darwin",
+        validate_object: true,
+        entry_trampoline_c: Some(ISA_ENTRY_TRAMPOLINE_C),
+        runtime_archive_override: Some(&missing_archive),
+    })
+    .unwrap_err();
+    assert!(diagnostic_has_arg(
+        &err,
+        "issue",
+        "clif_runtime_archive_unavailable"
+    ));
+    assert!(
+        !dir.path().join("missing-rt.o").exists(),
+        "object must not be written when runtime archive is missing"
+    );
+}
+
+#[test]
+fn link_args_include_trampoline_and_dead_strip_flags() {
+    let darwin_args: Vec<String> = link_args_for_triple_with_trampoline(
+        "aarch64-apple-darwin",
+        Some(Path::new("/tmp/entry.c")),
+        Path::new("/tmp/app.o"),
+        Path::new("/tmp/libfaber_rt_clif.a"),
+        Path::new("/tmp/app"),
+    )
+    .into_iter()
+    .map(|arg| arg.to_string_lossy().into_owned())
+    .collect();
+    assert_eq!(darwin_args[0], "/tmp/entry.c");
+    assert_eq!(darwin_args[1], "/tmp/app.o");
+    assert_eq!(darwin_args[2], "/tmp/libfaber_rt_clif.a");
+    assert!(darwin_args.contains(&"-Wl,-dead_strip".to_owned()));
+    assert!(darwin_args.contains(&"Security".to_owned()));
+    assert!(darwin_args.contains(&"CoreFoundation".to_owned()));
+
+    let linux_args: Vec<String> = link_args_for_triple_with_trampoline(
+        "x86_64-unknown-linux-gnu",
+        Some(Path::new("/tmp/entry.c")),
+        Path::new("/tmp/app.o"),
+        Path::new("/tmp/libfaber_rt_clif.a"),
+        Path::new("/tmp/app"),
+    )
+    .into_iter()
+    .map(|arg| arg.to_string_lossy().into_owned())
+    .collect();
+    assert_eq!(linux_args[0], "/tmp/entry.c");
+    assert_eq!(linux_args[1], "/tmp/app.o");
+    assert_eq!(linux_args[2], "/tmp/libfaber_rt_clif.a");
+    assert!(linux_args.contains(&"-Wl,--gc-sections".to_owned()));
+    assert!(linux_args.contains(&"-lm".to_owned()));
+    assert!(linux_args.contains(&"-ldl".to_owned()));
+    assert!(linux_args.contains(&"-lpthread".to_owned()));
+}

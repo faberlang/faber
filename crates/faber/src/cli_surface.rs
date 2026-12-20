@@ -529,6 +529,10 @@ pub enum RunTarget {
     /// Build and run the package as a Python program.
     #[value(name = "python")]
     Python,
+    /// Emit a relocatable native object via the external ISA plugin, link it
+    /// against `runtime/clif`, and run the resulting executable.
+    #[value(name = "isa")]
+    Isa,
     /// Compile the package to native code in memory (Cranelift JIT) and run it
     /// in this process: no object file, no linker, nothing else installed.
     #[value(name = "clif-jit")]
