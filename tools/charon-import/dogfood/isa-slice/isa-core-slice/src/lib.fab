@@ -91,6 +91,9 @@ fn trap_kind_code(types.TrapKind kind) → u32 {
                 t0 ← 6
                 break
             }
+            default {
+                panic "unhandled boundary enum variant"
+            }
         }
     }
 

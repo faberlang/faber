@@ -665,6 +665,9 @@ fn op_used_vals(ir.Op op) → list<int> {
                             __cf_lvl ← 2
                             break
                         }
+                        default {
+                            panic "unhandled boundary enum variant"
+                        }
                     }
                 }
 
@@ -893,6 +896,9 @@ fn term_used_vals(ir.Term term) → list<int> {
                     __cf_brk ← true
                     __cf_lvl ← 0
                     break
+                }
+                default {
+                    panic "unhandled boundary enum variant"
                 }
             }
         }
@@ -1319,6 +1325,9 @@ fn term_targets(ir.Term term) → list<int> {
                     __cf_brk ← true
                     __cf_lvl ← 0
                     break
+                }
+                default {
+                    panic "unhandled boundary enum variant"
                 }
             }
         }

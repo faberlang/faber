@@ -523,80 +523,10 @@ fn qualify_type(FnCtx ctx, type_lower.FaberType ty) → string {
     return type_lower.qualify_type_name(ty, ctx.type_qualifiers)
 }
 
-fn format_lit_expr(ir_decode.IrScalarLit lit, type_lower.FaberType ∪ none expected_ty) → string {
-    if lit.kind ≡ "bool" then return when lit.bool_val then "true" else "false"
-
-    if lit.kind ≡ "char" then return "§"(lit.char_code)
-
-    if lit.kind ≡ "str" then return global_lower.format_faber_string(lit.text)
-
-    if lit.kind ≡ "int" or lit.kind ≡ "uint" {
-        let string t ← when lit.text.length() ≻ 0 then lit.text else "0"
-
-        if t.starts_with("-") {
-            return "(§)"(t)
-        }
-
-        return t
-    }
-
-    if lit.kind ≡ "float" {
-        if lit.bits_text.length() ≻ 0 and expected_ty ≢ null and expected_ty.is_float {
-            if expected_ty.faber_type ≡ "f32" {
-                return "((§ ↦ u32) ↦ b32) ↦ f32"(lit.bits_text)
-            }
-
-            if expected_ty.faber_type ≡ "f64" {
-                return "((§ ↦ u64) ↦ b64) ↦ f64"(lit.bits_text)
-            }
-        }
-
-        if lit.text.length() ≻ 0 {
-            if lit.text.contains(".") or lit.text.contains("e") or lit.text.contains("E") {
-                if lit.text.starts_with("-") then return "(§)"(lit.text)
-
-                return lit.text
-            }
-
-            let string fl ← lit.text + ".0"
-
-            if fl.starts_with("-") then return "(§)"(fl)
-
-            return fl
-        }
-
-        return "0.0"
-    }
-
-    return "0"
-}
-
 fn eff_ir_type(FnCtx ctx, ir_decode.IrType ty) → ir_decode.IrType {
     if ctx.type_subst.length() ≡ 0 then return ty
 
     return trait_lower.subst_ir_type(ty, ctx.type_subst)
-}
-
-fn projs_guard_key(list<ir_decode.IrProj> projs) → string {
-    mut list<string> parts ← []
-
-    for from projs let pr {
-        if pr.kind ≡ "deref" then continue
-
-        if pr.kind ≡ "field" {
-            if pr.is_variant_field {
-                parts.append("v§.f§"(pr.variant_id, pr.field_index))
-            }
-            else {
-                parts.append("f§"(pr.field_index))
-            }
-        }
-        elif pr.kind ≡ "index" {
-            parts.append("idx")
-        }
-    }
-
-    return parts.join(".")
 }
 
 fn find_guard_binder(FnCtx ctx, int enum_local_id, int enum_def_id, int variant_id, int field_idx, string proj_key) → string ∪ none {
@@ -607,7 +537,7 @@ fn find_guard_binder(FnCtx ctx, int enum_local_id, int enum_def_id, int variant_
     for ∞ while i ≽ 0 {
         let VariantGuard g ← ctx.guards[i]
 
-        if g.enum_def_id ≡ enum_def_id and g.variant_id ≡ variant_id and g.proj_key ≡ proj_key and (g.enum_local_id ≡ enum_local_id or trace_root_local_id(ctx, g.enum_local_id) ≡ target_root or (g.enum_ref_root ≽ 0 and g.enum_ref_root ≡ target_root)) {
+        if g.enum_def_id ≡ enum_def_id and g.variant_id ≡ variant_id and ((g.enum_local_id ≡ enum_local_id and g.proj_key ≡ proj_key) or (g.enum_local_id ≢ enum_local_id and (g.proj_key ≡ proj_key or g.proj_key.length() ≡ 0) and (trace_root_local_id(ctx, g.enum_local_id) ≡ target_root or (g.enum_ref_root ≽ 0 and g.enum_ref_root ≡ target_root)))) {
             if g.field_binders.has(fkey) {
                 return g.field_binders[fkey]
             }
@@ -1109,7 +1039,7 @@ fn resolve_place_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrPlace pl
                     prefix_projs.append(all_projs[pi])
                 }
 
-                let string pkey_g ← projs_guard_key(prefix_projs)
+                let string pkey_g ← body_cfg_helpers.projs_guard_key(prefix_projs)
                 mut string ∪ none binder ← find_guard_binder(ctx, place.local_id, eff_adt_id, pr.variant_id, pr.field_index, pkey_g)
 
                 if binder ≡ null and slot.is_ref_alias and slot.ref_local_id ≽ 0 {
@@ -1236,7 +1166,7 @@ fn lower_operand_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrOperand 
                 }
             }
 
-            return format_lit_expr(ce.lit, eff_ty)
+            return body_cfg_helpers.format_lit_expr(ce.lit, eff_ty)
         }
 
         if ce.kind ≡ "global" and ce.global_def_id ≽ 0 {
@@ -1324,20 +1254,6 @@ fn lower_operand_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrOperand 
     return null
 }
 
-fn bits_type_for_width(int bit_width) → string {
-    if bit_width ≡ 8 then return "b8"
-
-    if bit_width ≡ 16 then return "b16"
-
-    if bit_width ≡ 32 then return "b32"
-
-    if bit_width ≡ 64 then return "b64"
-
-    if bit_width ≡ 128 then return "b128"
-
-    return "b64"
-}
-
 fn lower_binop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv, type_lower.FaberType ∪ none dest_ty) → string ∪ none {
     let ir_decode.IrOperand ∪ none op1_opt ← rv.op1
     let ir_decode.IrOperand ∪ none op2_opt ← rv.op2
@@ -1359,82 +1275,11 @@ fn lower_binop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv,
 
     if lhs ≡ null or rhs ≡ null then return null
 
-    let string bo ← rv.binop
-    let bool is_flt ← op_ty ≢ null and op_ty.is_float
-    let int bw ← when op_ty ≢ null and op_ty.bit_width ≻ 0 then op_ty.bit_width else 32
-    let string bty ← bits_type_for_width(bw)
+    let string ∪ none out ← body_cfg_helpers.format_binop_expr(rv.binop, lhs, rhs, op_ty)
 
-    if bo ≡ "Eq" then return "((§) ≡ (§))"(lhs, rhs)
+    if out ≢ null then return out
 
-    if bo ≡ "Ne" then return "((§) ≢ (§))"(lhs, rhs)
-
-    if bo ≡ "Lt" then return "((§) ≺ (§))"(lhs, rhs)
-
-    if bo ≡ "Le" then return "((§) ≼ (§))"(lhs, rhs)
-
-    if bo ≡ "Gt" then return "((§) ≻ (§))"(lhs, rhs)
-
-    if bo ≡ "Ge" then return "((§) ≽ (§))"(lhs, rhs)
-
-    if bo ≡ "Add" or bo ≡ "WrappingAdd" or bo ≡ "AddUnchecked" then return "((§) + (§))"(lhs, rhs)
-
-    if bo ≡ "Sub" or bo ≡ "WrappingSub" or bo ≡ "SubUnchecked" then return "((§) - (§))"(lhs, rhs)
-
-    if bo ≡ "Mul" or bo ≡ "WrappingMul" or bo ≡ "MulUnchecked" then return "((§) * (§))"(lhs, rhs)
-
-    if bo ≡ "Div" or bo ≡ "DivExact" {
-        if is_flt {
-            return "((§) ÷ (§))"(lhs, rhs)
-        }
-
-        return "((§) / (§))"(lhs, rhs)
-    }
-
-    if bo ≡ "Rem" then return "((§) % (§))"(lhs, rhs)
-
-    let string ity ← when op_ty ≢ null then op_ty.faber_type else "u32"
-
-    if bo ≡ "BitAnd" {
-        if op_ty ≢ null and op_ty.is_bool {
-            return "((§) and (§))"(lhs, rhs)
-        }
-
-        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ∧ ((((§) ↦ wrapping<§>) ↦ §) ↦ §)) ↦ §"(lhs, ity, ity, bty, rhs, ity, ity, bty, ity)
-    }
-
-    if bo ≡ "BitOr" {
-        if op_ty ≢ null and op_ty.is_bool {
-            return "((§) or (§))"(lhs, rhs)
-        }
-
-        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ∨ ((((§) ↦ wrapping<§>) ↦ §) ↦ §)) ↦ §"(lhs, ity, ity, bty, rhs, ity, ity, bty, ity)
-    }
-
-    if bo ≡ "BitXor" {
-        if op_ty ≢ null and op_ty.is_bool {
-            return "((§) ≢ (§))"(lhs, rhs)
-        }
-
-        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ⊻ ((((§) ↦ wrapping<§>) ↦ §) ↦ §)) ↦ §"(lhs, ity, ity, bty, rhs, ity, ity, bty, ity)
-    }
-
-    if bo ≡ "Shl" or bo ≡ "ShlUnchecked" {
-        if op_ty ≢ null and op_ty.is_unsigned {
-            return "(((§) ⇐ ((§) % §)) ↦ wrapping<§>)"(lhs, rhs, bw, op_ty.faber_type)
-        }
-
-        return "(((((§) ↦ wrapping<§>) ↦ §) ↦ §) ⇐ ((§) % §)) ↦ §"(lhs, ity, ity, bty, rhs, bw, ity)
-    }
-
-    if bo ≡ "Shr" or bo ≡ "ShrUnchecked" {
-        if op_ty ≢ null and op_ty.is_unsigned {
-            return "((§) ⇒ ((§) % §))"(lhs, rhs, bw)
-        }
-
-        return "(((§) ↦ §) ⇒ ((§) % §)) ↦ §"(lhs, bty, rhs, bw, when op_ty ≢ null then op_ty.faber_type else "u32")
-    }
-
-    ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "unsupported binary operator `§`"(bo)))
+    ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "unsupported binary operator `§`"(rv.binop)))
     return null
 }
 
@@ -1457,65 +1302,19 @@ fn lower_unop_expr(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.IrRvalue rv, 
 
     if operand ≡ null then return null
 
-    if rv.unop ≡ "Not" {
-        if src_ty ≢ null and src_ty.is_bool {
-            return "¬ (§)"(operand)
-        }
+    mut type_lower.FaberType ∪ none target_ty ← dest_ty
 
-        let int bw ← when src_ty ≢ null and src_ty.bit_width ≻ 0 then src_ty.bit_width else 32
-        let string bty ← bits_type_for_width(bw)
-        let string ft ← when src_ty ≢ null then src_ty.faber_type else "u32"
-        return "(∼ ((§) ↦ §)) ↦ §"(operand, bty, ft)
+    if rv.unop ≡ "Cast" and rv.cast_kind ≢ "Unsize" and rv.cast_ty ≢ null {
+        let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, eff_ir_type(ctx, rv.cast_ty), true, ctx.rust_path)
+
+        if tr.error ≡ null {
+            target_ty ← tr.ty
+        }
     }
 
-    if rv.unop ≡ "Neg" {
-        return "-(§)"(operand)
-    }
+    let string ∪ none out ← body_cfg_helpers.format_unop_expr(rv.unop, rv.cast_kind, operand, src_ty, target_ty)
 
-    if rv.unop ≡ "Cast" {
-        if rv.cast_kind ≡ "Unsize" {
-            return operand
-        }
-
-        mut type_lower.FaberType ∪ none target_ty ← dest_ty
-
-        if rv.cast_ty ≢ null {
-            let type_lower.TypeLowerResult tr ← type_lower.lower_type(mut cenv.ir, mut cenv.types, eff_ir_type(ctx, rv.cast_ty), true, ctx.rust_path)
-
-            if tr.error ≡ null {
-                target_ty ← tr.ty
-            }
-        }
-
-        if target_ty ≡ null then return operand
-
-        if target_ty.is_float and src_ty ≢ null and src_ty.is_float {
-            return "(§) ↦ §"(operand, target_ty.faber_type)
-        }
-
-        if target_ty.is_float {
-            return "(§) ↦ §"(operand, target_ty.faber_type)
-        }
-
-        if src_ty ≢ null and src_ty.is_float and target_ty.kind ≡ "scalar" {
-            return "(§) ↦ saturating<§> via trunc ⊥ 0"(operand, target_ty.faber_type)
-        }
-
-        if rv.cast_kind ≡ "Transmute" and src_ty ≢ null and src_ty.bit_width ≡ target_ty.bit_width and target_ty.bit_width ≻ 0 {
-            let string bty ← bits_type_for_width(target_ty.bit_width)
-            return "((§) ↦ §) ↦ §"(operand, bty, target_ty.faber_type)
-        }
-
-        if target_ty.kind ≡ "scalar" {
-            return "(§) ↦ wrapping<§>"(operand, target_ty.faber_type)
-        }
-
-        if target_ty.is_char {
-            return "(§) ↦ wrapping<u32>"(operand)
-        }
-
-        return operand
-    }
+    if out ≢ null then return out
 
     ctx.diagnostics.append(ir_decode.lower_diag(REASON_UNSUPPORTED_OP, ctx.rust_path, null, "unsupported unary operator `§`"(rv.unop)))
     return null
@@ -6023,7 +5822,7 @@ fn lower_switch_stmt_with_tail(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.I
                     }
 
                     let int g_ref_root ← when ctx.locals[ekey].is_ref_alias and ctx.locals[ekey].ref_local_id ≽ 0 then ctx.locals[ekey].ref_local_id else -1
-                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← fbinders, proj_key ← projs_guard_key(enum_projs), enum_ref_root ← g_ref_root })
+                    ctx.guards.append(VariantGuard { enum_local_id ← enum_local_id, enum_def_id ← enum_def_id, variant_id ← v.variant_id, binder_prefix ← "", field_binders ← fbinders, proj_key ← body_cfg_helpers.projs_guard_key(enum_projs), enum_ref_root ← g_ref_root })
                     ctx.in_branch_depth ↑
                     let list<string> blines ← lower_block(mut cenv, mut ctx, br.block, depth + 2)
 
@@ -6164,6 +5963,11 @@ fn lower_switch_stmt_with_tail(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.I
 
                 lines.append("§    }"(sp))
             }
+            elif falias.length() ≻ 0 {
+                lines.append("§    default {"(sp))
+                lines.append("§        panic \"unhandled boundary enum variant\""(sp))
+                lines.append("§    }"(sp))
+            }
 
             lines.append("§}"(sp))
             return lines
@@ -6242,7 +6046,7 @@ fn lower_switch_stmt_with_tail(mut CoreLowerEnv cenv, mut FnCtx ctx, ir_decode.I
         mut list<string> lits ← []
 
         for from br.values let lv {
-            lits.append(format_lit_expr(lv, null))
+            lits.append(body_cfg_helpers.format_lit_expr(lv, null))
         }
 
         lines.append("§    case § {"(sp, lits.join(", ")))
