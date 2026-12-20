@@ -569,6 +569,9 @@ impl FnLowerer<'_> {
         val: LoweredValue,
         cursor: &mut BlockCursor,
     ) -> Result<ValId, LowerError> {
+        if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
+            return Ok(txt);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,

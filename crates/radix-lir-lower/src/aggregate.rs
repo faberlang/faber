@@ -1008,6 +1008,26 @@ impl FnLowerer<'_> {
                 Ok(())
             }
             (
+                ResolvedPlace::Scalar { addr, offset, info },
+                LoweredValue::Physical {
+                    addr: src_ptr,
+                    layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(&layout).is_some() && !info.ty.is_float() => {
+                let val = self.narrow_wide_to_scalar(src_ptr, info, None, cursor, completed)?;
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
                 ResolvedPlace::Physical {
                     addr: dst_addr,
                     layout: dst_layout,
@@ -1077,10 +1097,42 @@ impl FnLowerer<'_> {
                 },
                 LoweredValue::Physical {
                     addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                },
+            ) if crate::wide::wide_spec(&dst_layout).is_none()
+                || crate::wide::wide_spec(&dst_layout) == crate::wide::wide_spec(&src_layout) =>
+            {
+                self.copy_physical(
+                    &mut cursor.insts,
+                    dst_addr,
+                    Some(dst_base),
+                    src_addr,
+                    src_base,
+                    &dst_layout,
+                );
+                Ok(())
+            }
+            (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    base: dst_base,
+                },
+                val,
+            ) if crate::wide::wide_spec(&dst_layout).is_some() => {
+                let Some(spec) = crate::wide::wide_spec(&dst_layout) else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
+                let converted = self.coerce_to_wide(val, spec, cursor, completed)?;
+                let LoweredValue::Physical {
+                    addr: src_addr,
                     base_place: src_base,
                     ..
-                },
-            ) => {
+                } = converted
+                else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
@@ -1247,6 +1299,11 @@ impl FnLowerer<'_> {
                 self.lower_function_value(*fn_id, cursor)
             }
             MirOperand::Constant(c) => {
+                if let Some(ValueRepr::Physical(layout)) = expected
+                    && let Some(spec) = crate::wide::wide_spec(layout)
+                {
+                    return self.lower_wide_constant(c, spec, &mut cursor.insts);
+                }
                 let scalar_hint = match expected {
                     Some(ValueRepr::Scalar(info)) => Some(*info),
                     Some(ValueRepr::Physical(PhysicalLayout {
@@ -1646,6 +1703,33 @@ impl FnLowerer<'_> {
                 });
                 Ok(())
             }
+            (
+                ValueRepr::Scalar(dst_info),
+                LoweredValue::Physical {
+                    addr: src_ptr,
+                    layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
+                let v = self.narrow_wide_to_scalar(src_ptr, *dst_info, None, cursor, completed)?;
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: v,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
             (ValueRepr::Physical(layout), val)
                 if matches!(layout.kind, AggregateLayoutKind::Option { .. }) =>
             {
@@ -1676,7 +1760,28 @@ impl FnLowerer<'_> {
                 )?;
                 self.store_into_offset(base_addr, offset, dst_repr, narrowed, cursor, completed)
             }
-            (ValueRepr::Physical(layout), LoweredValue::Physical { addr: src_addr, .. }) => {
+            (
+                ValueRepr::Physical(layout),
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(layout).is_none()
+                || crate::wide::wide_spec(layout) == crate::wide::wide_spec(&src_layout) =>
+            {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.emit_mem_copy(&mut cursor.insts, dst_addr, src_addr, layout.size);
+                Ok(())
+            }
+            (ValueRepr::Physical(layout), val) if crate::wide::wide_spec(layout).is_some() => {
+                let Some(spec) = crate::wide::wide_spec(layout) else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
+                let converted = self.coerce_to_wide(val, spec, cursor, completed)?;
+                let LoweredValue::Physical { addr: src_addr, .. } = converted else {
+                    return Err(refuse("place-write-repr-mismatch", &self.name));
+                };
                 let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
                 self.emit_mem_copy(&mut cursor.insts, dst_addr, src_addr, layout.size);
                 Ok(())

@@ -175,6 +175,18 @@ impl FnLowerer<'_> {
                 let val = self.finish_scalar_to_dst(cursor, completed, val, src_info, *dst_info);
                 Ok(LoweredValue::Scalar(val, *dst_info))
             }
+            (
+                ValueRepr::Scalar(dst_info),
+                LoweredValue::Physical {
+                    addr: src_ptr,
+                    layout,
+                    ..
+                },
+            ) if crate::wide::wide_spec(&layout).is_some() && !dst_info.ty.is_float() => {
+                let val =
+                    self.narrow_wide_to_scalar(src_ptr, *dst_info, None, cursor, completed)?;
+                Ok(LoweredValue::Scalar(val, *dst_info))
+            }
             (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle }) => {
                 Ok(LoweredValue::RuntimeArray { handle })
             }
@@ -291,6 +303,14 @@ impl FnLowerer<'_> {
                 layout,
                 base_place,
             }),
+            (ValueRepr::Physical(dst_layout), val)
+                if crate::wide::wide_spec(dst_layout).is_some() =>
+            {
+                let Some(spec) = crate::wide::wide_spec(dst_layout) else {
+                    return Err(refuse("value-repr-mismatch", &self.name));
+                };
+                self.coerce_to_wide(val, spec, cursor, completed)
+            }
             _ => Err(refuse("value-repr-mismatch", &self.name)),
         }
     }

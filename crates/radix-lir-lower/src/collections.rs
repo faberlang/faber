@@ -2107,6 +2107,9 @@ impl FnLowerer<'_> {
         let spec_id = self.data.intern_text(spec);
         let spec_ptr = self.emit_data_addr(&mut cursor.insts, spec_id);
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        if let Some(txt) = self.try_render_wide_with_spec(&val, spec_ptr, cursor) {
+            return Ok(txt);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,
@@ -2534,6 +2537,9 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         let val = self.lower_typed_operand(arg, cursor, completed, None)?;
+        if let Some(txt) = self.try_render_wide_to_text(&val, cursor) {
+            return Ok(txt);
+        }
         match val {
             LoweredValue::Handle {
                 ptr,
