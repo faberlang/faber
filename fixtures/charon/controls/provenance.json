@@ -1,0 +1,112 @@
+{
+  "artifacts": {
+    "fun_decl_count": 24,
+    "raw_llbc_bytes": 253090,
+    "raw_llbc_note": "SHA-256 of raw bytes emitted by charon cargo before normalization; may differ if Charon embeds local paths or source text.",
+    "raw_llbc_sha256": "e7827b23ff7dea23be09e045d4a11658b2a7a835e64887d686e50e1d6d141a99",
+    "replay_llbc_bytes": 250633,
+    "replay_llbc_note": "SHA-256 of normalized, source-stripped, path-redacted, key-sorted compact JSON written to --out-llbc.",
+    "replay_llbc_sha256": "f4aca1971d449f9d83a31956de751d3afc888b2e32e32ae4957153964c95eff8",
+    "type_decl_count": 7
+  },
+  "build": {
+    "features": [],
+    "overflow_checks": true,
+    "pointer_width": 64,
+    "profile": "dev",
+    "target": "aarch64-apple-darwin"
+  },
+  "charon_options": {
+    "cli_flags": [
+      "cargo",
+      "--sysroot",
+      "default",
+      "--no-dedup-serialized-ast",
+      "--no-doc-comments",
+      "--mir",
+      "elaborated",
+      "--format",
+      "json",
+      "--start-from",
+      "charon_controls_fixture::checked_add_u32",
+      "--start-from",
+      "charon_controls_fixture::wrapping_add_u32",
+      "--start-from",
+      "charon_controls_fixture::shift_left_u32",
+      "--start-from",
+      "charon_controls_fixture::index_array",
+      "--start-from",
+      "charon_controls_fixture::mutate_before_panic",
+      "--start-from",
+      "charon_controls_fixture::aliased_collection",
+      "--start-from",
+      "charon_controls_fixture::observable_drop"
+    ],
+    "format": "json",
+    "mir_stage": "elaborated",
+    "no_code_duplication": false,
+    "no_dedup_serialized_ast": true,
+    "no_doc_comments": true,
+    "representation": "structured_llbc",
+    "rustc_args": [
+      "-C overflow-checks=yes"
+    ],
+    "sysroot": "default"
+  },
+  "dependency_lock": {
+    "lockfile": "Cargo.lock",
+    "sha256": "0eb16eb6182a4ca8a7d6409ddfd386399859c14a6aca8e9b0af7640322b9517a"
+  },
+  "normalization": {
+    "canonical_json": "sorted_keys_compact",
+    "path_redactions": [
+      "<crate-root>",
+      "<sysroot>",
+      "<temp-dir>",
+      "<home>",
+      "<home-root>"
+    ],
+    "stripped_fields": [
+      "translated.files[].contents",
+      "item_meta.source_text",
+      "comments",
+      "comments_before",
+      "attr_info.attributes[DocComment]"
+    ]
+  },
+  "runtime_checks": {
+    "contract_checks": false,
+    "overflow_checks": true,
+    "ub_checks": true
+  },
+  "schema_version": "1",
+  "selection": {
+    "include": [],
+    "start_from": [
+      "charon_controls_fixture::checked_add_u32",
+      "charon_controls_fixture::wrapping_add_u32",
+      "charon_controls_fixture::shift_left_u32",
+      "charon_controls_fixture::index_array",
+      "charon_controls_fixture::mutate_before_panic",
+      "charon_controls_fixture::aliased_collection",
+      "charon_controls_fixture::observable_drop"
+    ]
+  },
+  "source": {
+    "crate_manifest_sha256": "f6279fc7c1ee0350a036da8a35e812c7d6e232b884a664bc00ac19d9dc3314d0",
+    "crate_name": "charon_controls_fixture",
+    "crate_source_sha256": "9bf9213b81fd65131856df9a6045b4c42d1a07430a3216bc1784ac04d2631f97",
+    "source_id": "charon_controls_fixture@0.1.0"
+  },
+  "tool_versions": {
+    "charon_release_tag": "nightly-2026.12.19",
+    "charon_release_url": "https://github.com/AeneasVerif/charon/releases/tag/nightly-2026.12.19",
+    "charon_version": "0.1.343 (a6031c2cc17e5e9612bcaa7257c715e2d3d49a61)",
+    "rustc_toolchain": "nightly-2026-11-25"
+  },
+  "upstream_notice": {
+    "notice_file": null,
+    "notice_sha256": null,
+    "origin": "First-party synthetic control fixture in faberlang/faber (fixtures/charon/controls); Apache-2.0 OR MIT"
+  }
+}
