@@ -19,11 +19,165 @@
 //! archive files or a child linker.
 
 use radix::module::diagnostics::Diagnostic;
+use radix::program::ir_cache::{
+    CacheControlMode, GenerationStore, HOST_MIR_PROFILE_PLAIN_HOST, HostMirCache,
+    HostMirCacheContext, ManagedCache, PackageInstanceId, STORE_RELATIVE_ROOT, StorageBudget,
+    StoreFaultPolicy,
+};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Environment variable opting `faber build --target clif` into the local plain-host MIR cache.
+const IR_CACHE_ENV_VAR: &str = "FABER_IR_CACHE";
+
+/// Default package version when a manifestless package directory is compiled.
+const DEFAULT_PACKAGE_VERSION: &str = "0.1.0";
+
+/// Default source edition when a manifestless package directory is compiled.
+const DEFAULT_PACKAGE_EDITION: &str = "balbus";
+
+/// Owned backing state for a [`HostMirCacheContext`] scoped to one CLIF object build.
+struct OwnedHostMirCacheContext {
+    cache: HostMirCache,
+    package: PackageInstanceId,
+    package_root: PathBuf,
+    producer_version: String,
+    producer_build_identity: String,
+    edition: String,
+}
+
+impl OwnedHostMirCacheContext {
+    fn as_context(&self) -> HostMirCacheContext<'_> {
+        HostMirCacheContext {
+            cache: &self.cache,
+            package: self.package.clone(),
+            package_root: self.package_root.clone(),
+            producer_version: self.producer_version.clone(),
+            producer_build_identity: self.producer_build_identity.clone(),
+            edition: self.edition.clone(),
+            profile_id: HOST_MIR_PROFILE_PLAIN_HOST.to_owned(),
+            omit_mir_edge_guard: false,
+            air_lanes_as_host: false,
+        }
+    }
+}
+
+/// Resolve whether the plain-host local MIR cache should be active for a CLIF object build.
+///
+/// Mirrors `commands::ir_cache_driver` and [`CacheControlMode::from_env_value`]: opted in only
+/// when `FABER_IR_CACHE` is truthy (`"1"`, `"true"`, `"yes"`, `"on"`, trimmed ASCII
+/// case-insensitive) and `FABER_IR_CACHE_BYPASS` is not truthy.
+fn resolve_ir_cache_mode(
+    cache_env: Option<&str>,
+    bypass_env: Option<&str>,
+) -> Option<CacheControlMode> {
+    let opted_in = matches!(
+        cache_env
+            .map(|raw| raw.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    );
+    if !opted_in {
+        return None;
+    }
+    match CacheControlMode::from_env_value(bypass_env) {
+        CacheControlMode::Enabled => Some(CacheControlMode::Enabled),
+        CacheControlMode::Bypass => None,
+    }
+}
+
+/// Resolve the active cache mode from the process environment.
+fn active_ir_cache_mode_from_env() -> Option<CacheControlMode> {
+    let cache_env = std::env::var(IR_CACHE_ENV_VAR).ok();
+    let bypass_env = std::env::var(radix::program::ir_cache::IR_CACHE_BYPASS_ENV_VAR).ok();
+    resolve_ir_cache_mode(cache_env.as_deref(), bypass_env.as_deref())
+}
+
+/// Derive a known producer build identity from an optional build commit string.
+///
+/// Fails closed to `None` when absent, empty, whitespace-only, or `"unknown"`.
+fn resolve_producer_build_identity(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|sha| !sha.is_empty() && !sha.eq_ignore_ascii_case("unknown"))
+        .map(|sha| format!("git:{sha}"))
+}
+
+/// Resolve package identity and construct an [`OwnedHostMirCacheContext`] backed by
+/// `<package_root>/target/faber/ir/v1`. Fails closed to `None` if discovery, manifest loading,
+/// or build identity fails so uncached compilation proceeds unaffected.
+fn build_owned_host_mir_cache_context(input_path: &Path) -> Option<OwnedHostMirCacheContext> {
+    let producer_build_identity =
+        resolve_producer_build_identity(option_env!("FABER_BUILD_COMMIT"))?;
+    let spec = super::discover_package(input_path).ok()?;
+    let (name, version, edition) = if spec.manifest_backed {
+        let manifest = super::read_manifest(&spec.package_root.join("faber.toml")).ok()?;
+        (
+            manifest.package.name,
+            manifest.package.version,
+            manifest.package.edition,
+        )
+    } else {
+        let name = spec
+            .package_root
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("package")
+            .to_owned();
+        (
+            name,
+            DEFAULT_PACKAGE_VERSION.to_owned(),
+            DEFAULT_PACKAGE_EDITION.to_owned(),
+        )
+    };
+    let package = PackageInstanceId::new(&name, &version, "root").ok()?;
+    let store_root = spec.package_root.join(STORE_RELATIVE_ROOT);
+    let store = GenerationStore::new(store_root);
+    let managed = ManagedCache::new(
+        store,
+        CacheControlMode::Enabled,
+        StorageBudget::default(),
+        StoreFaultPolicy::FailOpen,
+    );
+    Some(OwnedHostMirCacheContext {
+        cache: HostMirCache::new(managed),
+        package,
+        package_root: spec.package_root,
+        producer_version: env!("CARGO_PKG_VERSION").to_owned(),
+        producer_build_identity,
+        edition,
+    })
+}
+
+/// Compile a package for CLIF, opting into `<pkg>/target/faber/ir/v1` plain-host local MIR
+/// caching when `config.clif_engine` is [`radix::module::ClifEngine::Object`] and
+/// `FABER_IR_CACHE` is truthy without `FABER_IR_CACHE_BYPASS`.
+pub(super) fn compile_package_clif(
+    config: &radix::module::Config,
+    input_path: &Path,
+    argumenta: &[String],
+) -> radix::module::CompileResult {
+    let owned_cache = if matches!(config.clif_engine, radix::module::ClifEngine::Object)
+        && active_ir_cache_mode_from_env() == Some(CacheControlMode::Enabled)
+    {
+        build_owned_host_mir_cache_context(input_path)
+    } else {
+        None
+    };
+    let cache_ctx = owned_cache
+        .as_ref()
+        .map(OwnedHostMirCacheContext::as_context);
+    radix::program::emit::compile_package_clif_with_arguments_and_host_mir_cache(
+        config,
+        input_path,
+        &super::mir::faber_mir_seams(),
+        argumenta,
+        cache_ctx.as_ref(),
+    )
+}
 
 /// System C driver used on Unix hosts for linking the object and Rust runtime archive.
 /// Resolved by process `PATH` at launch; there is no compiler fallback or probe.

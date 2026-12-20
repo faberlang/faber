@@ -1724,6 +1724,7 @@ main {
     let config = Config::default().with_host_kernels();
     let fresh = merged_local_mir_document(&config, &entry, None);
     let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
     let cache = open_host_mir_cache(&cache_root);
@@ -1732,13 +1733,19 @@ main {
     // Cold run lowers once and populates the v1 IR cache store.
     let first = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
     assert_eq!(first, fresh, "cold cached run must match uncached lowering");
 
-    // Repeated run hits and completely bypasses MIR lowering.
+    // Repeated run hits and completely bypasses MIR lowering without inflating section hits.
     let second = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
         crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "local host MIR hits must not increment precompiled Norma section cache hits"
+    );
+    assert_eq!(
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         1,
         "eligible repeated local unit must hit host MIR cache"
     );
@@ -1793,18 +1800,18 @@ main {
     let unguarded = host_mir_cache_ctx(&cache, &pkg_root, true);
 
     let guarded_first = merged_local_mir_document(&config, &entry, Some(&guarded));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
 
     let guarded_repeat = merged_local_mir_document(&config, &entry, Some(&guarded));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 1);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
     assert_eq!(guarded_repeat, guarded_first);
 
     // Flipping omit_mir_edge_guard MUST miss and recompute a distinct profile slot.
     let unguarded_first = merged_local_mir_document(&config, &entry, Some(&unguarded));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "mutating omit_mir_edge_guard must invalidate the cache lookup"
     );
@@ -1816,13 +1823,14 @@ main {
 
     // Repeating unguarded hits its own slot.
     let unguarded_repeat = merged_local_mir_document(&config, &entry, Some(&unguarded));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 1);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
     assert_eq!(unguarded_repeat, unguarded_first);
 
     // Original guarded profile slot remains intact and hits cleanly.
     let guarded_again = merged_local_mir_document(&config, &entry, Some(&guarded));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
     assert_eq!(guarded_again, guarded_first);
 }
@@ -1882,11 +1890,12 @@ main {
 
     // Cold run lowers both dep.fab and helper.fab; repeat hits both.
     let _ = merged_local_mir_document(&config, &entry, Some(&ctx));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 2);
 
     let _ = merged_local_mir_document(&config, &entry, Some(&ctx));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 2);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 2);
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
 
     // Mutation 1: add a field to imported struct dep.Pair (helper.fab source is unchanged).
@@ -1916,11 +1925,11 @@ main {
     fs::write(&dep_path, dep_added).expect("add field to dep.fab");
     fs::write(&entry, main_added).expect("update main.fab");
     let added_fresh = merged_local_mir_document(&config, &entry, None);
-    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
     let added_cached = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "adding a field to an imported struct must invalidate helper.fab"
     );
@@ -1941,11 +1950,11 @@ class Pair {
 "#;
     fs::write(&dep_path, dep_reordered).expect("reorder fields in dep.fab");
     let reordered_fresh = merged_local_mir_document(&config, &entry, None);
-    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
     let reordered_cached = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "reordering fields of an imported struct must invalidate helper.fab"
     );
@@ -1979,11 +1988,11 @@ main {
     fs::write(&dep_path, dep_retyped).expect("change field type in dep.fab");
     fs::write(&entry, main_retyped).expect("update main.fab for float field");
     let retyped_fresh = merged_local_mir_document(&config, &entry, None);
-    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
     let retyped_cached = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "changing a field type on an imported struct must invalidate helper.fab"
     );
@@ -2028,7 +2037,7 @@ main {
     let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
 
     let fresh_v1 = merged_local_mir_document(&config, &entry, Some(&ctx));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
 
     // Corrupt every stored blob on disk with a truncated malformed schema-4 payload.
@@ -2051,7 +2060,7 @@ main {
     // Corrupt blob must be rejected before use and fall back cleanly to fresh lowering.
     let recovered = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "corrupt cached MIR blob must fail closed"
     );
@@ -2060,18 +2069,19 @@ main {
 
     // Subsequent run hits the healthy replacement blob.
     let hit_after_recover = merged_local_mir_document(&config, &entry, Some(&ctx));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 1);
+    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
     assert_eq!(hit_after_recover, fresh_v1);
 
     // Mutate source body of helper.fab -> must miss and recompute.
     fs::write(&helper_path, helper_v1.replace("x + 1", "x + 2")).expect("edit helper.fab");
     let fresh_v2 = merged_local_mir_document(&config, &entry, None);
-    let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
     let cached_v2 = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "source body mutation must invalidate local host MIR cache"
     );
@@ -2201,6 +2211,7 @@ main {
 
         let fresh = merged_local_mir_document(&config, &entry, None);
         let _ = crate::mir::lower::take_mir_section_cache_hits();
+        let _ = crate::mir::lower::take_local_host_mir_cache_hits();
         let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
         let cache = open_host_mir_cache(&cache_root);
@@ -2208,7 +2219,7 @@ main {
 
         let first = merged_local_mir_document(&config, &entry, Some(&ctx));
         assert_eq!(
-            crate::mir::lower::take_mir_section_cache_hits(),
+            crate::mir::lower::take_local_host_mir_cache_hits(),
             0,
             "{label}: first run must stay cold"
         );
@@ -2221,7 +2232,7 @@ main {
 
         let second = merged_local_mir_document(&config, &entry, Some(&ctx));
         assert_eq!(
-            crate::mir::lower::take_mir_section_cache_hits(),
+            crate::mir::lower::take_local_host_mir_cache_hits(),
             0,
             "{label}: repeat run must stay cold (ineligible unit)"
         );
@@ -2363,6 +2374,7 @@ main {
     let config = Config::default().with_host_kernels();
     let fresh_v1 = merged_local_mir_document(&config, &entry, None);
     let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
     let cache = open_host_mir_cache(&cache_root);
@@ -2370,7 +2382,7 @@ main {
 
     // Cold run lowers shared + left + right (3 sibling units).
     let cold = merged_local_mir_document(&config, &entry, Some(&ctx));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 3);
     assert_eq!(cold, fresh_v1);
 
@@ -2379,11 +2391,17 @@ main {
     fs::write(&shared_path, &shared_v2).expect("edit shared.fab body");
     let fresh_v2 = merged_local_mir_document(&config, &entry, None);
     let _ = crate::mir::lower::take_mir_section_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
     let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
 
     let mixed = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
         crate::mir::lower::take_mir_section_cache_hits(),
+        0,
+        "local host MIR hits must stay separate from precompiled Norma section hits"
+    );
+    assert_eq!(
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         2,
         "unchanged left and right siblings must reuse cached MIR"
     );
@@ -2440,7 +2458,7 @@ main {
     let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
 
     let fresh = merged_local_mir_document(&config, &entry, Some(&ctx));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
 
     // Grab the published record + valid blob bytes, then tamper with the symbol table
@@ -2512,7 +2530,7 @@ main {
 
     let recovered = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "swapped function name inside cached schema-4 MIR must fail closed"
     );
@@ -2568,7 +2586,7 @@ main {
     let ctx = host_mir_cache_ctx(&cache, &pkg_root, false);
 
     let fresh = merged_local_mir_document(&config, &entry, Some(&ctx));
-    assert_eq!(crate::mir::lower::take_mir_section_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
     assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 1);
 
     // Replace `MirCallee::Function(0)` with a dangling `MirCallee::Definition { source: 999999 }`
@@ -2656,7 +2674,7 @@ main {
 
     let recovered = merged_local_mir_document(&config, &entry, Some(&ctx));
     assert_eq!(
-        crate::mir::lower::take_mir_section_cache_hits(),
+        crate::mir::lower::take_local_host_mir_cache_hits(),
         0,
         "dangling cross-unit definition callee must fail closed"
     );
