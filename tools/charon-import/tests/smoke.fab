@@ -1,0 +1,310 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Offline end-to-end smoke tests for `charon-import`.
+# Runs the entry point in a temporary directory with a restricted PATH where
+# `cargo` and `charon` are absent, checking exit codes, diagnostic JSON fields,
+# and destination non-mutation.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:json" let json_codec
+
+import from "norma:process"
+
+import from "norma:value"
+
+class RunResult {
+    let int status
+    let string stdout
+    let string stderr
+}
+
+fn find_fsh_binary() → string ⇥ string {
+    let value res ← process.capture(["/usr/bin/env", "which", "fsh"]) ⊥ null
+
+    if res ⊨ none {
+        throw "could not locate `fsh` binary"
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
+
+    if status ≢ 0 or out.length() ≡ 0 {
+        throw "`which fsh` failed"
+    }
+
+    return out
+}
+
+fn check_tool_absent(string tool, string cwd, map<string, string> env) → void ⇥ string {
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(["/usr/bin/env", "which", tool], opts) ⊥ null
+
+    if res ⊨ none {
+        return
+    }
+
+    let int status ← value.get(res, "status") ↦ int ⊥ -1
+
+    if status ≡ 0 {
+        throw "expected `§` to be absent from restricted PATH"(tool)
+    }
+}
+
+fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cwd, map<string, string> env) → RunResult ⇥ string {
+    mut list<string> argv ← [fsh_bin, entry_path]
+
+    for from cli_args let arg {
+        argv.append(arg)
+    }
+
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← cwd, env ← env }
+    let value res ← process.capture_with(argv, opts) ⊥ null
+
+    if res ⊨ none {
+        throw "failed to execute charon-import entry point"
+    }
+
+    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+}
+
+fn parse_object(string raw, string label) → value ⇥ string {
+    let json doc ← json_codec.parse(raw.trim())
+    let value tree ← doc ↦ value
+
+    if ¬ value.is_map(tree) {
+        throw "§: expected JSON object"(label)
+    }
+
+    return tree
+}
+
+fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected §, got §"(label, expected, actual)
+    }
+}
+
+fn expect_eq_str(string actual, string expected, string label) → void ⇥ string {
+    if actual ≢ expected {
+        throw "§: expected '§', got '§'"(label, expected, actual)
+    }
+}
+
+fn expect_absent(string path, string label) → void ⇥ string {
+    if fs.exists(path) or fs.is_symlink(path) {
+        throw "§: destination was unexpectedly created: §"(label, path)
+    }
+}
+
+fn assert_diagnostic(RunResult res, int expected_status, string expected_stage, string expected_reason, string ∪ none expected_item, bool expect_source, string label) → void ⇥ string {
+    expect_eq_int(res.status, expected_status, label + " status")
+    let value obj ← parse_object(res.stderr, label)
+    expect_eq_str(value.require_string(obj, "stage"), expected_stage, label + " stage")
+    expect_eq_str(value.require_string(obj, "reason"), expected_reason, label + " reason")
+    let string msg ← value.require_string(obj, "message")
+
+    if msg.length() ≡ 0 {
+        throw "§: empty diagnostic message"(label)
+    }
+
+    let value item_val ← value.get(obj, "item")
+
+    if expected_item ≡ null {
+        if ¬ value.is_null(item_val) {
+            throw "§: expected null item"(label)
+        }
+    }
+    else {
+        expect_eq_str(value.require_string(obj, "item"), expected_item, label + " item")
+    }
+
+    let value src_val ← value.get(obj, "source")
+
+    if expect_source {
+        if ¬ value.is_map(src_val) {
+            throw "§: expected source object"(label)
+        }
+
+        let string src_file ← value.require_string(src_val, "file")
+
+        if src_file.length() ≡ 0 {
+            throw "§: expected non-empty source.file"(label)
+        }
+
+        let int line ← value.get(src_val, "line") ↦ int ⊥ 0
+        let int col ← value.get(src_val, "column") ↦ int ⊥ 0
+
+        if line ≺ 1 or col ≺ 1 {
+            throw "§: expected positive source line and column"(label)
+        }
+    }
+    else {
+        if ¬ value.is_null(src_val) {
+            throw "§: expected null source"(label)
+        }
+    }
+}
+
+fn write_text(string path, string content) → void ⇥ string {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to write §"(path)
+    }
+}
+
+fn make_dir(string path) → void ⇥ string {
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to create dir §"(path)
+    }
+}
+
+fn read_text(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn list_entries(string path) → list<string> ⇥ string {
+    do {
+        return fs.list_dir(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to list dir §"(path)
+    }
+}
+
+fn verify_cases(string fsh_bin, string entry_path, string tmp_dir, map<string, string> env) → void ⇥ string {
+    let string valid_json ← fs.join([tmp_dir, "valid.llbc.json"])
+    let string bad_json ← fs.join([tmp_dir, "bad.llbc.json"])
+    let string missing_json ← fs.join([tmp_dir, "does-not-exist.json"])
+    let string existing_dest ← fs.join([tmp_dir, "existing-dest"])
+    let string sentinel ← fs.join([existing_dest, "keep.txt"])
+    let string fresh_dest ← fs.join([tmp_dir, "fresh-dest"])
+    let string record_path ← fs.join([tmp_dir, "provenance.json"])
+    write_text(valid_json, «{"translated_name":"demo","declarations":[]}»)
+    write_text(bad_json, «{↵  "broken": ↵}»)
+    make_dir(existing_dest)
+    write_text(sentinel, "unchanged")
+
+    let RunResult ok_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--root", "demo::a", "--root=demo::b", "--dest", fresh_dest, "--record", record_path], tmp_dir, env)
+    expect_eq_int(ok_res.status, 0, "inspect valid status")
+    let value ok_obj ← parse_object(ok_res.stdout, "inspect valid")
+    expect_eq_str(value.require_string(ok_obj, "stage"), "intake", "inspect valid stage")
+    expect_eq_str(value.require_string(ok_obj, "command"), "inspect", "inspect valid command")
+    expect_eq_str(value.require_string(ok_obj, "input_kind"), "object", "inspect valid input_kind")
+    expect_eq_str(value.require_string(ok_obj, "translation"), "not_implemented", "inspect valid translation")
+    expect_eq_str(value.require_string(ok_obj, "record"), record_path, "inspect valid record")
+
+    if ¬ (value.get(ok_obj, "ok") ↦ bool ⊥ false) {
+        throw "inspect valid: expected ok=true"
+    }
+
+    expect_absent(fresh_dest, "inspect valid")
+    expect_absent(record_path, "inspect valid record")
+
+    let RunResult miss_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", missing_json, "--root", "demo::a", "--dest", fresh_dest], tmp_dir, env)
+    assert_diagnostic(miss_res, 66, "intake", "missing_input", null, false, "missing input")
+    expect_absent(fresh_dest, "missing input")
+
+    let RunResult dir_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", existing_dest, "--root", "demo::a", "--dest", fresh_dest], tmp_dir, env)
+    assert_diagnostic(dir_res, 66, "intake", "invalid_input", null, false, "directory input")
+    expect_absent(fresh_dest, "directory input")
+
+    let RunResult bad_json_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", bad_json, "--root", "demo::a", "--dest", fresh_dest], tmp_dir, env)
+    assert_diagnostic(bad_json_res, 65, "intake", "invalid_json", null, true, "invalid json")
+    expect_absent(fresh_dest, "invalid json")
+
+    let RunResult no_root_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--dest", fresh_dest], tmp_dir, env)
+    assert_diagnostic(no_root_res, 64, "cli", "empty_selection", null, false, "missing root")
+    expect_absent(fresh_dest, "missing root")
+
+    let RunResult empty_root_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--root", "", "--dest", fresh_dest], tmp_dir, env)
+    assert_diagnostic(empty_root_res, 64, "cli", "empty_selection", null, false, "empty root")
+    expect_absent(fresh_dest, "empty root")
+
+    let RunResult bad_arg_res ← run_entry(fsh_bin, entry_path, ["inspect", "--unknown", "x"], tmp_dir, env)
+    assert_diagnostic(bad_arg_res, 64, "cli", "invalid_arguments", null, false, "unknown flag")
+    expect_absent(fresh_dest, "unknown flag")
+
+    let RunResult occupied_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", valid_json, "--root", "demo::a", "--dest", existing_dest], tmp_dir, env)
+    assert_diagnostic(occupied_res, 64, "cli", "destination_exists", null, false, "occupied dest")
+    expect_eq_str(read_text(sentinel), "unchanged", "occupied dest sentinel")
+    expect_eq_int(list_entries(existing_dest).length(), 1, "occupied dest entry count")
+
+    let RunResult translate_res ← run_entry(fsh_bin, entry_path, ["translate", "--input", valid_json, "--root", "demo::entry", "--dest", fresh_dest], tmp_dir, env)
+    assert_diagnostic(translate_res, 2, "translate", "not_implemented", "demo::entry", false, "translate unimplemented")
+    expect_absent(fresh_dest, "translate unimplemented")
+
+    let RunResult import_res ← run_entry(fsh_bin, entry_path, ["import", "--input", valid_json, "--root", "demo::entry", "--dest", fresh_dest], tmp_dir, env)
+    assert_diagnostic(import_res, 2, "translate", "not_implemented", "demo::entry", false, "import unimplemented")
+    expect_absent(fresh_dest, "import unimplemented")
+}
+
+fn cleanup_temp(string tmp_dir) → void {
+    do {
+        if fs.exists(tmp_dir) {
+            fs.remove_tree(tmp_dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    let string raw_entry ← "tools/charon-import/src/main.fab"
+    let string entry_path ← fs.resolve(raw_entry)
+
+    if args.length() ≻ 0 {
+        let string override_entry ← fs.resolve(args[0])
+
+        if ¬ fs.exists(override_entry) {
+            console.warn_line("smoke test entry not found: §"(override_entry))
+            process.exit_process(1)
+        }
+    }
+
+    let string selected_entry ← when args.length() ≻ 0 then fs.resolve(args[0]) else entry_path
+    let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-smoke-§"(process.pid())])
+    let string restricted_bin ← fs.join([tmp_dir, "bin"])
+    mut int exit_code ← 0
+
+    do {
+        let string fsh_bin ← find_fsh_binary()
+        fs.create_dir(tmp_dir)
+        fs.create_dir(restricted_bin)
+        fs.create_link(fsh_bin, fs.join([restricted_bin, "fsh"]))
+        mut map<string, string> restricted_env ← empty
+        restricted_env["PATH"] ← restricted_bin + ":/usr/bin:/bin"
+        check_tool_absent("cargo", tmp_dir, restricted_env)
+        check_tool_absent("charon", tmp_dir, restricted_env)
+        verify_cases(fs.join([restricted_bin, "fsh"]), selected_entry, tmp_dir, restricted_env)
+        console.write_line("ok: charon-import offline smoke tests passed (10 cases, cargo/charon absent)")
+    }
+    catch err {
+        console.warn_line("FAIL: §"(err))
+        exit_code ← 1
+    }
+
+    cleanup_temp(tmp_dir)
+    process.exit_process(exit_code)
+}
